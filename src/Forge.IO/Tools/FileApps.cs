@@ -1,7 +1,7 @@
 namespace Forge.IO.Tools;
 
 /// <summary>
-/// Whether a <c>bash</c> command line runs a one-file C# app and which file it names, so the approval card can show the program the
+/// Whether a <c>shell</c> command line runs a one-file C# app and which file it names, so the approval card can show the program the
 /// user is about to allow when the command line names a path outside the workspace (an allowed app is then unrestricted).
 /// </summary>
 public static class FileApps
@@ -11,7 +11,7 @@ public static class FileApps
     {
         ArgumentNullException.ThrowIfNull(command);
         return command.Contains("dotnet", StringComparison.OrdinalIgnoreCase) || command.Contains(".cs", StringComparison.OrdinalIgnoreCase)
-            ? BashPolicy.FileAppPath(BashCommandAnalyzer.Analyze(command))
+            ? ShellPolicy.FileAppPath(ShellCommandAnalyzer.Analyze(command))
             : null;
     }
 }

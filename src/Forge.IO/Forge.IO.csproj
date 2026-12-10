@@ -4,6 +4,9 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Forge.Abstractions\Forge.Abstractions.csproj" />
+    <!-- The captured-stream accounting (head + ring tail + the count it dropped) cannot be reproduced end to end: a process
+         that writes past the cap never does it with the same bytes on three OSes. -->
+    <InternalsVisibleTo Include="Forge.App.Tests" />
   </ItemGroup>
   <ItemGroup>
     <!-- XxHash64 for the read/write gate: non-cryptographic, ~10 GB/s, AOT safe. The gate is not a security boundary (whoever

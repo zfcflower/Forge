@@ -61,7 +61,7 @@ public sealed class TranscriptReleaseTests
             transcript.AddUserMessage($"question {turn}", At);
             var card = transcript.BeginTurn(At, closePrevious: true);
             card.AppendText($"Answer {turn}, a reply card with text in it.");
-            var call = new ToolCall($"t{turn}", "bash", "{\"command\":\"dir\"}");
+            var call = new ToolCall($"t{turn}", "shell", "{\"command\":\"dir\"}");
             card.AddTool(call);
             card.CompleteTool(call, new ToolResult("ok"));
             card.Finish(TimeSpan.FromSeconds(1), null);

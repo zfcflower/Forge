@@ -15,7 +15,7 @@ internal readonly record struct CollapsedRange(long From, long To, int Messages)
 /// the fold follows:
 /// <list type="number">
 /// <item><see cref="ApplyStale"/>: deterministically superseded old results and inputs move out first (a <c>read</c> whose
-/// file was later edited or re-read, a failed <c>bash</c> whose command was later re-run), skipping pinned seqs.</item>
+/// file was later edited or re-read, a failed <c>shell</c> whose command was later re-run), skipping pinned seqs.</item>
 /// <item><see cref="Apply"/>: every remaining old big tool result (or one with an image) becomes a compact summary header
 /// plus the call that reads it back, and every old big tool-call input (a long script, a whole file written) becomes a note
 /// naming the same call, skipping pinned seqs within budget.</item>
@@ -309,7 +309,7 @@ internal static class TurnResultElision
 
     /// <summary>
     /// Scans the in-flight turn backwards to find calls deterministically superseded by a later call in the same turn:
-    /// a <c>read</c> whose file was later written/edited/deleted/moved or re-read, and a failed <c>bash</c> whose exact
+    /// a <c>read</c> whose file was later written/edited/deleted/moved or re-read, and a failed <c>shell</c> whose exact
     /// command was later re-run.
     /// </summary>
     private static HashSet<string>? FindStaleCallIds(IReadOnlyList<AgentMessage> history, int start)
@@ -359,7 +359,7 @@ internal static class TurnResultElision
                         ref batchFullReads,
                         ref batchExactReads);
                 }
-                else if (string.Equals(call.Name, "bash", StringComparison.Ordinal))
+                else if (string.Equals(call.Name, "shell", StringComparison.Ordinal))
                 {
                     if (BuildBashKey(call.ArgumentsJson) is { } bashKey)
                     {
@@ -371,7 +371,7 @@ internal static class TurnResultElision
                             (stale ??= new HashSet<string>(StringComparer.Ordinal)).Add(call.Id);
                         }
 
-                        // Only a bash call that actually executed (not denied/refused/bad-workdir) supersedes an earlier failed run.
+                        // Only a shell call that actually executed (not denied/refused/bad-workdir) supersedes an earlier failed run.
                         if (succeeded)
                         {
                             (batchBashCommands ??= []).Add(bashKey);
@@ -808,7 +808,7 @@ internal static class TurnResultElision
 
     private static string SummaryHead(string text, ToolCallBlock? call)
     {
-        if (call is { Name: "bash" } || text.StartsWith("$ ", StringComparison.Ordinal))
+        if (call is { Name: "shell" } || text.StartsWith("$ ", StringComparison.Ordinal))
         {
             return BashSummaryHead(text);
         }
@@ -997,7 +997,7 @@ internal static class TurnResultElision
 
     private static string ReadBack(long from, long to) =>
         string.Concat(
-            "read_history {\"from_seq\":",
+            "read_session {\"from_seq\":",
             from.ToString(CultureInfo.InvariantCulture),
             ",\"to_seq\":",
             to.ToString(CultureInfo.InvariantCulture),

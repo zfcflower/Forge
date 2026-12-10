@@ -24,20 +24,20 @@ public sealed class SessionToolCallCountTests : IDisposable
     {
         await using var store = new SqliteSessionStore(directory);
         var session = await store.CreateSessionAsync(directory, "counts", TestContext.Current.CancellationToken);
-        await store.AppendAsync(session.Id, Calls(("c1", "read"), ("c2", "read"), ("c3", "bash")), null, TestContext.Current.CancellationToken);
+        await store.AppendAsync(session.Id, Calls(("c1", "read"), ("c2", "read"), ("c3", "shell")), null, TestContext.Current.CancellationToken);
         await store.AppendAsync(session.Id, Said("two reads and a command"), null, TestContext.Current.CancellationToken);
         await store.AppendAsync(session.Id, Calls(("c4", "read"), ("c5", "edit")), null, TestContext.Current.CancellationToken);
         // A different session's calls are not this one's.
         // One root per workspace: the other session gets a workspace of its own.
         Directory.CreateDirectory(Path.Combine(directory, "other"));
         var other = await store.CreateSessionAsync(Path.Combine(directory, "other"), "other", TestContext.Current.CancellationToken);
-        await store.AppendAsync(other.Id, Calls(("d1", "bash"), ("d2", "bash")), null, TestContext.Current.CancellationToken);
+        await store.AppendAsync(other.Id, Calls(("d1", "shell"), ("d2", "shell")), null, TestContext.Current.CancellationToken);
 
         var counts = await store.ToolCallsAsync(session.Id, TestContext.Current.CancellationToken);
 
         // Most used first, ties by name: the column's own order, so a reader sees what carried the turn at the top.
         Assert.Equal(
-            [new ToolCallCount("read", 3), new ToolCallCount("bash", 1), new ToolCallCount("edit", 1)],
+            [new ToolCallCount("read", 3), new ToolCallCount("edit", 1), new ToolCallCount("shell", 1)],
             counts);
         Assert.Empty(await store.ToolCallsAsync("no-such-session", TestContext.Current.CancellationToken));
     }
@@ -48,19 +48,19 @@ public sealed class SessionToolCallCountTests : IDisposable
         var descriptors = new[]
         {
             new ToolDescriptor("read", ToolOrigin.BuiltIn, ToolGroups.Files),
-            new ToolDescriptor("bash", ToolOrigin.BuiltIn, ToolGroups.Files),
+            new ToolDescriptor("shell", ToolOrigin.BuiltIn, ToolGroups.Files),
         };
-        var offered = new ITool[] { new FakeTool("read"), new FakeTool("bash") };
-        var calls = new Dictionary<string, int>(StringComparer.Ordinal) { ["read"] = 3, ["bash"] = 1 };
+        var offered = new ITool[] { new FakeTool("read"), new FakeTool("shell") };
+        var calls = new Dictionary<string, int>(StringComparer.Ordinal) { ["read"] = 3, ["shell"] = 1 };
 
         var (groups, _) = ResourceUsageBuilder.Tools(descriptors, offered, calls: calls);
 
         var files = Assert.Single(groups);
         Assert.Equal(4, files.Calls);
         Assert.Equal(
-            [new ToolUsageEntry("bash", files.Entries[0].Size, Calls: 1), new ToolUsageEntry("read", files.Entries[1].Size, Calls: 3)],
+            [new ToolUsageEntry("read", files.Entries[0].Size, Calls: 3), new ToolUsageEntry("shell", files.Entries[1].Size, Calls: 1)],
             files.Entries);
-        Assert.Equal("3", new ResourceToolViewModel("read", files.Entries[1].Size, Calls: 3).CallsText);
+        Assert.Equal("3", new ResourceToolViewModel("read", files.Entries[0].Size, Calls: 3).CallsText);
     }
 
     private sealed class FakeTool(string name) : ITool

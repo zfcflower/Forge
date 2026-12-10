@@ -65,8 +65,8 @@ internal static class ManagedContext
     /// The receipt of one turn, as the <c>tool</c> result that closes its exchange: everything the harness knows that the reply
     /// does not say. It rides a tool call for one reason - <c>tool</c> is the only role a model cannot write, so a receipt
     /// living there cannot be imitated into its next answer, while one living in the assistant message will be (that is what
-    /// the previous two shapes did). The keys name what the tools take: <c>turn</c> is <c>read_context</c>'s
-    /// <c>from_turn</c>, <c>seq</c> is <c>read_history</c>'s <c>from_seq</c>/<c>to_seq</c>.
+    /// the previous two shapes did). The keys name what the tools take: <c>turn</c> is <c>read_session</c>'s
+    /// <c>from_turn</c> (scope turns) and <c>seq</c> its <c>from_seq</c>/<c>to_seq</c> (scope messages).
     /// </summary>
     public static string RenderReceipt(TurnLedgerEntry entry)
     {
@@ -102,7 +102,7 @@ internal static class ManagedContext
 
     /// <summary>
     /// The user messages the turn held besides the one that opened it, as <c>{"seq","text"}</c> previews (<c>seq</c> is
-    /// <c>read_history</c>'s argument, so the whole text is one call away), and how many more there were.
+    /// <c>read_session</c>'s argument, so the whole text is one call away), and how many more there were.
     /// </summary>
     private static void AppendMessages(StringBuilder text, IReadOnlyList<TurnMessage> messages)
     {
@@ -209,11 +209,11 @@ internal static class ManagedContext
             folded.Count.ToString(CultureInfo.InvariantCulture),
             " turns · body not in context]\n");
         var tail = string.Concat(
-            "retrieve: read_context {\"from_turn\":",
+            "retrieve: read_session {\"scope\":\"turns\",\"from_turn\":",
             first.TurnSequence.ToString(CultureInfo.InvariantCulture),
             ",\"to_turn\":",
             last.TurnSequence.ToString(CultureInfo.InvariantCulture),
-            "}\noriginals: read_history {\"from_seq\":",
+            "}\noriginals: read_session {\"from_seq\":",
             first.FromSeq.ToString(CultureInfo.InvariantCulture),
             ",\"to_seq\":",
             last.ToSeq.ToString(CultureInfo.InvariantCulture),
@@ -334,12 +334,12 @@ internal static class ManagedContext
     public const string Legend =
         "[managed context] a finished turn is three messages: the user message that asked, the assistant message that "
         + "answered, and a harness tool result carrying its receipt. That receipt is data, not text to write: turn feeds "
-        + "read_context's from_turn, seq feeds read_history's from_seq..to_seq, end (only when present) says the turn did not "
+        + "from_turn is read_session's turns scope, seq feeds its messages scope, end (only when present) says the turn did not "
         + "finish on its own - cancelled, failed, limit or stalled - so its answer is only what was said before it was cut off, "
         + "reads are the files opened (readsMore: how many more), writes the files changed through the file tools or by a "
         + "command whose run the harness watched (read-and-changed counts as changed; a command's files come from the working "
         + "tree and are best effort), specs the specs looked up, messages other user messages inside that turn "
-        + "(a delivered report, a steer) as cut previews to read whole with read_history at their seq, more how many were left out. "
+        + "(a delivered report, a steer) as cut previews to read whole with read_session at their seq, more how many were left out. "
         + "A [compacted: ...] block replaces older turns: their body is no longer in the context, and the two lookups it names "
         + "are the way back to it.";
 

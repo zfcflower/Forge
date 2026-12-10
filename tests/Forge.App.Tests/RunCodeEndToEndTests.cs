@@ -75,7 +75,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
             {
                 await run.CallAsync("write", """{"path":"a.txt"}""");
                 await run.CallAsync("write", """{"path":"secret.txt"}""");
-                await run.CallAsync("bash", """{"command":"ls"}""");
+                await run.CallAsync("shell", """{"command":"ls"}""");
                 return new Sdk.CodeExecutionResult("boom", IsError: true);
             },
             (request, _) => ValueTask.FromResult(
@@ -94,7 +94,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
             Assert.Equal(
                 "boom\n[calls] 3 (1 denied, 1 refused)\n"
                 + "write · denied · The main program denied 'write'.\n"
-                + "bash · refused · Unknown tool 'bash'.\n"
+                + "shell · refused · Unknown tool 'shell'.\n"
                 + "write · ok · a.txt\n",
                 result.Content);
             Assert.Equal(
@@ -246,7 +246,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
     [Fact]
     public async Task A_scripts_call_is_approved_by_what_that_call_does_not_by_the_tools_broadest_effect()
     {
-        // bash reads or executes depending on the line; the script path used to ask with the tool's declared Execute, so a
+        // shell reads or executes depending on the line; the script path used to ask with the tool's declared Execute, so a
         // line that only reads raised a card in a script and none as a direct call.
         var asked = new List<ToolSideEffect>();
         var (host, client) = await FakeExtensionHost.ConnectAsync(
@@ -429,7 +429,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
         return current;
     }
 
-    /// <summary>A tool that declares Execute and answers per call, the way bash does.</summary>
+    /// <summary>A tool that declares Execute and answers per call, the way shell does.</summary>
     private sealed class PerCallTool : ITool, IToolSideEffectResolver
     {
         public ToolDefinition Definition { get; } = new("probe", "probe", "{}");

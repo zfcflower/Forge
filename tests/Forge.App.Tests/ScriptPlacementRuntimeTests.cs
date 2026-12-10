@@ -79,7 +79,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
                 [
                     new RunCodeEndToEndTests.RecordingTool("read", ToolSideEffect.ReadOnly, _ => ""),
                     new RunCodeEndToEndTests.RecordingTool("edit", ToolSideEffect.Write, _ => ""),
-                    new RunCodeEndToEndTests.RecordingTool("bash", ToolSideEffect.Execute, _ => ""),
+                    new RunCodeEndToEndTests.RecordingTool("shell", ToolSideEffect.Execute, _ => ""),
                     new RunCodeEndToEndTests.RecordingTool("web_fetch", ToolSideEffect.ReadOnly, _ => ""),
                 ],
             };

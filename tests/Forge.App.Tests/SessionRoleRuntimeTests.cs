@@ -74,8 +74,7 @@ public sealed class SessionRoleRuntimeTests : IDisposable
         var tools = new List<ITool>
         {
             new ProbeTool(ExtensionToolNames.List),
-            new ProbeTool(ExtensionToolNames.Create),
-            new ProbeTool(ExtensionToolNames.Update),
+            new ProbeTool(ExtensionToolNames.Stage),
             new ProbeTool(ExtensionToolNames.Disable),
             new ProbeTool(ExtensionToolNames.Delete),
             new ProbeTool("read"),
@@ -108,7 +107,7 @@ public sealed class SessionRoleRuntimeTests : IDisposable
         var registry = new ToolRegistry(
         [
             new ProbeTool("read"),
-            new ProbeTool("bash"),
+            new ProbeTool("shell"),
             new ProbeTool("git_diff"),
             new ProbeTool(WebSearchTool.Name),
             new ProbeTool(WebFetchTool.Name),
@@ -131,18 +130,16 @@ public sealed class SessionRoleRuntimeTests : IDisposable
     [Fact]
     public void An_allow_list_keeps_every_retrieval_tool_and_a_user_session_can_ask_and_plan()
     {
-        // A spilled result ends in "next: read_artifact {...}", a moved-out one in read_history, a folded turn in read_context:
+        // A spilled result ends in "next: read_artifact {...}", a moved-out one in read_session, a folded turn in read_context:
         // a kind whose list leaves them out (every built-in kind did) was handed a next step it could not call. The two
         // searches ride along because a resumable kind works across turns and must find a range it was never handed.
         var registry = new ToolRegistry(
         [
             new ProbeTool("read"),
-            new ProbeTool("bash"),
+            new ProbeTool("shell"),
             new ProbeTool(ReadArtifactTool.Name),
-            new ProbeTool(ReadHistoryTool.Name),
-            new ProbeTool(ReadContextTool.Name),
-            new ProbeTool(SearchContextTool.Name),
-            new ProbeTool(SearchHistoryTool.Name),
+            new ProbeTool(ReadSessionTool.Name),
+            new ProbeTool(SearchSessionTool.Name),
             new ProbeTool(AskUserTool.Name),
             new ProbeTool(TodoTool.Name),
         ]);
@@ -150,12 +147,12 @@ public sealed class SessionRoleRuntimeTests : IDisposable
         // The registry sorts by name, and a selection keeps the registry's order.
         var child = registry.Select(["read"], canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false);
         Assert.Equal(
-            ["read", ReadArtifactTool.Name, ReadContextTool.Name, ReadHistoryTool.Name, SearchContextTool.Name, SearchHistoryTool.Name],
+            ["read", ReadArtifactTool.Name, ReadSessionTool.Name, SearchSessionTool.Name],
             Names(child));
 
         var userSession = registry.Select(["read"], canSpawn: false, subAgentTools: [], isRoot: false, canMessage: true, userSession: true);
         Assert.Equal(
-            [AskUserTool.Name, "read", ReadArtifactTool.Name, ReadContextTool.Name, ReadHistoryTool.Name, SearchContextTool.Name, SearchHistoryTool.Name, TodoTool.Name],
+            [AskUserTool.Name, "read", ReadArtifactTool.Name, ReadSessionTool.Name, SearchSessionTool.Name, TodoTool.Name],
             Names(userSession));
     }
 

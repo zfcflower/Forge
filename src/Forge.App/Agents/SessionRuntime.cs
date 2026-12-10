@@ -228,13 +228,13 @@ internal sealed record AgentRuntimeServices(
 
     /// <summary>
     /// The workspace file and shell tools (<c>read</c>, <c>write</c>, <c>edit</c>, <c>ls</c>, <c>find</c>, <c>grep</c>,
-    /// <c>bash</c>) from <c>Forge.IO</c>. Stateless across sessions: every call takes the session's worktree from its
+    /// <c>shell</c>) from <c>Forge.IO</c>. Stateless across sessions: every call takes the session's worktree from its
     /// <see cref="ToolContext"/>. Empty without the composition root, where an agent therefore cannot touch files at all. The read-only
-    /// ones pass through the policy's read-only rule; <c>write</c>/<c>edit</c>/<c>copy</c>/<c>move</c>/<c>delete</c> and <c>bash</c>
+    /// ones pass through the policy's read-only rule; <c>write</c>/<c>edit</c>/<c>copy</c>/<c>move</c>/<c>delete</c> and <c>shell</c>
     /// (as <see cref="ToolSideEffect.Execute"/>) answer their own scope, so a call that names a path outside the workspace asks
     /// once and one that stays inside needs no card. All ten are the file half of a <c>run_code</c> script's tool surface
     /// (full Code Mode): a script may call every one its own agent holds, and each inner call goes through the same
-    /// approval path a direct call does, so reaching a writer or <c>bash</c> from a script grants nothing new.
+    /// approval path a direct call does, so reaching a writer or <c>shell</c> from a script grants nothing new.
     /// </summary>
     public IReadOnlyList<ITool> FileTools { get; set; } = [];
 
@@ -1906,7 +1906,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         await RestoreSubAgentsOnceAsync(built).ConfigureAwait(false);
 
         // Once per runtime: the artifacts tree the prompt tells the model to write into (forge-core "Artifacts") and this
-        // session's own scratch folder, which `bash` hands its children as their temp root. Best effort on purpose - a
+        // session's own scratch folder, which `shell` hands its children as their temp root. Best effort on purpose - a
         // read-only checkout must not fail a session over a folder it can also do without, and the write that needed it
         // reports its own failure.
         if (!seededArtifacts)
@@ -1960,7 +1960,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     private bool seededArtifacts;
 
     /// <summary>
-    /// The scratch folder this session's <c>bash</c> children write their temporary files into
+    /// The scratch folder this session's <c>shell</c> children write their temporary files into
     /// (<see cref="WorkspaceLayout.SessionScratchPath"/>). Null when the context has no workspace to put it under, which is the
     /// one case where the tool would have nothing to point the child's <c>TMPDIR</c> at.
     /// </summary>
@@ -2803,7 +2803,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
     /// <summary>
     /// The tools that come from outside Core: the extension host's plugin tools, the <c>run_code</c> proxy and, once the
-    /// approval wiring exists, the five extension tools, then the git tools. Recomputed on every registration change so a hot reload reaches
+    /// approval wiring exists, the four extension tools, then the git tools. Recomputed on every registration change so a hot reload reaches
     /// the loop before its next model request.
     /// <para>
     /// The <c>run_code</c> proxy gets its own registry, collected in the same pass (wave W14): the extension host's plugin
@@ -3027,7 +3027,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     {
         var reserved = new HashSet<string>(SessionRules.Keys, StringComparer.Ordinal);
         reserved.UnionWith(ToolCatalog.CoreNames);
-        reserved.UnionWith([ExtensionToolNames.List, ExtensionToolNames.Create, ExtensionToolNames.Update, ExtensionToolNames.Disable, ExtensionToolNames.Delete]);
+        reserved.UnionWith([ExtensionToolNames.List, ExtensionToolNames.Stage, ExtensionToolNames.Disable, ExtensionToolNames.Delete]);
         AddNames(reserved, services.FileTools);
         reserved.Add(SkillTool.Name);
         reserved.Add(ModelsTool.Name);

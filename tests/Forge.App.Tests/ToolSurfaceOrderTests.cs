@@ -8,7 +8,7 @@ namespace Forge.App.Tests;
 /// <summary>
 /// The tool array's order is part of the prompt: the model reads it top to bottom, and the prefix has to stay byte-stable for
 /// the provider's cache. The fixed segment is the authored set (Core's own tools, then the host's file and shell tools), so it
-/// is published in declaration order — <c>bash</c> last among the file operations — while the two assembled segments are sorted
+/// is published in declaration order — <c>shell</c> last among the file operations — while the two assembled segments are sorted
 /// by name, because only their set is meaningful and their arrival order is not.
 /// </summary>
 public sealed class ToolSurfaceOrderTests
@@ -22,7 +22,7 @@ public sealed class ToolSurfaceOrderTests
         surface.ReplaceExternal(new FileTools().All, [], []);
 
         Assert.Equal(
-            ["read", "write", "edit", "ls", "find", "grep", "copy", "move", "delete", "bash"],
+            ["read", "write", "edit", "ls", "find", "grep", "copy", "move", "delete", "shell"],
             surface.Tools.Definitions.Select(definition => definition.Name));
     }
 
@@ -30,7 +30,7 @@ public sealed class ToolSurfaceOrderTests
     [Fact]
     public void The_conditional_and_external_segments_are_sorted_by_name()
     {
-        var surface = new ToolSurface([new NamedTool("bash")]);
+        var surface = new ToolSurface([new NamedTool("shell")]);
         surface.ReplaceExternal(
             [new NamedTool("skill")],
             [new NamedTool("web_search"), new NamedTool("web_fetch")],
@@ -38,7 +38,7 @@ public sealed class ToolSurfaceOrderTests
 
         // The fixed segment keeps its declaration order (the built-in, then the host's tool); the other two are by name.
         Assert.Equal(
-            ["bash", "skill", "web_fetch", "web_search", "plugin_a", "plugin_b"],
+            ["shell", "skill", "web_fetch", "web_search", "plugin_a", "plugin_b"],
             surface.Tools.Definitions.Select(definition => definition.Name));
     }
 

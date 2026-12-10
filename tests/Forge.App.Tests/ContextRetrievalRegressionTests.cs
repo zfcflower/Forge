@@ -24,7 +24,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
     }
 
     [Fact]
-    public async Task Read_context_returns_the_same_complete_entries_without_spilling_them()
+    public async Task Read_session_turns_returns_the_same_complete_entries_without_spilling_them()
     {
         var sessions = TempDirectories.Sessions(directory);
         var ledger = NewLedger();
@@ -33,7 +33,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         await SeedTurnAsync(ledger, session.Id, 1, "first task", "first answer", 7, 9);
         await SeedTurnAsync(ledger, session.Id, 2, "second task", "second answer", 10, 12);
         var provider = new ScriptedProvider(index => index == 1
-            ? Calls("read-context", ReadContextTool.Name, """{"from_turn":1,"to_turn":2}""")
+            ? Calls("read-context", ReadSessionTool.Name, """{"scope":"turns","from_turn":1,"to_turn":2}""")
             : Says("done"));
         using var host = new AgentHost(new AgentHostOptions
         {
@@ -68,7 +68,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         await ledger.MarkFoldedAsync(session.Id, 1, TestContext.Current.CancellationToken);
 
         var provider = new ScriptedProvider(index => index == 1
-            ? Calls("fold-read", ReadContextTool.Name, """{"from_turn":1,"to_turn":1}""")
+            ? Calls("fold-read", ReadSessionTool.Name, """{"scope":"turns","from_turn":1,"to_turn":1}""")
             : Says("done"));
         using var host = new AgentHost(new AgentHostOptions
         {
@@ -106,12 +106,12 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         await SeedTurnAsync(ledger, session.Id, 2, "task two", "answer two", secondSeq, secondSeq);
         await SeedTurnAsync(ledger, session.Id, 3, "late-context-task", new string('c', 1_200), thirdSeq, thirdSeq);
 
-        var context = await new ReadContextTool(ledger, budgetChars: 800).InvokeAsync(
-            new ToolCall("context-page", ReadContextTool.Name, """{"from_turn":1,"to_turn":3}"""),
+        var context = await new ReadSessionTool(null, ledger, budgetChars: 800).InvokeAsync(
+            new ToolCall("context-page", ReadSessionTool.Name, """{"scope":"turns","from_turn":1,"to_turn":3}"""),
             new ToolContext(session.Id, directory),
             TestContext.Current.CancellationToken);
-        var history = await new ReadHistoryTool(sessions, budgetChars: 800, ledger).InvokeAsync(
-            new ToolCall("history-page", ReadHistoryTool.Name, """{"from_seq":1,"to_seq":3}"""),
+        var history = await new ReadSessionTool(sessions, ledger, budgetChars: 800).InvokeAsync(
+            new ToolCall("history-page", ReadSessionTool.Name, """{"from_seq":1,"to_seq":3}"""),
             new ToolContext(session.Id, directory),
             TestContext.Current.CancellationToken);
 
@@ -119,7 +119,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         Assert.Equal(
             "task one\n\nanswer one\n\n{\"turn\":1,\"seq\":\"1-1\"}\n\n"
             + "task two\n\nanswer two\n\n{\"turn\":2,\"seq\":\"2-2\"}\n\n"
-            + "\n… next: read_context {\"from_turn\":3,\"to_turn\":3}",
+            + "\n… next: read_session {\"scope\":\"turns\",\"from_turn\":3,\"to_turn\":3}",
             context.Content);
         Assert.DoesNotContain("late-context-task", context.Content, StringComparison.Ordinal);
 
@@ -127,7 +127,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         Assert.Equal(
             "#1 turn 1 user: first history message\n\n"
             + "#2 turn 2 assistant: second history message\n\n"
-            + "\n… next: read_history {\"from_seq\":3,\"to_seq\":3}",
+            + "\n… next: read_session {\"from_seq\":3,\"to_seq\":3}",
             history.Content);
         Assert.DoesNotContain("late-history-", history.Content, StringComparison.Ordinal);
     }
@@ -139,19 +139,19 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         var session = await CreateSessionAsync(sessions, "inverted range");
         await AppendAsync(sessions, session.Id, MessageRole.User, "one");
         await AppendAsync(sessions, session.Id, MessageRole.Assistant, "two");
-        var tool = new ReadHistoryTool(sessions, budgetChars: 16_000);
+        var tool = new ReadSessionTool(sessions, null, budgetChars: 16_000);
         var context = new ToolContext(session.Id, directory);
 
         var inverted = await tool.InvokeAsync(
-            new ToolCall("inverted", ReadHistoryTool.Name, """{"from_seq":2,"to_seq":1}"""),
+            new ToolCall("inverted", ReadSessionTool.Name, """{"from_seq":2,"to_seq":1}"""),
             context,
             TestContext.Current.CancellationToken);
         Assert.True(inverted.IsError);
-        Assert.Equal("read_history needs a 'to_seq' at or after 'from_seq'.", inverted.Content);
+        Assert.Equal("read_session needs a 'to_seq' at or after 'from_seq'.", inverted.Content);
 
         // A negative to_seq is the same mistake, and it must not reach the store as an empty range either.
         var negative = await tool.InvokeAsync(
-            new ToolCall("negative", ReadHistoryTool.Name, """{"from_seq":2,"to_seq":-1}"""),
+            new ToolCall("negative", ReadSessionTool.Name, """{"from_seq":2,"to_seq":-1}"""),
             context,
             TestContext.Current.CancellationToken);
         Assert.Equal(inverted.Content, negative.Content);
@@ -169,7 +169,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         await SeedTurnAsync(ledger, session.Id, 7, "stored task", "stored answer", seq, seq);
         var fullHistoryResult = $"#1 turn 7 user: {body}\n\n";
         var provider = new ScriptedProvider(index => index == 1
-            ? Calls("history-call", ReadHistoryTool.Name, """{"from_seq":1,"to_seq":1}""")
+            ? Calls("history-call", ReadSessionTool.Name, """{"from_seq":1,"to_seq":1}""")
             : Says("done"));
         using var host = new AgentHost(new AgentHostOptions
         {
@@ -213,7 +213,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         var answer = "whole-entry-" + new string('y', 210_000);
         await SeedTurnAsync(ledger, session.Id, 1, "task", answer, 1, 1);
         var provider = new ScriptedProvider(index => index == 1
-            ? Calls("context-call", ReadContextTool.Name, """{"from_turn":1,"to_turn":1}""")
+            ? Calls("context-call", ReadSessionTool.Name, """{"scope":"turns","from_turn":1,"to_turn":1}""")
             : Says("done"));
         using var host = new AgentHost(new AgentHostOptions
         {
@@ -245,7 +245,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         var answer = "whole-entry-" + new string('z', 210_000);
         await SeedTurnAsync(ledger, session.Id, 1, "task", answer, 1, 1);
         var provider = new ScriptedProvider(index => index == 1
-            ? Calls("context-call", ReadContextTool.Name, """{"from_turn":1,"to_turn":1}""")
+            ? Calls("context-call", ReadSessionTool.Name, """{"scope":"turns","from_turn":1,"to_turn":1}""")
             : Says("done"));
         using var host = new AgentHost(new AgentHostOptions
         {
@@ -289,13 +289,13 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
     }
 
     [Fact]
-    public async Task Search_context_formats_the_hit_with_its_turn_and_sequence_range()
+    public async Task Search_session_turns_formats_the_hit_with_its_turn_and_sequence_range()
     {
         var ledger = NewLedger();
         await SeedTurnAsync(ledger, "search-session", 3, string.Empty, "the xylophone case is closed", 7, 9);
 
-        var result = await new SearchContextTool(ledger).InvokeAsync(
-            new ToolCall("search", SearchContextTool.Name, """{"query":"xylophone"}"""),
+        var result = await new SearchSessionTool(null, ledger).InvokeAsync(
+            new ToolCall("search", SearchSessionTool.Name, """{"query":"xylophone","scope":"turns"}"""),
             new ToolContext("search-session", directory),
             TestContext.Current.CancellationToken);
 
@@ -304,7 +304,36 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
     }
 
     [Fact]
-    public async Task Read_history_includes_the_owning_turn_only_when_a_ledger_is_available()
+    public async Task The_wrong_scopes_lower_bound_is_refused_with_the_scope_that_takes_it()
+    {
+        var sessions = TempDirectories.Sessions(directory);
+        var ledger = NewLedger();
+        var tool = new ReadSessionTool(sessions, ledger, budgetChars: 16_000);
+
+        // A model that kept the other half's argument name is told which scope owns the number it passed, instead of
+        // "requires a 'from_seq'" against an argument it did see in the schema.
+        var asMessages = await tool.InvokeAsync(
+            new ToolCall("messages", ReadSessionTool.Name, """{"from_turn":1}"""),
+            new ToolContext("scope-hint", directory),
+            TestContext.Current.CancellationToken);
+        Assert.True(asMessages.IsError);
+        Assert.Equal(
+            "read_session with scope 'messages' takes 'from_seq'; 'from_turn' is the turns scope's lower bound - pass `scope: \"turns\"` for that one.",
+            asMessages.Content);
+
+        var asTurns = await tool.InvokeAsync(
+            new ToolCall("turns", ReadSessionTool.Name, """{"scope":"turns","from_seq":1}"""),
+            new ToolContext("scope-hint", directory),
+            TestContext.Current.CancellationToken);
+        Assert.True(asTurns.IsError);
+        Assert.Equal(
+            "read_session with scope 'turns' takes 'from_turn'; 'from_seq' is the messages scope's lower bound - pass `scope: \"messages\"` for that one.",
+            asTurns.Content);
+    }
+
+
+    [Fact]
+    public async Task Read_session_messages_includes_the_owning_turn_only_when_a_ledger_is_available()
     {
         var sessions = TempDirectories.Sessions(directory);
         var ledger = NewLedger();
@@ -312,12 +341,12 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         var seq = await AppendAsync(sessions, session.Id, MessageRole.User, "message in the ledger turn");
         await SeedTurnAsync(ledger, session.Id, 42, "task", "answer", seq, seq);
 
-        var withLedger = await new ReadHistoryTool(sessions, budgetChars: 16_000, ledger).InvokeAsync(
-            new ToolCall("with-ledger", ReadHistoryTool.Name, $$"""{"from_seq":{{seq}},"to_seq":{{seq}}}"""),
+        var withLedger = await new ReadSessionTool(sessions, ledger, budgetChars: 16_000).InvokeAsync(
+            new ToolCall("with-ledger", ReadSessionTool.Name, $$"""{"from_seq":{{seq}},"to_seq":{{seq}}}"""),
             new ToolContext(session.Id, directory),
             TestContext.Current.CancellationToken);
-        var withoutLedger = await new ReadHistoryTool(sessions, budgetChars: 16_000).InvokeAsync(
-            new ToolCall("without-ledger", ReadHistoryTool.Name, $$"""{"from_seq":{{seq}},"to_seq":{{seq}}}"""),
+        var withoutLedger = await new ReadSessionTool(sessions, null, budgetChars: 16_000).InvokeAsync(
+            new ToolCall("without-ledger", ReadSessionTool.Name, $$"""{"from_seq":{{seq}},"to_seq":{{seq}}}"""),
             new ToolContext(session.Id, directory),
             TestContext.Current.CancellationToken);
 
@@ -352,10 +381,8 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
             .ToHashSet(StringComparer.Ordinal);
 
         Assert.Contains(ReadArtifactTool.Name, selected);
-        Assert.Contains(ReadHistoryTool.Name, selected);
-        Assert.Contains(ReadContextTool.Name, selected);
-        Assert.Contains(SearchContextTool.Name, selected);
-        Assert.Contains(SearchHistoryTool.Name, selected);
+        Assert.Contains(ReadSessionTool.Name, selected);
+        Assert.Contains(SearchSessionTool.Name, selected);
 
         // The deepest sub-agent is a leaf: it keeps the pointers the loop writes and loses the discovery that would turn it into
         // a second investigator of a task it was handed finished.
@@ -363,18 +390,16 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
             .Select(static definition => definition.Name)
             .ToHashSet(StringComparer.Ordinal);
         Assert.Contains(ReadArtifactTool.Name, leaf);
-        Assert.Contains(ReadHistoryTool.Name, leaf);
-        Assert.Contains(ReadContextTool.Name, leaf);
-        Assert.DoesNotContain(SearchContextTool.Name, leaf);
-        Assert.DoesNotContain(SearchHistoryTool.Name, leaf);
+        Assert.Contains(ReadSessionTool.Name, leaf);
+        Assert.DoesNotContain(SearchSessionTool.Name, leaf);
 
         // A kind that names a search tool itself does not out-vote the rule: a leaf's shape is the tree's, not the list's.
-        var naming = new AgentDefinition("Naming", "names a search", string.Empty, new ModelSettings("test-model"), ["read", SearchContextTool.Name]);
+        var naming = new AgentDefinition("Naming", "names a search", string.Empty, new ModelSettings("test-model"), ["read", SearchSessionTool.Name]);
         Assert.DoesNotContain(
-            SearchContextTool.Name,
+            SearchSessionTool.Name,
             host.SelectTools(naming, depth: 2, isUserSession: false).Definitions.Select(static definition => definition.Name));
         Assert.Contains(
-            SearchContextTool.Name,
+            SearchSessionTool.Name,
             host.SelectTools(naming, depth: 1, isUserSession: false).Definitions.Select(static definition => definition.Name));
 
         // The branch and the request that reaches the model share this one predicate, so its boundary is asserted here too.

@@ -99,7 +99,7 @@ Forge 没有 `pr_*` 工具,也没有托管平台适配层。与 PR 有关的动�
 - **CI 修复链**(自动化,每 5 分钟):`gh pr view` / `gh pr checks` / `gh run view --job … --log-failed`,
   新失败起一次 Scout 分析 + 主 Agent 修复,只推 PR 的 head 分支。
 
-Agent 侧的 PR 工作(读 diff、看检查、回评审意见)不走任何 Forge 工具:内置技能 `shipping-a-pr` 指示它经 `bash` 调 `gh`,
+Agent 侧的 PR 工作(读 diff、看检查、回评审意见)不走任何 Forge 工具:内置技能 `shipping-a-pr` 指示它经 `shell` 调 `gh`,
 读到的就是命令的原文。UI 从不合并 PR、从不强推;本地合并与删除远程分支各要一次确认。
 
 `review_comments` 与 `review_comment_resolve` 仍在:它们只面对本会话的本地评审意见(面板里的用户意见与 reviewer 发现),

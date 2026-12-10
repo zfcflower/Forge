@@ -33,7 +33,7 @@ internal interface ISessionToolScope
 /// session's <see cref="SessionApprovalHandler"/>, so remembered rules and the card's session label are right. An unknown or
 /// closed session fails closed. A running sub-agent's child session id is registered as an alias of its root's scope (by
 /// <c>SessionRuntime</c>), so a child call resolves against the root's tool set and policy; its card names the root for a
-/// model-spawned child, and the child's own session for a user-driven one (forge-app "Agent 会话的界面与接线"). The five extension authoring tools are never reachable from a plugin: their policy is
+/// model-spawned child, and the child's own session for a user-driven one (forge-app "Agent 会话的界面与接线"). The extension authoring tools are never reachable from a plugin: their policy is
 /// "allow without asking" because the plugin card is the real gate, and a plugin must not be able to stage drafts.
 /// </summary>
 internal sealed class SessionToolCallRouter : IHostToolCallRouter
@@ -41,8 +41,7 @@ internal sealed class SessionToolCallRouter : IHostToolCallRouter
     private static readonly HashSet<string> Blocked = new(
         [
             ExtensionToolNames.List,
-            ExtensionToolNames.Create,
-            ExtensionToolNames.Update,
+            ExtensionToolNames.Stage,
             ExtensionToolNames.Disable,
             ExtensionToolNames.Delete,
         ],

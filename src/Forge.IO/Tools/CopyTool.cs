@@ -7,19 +7,20 @@ namespace Forge.IO.Tools;
 
 /// <summary>
 /// <c>copy</c>: files and directories (with everything below them) to a new place inside the workspace, the whole of what
-/// <c>cp</c> does. One source without a pattern goes to the exact path <c>to</c>; several sources, a pattern, or a
-/// <c>to</c> that ends with a separator go <i>into</i> the directory <c>to</c>, each under its own name. Missing parent
+/// <c>cp</c> does. One source without a pattern goes to the exact path <c>to</c>, except a file whose <c>to</c> is an existing
+/// directory; several sources, a pattern or a trailing separator make <c>to</c> the directory they go <i>into</i>, each under
+/// its own name. Missing parent
 /// directories are created. Everything is checked before anything is copied. An existing destination is an error unless
 /// <c>overwrite</c> is set, which replaces files and merges into directories.
 /// </summary>
 public sealed class CopyTool() : ToolBase("copy", Description, Schema, ToolSideEffect.Write), IToolCallScope
 {
     private const string Schema =
-        """{"type":"object","properties":{"from":{"description":"What to copy: a path, a glob pattern (* ? [a-z] ** {a,b}) or an array of them; workspace-relative or absolute.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"to":{"type":"string","description":"The exact new path; end it with / to copy into that directory instead (required for several sources or a pattern). Parent directories are created."},"overwrite":{"type":"boolean","description":"Replace existing files and merge into existing directories; default false."}},"required":["from","to"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"from":{"description":"What to copy: a path, a glob pattern (* ? [a-z] ** {a,b}) or an array of them; workspace-relative or absolute.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"to":{"type":"string","description":"The new name, or the directory to copy into: a trailing /, several sources, a pattern, or a file whose destination is an existing directory all mean the latter (each source keeps its own name). Parent directories are created."},"overwrite":{"type":"boolean","description":"Replace existing files and merge into existing directories; default false."}},"required":["from","to"],"additionalProperties":false}""";
 
     private const string Description =
         "Copy files and directories (cp -r). 'from' takes paths, glob patterns or an array; a single plain path goes to the exact " +
-        "path 'to', anything else goes into the directory 'to/'. Sources may be anywhere (reading never asks); a destination " +
+        "path 'to' unless that names an existing directory, and anything else goes into the directory 'to' (no trailing / needed). Sources may be anywhere (reading never asks); a destination " +
         "outside the workspace asks the user for that call. Existing destinations are errors unless overwrite. " +
         "Symbolic links and .git inside a copied directory are skipped and counted. " +
         "A pattern skips dot-names unless its segment starts with a dot, and matching nothing is an error.";
@@ -41,18 +42,18 @@ public sealed class CopyTool() : ToolBase("copy", Description, Schema, ToolSideE
             includeLinks: false,
             ct,
             allowOutside: true);
-        var into = to[^1] is '/' or '\\';
-        var several = sources.Count > 1 || froms.Any(PathPatterns.IsPattern);
-        if (several && !into)
-        {
-            return new ToolResult("copy: several sources or a pattern go into a directory; end 'to' with / (the directory they are copied into).", IsError: true);
-        }
-
         var destination = FileOps.ResolveTarget(root, to, context.OutOfWorkspaceAllowed);
         if (TemporaryFolders.Swallows(destination, root))
         {
             return new ToolResult(TemporaryRefusal.Text(Definition.Name, FileOps.Display(root, destination)), IsError: true);
         }
+
+        // When `to` is the directory rather than the new name: a trailing separator, several sources (each keeps its own
+        // name), or a file whose destination is an existing directory - which is what cp/mv do, and what a model that wrote
+        // "to": "src" for a folder meant. A directory source keeps the exact-path reading, so a merge with overwrite stays
+        // the merge it always was.
+        var several = sources.Count > 1 || froms.Any(PathPatterns.IsPattern);
+        var into = to[^1] is '/' or '\\' || several || (File.Exists(sources[0]) && Directory.Exists(destination));
         var pairs = new List<(string Source, string Target)>();
         if (into)
         {

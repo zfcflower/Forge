@@ -596,7 +596,7 @@ public sealed class TurnLedgerLoopTests : IDisposable
     /// <summary>A command that changes files no argument names; the working tree around it is what tells.</summary>
     private sealed class CommandTool : ITool
     {
-        public ToolDefinition Definition { get; } = new("bash", "runs a command", "{}");
+        public ToolDefinition Definition { get; } = new("shell", "runs a command", "{}");
 
         public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
 
@@ -621,7 +621,7 @@ public sealed class TurnLedgerLoopTests : IDisposable
             new() { ["left.txt"] = new FileVersion(3, 1), ["a.txt"] = new FileVersion(2, 2), ["gen/b.txt"] = new FileVersion(5, 5) });
         var (host, root, provider, ledger) = Host(
             index => index == 1
-                ? new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "bash", """{"command":"make"}""")])
+                ? new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "shell", """{"command":"make"}""")])
                 : Says(ReceivedAnswer),
             tools: [new CommandTool()],
             workingTree: tree);

@@ -123,7 +123,7 @@ internal static partial class TranscriptScenarios
                 card.AppendText(reply.ToString());
                 for (var tool = 0; tool < 6; tool++)
                 {
-                    var call = new ToolCall($"t{turn}-{tool}", tool % 2 == 0 ? "read_file" : "bash", $"{{\"command\":\"dir src{tool}\"}}");
+                    var call = new ToolCall($"t{turn}-{tool}", tool % 2 == 0 ? "read_file" : "shell", $"{{\"command\":\"dir src{tool}\"}}");
                     card.AddTool(call);
                     card.CompleteTool(call, new ToolResult(output));
                 }
@@ -162,7 +162,7 @@ internal static partial class TranscriptScenarios
                 card.AppendText(reply.ToString());
                 for (var tool = 0; tool < random.Next(1, 9); tool++)
                 {
-                    var call = new ToolCall($"t{turn}-{tool}", tool % 2 == 0 ? "read_file" : "bash", $"{{\"command\":\"dir src{tool}\"}}");
+                    var call = new ToolCall($"t{turn}-{tool}", tool % 2 == 0 ? "read_file" : "shell", $"{{\"command\":\"dir src{tool}\"}}");
                     card.AddTool(call);
                     card.CompleteTool(call, new ToolResult(string.Join('\n', Enumerable.Range(0, random.Next(5, 61)).Select(line => $"line {line}: some tool output that is long enough to look like a real result"))));
                 }

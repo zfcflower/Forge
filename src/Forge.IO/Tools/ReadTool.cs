@@ -23,7 +23,7 @@ public sealed class ReadTool : ToolBase
     private const int MaxWindowBytes = 4 * 1024 * 1024;
 
     /// <summary>
-    /// Room the answer keeps for its own continuation pointer (the same device <c>read_history</c> uses): a page that fills the
+    /// Room the answer keeps for its own continuation pointer (the same device <c>read_session</c> uses): a page that fills the
     /// budget exactly would be pushed over it by the one line that says how to continue, and the loop would spill a result that
     /// had already paged itself.
     /// </summary>

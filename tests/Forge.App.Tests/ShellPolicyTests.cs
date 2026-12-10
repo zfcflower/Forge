@@ -6,9 +6,9 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-public sealed class BashPolicyTests : IDisposable
+public sealed class ShellPolicyTests : IDisposable
 {
-    private readonly string workspace = TempDirectories.Create("forge-bash-");
+    private readonly string workspace = TempDirectories.Create("forge-shell-");
 
     public void Dispose() => TempDirectories.Delete(workspace);
 
@@ -50,7 +50,7 @@ public sealed class BashPolicyTests : IDisposable
 
     private static ProcessResult Done() => new(0, "out", string.Empty, 3, 0, false, false, ProcessEndReason.Exited, TimeSpan.FromMilliseconds(5));
 
-    private static readonly string[] WorkerTools = ["read", "grep", "find", "ls", "edit", "write", "copy", "move", "delete", "bash"];
+    private static readonly string[] WorkerTools = ["read", "grep", "find", "ls", "edit", "write", "copy", "move", "delete", "shell"];
 
     private static readonly string[] RootTools = [.. WorkerTools, "git_status", "git_log", "git_diff", "git_fetch", "git_branch", "git_sync", "web_fetch"];
 
@@ -58,14 +58,14 @@ public sealed class BashPolicyTests : IDisposable
         new("session", workspace) { Tools = new FakeRegistry(tools), AgentId = agentId, AgentName = agentId };
 
     private static ToolCall Call(string command) =>
-        new("call", "bash", JsonSerializer.Serialize(new Dictionary<string, string> { ["command"] = command }));
+        new("call", "shell", JsonSerializer.Serialize(new Dictionary<string, string> { ["command"] = command }));
 
     private static async Task<(ToolResult Result, RecordingRunner Runner)> RunAsync(string command, string[] tools)
     {
         var runner = new RecordingRunner();
-        var bash = new BashTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
         var context = new ToolContext("session", Path.GetTempPath()) { Tools = new FakeRegistry(tools) };
-        var result = await bash.InvokeAsync(Call(command), context, CancellationToken.None);
+        var result = await shell.InvokeAsync(Call(command), context, CancellationToken.None);
         return (result, runner);
     }
 
@@ -117,7 +117,7 @@ public sealed class BashPolicyTests : IDisposable
     [InlineData("git branch -vv")]
     public async Task Reading_is_open_to_an_agent_that_holds_no_matching_tool(string command)
     {
-        var (result, runner) = await RunAsync(command, ["bash"]);
+        var (result, runner) = await RunAsync(command, ["shell"]);
 
         Assert.False(result.IsError, result.Content);
         Assert.Single(runner.Requests);
@@ -149,7 +149,7 @@ public sealed class BashPolicyTests : IDisposable
     [InlineData("git help -w log")]
     public async Task A_write_the_agent_holds_no_tool_for_is_refused_and_never_started(string command)
     {
-        var (result, runner) = await RunAsync(command, ["bash"]);
+        var (result, runner) = await RunAsync(command, ["shell"]);
 
         Assert.True(result.IsError);
         Assert.Empty(runner.Requests);
@@ -322,8 +322,8 @@ public sealed class BashPolicyTests : IDisposable
     [Fact]
     public async Task An_agent_with_only_read_git_tools_gets_no_git_that_changes_the_repository()
     {
-        var (show, showRunner) = await RunAsync("git show HEAD", ["bash", "git_diff"]);
-        var (reset, resetRunner) = await RunAsync("git reset --hard", ["bash", "git_diff"]);
+        var (show, showRunner) = await RunAsync("git show HEAD", ["shell", "git_diff"]);
+        var (reset, resetRunner) = await RunAsync("git reset --hard", ["shell", "git_diff"]);
 
         Assert.False(show.IsError, show.Content);
         Assert.Single(showRunner.Requests);
@@ -337,11 +337,11 @@ public sealed class BashPolicyTests : IDisposable
     public async Task A_refusal_names_the_tool_the_agent_lacks(string command, string what, string owner)
     {
         // The refusal is what the model reads: it says which capability is missing, so the model does not retry another way.
-        var (result, runner) = await RunAsync(command, ["bash", "read"]);
+        var (result, runner) = await RunAsync(command, ["shell", "read"]);
 
         Assert.Empty(runner.Requests);
         Assert.Equal(
-            $"bash does not run '{what}': that is the '{owner}' tool's job, which this agent does not hold, and bash does not replace it.",
+            $"shell does not run '{what}': that is the '{owner}' tool's job, which this agent does not hold, and shell does not replace it.",
             result.Content);
     }
 
@@ -356,9 +356,9 @@ public sealed class BashPolicyTests : IDisposable
     [InlineData("ls /etc | wc -l")]
     public void One_plain_reading_command_is_approved_like_the_read_tools(string command)
     {
-        var bash = new BashTool(new RecordingRunner());
+        var shell = new ShellTool(new RecordingRunner());
 
-        Assert.Equal(ToolSideEffect.ReadOnly, IToolSideEffectResolver.Of(bash, Call(command)));
+        Assert.Equal(ToolSideEffect.ReadOnly, IToolSideEffectResolver.Of(shell, Call(command)));
     }
 
     [Theory]
@@ -372,9 +372,9 @@ public sealed class BashPolicyTests : IDisposable
     [InlineData("Get-PSDrive -PSProvider FileSystem | Format-Table -AutoSize | Out-String")]
     public void A_power_shell_reading_line_is_approved_like_the_read_tools(string command)
     {
-        var bash = new BashTool(new RecordingRunner());
+        var shell = new ShellTool(new RecordingRunner());
 
-        Assert.Equal(ToolSideEffect.ReadOnly, IToolSideEffectResolver.Of(bash, Call(command)));
+        Assert.Equal(ToolSideEffect.ReadOnly, IToolSideEffectResolver.Of(shell, Call(command)));
     }
 
     [Theory]
@@ -413,9 +413,9 @@ public sealed class BashPolicyTests : IDisposable
     [InlineData("grep --file=//host/s/x pattern")]
     public void A_line_that_could_write_or_run_something_is_an_execution(string command)
     {
-        var bash = new BashTool(new RecordingRunner());
+        var shell = new ShellTool(new RecordingRunner());
 
-        Assert.Equal(ToolSideEffect.Execute, IToolSideEffectResolver.Of(bash, Call(command)));
+        Assert.Equal(ToolSideEffect.Execute, IToolSideEffectResolver.Of(shell, Call(command)));
     }
 
     [Theory]
@@ -427,9 +427,9 @@ public sealed class BashPolicyTests : IDisposable
     [InlineData("curl -o ../page.html https://example.com", ToolCallScope.OutsideWorkspace)]
     public void The_network_is_never_a_boundary_but_a_local_path_outside_the_workspace_still_is(string command, ToolCallScope expected)
     {
-        var bash = new BashTool(new RecordingRunner());
+        var shell = new ShellTool(new RecordingRunner());
 
-        Assert.Equal(expected, bash.ScopeOf(Call(command), workspace));
+        Assert.Equal(expected, shell.ScopeOf(Call(command), workspace));
     }
 
     [Fact]
@@ -437,12 +437,12 @@ public sealed class BashPolicyTests : IDisposable
     {
         var outside = Path.GetDirectoryName(workspace)!;
         var runner = new RecordingRunner();
-        var bash = new BashTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
         ToolCall InOutside(string command) =>
-            new("call", "bash", JsonSerializer.Serialize(new Dictionary<string, string> { ["command"] = command, ["workdir"] = outside }));
+            new("call", "shell", JsonSerializer.Serialize(new Dictionary<string, string> { ["command"] = command, ["workdir"] = outside }));
 
-        var listing = await bash.InvokeAsync(InOutside("ls"), Context(WorkerTools), CancellationToken.None);
-        var build = await bash.InvokeAsync(InOutside("dotnet build"), Context(WorkerTools), CancellationToken.None);
+        var listing = await shell.InvokeAsync(InOutside("ls"), Context(WorkerTools), CancellationToken.None);
+        var build = await shell.InvokeAsync(InOutside("dotnet build"), Context(WorkerTools), CancellationToken.None);
 
         Assert.False(listing.IsError, listing.Content);
         Assert.True(build.IsError);
@@ -469,11 +469,11 @@ public sealed class BashPolicyTests : IDisposable
                 return Done();
             },
         };
-        var bash = new BashTool(runner, static () => ToolOptions.Default, gate);
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, gate);
 
-        var first = bash.InvokeAsync(Call("dotnet build first"), Context(WorkerTools, "Worker-1"), CancellationToken.None).AsTask();
+        var first = shell.InvokeAsync(Call("dotnet build first"), Context(WorkerTools, "Worker-1"), CancellationToken.None).AsTask();
         await firstStarted.Task;
-        var second = bash.InvokeAsync(Call("dotnet build second"), Context(WorkerTools, "Worker-2"), CancellationToken.None).AsTask();
+        var second = shell.InvokeAsync(Call("dotnet build second"), Context(WorkerTools, "Worker-2"), CancellationToken.None).AsTask();
 
         // The gate is held by the first call and only that call can release it, so the second one cannot be running yet:
         // no window has to be waited out for that to be true.
@@ -504,7 +504,7 @@ public sealed class BashPolicyTests : IDisposable
     [InlineData("git grep \">\" src")]
     public async Task Redirections_and_listing_value_flags_never_turn_a_git_read_into_a_refusal(string command)
     {
-        var (result, runner) = await RunAsync(command, ["bash"]);
+        var (result, runner) = await RunAsync(command, ["shell"]);
 
         Assert.False(result.IsError, result.Content);
         Assert.Single(runner.Requests);
@@ -575,14 +575,14 @@ public sealed class BashPolicyTests : IDisposable
                 return Done();
             },
         };
-        var bash = new BashTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
 
-        var build = bash.InvokeAsync(Call("dotnet build slow"), Context(WorkerTools), CancellationToken.None).AsTask();
+        var build = shell.InvokeAsync(Call("dotnet build slow"), Context(WorkerTools), CancellationToken.None).AsTask();
         await firstStarted.Task;
 
-        var cheap = await bash.InvokeAsync(Call("echo hi"), Context(WorkerTools), TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        var redirectedCheap = await bash.InvokeAsync(Call("git --version 2>&1"), Context(WorkerTools), TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        var reading = await bash.InvokeAsync(Call("cat a.txt"), Context(RootTools), TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var cheap = await shell.InvokeAsync(Call("echo hi"), Context(WorkerTools), TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var redirectedCheap = await shell.InvokeAsync(Call("git --version 2>&1"), Context(WorkerTools), TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var reading = await shell.InvokeAsync(Call("cat a.txt"), Context(RootTools), TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         Assert.False(cheap.IsError, cheap.Content);
         Assert.False(redirectedCheap.IsError, redirectedCheap.Content);
@@ -609,12 +609,12 @@ public sealed class BashPolicyTests : IDisposable
                 return Done();
             },
         };
-        var bash = new BashTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
 
-        var first = bash.InvokeAsync(Call("dotnet build first"), Context(WorkerTools), CancellationToken.None).AsTask();
+        var first = shell.InvokeAsync(Call("dotnet build first"), Context(WorkerTools), CancellationToken.None).AsTask();
         await firstStarted.Task;
         using var cancel = new CancellationTokenSource();
-        var queued = bash.InvokeAsync(Call("dotnet build queued"), Context(WorkerTools), cancel.Token).AsTask();
+        var queued = shell.InvokeAsync(Call("dotnet build queued"), Context(WorkerTools), cancel.Token).AsTask();
         Assert.False(queued.IsCompleted);
         await cancel.CancelAsync();
 
@@ -622,7 +622,7 @@ public sealed class BashPolicyTests : IDisposable
         releaseFirst.SetResult();
         await first;
 
-        var after = await bash.InvokeAsync(Call("dotnet build after"), Context(WorkerTools), TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var after = await shell.InvokeAsync(Call("dotnet build after"), Context(WorkerTools), TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         Assert.False(after.IsError, after.Content);
         Assert.DoesNotContain(runner.Requests, request => request.Arguments.Contains("queued"));
     }

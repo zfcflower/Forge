@@ -131,7 +131,7 @@ public sealed class TranscriptScrollAnchorTests
             var card = transcript.BeginTurn(At, closePrevious: true);
             card.AppendThinking(string.Join('\n', Enumerable.Range(0, 6).Select(line => $"thought {line}: weighing the next step")));
             card.AppendText("The quick brown fox jumps over the lazy dog, twice over, so the reply wraps onto a few lines.\n\nThe end.");
-            var call = new ToolCall($"t{turn}", "bash", "{\"command\":\"dir src\"}");
+            var call = new ToolCall($"t{turn}", "shell", "{\"command\":\"dir src\"}");
             card.AddTool(call);
             card.CompleteTool(call, new ToolResult(output));
             card.Finish(TimeSpan.FromSeconds(1), null);

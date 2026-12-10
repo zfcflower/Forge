@@ -53,8 +53,8 @@ public class ScriptGlobals
     public Task<string> Delete(string path, bool recursive = false) =>
         Call("delete", ("path", path), ("recursive", recursive ? true : null));
 
-    public Task<string> Ls(string? path = null, int? depth = null) =>
-        Call("ls", ("path", path), ("depth", depth));
+    public Task<string> Ls(string? path = null, int? depth = null, int? limit = null) =>
+        Call("ls", ("path", path), ("depth", depth), ("limit", limit));
 
     public Task<string> Find(
         string glob,
@@ -96,8 +96,8 @@ public class ScriptGlobals
             ("total_chars", totalChars),
             ("include_ignored", includeIgnored ? true : null));
 
-    public Task<string> Bash(string command, int? timeoutSeconds = null, string? workdir = null) =>
-        Call("bash", ("command", command), ("timeout_seconds", timeoutSeconds), ("workdir", workdir));
+    public Task<string> Shell(string command, int? timeoutSeconds = null, string? workdir = null) =>
+        Call("shell", ("command", command), ("timeout_seconds", timeoutSeconds), ("workdir", workdir));
 
     // The helper's parameter is the schema key in camelCase (`max_chars` -> `maxChars`); the wire name stays the schema's.
     public Task<string> WebFetch(string url, int? maxChars = null) => Call("web_fetch", ("url", url), ("max_chars", maxChars));

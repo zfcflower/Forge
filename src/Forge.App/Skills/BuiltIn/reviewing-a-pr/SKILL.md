@@ -1,7 +1,7 @@
 ---
 name: reviewing-a-pr
 workflow: true
-allowed-tools: git_diff git_log git_status bash read grep find ls spec_get spec_graph todo
+allowed-tools: git_diff git_log git_status shell read grep find ls spec_get spec_graph todo
 description: >-
   Use when a pull request has to be reviewed rather than written: reading somebody else's change, measuring it against
   what it claims to do, and producing a review brief. Do not use it to write or tend a pull request you are shipping,

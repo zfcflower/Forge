@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Globalization;
 using System.Text;
 
 namespace Forge.IO;
@@ -7,10 +8,13 @@ namespace Forge.IO;
 internal readonly record struct CapturedStream(string Text, long TotalBytes, bool Truncated);
 
 /// <summary>
-/// The bounded store behind one captured stream. It keeps the first <c>capacity</c> bytes in lazy pooled chunks capped
-/// below the LOH threshold (at most 64 KiB per chunk, zero arrays rented for empty streams) and counts every byte read,
-/// including the ones it drops: the pump has to keep reading after the cap, or a child that writes more than the cap
-/// blocks forever on a full pipe.
+/// The bounded store behind one captured stream. It keeps the first half of <c>capacity</c> in lazy pooled chunks capped
+/// below the LOH threshold (at most 64 KiB per chunk, zero arrays rented for empty streams) and the last half in one ring
+/// buffer, and counts every byte read including the middle it drops: the pump has to keep reading after the cap, or a child
+/// that writes more than the cap blocks forever on a full pipe.
+/// <para>Both ends, not just the head: the end of a stream is where a failure says what went wrong (a build's error lines, a
+/// test run's failing summary), and a head-only cap showed the model the first 512 KiB of a 900 KiB log and nothing that
+/// mattered. The two halves together still never exceed the cap.</para>
 /// <para>The pump and the caller can be alive at the same time only when a descendant keeps the pipe open past the wait
 /// budget. <see cref="Abandon"/> closes that window: after it, the pump's appends become no-ops, so <see cref="Release"/>
 /// can put the pooled chunks back safely even though the pump task has not finished.</para>
@@ -22,8 +26,18 @@ internal sealed class ProcessOutputCollector
 
     private readonly Lock gate = new();
     private readonly int capacity;
+
+    /// <summary>What the head may hold: half the budget, so the tail's half is always there to be filled.</summary>
+    private readonly int headCapacity;
+
+    /// <summary>What the ring holds: the rest of the budget.</summary>
+    private readonly int tailCapacity;
+
     private List<Chunk>? chunks;
     private int written;
+    private byte[]? tail;
+    private int tailStart;
+    private int tailCount;
     private long total;
     private bool truncated;
     private bool abandoned;
@@ -35,7 +49,12 @@ internal sealed class ProcessOutputCollector
         public int Count;
     }
 
-    public ProcessOutputCollector(int capacity) => this.capacity = Math.Max(0, capacity);
+    public ProcessOutputCollector(int capacity)
+    {
+        this.capacity = Math.Max(0, capacity);
+        tailCapacity = this.capacity / 2;
+        headCapacity = this.capacity - tailCapacity;
+    }
 
     /// <summary>Stores what fits and counts the rest. Only the pump calls this, so every counter has one writer.</summary>
     public void Append(ReadOnlySpan<byte> chunk)
@@ -52,7 +71,7 @@ internal sealed class ProcessOutputCollector
                 return;
             }
 
-            var room = capacity - written;
+            var room = headCapacity - written;
             if (room > 0)
             {
                 var take = Math.Min(room, chunk.Length);
@@ -60,12 +79,15 @@ internal sealed class ProcessOutputCollector
                 written += take;
                 if (take < chunk.Length)
                 {
+                    // The head is full: the rest of this chunk and everything after it belongs to the tail.
                     truncated = true;
+                    AppendTailLocked(chunk[take..]);
                 }
             }
             else
             {
                 truncated = true;
+                AppendTailLocked(chunk);
             }
 
             total += chunk.Length;
@@ -99,34 +121,115 @@ internal sealed class ProcessOutputCollector
         }
     }
 
+    /// <summary>
+    /// Keeps the newest bytes in the ring, overwriting the oldest: the cap holds the end of the stream, which is the part a
+    /// failure is read from. One rented array of <c>tailCapacity</c> and two spans per append - no shifting, no second copy.
+    /// </summary>
+    private void AppendTailLocked(ReadOnlySpan<byte> data)
+    {
+        if (tailCapacity == 0 || data.IsEmpty)
+        {
+            return;
+        }
+
+        if (data.Length >= tailCapacity)
+        {
+            // The chunk alone outlasts the whole ring: keep its last bytes and drop what it replaced.
+            tail ??= ArrayPool<byte>.Shared.Rent(tailCapacity);
+            data[^tailCapacity..].CopyTo(tail);
+            tailStart = 0;
+            tailCount = tailCapacity;
+            return;
+        }
+
+        tail ??= ArrayPool<byte>.Shared.Rent(tailCapacity);
+        var overflow = data.Length - (tailCapacity - tailCount);
+        if (overflow > 0)
+        {
+            tailStart = (tailStart + overflow) % tailCapacity;
+            tailCount -= overflow;
+        }
+
+        var at = (tailStart + tailCount) % tailCapacity;
+        var first = Math.Min(data.Length, tailCapacity - at);
+        data[..first].CopyTo(tail.AsSpan(at, first));
+        if (first < data.Length)
+        {
+            data[first..].CopyTo(tail);
+        }
+
+        tailCount += data.Length;
+    }
+
     /// <summary>The text and byte count as they stand now. A still-running pump may append more after this call, which the
     /// caller only does when it is about to abandon that pump.</summary>
     public CapturedStream Capture()
     {
         lock (gate)
         {
-            if (written == 0 || chunks is null || chunks.Count == 0)
+            if (written == 0 && tailCount == 0)
             {
                 return new CapturedStream(string.Empty, total, truncated);
             }
 
-            if (chunks.Count == 1)
-            {
-                var single = chunks[0];
-                return new CapturedStream(Decode(single.Buffer.AsSpan(0, single.Count), truncated), total, truncated);
-            }
+            // Each side is decoded on its own and the marker is text between them: joining the bytes first would put a cut
+            // UTF-8 character against the marker and hand the whole stream to the OEM decoder (an incomplete sequence is only
+            // forgiven at the very end of a buffer).
+            var head = DecodeHead();
+            var dropped = total - written - tailCount;
+            var tailText = DecodeTail();
+            var marker = truncated && dropped > 0
+                ? "\n[… output cut: " + dropped.ToString(CultureInfo.InvariantCulture) + " bytes …]\n"
+                : string.Empty;
 
-            var combined = GC.AllocateUninitializedArray<byte>(written);
-            var position = 0;
-            for (var index = 0; index < chunks.Count; index++)
-            {
-                var item = chunks[index];
-                item.Buffer.AsSpan(0, item.Count).CopyTo(combined.AsSpan(position, item.Count));
-                position += item.Count;
-            }
-
-            return new CapturedStream(Decode(combined, truncated), total, truncated);
+            return new CapturedStream(head + marker + tailText, total, truncated);
         }
+    }
+
+    /// <summary>The head bytes in order; a cut character at its end decodes as the replacement character, not as OEM text.</summary>
+    private string DecodeHead()
+    {
+        if (written == 0 || chunks is null)
+        {
+            return string.Empty;
+        }
+
+        if (chunks.Count == 1)
+        {
+            var single = chunks[0];
+            return Decode(single.Buffer.AsSpan(0, single.Count), truncated: true);
+        }
+
+        var head = GC.AllocateUninitializedArray<byte>(written);
+        var position = 0;
+        for (var index = 0; index < chunks.Count; index++)
+        {
+            var item = chunks[index];
+            item.Buffer.AsSpan(0, item.Count).CopyTo(head.AsSpan(position, item.Count));
+            position += item.Count;
+        }
+
+        return Decode(head, truncated: true);
+    }
+
+    /// <summary>The newest bytes in order, from the ring, decoded as its own buffer.</summary>
+    private string DecodeTail()
+    {
+        if (tailCount == 0 || tail is null)
+        {
+            return string.Empty;
+        }
+
+        var first = Math.Min(tailCount, tailCapacity - tailStart);
+        if (first == tailCount)
+        {
+            return Decode(tail.AsSpan(tailStart, tailCount), truncated: false);
+        }
+
+        var ordered = GC.AllocateUninitializedArray<byte>(tailCount);
+        tail.AsSpan(tailStart, first).CopyTo(ordered);
+        tail.AsSpan(0, tailCount - first).CopyTo(ordered.AsSpan(first));
+        return Decode(ordered, truncated: false);
     }
 
     /// <summary>
@@ -155,6 +258,18 @@ internal sealed class ProcessOutputCollector
             released = true;
             toReturn = chunks;
             chunks = null;
+        }
+
+        byte[]? ring;
+        lock (gate)
+        {
+            ring = tail;
+            tail = null;
+        }
+
+        if (ring is not null)
+        {
+            ArrayPool<byte>.Shared.Return(ring);
         }
 
         if (toReturn is null)

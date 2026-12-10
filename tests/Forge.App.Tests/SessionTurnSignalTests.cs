@@ -359,11 +359,11 @@ public sealed class SessionTurnSignalTests : IDisposable
             var message = Interlocked.Increment(ref calls) switch
             {
                 1 => new ChatMessage(MessageRole.Assistant,
-                    [new ToolCallBlock("context-call", ReadContextTool.Name, """{"from_turn":7,"to_turn":7}""")]),
+                    [new ToolCallBlock("context-call", ReadSessionTool.Name, """{"scope":"turns","from_turn":7,"to_turn":7}""")]),
                 2 => new ChatMessage(MessageRole.Assistant,
-                    [new ToolCallBlock("history-call", ReadHistoryTool.Name, $$"""{"from_seq":{{seq}},"to_seq":{{seq}}}""")]),
+                    [new ToolCallBlock("history-call", ReadSessionTool.Name, $$"""{"from_seq":{{seq}},"to_seq":{{seq}}}""")]),
                 3 => new ChatMessage(MessageRole.Assistant,
-                    [new ToolCallBlock("search-call", SearchContextTool.Name, """{"query":"needle"}""")]),
+                    [new ToolCallBlock("search-call", SearchSessionTool.Name, """{"query":"needle","scope":"turns"}""")]),
                 _ => new ChatMessage(MessageRole.Assistant, [new TextBlock("done")]),
             };
             foreach (var text in message.Content.OfType<TextBlock>())

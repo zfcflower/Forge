@@ -10,14 +10,14 @@ internal readonly record struct ShellCommand(
     bool HasHeredoc = false);
 
 /// <summary>
-/// Finds the simple commands a <c>bash</c> command line would run, so <see cref="BashPolicy"/> can judge each one. It is a
+/// Finds the simple commands a <c>shell</c> command line would run, so <see cref="ShellPolicy"/> can judge each one. It is a
 /// guard rail for steering the model, not a shell parser and not a sandbox: it splits on the separators every supported
 /// dialect shares (<c>; | &amp;&amp; || ( ) { }</c>, line breaks, backticks), reads quotes, peels the wrappers that only
 /// prefix another command (<c>env</c>, <c>sudo -u x</c>, <c>timeout 5</c>, <c>xargs</c>, …), looks into command
 /// substitutions (<c>$(…)</c> and backticks, also inside double quotes) and one level into <c>sh -c</c> /
 /// <c>pwsh -Command</c> / <c>cmd /c</c> payloads. What a script file or a build tool runs internally is not inspected.
 /// </summary>
-internal static class BashCommandAnalyzer
+internal static class ShellCommandAnalyzer
 {
     private const int MaxNesting = 2;
 
@@ -212,7 +212,7 @@ internal static class BashCommandAnalyzer
                 "cmd" => flag.Equals("/c", StringComparison.OrdinalIgnoreCase) || flag.Equals("/k", StringComparison.OrdinalIgnoreCase),
                 "pwsh" or "powershell" => flag.Equals("-Command", StringComparison.OrdinalIgnoreCase)
                     || flag.Equals("-c", StringComparison.OrdinalIgnoreCase),
-                // sh -c, bash -lc, sh -ec: a short-option cluster that contains c.
+                // sh -c, shell -lc, sh -ec: a short-option cluster that contains c.
                 _ => flag.Length > 1 && flag[0] == '-' && flag[1] != '-' && flag.Contains('c'),
             };
             if (matches)

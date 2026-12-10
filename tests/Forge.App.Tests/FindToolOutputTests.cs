@@ -36,6 +36,37 @@ public sealed class FindToolOutputTests : IDisposable
     }
 
     [Fact]
+    public async Task Ls_stops_at_its_own_limit_and_says_how_to_see_the_rest()
+    {
+        for (var index = 1; index <= 5; index++)
+        {
+            Make($"f{index}.txt");
+        }
+
+        var result = await new ListTool(new ToolOptions { ListMaxEntries = 4 }).InvokeAsync(
+            new ToolCall("call", "ls", """{"limit":2}"""),
+            new ToolContext("session", workspace),
+            CancellationToken.None);
+
+        Assert.False(result.IsError, result.Content);
+        // Two entries named, three left, and the way to see them - the sentence forge-io promises for ls.
+        Assert.Equal(
+            ["f f1.txt", "f f2.txt", "… (truncated: showing 2 of 5 entries; raise limit or narrow path)"],
+            result.Content.Split('\n'));
+
+        // Above the session's cap the clamp is printed, and the truncation line stops pointing at a value it already exceeded.
+        var capped = await new ListTool(new ToolOptions { ListMaxEntries = 4 }).InvokeAsync(
+            new ToolCall("call", "ls", """{"limit":999}"""),
+            new ToolContext("session", workspace),
+            CancellationToken.None);
+
+        Assert.False(capped.IsError, capped.Content);
+        Assert.Contains("… (truncated: showing 4 of 5 entries; narrow path; the limit is already at its ceiling)", capped.Content);
+        Assert.Contains("limit 999 requested, capped at 4", capped.Content);
+    }
+
+
+    [Fact]
     public async Task A_workspace_whose_every_entry_is_ignored_says_nothing_was_walked()
     {
         Make(".gitignore", "*\n");

@@ -63,7 +63,7 @@ internal sealed record SlashEntry(string Name, string Description, bool IsSkill,
         return false;
     }
 
-    /// <summary>The two tools that change git state (the write set of the <c>BashPolicy</c> git tools): the root session's alone.</summary>
+    /// <summary>The two tools that change git state (the write set of the <c>ShellPolicy</c> git tools): the root session's alone.</summary>
     private static bool IsGitWrite(string tool) => tool is "git_sync" or "git_branch";
 }
 

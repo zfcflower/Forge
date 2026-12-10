@@ -115,7 +115,7 @@ internal static class SessionHistory
             return string.Empty;
         }
 
-        builder.Append("\n\nEarlier messages are still in the session store: use search_history, read_history or read_artifact to retrieve them.");
+        builder.Append("\n\nEarlier messages are still in the session store: use search_session, read_session or read_artifact to retrieve them.");
         return builder.ToString();
     }
 

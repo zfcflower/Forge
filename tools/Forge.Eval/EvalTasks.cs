@@ -40,7 +40,7 @@ internal static partial class EvalTasks
                 return (lines[^1].Trim() == "Evaluation marker.", "last line: " + lines[^1].Trim());
             }),
         new("T5", "cross-file",
-            "Rename the method BashPolicy.FileAppPath to FileAppWord everywhere it is declared or called in src/, then make sure `dotnet build src/Forge.IO` succeeds." + Rules,
+            "Rename the method ShellPolicy.FileAppPath to FileAppWord everywhere it is declared or called in src/, then make sure `dotnet build src/Forge.IO` succeeds." + Rules,
             async (root, _) =>
             {
                 var old = CountIn(root, "src", "*.cs", @"\bFileAppPath\b");

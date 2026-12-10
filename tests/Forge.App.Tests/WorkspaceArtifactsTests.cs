@@ -230,9 +230,9 @@ public sealed class WorkspaceArtifactsTests : IDisposable
     public async Task A_shell_command_that_names_a_temporary_path_is_refused_before_it_runs(string command)
     {
         var runner = new RecordingRunner();
-        var bash = new BashTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
 
-        var result = await bash.InvokeAsync(Call(command), ContextOf(workspace), TestContext.Current.CancellationToken);
+        var result = await shell.InvokeAsync(Call(command), ContextOf(workspace), TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError, result.Content);
         Assert.Contains(WorkspaceLayout.ContextDirectory, result.Content, StringComparison.Ordinal);
@@ -254,9 +254,9 @@ public sealed class WorkspaceArtifactsTests : IDisposable
     public async Task A_shell_command_that_does_not_name_a_temporary_path_still_runs(string command)
     {
         var runner = new RecordingRunner();
-        var bash = new BashTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
 
-        var result = await bash.InvokeAsync(Call(command), ContextOf(workspace), TestContext.Current.CancellationToken);
+        var result = await shell.InvokeAsync(Call(command), ContextOf(workspace), TestContext.Current.CancellationToken);
 
         Assert.False(result.IsError, result.Content);
         Assert.Single(runner.Requests);
@@ -316,7 +316,7 @@ public sealed class WorkspaceArtifactsTests : IDisposable
     }
 
     private static ToolCall Call(string command) =>
-        new("call", "bash", JsonSerializer.Serialize(new Dictionary<string, string> { ["command"] = command }));
+        new("call", "shell", JsonSerializer.Serialize(new Dictionary<string, string> { ["command"] = command }));
 
     private static string BuildInPromptsArtifacts =>
         BuiltInPrompts.Artifacts.Replace("\r\n", "\n", StringComparison.Ordinal);

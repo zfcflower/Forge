@@ -10,8 +10,8 @@
 - 工具调用按副作用分批：连续**只读**调用并发执行，**有副作用**的调用依序逐个执行；所有结果按调用顺序写成一条 Tool 消息。
 - 审批看**本次调用的边界**加设置页 `tools` 的全局档位（「工作区授权」默认 / 「全部授权」）：读一律免问（含工作区外）；网络收发都不限制；写与执行在工作区内免问——工作区的范围包括它的 git 远端、PR 平台与配置的 MCP 服务器，远程写入不弹卡——只有参数里点名了本机上工作区外的路径（绝对路径、`~`、`..` 逃逸）才弹一张卡，允许后工具才真的越过边界；插件、MCP 与网络类工具按同一规则（批准即授权），只剩插件审批与删除确认仍必问。档位每次求值现读，改完从下一次调用生效。一文件 C# 应用的运行（`dotnet run --file`）与其他程序一样按命令行判边界、读不出的不问，细则与后果见 forge-io SPEC「运行一文件 C# 应用按命令行判边界」。
 - 取消回合时，每个待决调用都补一条“已取消”结果，历史始终合法。
-- 工具结果超过内联上限（默认 32,000 字符，设置页可调 4,000–256,000；`ls`/`find`/`bash`/web/git/MCP 等适用）时转存 Artifact（`forge.db` 的 `artifacts` 表 + `<UserData>/artifacts/<会话 id>/`），上下文里只留码点安全的头尾预览与一条收据（保留量、总行数、artifact id、可直接抄的下一步），模型用 `read_artifact` 按**行号**取回（负数从末尾数，一次最多 `OutputBudget.ReadWindowChars` 个字符，单行超窗时用 `column` 续读；只能读本会话的 artifact）。
-- 单次工具调用可被单独取消（`AgentHost.CancelToolCall`）：取消链到回合令牌、登记在整棵树共享的取消表；工具抛出的取消转成“用户取消了该调用”的错误结果写回历史，回合继续。`bash` 等进程工具会杀整棵进程树；`spawn_agent` 没有同步模式，它一律立即返回（见工具表），模型能调的 `request_review` 也一样。**模型回合里不再有等子 Agent 的阻塞路径**：还在用阻塞的 `SubAgentScheduler.SpawnAsync` 的只有自动化（`AgentHost.SpawnChildAsync`，它要的正是孩子的结论，且不发生在模型回合里）。`spawn_agent` 的子 run 刻意不链在发起它的那次调用/回合的令牌上（见下面工具表），子 run 刻意不链在发起它的那次调用/回合的令牌上（它要活过发起它的回合），只由 `subagent_stop`、所属会话的停止（按父会话取作用域，根会话停整棵树）或运行时拆除结束——拆除之后不再接受新的派生。
+- 工具结果超过内联上限（默认 32,000 字符，设置页可调 4,000–256,000；`ls`/`find`/`shell`/web/git/MCP 等适用）时转存 Artifact（`forge.db` 的 `artifacts` 表 + `<UserData>/artifacts/<会话 id>/`），上下文里只留码点安全的头尾预览与一条收据（保留量、总行数、artifact id、可直接抄的下一步），模型用 `read_artifact` 按**行号**取回（负数从末尾数，一次最多 `OutputBudget.ReadWindowChars` 个字符，单行超窗时用 `column` 续读；只能读本会话的 artifact）。
+- 单次工具调用可被单独取消（`AgentHost.CancelToolCall`）：取消链到回合令牌、登记在整棵树共享的取消表；工具抛出的取消转成“用户取消了该调用”的错误结果写回历史，回合继续。`shell` 等进程工具会杀整棵进程树；`spawn_agent` 没有同步模式，它一律立即返回（见工具表），模型能调的 `request_review` 也一样。**模型回合里不再有等子 Agent 的阻塞路径**：还在用阻塞的 `SubAgentScheduler.SpawnAsync` 的只有自动化（`AgentHost.SpawnChildAsync`，它要的正是孩子的结论，且不发生在模型回合里）。`spawn_agent` 的子 run 刻意不链在发起它的那次调用/回合的令牌上（见下面工具表），子 run 刻意不链在发起它的那次调用/回合的令牌上（它要活过发起它的回合），只由 `subagent_stop`、所属会话的停止（按父会话取作用域，根会话停整棵树）或运行时拆除结束——拆除之后不再接受新的派生。
 - 事件通道无界、不丢事件；UI 合并由 `FrameCoalescer` 完成（`DispatcherPriority.Background`，单次 flush 上限 2048 项）。
 
 ## 2.2 工具面
@@ -30,7 +30,7 @@
 | | `ls` | 只读 | 单层列目录，最多 10000 条；显式目录不套忽略规则，链接以 `l` 标记 |
 | | `find` | 只读 | 遍历 + glob（`* ? [..] ** {a,b}`，与 `copy`/`grep` 同一套引擎），最多 1000 条（上限 10000），深度上限 64，遵循完整 gitignore 语义；`include_ignored` 这一次不套忽略规则（`.git` 与链接照旧跳过） |
 | | `grep` | 只读 | 托管引擎（可选 ripgrep 加速），`glob` 收同一套模式（含 `{a,b}`），`include_ignored` 同 `find`，默认 1000 条命中，单文件 8 MiB，并发 `min(核数,8)`，正则 2 秒超时 |
-| | `bash` | 执行 | 先 Direct（参数向量、不经 shell），出现 shell 语法才走解释器；命令串的解析器是**平台的那个 shell**（Windows 上 `pwsh`，缺它时 `cmd.exe`；Unix 上 `bash`/`sh`），与工具名无关，多行或嵌套引号的命令应先写成文件；每流 512 KiB、默认超时 120 s（1–600）、全局并发 8；超时/取消杀整棵树；与内置工具重叠的命令照常运行并在结果里提示该用的工具，读（文件、git、网络）从不拒绝，写只在不持有 `write`/`edit` 时拒绝；只由只读命令和 `|` 组成的行（`cat`/`ls`/`grep`/`find`/`wc`/`diff`、PowerShell 的 `Get-ChildItem`/`Get-Content`/`Select-String` 等，可带通配符，但无重定向；`git`/`dotnet` 不算）按只读审批，工作区外也不出卡；网络命令（`curl`/`wget`/`ssh`/`scp` 等）收发都不出卡；git 只认自带子命令（别名与扩展拒绝）；读 git 与读 `gh`/`glab` 的 PR/检查/MR 命令对所有调用者开放，`gh pr|run|workflow|api` 与 `glab mr|issue|ci|api` 的写操作一律拒绝（出货是 App 的动作、合并是人的决定，bash 不是绕过去的路），git 写要求持有 `git_*` 工具，切分支与拉推仍归 `git_branch`/`git_sync`;只过滤管道输入的 `grep/head/tail` 放行；非廉价命令按工作区串行（等锁不计超时）；子进程的 `TMPDIR`/`TMP`/`TEMP` 指向本会话的 `.forge/context/_work/<sessionId>`，系统临时目录本身仍拒绝点名 |
+| | `shell` | 执行 | 先 Direct（参数向量、不经 shell），出现 shell 语法才走解释器；命令串的解析器是**平台的那个 shell**（Windows 上 `pwsh`，缺它时 `cmd.exe`；Unix 上 `bash`/`sh`），与工具名无关，多行或嵌套引号的命令应先写成文件；每流 512 KiB、默认超时 120 s（1–600）、全局并发 8；超时/取消杀整棵树；与内置工具重叠的命令照常运行并在结果里提示该用的工具，读（文件、git、网络）从不拒绝，写只在不持有 `write`/`edit` 时拒绝；只由只读命令和 `|` 组成的行（`cat`/`ls`/`grep`/`find`/`wc`/`diff`、PowerShell 的 `Get-ChildItem`/`Get-Content`/`Select-String` 等，可带通配符，但无重定向；`git`/`dotnet` 不算）按只读审批，工作区外也不出卡；网络命令（`curl`/`wget`/`ssh`/`scp` 等）收发都不出卡；git 只认自带子命令（别名与扩展拒绝）；读 git 与读 `gh`/`glab` 的 PR/检查/MR 命令对所有调用者开放，`gh pr|run|workflow|api` 与 `glab mr|issue|ci|api` 的写操作一律拒绝（出货是 App 的动作、合并是人的决定，shell 不是绕过去的路），git 写要求持有 `git_*` 工具，切分支与拉推仍归 `git_branch`/`git_sync`;只过滤管道输入的 `grep/head/tail` 放行；非廉价命令按工作区串行（等锁不计超时）；子进程的 `TMPDIR`/`TMP`/`TEMP` 指向本会话的 `.forge/context/_work/<sessionId>`，系统临时目录本身仍拒绝点名 |
 | 会话 | `todo` | 读/写按参数 | 6 种操作：`list`/`add`/`update`/`remove`/`promote`/`plan_summary_get`；写操作先确认条目属于本会话；计划摘要随 `add`/`update` 的 `text` 写入 |
 | | `set_title` | 写 | 仅在会话首轮可命名；用户改名永久优先，只写 `sessions.title_source`，不动分支与目录 |
 | | `ask_user` | 只读 | 仅在宿主提供问题处理器时注册；问题卡（关于/选项/自由文本/选项补充）；支持多选 min/max |
@@ -41,10 +41,8 @@
 | | `subagent_stop` | 只读 | 只取消该子 Agent，待决工具补 `Cancelled.`，父收到非错误结果 |
 | | `request_review` | 只读 | 派生 Reviewer 评审变更集，**后台跑、立即返回**；结论行、`reviewed:` 行与 Reviewer 原文以回执消息回来；带 `step_id` 时报告到达前步骤门禁拒标 done；结论落 `reviews.db`（见 2.7） |
 | | `models` | 只读 | 列已连接提供商的模型与各自接受的思考档位（隐藏模型不列，`provider` 可收窄，单次上限 400 行） |
-| 检索 | `search_history` | 只读 | 全文检索历史消息（FTS5）；命中行给 seq、score 与匹配片段 |
-| | `read_context` | 只读 | 按轮区间取回**托管上下文的 entry 原文**（任务 + 回复 + 收据，折叠块的 `retrieve:` 行即用法）；一次最多 50 轮，装不下时按条目边界分页并给可直接照抄的 `next` 指针 |
-| | `search_context` | 只读 | 全文检索历史轮的原文（任务与回复），命中给轮号、seq 范围与匹配片段 |
-| | `read_history` | 只读 | 按 seq 区间取回**原始消息**（entry 收据里的 `seq` 字段、折叠块的 `originals:` 行，或轮内收回注记里的调用即用法），头行回显轮号；按条目边界分页（budget 与转存阈值同值）并给 `next` 指针，一次回答硬上限 200,000 字符，单条超 budget 转 Artifact 分片读 |
+| 检索 | `read_session` | 只读 | 按区间取回本会话自己的过去，`scope` 选单位：`turns`（按轮区间取回**托管上下文的 entry 原文**——任务 + 回复 + 收据，折叠块的 `retrieve:` 行即用法，一次最多 50 轮）或 `messages`（默认，按 seq 区间取回**原始消息**——收据的 `seq` 字段、折叠块的 `originals:` 行或轮内收回注记即用法，头行回显轮号）。两个 scope 都按条目边界分页（budget 与转存阈值同值）并给可直接照抄的 `next` 指针，一次回答硬上限 200,000 字符，单条超 budget 转 Artifact 分片读 |
+| | `search_session` | 只读 | 全文检索本会话：`scope: turns` 查历史轮的原文（任务与回复，命中给轮号、seq 范围与片段），`scope: messages`（默认）查历史消息（FTS5，命中给 seq、score 与匹配片段） |
 | | `read_artifact` | 只读 | 读回超长输出转存的 Artifact（不可关闭）：`offset` 是 1-based 行号（负数从末尾数），一次最多 `OutputBudget.ReadWindowChars` 个字符，单行超窗时用 `column` 续读；只能读本会话的 artifact |
 | Web | `web_fetch` | 只读 | 只取 http/https；默认拒绝回环/私网/链路本地；手动跟随最多 5 跳、每跳重查；正文上限 5 MB、30 秒超时；HTML 转纯文本 |
 | | `web_search` | 只读 | 后端 Exa（无密钥走公共 MCP，默认）/ Tavily / DeepSeek（可用模型提供商的密钥）/ Brave / SearXNG；无可用后端时工具不注册；后端工厂每次调用现取 |
@@ -55,7 +53,7 @@
 | | `review_comment_resolve` | 写 | `apply` 关闭、`push_back` 置待裁决、`clarify` 置等你回答；草稿不可答复 |
 | 规格 | `spec_get` `spec_graph` `spec_validate` | 只读 | 读单节点与链接、走图、校验悬挂链接与重复 id；仅当编排开启或工作区已有带 `id` 的规格时注册（会话启动时一次性决定）；规格的查找与修改用 `grep`/`edit` |
 | 扩展编写 | `extension_list` | 只读 | 列出已装与待决扩展 |
-| | `extension_create` `extension_update` | 写 | 同一 schema；暂存草稿并提交审批卡，阻塞到用户决定 |
+| | `extension_stage` | 写 | 一个工具两种意图：`mode: create`（默认，id 不存在才通过）或 `mode: update`（替换已装版本，id 必须存在）；暂存草稿并提交审批卡，阻塞到用户决定 |
 | | `extension_disable` `extension_delete` | 写 | 禁用 / 永久封锁（同 id+version 删除后不可恢复） |
 | codemode | `run_code` | 执行 | 不内联工具名与 schema（脚本里 `Tools.List()`/`Tools.Describe()` 按需取）；脚本面只有白名单引用（无 `System.IO`/`System.Net`），作用面就是那些内层调用，它们逐次按边界判定；见 11 |
 | MCP | `<server>__<tool>` | 默认执行；服务器声明 `readOnlyHint` 或配置 `readOnlyTools` 的是只读 | 服务器工具适配器，审批卡显示服务器段 |
@@ -65,7 +63,7 @@
 
 ### 工具开关与热加载
 
-- `settings.json` 的 `preferences.toolsDisabled` 是开关集合（去空白、去重、按序数排序，为空不写）；五个检索工具（`read_artifact`、`read_history`、`read_context`、`search_history`、`search_context`）、三个子 Agent 控制工具、`skill` 与 `message_session` 是必需项，写了也忽略——前五个是会话自己的过去，harness 会把模型直接指到其中三个，另两个是子 Agent 自己找轮号与 seq 区间的路。
+- `settings.json` 的 `preferences.toolsDisabled` 是开关集合（去空白、去重、按序数排序，为空不写）；三个检索工具（`read_artifact`、`read_session`、`search_session`）、三个子 Agent 控制工具、`skill` 与 `message_session` 是必需项，写了也忽略——前两个是会话自己的过去，harness 会把模型直接指到它们，`search_session` 是子 Agent 自己找轮号与 seq 区间的路。
 - `spawn_agent` 与 `request_review` 各按自己在允许清单里的条目开关；不再有“允许派生 Agent”总开关。
 - 工具面是可替换快照（`ToolSurface`：版本 + 注册表，`Volatile` 读）：版本未变复用同一 `Definitions` 数组，提示词缓存不破；集合没变时不发布。批准后的下一次模型请求就能看到新工具。
 - 某个 Agent 下一次请求会收到哪些工具，只由 `AgentHost.SelectTools(定义, 深度, 是否用户驱动的会话)` 回答（白名单、深度与 `extension_*` 规则的一次应用），资源窗口与 `PrefixFingerprint` 都读它；`AgentHost.AllTools` 仍是宿主级注册表（含已禁用），不能当成某个会话的工具面——同一个根下所有标签共用一个宿主，按它统计会让根与 Agent 会话显示成同一张表。设置页 `tools` 分区的目录是应用级清单（`ToolCatalog.Describe`，组合根算出来），不读宿主，也不随会话变。
@@ -73,7 +71,7 @@
 
 ## 2.3 子 Agent
 
-- 内置四种：**Scout**（只读侦察，read/grep/find/ls + `web_search`/`web_fetch`）、**Worker**（实现一个任务，加 edit/write/copy/move/delete/bash + 两个 web 工具）、**Plan**（只读产出有序计划，同样带两个 web 工具）、**Reviewer**（只读评审，多一个只读 `git_diff`，**不带** web 工具——抓来的网页是不可信输入，不进结论）。模型与思考强度可分别设置。
+- 内置四种：**Scout**（只读侦察，read/grep/find/ls + `web_search`/`web_fetch`）、**Worker**（实现一个任务，加 edit/write/copy/move/delete/shell + 两个 web 工具）、**Plan**（只读产出有序计划，同样带两个 web 工具）、**Reviewer**（只读评审，多一个只读 `git_diff`，**不带** web 工具——抓来的网页是不可信输入，不进结论）。模型与思考强度可分别设置。
 - 生成：`spawn_agent` 按 `<kind>-<n>` 登记实例，同类型共享稳定提示词前缀以命中缓存；同类型实例可按 id 续跑（当前未在运行）。可选 `model`/`provider`/`thinking` 只作用于这一次派生：`models` 给出确切 id 与接受档位，解析器绝不猜（多命中一律列候选），thinking 夹到模型接受档并在回执注明，覆盖不写设置、与 `resume_id` 互斥。
 - 并发与深度：嵌套深度上限 2；整棵树的活跃 Agent 数默认 4，可在 `agents` 分区调到 1–16（扩容立即唤醒排队中的 Agent，缩容不打断已在跑的一轮）；父 Agent 等子结果时交还名额，避免嵌套死锁。
 - 生命周期事件：`Started`（父发出）→ 仅在确实等名额时 `Queued` → `Running` → 每个 run 恰一次 `Finished`（含异常与父取消；父取消记 `Stopped "parent cancelled"`）。用量是本 run 增量，耗时从 spawn 起算（含排队）。
@@ -81,7 +79,7 @@
 - 树上的子 Agent 行有两个来源：存储里按 `parent_session_id` 推出的历史行（重启后也在），与会话加载后的实时名单（带运行状态）；状态从最后几条存储消息推断，推不出显示“已结束”，不把未知当完成。
 - 结束的子 Agent 收进底部组“SubAgents 历史 (n)”，可只读重放；没有运行/排队/已结束条目时整块从布局中移除。
 - **Agent 会话**：用户在活动根会话下手动增加的子会话（种类在项目树的「新建 Agent 会话」二级菜单里选定，之后固定），跑在**根会话的 `AgentHost`** 里（共用工具面、审批处理、取消表、树内并发名额与限速）；存储形态与模型派生的子 Agent 相同（`parent_session_id` = 根、深度 1、初始上下文空白），区别只在**由用户驱动**。两条隔离是机械的：用户所有的实例不进模型可见名单，`spawn_agent` 续跑与 `subagent_steer`/`subagent_followup`/`subagent_stop` 对它一律按未知 id 处理；深度同为 1，可再派生一层（深度 2 的不能再派生）。在根标签按停止**连带停**它名下的回合与已投递未开跑的消息，子会话标签的停止只停自己。
-- **`message_session`**：根与它的 Agent 会话之间唯一的通道。**没有授权表**：目标只要在同一棵树里、仍是活动会话、名字能唯一解析就能收（从输入框 `@` 弹层点选只决定本轮要不要给模型一段投递注记，不产生任何许可）。调用是**纯异步投递**：立刻返回“已投递 #n / 已排队 #n”并明说“未完成，你现在没有结果”。回执是发起方的**下一个任务**：空闲立刻起一轮、忙则排在当前回合之后；那一轮照常带投递工具但调用会被拒，所以 A 投→B 回→A 再投递不会变成无人看管的循环。**回程回执**（定稿）：对方一轮结束——完成、失败、被停止都算——向发起方写一条结构化消息：头行（回复编号、来自谁、状态、指回发起方那条派发的 `read_history` 指针）、改动行（`N 个文件 (+a/−b)`，取该轮检查点）、报告行（对方最终回复原文，**上限 4000 字符/250 行**，超出转 artifact 并附 `完整报告: <id> · read_artifact {"artifact_id":"<id>"}`，复用 `read_artifact`），**不带工具调用清单**。状态必填：失败/停止也发回执，否则发起方只能把“没有消息”当成功。送达时机：发起方空闲就作为它自己的新回合开始，忙则排在当前回合之后；窗口不能跑它时写库，重开按回执回放。投递本身不弹审批卡，对方回合内的工具调用照常审批；目标只读时直接报错。**双向都能发起**：根可以投给它的 Agent 会话，Agent 会话也可以投给它的根，不需要事先点名。
+- **`message_session`**：根与它的 Agent 会话之间唯一的通道。**没有授权表**：目标只要在同一棵树里、仍是活动会话、名字能唯一解析就能收（从输入框 `@` 弹层点选只决定本轮要不要给模型一段投递注记，不产生任何许可）。调用是**纯异步投递**：立刻返回“已投递 #n / 已排队 #n”并明说“未完成，你现在没有结果”。回执是发起方的**下一个任务**：空闲立刻起一轮、忙则排在当前回合之后；那一轮照常带投递工具但调用会被拒，所以 A 投→B 回→A 再投递不会变成无人看管的循环。**回程回执**（定稿）：对方一轮结束——完成、失败、被停止都算——向发起方写一条结构化消息：头行（回复编号、来自谁、状态、指回发起方那条派发的 `read_session` 指针）、改动行（`N 个文件 (+a/−b)`，取该轮检查点）、报告行（对方最终回复原文，**上限 4000 字符/250 行**，超出转 artifact 并附 `完整报告: <id> · read_artifact {"artifact_id":"<id>"}`，复用 `read_artifact`），**不带工具调用清单**。状态必填：失败/停止也发回执，否则发起方只能把“没有消息”当成功。送达时机：发起方空闲就作为它自己的新回合开始，忙则排在当前回合之后；窗口不能跑它时写库，重开按回执回放。投递本身不弹审批卡，对方回合内的工具调用照常审批；目标只读时直接报错。**双向都能发起**：根可以投给它的 Agent 会话，Agent 会话也可以投给它的根，不需要事先点名。
 - **`write` 覆盖检查**：每个 Agent 实例一份内存读取记录（`路径 → (长度, mtime)`，由 `read` 记录），`write` 覆盖已存在文件时在路径门内比对，没读过或已被改则报错不写；`edit`/`append` 不检查，但只在“编辑前磁盘状态与本 Agent 记录一致”时才更新记录；记录不设上限、不落盘，实例重建即清空。完整规则见 `src/Forge.IO/SPEC.md`「`write` 覆盖检查」，热路径须给基准数据。
 
 ## 2.4 插话、排队、转弯、停止
@@ -100,10 +98,10 @@
 - 缓存:兼容/Responses 协议的请求默认带 `prompt_cache_key`(lineage 根)与 `prompt_cache_retention`;拒绝这两个字段的端点由适配器一次性降级记住,之后不再发。
 - 预算 `U = W − R`（窗口减输出预留）：回合首请求用触发线，回合内用回合内线（默认都是 85%，过线时的轮内收缩见 forge-core「轮内收缩」）。**没有目标线**——折一次就折到底。
 - 过线时把除最新 N 轮以外的**已结算**轮全部折进指针块（N 默认 3，设置里可调 1–10）。折叠不花模型调用，一次折到底与折一半代价相同，而折得越深下一次折叠越晚——所以不设“折到百分之几”。折叠 = 一次单调 `folded` 标记 + 一次重渲染，**零模型调用、零摘要**。
-- 指针块固定三行：`[compacted: turns a–b · seq x–y · n turns · body not in context]` / `retrieve: read_context {"from_turn":…,"to_turn":…}` / `originals: read_history {"from_seq":…,"to_seq":…}`。`body not in context` 说明这些轮的正文已不在上下文里，两个 lookup 就是取回入口。它**不聚合任何内容**——聚合“做完了什么”会变成变相摘要，而它过去聚合的 `unresolved` 已随状态节一起删除；entry 也不承载“每轮记忆字段”，持久信息由回复本身与仓库（SPEC / TODO / `reports/`）承担。
+- 指针块固定三行：`[compacted: turns a–b · seq x–y · n turns · body not in context]` / `retrieve: read_session {"scope":"turns","from_turn":…,"to_turn":…}` / `originals: read_session {"from_seq":…,"to_seq":…}`。`body not in context` 说明这些轮的正文已不在上下文里，两个 lookup 就是取回入口。它**不聚合任何内容**——聚合“做完了什么”会变成变相摘要，而它过去聚合的 `unresolved` 已随状态节一起删除；entry 也不承载“每轮记忆字段”，持久信息由回复本身与仓库（SPEC / TODO / `reports/`）承担。
 - 回合内撞窗口：折到只留最新 1 轮后重发一遍（普通折叠仍按配置的 N 轮）；仍不够（本回合自身超窗口）按原错误失败。没有第二级压缩。
 - 手动 `/compact`：折叠到只剩最新 N 轮，忽略阈值与开关，不再接受“关注点”（折叠是确定性的，没有可steer的余地）；命令词必须整词匹配，`/compact` 后跟任何文本（含 `/compactfoo`）都不算命令，按普通消息发出。
-- 找回：entry 收据里的 `seq` 与折叠块的 `originals:` 指向 `read_history`；超过内联上限的工具输出仍在 artifact 里，用 `read_artifact`。`read_context` 取回被折叠轮的 entry，`search_context` 查 `turn_ledger` 的全文索引。
+- 找回：entry 收据里的 `seq` 与折叠块的 `originals:` 指向 `read_session`（`messages` scope）；超过内联上限的工具输出仍在 artifact 里，用 `read_artifact`。折叠轮的 entry 用 `read_session` 的 `turns` scope 取回，`turn_ledger` 的全文索引用 `search_session` 的 `turns` scope 查。
 - 旧会话（无 ledger 行，或宿主没配 ledger）继续走 `summaries` 摘要视图 + 原始尾部；新会话不再写摘要。摘要级与收据级的代码、`compaction.summarizer` 槽位都随本变更删除。
 - 计划摘要（`plan_summaries`）与此无关，另存：每次替换把旧文本记一条修订，每会话保留最新 50 条。
 
@@ -209,7 +207,7 @@
 
 - **没有契约节**：模型回复是自由格式，稳定前缀里只有 `# System` → 全局/项目 Agent → `# Role`，账本不再往前缀里追加任何模板。
 - **答案不被改写**：回复原样交付（只 `Trim()`），不回退重生成；`TurnLedgerStatus` 只说明这一轮怎么结束（`settled`/`cancelled`/`failed`/`limit`/`stalled`），没有“模板校验状态”这一层。
-- **证据由 harness 生成**：每轮结束的收据是 `tool` 角色里的一条 JSON——`{"turn":3,"seq":"9-14","reads":[…],"writes":[…],"specs":[…],"messages":[…],"end":…}`。`turn` 是 `read_context` 的 `from_turn`，`seq` 是 `read_history` 的 `from_seq`/`to_seq`（模型看不到也写不了 seq，整条由代码生成）；`reads`/`writes` 是读过与改过的文件（`writes` 含命令的工作树差异，口径见 [16](16-context-compaction.md) 与 forge-core「收据的键」）；`messages` 是轮内其它 user 消息的预览，`end` 只在这轮不是自己结束时出现。
+- **证据由 harness 生成**：每轮结束的收据是 `tool` 角色里的一条 JSON——`{"turn":3,"seq":"9-14","reads":[…],"writes":[…],"specs":[…],"messages":[…],"end":…}`。`turn` 是 `read_session`（`turns` scope）的 `from_turn`，`seq` 是它（`messages` scope）的 `from_seq`/`to_seq`（模型看不到也写不了 seq，整条由代码生成）；`reads`/`writes` 是读过与改过的文件（`writes` 含命令的工作树差异，口径见 [16](16-context-compaction.md) 与 forge-core「收据的键」）；`messages` 是轮内其它 user 消息的预览，`end` 只在这轮不是自己结束时出现。
 - **账本不存判定**：进度状态的权威源是 TODO 面板的 `todos` 表；账本的状态只有"轮在跑/轮已结束"，再存一份进度或一个自评词只会与面板分叉。
 - **一轮一行**：轮开始写 `pending`，轮末原地 settle；`(session_id, turn_sequence)` 是主键。异常轮（取消、失败、无进展收尾）由 harness 按轮结局写终态，不要求模型配合。
 - **台账即上下文**：ledger 不再是旁路记录——模型的历史区就是它的渲染结果（见 2.5）。异常轮（取消/失败/limit/stalled）照旧交付答案，但它们的 entry 仍进上下文，那是模型那一轮实际说过的话。

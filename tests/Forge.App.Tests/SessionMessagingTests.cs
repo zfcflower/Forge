@@ -543,7 +543,7 @@ public sealed class SessionMessagingTests
         await ownTurn.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
 
         var answered = await receipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
-        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_history {\"from_seq\":7,\"to_seq\":7}]", Header(answered));
+        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"from_seq\":7,\"to_seq\":7}]", Header(answered));
         // The user's turn and the delivery's: two model calls, in that order.
         Assert.Equal(2, harness.Provider.Calls);
     }
@@ -576,8 +576,8 @@ public sealed class SessionMessagingTests
         var stoppedHeader = $"状态:已停止({RootStopReason})";
         var first = Assert.Single(receipts, receipt => receipt.StartsWith("[会话回复 #1 ·", StringComparison.Ordinal));
         var second = Assert.Single(receipts, receipt => receipt.StartsWith("[会话回复 #2 ·", StringComparison.Ordinal));
-        Assert.Equal($"[会话回复 #1 · 来自 Worker · {stoppedHeader} · 回你投递的: read_history {{\"from_seq\":7,\"to_seq\":7}}]", Header(first));
-        Assert.Equal($"[会话回复 #2 · 来自 Worker · {stoppedHeader} · 回你投递的: read_history {{\"from_seq\":7,\"to_seq\":7}}]", Header(second));
+        Assert.Equal($"[会话回复 #1 · 来自 Worker · {stoppedHeader} · 回你投递的: read_session {{\"from_seq\":7,\"to_seq\":7}}]", Header(first));
+        Assert.Equal($"[会话回复 #2 · 来自 Worker · {stoppedHeader} · 回你投递的: read_session {{\"from_seq\":7,\"to_seq\":7}}]", Header(second));
         Assert.Contains("\n改动: 0 个文件 (+0/−0)", first);
         Assert.Contains("\n改动: 0 个文件 (+0/−0)", second);
 
@@ -587,7 +587,7 @@ public sealed class SessionMessagingTests
         await harness.Endpoint.TurnEnded.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
         Assert.False((await SendAsync(harness, RootContext(harness), "Worker", "third message")).IsError);
         var thirdReceipt = await third.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
-        Assert.Equal("[会话回复 #3 · 来自 Worker · 状态:完成 · 回你投递的: read_history {\"from_seq\":7,\"to_seq\":7}]", Header(thirdReceipt));
+        Assert.Equal("[会话回复 #3 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"from_seq\":7,\"to_seq\":7}]", Header(thirdReceipt));
         Assert.Contains("\n改动: 2 个文件 (+5/−3)", thirdReceipt);
         Assert.Contains("报告: model turn completed", thirdReceipt);
         Assert.Equal(2, harness.Provider.Calls);
@@ -619,7 +619,7 @@ public sealed class SessionMessagingTests
         harness.Provider.ReleaseBlockedTurn();
 
         var answered = await first.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
-        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_history {\"from_seq\":7,\"to_seq\":7}]", Header(answered));
+        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"from_seq\":7,\"to_seq\":7}]", Header(answered));
         Assert.Contains("报告: model turn completed", answered);
 
         // The disposal owns the messenger, not the sessions: a delivery that starts afterwards runs on the fresh
@@ -627,7 +627,7 @@ public sealed class SessionMessagingTests
         var second = NextReceiptOf(harness, "#2");
         Assert.False((await SendAsync(harness, RootContext(harness), "Worker", "second message")).IsError);
         var secondReceipt = await second.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
-        Assert.Equal("[会话回复 #2 · 来自 Worker · 状态:完成 · 回你投递的: read_history {\"from_seq\":7,\"to_seq\":7}]", Header(secondReceipt));
+        Assert.Equal("[会话回复 #2 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"from_seq\":7,\"to_seq\":7}]", Header(secondReceipt));
     }
 
     [Fact]
@@ -656,9 +656,9 @@ public sealed class SessionMessagingTests
         var first = Assert.Single(
             harness.Endpoint.Receipts,
             receipt => receipt.StartsWith("[会话回复 #1 ·", StringComparison.Ordinal));
-        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_history {\"from_seq\":7,\"to_seq\":7}]", Header(first));
+        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"from_seq\":7,\"to_seq\":7}]", Header(first));
         Assert.Equal(
-            "[会话回复 #2 · 来自 Worker · 状态:失败(会话已归档或不存在（目标会话）) · 回你投递的: read_history {\"from_seq\":7,\"to_seq\":7}]",
+            "[会话回复 #2 · 来自 Worker · 状态:失败(会话已归档或不存在（目标会话）) · 回你投递的: read_session {\"from_seq\":7,\"to_seq\":7}]",
             Header(refused));
 
         // Refused by the recheck, not by the send: no checkpoint was opened for #2 and the model was never called for it.
@@ -692,7 +692,7 @@ public sealed class SessionMessagingTests
 
         // #1 had already started, so it finishes and answers.
         var first = await harness.Endpoint.FirstReceipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
-        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_history {\"from_seq\":7,\"to_seq\":7}]", Header(first));
+        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"from_seq\":7,\"to_seq\":7}]", Header(first));
 
         // Anchor on the drop itself instead of assuming it already happened: the drop logs one line, and waiting for it is
         // what makes the negative assertions below mean something (archiving the root kills the tree's grants, so no other
@@ -738,10 +738,10 @@ public sealed class SessionMessagingTests
         };
         harness.Provider.ReleaseBlockedTurn();
         var first = await harness.Endpoint.FirstReceipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
-        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_history {\"from_seq\":7,\"to_seq\":7}]", Header(first));
+        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"from_seq\":7,\"to_seq\":7}]", Header(first));
 
         var second = await secondReceipt.Task.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
-        Assert.Equal("[会话回复 #2 · 来自 Worker · 状态:失败(发起会话无法读取) · 回你投递的: read_history {\"from_seq\":7,\"to_seq\":7}]", Header(second));
+        Assert.Equal("[会话回复 #2 · 来自 Worker · 状态:失败(发起会话无法读取) · 回你投递的: read_session {\"from_seq\":7,\"to_seq\":7}]", Header(second));
         Assert.True(reads.Failures > 0);
         Assert.DoesNotContain(harness.Endpoint.Requests, request => request.Message == "second message");
         Assert.Equal(1, harness.Provider.Calls);
@@ -798,7 +798,7 @@ public sealed class SessionMessagingTests
 
         var receipt = await harness.Endpoint.FirstReceipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
         Assert.Equal(
-            "[会话回复 #1 · 来自 Root · 状态:失败(the root session has no open view) · 回你投递的: read_history {\"from_seq\":7,\"to_seq\":7}]",
+            "[会话回复 #1 · 来自 Root · 状态:失败(the root session has no open view) · 回你投递的: read_session {\"from_seq\":7,\"to_seq\":7}]",
             Header(receipt));
     }
 
@@ -828,7 +828,7 @@ public sealed class SessionMessagingTests
 
         var receipt = await harness.Endpoint.FirstReceipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
         Assert.Equal(
-            "[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_history {\"from_seq\":7,\"to_seq\":7}]\n改动: 2 个文件 (+5/−3)\n报告: finished",
+            "[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"from_seq\":7,\"to_seq\":7}]\n改动: 2 个文件 (+5/−3)\n报告: finished",
             receipt);
         Assert.Single(harness.Endpoint.Receipts);
     }
@@ -858,7 +858,7 @@ public sealed class SessionMessagingTests
         // shape a rewrite would carry ("状态:已停止…" and 0 changed files).
         harness.Endpoint.ReleaseChanges();
         Assert.Equal(
-            "[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_history {\"from_seq\":7,\"to_seq\":7}]\n改动: 2 个文件 (+5/−3)\n报告: finished report",
+            "[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"from_seq\":7,\"to_seq\":7}]\n改动: 2 个文件 (+5/−3)\n报告: finished report",
             await receipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken));
 
         // One delivery, one receipt: the stop must not leave a second line next to the real one.
@@ -903,7 +903,7 @@ public sealed class SessionMessagingTests
 
         var kept = Assert.Single(stored, message => ReceiptText(message).StartsWith("[会话回复 #1 ·", StringComparison.Ordinal));
         var expected =
-            "[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_history {\"from_seq\":7,\"to_seq\":7}]\n改动: 2 个文件 (+5/−3)\n报告: finished report";
+            "[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"from_seq\":7,\"to_seq\":7}]\n改动: 2 个文件 (+5/−3)\n报告: finished report";
         Assert.Equal(expected, ReceiptText(kept));
         // The live instance got it too: the very next turn of the root reads it as an ordinary user message.
         Assert.Contains(harness.Root.History, message => message.Content.OfType<TextBlock>().Any(block => block.Text == expected));
@@ -968,7 +968,7 @@ public sealed class SessionMessagingTests
         await inTurn.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
 
         const string Receipt =
-            "[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_history {\"from_seq\":7,\"to_seq\":7}]\n改动: 0 个文件 (+0/−0)\n报告: done";
+            "[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"from_seq\":7,\"to_seq\":7}]\n改动: 0 个文件 (+0/−0)\n报告: done";
         await harness.Host.AppendSessionMessageAsync(
             harness.Root.SessionId,
             Receipt,
@@ -1047,16 +1047,16 @@ public sealed class SessionMessagingTests
     {
         var complete = SessionReplies.Build("7", "Worker", SessionReplyStatus.Completed, null, 41, 2, 5, 3, "done");
         Assert.Equal(
-            "[会话回复 #7 · 来自 Worker · 状态:完成 · 回你投递的: read_history {\"from_seq\":41,\"to_seq\":41}]\n改动: 2 个文件 (+5/−3)\n报告: done",
+            "[会话回复 #7 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"from_seq\":41,\"to_seq\":41}]\n改动: 2 个文件 (+5/−3)\n报告: done",
             complete);
         Assert.Equal(3, complete.Split('\n').Length);
 
         var failed = SessionReplies.Build("8", "Worker", SessionReplyStatus.Failed, "disk\nwrite failed", 7, 0, 0, 0, "partial");
-        Assert.Equal("[会话回复 #8 · 来自 Worker · 状态:失败(disk write failed) · 回你投递的: read_history {\"from_seq\":7,\"to_seq\":7}]", failed.Split('\n')[0]);
+        Assert.Equal("[会话回复 #8 · 来自 Worker · 状态:失败(disk write failed) · 回你投递的: read_session {\"from_seq\":7,\"to_seq\":7}]", failed.Split('\n')[0]);
         Assert.Equal(3, failed.Split('\n').Length);
 
         var stopped = SessionReplies.Build("9", "Worker", SessionReplyStatus.Stopped, "user stopped", 7, 0, 0, 0, "partial");
-        Assert.Equal("[会话回复 #9 · 来自 Worker · 状态:已停止(user stopped) · 回你投递的: read_history {\"from_seq\":7,\"to_seq\":7}]", stopped.Split('\n')[0]);
+        Assert.Equal("[会话回复 #9 · 来自 Worker · 状态:已停止(user stopped) · 回你投递的: read_session {\"from_seq\":7,\"to_seq\":7}]", stopped.Split('\n')[0]);
         Assert.Equal(3, stopped.Split('\n').Length);
 
         // A delivery with no dispatch message of its own (a host or a seam started it): nothing to point at, so the field is
@@ -1067,7 +1067,7 @@ public sealed class SessionMessagingTests
 
         // A background child's receipt names the parent's own dispatch call the same way, under the field it calls the task.
         Assert.Equal(
-            "[会话回复 · 子 Agent Worker (Worker-3) · 状态:完成 · 任务: read_history {\"from_seq\":52,\"to_seq\":52}]",
+            "[会话回复 · 子 Agent Worker (Worker-3) · 状态:完成 · 任务: read_session {\"from_seq\":52,\"to_seq\":52}]",
             SessionReplies.BuildChildReport("Worker", "Worker-3", SessionReplyStatus.Completed, null, 52, 0, 0, 0, "done").Split('\n')[0]);
     }
 
@@ -1209,7 +1209,7 @@ public sealed class SessionMessagingTests
     public void Blank_artifact_ids_are_omitted_or_rejected_and_newline_ids_are_flattened()
     {
         var blank = SessionReplies.Build("1", "Worker", SessionReplyStatus.Completed, null, 7, 0, 0, 0, "short report", " \t\n ");
-        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_history {\"from_seq\":7,\"to_seq\":7}]\n改动: 0 个文件 (+0/−0)\n报告: short report", blank);
+        Assert.Equal("[会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"from_seq\":7,\"to_seq\":7}]\n改动: 0 个文件 (+0/−0)\n报告: short report", blank);
         Assert.Throws<ArgumentException>(() => SessionReplies.Build(
             "2", "Worker", SessionReplyStatus.Completed, null, 7, 0, 0, 0,
             new string('x', SessionReplies.ReportCharLimit + 1), "  \n\t"));

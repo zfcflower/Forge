@@ -1200,8 +1200,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// <summary>
     /// Automatic folding before a request (forge-core "托管上下文"): when the managed history is over the line, the oldest
     /// entries are absorbed into the fold block - one UPDATE of the fold range, then one re-render. No model call, no
-    /// summary, no loss of any stored fact: the folded turns stay readable through <c>read_context</c> and their raw
-    /// messages through <c>read_history</c>. The turn in flight is untouched: its raw exchange is what the model is working
+    /// summary, no loss of any stored fact: the folded turns stay readable through <c>read_session</c>'s turns scope and their raw
+    /// messages through its messages scope. The turn in flight is untouched: its raw exchange is what the model is working
     /// with, and folding only ever removes finished turns from the view.
     /// </summary>
     private async ValueTask<(bool Elided, int? ContextTokens)> FoldIfNeededAsync(
@@ -1293,7 +1293,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// <summary>
     /// Folds every settled turn but the newest <paramref name="keepRecentTurns"/>, and answers the resulting size - a fold costs
     /// nothing but the entry text it stops carrying, so there is no reason to stop early: every turn kept back is one more turn
-    /// that has to be read back with <c>read_context</c>, and every fold event rewrites the request prefix. The fold range only
+    /// that has to be read back with <c>read_session</c> (scope turns), and every fold event rewrites the request prefix. The fold range only
     /// grows (the store's UPDATE is monotonic), so a later turn never unfolds what an earlier one folded.
     /// </summary>
     private async ValueTask<int> FoldAsync(AgentInstance instance, int current, int keepRecentTurns, CancellationToken ct)
@@ -1428,7 +1428,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// <summary>
     /// The fold an overflow forces: every settled turn but the newest one, then the turn in flight's shrink, then the caller
     /// resends once. One turn, not the configured count: this is the one fold that has to free as much as it can (the dropped
-    /// turns stay readable through <c>read_context</c>), and the alternative to freeing it is a refused request. False when
+    /// turns stay readable through <c>read_session</c>'s turns scope), and the alternative to freeing it is a refused request. False when
     /// nothing moved - the request itself is what does not fit.
     /// </summary>
     private async Task<(bool Resend, bool Elided, int ContextTokens)> FoldAfterOverflowAsync(
@@ -1870,20 +1870,20 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
     internal static string ScriptOnlyMessage(string name) =>
         $"'{name}' is not a direct tool in this session: call it inside run_code - the built-in tools as one-line calls such as "
-        + "`await Edit(path, oldString, newString)`, `await Bash(command)`, `await Grep(pattern)`; any other tool as "
+        + "`await Edit(path, oldString, newString)`, `await Shell(command)`, `await Grep(pattern)`; any other tool as "
         + $"`await Tools.Call(\"{name}\", new {{ ... }})`, its arguments from `Tools.Describe(\"{name}\")`.";
 
     /// <summary>
-    /// Whether a call can change files its arguments do not name: <c>bash</c>, and a script whose code reaches a command
-    /// (<c>Bash…</c> in any spacing, or a call to <c>bash</c>). A plain-text check of the script is enough: it decides only
-    /// whether the working tree is looked at, never what counts; a false positive costs one snapshot.
+    /// Whether a call can change files its arguments do not name: <c>shell</c>, and a script whose code reaches a command
+    /// (the <c>Shell(</c> helper, or any mention of a shell by name). A plain-text check of the script is enough: it decides
+    /// only whether the working tree is looked at, never what counts; a false positive costs one snapshot.
     /// </summary>
     private bool RunsCommands(ToolCall call) =>
         services.WorkingTree is not null
-        && (string.Equals(call.Name, "bash", StringComparison.Ordinal)
+        && (string.Equals(call.Name, "shell", StringComparison.Ordinal)
             || (string.Equals(call.Name, ToolRegistry.ScriptToolName, StringComparison.Ordinal)
-                && (call.ArgumentsJson.Contains("Bash", StringComparison.Ordinal)
-                    || call.ArgumentsJson.Contains("bash", StringComparison.Ordinal))));
+                && (call.ArgumentsJson.Contains("shell", StringComparison.OrdinalIgnoreCase)
+                    || call.ArgumentsJson.Contains("bash", StringComparison.OrdinalIgnoreCase))));
 
     /// <summary>Paths one <c>[changed]</c> block lists; the rest are counted.</summary>
     internal const int MaxChangedListed = 50;
@@ -2365,7 +2365,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
     /// <summary>
     /// The answer to a call for a tool this agent does not hold. It names the tools it does hold: an agent told only that
-    /// "bash" is unknown has nothing to switch to, and no way to tell a typo from a kind that is simply not offered to it.
+    /// "shell" is unknown has nothing to switch to, and no way to tell a typo from a kind that is simply not offered to it.
     /// </summary>
     private static string UnknownToolMessage(ToolRegistry registry, string name)
     {
@@ -2486,13 +2486,13 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // shortens (OutputBudget.Create already enforces that, and a "cut" that keeps more than the limit would be a cut that
         // grows the text).
         var threshold = budget.InlineChars;
-        // The two paged readers return a single entry/message whole when it alone exceeds their budget, so their own hard cap
-        // is also where the loop spills: a threshold the user raised above it must not leave one oversized answer inline,
-        // where nothing can page it.
-        var readersCapped = tool.Definition.Name is ReadContextTool.Name or ReadHistoryTool.Name;
+        // The paged reader returns a single entry/message whole when it alone exceeds its budget, so its own hard cap is also
+        // where the loop spills: a threshold the user raised above it must not leave one oversized answer inline, where nothing
+        // can page it.
+        var readersCapped = tool.Definition.Name is ReadSessionTool.Name;
         if (readersCapped)
         {
-            threshold = Math.Min(threshold, ReadContextTool.MaxOutputChars);
+            threshold = Math.Min(threshold, ReadSessionTool.MaxOutputChars);
         }
 
         if (services.Artifacts is not { } artifacts || result.IsError || !budget.Spills)

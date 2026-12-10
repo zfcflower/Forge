@@ -13,7 +13,7 @@ namespace Forge.IO.Tools;
 /// A non-zero exit code is a normal answer — compilers and tests fail on purpose — so only a command that could not start,
 /// a work directory the user did not allow outside the workspace, or a bad argument is an error result.
 /// </summary>
-public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
+public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolver
 {
     private const string Schema = """
         {"type":"object","properties":{"command":{"type":"string","description":"The command line to run."},"timeout_seconds":{"type":"integer","description":"Kill the command and its children after this many seconds (1-600, default 120; a larger value is capped, and the result says so).","minimum":1},"workdir":{"type":"string","description":"Directory to run in; defaults to the workspace root. A workdir outside the workspace asks the user for that call."}},"required":["command"],"additionalProperties":false}
@@ -44,13 +44,13 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
     private readonly ExecutionGate executionGate;
 
     /// <summary>A tool with the default resource bounds.</summary>
-    public BashTool(IProcessRunner runner)
+    public ShellTool(IProcessRunner runner)
         : this(runner, static () => ToolOptions.Default)
     {
     }
 
     /// <summary>A tool that reads its bounds per call, so a preference change applies without a restart.</summary>
-    public BashTool(IProcessRunner runner, Func<ToolOptions> options)
+    public ShellTool(IProcessRunner runner, Func<ToolOptions> options)
         : this(runner, options, ExecutionGate.Shared)
     {
     }
@@ -58,11 +58,11 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
     /// <param name="runner">Starts the processes.</param>
     /// <param name="options">Read per call.</param>
     /// <param name="executionGate">Serializes the commands that are not trivially cheap per workspace; tests pass their own.</param>
-    public BashTool(IProcessRunner runner, Func<ToolOptions> options, ExecutionGate executionGate)
+    public ShellTool(IProcessRunner runner, Func<ToolOptions> options, ExecutionGate executionGate)
         : base(
-            "bash",
+            "shell",
             "Run a command in the workspace and return exit code, duration, stdout, and stderr (exit 0 with empty stdout means no output; only startup/policy failures are tool errors). " +
-            "Shell dialect: PowerShell 7 on Windows (cmd.exe fallback), bash/sh on Unix — for multi-line scripts or complex quoting, write a file and run it. " +
+            Dialect() +
             "Use for builds, tests, package managers, and CLIs not covered by built-in tools. Prefer built-in tools (`read`/`write`/`edit`/`ls`/`find`/`grep`/`copy`/`move`/`delete`/`git_*`/`pr_*`/`web_fetch`) for bounded, harness-recorded calls; git branch/sync writes require `git_branch`/`git_sync`, repo/PR writes require holding matching git/pr tools, and git aliases/add-ons are refused. " +
             $"Approval: pure read-only `|` pipelines (no redirection/`~`; no globs on `find`) run anywhere without prompting; other commands prompt only when naming paths outside the workspace (network is open), and non-read-only commands naming the OS temp folder (`/tmp`, `/var/tmp`, `AppData/Local/Temp`) are refused (use `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/` instead; the child's `TMPDIR`/`TMP`/`TEMP` already point at this session's folder there, so `mktemp` and the tools that follow it stay inside the workspace). " +
             "Throwaway programs are C# (never python/node/long shell scripts): compute over files in `run_code`, or run a one-file C# app via `dotnet run --file` (skill `csharp-file-apps`, stating its side effects first). " +
@@ -78,10 +78,25 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
         this.executionGate = executionGate;
     }
 
+    /// <summary>
+    /// The dialect paragraph, written for the shell this machine runs. The platform does not change under a session, so the
+    /// paragraph is the same bytes on every turn - the tool description is part of the cached prefix and may not drift.
+    /// Which shell actually parsed a command is answered per call by the result's <c>mode:</c> line, not by this text.
+    /// </summary>
+    private static string Dialect() =>
+        OperatingSystem.IsWindows()
+            ? "Shell dialect: PowerShell 7 (`pwsh -Command`; `cmd.exe` only when PowerShell 7 is missing). Write PowerShell - `Get-ChildItem`, "
+                + "`$env:NAME`, `;`, `|` and `&&` work; POSIX spellings (`export X=1`, `ls -la`, `$VAR`, `/bin/sh` paths, `\\` continuations) are "
+                + "errors or wrong commands here. The result's `mode:` line names the dialect that ran; for multi-line scripts or complex "
+                + "quoting, write a file and run it. "
+            : "Shell dialect: bash (`-c`; `/bin/sh` when bash is missing). Write POSIX shell - `export X=1`, `ls -la`, `$VAR` and `&&` work; "
+                + "PowerShell spellings (`$env:NAME`, `Get-ChildItem`) fail here. The result's `mode:` line names the dialect that ran; for "
+                + "multi-line scripts or complex quoting, write a file and run it. ";
+
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) => CallScope.OfCommand(workingDirectory, call);
 
     /// <summary>
-    /// A line that only reads (<see cref="BashPolicy.IsReadOnly"/>) is approved like the read tools - wherever it reads;
+    /// A line that only reads (<see cref="ShellPolicy.IsReadOnly"/>) is approved like the read tools - wherever it reads;
     /// every other line is an execution, judged by the paths it names.
     /// </summary>
     public ToolSideEffect Resolve(ToolCall call)
@@ -94,7 +109,7 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
                 && document.RootElement.TryGetProperty("command", out var value)
                 && value.ValueKind == JsonValueKind.String
                 && value.GetString() is { Length: > 0 } command
-                && BashPolicy.IsReadOnly(command, Workdir(document.RootElement))
+                && ShellPolicy.IsReadOnly(command, Workdir(document.RootElement))
                     ? ToolSideEffect.ReadOnly
                     : ToolSideEffect.Execute;
         }
@@ -133,9 +148,9 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
 
         // A line that only reads may read anywhere, the way the read tools do: its work directory may be outside the workspace
         // and it may name a temporary path. Everything else keeps the boundary its approval was decided on.
-        var commands = BashCommandAnalyzer.Analyze(command);
+        var commands = ShellCommandAnalyzer.Analyze(command);
         var requestedWorkdir = ToolJson.OptionalString(arguments, "workdir");
-        var readOnly = BashPolicy.IsReadOnly(command, requestedWorkdir);
+        var readOnly = ShellPolicy.IsReadOnly(command, requestedWorkdir);
         var workingDirectory = ResolveWorkingDirectory(Root(context), requestedWorkdir, context.OutOfWorkspaceAllowed || readOnly);
 
         // A shell is the one tool whose writes the path guards cannot see: the command text is what gets checked, and naming a
@@ -148,7 +163,7 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
             return new ToolResult(TemporaryRefusal.Text(Definition.Name, temporary), IsError: true);
         }
 
-        if (BashPolicy.Check(commands, context.Tools, Root(context), out var preferred) is { } refusal)
+        if (ShellPolicy.Check(commands, context.Tools, Root(context), out var preferred) is { } refusal)
         {
             return new ToolResult(refusal, IsError: true);
         }
@@ -166,7 +181,7 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
             if (BuildLockProbe.Find(argv, workingDirectory) is { } locked)
             {
                 return new ToolResult(
-                    $"bash: not started: '{locked}' is held open by another process (a running build output is the usual "
+                    $"{Definition.Name}: not started: '{locked}' is held open by another process (a running build output is the usual "
                     + "cause); close it or build a copy.",
                     IsError: true);
             }
@@ -177,7 +192,7 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
         }
 
         // The workspace lock keeps builds from fighting over obj/ and bin/; a line that only reads takes no part in that.
-        using var lease = readOnly || BashPolicy.IsCheap(commands) ? null : await EnterWorkspaceAsync(context, command, ct).ConfigureAwait(false);
+        using var lease = readOnly || ShellPolicy.IsCheap(commands) ? null : await EnterWorkspaceAsync(context, command, ct).ConfigureAwait(false);
         if (lease?.Busy is { } busy)
         {
             return new ToolResult(busy, IsError: true);
@@ -195,10 +210,10 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
 
         if (result.EndReason == ProcessEndReason.NotStarted)
         {
-            return new ToolResult(result.Stderr.Length > 0 ? result.Stderr : $"bash: '{request.FileName}' did not start.", IsError: true);
+            return new ToolResult(result.Stderr.Length > 0 ? result.Stderr : $"{Definition.Name}: '{request.FileName}' did not start.", IsError: true);
         }
 
-        var note = BashPolicy.ScriptingHint(commands, command) is { } scripting
+        var note = ShellPolicy.ScriptingHint(commands, command) is { } scripting
             ? preferred is null ? scripting : preferred + "\nnote: " + scripting
             : preferred;
         return new ToolResult(Format(command, mode, lease?.QueuedNote, note, timeout.Note, result, seconds));
@@ -289,7 +304,7 @@ public sealed class BashTool : ToolBase, IToolCallScope, IToolSideEffectResolver
             return new WorkspaceLease(
                 NoLease.Instance,
                 null,
-                $"bash: the workspace stayed busy for {(int)waited.TotalSeconds}s ({executionGate.HolderOf(workspace) ?? owner}). Nothing was run; try again later.");
+                $"{Definition.Name}: the workspace stayed busy for {(int)waited.TotalSeconds}s ({executionGate.HolderOf(workspace) ?? owner}). Nothing was run; try again later.");
         }
 
         return new WorkspaceLease(

@@ -41,19 +41,19 @@ internal static class ScopeScenarios
     private static BenchScenario Shell(Fixtures fixtures)
     {
         return new BenchScenario(
-            "approval.scope.bash",
+            "approval.scope.shell",
             "approval",
             Heavy: false,
             PrepareAsync: _ =>
             {
-                var tool = new BashTool(fixtures.Runner);
+                var tool = new ShellTool(fixtures.Runner);
                 var workspace = fixtures.Workspace.Root;
                 var json = """{"command":"dotnet build src/Forge.IO/Forge.IO.csproj -c Release && git status --short"}""";
-                var call = new ToolCall("call", "bash", json);
+                var call = new ToolCall("call", "shell", json);
                 return Task.FromResult(new BenchCase
                 {
                     Run = _ => Task.FromResult(new OpResult(json.Length, Items: 1, Signature: (long)Scope(tool, call, workspace))),
-                    Note = "one bash call's boundary: argument fragments of the command line plus the workdir",
+                    Note = "one shell call's boundary: argument fragments of the command line plus the workdir",
                 });
             });
     }

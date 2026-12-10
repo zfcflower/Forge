@@ -15,8 +15,15 @@ public sealed class ListTool : ToolBase
     private const int DefaultDepth = 1;
     private const int MaxDepth = 5;
 
+    /// <summary>
+    /// How many entries one call names before it stops and says how many are left. Deep listings are the tool most likely to
+    /// bury the answer a model actually reads: at 200 the listing usually fits inline, and the last line says exactly how to
+    /// see the rest instead of handing back a thousand paths that have to be spilled and read back.
+    /// </summary>
+    private const int DefaultLimit = 200;
+
     private const string Schema =
-        """{"type":"object","properties":{"path":{"type":"string","description":"Directory to list, relative to the workspace root or absolute (inside or outside it); default the root."},"depth":{"type":"integer","description":"Levels to descend: 1 lists the direct children; default 1, at most 5 (a larger value is capped, and the answer says so).","minimum":1}},"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"type":"string","description":"Directory to list, relative to the workspace root or absolute (inside or outside it); default the root."},"depth":{"type":"integer","description":"Levels to descend: 1 lists the direct children; default 1, at most 5 (a larger value is capped, and the answer says so).","minimum":1},"limit":{"type":"integer","description":"Maximum entries to name; default 200, at most the session's listing cap (a larger value is capped, and the answer says so). Past it the last line says how many entries are left.","minimum":1}},"additionalProperties":false}""";
 
     private readonly Func<ToolOptions> options;
 
@@ -65,7 +72,14 @@ public sealed class ListTool : ToolBase
             return new ValueTask<ToolResult>(new ToolResult($"ls: '{requested}' does not exist.", IsError: true));
         }
 
-        var maximum = Math.Clamp(bounds.ListMaxEntries, 1, ToolOptions.MaxListMaxEntries);
+        // The session's listing cap is the ceiling, never a floor: a call may ask for fewer entries, and a larger value is
+        // clamped with the sentence that says what actually ran.
+        var ceiling = Math.Clamp(bounds.ListMaxEntries, 1, ToolOptions.MaxListMaxEntries);
+        var limit = ToolNumber.Capped(
+            "limit",
+            ToolJson.OptionalInt(arguments, "limit", DefaultLimit, 1, int.MaxValue),
+            ceiling);
+        var maximum = limit.Value;
         var entries = new List<WalkEntry>(64);
         var omitted = 0;
         foreach (var entry in FileWalker.Walk(anchor, start, depth.Value, filter: null, ct))
@@ -95,12 +109,20 @@ public sealed class ListTool : ToolBase
 
         if (omitted > 0)
         {
-            lines.Add($"… (truncated: showing {maximum} of {maximum + omitted} entries)");
+            // Same sentence find uses: what was left out, and the two ways to see it.
+            lines.Add($"… (truncated: showing {maximum} of {maximum + omitted} entries; "
+                + (limit.Note is null ? "raise limit or narrow path)" : "narrow path; the limit is already at its ceiling)"));
         }
 
         if (lines.Count == 0)
         {
             lines.Add("(empty)");
+        }
+
+        if (limit.Note is { } limitNote)
+        {
+            // The clamp is a fact about this call, so it is printed even when the listing happened to fit.
+            lines.Add(limitNote);
         }
 
         if (depth.Note is { } depthNote)

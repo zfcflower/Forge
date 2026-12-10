@@ -313,8 +313,8 @@ public sealed class ManagedContextTests : IDisposable
         Assert.Equal(
             """
             [compacted: turns 1–2 · seq 1–20 · 2 turns · body not in context]
-            retrieve: read_context {"from_turn":1,"to_turn":2}
-            originals: read_history {"from_seq":1,"to_seq":20}
+            retrieve: read_session {"scope":"turns","from_turn":1,"to_turn":2}
+            originals: read_session {"from_seq":1,"to_seq":20}
             """,
             text);
     }
@@ -512,8 +512,8 @@ public sealed class ManagedContextTests : IDisposable
         // The folded block in particular: its full range and lookup lines are deterministic, not just its prefix.
         const string expectedFold = """
             [compacted: turns 1–2 · seq 1–20 · 2 turns · body not in context]
-            retrieve: read_context {"from_turn":1,"to_turn":2}
-            originals: read_history {"from_seq":1,"to_seq":20}
+            retrieve: read_session {"scope":"turns","from_turn":1,"to_turn":2}
+            originals: read_session {"from_seq":1,"to_seq":20}
             """;
         Assert.Equal(expectedFold, Flat(first[0]));
         Assert.Equal(expectedFold, Flat(second[0]));
@@ -616,7 +616,7 @@ public sealed class ManagedContextTests : IDisposable
         foreach (var index in new[] { 0, 1 })
         {
             Assert.StartsWith($"batch-{index + 1} xxx", results[index], StringComparison.Ordinal);
-            Assert.Contains("\n[result moved out of context · 20,000 characters · read_history {\"from_seq\":", results[index], StringComparison.Ordinal);
+            Assert.Contains("\n[result moved out of context · 20,000 characters · read_session {\"from_seq\":", results[index], StringComparison.Ordinal);
             Assert.True(results[index].Length < 500, $"result {index + 1} was kept at {results[index].Length} characters");
         }
 
@@ -631,7 +631,7 @@ public sealed class ManagedContextTests : IDisposable
         {
             using var note = System.Text.Json.JsonDocument.Parse(call.ArgumentsJson);
             Assert.Matches(
-                "^4,0\\d\\d characters of input · read_history \\{\"from_seq\":\\d+,\"to_seq\":\\d+\\}$",
+                "^4,0\\d\\d characters of input · read_session \\{\"from_seq\":\\d+,\"to_seq\":\\d+\\}$",
                 note.RootElement.GetProperty("moved_out_of_context").GetString());
         }
 
@@ -851,7 +851,7 @@ public sealed class ManagedContextTests : IDisposable
         for (var index = 0; index < movedOut.Length; index++)
         {
             Assert.StartsWith($"batch-{movedOut[index]} xxx", results[index], StringComparison.Ordinal);
-            Assert.Contains("\n[result moved out of context · 20,000 characters · read_history {\"from_seq\":", results[index], StringComparison.Ordinal);
+            Assert.Contains("\n[result moved out of context · 20,000 characters · read_session {\"from_seq\":", results[index], StringComparison.Ordinal);
         }
 
         Assert.Equal(verbatim.Select(static number => SequencedDumpTool.Text(number)), results.Skip(movedOut.Length));
@@ -860,7 +860,7 @@ public sealed class ManagedContextTests : IDisposable
     private static string[] CollapseNotes(IEnumerable<ChatMessage> messages) =>
         [.. messages.Select(Flat).Where(static text => text.StartsWith("[earlier part of this turn moved out of context · ", StringComparison.Ordinal))];
 
-    /// <summary>The stored messages the first <c>read_history {"from_seq":A,"to_seq":B}</c> in <paramref name="note"/> names.</summary>
+    /// <summary>The stored messages the first <c>read_session {"from_seq":A,"to_seq":B}</c> in <paramref name="note"/> names.</summary>
     private static async Task<List<StoredMessage>> ReadBackAsync(NumberedStore store, string note)
     {
         const string FromMark = "\"from_seq\":";
@@ -1119,10 +1119,10 @@ public sealed class ManagedContextTests : IDisposable
     {
         var ledger = new SeededLedger();
         ledger.Seed("s1", 3, "third task", "third conclusion", 31, 40);
-        var tool = new ReadContextTool(ledger, 16_000);
+        var tool = new ReadSessionTool(null, ledger, 16_000);
 
         var result = await tool.InvokeAsync(
-            new ToolCall("c1", ReadContextTool.Name, """{"from_turn":3,"to_turn":3}"""),
+            new ToolCall("c1", ReadSessionTool.Name, """{"scope":"turns","from_turn":3,"to_turn":3}"""),
             new ToolContext("s1", workspace, 0),
             CancellationToken.None);
 
@@ -1138,10 +1138,10 @@ public sealed class ManagedContextTests : IDisposable
     {
         var ledger = new SeededLedger();
         ledger.Seed("s1", 7, "some task", "the executor pool is warm now", 71, 80);
-        var tool = new SearchContextTool(ledger);
+        var tool = new SearchSessionTool(null, ledger);
 
         var result = await tool.InvokeAsync(
-            new ToolCall("c1", SearchContextTool.Name, """{"query":"executor"}"""),
+            new ToolCall("c1", SearchSessionTool.Name, """{"query":"executor","scope":"turns"}"""),
             new ToolContext("s1", workspace, 0),
             CancellationToken.None);
 
@@ -1154,7 +1154,7 @@ public sealed class ManagedContextTests : IDisposable
     {
         // The reply is the model's own words in its own history: a cut entry would be a past it never wrote, and one it
         // cannot tell from a whole one - a model fills that gap instead of reading the turn back. Both paths that render an
-        // entry have to carry every character of it, so this asserts the request view itself and read_context, not the helper
+        // entry have to carry every character of it, so this asserts the request view itself and read_session, not the helper
         // they share.
         var ledger = new SeededLedger();
         var reply = string.Concat(new string('h', 800), new string('m', 400), new string('t', 800));
@@ -1164,8 +1164,8 @@ public sealed class ManagedContextTests : IDisposable
         Assert.Equal(MessageRole.Assistant, view[1].Role);
         Assert.Equal(reply, Flat(view[1]));
 
-        var read = await new ReadContextTool(ledger, 16_000).InvokeAsync(
-            new ToolCall("c1", ReadContextTool.Name, """{"from_turn":1}"""),
+        var read = await new ReadSessionTool(null, ledger, 16_000).InvokeAsync(
+            new ToolCall("c1", ReadSessionTool.Name, """{"scope":"turns","from_turn":1}"""),
             new ToolContext("s1", workspace, 0),
             CancellationToken.None);
 
@@ -1206,7 +1206,7 @@ public sealed class ManagedContextTests : IDisposable
         await RunTurnAsync(host, root, "seventh turn");
 
         // KeepRecentTurns stays at its default of three, yet an overflow keeps only the newest turn: this is the one fold that
-        // has to free as much as it can, the dropped turns stay readable through read_context, and the alternative is a
+        // has to free as much as it can, the dropped turns stay readable through read_session, and the alternative is a
         // refused request. The resend happens once, on the same turn.
         Assert.Equal(new long[] { 1, 2, 3, 4, 5 }, ledger.Rows.Where(row => row.Folded).Select(row => row.TurnSequence).Order().ToArray());
         Assert.Equal(2, provider.Requests.Count);

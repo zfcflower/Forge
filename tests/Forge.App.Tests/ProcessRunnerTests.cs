@@ -144,10 +144,14 @@ public sealed class ProcessRunnerTests : IDisposable
         Assert.Equal(0, full.ExitCode);
         Assert.Equal(sample, full.Stdout);
 
-        // 5 bytes = 3 bytes of '正' + first 2 bytes of '在': cut inside a UTF-8 character must stay UTF-8, not fall back to OEM.
+        // 5 bytes split 3/2: the head ends exactly after '正' (and a cut inside the next character would decode as the
+        // replacement character rather than fall back to OEM - that is what decoding each side separately buys), the tail
+        // holds the newest two bytes, and the marker says how much of the middle went missing.
         var cut = await RunAsync(request with { MaxStdoutBytes = 5 });
         Assert.Equal(0, cut.ExitCode);
         Assert.True(cut.StdoutTruncated);
         Assert.StartsWith("正", cut.Stdout, StringComparison.Ordinal);
+        Assert.Contains("[… output cut: 43 bytes …]", cut.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain('�', cut.Stdout);
     }
 }

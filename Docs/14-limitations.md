@@ -12,7 +12,7 @@
 | JIT 组件随发布分发 | **已接线，三平台待 CI 首跑** | `dotnet publish src/Forge.App -c Release` 把三个 JIT 组件框架依赖地发布进 `<publish>/jit`（win-x64 本机实测：发布产物启动后 Host 从 `jit/` 拉起）；仍要求用户机装 .NET 11 运行时（见 13.7） |
 | 依赖安装与分发 | **自检与 L1 已接线，安装器/签名未做** | 启动自检与解析、按需下载安装（`deps/` + 快照/远端清单 + SHA-256 + 清理入口）、tag 触发的打包与两份清单上传已实现（`Docs/13` §13.9）。**未做**：L2 包管理器、安装器（Inno/DMG/`install.sh`）、签名与公证、更新器保留安装器自有文件与 macOS `.app` 整体替换（在此之前 macOS 包不进 `updates.json`）；管线尚无 tag 运行记录 |
 | 三平台 AOT `publish` 矩阵 | **已接线，待首次运行** | `publish-aot` 在 windows/ubuntu/macos 各发布一次，断言本平台产物存在且 >10 MB；产物随 runner 丢弃（不打包、不签名、不上传），也从未启动过；下次 CI 绿之前，macOS/Linux 的 publish 仍是历史空白 |
-| 测试项目与 CI 运行时覆盖 | **部分接线** | `tests/Forge.App.Tests` 在 CI 三 OS 矩阵里真跑：存储 schema/purge、git 探针与 diff 账本、bash 门禁、三个流式适配器、转录 VM 与 headless 面板均有运行时覆盖；本机最新一次全量为 1772 通过 / 0 失败 / 0 跳过（2026-12-04，Windows），不是长期全绿证明；覆盖率只在 ubuntu 与 windows 的分片上收集（macOS 的剖析器不附着），合并比率 39.4%，门禁 35%；POSIX 进程归属、PTY/终端、`ExtensionHost` 拉起、MCP 传输、AOT 产物行为与提示词来源的信号侧仍无测试宿主 |
+| 测试项目与 CI 运行时覆盖 | **部分接线** | `tests/Forge.App.Tests` 在 CI 三 OS 矩阵里真跑：存储 schema/purge、git 探针与 diff 账本、shell 门禁、三个流式适配器、转录 VM 与 headless 面板均有运行时覆盖；本机最新一次全量为 1772 通过 / 0 失败 / 0 跳过（2026-12-04，Windows），不是长期全绿证明；覆盖率只在 ubuntu 与 windows 的分片上收集（macOS 的剖析器不附着），合并比率 39.4%，门禁 35%；POSIX 进程归属、PTY/终端、`ExtensionHost` 拉起、MCP 传输、AOT 产物行为与提示词来源的信号侧仍无测试宿主 |
 | macOS 从 Dock 启动的语言检测 | 已知会落到英文 | 无 `LANG` 时的退路 |
 
 ## 14.2 明确未实现的产品功能
@@ -26,14 +26,14 @@
 | `codeAction` 的 `only` 过滤 / `disabledSupport` | 只防御性地读并禁用，不按 `only` 过滤；`context.diagnostics` 留空由服务器按范围自算 |
 | 全局 `core.excludesFile` / `.gitmodules` | 不参与忽略判定（需读 git config） |
 | 终端缩放重排行 / OSC 133 / 重启后恢复 / 图片协议 / 双向文本 | 未做；macOS 实机未验证 |
-| GitHub 以外的托管平台 | Forge 只经 `gh` 说话,没有 PR 工具、也没有平台适配层:其它平台上的 PR 由用户自己在平台上做,或由 agent 经 `bash` 调用那个平台的命令行工具来做,Forge 不为它提供设置、绑定或提示 |
+| GitHub 以外的托管平台 | Forge 只经 `gh` 说话,没有 PR 工具、也没有平台适配层:其它平台上的 PR 由用户自己在平台上做,或由 agent 经 `shell` 调用那个平台的命令行工具来做,Forge 不为它提供设置、绑定或提示 |
 | 项目配对时新建远端仓库 | 只能建在 GitHub 上（经 `gh`）；按 URL 配对不限平台 |
 | MCP 会话 id 跨重启持久化 | 未做 |
 | MCP `completions/complete` | 未做（按需） |
 | 工作流 `onError: retry/continue`、步骤级超时、`when`/`foreach`、`$expr` | 未实现；格式按可向前兼容设计 |
 | 额度读数覆盖面 | 只有 Anthropic 订阅窗口 + 通用 `x-ratelimit-*` 分钟级；非 Anthropic 的订阅额度端点、设置页额度摘要、历史曲线、跨会话持久化未做 |
 | 交接对话框的模型/推理档位、缓存剩余时间、接近压缩阈值、前缀指纹不符提示 | 未做 |
-| 只读并行会话 | 刻意推迟（`bash` 只能保守识别只读行，其余命令仍无法区分读写，要么禁要么每次审批） |
+| 只读并行会话 | 刻意推迟（`shell` 只能保守识别只读行，其余命令仍无法区分读写，要么禁要么每次审批） |
 | 一个会话切换多个工作区目录 | 推迟（`turn_checkpoints` 主键、步骤提交、PR 闸门、索引都要按当前目录取） |
 | 恢复到某一轮 | 推迟（届时被接手会话的检查点只读） |
 | 子 Agent 跨工作区派发、同父多子 Agent 抢 `obj/`/`bin/` | 另立任务 |
@@ -66,7 +66,7 @@
 | CodeMode 可见性 | 按决定不做：脚本的内层调用不在转录里逐条成行；卡片上显示调用统计，展开 `run_code` 行时运行中逐条列出已结束的调用、结束后按工具合并（文件可点开），edit 的 diff 只在改动面板里看 |
 | Copilot 成本读数 | OpenAI 兼容面把缓存写入摊进 `prompt_tokens`、只报 `cached_tokens`，写入按普通输入价计；字段不存在，不做估算 |
 | 限速 hold | 只有 1 小时封顶与“发布一次策略”两个出口，没有 UI 上显式忽略服务端 hold；`x-ratelimit-limit-requests` 一律按每分钟解释（某些兼容服务发日/小时限额，会偏松不会误锁） |
-| 审批授权 | 只能按**目录**记住（会话内存，结束即失效）：没有“始终允许这个工具”，也没有持久化；域外 `bash` 里点名脚本文件、一文件 C# 应用或带重定向的行仍逐次询问 |
+| 审批授权 | 只能按**目录**记住（会话内存，结束即失效）：没有“始终允许这个工具”，也没有持久化；域外 `shell` 里点名脚本文件、一文件 C# 应用或带重定向的行仍逐次询问 |
 | `ReviewStore` 释放 | 不可释放；池化句柄靠 `SqliteSessionStore` 拆除时进程级 `ClearAllPools` 才释放，拆除顺序一变就会回退 |
 | 路径守卫 | `WorkspacePath` 只挡意外与明显越界，不是安全沙箱（能在工作区内建链接并抢在检查后替换的调用方仍可逃逸，TOCTOU） |
 | 回收站 | Windows 上 UNC 路径与非固定盘直接拒绝（失败而不是永久删除）；`subst` 盘先换算到真实目录 |

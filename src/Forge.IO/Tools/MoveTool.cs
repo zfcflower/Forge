@@ -7,19 +7,20 @@ namespace Forge.IO.Tools;
 
 /// <summary>
 /// <c>move</c>: renames or moves files and directories inside the workspace, the whole of what <c>mv</c> does, each as one
-/// rename (not a copy and delete). One source without a pattern goes to the exact path <c>to</c>; several sources, a pattern,
-/// or a <c>to</c> that ends with a separator go into the directory <c>to</c>. Missing parent directories are created. A link
+/// rename (not a copy and delete). One source without a pattern goes to the exact path <c>to</c>, except a file whose <c>to</c>
+/// is an existing directory; several sources, a pattern or a trailing separator make <c>to</c> the directory they go into. Missing parent directories are created. A link
 /// is moved as the link. Everything is checked before anything moves. An existing destination is an error unless
 /// <c>overwrite</c> is set, which replaces an existing file only.
 /// </summary>
 public sealed class MoveTool() : ToolBase("move", Description, Schema, ToolSideEffect.Write), IToolCallScope
 {
     private const string Schema =
-        """{"type":"object","properties":{"from":{"description":"What to move: a path, a glob pattern (* ? [a-z] ** {a,b}) or an array of them; workspace-relative or absolute.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"to":{"type":"string","description":"The exact new path; end it with / to move into that directory instead (required for several sources or a pattern). Parent directories are created."},"overwrite":{"type":"boolean","description":"Replace an existing destination file; default false. A destination directory is never replaced."}},"required":["from","to"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"from":{"description":"What to move: a path, a glob pattern (* ? [a-z] ** {a,b}) or an array of them; workspace-relative or absolute.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"to":{"type":"string","description":"The new name, or the directory to move into: a trailing /, several sources, a pattern, or a file whose destination is an existing directory all mean the latter (each source keeps its own name). Parent directories are created."},"overwrite":{"type":"boolean","description":"Replace an existing destination file; default false. A destination directory is never replaced."}},"required":["from","to"],"additionalProperties":false}""";
 
     private const string Description =
         "Move or rename files and directories (mv). 'from' takes paths, glob patterns or an array; a single plain path goes to the " +
-        "exact path 'to', anything else goes into the directory 'to/'. Paths inside the workspace move straight away; a path " +
+        "exact path 'to' unless 'to' is an existing directory, and anything else goes into the directory 'to' (no trailing / " +
+        "needed). Paths inside the workspace move straight away; a path " +
         "outside it asks the user for that call. Existing destinations are errors unless overwrite; " +
         "an existing directory is never replaced. " +
         "A pattern skips dot-names unless its segment starts with a dot, and matching nothing is an error.";
@@ -41,18 +42,18 @@ public sealed class MoveTool() : ToolBase("move", Description, Schema, ToolSideE
             includeLinks: true,
             ct,
             allowOutside);
-        var into = to[^1] is '/' or '\\';
-        var several = sources.Count > 1 || froms.Any(PathPatterns.IsPattern);
-        if (several && !into)
-        {
-            return new ToolResult("move: several sources or a pattern go into a directory; end 'to' with / (the directory they are moved into).", IsError: true);
-        }
-
         var destination = FileOps.ResolveTarget(root, to, allowOutside);
         if (TemporaryFolders.Swallows(destination, root))
         {
             return new ToolResult(TemporaryRefusal.Text(Definition.Name, FileOps.Display(root, destination)), IsError: true);
         }
+
+        // When `to` is the directory rather than the new name: a trailing separator, several sources (each keeps its own
+        // name), or a file whose destination is an existing directory - which is what cp/mv do, and what a model that wrote
+        // "to": "src" for a folder meant. A directory source keeps the exact-path reading, so a merge with overwrite stays
+        // the merge it always was.
+        var several = sources.Count > 1 || froms.Any(PathPatterns.IsPattern);
+        var into = to[^1] is '/' or '\\' || several || (File.Exists(sources[0]) && Directory.Exists(destination));
         var pairs = new List<(string Source, string Target)>();
         if (into)
         {

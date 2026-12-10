@@ -109,8 +109,8 @@ internal sealed record ScriptReport(
         .Distinct(StringComparer.Ordinal)
         .Count();
 
-    /// <summary>How many shell commands the script ran (listed <c>bash</c> calls, whatever their outcome).</summary>
-    public int Commands => Calls.Count(static call => call.Name == "bash");
+    /// <summary>How many shell commands the script ran (listed <c>shell</c> calls, whatever their outcome).</summary>
+    public int Commands => Calls.Count(static call => call.Name == "shell");
 
     /// <summary>How many calls the ledger counted but did not list.</summary>
     public int Unlisted => CallsTotal - Calls.Count;

@@ -52,6 +52,24 @@ public sealed class EditDiagnosticsTests : IDisposable
     }
 
     [Fact]
+    public async Task The_same_text_under_other_indentation_names_the_whitespace()
+    {
+        Make("\tif (ready)\n\t{\n\t\tgo();\n\t}\n");
+
+        // A payload indented with spaces against a file indented with tabs: the words match after trimming, so nothing but
+        // this hint can tell the model what to change.
+        var result = await EditAsync("    if (ready)\n    {\n        go();\n    }");
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            "edit: no match for old_string in 'a.txt' (4 lines); nothing changed.\n"
+            + "line 1 has the same text but different indentation (file: 1 tab(s), old_string: 4 space(s)); "
+            + "copy the file's own leading whitespace.",
+            result.Content);
+    }
+
+
+    [Fact]
     public async Task A_typo_is_reported_with_its_line_and_the_first_differing_character()
     {
         Make("alpha\nbeta line\ngamma\n");

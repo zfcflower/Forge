@@ -7,7 +7,7 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// The <c>path</c> argument the three walking tools share: absent and blank both mean the workspace root, which is what
-/// their schemas promise ("default the root") and what <c>bash</c> already does for <c>workdir</c>. A model that fills an
+/// their schemas promise ("default the root") and what <c>shell</c> already does for <c>workdir</c>. A model that fills an
 /// unused optional string with <c>""</c> gets the root answer instead of the argument guard's message, one call site per
 /// tool pinned because each reads the argument itself.
 /// </summary>

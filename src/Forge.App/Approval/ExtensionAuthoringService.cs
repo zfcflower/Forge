@@ -172,13 +172,13 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
         if (draft.IsUpdate && !exists)
         {
             return Invalid(
-                $"extension '{pluginId}' is not installed, so there is nothing to update; submit it with extension_create.");
+                $"extension '{pluginId}' is not installed, so there is nothing to update; stage it with mode \"create\".");
         }
 
         if (!draft.IsUpdate && exists)
         {
             return Invalid(
-                $"extension '{pluginId}' already exists; change that one with extension_update.");
+                $"extension '{pluginId}' already exists; stage the change with mode \"update\".");
         }
 
         lock (gate)

@@ -11,7 +11,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The one-line built-in calls a script makes (<c>await Edit(...)</c>, <c>await Bash(...)</c>): compiled through the real
+/// The one-line built-in calls a script makes (<c>await Edit(...)</c>, <c>await Shell(...)</c>): compiled through the real
 /// whitelist and run through the real harness, they must reach the host as the tool's own name and argument names - a
 /// wrong argument name would be a call the tool rejects, and an omitted default must not be sent at all.
 /// </summary>
@@ -90,35 +90,35 @@ public sealed class ScriptBuiltInCallsTests
             """
             var edited = await Edit("src/a.cs", "maxAttempts: 3", "maxAttempts: 5");
             var all = await Edit("src/b.cs", "x", "y", replaceAll: true);
-            var listed = await Bash("dotnet test", timeoutSeconds: 120);
+            var listed = await Shell("dotnet test", timeoutSeconds: 120);
             var found = await Grep("retryPolicy", path: "src", regex: true, totalChars: 4000);
             var positional = await Grep("Retry", "src", "*.cs", true, false, 2);
             var around = await Read("src/a.cs", offset: 3, limit: 40);
             var files = await Find("*.cs", "src", 3, 50);
-            var built = await Bash("dotnet build", workdir: "src");
+            var built = await Shell("dotnet build", workdir: "src");
             var page = await WebFetch("https://example.com/docs", maxChars: 5000);
             var results = await WebSearch("script tool surface", limit: 7);
             var entries = await Ls("src", 1);
             return edited + "|" + listed;
             """,
             host,
-            [Declared("edit"), Declared("bash"), Declared("grep"), Declared("read"), Declared("find"), Declared("web_fetch"), Declared("web_search"), Declared("ls")]);
+            [Declared("edit"), Declared("shell"), Declared("grep"), Declared("read"), Declared("find"), Declared("web_fetch"), Declared("web_search"), Declared("ls")]);
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("edit ok|bash ok", result.Content);
+        Assert.Equal("edit ok|shell ok", result.Content);
         Assert.Equal(
             [
                 ("edit", """{"path":"src/a.cs","old_string":"maxAttempts: 3","new_string":"maxAttempts: 5"}"""),
                 ("edit", """{"path":"src/b.cs","old_string":"x","new_string":"y","replace_all":true}"""),
-                ("bash", """{"command":"dotnet test","timeout_seconds":120}"""),
+                ("shell", """{"command":"dotnet test","timeout_seconds":120}"""),
                 ("grep", """{"pattern":"retryPolicy","path":"src","regex":true,"total_chars":4000}"""),
                 // Positions follow the grep schema (pattern, path, glob, regex, case_sensitive, context, ...).
                 ("grep", """{"pattern":"Retry","path":"src","glob":"*.cs","regex":true,"case_sensitive":false,"context":2}"""),
                 ("read", """{"path":"src/a.cs","offset":3,"limit":40}"""),
                 // The appended calls prove the new parameters travel under the tool's own names, and that the optionals
-                // the script did not give (bash timeout_seconds here) are absent from the JSON.
+                // the script did not give (shell timeout_seconds here) are absent from the JSON.
                 ("find", """{"glob":"*.cs","path":"src","depth":3,"limit":50}"""),
-                ("bash", """{"command":"dotnet build","workdir":"src"}"""),
+                ("shell", """{"command":"dotnet build","workdir":"src"}"""),
                 ("web_fetch", """{"url":"https://example.com/docs","max_chars":5000}"""),
                 ("web_search", """{"query":"script tool surface","limit":7}"""),
                 ("ls", """{"path":"src","depth":1}"""),

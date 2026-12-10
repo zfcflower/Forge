@@ -66,8 +66,10 @@ public sealed class FileOperationToolsTests : IDisposable
         Make("dir/c.txt", "c");
 
         Assert.True((await RunAsync(new MoveTool(), ("from", "a.txt"), ("to", "b.txt"))).IsError);
-        Assert.True((await RunAsync(new MoveTool(), ("from", "a.txt"), ("to", "dir"), ("overwrite", true))).IsError);
-        Assert.True(File.Exists(Path.Combine(workspace, "a.txt")));
+        // "to": "dir" names an existing directory, so a file goes into it instead of replacing it.
+        Assert.False((await RunAsync(new MoveTool(), ("from", "a.txt"), ("to", "dir"))).IsError);
+        Assert.Equal("a", File.ReadAllText(Path.Combine(workspace, "dir", "a.txt")));
+        File.WriteAllText(Path.Combine(workspace, "a.txt"), "a");
 
         Assert.False((await RunAsync(new MoveTool(), ("from", "a.txt"), ("to", "b.txt"), ("overwrite", true))).IsError);
         Assert.Equal("a", File.ReadAllText(Path.Combine(workspace, "b.txt")));
@@ -180,15 +182,32 @@ public sealed class FileOperationToolsTests : IDisposable
     }
 
     [Fact]
+    public async Task One_source_into_an_existing_directory_needs_no_trailing_slash()
+    {
+        Make("a.txt", "a");
+        Directory.CreateDirectory(Path.Combine(workspace, "inbox"));
+
+        // "to": "inbox" names a directory that exists, which is what cp does with it.
+        var copied = await RunAsync(new CopyTool(), ("from", "a.txt"), ("to", "inbox"));
+        Assert.False(copied.IsError, copied.Content);
+        Assert.Equal("a", File.ReadAllText(Path.Combine(workspace, "inbox", "a.txt")));
+        Assert.True(File.Exists(Path.Combine(workspace, "a.txt")));
+
+        Make("b.txt", "b");
+        var moved = await RunAsync(new MoveTool(), ("from", "b.txt"), ("to", "inbox"));
+        Assert.False(moved.IsError, moved.Content);
+        Assert.Equal("b", File.ReadAllText(Path.Combine(workspace, "inbox", "b.txt")));
+    }
+
+    [Fact]
     public async Task Copy_and_move_go_into_a_directory_for_several_sources_and_check_everything_first()
     {
         Make("a.txt", "a");
         Make("b.txt", "b");
         Make("dir/x.txt", "x");
 
-        Assert.True((await RunAsync(new CopyTool(), ("from", "*.txt"), ("to", "out"))).IsError);
-
-        var copied = await RunAsync(new CopyTool(), ("from", CopyGlobs), ("to", "out/"));
+        // No trailing slash is needed for a pattern: several sources already mean "into this directory".
+        var copied = await RunAsync(new CopyTool(), ("from", CopyGlobs), ("to", "out"));
         Assert.False(copied.IsError, copied.Content);
         Assert.Equal("b", File.ReadAllText(Path.Combine(workspace, "out", "b.txt")));
         Assert.Equal("x", File.ReadAllText(Path.Combine(workspace, "out", "dir", "x.txt")));

@@ -184,7 +184,7 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
         var session = await SessionAsync();
         try
         {
-            var call = new ToolCall("call-1", "bash", """{"command":"dotnet build src/Forge.App"}""");
+            var call = new ToolCall("call-1", "shell", """{"command":"dotnet build src/Forge.App"}""");
 
             session.OnAgentEvent(new AgentToolStarted("root", call, AwaitingApproval: true));
             Dispatcher.UIThread.RunJobs();
@@ -220,7 +220,7 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
         var session = await SessionAsync();
         try
         {
-            var call = new ToolCall("call-1", "bash", """{"command":"rm -rf build"}""");
+            var call = new ToolCall("call-1", "shell", """{"command":"rm -rf build"}""");
 
             session.OnAgentEvent(new AgentToolStarted("root", call, AwaitingApproval: true));
             session.OnAgentEvent(new AgentApprovalDenied("root", call));
@@ -231,7 +231,7 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
             Assert.False(row.IsRunning);
             Assert.True(row.IsError);
             Assert.False(row.IsSucceeded);
-            Assert.Equal(SessionStrings.ToolDeniedText("bash").Resolve(), row.Result);
+            Assert.Equal(SessionStrings.ToolDeniedText("shell").Resolve(), row.Result);
             var blocks = Blocks(session);
             Assert.Single(blocks.OfType<TurnToolGroupViewModel>());
             Assert.Empty(blocks.OfType<TurnNoticeViewModel>());
@@ -246,7 +246,7 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
     public Task The_waiting_state_and_the_turning_one_are_never_shown_together() => SharedUi.RunAsync(() =>
     {
         var group = new TurnToolGroupViewModel();
-        var call = new ToolRowViewModel("bash", """{"command":"dotnet build src/Forge.App"}""");
+        var call = new ToolRowViewModel("shell", """{"command":"dotnet build src/Forge.App"}""");
         call.SetAwaitingApproval(true);
         group.Add(call);
 
@@ -272,7 +272,7 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
     {
         var transcript = new TranscriptViewModel(collapseOlderTurns: false);
         var card = transcript.BeginTurn(DateTimeOffset.Now);
-        var row = card.AddTool(new ToolCall("call-1", "bash", """{"command":"rm -rf build"}"""));
+        var row = card.AddTool(new ToolCall("call-1", "shell", """{"command":"rm -rf build"}"""));
         row.SetAwaitingApproval(true);
 
         // A turn can end while its call still waits (the turn was stopped): the card must not keep a waiting mark forever.
@@ -293,7 +293,7 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
         card.Finish(elapsed: null, error: null);
 
         // The coalescer runs at Background, so a start event can land after its own turn's end; nothing would ever close it.
-        var row = card.AddTool(new ToolCall("call-1", "bash", """{"command":"ls"}"""));
+        var row = card.AddTool(new ToolCall("call-1", "shell", """{"command":"ls"}"""));
         row.SetAwaitingApproval(true);
 
         Assert.False(row.IsRunning);

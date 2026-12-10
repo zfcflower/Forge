@@ -4,7 +4,7 @@ using Forge.IO;
 namespace Forge.Bench;
 
 /// <summary>
-/// The <c>bash</c> path: <see cref="ProcessRunner"/> against the shortest direct use of <see cref="System.Diagnostics.Process"/>.
+/// The <c>shell</c> path: <see cref="ProcessRunner"/> against the shortest direct use of <see cref="System.Diagnostics.Process"/>.
 /// A short command (<c>cmd /c echo hi</c>, <c>/bin/echo hi</c>) is dominated by the platform's process creation cost, so its
 /// row reports the absolute milliseconds and only asks that the runner's share stay inside the noise band; the long command
 /// (<c>dotnet --info</c>) is dominated by real work, so the runner's share can be held to a percentage.
@@ -132,7 +132,7 @@ internal static class ProcessScenarios
         return int.TryParse(span, NumberStyles.Integer, CultureInfo.InvariantCulture, out var exitCode) ? exitCode : -1;
     }
 
-    /// <summary>The short command of the platform: a shell echo, which is what a trivial <c>bash</c> call costs.</summary>
+    /// <summary>The short command of the platform: a shell echo, which is what a trivial <c>shell</c> call costs.</summary>
     private static (string FileName, string[] Arguments) EchoCommand()
     {
         if (OperatingSystem.IsWindows())

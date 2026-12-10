@@ -4,20 +4,28 @@ using Forge.Abstractions;
 namespace Forge.Core.Tools;
 
 /// <summary>
-/// <c>extension_create</c> and <c>extension_update</c>: stage one draft and wait for the user's decision. The tool can
-/// never make an extension live by itself — <see cref="IExtensionAuthoring.SubmitAsync"/> owns the approval card and the
-/// commit in the app — so the only way past this tool is a user decision, and the result text says what that decision was.
+/// <c>extension_stage</c>: stage one draft and wait for the user's decision, whether that is a new extension or a new version
+/// of an installed one. The tool can never make an extension live by itself - <see cref="IExtensionAuthoring.SubmitAsync"/>
+/// owns the approval card and the commit in the app - so the only way past this tool is a user decision, and the result text
+/// says what that decision was.
+/// <para>Create and update are one tool with a <c>mode</c>: the arguments are byte for byte the same, so two definitions spent
+/// a second copy of the whole schema on every request to say which of two intents the model meant. The intents still differ,
+/// and the app still enforces each against the installed versions (create fails on an existing id, update on a missing one),
+/// so the merge costs no check.</para>
 /// </summary>
 public sealed class ExtensionSubmitTool : ITool
 {
     private const string SchemaJson =
-        """{"type":"object","properties":{"extension_id":{"type":"string","description":"Stable extension id; names the plugin directory."},"version":{"type":"string","description":"Version of this draft; a deleted id and version stay blocked."},"kind":{"type":"string","enum":["plugin","workflow"],"description":"plugin = C# run in a worker; workflow = workflow.json run by the host."},"files":{"type":"object","description":"Relative '/'-separated path -> full file text. plugin: one .cs file. workflow: workflow.json. Never manifest.json.","additionalProperties":{"type":"string"}},"permissions":{"type":"array","description":"Declared permissions, shown on the approval card.","items":{"type":"object","properties":{"kind":{"type":"string","enum":["ReadFile","WriteFile","ExecuteCommand","Network","Database"]},"scope":{"type":"string","description":"Optional path, host or database limit."}},"required":["kind"],"additionalProperties":false}},"dependencies":{"type":"array","description":"NuGet-style dependencies for a plugin.","items":{"type":"object","properties":{"name":{"type":"string"},"version":{"type":"string"}},"required":["name","version"],"additionalProperties":false}},"tool":{"type":"object","description":"workflow only: the one tool it exposes; omit for a plugin.","properties":{"name":{"type":"string"},"description":{"type":"string"},"input_schema":{"type":"object","description":"JSON Schema of the arguments, bound as $input in the workflow."}},"required":["name","description","input_schema"],"additionalProperties":false}},"required":["extension_id","version","kind","files"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"mode":{"type":"string","enum":["create","update"],"description":"create (the default) stages a new extension id; update replaces an installed one, so extension_id must exist — check extension_list."},"extension_id":{"type":"string","description":"Stable extension id; names the plugin directory."},"version":{"type":"string","description":"Version of this draft; a deleted id and version stay blocked."},"kind":{"type":"string","enum":["plugin","workflow"],"description":"plugin = C# run in a worker; workflow = workflow.json run by the host."},"files":{"type":"object","description":"Relative '/'-separated path -> full file text. plugin: one .cs file. workflow: workflow.json. Never manifest.json.","additionalProperties":{"type":"string"}},"permissions":{"type":"array","description":"Declared permissions, shown on the approval card.","items":{"type":"object","properties":{"kind":{"type":"string","enum":["ReadFile","WriteFile","ExecuteCommand","Network","Database"]},"scope":{"type":"string","description":"Optional path, host or database limit."}},"required":["kind"],"additionalProperties":false}},"dependencies":{"type":"array","description":"NuGet-style dependencies for a plugin.","items":{"type":"object","properties":{"name":{"type":"string","description":"Package id, exactly as it is published."},"version":{"type":"string","description":"Version or range to depend on; the host resolves it at install time."}},"required":["name","version"],"additionalProperties":false}},"tool":{"type":"object","description":"workflow only: the one tool it exposes; omit for a plugin.","properties":{"name":{"type":"string","description":"Tool name the model will call; a new name is what makes a workflow's tools discoverable."},"description":{"type":"string","description":"When to call it, in one or two sentences — this is what the model routes on."},"input_schema":{"type":"object","description":"JSON Schema of the arguments, bound as $input in the workflow."}},"required":["name","description","input_schema"],"additionalProperties":false}},"required":["extension_id","version","kind","files"],"additionalProperties":false}""";
 
-    private const string CreateIntro =
-        "Create an extension that adds new tools. Stages the draft and waits for user approval (blocking until decided). Approved: live and callable on your next model request. Rejected: draft discarded, live version unchanged. Never claim unconfirmed approval. Never include `manifest.json` (generated automatically). A deleted id+version stays blocked; use a new version.";
-
-    private const string UpdateIntro =
-        "Replace an existing extension with a new version (`extension_id` must exist — check `extension_list`). Stages the draft and waits for user approval; until approved the live version keeps running, and rejection changes nothing. Uses the same arguments, `plugin`/`workflow` file formats, and rules as `extension_create`.";
+    private const string Description =
+        "Stage an extension that adds tools, then wait for the user's decision (blocking until decided). `mode: \"create\"` (the "
+        + "default) stages a new id and fails when it already exists; `mode: \"update\"` replaces an installed version, so the id "
+        + "must exist (check `extension_list`), the live version keeps running until the user approves, and a rejection changes "
+        + "nothing. Approved: live and callable on your next model request. Rejected: draft discarded. Withdrawn: the card closed "
+        + "before the user decided, the draft stays pending - do not resend it. Never claim unconfirmed approval. Never include "
+        + "`manifest.json` (generated automatically). A deleted id+version stays blocked; use a new version."
+        + DraftFormat;
 
     private const string PluginFormat =
         "plugin: `files` holds exactly one `.cs` file containing a public `Forge.Plugin.Sdk.IPlugin` class with a public parameterless constructor (`Info` returns `PluginInfo(id, version, description)`; `Register(IRegistrationContext)` calls `context.AddTool` and `context.RequirePermission`). Omit `tool`.";
@@ -29,22 +37,13 @@ public sealed class ExtensionSubmitTool : ITool
 
     private const string DraftFormat = "\n\n" + PluginFormat + "\n\n" + WorkflowFormat;
 
-    private const string CreateDescription = CreateIntro + DraftFormat;
-
-    private const string UpdateDescription = UpdateIntro;
-
     private readonly IExtensionAuthoring authoring;
-    private readonly bool isUpdate;
 
-    public ExtensionSubmitTool(IExtensionAuthoring authoring, bool isUpdate)
+    public ExtensionSubmitTool(IExtensionAuthoring authoring)
     {
         ArgumentNullException.ThrowIfNull(authoring);
         this.authoring = authoring;
-        this.isUpdate = isUpdate;
-        Definition = new ToolDefinition(
-            isUpdate ? ExtensionToolNames.Update : ExtensionToolNames.Create,
-            isUpdate ? UpdateDescription : CreateDescription,
-            SchemaJson);
+        Definition = new ToolDefinition(ExtensionToolNames.Stage, Description, SchemaJson);
     }
 
     public ToolDefinition Definition { get; }
@@ -61,7 +60,7 @@ public sealed class ExtensionSubmitTool : ITool
             return refusal;
         }
 
-        var draft = ExtensionDraftReader.Read(call.ArgumentsJson, isUpdate, out var error);
+        var draft = ExtensionDraftReader.Read(call.ArgumentsJson, out var error);
         if (draft is null)
         {
             return new ToolResult($"{Definition.Name}: {error}", IsError: true);

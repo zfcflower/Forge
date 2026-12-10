@@ -61,11 +61,11 @@ public sealed class PromptAndToolSetTests
     [Fact]
     public void The_shared_prompt_does_not_promise_tools_an_agent_kind_lacks()
     {
-        // The scout holds read/grep/find/ls only; a prompt telling it to reach for bash (which it once did) cost a production
+        // The scout holds read/grep/find/ls only; a prompt telling it to reach for shell (which it once did) cost a production
         // run three turns and its first collapse. The shared layer is composed before the kind is known, so it must stay
         // generic: it names no tool except run_code, and only as "if run_code is in your tools".
-        Assert.DoesNotContain("bash", BuiltInPrompts.System, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("shell", BuiltInPrompts.System, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("bash", BuiltInPrompts.System, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("read/ls/find/grep", BuiltInPrompts.System, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -79,7 +79,7 @@ public sealed class PromptAndToolSetTests
     [Fact]
     public async Task An_unknown_tool_error_names_the_tools_the_agent_does_hold()
     {
-        var provider = new OneCallProvider(new ToolCallBlock("c1", "bash", """{"command":"ls"}"""));
+        var provider = new OneCallProvider(new ToolCallBlock("c1", "shell", """{"command":"ls"}"""));
         var host = new AgentHost(new AgentHostOptions
         {
             Providers = _ => provider,
@@ -97,11 +97,11 @@ public sealed class PromptAndToolSetTests
             Assert.Single(provider.Last!.Messages, message => message.Role == MessageRole.Tool).Content.OfType<ToolResultBlock>());
         Assert.True(result.IsError);
         var text = Assert.IsType<TextBlock>(Assert.Single(result.Blocks)).Text;
-        Assert.StartsWith("Unknown tool 'bash'. Available: ", text, StringComparison.Ordinal);
+        Assert.StartsWith("Unknown tool 'shell'. Available: ", text, StringComparison.Ordinal);
         const string marker = "Available: ";
         var offered = text[(text.IndexOf(marker, StringComparison.Ordinal) + marker.Length)..].TrimEnd('.').Split(", ");
         Assert.Contains("grep", offered, StringComparer.Ordinal);
-        Assert.DoesNotContain("bash", offered, StringComparer.Ordinal);
+        Assert.DoesNotContain("shell", offered, StringComparer.Ordinal);
     }
 
     private sealed class CapturingProvider : IChatProvider

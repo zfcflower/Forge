@@ -306,7 +306,7 @@ internal static class RunCodeDescription
     [
         ("""await Tools.Call("name", new { arg = 1 })""", "the tool's own text back; throws ToolCallException when the call fails or is denied"),
         ("""await Tools.Call<T>("name", new { arg = 1 })""", "the result deserialized into T"),
-        ("await Edit(path, oldString, newString)", "a held tool as one line (`Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Bash`/`WebFetch`/`WebSearch`): the tool's own schema argument names in camelCase (`old_string` → `oldString`), positional and in schema order; the schema is in `Tools.Describe` or on the direct tool"),
+        ("await Edit(path, oldString, newString)", "a held tool as one line (`Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`WebFetch`/`WebSearch`): the tool's own schema argument names in camelCase (`old_string` → `oldString`), positional and in schema order; the schema is in `Tools.Describe` or on the direct tool"),
         ("Tools.List()", "the names this script may call"),
         ("""Tools.Describe("name")""", "one tool's side effect, description and schema; snake_case tool name, synchronous"),
         ("Tools.Json<T>(jsonText)", "parse JSON text into T"),
@@ -319,7 +319,7 @@ internal static class RunCodeDescription
     /// and a test holds this set to the tool catalog and to the codemode skill, so a new harness tool cannot go unclassified.</summary>
     internal static readonly string[] NeverCallable =
     [
-        "run_code", "read_artifact", "read_history", "read_context", "search_history", "search_context", "pin_context",
+        "run_code", "read_artifact", "read_session", "search_session", "pin_context",
         "ask_user", "todo", "set_title", "skill", "models", "spawn_agent",
         "subagent_steer", "subagent_followup", "subagent_stop", "message_session", "request_review",
     ];
@@ -338,7 +338,7 @@ internal static class RunCodeDescription
             .Append("no file, process or network APIs of its own: each effect is an inner tool call, approval-checked like a direct one.\n");
         text.Append("For heavy machine work (bulk file rewrites, data conversion, Roslyn), Write `.forge/context/_work/scripts/<name>.cs` ")
             .Append("starting with `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, then ")
-            .Append("`return await Bash(\"dotnet run --file <path>\")` (skill `csharp-file-apps`).\n\n");
+            .Append("`return await Shell(\"dotnet run --file <path>\")` (skill `csharp-file-apps`).\n\n");
         text.Append("Script surface:\n");
         foreach (var (form, meaning) in Surface)
         {

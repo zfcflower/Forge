@@ -45,7 +45,7 @@ public sealed class ToolCatalogTests : IDisposable
             Todos: TempDirectories.Todos(directory),
             Model: new ModelSettings("test-model"))
         {
-            FileTools = [new ProbeTool("read"), new ProbeTool("bash", ToolSideEffect.Execute)],
+            FileTools = [new ProbeTool("read"), new ProbeTool("shell", ToolSideEffect.Execute)],
         };
 
     [Fact]
@@ -59,7 +59,7 @@ public sealed class ToolCatalogTests : IDisposable
 
         // The app's own tool families, named from the services rather than from a host that ran a turn.
         Assert.Equal(ToolGroups.Files, byName["read"].Group);
-        Assert.Equal(ToolGroups.Files, byName["bash"].Group);
+        Assert.Equal(ToolGroups.Files, byName["shell"].Group);
 
         // Core's built-ins: a static table, so one missing name is a page with a row silently gone.
         Assert.Equal(ToolGroups.Session, byName["todo"].Group);
@@ -106,7 +106,7 @@ public sealed class ToolCatalogTests : IDisposable
         var groups = ToolsSettingsSectionViewModel.Build(ToolCatalog.Describe(Services(store)), preferences: null);
 
         // The fixed order starts with the file group, and rows inside a group are ordinal by name.
-        Assert.Equal(["bash", "read"], groups[0].Tools.Select(static row => row.Name));
+        Assert.Equal(["read", "shell"], groups[0].Tools.Select(static row => row.Name));
         Assert.All(groups, static group => Assert.NotEmpty(group.Tools));
 
         // The spec tools land in the retrieval group, and only there.
@@ -133,7 +133,7 @@ public sealed class ToolCatalogTests : IDisposable
         // The five names are pinned here independently: deriving the expectation from HarnessRetrievalTools itself would let
         // a tool drop out of both lists without this test noticing.
         Assert.Equal(
-            ["read_artifact", "read_history", "read_context", "search_context", "search_history"],
+            ["read_artifact", "read_session", "search_session"],
             ToolRegistry.HarnessRetrievalTools);
 
         // The five retrieval tools are a session's own past, and the loop writes three of them into the context as the

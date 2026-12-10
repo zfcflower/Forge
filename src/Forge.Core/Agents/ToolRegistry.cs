@@ -103,10 +103,10 @@ public sealed class ToolRegistry : IToolRegistry
     /// <para><c>message_session</c> is the other way round: only the root and the sessions the user drives
     /// (<paramref name="canMessage"/>) may see it, and a model-spawned child drops it even when its allow-list names it - the
     /// model's only channel to a user session is the user's own <c>@</c> mention.</para>
-    /// <para>An allow-list never strips <see cref="HarnessRetrievalTools"/>: the loop itself writes calls to three of them into the
-    /// context (a spilled result's <c>read_artifact</c>, a moved-out result's <c>read_history</c>, a folded turn's
-    /// <c>read_context</c>), and a next step the agent cannot call is a cut with no way back; the two searches ride along because a
-    /// sub-agent's kind is resumable and it has to find ranges it was not handed. <c>ask_user</c> follows the same set as
+    /// <para>An allow-list never strips <see cref="HarnessRetrievalTools"/>: the loop itself writes calls to two of them into the
+    /// context (a spilled result's <c>read_artifact</c>, a moved-out result's or a folded turn's <c>read_session</c>), and a next
+    /// step the agent cannot call is a cut with no way back; the search rides along because a sub-agent's kind is resumable and it
+    /// has to find ranges it was not handed. <c>ask_user</c> follows the same set as
     /// <c>message_session</c>: the root and the sessions the user drives hold it (someone is there to answer), and a model-spawned
     /// child does not - nobody is in front of the window, so its blocker belongs in the report to its caller. A session the user drives
     /// (<paramref name="userSession"/>) also keeps <c>todo</c>, <c>set_title</c> and <c>git_commit</c>: the checklist is how the work
@@ -227,27 +227,27 @@ public sealed class ToolRegistry : IToolRegistry
 
     /// <summary>
     /// The tools a session's own past is reached with; every allow-list keeps them. Three of them are where the loop's own notes
-    /// point (a spilled result's <c>read_artifact</c>, a moved-out result's <c>read_history</c>, a folded turn's
-    /// <c>read_context</c>) - a next step the agent cannot call is a cut with no way back. The two searches are here for the other
-    /// half of the same need: a sub-agent is not a one-shot answer. Its kind can be resumed by id and it works across turns, so it
-    /// also has to find a turn or message whose range it does not yet know. Stripping them would leave discovery to the root and
-    /// force the child to guess numbers. The deepest sub-agent keeps the three pointers only: it is a leaf of the tree, cannot
-    /// spawn, and its work is one bounded task handed to it by its parent - see <see cref="PointerRetrievalTools"/>.
+    /// point (a spilled result's <c>read_artifact</c>, a moved-out result's <c>read_session</c> note at its seq, a folded turn's
+    /// <c>read_session</c> note at its turn range) - a next step the agent cannot call is a cut with no way back. The search is
+    /// here for the other half of the same need: a sub-agent is not a one-shot answer. Its kind can be resumed by id and it works
+    /// across turns, so it also has to find a turn or message whose range it does not yet know. Stripping it would leave discovery
+    /// to the root and force the child to guess numbers. The deepest sub-agent keeps the pointers only: it is a leaf of the tree,
+    /// cannot spawn, and its work is one bounded task handed to it by its parent - see <see cref="PointerRetrievalTools"/>.
     /// </summary>
     public static IReadOnlyList<string> HarnessRetrievalTools { get; } =
-        [ReadArtifactTool.Name, ReadHistoryTool.Name, ReadContextTool.Name, SearchContextTool.Name, SearchHistoryTool.Name];
+        [ReadArtifactTool.Name, ReadSessionTool.Name, SearchSessionTool.Name];
 
     /// <summary>
     /// The retrieval tools the loop itself writes calls to. They are kept on every allow-list at every depth, because a next step
-    /// the agent cannot call is a cut with no way back; the searches are the ones a leaf does without.
+    /// the agent cannot call is a cut with no way back; the search is the one a leaf does without.
     /// </summary>
     public static IReadOnlyList<string> PointerRetrievalTools { get; } =
-        [ReadArtifactTool.Name, ReadHistoryTool.Name, ReadContextTool.Name];
+        [ReadArtifactTool.Name, ReadSessionTool.Name];
 
-    /// <summary>The two searches a leaf drops. Named apart so an explicit allow-list naming one is filtered too, not only spared
+    /// <summary>The search a leaf drops. Named apart so an explicit allow-list naming it is filtered too, not only spared
     /// the automatic addition.</summary>
     public static IReadOnlyList<string> SearchRetrievalTools { get; } =
-        [SearchContextTool.Name, SearchHistoryTool.Name];
+        [SearchSessionTool.Name];
 
     /// <summary>
     /// What a session the user drives keeps on top of its kind's allow-list: a kind's whitelist is about its work in a
@@ -284,7 +284,7 @@ public sealed class ToolRegistry : IToolRegistry
         string.Equals(name, GitToolNames.Commit, StringComparison.Ordinal);
 
     private static bool IsExtensionTool(string name) =>
-        name is ExtensionToolNames.List or ExtensionToolNames.Create or ExtensionToolNames.Update
+        name is ExtensionToolNames.List or ExtensionToolNames.Stage
             or ExtensionToolNames.Disable or ExtensionToolNames.Delete;
 
     private static bool IsSessionMessageTool(string name) =>

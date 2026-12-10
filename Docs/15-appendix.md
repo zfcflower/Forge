@@ -15,7 +15,7 @@
 | `ls` | 文件 | R | * | 单层列目录，最多 10000 条 |
 | `find` | 文件 | R | * | 遍历 + glob，默认 1000 条、深度 16（硬上限 10000 条 / 64） |
 | `grep` | 文件 | R | * | 托管/ripgrep，1000 命中，单文件 8 MiB |
-| `bash` | 文件 | X | * | Direct 优先进程，每流 512 KiB，默认 120 s |
+| `shell` | 文件 | X | * | Direct 优先进程，每流 512 KiB，默认 120 s |
 | `todo` | 会话 | R/W | * | 7 种操作：清单、分组、计划摘要 |
 | `set_title` | 会话 | W | * | 命名本会话（只写 `sessions.title_source`，只在第一轮生效、名字截成 24 字符标签，用户改名永久优先，不动分支与目录） |
 | `ask_user` | 会话 | R | * | 问题卡（关于/选项/自由文本/选项补充/多选） |
@@ -27,10 +27,8 @@
 | `subagent_followup` | Agent | R | — | 结束时追加后续指令 |
 | `subagent_stop` | Agent | R | — | 只取消该子 Agent |
 | `request_review` | Agent | R | * | 派生 Reviewer，结论落库 |
-| `search_history` | 检索 | R | — | 全文检索历史消息 |
-| `read_history` | 检索 | R | — | 取回被压缩的原文 |
-| `read_context` | 检索 | R | — | 按轮取回 entry 原文（折叠块的 `retrieve:` 行即用法） |
-| `search_context` | 检索 | R | — | 全文检索历史轮（命中给轮号、seq 范围与片段） |
+| `read_session` | 检索 | R | — | 按区间取回本会话的过去：`scope: turns` 取轮 entry 原文（折叠块的 `retrieve:` 行即用法），`messages`（默认）取被压缩的原始消息 |
+| `search_session` | 检索 | R | — | 全文检索本会话：`scope: turns` 查历史轮（给轮号、seq 范围与片段），`messages`（默认）查历史消息 |
 | `read_artifact` | 检索 | R | — | 读回超长输出 |
 | `web_fetch` | Web | R | * | http/https 抓取，默认拒私网，5 MB/30 s |
 | `web_search` | Web | R | * | Exa（无密钥走公共 MCP，默认）/ Tavily / DeepSeek（可复用模型提供商密钥）/ Brave / SearXNG，无可用后端不注册 |
@@ -47,8 +45,7 @@
 | `spec_graph` | 规格 | R | * | 图遍历（depth ≤10） |
 | `spec_validate` | 规格 | R | * | 校验重复/缺失/悬挂/环 |
 | `extension_list` | 扩展编写 | R | * † | 列出已装/待决扩展 |
-| `extension_create` | 扩展编写 | W | * † | 暂存新扩展 |
-| `extension_update` | 扩展编写 | W | * † | 暂存更新 |
+| `extension_stage` | 扩展编写 | W | * † | 暂存草稿：`mode: create` 新建，`mode: update` 替换已装版本 |
 | `extension_disable` | 扩展编写 | W | * † | 禁用 |
 | `extension_delete` | 扩展编写 | W | * † | 永久封锁（需审批） |
 | `run_code` | codemode | X | * | C# 脚本，一次执行器 |
@@ -60,7 +57,7 @@
 | 常量 | 默认 | 可调范围 |
 |---|---|---|
 | `read` 窗口 | 2000 行 / 32,000 字符 | 上限 20000 行 / 256,000 字符（与转存阈值同值） |
-| `bash` 超时 / 每流输出 / 并发 | 120 s / 512 KiB / 8 | 1–600 s / 16–4096 KiB（硬上限 4 MiB） |
+| `shell` 超时 / 每流输出 / 并发 | 120 s / 512 KiB / 8 | 1–600 s / 16–4096 KiB（硬上限 4 MiB） |
 | `grep` 命中 / 单文件上限 | 1000 / 8 MiB（固定，不可调） | 命中硬上限 10000 |
 | `find` 命中 / 遍历深度 | 1000 / 16 | 命中硬上限 10000；深度 1–64 |
 | 子 Agent 深度 / 并发 | 2 / 4 | 并发 1–16 |

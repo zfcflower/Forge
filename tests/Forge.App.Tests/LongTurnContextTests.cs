@@ -8,7 +8,7 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// Long-turn context controls (forge-core-loop R9–R11): turn-scoped <c>pin_context</c> notes and elision exemptions,
-/// lightweight dynamic-tail Meter, stale-first in-turn elision, and enriched <c>bash</c>/<c>grep</c> elision notes.
+/// lightweight dynamic-tail Meter, stale-first in-turn elision, and enriched <c>shell</c>/<c>grep</c> elision notes.
 /// </summary>
 public sealed class LongTurnContextTests : IDisposable
 {
@@ -295,7 +295,7 @@ public sealed class LongTurnContextTests : IDisposable
         {
             new ScriptedTool("read", call => call.ArgumentsJson.Contains("Stale.cs", StringComparison.Ordinal) ? staleReadText : freshReadText),
             new ScriptedTool("edit", _ => "edited"),
-            new ScriptedTool("bash", new Queue<string>([failedBashText, passedBashText]).Dequeue),
+            new ScriptedTool("shell", new Queue<string>([failedBashText, passedBashText]).Dequeue),
             new ScriptedTool("noop", call => call.ArgumentsJson.Contains("push", StringComparison.Ordinal) ? new string('p', 12_000) : "ok"),
         };
 
@@ -303,9 +303,9 @@ public sealed class LongTurnContextTests : IDisposable
         {
             1 => Call("c1", "read", """{"path":"src/Stale.cs"}"""),
             2 => Call("c2", "read", """{"path":"src/Fresh.cs"}"""),
-            3 => Call("c3", "bash", """{"command":"dotnet test tests/Core.Tests"}"""),
+            3 => Call("c3", "shell", """{"command":"dotnet test tests/Core.Tests"}"""),
             4 => Call("c4", "edit", """{"path":"src/Stale.cs","old_string":"a","new_string":"c"}"""),
-            5 => Call("c5", "bash", """{"command":"dotnet test tests/Core.Tests"}"""),
+            5 => Call("c5", "shell", """{"command":"dotnet test tests/Core.Tests"}"""),
             6 => Call("c6", "noop", """{"n":6}"""),
             7 => Call("c7", "noop", """{"push":true}"""),
             _ => Says("all green"),
@@ -345,7 +345,7 @@ public sealed class LongTurnContextTests : IDisposable
         // Fresh read (c2) stayed completely verbatim because stale-first elision already brought context under the line!
         Assert.Equal(freshReadText, results["c2"].Content);
 
-        // Superseded failed bash (c3) was elided with command, exit line, and last diagnostic line (not the [changed] path).
+        // Superseded failed shell (c3) was elided with command, exit line, and last diagnostic line (not the [changed] path).
         var bashNote = results["c3"].Content;
         Assert.Contains("$ dotnet test tests/Core.Tests", bashNote, StringComparison.Ordinal);
         Assert.Contains("exit: 1  duration: 1840ms", bashNote, StringComparison.Ordinal);
@@ -381,7 +381,7 @@ public sealed class LongTurnContextTests : IDisposable
         var note = Assert.IsType<ToolResultBlock>(Assert.Single(elided[2].Message.Content)).Content;
         Assert.StartsWith("src/File1.cs:1: TurnResultElision.Apply", note, StringComparison.Ordinal);
         Assert.Contains("grep \"TurnResultElision\" · 151 lines · … (truncated: showing 150 of 420 matching lines", note, StringComparison.Ordinal);
-        Assert.Contains("read_history {\"from_seq\":3,\"to_seq\":3}", note, StringComparison.Ordinal);
+        Assert.Contains("read_session {\"from_seq\":3,\"to_seq\":3}", note, StringComparison.Ordinal);
     }
 
     // forge-core-loop/R11
@@ -401,7 +401,7 @@ public sealed class LongTurnContextTests : IDisposable
             new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("r1", readA)]), 3),
             new(Call("r2", "read", """{"path":"src/Big.cs","offset":500,"limit":200}"""), 4),
             new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("r2", readBigTail)]), 5),
-            new(Call("b1", "bash", """{"command":"npm test","workdir":"packages/a"}"""), 6),
+            new(Call("b1", "shell", """{"command":"npm test","workdir":"packages/a"}"""), 6),
             new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("b1", failedBashA)]), 7),
             // Failed edit of src/A.cs must NOT supersede r1.
             new(Call("e1", "edit", """{"path":"src/A.cs","old_string":"missing","new_string":"x"}"""), 8),
@@ -410,7 +410,7 @@ public sealed class LongTurnContextTests : IDisposable
             new(Call("r3", "read", """{"path":"src/Big.cs"}"""), 10),
             new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("r3", truncatedReadBig)]), 11),
             // Same command in a different workdir must NOT supersede b1.
-            new(Call("b2", "bash", """{"command":"npm test","workdir":"packages/b"}"""), 12),
+            new(Call("b2", "shell", """{"command":"npm test","workdir":"packages/b"}"""), 12),
             new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("b2", passedBashB)]), 13),
         };
 
@@ -436,7 +436,7 @@ public sealed class LongTurnContextTests : IDisposable
         var history = new List<AgentMessage>
         {
             new(ChatMessage.User("run migration"), 1),
-            new(Call("b1", "bash", """{"command":"migrate"}"""), 2),
+            new(Call("b1", "shell", """{"command":"migrate"}"""), 2),
             new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("b1", spilledBash)]), 3),
             new(Call("k1", "noop", "{}"), 4),
             new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("k1", "ok")]), 5),

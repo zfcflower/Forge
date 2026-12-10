@@ -5,9 +5,9 @@ using System.Text.Json;
 namespace Forge.Core.Tools;
 
 /// <summary>
-/// Reads and validates the model arguments of <c>extension_create</c>/<c>extension_update</c>. Everything a draft can get
-/// wrong locally is rejected here, before <see cref="IExtensionAuthoring"/> is touched, so a malformed draft never reaches
-/// the staging area or the approval card. Parsing uses <see cref="JsonDocument"/> only: no reflection, no serializer.
+/// Reads and validates the model arguments of <c>extension_stage</c>. Everything a draft can get wrong locally is rejected
+/// here, before <see cref="IExtensionAuthoring"/> is touched, so a malformed draft never reaches the staging area or the
+/// approval card. Parsing uses <see cref="JsonDocument"/> only: no reflection, no serializer.
 /// </summary>
 internal static class ExtensionDraftReader
 {
@@ -19,11 +19,16 @@ internal static class ExtensionDraftReader
     private static readonly SearchValues<char> UnsafeSegmentChars =
         SearchValues.Create("/\\:\"<>|*?");
 
+    /// <summary>The two intents one staging call can have; the app enforces each against the installed versions.</summary>
+    internal const string CreateMode = "create";
+
+    internal const string UpdateMode = "update";
+
     /// <summary>
-    /// Parses one submit call. <paramref name="error"/> is empty when the draft is usable, otherwise every problem found,
+    /// Parses one staging call. <paramref name="error"/> is empty when the draft is usable, otherwise every problem found,
     /// joined for the model; the caller turns it into an error <see cref="ToolResult"/>.
     /// </summary>
-    public static ExtensionDraft? Read(string argumentsJson, bool isUpdate, out string error)
+    public static ExtensionDraft? Read(string argumentsJson, out string error)
     {
         var errors = new List<string>();
         JsonDocument document;
@@ -46,6 +51,7 @@ internal static class ExtensionDraftReader
                 return null;
             }
 
+            var isUpdate = ReadMode(root, errors);
             var id = RequiredSegment(root, "extension_id", errors);
             var version = RequiredSegment(root, "version", errors);
             var kind = ReadKind(root, errors);
@@ -192,6 +198,38 @@ internal static class ExtensionDraftReader
         }
 
         return value;
+    }
+
+    /// <summary>
+    /// Whether this call creates or replaces, from <c>mode</c>; absent means create, which is what a model submitting a new
+    /// extension means and the only value that needs no second look at the installed list.
+    /// </summary>
+    private static bool ReadMode(JsonElement root, List<string> errors)
+    {
+        if (!root.TryGetProperty("mode", out var element) || element.ValueKind == JsonValueKind.Null)
+        {
+            return false;
+        }
+
+        if (element.ValueKind != JsonValueKind.String)
+        {
+            errors.Add($"'mode' must be \"{CreateMode}\" or \"{UpdateMode}\"");
+            return false;
+        }
+
+        var value = element.GetString()!.Trim().ToLowerInvariant();
+        if (value.Length == 0 || value == CreateMode)
+        {
+            return false;
+        }
+
+        if (value == UpdateMode)
+        {
+            return true;
+        }
+
+        errors.Add($"'mode' must be \"{CreateMode}\" or \"{UpdateMode}\", not \"{element.GetString()}\"");
+        return false;
     }
 
     private static string? ReadKind(JsonElement root, List<string> errors)

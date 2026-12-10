@@ -198,19 +198,18 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// recoverable or just lost.</summary>
     private int turnArtifactReads;
 
-    /// <summary>This turn's <c>read_context</c> calls by the root agent. The field counts calls, not answers, so a request the
-    /// tool refused is in it too: whether the model could name the turn it wanted is the question, not whether the range was
-    /// valid.</summary>
+    /// <summary>This turn's <c>read_session</c> calls in the <c>turns</c> scope by the root agent. The field counts calls, not
+    /// answers, so a request the tool refused is in it too: whether the model could name the turn it wanted is the question, not
+    /// whether the range was valid.</summary>
     private int turnContextReads;
 
-    /// <summary>This turn's <c>read_history</c> calls by the root agent, failed ones included, on the same reading as
-    /// <see cref="turnContextReads"/>: the two apart say whether the model went back to a turn it worked on or down to the raw
-    /// messages of one.</summary>
+    /// <summary>This turn's <c>read_session</c> calls in the <c>messages</c> scope by the root agent, failed ones included, on
+    /// the same reading as <see cref="turnContextReads"/>: the two apart say whether the model went back to a turn it worked on
+    /// or down to the raw messages of one.</summary>
     private int turnHistoryReads;
 
-    /// <summary>This turn's <c>search_context</c> plus <c>search_history</c> calls: one count, because both are the same step -
-    /// not knowing which turn or message to read yet - and what they answer with is a range for one of the two readers
-    /// above.</summary>
+    /// <summary>This turn's <c>search_session</c> calls, either scope: one count, because both are the same step - not knowing
+    /// which turn or message to read yet - and what they answer with is a range for one of the two readers above.</summary>
     private int turnSearchReads;
 
     /// <summary>
@@ -403,7 +402,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         Transcript.CanRetryTurn = _ => IsRetryableTurn();
         Transcript.RetryTurn = RetryTurnAsync;
 
-        // A failed turn that had already run a tool cannot be replayed (bash/write would run twice), so it is continued
+        // A failed turn that had already run a tool cannot be replayed (shell/write would run twice), so it is continued
         // instead: one message into the same history. Same live gate — idle, writable, no resume already waiting.
         Transcript.CanResumeTurn = _ => IsRetryableTurn();
         Transcript.ResumeTurn = ResumeTurnAsync;
@@ -3871,20 +3870,52 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// </summary>
     private void NoteRetrievalCall(ToolCall call)
     {
-        if (string.Equals(call.Name, Core.Agents.ReadContextTool.Name, StringComparison.Ordinal))
+        if (string.Equals(call.Name, Core.Agents.ReadSessionTool.Name, StringComparison.Ordinal))
         {
-            Interlocked.Increment(ref turnContextReads);
-            NoteReadRange("t", call.ArgumentsJson, "from_turn", "to_turn");
+            // The two counters stay apart by scope: read_session is one tool, but "went back to a turn" and "went down to the
+            // raw messages of one" are still the two answers this pair of numbers gives.
+            if (Scope(call.ArgumentsJson) == "turns")
+            {
+                Interlocked.Increment(ref turnContextReads);
+                NoteReadRange("t", call.ArgumentsJson, "from_turn", "to_turn");
+            }
+            else
+            {
+                Interlocked.Increment(ref turnHistoryReads);
+                NoteReadRange("s", call.ArgumentsJson, "from_seq", "to_seq");
+            }
         }
-        else if (string.Equals(call.Name, Core.Agents.ReadHistoryTool.Name, StringComparison.Ordinal))
-        {
-            Interlocked.Increment(ref turnHistoryReads);
-            NoteReadRange("s", call.ArgumentsJson, "from_seq", "to_seq");
-        }
-        else if (string.Equals(call.Name, Core.Agents.SearchContextTool.Name, StringComparison.Ordinal)
-            || string.Equals(call.Name, Core.Agents.SearchHistoryTool.Name, StringComparison.Ordinal))
+        else if (string.Equals(call.Name, Core.Agents.SearchSessionTool.Name, StringComparison.Ordinal))
         {
             Interlocked.Increment(ref turnSearchReads);
+        }
+    }
+
+    /// <summary>
+    /// The scope a <c>read_session</c> call named, for the two counters above: absent, blank or unreadable counts as
+    /// <c>messages</c>, which is the tool's own default. The catch is not a hiding place - a turn's log line must never cost
+    /// the turn, and "the arguments did not parse" is exactly the default the tool ran with.
+    /// </summary>
+    private static string Scope(string argumentsJson)
+    {
+        if (string.IsNullOrWhiteSpace(argumentsJson))
+        {
+            return "messages";
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(argumentsJson);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("scope", out var scope)
+                && scope.ValueKind == JsonValueKind.String
+                && string.Equals(scope.GetString()?.Trim(), "turns", StringComparison.OrdinalIgnoreCase)
+                    ? "turns"
+                    : "messages";
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            return "messages";
         }
     }
 
@@ -3939,8 +3970,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     }
 
     /// <summary>
-    /// One range as the turn line spells it: <c>t:1-6</c> for <c>read_context</c>'s <c>from_turn</c>-<c>to_turn</c> and
-    /// <c>s:41-41</c> for <c>read_history</c>'s <c>from_seq</c>-<c>to_seq</c>, with a missing upper bound written <c>*</c>
+    /// One range as the turn line spells it: <c>t:1-6</c> for <c>read_session</c>'s <c>turns</c> scope
+    /// (<c>from_turn</c>-<c>to_turn</c>) and <c>s:41-41</c> for its <c>messages</c> scope (<c>from_seq</c>-<c>to_seq</c>), with a missing upper bound written <c>*</c>
     /// (the tool then reads to the newest turn or message). Arguments that do not parse, or that name no lower bound, become
     /// <c>t:?</c>/<c>s:?</c>: the call happened either way, and a broken range must never make the turn's log line throw.
     /// </summary>
