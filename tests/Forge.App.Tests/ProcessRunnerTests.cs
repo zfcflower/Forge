@@ -89,28 +89,16 @@ public sealed class ProcessRunnerTests : IDisposable
     [Fact]
     public async Task Windows_oem_console_output_with_leading_ascii_decodes_without_replacement_characters()
     {
-        if (!OperatingSystem.IsWindows())
+        var oem = WindowsOemSample();
+        if (oem is null)
         {
-            Assert.Skip("OEM code page fallback is Windows-only");
+            Assert.Skip("the OEM code page fallback needs Windows and a non-UTF-8 OEM page");
             return;
         }
 
-        using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Nls\CodePage", writable: false);
-        var raw = key?.GetValue("OEMCP", null, RegistryValueOptions.DoNotExpandEnvironmentNames)?.ToString();
-        Assert.True(int.TryParse(raw?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var oemPage) && oemPage > 0, $"Unexpected OEMCP '{raw}'");
-        Assert.SkipWhen(oemPage == 65001, "System OEM code page is already UTF-8");
-
-        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-        var oem = Encoding.GetEncoding(oemPage);
-        var sample = oemPage switch
-        {
-            936 => "\r\n正在 Ping 127.0.0.1 具有 32 字节的数据:\r\n",
-            950 => "\r\n正在 Ping 127.0.0.1 含有 32 位元組的資料:\r\n",
-            932 => "\r\n127.0.0.1 に ping を送信しています 32 バイトのデータ:\r\n",
-            949 => "\r\nPing 127.0.0.1 32바이트 데이터 사용:\r\n",
-            _ => "\r\ncafé naïve ─┐└┘\r\n",
-        };
-        var payload = oem.GetBytes(sample);
+        var (encoding, sentence) = oem.Value;
+        var sample = "\r\n" + sentence + "\r\n";
+        var payload = encoding.GetBytes(sample);
         Assert.False(System.Text.Unicode.Utf8.IsValid(payload), "test payload must be non-UTF-8 OEM bytes");
 
         var file = Path.Combine(workspace, "oem-output.bin");
@@ -127,6 +115,123 @@ public sealed class ProcessRunnerTests : IDisposable
         Assert.Equal(sample, result.Stdout);
         Assert.Equal(sample, lastTail);
         Assert.DoesNotContain('\uFFFD', result.Stdout);
+    }
+
+    // forge-io 「进程执行」输出解码：坏字节占少数不推翻整段。
+    [Fact]
+    public async Task A_damaged_byte_does_not_turn_the_rest_of_a_utf8_stream_into_oem_text()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Skip("only Windows has the OEM page that the damage must not trigger");
+            return;
+        }
+
+        // Exactly what a pwsh `dotnet test ... | Select-Object -Last 15` left on a 936 machine: '试' is E8 AF 95, and 95 20
+        // is no legal GBK pair, so its last byte and the space after it came out as one '?'. 2 of 360 bytes were damaged.
+        var payload = new List<byte>(64);
+        payload.AddRange(Encoding.UTF8.GetBytes("正在从以下位置运行测"));
+        payload.AddRange([0xE8, 0xAF, (byte)'?']);
+        payload.AddRange(Encoding.UTF8.GetBytes(" D:\\FORGE\\forge\r\n"));
+        var expected = "正在从以下位置运行测\uFFFD? D:\\FORGE\\forge\r\n";
+
+        var file = Path.Combine(workspace, "damaged-utf8.bin");
+        File.WriteAllBytes(file, [.. payload]);
+
+        var lastTail = string.Empty;
+        var result = await RunAsync(Command("cmd.exe", "/c", "type", file) with
+        {
+            OnOutput = snapshot => lastTail = snapshot,
+            OutputInterval = TimeSpan.Zero,
+        });
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(expected, result.Stdout);
+        Assert.Equal(expected, lastTail);
+    }
+
+    // forge-io 「进程执行」输出解码：坏字节占少数不推翻整段。
+    [Fact]
+    public async Task An_oem_line_and_a_utf8_line_in_one_stream_are_each_decoded_on_their_own()
+    {
+        var oem = WindowsOemSample();
+        if (oem is null)
+        {
+            Assert.Skip("the OEM code page fallback needs Windows and a non-UTF-8 OEM page");
+            return;
+        }
+
+        var (encoding, sentence) = oem.Value;
+        var utf8Line = "正在从以下位置运行测试";
+        var file = Path.Combine(workspace, "mixed-output.bin");
+        File.WriteAllBytes(file, [.. encoding.GetBytes(sentence + "\r\n"), .. Encoding.UTF8.GetBytes(utf8Line + "\r\n")]);
+
+        var result = await RunAsync(Command("cmd.exe", "/c", "type", file));
+
+        // The OEM line is decided on its own bytes and the UTF-8 line on its own: neither one decides for the other.
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(sentence + "\r\n" + utf8Line + "\r\n", result.Stdout);
+    }
+
+    // forge-io 「进程执行」pwsh 脚本模式按 UTF-8 编解码。
+    [Fact]
+    public async Task Pwsh_pipeline_output_survives_the_code_page_round_trip_that_used_to_mangle_it()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Skip("the code page round trip that this pins is the Windows one");
+            return;
+        }
+
+        var shell = ShellResolver.Resolve(null);
+        if (shell.Dialect != ShellDialect.Pwsh)
+        {
+            Assert.Skip("pwsh is not the script dialect on this machine");
+            return;
+        }
+
+        // '试' followed by a space: 95 20 is no legal GBK pair, so a pwsh round trip through the console's OEM encoding wrote
+        // '?' there and swallowed the space. `type` passes the bytes through untouched, so any damage is the pipeline's own.
+        var sample = "正在从以下位置运行测试 D:\\FORGE\\forge";
+        var file = Path.Combine(workspace, "utf8-through-pipeline.txt");
+        File.WriteAllBytes(file, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(sample));
+
+        var command = "cmd /c type '" + file + "' | Select-Object -Last 1";
+        var result = await RunAsync(Command(shell.FileName, [.. shell.ArgumentsForScript(command)]));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(sample, result.Stdout.TrimEnd('\r', '\n'));
+    }
+
+    /// <summary>
+    /// The machine's OEM encoding with a sentence it can write, or null when there is no legacy page to test: off Windows, and
+    /// when the OEM page is UTF-8 already. The bar for the samples is a payload that is not valid UTF-8, asserted by the caller.
+    /// </summary>
+    private static (Encoding Encoding, string Sentence)? WindowsOemSample()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+
+        using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Nls\CodePage", writable: false);
+        var raw = key?.GetValue("OEMCP", null, RegistryValueOptions.DoNotExpandEnvironmentNames)?.ToString();
+        Assert.True(int.TryParse(raw?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var oemPage) && oemPage > 0, $"Unexpected OEMCP '{raw}'");
+        if (oemPage == 65001)
+        {
+            return null;
+        }
+
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var sentence = oemPage switch
+        {
+            936 => "正在 Ping 127.0.0.1 具有 32 字节的数据:",
+            950 => "正在 Ping 127.0.0.1 含有 32 位元組的資料:",
+            932 => "127.0.0.1 に ping を送信しています 32 バイトのデータ:",
+            949 => "Ping 127.0.0.1 32바이트 데이터 사용:",
+            _ => "café naïve ─┐└┘",
+        };
+        return (Encoding.GetEncoding(oemPage), sentence);
     }
 
     [Fact]

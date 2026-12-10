@@ -42,10 +42,52 @@ public sealed record Shell(string FileName, ShellDialect Dialect)
         ArgumentNullException.ThrowIfNull(command);
         return Dialect switch
         {
-            ShellDialect.Pwsh => ["-NoProfile", "-NonInteractive", "-Command", command],
+            ShellDialect.Pwsh => ["-NoProfile", "-NonInteractive", "-Command", WithUtf8Console(command)],
             ShellDialect.Cmd => ["/d", "/s", "/c", command],
             _ => ["-c", command],
         };
+    }
+
+    /// <summary>The statement that makes a pwsh script decode and encode native output as UTF-8, with its trailing separator.</summary>
+    private const string Utf8ConsolePrologue = "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); ";
+
+    /// <summary>
+    /// Prefixes a pwsh script with the UTF-8 console encoding. PowerShell decodes a native command's output with
+    /// <c>[Console]::OutputEncoding</c> - the console's OEM code page - and writes it back in the same one, so a UTF-8 tool's
+    /// output survives only where its bytes happen to form legal OEM pairs: <c>dotnet test | Select-Object</c> on a 936 machine
+    /// lost the tail byte of two characters and the character after each. With that encoding set to UTF-8 first, the round
+    /// trip is lossless for the tools that write UTF-8. A script that has to begin with <c>param(</c> or <c>using</c> is left
+    /// exactly as written, because PowerShell accepts those only as its first statement; it then runs as it did before.
+    /// </summary>
+    private static string WithUtf8Console(string command) =>
+        MustStartTheScript(command) ? command : Utf8ConsolePrologue + command;
+
+    /// <summary>True when the script's first statement is one PowerShell only accepts at the top.</summary>
+    private static bool MustStartTheScript(string command)
+    {
+        foreach (var raw in command.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line[0] == '#')
+            {
+                continue;
+            }
+
+            if (line.StartsWith("using", StringComparison.OrdinalIgnoreCase))
+            {
+                return line.Length > "using".Length && char.IsWhiteSpace(line["using".Length]);
+            }
+
+            if (!line.StartsWith("param", StringComparison.OrdinalIgnoreCase) || line.Length == "param".Length)
+            {
+                return false;
+            }
+
+            var rest = line["param".Length..].TrimStart();
+            return rest.Length > 0 && rest[0] == '(';
+        }
+
+        return false;
     }
 }
 
