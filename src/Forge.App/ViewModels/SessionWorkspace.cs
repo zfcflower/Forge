@@ -4448,6 +4448,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         turn?.Dispose();
         turn = null;
         AppLogs.Session.ZLogInformation($"closed tab {SessionId}");
+        HeapReadout.Row("session-closed");
     }
 
     /// <summary>

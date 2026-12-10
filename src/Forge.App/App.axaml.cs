@@ -66,6 +66,7 @@ public partial class App : Application
             // Wave W10c: the install confirmation is written once the main window is actually up — that is the proof the
             // applier's watchdog is waiting for — and a finished swap's backup is cleaned at the same point.
             window.Opened += OnMainWindowOpened;
+            window.Deactivated += OnMainWindowDeactivated;
             desktop.ShutdownRequested += OnShutdownRequested;
             AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
         }
@@ -98,7 +99,18 @@ public partial class App : Application
 
         var dataRoot = AppPaths.Create().UserDataDirectory;
         var args = Environment.GetCommandLineArgs();
+        HeapReadout.Row("startup");
         _ = Task.Run(() => UpdateApplyStartup.RunAfterMainWindowShown(dataRoot, args));
+    }
+
+    /// <summary>
+    /// The user switched away: the one moment a stop-the-world pause costs nothing. The row is what tells a real session
+    /// whether this is where the heap should be settled (a compaction's threshold is read off these rows).
+    /// </summary>
+    private static void OnMainWindowDeactivated(object? sender, EventArgs e)
+    {
+        HeapReadout.Row("window-deactivated");
+        HeapSettle.OnQuietMoment("window-deactivated");
     }
 
     private async Task ShutdownAsync(IClassicDesktopStyleApplicationLifetime? lifetime)
@@ -109,6 +121,7 @@ public partial class App : Application
         try
         {
             viewModel?.Dispose();
+            HeapReadout.Row("shutdown");
             if (composition is not null)
             {
                 await composition.DisposeAsync().ConfigureAwait(true);

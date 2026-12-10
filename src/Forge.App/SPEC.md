@@ -22,6 +22,7 @@ Forge 的 Native AOT 桌面主程序(Avalonia 12.2.x,仅桌面)。承载组合�
 - **R10** 计划面板只写用户的批准记录,不写计划摘要、步骤状态与标题、清单形状或步骤提交。
 - **R11** 凭据只进加密密钥库,不进 `settings.json`、不写日志;库读不出时报错,不当作没有密钥再覆盖。
 - **R12** 日志不记密钥、token、请求头值、提示词、消息正文与文件内容(manual)。
+- **R13** 托管堆只在窗口失焦与回合结束时评估压缩:可回收量 ≥ 96 MB、其间发生过一次完整回收、距上次压缩 ≥ 60 s 三条同时成立才做一次;关标签页不当场压缩,不设定时器。
 
 ## 边界
 
@@ -29,6 +30,7 @@ Forge 的 Native AOT 桌面主程序(Avalonia 12.2.x,仅桌面)。承载组合�
 - **存储与 Git 只经接口组合**:`ISessionStore`/`ISessionCatalog`/`IProjectRegistry`/`ITodoStore`/`IUiStateStore`/`ITurnCheckpointStore`、`GitCli`、`WorktreeManager`、`SpecGraph`、`ReviewStore`。审批数据库只读:哈希经 `plugins.status` 取,状态面用只读连接数 `plugin_approval` 的行数,进程里不持有可写审批连接、不建表、不迁移;文件不存在(不打开、不创建 `-wal`/`-shm`)或没有该表时返回 0,其余错误上抛,设置页的 `approvals` 分区显示"不可读"——损坏或锁住的库不显示成"没有插件"。
 - **UI 线程不碰存储。** Microsoft.Data.Sqlite 的 `*Async` 是同步执行的,所以存储调用(含归档、重命名、`ui_state` 写入、TODO 增删)一律经后台助手;唯一的例外是退出时最后一次布局保存在后台执行,UI 线程最多等 3 秒(超时只记日志)。
 - **工作台布局自写**(`Workbench/`),不用停靠框架。
+- **堆压缩为什么要手动做(R13)。** .NET 的完整回收是清扫而不是压缩:一个段只要还剩一个幸存对象就整段留着提交,于是关掉会话后堆停在峰值的两三倍上——实测一个 63 分钟的会话到过 `committed` 302 MB / 存活约 111 MB,关标签页、跑普通 GC 都不降。信号用 `committed − (objects − fragmented)` 而不是 `committed − objects`:后者在这台机器上最大只有 61 MB(阈值取 64 MB 就一行也不会触发),而空洞占大头(85–134 MB);这条式子在一个合成实验里预测 61.4 MB、实测回收 61.4 MB。阈值取 96 MB 的依据是同一会话的阈值×冷却模拟:96 MB/60 s 触发 5–7 次、每次 ≥96 MB,而 48–64 MB 只把次数翻倍、单次收益减半。执行放在 `ThreadPool`(`Services/HeapSettle.cs`),关标签页只写一行读数,压缩发生在失焦与回合结束——这两处正是模拟里所有高回收时刻实际所在。
 
 ## 子规格
 

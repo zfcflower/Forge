@@ -46,6 +46,9 @@ internal static class AppLogs
 
     public static readonly ILogger Menu = ForgeLog.Create("menu");
 
+    /// <summary>Heap figures at the moments a compaction would consider running (see <see cref="HeapReadout"/>).</summary>
+    public static readonly ILogger Memory = ForgeLog.Create("memory");
+
     public static readonly ILogger ModelCatalog = ForgeLog.Create("model-catalog");
 
     public static readonly ILogger NewBranch = ForgeLog.Create("new-branch");
