@@ -445,6 +445,10 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             // A tab that is not open is opened first (through the delivery path's own rule: Active only, the session the user is
             // looking at put back in front) and then takes the same route, so a background child's report becomes a visible new
             // turn of the session that sent the work instead of a row nobody is told about.
+            // What the user was looking at as the receipt arrived, before the delivery may open and activate the initiator's
+            // tab: the decision is about that state, not about where the open left the region.
+            var onScreen = SessionOnScreen();
+
             await DeliverReceiptAsync(
                     initiatorSessionId,
                     text,
@@ -453,9 +457,9 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
                     FindOrOpenSessionForDeliveryAsync,
                     row =>
                     {
-                        // A reply that landed in a transcript the user is not looking at carries the unread mark; the tab on
-                        // screen needs nothing - the transcript it went into is right there.
-                        if (!IsOnScreen(row))
+                        // A reply that landed in a transcript the user is not looking at carries the unread mark; the one
+                        // on screen needs nothing - the transcript it went into is right there.
+                        if (!ReferenceEquals(row, onScreen))
                         {
                             row.HasUnread = true;
                             SetSessionUnread(row.SessionId, unread: true);

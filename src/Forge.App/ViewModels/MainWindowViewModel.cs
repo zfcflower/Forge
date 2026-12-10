@@ -544,29 +544,32 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     public bool HasActiveSession => activeSession is not null;
 
     /// <summary>
-    /// Whether this session's transcript is in front of the user right now. The main group's active tab is the truth here:
-    /// <see cref="activeSession"/> remembers the last session activated and keeps pointing at it while a file, review or
-    /// sub-agent tab holds the region, and a reply that lands then is unseen even though that session was the last one opened.
-    /// A tab floated into its own window counts too - it is what that window shows.
+    /// The session whose transcript is in front of the user right now, if any. The main group's active tab answers it; a tab
+    /// floated into its own window answers it too, since that window shows nothing else. <see cref="activeSession"/> does not:
+    /// every open, restore and retire writes it, so it says which session the shell last dealt with rather than which
+    /// transcript is on screen.
     /// </summary>
-    private bool IsOnScreen(SessionWorkspaceViewModel session)
+    private SessionWorkspaceViewModel? SessionOnScreen()
     {
-        if (Workbench.MainTabs.ActiveTab?.Content is SessionWorkspaceViewModel shown && ReferenceEquals(shown, session))
+        if (Workbench.MainTabs.ActiveTab?.Content is SessionWorkspaceViewModel shown)
         {
-            return true;
+            return shown;
         }
 
         var floating = Workbench.Floating;
         for (var i = 0; i < floating.Count; i++)
         {
-            if (floating[i].Tab.Content is SessionWorkspaceViewModel floated && ReferenceEquals(floated, session))
+            if (floating[i].Tab.Content is SessionWorkspaceViewModel floated)
             {
-                return true;
+                return floated;
             }
         }
 
-        return false;
+        return null;
     }
+
+    /// <summary>Whether this session's transcript is the one in front (see <see cref="SessionOnScreen"/>).</summary>
+    private bool IsOnScreen(SessionWorkspaceViewModel session) => ReferenceEquals(session, SessionOnScreen());
 
     public string ActiveSessionTitle => activeSession?.Title ?? ShellStrings.ShellNoOpenSession;
 
