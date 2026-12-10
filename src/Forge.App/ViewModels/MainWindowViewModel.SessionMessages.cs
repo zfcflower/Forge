@@ -446,11 +446,13 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             // looking at put back in front) and then takes the same route, so a background child's report becomes a visible new
             // turn of the session that sent the work instead of a row nobody is told about.
             // Whether the user is looking at the transcript this reply lands in, read before the delivery may open and
-            // activate the initiator's tab. A session with no tab yet is opened in the background only when another session
-            // was in front - that one is put back, and the reply lands behind it.
-            var shownBefore = sessions.TryGetValue(initiatorSessionId, out var initiator)
-                ? IsOnScreen(initiator)
-                : AnySessionOnScreen();
+            // activate the initiator's tab. With no tab yet, the open leaves that tab in front exactly when nobody was in
+            // front to put back; otherwise the session the user is in returns and the reply lands behind it.
+            var shownBefore = ActiveSession is null;
+            if (sessions.TryGetValue(initiatorSessionId, out var initiator))
+            {
+                shownBefore = IsOnScreen(initiator);
+            }
 
             await DeliverReceiptAsync(
                     initiatorSessionId,

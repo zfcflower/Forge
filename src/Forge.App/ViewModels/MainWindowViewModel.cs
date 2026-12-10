@@ -549,10 +549,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// </summary>
     private bool IsOnScreen(SessionWorkspaceViewModel session) => SessionsOnScreen().Contains(session);
 
-    /// <summary>Whether any session's transcript is in front: what decides the mark for a session with no tab yet, because the
-    /// delivery opens one and puts whoever was in front back.</summary>
-    private bool AnySessionOnScreen() => SessionsOnScreen().Any();
-
     /// <summary>
     /// Every session transcript showing right now: the main group's active tab, and each tab floated into a window of its
     /// own (that window shows nothing else).
