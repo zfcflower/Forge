@@ -407,6 +407,13 @@ public sealed class GoogleProvider : HttpChatProvider
         writer.WriteEndObject();
     }
 
+    /// <summary>
+    /// The tool declarations. The schema goes in <c>parametersJsonSchema</c> rather than <c>parameters</c>: the latter is
+    /// Google's own <c>Schema</c> subset, which has no <c>additionalProperties</c>, and a single tool carrying one made the
+    /// endpoint reject the whole request with 400 before the model ran. The two fields are mutually exclusive, so the schema
+    /// travels unchanged — <c>additionalProperties</c>, <c>$schema</c> and unions included — instead of being rewritten into a
+    /// lossy subset.
+    /// </summary>
     private static void WriteTools(Utf8JsonWriter writer, IReadOnlyList<ToolDefinition> tools)
     {
         writer.WriteStartArray("tools");
@@ -419,7 +426,7 @@ public sealed class GoogleProvider : HttpChatProvider
             writer.WriteString("description", tool.Description);
             if (!string.IsNullOrWhiteSpace(tool.InputSchemaJson))
             {
-                writer.WritePropertyName("parameters");
+                writer.WritePropertyName("parametersJsonSchema");
                 ProviderJson.WriteRaw(writer, tool.InputSchemaJson);
             }
 
