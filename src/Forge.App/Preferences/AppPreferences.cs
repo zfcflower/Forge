@@ -1543,9 +1543,13 @@ internal sealed class AppPreferences : ObservableObject
     /// </summary>
     private static readonly (string Retired, string Current)[] RetiredToolNames =
     [
-        // create and update shared one schema and became one tool with a `mode`.
+        // create and update shared one schema and became one tool with a `mode`...
         ("extension_create", "extension_stage"),
         ("extension_update", "extension_stage"),
+        // ...and so did disable and delete, behind `action`. Two retired names for one replacement is deliberate: a list
+        // that named either of them disabled that half of the tool, and the merged tool cannot honour half.
+        ("extension_disable", "extension_manage"),
+        ("extension_delete", "extension_manage"),
     ];
 
     /// <summary>Saved tool names with every retired name folded into the tool that replaced it; unknown names are kept.</summary>

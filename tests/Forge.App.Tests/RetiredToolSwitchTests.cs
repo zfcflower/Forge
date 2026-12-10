@@ -21,26 +21,30 @@ public sealed class RetiredToolSwitchTests
     }
 
     [Theory]
-    [InlineData("extension_create")]
-    [InlineData("extension_update")]
-    public void A_retired_name_switches_its_replacement_off(string retired)
+    [InlineData("extension_create", "extension_stage")]
+    [InlineData("extension_update", "extension_stage")]
+    [InlineData("extension_disable", "extension_manage")]
+    [InlineData("extension_delete", "extension_manage")]
+    public void A_retired_name_switches_its_replacement_off(string retired, string current)
     {
         var preferences = Loaded("read", retired);
 
-        Assert.Equal(["extension_stage", "read"], preferences.ToolsDisabled);
-        Assert.False(preferences.IsToolEnabled("extension_stage"));
+        Assert.Equal([current, "read"], preferences.ToolsDisabled);
+        Assert.False(preferences.IsToolEnabled(current));
         // Only the retired name moved: the rest of the saved list is untouched, and a name it never had stays enabled.
         Assert.False(preferences.IsToolEnabled("read"));
         Assert.True(preferences.IsToolEnabled("shell"));
     }
 
     [Fact]
-    public void Both_retired_names_fold_into_one_entry()
+    public void Both_retired_names_of_one_replacement_fold_into_one_entry()
     {
-        var preferences = Loaded("extension_create", "extension_update", "extension_manage");
+        // create+update -> extension_stage and disable+delete -> extension_manage, each pair collapsing to one entry.
+        var preferences = Loaded("extension_create", "extension_update", "extension_disable", "extension_delete");
 
         Assert.Equal(["extension_manage", "extension_stage"], preferences.ToolsDisabled);
         Assert.False(preferences.IsToolEnabled("extension_stage"));
+        Assert.False(preferences.IsToolEnabled("extension_manage"));
     }
 
     [Fact]
