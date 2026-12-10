@@ -108,7 +108,7 @@ originals: read_session {"from_seq":1,"to_seq":18640}
 
 **轮内溢出。** 撞窗口时走同一条折叠(加大折叠区间、降到 1),再走「轮内收缩」的阶梯,重发那一次请求一次;仍被拒(最新一批自身就超窗口)才以原 provider 错误失败。拒绝写明了窗口 L 时(`ProviderErrors.TryReadContextLimit`：OpenAI 兼容的 `maximum context length is L tokens`，提示大小 P 取 `P in the messages`，没有就取 `resulted in`/`requested P tokens`；Anthropic 的 `prompt is too long: P tokens > L maximum`)，L 记在实例上(`CompactionState.RefusedWindow`，按 provider+模型，只在进程内；由它算不出预算——比输出预留还小——时不记，沿用目录窗口)，此后该实例该模型的预算与上下文仪表都用它与目录窗口中较小的一个，目录未知时由它补上；只收窄不放宽。同时写明 P 时，L 按“被拒请求的本地估计 / P”换算成本地估计的口径，阶梯收到回合内线以下即停；只有 L 没有 P、或什么数字都没有时，出错的正是本地估计，阶梯走到底。
 
-**检索。** 两个工具、一个 `scope` 分工固定:`read_session` 的 `turns` scope 按轮取回 entry 原文(与请求里同一次渲染),`from_turn` 取收据的 `turn` 或折叠块的 `turns a–b`,一次最多 50 轮;同一个工具的 `messages` scope 按 seq 取回原始消息,头行回显轮号;`search_session` 的 `turns` scope 走 `turn_ledger_fts`,命中行是 `turn 3 · seq 7-9 · 0.83: <片段>`,`messages` scope 走消息全文索引。**读工具按条目边界分页**:装不下就在边界停,末尾附一条可直接照抄的 `next` 指针(原请求带了上界时指针带上同一个上界),绝不静默截断、不切开一条 entry;单条自身超 budget 时整体返回并转存 artifact。四者都只读本会话自己的存储:别的会话的 seq 与轮号不可达。
+**检索。** 两个工具、一个 `scope` 分工固定:`read_session` 的 `turns` scope 按轮取回 entry 原文(与请求里同一次渲染),`from_turn` 取收据的 `turn` 或折叠块的 `turns a–b`,一次最多 50 轮;同一个工具的 `messages` scope 按 seq 取回原始消息,头行回显轮号;`search_session` 的 `turns` scope 走 `turn_ledger_fts`,命中行是 `turn 3 · seq 7-9 · 0.83: <片段>`,`messages` scope 走消息全文索引。**读工具按条目边界分页**:装不下就在边界停,末尾附一条可直接照抄的 `next` 指针(原请求带了上界时指针带上同一个上界),绝不静默截断、不切开一条 entry;单条自身超 budget 时整体返回并转存 artifact。两者都只读本会话自己的存储:别的会话的 seq 与轮号不可达。
 
 **三个量,同一种单位:字符。** 转存阈值是用户可配的 4,000–256,000(默认 32,000),`read`/`grep` 的单次返回与 `read_artifact` 的读取窗口都取它(`OutputBudget.InlineChars`/`ReadWindowChars`),所以数字与单位都只有一个;`read_session` 的页预算就取转存阈值(转存关掉时取 200,000),并由 200,000 **字符**硬上限夹住(`ReadSessionTool.MaxOutputChars`,不随设置变),单条超预算时整体返回再走转存。
 

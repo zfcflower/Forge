@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.IO;
 using Forge.IO.Tools;
 using Xunit;
 
@@ -247,6 +248,31 @@ public sealed class FileOperationToolsTests : IDisposable
         var everything = await RunAsync(new DeleteTool(), ("path", "obj/*"), ("include_ignored", true));
         Assert.False(everything.IsError, everything.Content);
         Assert.False(File.Exists(Path.Combine(workspace, "obj", "project.assets.json")));
+    }
+
+    [Fact]
+    public void An_allowed_outside_glob_expands_unfiltered_instead_of_failing()
+    {
+        var outside = Path.Combine(Path.GetDirectoryName(workspace)!, "outside-" + Guid.NewGuid().ToString("n"));
+        Directory.CreateDirectory(outside);
+        var file = Path.Combine(outside, "old.log");
+        File.WriteAllText(file, "x");
+
+        // The ignore rules describe the workspace and have no workspace-relative form for a path beside it; the expansion of a
+        // delete the user allowed across the boundary must not die on its own filter. (The tool itself refuses a temp folder, so
+        // this pins the expansion rule where it is decided.)
+        var pattern = Path.Combine(outside, "*.log");
+        var paths = PathPatterns.Expand(
+            workspace,
+            [pattern],
+            plain => FileOps.ResolveEntry(workspace, plain, allowOutside: true),
+            includeLinks: true,
+            TestContext.Current.CancellationToken,
+            allowOutside: true,
+            ignore: start => SearchFilter.ForSearch(workspace, start, ["bin"], includeIgnored: false));
+
+        Assert.Equal([file], paths);
+        Directory.Delete(outside, recursive: true);
     }
 
 }

@@ -217,20 +217,25 @@ public sealed class GrepIgnoreScopeTests : IDisposable
     {
         MakeIgnoredSecret();
         Make("keep.txt");
+        // An ignored *file* one level deeper is still part of "what is here": not descending into an ignored directory must
+        // not turn into hiding every ignored file below the first level.
+        Make(".gitignore", "secret/\n*.log\n");
+        Make("src/app.log", "log");
 
         // Depth one answers "what is here": the ignored directory is part of that, and says so.
         Assert.Equal(
-            ["f .gitignore", "f keep.txt", "d secret/ (ignored)"],
-            (await RunAsync(new ListTool(), ("path", "."))).Content.Split('\n'));
+            ["f .gitignore", "f keep.txt", "d secret/ (ignored)", "d src/"],
+            (await RunAsync(new ListTool(), ("path", "."))).Content.Split((char)10));
 
-        // A deeper listing does not walk into it - the whole point of the marker.
+        // A deeper listing does not walk into it - the whole point of the marker - but it does list what else is down there,
+        // an ignored file included.
         Assert.Equal(
-            ["f .gitignore", "f keep.txt", "d secret/ (ignored)"],
-            (await RunAsync(new ListTool(), ("path", "."), ("depth", 3))).Content.Split('\n'));
+            ["f .gitignore", "f keep.txt", "d secret/ (ignored)", "d src/", "f src/app.log (ignored)"],
+            (await RunAsync(new ListTool(), ("path", "."), ("depth", 3))).Content.Split((char)10));
 
         Assert.Equal(
-            ["f .gitignore", "f keep.txt", "d secret/", "f secret/needle.txt"],
-            (await RunAsync(new ListTool(), ("path", "."), ("depth", 3), ("include_ignored", true))).Content.Split('\n'));
+            ["f .gitignore", "f keep.txt", "d secret/", "f secret/needle.txt", "d src/", "f src/app.log"],
+            (await RunAsync(new ListTool(), ("path", "."), ("depth", 3), ("include_ignored", true))).Content.Split((char)10));
     }
 
 }
