@@ -4,9 +4,9 @@
     "net11.0": {
       "Microsoft.NET.ILLink.Tasks": {
         "type": "Direct",
-        "requested": "[11.0.0, )",
-        "resolved": "11.0.0",
-        "contentHash": "gK2aq4XvChj5kvozpPHrkfKkr7zc5Z4xoTrJb4GPZzDEPMlCk0TX632bwY3LsWcX2UVcVRQBBGzsBGC2lq6YhA=="
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "ip8/LkbVXCEuHXMQnySmDfEk0ggxwmpE91sv5gyiDr0V9YHocO2Sy0GqrT6RYunyuIMpIjse5To5t3mom8NtSg=="
       },
       "Avalonia": {
         "type": "Transitive",
@@ -449,14 +449,14 @@
       "forge.approval": {
         "type": "Project",
         "dependencies": {
-          "Microsoft.Data.Sqlite": "[11.*, )"
+          "Microsoft.Data.Sqlite": "[11.0.1, 11.0.1]"
         }
       },
       "forge.core": {
         "type": "Project",
         "dependencies": {
           "Forge.Abstractions": "[0.0.2, )",
-          "Microsoft.Data.Sqlite": "[11.*, )"
+          "Microsoft.Data.Sqlite": "[11.0.1, 11.0.1]"
         }
       },
       "forge.editor": {
@@ -512,7 +512,7 @@
         "dependencies": {
           "Forge.Abstractions": "[0.0.2, )",
           "Forge.IO": "[0.0.2, )",
-          "Microsoft.Data.Sqlite": "[11.*, )"
+          "Microsoft.Data.Sqlite": "[11.0.1, 11.0.1]"
         }
       }
     }

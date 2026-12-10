@@ -632,14 +632,14 @@
       "forge.approval": {
         "type": "Project",
         "dependencies": {
-          "Microsoft.Data.Sqlite": "[11.*, )"
+          "Microsoft.Data.Sqlite": "[11.0.1, 11.0.1]"
         }
       },
       "forge.core": {
         "type": "Project",
         "dependencies": {
           "Forge.Abstractions": "[0.0.2, )",
-          "Microsoft.Data.Sqlite": "[11.*, )"
+          "Microsoft.Data.Sqlite": "[11.0.1, 11.0.1]"
         }
       },
       "forge.editor": {
@@ -714,7 +714,7 @@
         "dependencies": {
           "Forge.Abstractions": "[0.0.2, )",
           "Forge.IO": "[0.0.2, )",
-          "Microsoft.Data.Sqlite": "[11.*, )"
+          "Microsoft.Data.Sqlite": "[11.0.1, 11.0.1]"
         }
       }
     }
