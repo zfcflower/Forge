@@ -9,7 +9,7 @@
 - 系统层是可覆盖的槽位 `system`；`PromptComposer` 把 `PromptLayers.System` 当作完整系统层，空时回落 `BuiltInPrompts.System`。`System` 与 `SystemNamed` 共用同一段 `Rules`，只差首句。
 - **指令优先级写在系统层首条规则里**：用户当前请求（子 Agent 为所领任务，受 `AGENTS.md` 约束）> 项目 `AGENTS.md` > 全局 `AGENTS.md` > 内置规则、技能与工作流。编排块虽追加在 role 层末尾（位置靠后），声明上仍让位于前三者；单条消息的编排 chip 指令是用户请求的一部分。
 - **规范纪律是项目规则，不是全局规则**：`Rules` 不要求“先读 spec”——没建规范的项目不该被它约束；这组规则（读属主 spec、契约变就同步规范化节、spec 不写证据与故事）由技能 `writing-specs` 在项目落下第一份 spec 时写进 `<workspace>/AGENTS.md`，再经上一行那个优先级生效。
-- **`# Artifacts` 段不可覆盖**：`PromptComposer` 在系统层之后固定插入 `BuiltInPrompts.Artifacts`（产物写哪、路径即入口、**回答本身就是文档、长到聊天里读着吃力且持有写工具时落 `reports/`，图与短表留在回复里**、就地更新、只许删自己在 `_work/` 下建的文件、不写临时目录），因此替换 `system` 槽位只会换掉身份文本，不会悄悄丢掉产物契约。段内目录名由 `WorkspaceLayout` 常量插值，与 `WorkspaceSeed` 建出的目录同源；这段是固定字节，改它等于一次性清掉所有会话的前缀缓存。
+- **`# Artifacts` 段不可覆盖**：`PromptComposer` 在系统层之后固定插入 `BuiltInPrompts.Artifacts`（产物写哪、路径即入口、**回答本身就是文档、长到聊天里读着吃力且持有写工具时落 `reports/`，图与短表留在回复里**、就地更新、只许删自己在 `_work/` 下建的文件、不写临时目录；`_work/<session-id>/` 才是“本次会话的临时文件”，随会话释放，要跨会话复用的东西留在 `_work/` 根本身，两级语义见 forge-io「每个会话有自己的临时目录」），因此替换 `system` 槽位只会换掉身份文本，不会悄悄丢掉产物契约。段内目录名由 `WorkspaceLayout` 常量插值，与 `WorkspaceSeed` 建出的目录同源；这段是固定字节，改它等于一次性清掉所有会话的前缀缓存。
 - 前缀字节稳定才命中提供商缓存：工具定义分三段、顺序固定且同类 Agent 一致——内置固定段按声明顺序（`FileTools.All`：读、写、改、列、找、grep、拷贝、移动、删除，最后才是 `shell`），条件段（`ask_user`/`set_title`/评审/git/spec 等按宿主与会话能力决定）与外部段按名称排序；厂商身份（Claude 的身份块与 billing 块）只在 `AnthropicProvider` 里加，不进 `ComposedPrompt.StablePrefix`，也不进 `PromptFingerprint`。
 
 ## 9.2 三类模板（命令 / Agent / 槽位）
@@ -67,7 +67,7 @@
 - `OrchestrationPrompt.Build` 是纯函数：列出技能名 + 描述（按目录序数排序），加一句 per-task 路由规则（新工作先取 `choosing-a-workflow`，由它决定路由；谁压过路由由系统层的优先级规则管，这里不复写）。路由表本身只在 `choosing-a-workflow` 技能里维护，前缀里不再复写。没有技能或没有路由技能时返回空串。
 - 只追加到**根 Agent 的 role 层**（不写回根定义，`SameDefinition` 仍比较用户所选，不会每回合重建根）；**不进 system 层**——system 层整棵 Agent 树共享，注入它会让被派活的子 Agent 也去选工作流、访谈用户。
 - 用户选定的 Agent 种类若带显式工具白名单且不含 `skill`，不注入；索引与路由是每次建宿主的快照。
-- 开关 `preferences.orchestrationEnabled`（默认开）：关掉即不注入；五份内置技能是模型输入，英文、不本地化。关掉 `choosing-a-workflow` 会让整段路由消失。
+- 开关 `preferences.orchestrationEnabled`（默认开）：关掉即不注入；九份内置技能是模型输入，英文、不本地化。关掉 `choosing-a-workflow` 会让整段路由消失。
 - 编排块只给两种根会话（常规对话与主 Agent 会话）；Agent 会话与子 Agent 只拿到自己种类的技能索引，不带路由规则，所以被派出去的 Worker 不会再回头访谈用户。
 - 编排的约束力是混合的：路由、头脑风暴、计划都是**提示引导**（Agent 可以不遵守）；只有一个节点由代码强制——改了代码的 TODO 步骤标 done 要过步骤完成门禁（02.7）。步骤门禁与自动修复的开关见 02.7（`reviewToolEnabled`/`stepReviewRequired`/`reviewAutoFix`）。
 

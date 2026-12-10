@@ -5,8 +5,8 @@ namespace Forge.App.Agents;
 
 /// <summary>
 /// What the chat can draw, told to the model: a model that does not know a fenced <c>mermaid</c> block becomes a diagram, or that
-/// a local picture path becomes an image, writes ASCII art and bare paths instead. Like the orchestration block it is appended to
-/// the <b>root</b> agent's role only (sub-agents report to their parent, not to the chat), and it is a pure function of the diagram
+/// a local picture path becomes an image, writes ASCII art and bare paths instead. It rides the system slot, so every agent of
+/// every session kind reads the same bytes and a sub-agent needs no plumbing of its own; it is a pure function of the diagram
 /// whitelist, so the same setting always yields the same bytes and the cached prompt prefix stays stable.
 /// </summary>
 internal static class ChatRenderingPrompt
@@ -21,18 +21,6 @@ internal static class ChatRenderingPrompt
         "- Diagrams: fenced `mermaid` blocks render as vector diagrams (flows, architectures, sequences, states, schemas). " +
         "One valid diagram per block, close the fence, keep labels short, quote labels with brackets/parens/punctuation (`A[\"parse (v2)\"]`), " +
         "and avoid HTML, click/href callbacks, or init directives. Enabled types: ";
-
-    private const string DiagramTail =
-        """
-        .
-        Example:
-        ```mermaid
-        flowchart TD
-          A[User message] --> B{Needs a tool?}
-          B -- yes --> C[Run tool] --> D[Reply]
-          B -- no --> D
-        ```
-        """;
 
     private const string Rest =
         """
@@ -69,7 +57,7 @@ internal static class ChatRenderingPrompt
         }
 
         // An empty whitelist leaves nothing to draw: say nothing about diagrams rather than promise ones that show as plain code.
-        return (any ? builder.Append(DiagramTail).Append('\n') : builder).Append(Rest).ToString();
+        return (any ? builder.Append(".\n") : builder).Append(Rest).ToString();
     }
 
     /// <summary>The header a model writes for an allowlist token; most differ from their token, and three only exist with the
