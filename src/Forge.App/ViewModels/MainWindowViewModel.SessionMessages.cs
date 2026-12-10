@@ -442,7 +442,8 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             // never stored behind a running turn - the other session finished, and a turn that is still working has to know
             // that before it plans its next step. A receipt no running turn takes (the tab is between turns, compacting, or
             // read-only) is queued as the task it is, with the flag that marks the turn it starts as the receipt's own: that
-            // turn answers, and cannot deliver back.</n            //
+            // turn answers, and cannot deliver back.
+            //
             // A tab that is not open is opened first (through the delivery path's own rule: Active only, the session the user is
             // looking at put back in front) and then takes the same route, so a background child's report becomes a visible new
             // turn of the session that sent the work instead of a row nobody is told about.
