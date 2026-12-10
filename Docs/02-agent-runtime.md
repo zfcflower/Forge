@@ -41,7 +41,7 @@
 | | `subagent_stop` | 只读 | 只取消该子 Agent，待决工具补 `Cancelled.`，父收到非错误结果 |
 | | `request_review` | 只读 | 派生 Reviewer 评审变更集，**后台跑、立即返回**；结论行、`reviewed:` 行与 Reviewer 原文以回执消息回来；带 `step_id` 时报告到达前步骤门禁拒标 done；结论落 `reviews.db`（见 2.7） |
 | | `models` | 只读 | 列已连接提供商的模型与各自接受的思考档位（隐藏模型不列，`provider` 可收窄，单次上限 400 行） |
-| 检索 | `search_history` | 只读 | 全文检索历史消息（FTS5，缺失时回退表）；命中行给 seq、score 与匹配片段 |
+| 检索 | `search_history` | 只读 | 全文检索历史消息（FTS5）；命中行给 seq、score 与匹配片段 |
 | | `read_context` | 只读 | 按轮区间取回**托管上下文的 entry 原文**（任务 + 回复 + 收据，折叠块的 `retrieve:` 行即用法）；一次最多 50 轮，装不下时按条目边界分页并给可直接照抄的 `next` 指针 |
 | | `search_context` | 只读 | 全文检索历史轮的原文（任务与回复），命中给轮号、seq 范围与匹配片段 |
 | | `read_history` | 只读 | 按 seq 区间取回**原始消息**（entry 收据里的 `seq` 字段、折叠块的 `originals:` 行，或轮内收回注记里的调用即用法），头行回显轮号；按条目边界分页（budget 与转存阈值同值）并给 `next` 指针，一次回答硬上限 200,000 字符，单条超 budget 转 Artifact 分片读 |

@@ -10,9 +10,8 @@ namespace Forge.Core.Storage;
 /// Its own <see cref="SqliteWriter"/> - one long-lived write connection behind a semaphore, one <c>BEGIN IMMEDIATE</c>
 /// per write - deliberately separate from the session store's history write queue: a ledger write is a side observation
 /// and must never delay a conversation write (nor the other way round). <c>read_files_text</c>/<c>changed_files_text</c> and <c>specs_text</c> are
-/// newline-separated plain text, one entry per line. The full-text surface is the same pair the messages use
-/// (<c>turn_ledger_fts</c>, or <c>turn_ledger_text</c> on a build without FTS5), and every write keeps the search row in
-/// the same transaction as the row it mirrors.
+/// newline-separated plain text, one entry per line. The full-text surface is its own FTS5 table
+/// (<c>turn_ledger_fts</c>), and every write keeps the search row in the same transaction as the row it mirrors.
 /// </summary>
 public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, IDisposable
 {
@@ -34,8 +33,6 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
 
     private readonly SqliteWriter _writer;
     private readonly string _databasePath;
-    private readonly SemaphoreSlim initGate = new(1, 1);
-    private int fts5 = -1;
     private int _disposed;
 
     public SqliteTurnLedgerStore(string dataDirectory)
@@ -130,7 +127,6 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
     {
         ArgumentNullException.ThrowIfNull(completion);
         StoragePaths.SafeSegment(completion.SessionId, nameof(completion));
-        var fts = await Fts5Async(ct).ConfigureAwait(false);
         await _writer.WriteAsync(
             async (connection, transaction) =>
             {
@@ -208,7 +204,7 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
                     task = await read.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
                 }
 
-                await WriteSearchRowAsync(connection, transaction, fts, completion, turn, task ?? string.Empty, ct).ConfigureAwait(false);
+                await WriteSearchRowAsync(connection, transaction, completion, turn, task ?? string.Empty, ct).ConfigureAwait(false);
                 return 0;
             },
             ct).ConfigureAwait(false);
@@ -329,9 +325,7 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
             return [];
         }
 
-        return await Fts5Async(ct).ConfigureAwait(false)
-            ? await SearchFullTextAsync(sessionId, query, limit, ct).ConfigureAwait(false)
-            : await SearchLikeAsync(sessionId, query, limit, ct).ConfigureAwait(false);
+        return await SearchFullTextAsync(sessionId, query, limit, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -410,45 +404,10 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
             null),
     };
 
-    /// <summary>
-    /// Whether this build searches the ledger through <c>turn_ledger_fts</c> or the fallback table, decided once on the
-    /// store's first use by the same open-time logic that decides it for the messages.
-    /// </summary>
-    private async ValueTask<bool> Fts5Async(CancellationToken ct)
-    {
-        var read = Volatile.Read(ref fts5);
-        if (read >= 0)
-        {
-            return read == 1;
-        }
-
-        await initGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            read = Volatile.Read(ref fts5);
-            if (read >= 0)
-            {
-                return read == 1;
-            }
-
-            await using var connection = await StorageDb.OpenAsync(_writer.ConnectionString, ct).ConfigureAwait(false);
-            await StorageDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
-            await StorageSchema.EnsureAsync(connection, _databasePath, ct).ConfigureAwait(false);
-            var available = await StorageSchema.EnsureLedgerSearchAsync(connection, ct).ConfigureAwait(false);
-            Volatile.Write(ref fts5, available ? 1 : 0);
-            return available;
-        }
-        finally
-        {
-            initGate.Release();
-        }
-    }
-
     /// <summary>Writes the search row of one settled turn; an empty prose leaves no row, and the old one is dropped first.</summary>
     private static async ValueTask WriteSearchRowAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
-        bool fts5,
         TurnLedgerCompletion completion,
         long turn,
         string taskText,
@@ -458,9 +417,7 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
         await ExecuteAsync(
             connection,
             transaction,
-            fts5
-                ? "DELETE FROM turn_ledger_fts WHERE session_id = $session AND turn_sequence = $turn"
-                : "DELETE FROM turn_ledger_text WHERE session_id = $session AND turn_sequence = $turn",
+            "DELETE FROM turn_ledger_fts WHERE session_id = $session AND turn_sequence = $turn",
             ct,
             ("$session", completion.SessionId),
             ("$turn", turn)).ConfigureAwait(false);
@@ -472,9 +429,7 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
         await ExecuteAsync(
             connection,
             transaction,
-            fts5
-                ? "INSERT INTO turn_ledger_fts (session_id, turn_sequence, text) VALUES ($session, $turn, $text)"
-                : "INSERT OR REPLACE INTO turn_ledger_text (session_id, turn_sequence, text) VALUES ($session, $turn, $text)",
+            "INSERT INTO turn_ledger_fts (session_id, turn_sequence, text) VALUES ($session, $turn, $text)",
             ct,
             ("$session", completion.SessionId),
             ("$turn", turn),
@@ -488,75 +443,46 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
     /// table's <c>MATCH</c>, <c>snippet()</c> and <c>bm25()</c> all resolve by table name, not by alias - so the join's
     /// duplicate <c>turn_sequence</c> is told apart by that name instead.
     /// </summary>
-    private async Task<IReadOnlyList<TurnLedgerHit>> SearchFullTextAsync(string sessionId, string query, int limit, CancellationToken ct)
+    private Task<IReadOnlyList<TurnLedgerHit>> SearchFullTextAsync(string sessionId, string query, int limit, CancellationToken ct)
     {
         var match = BuildMatchQuery(query);
         if (match is null)
         {
-            return [];
+            return Task.FromResult<IReadOnlyList<TurnLedgerHit>>([]);
         }
 
-        await using var connection = await StorageDb.OpenAsync(_writer.ConnectionString, ct).ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT turn_ledger_fts.turn_sequence, snippet(turn_ledger_fts, 2, '[', ']', '…', 16), bm25(turn_ledger_fts),
-                l.from_seq, l.to_seq
-            FROM turn_ledger_fts
-            JOIN turn_ledger l ON l.session_id = turn_ledger_fts.session_id AND l.turn_sequence = turn_ledger_fts.turn_sequence
-            WHERE turn_ledger_fts MATCH $q AND turn_ledger_fts.session_id = $id
-            ORDER BY bm25(turn_ledger_fts), turn_ledger_fts.turn_sequence
-            LIMIT $limit
-            """;
-        command.Parameters.AddWithValue("$q", match);
-        command.Parameters.AddWithValue("$id", sessionId);
-        command.Parameters.AddWithValue("$limit", limit);
-        var hits = new List<TurnLedgerHit>();
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            hits.Add(new TurnLedgerHit(reader.GetInt64(0), -reader.GetDouble(2), reader.GetString(1))
+        // Through the writer's read path so the search sees a migrated file: an index that a first use has not yet built
+        // would otherwise answer "no such table" instead of "no hits".
+        return _writer.ReadAsync(
+            async connection =>
             {
-                FromSeq = reader.GetInt64(3),
-                ToSeq = reader.GetInt64(4),
-            });
-        }
+                await using var command = connection.CreateCommand();
+                command.CommandText = """
+                    SELECT turn_ledger_fts.turn_sequence, snippet(turn_ledger_fts, 2, '[', ']', '…', 16), bm25(turn_ledger_fts),
+                        l.from_seq, l.to_seq
+                    FROM turn_ledger_fts
+                    JOIN turn_ledger l ON l.session_id = turn_ledger_fts.session_id AND l.turn_sequence = turn_ledger_fts.turn_sequence
+                    WHERE turn_ledger_fts MATCH $q AND turn_ledger_fts.session_id = $id
+                    ORDER BY bm25(turn_ledger_fts), turn_ledger_fts.turn_sequence
+                    LIMIT $limit
+                    """;
+                command.Parameters.AddWithValue("$q", match);
+                command.Parameters.AddWithValue("$id", sessionId);
+                command.Parameters.AddWithValue("$limit", limit);
+                var hits = new List<TurnLedgerHit>();
+                await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    hits.Add(new TurnLedgerHit(reader.GetInt64(0), -reader.GetDouble(2), reader.GetString(1))
+                    {
+                        FromSeq = reader.GetInt64(3),
+                        ToSeq = reader.GetInt64(4),
+                    });
+                }
 
-        return hits;
-    }
-
-    /// <summary>The LIKE fallback for a build without FTS5, joined to the ledger for the same seq range as the FTS5 path.</summary>
-    private async Task<IReadOnlyList<TurnLedgerHit>> SearchLikeAsync(string sessionId, string query, int limit, CancellationToken ct)
-    {
-        var needle = query.Trim();
-        await using var connection = await StorageDb.OpenAsync(_writer.ConnectionString, ct).ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT turn_ledger_text.turn_sequence, turn_ledger_text.text, l.from_seq, l.to_seq
-            FROM turn_ledger_text
-            JOIN turn_ledger l ON l.session_id = turn_ledger_text.session_id AND l.turn_sequence = turn_ledger_text.turn_sequence
-            WHERE turn_ledger_text.session_id = $id AND turn_ledger_text.text LIKE $pattern ESCAPE '\'
-            ORDER BY turn_ledger_text.turn_sequence
-            LIMIT $limit
-            """;
-        command.Parameters.AddWithValue("$id", sessionId);
-        command.Parameters.AddWithValue("$pattern", "%" + EscapeLike(needle) + "%");
-        command.Parameters.AddWithValue("$limit", limit);
-        var hits = new List<TurnLedgerHit>();
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            var text = reader.GetString(1);
-            var index = text.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
-            var start = Math.Max(0, index - 32);
-            var end = Math.Min(text.Length, start + needle.Length + 64);
-            hits.Add(new TurnLedgerHit(reader.GetInt64(0), 1, text[start..end])
-            {
-                FromSeq = reader.GetInt64(2),
-                ToSeq = reader.GetInt64(3),
-            });
-        }
-
-        return hits;
+                return (IReadOnlyList<TurnLedgerHit>)hits;
+            },
+            ct);
     }
 
     /// <summary>
@@ -658,11 +584,6 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
 
         return messages;
     }
-
-    private static string EscapeLike(string value) =>
-        value.Replace("\\", "\\\\", StringComparison.Ordinal)
-            .Replace("%", "\\%", StringComparison.Ordinal)
-            .Replace("_", "\\_", StringComparison.Ordinal);
 
     private static string? BuildMatchQuery(string query)
     {

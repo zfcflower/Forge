@@ -42,7 +42,6 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
     private const int SqliteConstraintUnique = 2067;
 
     private const string FtsInsertSql = "INSERT INTO messages_fts (session_id, seq, text) VALUES ($s, $q, $t)";
-    private const string FallbackInsertSql = "INSERT OR REPLACE INTO messages_text (session_id, seq, text) VALUES ($s, $q, $t)";
 
     private readonly string? _dataDirectory;
     private readonly string _databasePath;
@@ -53,8 +52,6 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
 
     private Task? _writerLoop;
     private Exception? _writerFault;
-    private string _searchInsertSql = FtsInsertSql;
-    private int _fts5Available = 1;
     private int _disposed;
 
     public SqliteSessionStore(string dataDirectory)
@@ -82,9 +79,6 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
 
     /// <summary>Full path of the database file this store reads and writes.</summary>
     public string DatabasePath => _databasePath;
-
-    /// <summary>False when the bundled SQLite lacks the FTS5 module; search then falls back to <c>LIKE</c>.</summary>
-    public bool Fts5Available => Volatile.Read(ref _fts5Available) != 0;
 
     /// <summary>Same as <see cref="CreateAsync"/> with only the workspace and a title.</summary>
     public Task<SessionInfo> CreateSessionAsync(string workspacePath, string title, CancellationToken ct)
@@ -246,7 +240,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
     {
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
         ArgumentNullException.ThrowIfNull(message);
-        return await EnqueueAsync(new AppendOp(this, sessionId, message, usage, DateTimeOffset.UtcNow, ct), ct).ConfigureAwait(false);
+        return await EnqueueAsync(new AppendOp(sessionId, message, usage, DateTimeOffset.UtcNow, ct), ct).ConfigureAwait(false);
     }
 
     public async IAsyncEnumerable<StoredMessage> ReadAsync(
@@ -490,9 +484,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         }
 
         await EnsureInitializedAsync().ConfigureAwait(false);
-        return Fts5Available
-            ? await SearchFullTextAsync(sessionId, query, limit, ct).ConfigureAwait(false)
-            : await SearchLikeAsync(sessionId, query, limit, ct).ConfigureAwait(false);
+        return await SearchFullTextAsync(sessionId, query, limit, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -707,10 +699,8 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         await using (var connection = await StorageDb.OpenAsync(_connectionString, CancellationToken.None).ConfigureAwait(false))
         {
             await StorageDb.ConfigureAsync(connection, CancellationToken.None).ConfigureAwait(false);
-            var fts5 = await StorageSchema.EnsureAsync(connection, _databasePath, CancellationToken.None).ConfigureAwait(false);
+            await StorageSchema.EnsureAsync(connection, _databasePath, CancellationToken.None).ConfigureAwait(false);
             await StorageSchema.EnsureSubAgentStateAsync(connection, CancellationToken.None).ConfigureAwait(false);
-            _searchInsertSql = fts5 ? FtsInsertSql : FallbackInsertSql;
-            Volatile.Write(ref _fts5Available, fts5 ? 1 : 0);
         }
 
         _writerLoop = Task.Run(RunWriterAsync, CancellationToken.None);
@@ -862,7 +852,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         return result is long value ? value : Convert.ToInt64(result, CultureInfo.InvariantCulture);
     }
 
-    private async Task InsertMessageAsync(
+    private static async Task InsertMessageAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         string sessionId,
@@ -894,11 +884,11 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         }
     }
 
-    private async Task InsertSearchRowAsync(SqliteConnection connection, SqliteTransaction transaction, string sessionId, long seq, string text)
+    private static async Task InsertSearchRowAsync(SqliteConnection connection, SqliteTransaction transaction, string sessionId, long seq, string text)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = _searchInsertSql;
+        command.CommandText = FtsInsertSql;
         command.Parameters.AddWithValue("$s", sessionId);
         command.Parameters.AddWithValue("$q", seq);
         command.Parameters.AddWithValue("$t", text);
@@ -934,39 +924,6 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
 
         return hits;
     }
-
-    private async Task<IReadOnlyList<SearchHit>> SearchLikeAsync(string sessionId, string query, int limit, CancellationToken ct)
-    {
-        var needle = query.Trim();
-        await using var connection = await StorageDb.OpenAsync(_connectionString, ct).ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT seq, text FROM messages_text
-            WHERE session_id = $id AND text LIKE $pattern ESCAPE '\'
-            ORDER BY seq
-            LIMIT $limit
-            """;
-        command.Parameters.AddWithValue("$id", sessionId);
-        command.Parameters.AddWithValue("$pattern", "%" + EscapeLike(needle) + "%");
-        command.Parameters.AddWithValue("$limit", limit);
-        var hits = new List<SearchHit>();
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            var text = reader.GetString(1);
-            var index = text.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
-            var start = Math.Max(0, index - 32);
-            var length = Math.Min(text.Length - start, Math.Max(needle.Length, 64));
-            hits.Add(new SearchHit(reader.GetInt64(0), text.Substring(start, length), 1d / (1 + hits.Count)));
-        }
-
-        return hits;
-    }
-
-    private static string EscapeLike(string value) =>
-        value.Replace("\\", "\\\\", StringComparison.Ordinal)
-            .Replace("%", "\\%", StringComparison.Ordinal)
-            .Replace("_", "\\_", StringComparison.Ordinal);
 
     private static string? BuildMatchQuery(string query)
     {
@@ -1107,7 +1064,6 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
     }
 
     private sealed class AppendOp(
-        SqliteSessionStore store,
         string sessionId,
         ChatMessage message,
         TokenUsage? usage,
@@ -1117,7 +1073,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         protected override async ValueTask<long> ExecuteAsync(SqliteConnection connection, SqliteTransaction transaction, SeqAllocator sequences)
         {
             var seq = await sequences.NextAsync(connection, transaction, sessionId).ConfigureAwait(false);
-            await store.InsertMessageAsync(connection, transaction, sessionId, seq, message, usage, at).ConfigureAwait(false);
+            await SqliteSessionStore.InsertMessageAsync(connection, transaction, sessionId, seq, message, usage, at).ConfigureAwait(false);
             // A message is activity: the idle-archive sweep must see a session whose turn just started as active, not wait for the reply.
             await using var touch = connection.CreateCommand();
             touch.Transaction = transaction;

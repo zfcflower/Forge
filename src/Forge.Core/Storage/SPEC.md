@@ -14,6 +14,7 @@ SQLite 存储与迁移:会话消息、摘要、Artifact 索引与轮次台账。
 - **R1** 迁移按 schema 阶梯逐级升;新库一次建到当前版本,旧库只补缺的列与表。(manual)
 - **R2** 摘要行只追加不改写;折叠标记与摘要分开存。(manual)
 - **R3** `turn_metrics` 缺表时读取按空处理、写入直接跳过,不阻塞会话。(manual)
+- **R4** 全文检索只走 FTS5(`messages_fts`/`turn_ledger_fts`):随包 SQLite 自带该模块,建不出索引就让打开失败,不降级成 LIKE 或回退表。(manual)
 
 ## 关键决策
 
@@ -26,9 +27,9 @@ SQLite 存储与迁移:会话消息、摘要、Artifact 索引与轮次台账。
   - `turn_metrics` 的表由 V1 建表脚本直带、表本身不进阶梯;13 号新列只在表存在时 `ALTER`(表不存在就什么都不做,整条特性仍旁路,见「工作台存储」);14 号起不再积累升级步骤:版本号直跳、**无结构步骤**(14 号是 `last_seq INTEGER NULL` 直接改入 V1 建表脚本——转录重放的精确配对键,见 forge-app;fresh 库逐级爬梯必经此级,旧 13 号开发库缺列由记录器形状探针把特性旁路,重建库即恢复)。**16 号步骤建出 `turn_ledger` 与它的全文索引**(含 `folded` 列,见「Turn Ledger」「托管上下文与确定性折叠」):INSERT OR IGNORE 的 pending 行 + 原地 settle,`(session_id, turn_sequence)` 主键,新建表所以不需要回填;17–19 号无结构步骤。侧表 `sub_agent_state`(见 forge-core-loop「重启后仍可续跑」)不进阶梯也不改版本号:它的 `CREATE TABLE IF NOT EXISTS` 在每次打开库时幂等执行(`StorageSchema.EnsureSubAgentStateAsync`);`finished_at` 登记进 `TimestampColumns` 并由这个创建点自己装规范化与写守卫(`EnsureOwnedTimestampsAsync`,与 `artifacts` 同一做法——阶梯装守卫时它还不存在)。
   - 旧会话回填 Active 与最后活动 = 创建时间(解析失败整步回滚)。
   - 排序用 `last_active_ticks`(UTC ticks)而非 ISO 文本。
-  - `messages_fts` 与阶梯解耦(可用性取决于 SQLite 编译选项),首次建表与回填同事务,单条坏消息只跳过(派生数据)。
-  - 建过 `messages_fts` 的库被无 FTS5 的构建打开时,同事务补建 `messages_text` 回退表并回填(已存在则只补缺失行),写与搜索都落到回退表。
-  - 换回能读 `messages_fts` 的构建时,把降级期写入 `messages` 但缺于索引的行回填(`NOT EXISTS` 去重,以 `messages_text` 存在为门槛,无缺失即跳过),使降级期写入的消息恢复可搜;降级 purge 留下的孤儿索引行按 `messages` 反向修剪(见「写入不连坐」)。
+  - `messages_fts` 与阶梯解耦:首次建表与回填同事务,单条坏消息只跳过(派生数据)。FTS5 不是可选能力——随包的 `e_sqlite3` 编译带该模块,所以不探测、不降级:索引建不出来就让打开失败,不用 LIKE 顶替(R4)。
+  - 消息与台账两条搜索都只走 FTS5(`bm25` 排序 + `snippet` 片段,`SqliteSessionStore.SearchAsync` / `SqliteTurnLedgerStore.SearchAsync`);搜索行与它镜像的那张表在同一事务里写与删,所以索引既不缺行也不留孤儿,打开时只建缺的表,不做回填与修剪。
+  - 已删除的 `messages_text` / `turn_ledger_text` 回退表在每次打开时 `DROP TABLE IF EXISTS`(派生数据,没有任何构建再读它;留着会让已被 `PurgeAsync` 清除的会话文本继续留在盘上)。
 
 **会话标题来源。** `sessions.title_source`(`derived`/`agent`/`user`,NULL = 仍是创建默认标题)记录“谁起的这个名字”;`ISessionCatalog.TryTitleAsync(sessionId, title, source)` 是唯一的替换入口,优先级写在一条条件 UPDATE 里:`derived` 只覆盖 NULL,`agent` 覆盖 NULL 或 `derived`,对话框改名的 `RenameAsync` 恒写 `user`——用户改名永远赢,并发的“还以为没命名”盖不掉刚落下的名字;返回 false 表示一行没写(标题仍是别人定的)。`set_title` 工具(`Agents/SetTitleTool.cs`)只改这一列:名字由宿主经 `AgentHostOptions.RenameSession` 写(没有该委派时工具不出现,固定工具段因此逐字节稳定),写的是**调用者自己的会话**(接缝带 `ToolContext.SessionId`),工具本身不碰文件、不碰 git——worktree 分支与目录用的是创建时的标题,改名绝不让 checkout 挪位。App 只在一个会话的第一轮打开写入面,此后一律拒绝。空名或没有字母数字的名字返回错误结果;长度归宿主规整(`SessionTitles` 截成标签长度),工具用落库后的名字回话。工具声明是静态常量,留在固定工具段。它不写工作区,App 的会话策略放行(见 Forge.App「会话标题」)。
 
@@ -64,7 +65,7 @@ SQLite 存储与迁移:会话消息、摘要、Artifact 索引与轮次台账。
 
 **写入不连坐。** 会话写队列一个批次一个 `BEGIN IMMEDIATE` 事务,**可能业务冲突的操作**(`UsesSavepoint`,如占用冲突)包在 `SAVEPOINT forge_op` 里:单个操作冲突只回滚到自己的保存点并以异常交还调用方,同批其它操作照常提交;其余操作(Append/PutSummary 等)失败仍连坐整批。
   - `HandoverAsync` 单事务:先条件归档旧会话(受影响行 ≠ 1 抛 `SessionNotActiveException`),再条件插入新会话(继承 `fork_*`/`lineage_root_id`,同事务写 `InitialMessages`,按开关复制 todos / todo_groups / plan_summaries)或恢复目标会话(只改状态),任一步失败整体回滚;接手者成为 root、旧 root 与其 Agent 家族的改挂按 forge-core-sessions「归档即换手」「恢复即归位」。
-  - `SoftDeleteAsync` 级联子会话;`PurgeAsync` 删 `Archived` / `Deleted` 会话(拒绝 `Active`,先归档)及其子会话在 forge.db 内所有以 `session_id` 为键的行(两张搜索表 `messages_fts`/`messages_text` 各按存在性清理;无 FTS5 模块的构建只清 `messages_text`,它清不到的残留行由下一个能读该索引的构建按 `messages` 反向修剪),没有任何继承守卫(完整继承取消后不存在继承者)。常规查询排除 `Deleted`,`ListHistoryAsync` 包含之。
+  - `SoftDeleteAsync` 级联子会话;`PurgeAsync` 删 `Archived` / `Deleted` 会话(拒绝 `Active`,先归档)及其子会话在 forge.db 内所有以 `session_id` 为键的行(`messages_fts` 与 `turn_ledger_fts` 同批清理,各自按表存在性),没有任何继承守卫(完整继承取消后不存在继承者)。常规查询排除 `Deleted`,`ListHistoryAsync` 包含之。
   - `HealMissingDirectoriesAsync` 把目录缺失而项目根仍在的 `Active`/`Archived` 根会话(级联)置 `Deleted`,写 `heal-deleted` 通知(只列根 id);`ReadNoticesAsync`/`AcknowledgeNoticesAsync` 供 App 启动时读一次。
 
 **会话上下文与提供商缓存。** `SessionHistory.LoadAsync` 读的是**托管上下文**(与 `ResumeRootAsync` 同一个渲染器,所以重开标签与同一进程看到同一份历史),没有 ledger 行的会话退回「摘要视图 + 尾部」——两处渲染规则见 forge-core-loop「托管上下文与确定性折叠」「旧会话」;重建时丢掉孤立的首个工具结果与末尾未应答的工具调用(`SessionHistory.AppendLevelAsync`)。上下文没有跨会话引用——接手/分叉只有摘要或空白两种起步,摘要经 `HandoverSummary.GenerateAsync`(交接专用提示词)生成一条用户消息。每次合成后计算 system + tools 的 `PromptFingerprint`,仅变化时写回 `prefix_fingerprint`。`ChatRequest.CacheRoutingKey` = `lineage_root_id`(缓存头的收发与降级见 forge-core-providers);DeepSeek 的用量用 `prompt_cache_hit_tokens` 计缓存读取(与 `cached_tokens` 同时出现时以后者为准);每会话首个请求的缓存用量连同 `origin_kind`、提供商、模型写一条诊断日志。
