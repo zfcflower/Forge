@@ -58,6 +58,21 @@ public sealed class CodeModeSettingsTests
 
     // forge-app-settings/R3
     [Fact]
+    public void The_settings_row_shows_the_same_bound_the_run_path_uses()
+    {
+        // The row reads these two helpers to decide what to print beside the field; the run path must be that same decision,
+        // or the page would show one number while another runs.
+        Assert.Equal(64_000, CodeModeSettings.RaisedInnerResultChars(dial: 8_000, inlineLimit: 64_000));
+        Assert.True(CodeModeSettings.RaisesInnerResultChars(dial: 8_000, inlineLimit: 64_000));
+        Assert.Equal(100_000, CodeModeSettings.RaisedInnerResultChars(dial: 100_000, inlineLimit: 64_000));
+        Assert.False(CodeModeSettings.RaisesInnerResultChars(dial: 100_000, inlineLimit: 64_000));
+        Assert.Equal(
+            CodeModeSettings.RaisedInnerResultChars(dial: 8_000, inlineLimit: 64_000),
+            CodeModeSettings.From(Preferences(inlineLimit: 64_000, innerResultChars: 8_000)).InnerResultChars);
+    }
+
+    // forge-app-settings/R3
+    [Fact]
     public void The_description_prints_the_bound_that_runs()
     {
         var preferences = Preferences(inlineLimit: 64_000, innerResultChars: 8_000);

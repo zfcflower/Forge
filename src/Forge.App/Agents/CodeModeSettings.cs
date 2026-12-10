@@ -51,6 +51,12 @@ internal sealed record CodeModeSettings(
             ParseTools(preferences.CodeScriptTools));
     }
 
+    /// <summary>The bound that runs: <paramref name="dial"/> raised to <paramref name="inlineLimit"/> (see <see cref="From"/>).</summary>
+    public static int RaisedInnerResultChars(int dial, int inlineLimit) => Math.Max(dial, inlineLimit);
+
+    /// <summary>True when the dial would run lower than the session's inline limit, so the settings row can say which value runs.</summary>
+    public static bool RaisesInnerResultChars(int dial, int inlineLimit) => inlineLimit > dial;
+
     /// <summary>
     /// How much one inner <c>Tools.Call</c> result may bring into the script. The dial only ever <b>raises</b> the bound:
     /// <c>read</c> and <c>grep</c> page themselves at the session's inline answer budget
@@ -58,7 +64,7 @@ internal sealed record CodeModeSettings(
     /// same text a second time - and a script has no artifact to read the rest back from. The settings hint says so.
     /// </summary>
     private static int EffectiveInnerResultChars(AppPreferences preferences) =>
-        Math.Max(preferences.CodeScriptInnerResultChars, ToolPreferences.ReadMaxChars(preferences));
+        RaisedInnerResultChars(preferences.CodeScriptInnerResultChars, ToolPreferences.ReadMaxChars(preferences));
 
     /// <summary>
     /// The execution bounds to hand to the <c>run_code</c> proxy. Only the two script dials are overridden: the script

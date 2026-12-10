@@ -1112,6 +1112,9 @@
   <data name="codeMode.settings.innerResultChars" feature="codeMode" xml:space="preserve">
     <value>单次调用结果上限</value>
   </data>
+  <data name="codeMode.settings.innerResultCharsEffective" feature="codeMode" xml:space="preserve">
+    <value>实际生效 {0:N0}</value>
+  </data>
   <data name="codeMode.settings.innerResultCharsHint" feature="codeMode" xml:space="preserve">
     <value>脚本内一次 Tools.Call 的结果最多多少字符(500–400000),超出部分被截断。它只能往上抬:低于会话的内联输出上限(「Inline output limit (read / spill)」那行)时不生效——脚本里的 read/grep 本来就按那个上限分页,再砍一刀等于把同一段文本砍两次,而脚本没有 artifact 可以把剩下那段读回来。</value>
   </data>

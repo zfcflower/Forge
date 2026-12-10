@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Forge.Abstractions;
+using Forge.App.Agents;
 using Forge.App.Composition;
 using Forge.App.Localization;
 using Forge.App.Preferences;
@@ -137,7 +138,31 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         {
             composition.Preferences.CodeScriptInnerResultChars = value;
             OnPropertyChanged();
+            NotifyEffectiveInnerResultChars();
         }
+    }
+
+    /// <summary>
+    /// The value that actually runs: the field above raised to the session's inline output limit. Shown next to the field
+    /// while the two disagree, so a dial that has no effect cannot look like it had one.
+    /// </summary>
+    public int EffectiveCodeScriptInnerResultChars =>
+        CodeModeSettings.RaisedInnerResultChars(CodeScriptInnerResultChars, SpillChars);
+
+    /// <summary>Whether the field is being raised, which is what makes the caption beside it appear.</summary>
+    public bool CodeScriptInnerResultCharsRaised =>
+        CodeModeSettings.RaisesInnerResultChars(CodeScriptInnerResultChars, SpillChars);
+
+    /// <summary>The caption beside the field: what runs, in the language on screen.</summary>
+    public string CodeScriptInnerResultCharsEffective => CodeScriptInnerResultCharsRaised
+        ? CodeModeStrings.CodeModeSettingsInnerResultCharsEffective(EffectiveCodeScriptInnerResultChars)
+        : string.Empty;
+
+    private void NotifyEffectiveInnerResultChars()
+    {
+        OnPropertyChanged(nameof(EffectiveCodeScriptInnerResultChars));
+        OnPropertyChanged(nameof(CodeScriptInnerResultCharsRaised));
+        OnPropertyChanged(nameof(CodeScriptInnerResultCharsEffective));
     }
 
     /// <summary>Tools a script may call (comma, semicolon or newline separated, a trailing <c>*</c> as a wildcard); blank means every candidate.</summary>
@@ -222,6 +247,7 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         {
             composition.Preferences.ChatArtifactSpillChars = value;
             OnPropertyChanged();
+            NotifyEffectiveInnerResultChars();
         }
     }
 
@@ -268,6 +294,7 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         // re-fills the fields.
         OnPropertyChanged(nameof(CodeScriptMaxConcurrentCalls));
         OnPropertyChanged(nameof(CodeScriptInnerResultChars));
+        NotifyEffectiveInnerResultChars();
         OnPropertyChanged(nameof(CodeScriptTools));
         OnPropertyChanged(nameof(BashCaptureKilobytes));
         OnPropertyChanged(nameof(GrepMaxResults));
