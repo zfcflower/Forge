@@ -777,6 +777,8 @@ internal sealed partial class MainWindowViewModel
 
         DetachAgentSessionView(session);
         agentTabs.Remove(AgentTabKey(session));
+        // The unread mark belongs to the open view, so it goes with the tab.
+        SetSessionUnread(session.SessionId, unread: false);
         var root = session.AgentSessionRoot;
         if (session.AgentChildSessionId is { } childId)
         {
