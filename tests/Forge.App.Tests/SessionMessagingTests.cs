@@ -191,7 +191,7 @@ public sealed class SessionMessagingTests
         /// <summary>Raise instead of taking a receipt: the other way a hand-over fails, and the one that used to end in a log line.</summary>
         public bool ThrowsOnReceipt { get; set; }
 
-        public Task<bool> DeliverReceiptAsync(string initiatorSessionId, string text)
+        public Task<bool> DeliverReceiptAsync(string initiatorSessionId, string text, string? fromSessionId)
         {
             if (ThrowsOnReceipt)
             {
@@ -346,6 +346,32 @@ public sealed class SessionMessagingTests
         Assert.True(result.IsError);
         Assert.Contains("answers another session's receipt", result.Text);
         Assert.Empty(harness.Endpoint.Requests);
+    }
+
+    /// <summary>
+    /// The turn already took this session's receipt, so sending straight back is exactly the ping-pong the refusal exists for
+    /// (forge-core-sessions/R7) - while the rest of the batch's fan-out still goes out: one receipt does not close the turn's
+    /// deliveries to the other sessions.
+    /// </summary>
+    [Fact]
+    public async Task A_turn_that_took_a_receipt_cannot_deliver_back_to_that_session_but_keeps_the_others()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var worker = await harness.AddUserSessionAsync();
+        await harness.AddUserSessionAsync("Planner");
+
+        var answered = RootContext(harness) with
+        {
+            AnsweredSessionIds = new HashSet<string>(StringComparer.Ordinal) { worker.Id },
+        };
+
+        var back = await SendAsync(harness, answered, "Worker", "and now?");
+        Assert.True(back.IsError);
+        Assert.Contains("already took 'Worker's receipt", back.Text);
+
+        var other = await SendAsync(harness, answered, "Planner", "have a look at the diff");
+        Assert.False(other.IsError);
+        Assert.Contains("已投递", other.Text);
     }
 
     /// <summary>

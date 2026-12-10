@@ -451,7 +451,7 @@ public sealed class BackgroundSpawnTests : IDisposable
         public Task<SessionTurnChanges?> ReadChangesAsync(string sessionId, int turn, CancellationToken ct) =>
             Task.FromResult<SessionTurnChanges?>(null);
 
-        public Task<bool> DeliverReceiptAsync(string initiatorSessionId, string text)
+        public Task<bool> DeliverReceiptAsync(string initiatorSessionId, string text, string? fromSessionId)
         {
             lock (Delivered)
             {
