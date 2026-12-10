@@ -50,7 +50,8 @@ public static class ScriptArtifact
     public static bool IsFrameWithinBounds(int maxFrameBytes) => MaxLoadFrameBytes < maxFrameBytes;
 
     /// <summary>The MVID of the assembly that owns <see cref="ScriptGlobals"/>: a script compiled against another one
-    /// cannot run here.</summary>
+    /// cannot run here. Two processes only disagree on it when they loaded different builds, so the message that reports a
+    /// mismatch names that cause and its remedy instead of leaving two module version ids to be interpreted.</summary>
     public static Guid GlobalsModuleVersionId { get; } =
         typeof(ScriptGlobals).Assembly.ManifestModule.ModuleVersionId;
 
@@ -138,7 +139,9 @@ public static class ScriptArtifact
         if (globalsMvid != GlobalsModuleVersionId)
         {
             throw new ScriptArtifactException(
-                $"The script was compiled against globals surface {globalsMvid:D}; this executor carries {GlobalsModuleVersionId:D}.");
+                $"The script was compiled against script runtime {globalsMvid:D}; this executor runs {GlobalsModuleVersionId:D}. " +
+                "The extension host that compiled the script and this executor loaded different builds of it, which happens when " +
+                "Forge is rebuilt or updated while it is running: restart Forge, then run the script again.");
         }
 
         if (!IsCompatibleRuntimeVersion(descriptor.RuntimeVersion))
