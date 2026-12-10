@@ -217,6 +217,7 @@ public sealed class ProcessRunnerTests : IDisposable
     // forge-io 「进程执行」pwsh 脚本模式按 UTF-8 编解码：首语句只能在最前面时不注入。
     [Theory]
     [InlineData("param($a = 41)\nWrite-Output ($a + 1)")]
+    [InlineData("param\n($a = 41)\nWrite-Output ($a + 1)")]
     [InlineData("[CmdletBinding()]\nparam($a = 41)\nWrite-Output ($a + 1)")]
     [InlineData("<# a comment before the block #>\nparam($a = 41)\nWrite-Output ($a + 1)")]
     public async Task A_script_that_has_to_start_with_its_param_block_still_runs(string command)
