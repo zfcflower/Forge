@@ -4,6 +4,7 @@ using Forge.App.Composition;
 using Forge.App.Preferences;
 using Forge.App.Services;
 using Forge.Core.Agents;
+using Forge.Core.Tools.Web;
 using Forge.IO.Tools;
 using Forge.Workspace;
 using Xunit;
@@ -12,9 +13,10 @@ using Sdk = Forge.Plugin.Sdk;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The session decides placement from the extension host's state: while scripts can run, the work tools that are not one of
-/// the ten file and shell tools are offered only through <c>run_code</c>; once the host is gone the direct surface comes back
-/// whole, because a script-only tool with no way to run scripts would be a tool nobody can call.
+/// The session decides placement from the extension host's state: while scripts can run, the work tools outside the direct
+/// surface (the ten file and shell tools plus the reads that end a step in one call) are offered only through <c>run_code</c>;
+/// once the host is gone the direct surface comes back whole, because a script-only tool with no way to run scripts would be a
+/// tool nobody can call.
 /// </summary>
 public sealed class ScriptPlacementRuntimeTests : IDisposable
 {
@@ -38,11 +40,8 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
                 Todos: TempDirectories.Todos(directory),
                 Model: new ModelSettings("test-model"))
             {
-                FileTools =
-                [
-                    new RunCodeEndToEndTests.RecordingTool("edit", ToolSideEffect.Write, _ => ""),
-                    new RunCodeEndToEndTests.RecordingTool("web_fetch", ToolSideEffect.ReadOnly, _ => ""),
-                ],
+                FileTools = [new RunCodeEndToEndTests.RecordingTool("edit", ToolSideEffect.Write, _ => "")],
+                WebTools = () => [new RunCodeEndToEndTests.RecordingTool("web_search", ToolSideEffect.ReadOnly, _ => "")],
             };
             using var runtime = new SessionRuntime(services, root);
 
@@ -53,7 +52,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             await using var host = await accept();
             await waiting;
 
-            Assert.Equal(["web_fetch"], runtime.BuildTools().ScriptOnly.Order(StringComparer.Ordinal));
+            Assert.Equal(["web_search"], runtime.BuildTools().ScriptOnly.Order(StringComparer.Ordinal));
         }
     }
 
@@ -80,7 +79,11 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
                     new RunCodeEndToEndTests.RecordingTool("read", ToolSideEffect.ReadOnly, _ => ""),
                     new RunCodeEndToEndTests.RecordingTool("edit", ToolSideEffect.Write, _ => ""),
                     new RunCodeEndToEndTests.RecordingTool("shell", ToolSideEffect.Execute, _ => ""),
+                ],
+                WebTools = () =>
+                [
                     new RunCodeEndToEndTests.RecordingTool("web_fetch", ToolSideEffect.ReadOnly, _ => ""),
+                    new RunCodeEndToEndTests.RecordingTool("web_search", ToolSideEffect.ReadOnly, _ => ""),
                 ],
             };
             using var runtime = new SessionRuntime(services, root);
@@ -89,21 +92,31 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             await client.DisposeAsync();
             var stopped = runtime.BuildTools();
 
-            // The ten file and shell tools are direct even while the host runs; a web tool is what a script saves.
-            Assert.Equal(["web_fetch"], running.ScriptOnly.Order(StringComparer.Ordinal));
+            // The page a fetch returns ends the step, so it stays direct; a snippet list is a chain head, so it does not.
+            Assert.Equal(["web_search"], running.ScriptOnly.Order(StringComparer.Ordinal));
             Assert.Contains(running.Conditional, tool => tool.Definition.Name == "run_code");
             Assert.Empty(stopped.ScriptOnly);
         }
     }
 
     [Fact]
-    public void The_always_direct_set_is_exactly_the_file_and_shell_tools()
+    public void The_always_direct_set_is_the_file_and_shell_tools_plus_the_reads_that_end_a_step()
     {
         // The names are spelled out in code (the session cannot tell a file tool from a web tool once they arrive as one
         // list), so this holds the spelling to the set FileTools actually builds. A tool added there either joins both or
         // fails here - never silently becomes script-only.
         Assert.Equal(
             new FileTools().All.Select(static tool => tool.Definition.Name).Order(StringComparer.Ordinal),
+            CodeModeTools.FileAndShellTools.Order(StringComparer.Ordinal));
+
+        // The three terminal reads are pinned here too: dropping one, or letting a chain head such as `web_search` or a
+        // remote write such as `git_fetch` in, is a change of the placement rule and has to be argued here.
+        Assert.Equal(
+            [GitTools.LogName, GitTools.StatusName, WebFetchTool.Name],
+            CodeModeTools.TerminalReads.Order(StringComparer.Ordinal));
+
+        Assert.Equal(
+            CodeModeTools.FileAndShellTools.Concat(CodeModeTools.TerminalReads).Order(StringComparer.Ordinal),
             CodeModeTools.AlwaysDirect.Order(StringComparer.Ordinal));
     }
 
@@ -214,7 +227,8 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
 
             var external = runtime.BuildTools();
             var conditionalNames = external.Conditional.Select(static tool => tool.Definition.Name).ToHashSet(StringComparer.Ordinal);
-            Assert.Equal([GitTools.FetchName, GitTools.LogName, GitTools.StatusName], external.ScriptOnly.Order(StringComparer.Ordinal));
+            // Fetching moves the remote, so it stays a script call; status and log end the step on their own, so they are direct.
+            Assert.Equal([GitTools.FetchName], external.ScriptOnly.Order(StringComparer.Ordinal));
             Assert.DoesNotContain(GitTools.DiffName, external.ScriptOnly);
             Assert.DoesNotContain(GitTools.BranchName, external.ScriptOnly);
             Assert.DoesNotContain(GitTools.SyncName, external.ScriptOnly);

@@ -1,4 +1,5 @@
 using Forge.Abstractions;
+using Forge.Core.Tools.Web;
 using Forge.Mcp;
 using Forge.Workspace;
 
@@ -26,15 +27,29 @@ namespace Forge.App.Agents;
 internal static class CodeModeTools
 {
     /// <summary>
-    /// The workspace tools every agent sees directly, whether or not it holds <c>run_code</c>: the ten file and shell tools of
-    /// <see cref="FileTools.All"/>. A single <c>edit</c>, <c>grep</c> or one command is the ordinary step of a turn, so it must
-    /// not cost a script compile and a C# literal - a script earns its place on several calls, not on one. They stay callable
-    /// from a script too: placement is about what the model is offered, not about what it may reach.
+    /// The ten file and shell tools of <see cref="FileTools.All"/>: a single <c>edit</c>, <c>grep</c> or one command is the
+    /// ordinary step of a turn.
     /// </summary>
-    internal static readonly string[] AlwaysDirect =
+    internal static readonly string[] FileAndShellTools =
     [
         "read", "write", "edit", "ls", "find", "grep", "copy", "move", "delete", "shell",
     ];
+
+    /// <summary>
+    /// The reads that end the step in one call: the answer is the product, not an index to read again. <c>git_status</c> and
+    /// <c>git_log</c> have no one-line helper, so inside a script they would cost a <c>Tools.Call</c> and a compiled literal to
+    /// fetch what one direct call returns. <c>web_search</c> stays script-only (a snippet list is a chain head) and so does
+    /// <c>git_fetch</c> (it moves the remote, which no turn reaches for in passing).
+    /// </summary>
+    internal static readonly string[] TerminalReads = [WebFetchTool.Name, GitTools.StatusName, GitTools.LogName];
+
+    /// <summary>
+    /// The tools every agent sees directly, whether or not it holds <c>run_code</c>: <see cref="FileAndShellTools"/> plus
+    /// <see cref="TerminalReads"/>. One call ends one question; a script earns its place on several calls or on a chain, so an
+    /// index, a fan-out and a remote write are what stays inside a script. They stay callable from a script too: placement is
+    /// about what the model is offered, not about what it may reach.
+    /// </summary>
+    internal static readonly string[] AlwaysDirect = [.. FileAndShellTools, .. TerminalReads];
 
     /// <summary>Whether a tool is offered directly even to an agent holding <c>run_code</c> (see <see cref="AlwaysDirect"/>).</summary>
     internal static bool IsAlwaysDirect(string name) => Array.IndexOf(AlwaysDirect, name) >= 0;

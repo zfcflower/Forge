@@ -332,8 +332,10 @@ internal static class RunCodeDescription
         var text = new StringBuilder(2048);
         text.Append("Run one C# script in an isolated process and return its final value once.\n\n");
         text.Append("Use it when one script replaces several round trips: a dependent chain (search → read hits → edit → build), a ")
-            .Append("cross-file aggregation, or the same action over many files. The ten file and shell tools are offered directly too, so keep an ")
-            .Append("isolated operation a direct call; web, read-only git, plugin and MCP tools may be offered only inside a script. ")
+            .Append("cross-file aggregation, or the same action over many files. Placement is one rule: a call whose own answer ends the ")
+            .Append("step is offered directly - the ten file and shell tools, plus `web_fetch`, `git_status` and `git_log` - while an index to ")
+            .Append("read on (`web_search`), a remote write (`git_fetch`), and MCP and plugin tools are offered only inside a script; keep an ")
+            .Append("isolated operation a direct call. ")
             .Append("Never split a chain into repeated one-call turns, and return only what decides ")
             .Append("the next step (with `path:line`) rather than the raw output. A script sees only what `Tools.List()` names, and has ")
             .Append("no file, process or network APIs of its own: each effect is an inner tool call, approval-checked like a direct one.\n");
@@ -347,7 +349,7 @@ internal static class RunCodeDescription
         }
 
         text.Append("  The last expression or a top-level `return` is the result; top-level `await`/`var` work; `Task.WhenAll(...)` runs calls in parallel. ")
-            .Append("Read-only git (`git_status`/`git_log`/`git_fetch`) has no one-line helper: call it with `Tools.Call` and the schema from `Tools.Describe`; ")
+            .Append("A one-line helper exists for each held file and shell tool and for `WebFetch`/`WebSearch`; every other tool takes `Tools.Call` with the schema from `Tools.Describe` - `git_fetch`, `git_status`/`git_log` inside a chain (isolated, they are direct calls), MCP and plugin tools. ")
             .Append("array arguments (`copy`/`move`/`delete` multi-source) go through `Tools.Call` the same way.\n\n");
         text.Append("Runtime: C# 15 on .NET 11 - LINQ, collections, `Task.Run`/`Task.WhenAll`, `System.Text.Json` (`JsonSerializer`, `JsonNode`), `Regex`, `Path`/`Uri`. ")
             .Append("No type declarations (`record`/`class`/`struct`): use tuples, dictionaries and anonymous types. ")
