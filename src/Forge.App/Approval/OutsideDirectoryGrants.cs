@@ -1,4 +1,5 @@
 using Forge.Abstractions;
+using Forge.IO;
 using Forge.IO.Tools;
 
 namespace Forge.App.Approval;
@@ -16,8 +17,8 @@ internal sealed class OutsideDirectoryGrants
     /// <summary>
     /// The directories a card may offer to allow for this call, or null when none can be offered: nothing outside was found, a
     /// path is a home form the tools refuse (<c>~user</c>, an unknown home - its real directory is not known, so nothing can be
-    /// granted), a directory is a filesystem root (one click must not open a drive), or the call is a shell line whose behaviour
-    /// lives outside its own text (<see cref="ShellReach"/>).
+    /// granted), a directory is a filesystem root or the user's home directory itself (one click must not open a drive or the whole
+    /// home), or the call is a shell line whose behaviour lives outside its own text (<see cref="ShellReach"/>).
     /// </summary>
     public static IReadOnlyList<string>? Offer(ApprovalRequest request)
     {
@@ -38,7 +39,9 @@ internal sealed class OutsideDirectoryGrants
         var directories = new List<string>();
         foreach (var path in paths)
         {
-            if (DirectoryOf(path, request.WorkingDirectory) is not { } directory || directory == Path.GetPathRoot(directory))
+            if (DirectoryOf(path, request.WorkingDirectory) is not { } directory
+                || directory == Path.GetPathRoot(directory)
+                || WorkspacePath.IsHomeDirectory(directory))
             {
                 return null;
             }

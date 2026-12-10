@@ -267,7 +267,16 @@ public sealed class SpecTools
             };
             var edge = SpecToolJson.ParseEdge(SpecToolJson.String(arguments, "edge")) ?? SpecEdgeKind.DependsOn;
             // Below 1 is a malformed call (the general numeric rule); above the ceiling is a budget, clamped and reported.
-            var requestedDepth = SpecToolJson.Integer(arguments, "depth", 1);
+            int requestedDepth;
+            try
+            {
+                requestedDepth = SpecToolJson.Integer(arguments, "depth", 1);
+            }
+            catch (ArgumentException exception)
+            {
+                return new ToolResult($"{Definition.Name}: {exception.Message}", IsError: true);
+            }
+
             if (requestedDepth < 1)
             {
                 return new ToolResult(

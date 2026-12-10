@@ -745,6 +745,36 @@ public sealed class ToolPermissionTests : IDisposable
         Assert.False(grants.Covers(request));
     }
 
+    [Fact]
+    public void A_home_write_does_not_offer_to_allow_the_whole_home_directory()
+    {
+        if (HomePath.Directory is not { } home)
+        {
+            Assert.Skip("this host cannot name a home directory");
+            return;
+        }
+
+        // A file directly under the home would offer the home itself: one click must not open every secret in it.
+        var direct = new ApprovalRequest(
+            "write",
+            $$"""{"path":"~/forge-grant-{{Guid.NewGuid():N}}.txt","content":"x"}""",
+            ToolSideEffect.Write,
+            workspace,
+            ToolCallScope.OutsideWorkspace);
+        Assert.Null(OutsideDirectoryGrants.Offer(direct));
+
+        // A directory below the home is a real directory grant, not the home.
+        var nested = new ApprovalRequest(
+            "write",
+            $$"""{"path":"~/forge-grant-{{Guid.NewGuid():N}}/notes.txt","content":"x"}""",
+            ToolSideEffect.Write,
+            workspace,
+            ToolCallScope.OutsideWorkspace);
+        var offered = Assert.Single(OutsideDirectoryGrants.Offer(nested)!);
+        Assert.False(WorkspacePath.IsHomeDirectory(offered));
+        Assert.True(WorkspacePath.IsUnder(offered, home));
+    }
+
     // forge-io/R7
     [Fact]
     public async Task An_allowed_outside_call_still_cannot_delete_a_version_control_directory()

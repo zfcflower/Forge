@@ -151,6 +151,10 @@ internal static class TimelineNodeMap
             [GitTools.FetchName] = TimelineNodeKind.Network,
             [GitTools.SyncName] = TimelineNodeKind.Network,
 
+            // The local review comments: reading them and answering one, not a network call.
+            ["review_comments"] = TimelineNodeKind.ReadFile,
+            ["review_comment_resolve"] = TimelineNodeKind.EditFile,
+
             // MCP: the search helper, plus every server tool by its naming separator (see KindForTool).
             [McpToolSearchTool.Name] = TimelineNodeKind.McpTool,
 
@@ -169,10 +173,9 @@ internal static class TimelineNodeMap
         }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>
-    /// The kind of one tool call, by its name. A name the table does not know is classified by the few prefixes that are
-    /// systematic, and falls back to <see cref="TimelineNodeKind.Tool"/>; an MCP server tool is recognised by the
-    /// <c>server__tool</c> separator of <see cref="McpToolNaming"/> (the row carries no origin, and a wrong guess only
-    /// changes an icon).
+    /// The kind of one tool call, by its name. A name the table does not know is
+    /// <see cref="TimelineNodeKind.Tool"/>; an MCP server tool is recognised by the <c>server__tool</c> separator of
+    /// <see cref="McpToolNaming"/> (the row carries no origin, and a wrong guess only changes an icon).
     /// </summary>
     public static TimelineNodeKind KindForTool(string name)
     {
@@ -186,14 +189,8 @@ internal static class TimelineNodeMap
             return kind;
         }
 
-        if (name.Contains(McpToolNaming.Separator, StringComparison.Ordinal))
-        {
-            return TimelineNodeKind.McpTool;
-        }
-
-        return name.StartsWith("pr_", StringComparison.Ordinal)
-            || name.StartsWith("review_", StringComparison.Ordinal)
-            ? TimelineNodeKind.Network
+        return name.Contains(McpToolNaming.Separator, StringComparison.Ordinal)
+            ? TimelineNodeKind.McpTool
             : TimelineNodeKind.Tool;
     }
 
