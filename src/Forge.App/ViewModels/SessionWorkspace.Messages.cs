@@ -86,9 +86,9 @@ internal sealed partial class SessionWorkspaceViewModel
     private string SessionInfoId => Info.Id;
 
     /// <summary>
-    /// Interjections of a finished agent-session turn that the loop never delivered: messages the user typed at this tab, so
-    /// they go back to the front of the queue, oldest first - the same result the root's leftovers get, and the next turn
-    /// sends them. A receipt never lands here: it is queued as a task of its own when it arrives. The root
+    /// Interjections of a finished agent-session turn that the loop never delivered: messages the user typed at this tab go back
+    /// to the front of the queue, oldest first - the same result the root's leftovers get, and the next turn sends them. A receipt
+    /// a turn took and never read is queued as the receipt it is, so its next turn still answers and cannot deliver back. The root
     /// instance's own inbox is never read here - it belongs to the root's tab.
     /// </summary>
     internal void TakeUndeliveredInterjections()
@@ -120,7 +120,10 @@ internal sealed partial class SessionWorkspaceViewModel
             queued.Insert(
                 0,
                 new QueuedMessageViewModel(
-                    new ComposerPrompt(leftover.Text, [.. leftover.Attachments]),
+                    new ComposerPrompt(leftover.Text, [.. leftover.Attachments])
+                    {
+                        Receipt = leftover.FromSessionId is not null,
+                    },
                     isInterjection: false,
                     WithdrawQueued,
                     workspace: WorkDir));

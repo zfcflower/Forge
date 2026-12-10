@@ -35,7 +35,8 @@ Never callable inside `run_code` (always call directly if held):
 - Harness tools: `run_code`, `read_artifact`, `read_session`, `search_session`, `pin_context`, `ask_user`, `todo`, `set_title`, `skill`, `models`, `spawn_agent`, `subagent_steer`, `subagent_followup`, `subagent_stop`, `message_session`, `request_review`
 - `mcp_tool_search`, spec tools (`spec_get`, `spec_graph`, `spec_validate`), `git_diff`, git write tools, the review-comment tools, and extension authoring tools.
 
-See `run_code`'s tool description for live limits and the one-line helpers. Every helper takes the tool's own schema argument names — `await Edit(path, oldString, newString)`, `await Shell(command, timeoutSeconds: 120)` — so `Tools.Describe("name")` is the one source for a call that is not obvious. Quick notes:
+See `run_code`'s tool description for live limits and the one-line helpers. Every helper takes the tool's own schema argument names — `await Edit(path, oldString, newString)`, `await Shell(command, timeoutSeconds: 120)` — and returns the tool's own text as a `string` (assign it; there is no `.Content`), so `Tools.Describe("name")` is the one source for a call that is not obvious. Quick notes:
+- `var hits = await Grep(pattern: "ITool", path: "src")` puts the tool's text in `hits`; the same holds for `Read`, `Shell`, `WebFetch` and the rest — no result object, no `.Content`, no property to unwrap.
 - Use `Tools.Describe("tool_name")` (sync, no `await`) for schema/description; `await Tools.Call("name", new { ... })` for array arguments or non-helper tools; `Tools.Json<T>(text)` to parse JSON; `Log(value)` to append diagnostics.
 - Any run that invokes tools ends with a `[calls]` ledger: the header counts every outcome (`[calls] 12 (1 failed)`) and the lines list the calls that did not succeed first (`failed`/`denied`/`refused`), then the successful ones, up to 50 lines. A call cut off by the run ending is listed too - it may have half-run.
 

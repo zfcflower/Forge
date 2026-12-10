@@ -2082,6 +2082,27 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     }
 
     /// <summary>
+    /// Hands one receipt to the turn running in this tab, so it reaches the model at that turn's next tool-batch boundary (or
+    /// the read the loop makes before the turn ends) instead of waiting for a turn of its own: the parent was about to answer
+    /// "still running" about work that finished a second ago. <paramref name="fromSessionId"/> is the session whose turn
+    /// produced the receipt; null for a spawned child's report, which belongs to no session.
+    /// <para>False when no turn is running here (or this tab cannot run one any more) - the caller queues the receipt as the
+    /// task it is, with the flag that marks the turn it starts as the receipt's own.</para>
+    /// </summary>
+    public bool TryAcceptReply(string text, string? fromSessionId)
+    {
+        if (disposed || isReadOnlyView || runtime is not { } live || !isRunning || string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var accepted = agentSession is null
+            ? live.TryInterjectReply(text.Trim(), fromSessionId)
+            : live.TryInterjectReplyChild(agentChildSessionId ?? string.Empty, text.Trim(), fromSessionId);
+        return accepted is not null;
+    }
+
+    /// <summary>
     /// Queues one prepared message - the checks panel's fix request, a receipt that arrived while this tab was busy - and
     /// starts it when the tab is idle. Returns false for a session that may not take messages any more.
     /// </summary>
@@ -2463,7 +2484,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 queued.Insert(
                     0,
                     new QueuedMessageViewModel(
-                        new ComposerPrompt(leftover.Text, [.. leftover.Attachments]),
+                        new ComposerPrompt(leftover.Text, [.. leftover.Attachments])
+                        {
+                            // A receipt the turn never read is still a receipt: its next turn answers and cannot deliver back.
+                            Receipt = leftover.FromSessionId is not null,
+                        },
                         isInterjection: false,
                         WithdrawQueued,
                         workspace: WorkDir));

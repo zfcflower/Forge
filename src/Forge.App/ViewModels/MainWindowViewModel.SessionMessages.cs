@@ -419,33 +419,37 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
 
     /// <summary>
     /// One receipt for the session that asked (forge-core "reply receipt"): the receipt is that session's next task, so an idle
-    /// tab runs it at once and a busy one queues it behind the turn in flight. True once it is queued or written down; false when
-    /// nothing kept it, so the messenger keeps it itself instead of believing it landed.
+    /// tab runs it at once and a busy one takes it into the turn in flight - the model reads it at that turn's next tool-batch
+    /// boundary (or the fallback read before the turn ends), instead of the session finishing an answer that already calls the
+    /// other side "still running". True once it is taken or written down; false when nothing kept it, so the messenger keeps it
+    /// itself instead of believing it landed.
     /// </summary>
-    public Task<bool> DeliverReceiptAsync(string initiatorSessionId, string text) =>
+    public Task<bool> DeliverReceiptAsync(string initiatorSessionId, string text, string? fromSessionId) =>
         string.IsNullOrEmpty(initiatorSessionId) || string.IsNullOrWhiteSpace(text)
             ? Task.FromResult(false)
             : Dispatcher.UIThread.CheckAccess()
-                ? DeliverReceiptOnUiThreadAsync(initiatorSessionId, text)
-                : Dispatcher.UIThread.InvokeAsync(() => DeliverReceiptOnUiThreadAsync(initiatorSessionId, text));
+                ? DeliverReceiptOnUiThreadAsync(initiatorSessionId, text, fromSessionId)
+                : Dispatcher.UIThread.InvokeAsync(() => DeliverReceiptOnUiThreadAsync(initiatorSessionId, text, fromSessionId));
 
     /// <summary>The hand-over itself; UI thread only (<see cref="DeliverReceiptAsync"/> is its only caller).</summary>
-    private async Task<bool> DeliverReceiptOnUiThreadAsync(string initiatorSessionId, string text)
+    private async Task<bool> DeliverReceiptOnUiThreadAsync(string initiatorSessionId, string text, string? fromSessionId)
     {
         if (!disposed && !closing)
         {
             NoteReceiptArrived(initiatorSessionId);
 
-            // A receipt is a task like any other for this tab: idle runs it now, busy queues it behind the turn in flight. It is
-            // never injected into the middle of a turn - a receipt is answered, not spoken into somebody else's work. The flag
-            // marks the turn as the receipt's own: it answers, and cannot deliver back.
-            //
+            // A receipt is a task like any other for this tab: idle runs it now, busy folds it into the turn in flight. It is
+            // never stored behind a running turn - the other session finished, and a turn that is still working has to know
+            // that before it plans its next step. A receipt no running turn takes (the tab is between turns, compacting, or
+            // read-only) is queued as the task it is, with the flag that marks the turn it starts as the receipt's own: that
+            // turn answers, and cannot deliver back.</n            //
             // A tab that is not open is opened first (through the delivery path's own rule: Active only, the session the user is
             // looking at put back in front) and then takes the same route, so a background child's report becomes a visible new
             // turn of the session that sent the work instead of a row nobody is told about.
             await DeliverReceiptAsync(
                     initiatorSessionId,
                     text,
+                    fromSessionId,
                     id => sessions.TryGetValue(id, out var open) ? open : null,
                     FindOrOpenSessionForDeliveryAsync,
                     row =>
@@ -474,15 +478,17 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
     }
 
     /// <summary>
-    /// Where a receipt goes, in the order Core's contract names it: the session's own tab (opened when it is not open), and the
-    /// store row only when no tab can take it. Exactly one of the two happens - a receipt that ran in a tab must not also leave a
-    /// row, or the next reopen replays it a second time. <paramref name="find"/> and <paramref name="findOrOpen"/> are the same
-    /// look-then-open pair a delivered message uses, so a receipt and a delivery never disagree about which sessions may be opened.
+    /// Where a receipt goes, in the order Core's contract names it: a running turn of the session's own tab takes it (opened
+    /// when it is not open), and the store row only when no tab can take it. Exactly one of the two happens - a receipt that
+    /// ran in a tab must not also leave a row, or the next reopen replays it a second time. <paramref name="find"/> and
+    /// <paramref name="findOrOpen"/> are the same look-then-open pair a delivered message uses, so a receipt and a delivery
+    /// never disagree about which sessions may be opened.
     /// <para>Returns whether a tab took it; false means <paramref name="keepInStore"/> ran.</para>
     /// </summary>
     internal static async Task<bool> DeliverReceiptAsync(
         string sessionId,
         string text,
+        string? fromSessionId,
         Func<string, SessionWorkspaceViewModel?> find,
         Func<string, Task<SessionWorkspaceViewModel?>> findOrOpen,
         Action<SessionWorkspaceViewModel> delivered,
@@ -493,7 +499,8 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
         ArgumentNullException.ThrowIfNull(delivered);
         ArgumentNullException.ThrowIfNull(keepInStore);
         var session = find(sessionId) ?? await findOrOpen(sessionId).ConfigureAwait(false);
-        if (session is not null && session.TryQueueMessage(text, receipt: true))
+        if (session is not null
+            && (session.TryAcceptReply(text, fromSessionId) || session.TryQueueMessage(text, receipt: true)))
         {
             delivered(session);
             return true;
