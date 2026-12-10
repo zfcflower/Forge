@@ -95,7 +95,7 @@ public static class LanguageServerDiscovery
     public static IReadOnlyList<DiscoveredLanguageServer> Discover(LanguageServerDiscoveryOptions? options = null)
     {
         var search = options ?? LanguageServerDiscoveryOptions.Default;
-        var resolve = search.PathResolver ?? ResolveOnPath;
+        var resolve = search.PathResolver ?? CreatePathResolver();
         var found = new List<DiscoveredLanguageServer>(12);
         var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -372,51 +372,91 @@ public static class LanguageServerDiscovery
         return Version.TryParse(folderName[(dash + 1)..], out var version) ? version : null;
     }
 
-    /// <summary>The default <c>PATH</c> lookup; a bare command is tried with every <c>PATHEXT</c> suffix on Windows.</summary>
-    private static string? ResolveOnPath(string command)
+    /// <summary>
+    /// The default <c>PATH</c> lookup for one <see cref="Discover"/> run: parses <c>PATH</c> and <c>PATHEXT</c> once,
+    /// drops duplicate or non-existent directories, and memoizes lookups across candidates and extension probes.
+    /// </summary>
+    private static Func<string, string?> CreatePathResolver()
     {
-        if (command.Length == 0)
-        {
-            return null;
-        }
-
-        if (command.Contains('/') || command.Contains('\\'))
-        {
-            return File.Exists(command) ? command : null;
-        }
-
         var path = Environment.GetEnvironmentVariable("PATH");
         if (string.IsNullOrEmpty(path))
         {
-            return null;
+            return static command => command.Length > 0 && (command.Contains('/') || command.Contains('\\')) && File.Exists(command)
+                ? command
+                : null;
+        }
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var seen = new HashSet<string>(comparison);
+        var directories = new List<string>();
+        foreach (var raw in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var directory = raw.Trim('"');
+            if (directory.Length > 0 && seen.Add(directory) && Directory.Exists(directory))
+            {
+                directories.Add(directory);
+            }
         }
 
         var suffixes = OperatingSystem.IsWindows()
             ? (Environment.GetEnvironmentVariable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").Split(';', StringSplitOptions.RemoveEmptyEntries)
             : [string.Empty];
 
-        foreach (var directory in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        var cache = new Dictionary<string, string?>(comparison);
+        return command =>
         {
-            foreach (var suffix in suffixes)
+            if (command.Length == 0)
             {
-                string full;
-                try
+                return null;
+            }
+
+            if (command.Contains('/') || command.Contains('\\'))
+            {
+                return File.Exists(command) ? command : null;
+            }
+
+            if (cache.TryGetValue(command, out var cached))
+            {
+                return cached;
+            }
+
+            var names = new string[suffixes.Length];
+            for (var i = 0; i < suffixes.Length; i++)
+            {
+                names[i] = suffixes[i].Length == 0 ? command : command + suffixes[i];
+            }
+
+            string? resolved = null;
+            foreach (var directory in directories)
+            {
+                foreach (var name in names)
                 {
-                    full = Path.Combine(directory.Trim('"'), command + suffix);
-                }
-                catch (ArgumentException)
-                {
-                    continue;
+                    string full;
+                    try
+                    {
+                        full = Path.Combine(directory, name);
+                    }
+                    catch (ArgumentException)
+                    {
+                        continue;
+                    }
+
+                    if (File.Exists(full))
+                    {
+                        resolved = full;
+                        break;
+                    }
                 }
 
-                if (File.Exists(full))
+                if (resolved is not null)
                 {
-                    return full;
+                    break;
                 }
             }
-        }
 
-        return null;
+            cache[command] = resolved;
+            return resolved;
+        };
     }
 
     // ---------------------------------------------------------------- the table

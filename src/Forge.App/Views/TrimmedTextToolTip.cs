@@ -40,7 +40,7 @@ internal static class TrimmedTextToolTip
     /// <summary>True when the text's laid-out lines were cut to an ellipsis.</summary>
     public static bool IsTrimmed(TextBlock text)
     {
-        if (text.TextTrimming == TextTrimming.None || string.IsNullOrEmpty(text.Text))
+        if (text.TextTrimming == TextTrimming.None || string.IsNullOrEmpty(text.Text) || text.Bounds.Width <= 0)
         {
             return false;
         }

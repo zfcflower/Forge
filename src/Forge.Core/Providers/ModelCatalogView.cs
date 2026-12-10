@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Forge.Abstractions;
 
 namespace Forge.Core.Providers;
@@ -51,47 +52,15 @@ public sealed class ModelCatalogView
         // OpenAI's one preset covers both ways in — a platform key and a ChatGPT plan — and both are OpenAI's own models.
     };
 
-    private readonly Dictionary<string, ProviderIndex> byProvider = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, ModelCatalogModel> globalExact = new(StringComparer.Ordinal);
-    private readonly (string Id, ModelCatalogModel Model)[] globalBases;
+    // Built lazily per queried provider: the catalog holds hundreds of providers while a session only consults the few
+    // the user configured, so indexing every drawer up front wastes megabytes of dictionaries and sorted arrays.
+    private readonly ConcurrentDictionary<string, ProviderIndex> byProvider = new(concurrencyLevel: 1, capacity: 4, StringComparer.Ordinal);
+    private readonly Lock globalGate = new();
+    private volatile GlobalIndex? globalIndex;
 
     private ModelCatalogView(ModelCatalogSnapshot? snapshot)
     {
         Snapshot = snapshot;
-        if (snapshot is null)
-        {
-            globalBases = [];
-            return;
-        }
-
-        foreach (var (providerId, models) in snapshot.Providers)
-        {
-            byProvider[providerId] = ProviderIndex.Create(models);
-        }
-
-        // The global index answers for providers this build cannot map. Priority order decides which provider's entry
-        // wins; the remaining providers follow alphabetically so the choice is at least deterministic.
-        foreach (var providerId in OrderedProviderIds(snapshot))
-        {
-            if (!snapshot.Providers.TryGetValue(providerId, out var models))
-            {
-                continue;
-            }
-
-            foreach (var (modelId, model) in models)
-            {
-                var normalized = ModelIdRules.Normalize(modelId);
-                if (normalized.Length > 0)
-                {
-                    globalExact.TryAdd(normalized, model);
-                }
-            }
-        }
-
-        // Longest first: the most specific base wins over the family it belongs to.
-        globalBases = [.. globalExact
-            .OrderByDescending(static pair => pair.Key.Length)
-            .Select(static pair => (pair.Key, pair.Value))];
     }
 
     /// <summary>No catalog cached yet: every lookup answers "unknown" and the built-in table decides.</summary>
@@ -133,7 +102,7 @@ public sealed class ModelCatalogView
         }
 
         if (ProviderIdForPreset(presetId) is { } presetProvider
-            && byProvider.TryGetValue(presetProvider, out var index)
+            && IndexFor(presetProvider) is { } index
             && index.Find(normalized) is { } mapped)
         {
             return mapped;
@@ -159,7 +128,22 @@ public sealed class ModelCatalogView
     private ProviderIndex? Drawer(string? key)
     {
         var trimmed = key?.Trim().ToLowerInvariant();
-        return trimmed is { Length: > 0 } && byProvider.TryGetValue(trimmed, out var index) ? index : null;
+        return trimmed is { Length: > 0 } ? IndexFor(trimmed) : null;
+    }
+
+    private ProviderIndex? IndexFor(string providerId)
+    {
+        if (byProvider.TryGetValue(providerId, out var cached))
+        {
+            return cached;
+        }
+
+        if (Snapshot is null || !Snapshot.Providers.TryGetValue(providerId, out var models))
+        {
+            return null;
+        }
+
+        return byProvider.GetOrAdd(providerId, static (_, m) => ProviderIndex.Create(m), models);
     }
 
     /// <summary>The resolved metadata for one model: the entry as <see cref="ModelMetadata"/>, or unknown.</summary>
@@ -172,12 +156,18 @@ public sealed class ModelCatalogView
 
     private ModelCatalogModel? FindGlobal(string normalized)
     {
-        if (globalExact.TryGetValue(normalized, out var exact))
+        if (Snapshot is null)
+        {
+            return null;
+        }
+
+        var global = globalIndex ?? BuildGlobalIndex();
+        if (global.Exact.TryGetValue(normalized, out var exact))
         {
             return exact;
         }
 
-        foreach (var (id, model) in globalBases)
+        foreach (var (id, model) in global.Bases)
         {
             if (normalized.Length > id.Length
                 && normalized.StartsWith(id, StringComparison.Ordinal)
@@ -188,6 +178,55 @@ public sealed class ModelCatalogView
         }
 
         return null;
+    }
+
+    private GlobalIndex BuildGlobalIndex()
+    {
+        lock (globalGate)
+        {
+            if (globalIndex is { } existing)
+            {
+                return existing;
+            }
+
+            // The global index answers for providers this build cannot map. Priority order decides which provider's entry
+            // wins; the remaining providers follow alphabetically so the choice is at least deterministic.
+            var exact = new Dictionary<string, ModelCatalogModel>(StringComparer.Ordinal);
+            foreach (var providerId in OrderedProviderIds(Snapshot!))
+            {
+                if (!Snapshot!.Providers.TryGetValue(providerId, out var models))
+                {
+                    continue;
+                }
+
+                foreach (var (modelId, model) in models)
+                {
+                    var normalized = ModelIdRules.Normalize(modelId);
+                    if (normalized.Length > 0)
+                    {
+                        exact.TryAdd(normalized, model);
+                    }
+                }
+            }
+
+            // Longest first: the most specific base wins over the family it belongs to.
+            var bases = exact
+                .OrderByDescending(static pair => pair.Key.Length)
+                .Select(static pair => (pair.Key, pair.Value))
+                .ToArray();
+            var created = new GlobalIndex(exact, bases);
+            globalIndex = created;
+            return created;
+        }
+    }
+
+    private sealed class GlobalIndex(
+        Dictionary<string, ModelCatalogModel> exact,
+        (string Id, ModelCatalogModel Model)[] bases)
+    {
+        public Dictionary<string, ModelCatalogModel> Exact { get; } = exact;
+
+        public (string Id, ModelCatalogModel Model)[] Bases { get; } = bases;
     }
 
     private static IEnumerable<string> OrderedProviderIds(ModelCatalogSnapshot snapshot)

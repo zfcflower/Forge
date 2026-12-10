@@ -52,13 +52,28 @@ public static class MessageJson
     {
         ArgumentException.ThrowIfNullOrEmpty(json);
         using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
+        return Deserialize(document.RootElement);
+    }
+
+    public static ChatMessage Deserialize(ReadOnlyMemory<byte> utf8Json)
+    {
+        if (utf8Json.IsEmpty)
+        {
+            throw new ArgumentException("Value cannot be empty.", nameof(utf8Json));
+        }
+
+        using var document = JsonDocument.Parse(utf8Json);
+        return Deserialize(document.RootElement);
+    }
+
+    private static ChatMessage Deserialize(JsonElement root)
+    {
         if (root.ValueKind != JsonValueKind.Object)
             throw new JsonException("A serialized message must be a JSON object.");
 
-        var role = ParseRole(RequiredString(root, "role"));
+        var role = ReadRole(root);
         var content = new List<ContentBlock>(4);
-        if (root.TryGetProperty("content", out var blocks) && blocks.ValueKind == JsonValueKind.Array)
+        if (root.TryGetProperty("content"u8, out var blocks) && blocks.ValueKind == JsonValueKind.Array)
         {
             foreach (var block in blocks.EnumerateArray())
             {
@@ -110,19 +125,38 @@ public static class MessageJson
         try
         {
             using var document = JsonDocument.Parse(json);
-            var root = document.RootElement;
-            return new TokenUsage(
-                OptionalInt(root, "input"),
-                OptionalInt(root, "output"),
-                OptionalInt(root, "cache_read"),
-                OptionalInt(root, "cache_write"),
-                OptionalInt(root, "cache_write_1h"));
+            return ReadUsage(document.RootElement);
         }
         catch (JsonException)
         {
             return null;
         }
     }
+
+    public static TokenUsage? ParseUsage(ReadOnlyMemory<byte> utf8Json)
+    {
+        if (utf8Json.IsEmpty)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(utf8Json);
+            return ReadUsage(document.RootElement);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static TokenUsage ReadUsage(JsonElement root) => new(
+        OptionalInt(root, "input"u8),
+        OptionalInt(root, "output"u8),
+        OptionalInt(root, "cache_read"u8),
+        OptionalInt(root, "cache_write"u8),
+        OptionalInt(root, "cache_write_1h"u8));
 
     /// <summary>Message text indexed for full-text search: prose, reasoning and tool output.</summary>
     public static string ExtractSearchText(ChatMessage message)
@@ -304,42 +338,61 @@ public static class MessageJson
         writer.WriteEndObject();
     }
 
+    private static MessageRole ReadRole(JsonElement root)
+    {
+        if (!root.TryGetProperty("role"u8, out var value) || value.ValueKind != JsonValueKind.String)
+            throw new JsonException("Property 'role' is missing or not a string.");
+
+        if (value.ValueEquals("assistant"u8)) return MessageRole.Assistant;
+        if (value.ValueEquals("user"u8)) return MessageRole.User;
+        if (value.ValueEquals("tool"u8)) return MessageRole.Tool;
+        if (value.ValueEquals("system"u8)) return MessageRole.System;
+        throw new JsonException($"Unknown message role '{value.GetString()}'.");
+    }
+
     private static ContentBlock ReadBlock(JsonElement block)
     {
         if (block.ValueKind != JsonValueKind.Object)
             throw new JsonException("A content block must be a JSON object.");
 
-        var type = RequiredString(block, TypeKey);
-        return type switch
-        {
-            "text" => new TextBlock(RequiredString(block, "text")),
-            "thinking" => new ThinkingBlock(RequiredString(block, "text"), OptionalString(block, "signature")),
-            "tool_call" => new ToolCallBlock(
-                RequiredString(block, "id"),
-                RequiredString(block, "name"),
-                RequiredString(block, "arguments"),
-                OptionalNonEmpty(block, "signature")),
-            "tool_result" => ReadToolResult(block),
-            "artifact" => new ArtifactRefBlock(
-                RequiredString(block, "artifact_id"),
-                RequiredString(block, "description"),
-                OptionalLong(block, "size_bytes")),
-            "image" => new ImageBlock(RequiredString(block, "media_type"), RequiredString(block, "data")),
-            "file" => new FileBlock(
-                RequiredString(block, "media_type"),
-                RequiredString(block, "data"),
-                OptionalString(block, "name")),
-            _ => throw new JsonException($"Unknown content block type '{type}'."),
-        };
+        if (!block.TryGetProperty("type"u8, out var type) || type.ValueKind != JsonValueKind.String)
+            throw new JsonException("Property 'type' is missing or not a string.");
+
+        if (type.ValueEquals("text"u8))
+            return new TextBlock(RequiredString(block, "text"u8));
+        if (type.ValueEquals("thinking"u8))
+            return new ThinkingBlock(RequiredString(block, "text"u8), OptionalString(block, "signature"u8));
+        if (type.ValueEquals("tool_call"u8))
+            return new ToolCallBlock(
+                RequiredString(block, "id"u8),
+                RequiredString(block, "name"u8),
+                RequiredString(block, "arguments"u8),
+                OptionalNonEmpty(block, "signature"u8));
+        if (type.ValueEquals("tool_result"u8))
+            return ReadToolResult(block);
+        if (type.ValueEquals("artifact"u8))
+            return new ArtifactRefBlock(
+                RequiredString(block, "artifact_id"u8),
+                RequiredString(block, "description"u8),
+                OptionalLong(block, "size_bytes"u8));
+        if (type.ValueEquals("image"u8))
+            return new ImageBlock(RequiredString(block, "media_type"u8), RequiredString(block, "data"u8));
+        if (type.ValueEquals("file"u8))
+            return new FileBlock(
+                RequiredString(block, "media_type"u8),
+                RequiredString(block, "data"u8),
+                OptionalString(block, "name"u8));
+
+        throw new JsonException($"Unknown content block type '{type.GetString()}'.");
     }
 
     private static ToolResultBlock ReadToolResult(JsonElement block)
     {
-        var callId = RequiredString(block, "call_id");
-        var isError = OptionalBool(block, "is_error");
-        if (!block.TryGetProperty("blocks", out var blocks))
+        var callId = RequiredString(block, "call_id"u8);
+        var isError = OptionalBool(block, "is_error"u8);
+        if (!block.TryGetProperty("blocks"u8, out var blocks))
         {
-            return new ToolResultBlock(callId, RequiredString(block, "content"), isError);
+            return new ToolResultBlock(callId, RequiredString(block, "content"u8), isError);
         }
 
         if (blocks.ValueKind != JsonValueKind.Array)
@@ -362,32 +415,32 @@ public static class MessageJson
         return new ToolResultBlock(callId, content, isError);
     }
 
-    private static string RequiredString(JsonElement element, string name)
+    private static string RequiredString(JsonElement element, ReadOnlySpan<byte> name)
     {
         if (!element.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String)
-            throw new JsonException($"Property '{name}' is missing or not a string.");
+            throw new JsonException($"Property '{Encoding.UTF8.GetString(name)}' is missing or not a string.");
 
-        return value.GetString() ?? throw new JsonException($"Property '{name}' is null.");
+        return value.GetString() ?? throw new JsonException($"Property '{Encoding.UTF8.GetString(name)}' is null.");
     }
 
-    private static string? OptionalString(JsonElement element, string name) =>
+    private static string? OptionalString(JsonElement element, ReadOnlySpan<byte> name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()
             : null;
 
     /// <summary>An absent key and an empty string both mean "no signature": replay reads either as none.</summary>
-    private static string? OptionalNonEmpty(JsonElement element, string name) =>
+    private static string? OptionalNonEmpty(JsonElement element, ReadOnlySpan<byte> name) =>
         OptionalString(element, name) is { Length: > 0 } value ? value : null;
 
-    private static bool OptionalBool(JsonElement element, string name) =>
+    private static bool OptionalBool(JsonElement element, ReadOnlySpan<byte> name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
 
-    private static long OptionalLong(JsonElement element, string name) =>
+    private static long OptionalLong(JsonElement element, ReadOnlySpan<byte> name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number)
             ? number
             : 0;
 
-    private static int OptionalInt(JsonElement element, string name) =>
+    private static int OptionalInt(JsonElement element, ReadOnlySpan<byte> name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number)
             ? number
             : 0;

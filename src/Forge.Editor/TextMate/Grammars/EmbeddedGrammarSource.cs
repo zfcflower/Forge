@@ -37,7 +37,7 @@ internal sealed class EmbeddedGrammarSource : IGrammarSource
 
         lock (_lock)
         {
-            _grammar ??= GrammarLoader.LoadText(_embedded.Content, DocumentFormat.Auto, _info).GetGrammar();
+            _grammar ??= GrammarLoader.LoadText(_embedded.LoadContent(), DocumentFormat.Auto, _info).GetGrammar();
             return _grammar;
         }
     }
