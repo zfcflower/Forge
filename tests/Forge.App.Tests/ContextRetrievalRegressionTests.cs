@@ -289,41 +289,18 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
     }
 
     [Fact]
-    public async Task Search_context_formats_the_Fts5_hit_with_its_turn_and_sequence_range()
+    public async Task Search_context_formats_the_hit_with_its_turn_and_sequence_range()
     {
         var ledger = NewLedger();
         await SeedTurnAsync(ledger, "search-session", 3, string.Empty, "the xylophone case is closed", 7, 9);
-        if (!await HasFtsIndexAsync(ledger))
-        {
-            Assert.Skip("This SQLite build has no FTS5 module; the LIKE fallback has its own test.");
-        }
 
         var result = await new SearchContextTool(ledger).InvokeAsync(
-            new ToolCall("search-fts", SearchContextTool.Name, """{"query":"xylophone"}"""),
+            new ToolCall("search", SearchContextTool.Name, """{"query":"xylophone"}"""),
             new ToolContext("search-session", directory),
             TestContext.Current.CancellationToken);
 
         Assert.False(result.IsError);
         Assert.Equal("turn 3 · seq 7-9 · 0.00: the [xylophone] case is closed\n", result.Content);
-    }
-
-    [Fact]
-    public async Task Search_context_formats_the_Like_fallback_hit_with_its_turn_and_sequence_range()
-    {
-        var ledger = NewLedger();
-        await SeedTurnAsync(ledger, "search-session", 3, string.Empty, "the xylophone case is closed", 7, 9);
-        if (await HasFtsIndexAsync(ledger))
-        {
-            Assert.Skip("The LIKE fallback is selected only by SQLite builds without FTS5.");
-        }
-
-        var result = await new SearchContextTool(ledger).InvokeAsync(
-            new ToolCall("search-like", SearchContextTool.Name, """{"query":"xylophone"}"""),
-            new ToolContext("search-session", directory),
-            TestContext.Current.CancellationToken);
-
-        Assert.False(result.IsError);
-        Assert.Equal("turn 3 · seq 7-9 · 1.00: the xylophone case is closed\n", result.Content);
     }
 
     [Fact]
@@ -440,19 +417,6 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
                 toSeq,
                 StartedAt.AddSeconds(1)),
             TestContext.Current.CancellationToken);
-    }
-
-    private static async Task<bool> HasFtsIndexAsync(SqliteTurnLedgerStore store)
-    {
-        await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = store.DatabasePath,
-            Mode = SqliteOpenMode.ReadOnly,
-        }.ToString());
-        await connection.OpenAsync(TestContext.Current.CancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'turn_ledger_fts')";
-        return Convert.ToInt32(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken), CultureInfo.InvariantCulture) == 1;
     }
 
     private static ChatMessage Calls(string id, string name, string arguments) =>

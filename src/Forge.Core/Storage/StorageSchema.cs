@@ -265,79 +265,31 @@ internal static class StorageSchema
     private const string FtsSchemaSql =
         "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(session_id UNINDEXED, seq UNINDEXED, text, tokenize='unicode61 remove_diacritics 2')";
 
-    private const string FallbackSchemaSql =
-        "CREATE TABLE IF NOT EXISTS messages_text (session_id TEXT NOT NULL, seq INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (session_id, seq))";
-
     /// <summary>
-    /// The ledger's search surface, the exact mirror of the messages pair above: same shape (one text column over the
-    /// row's searchable prose - here the task, the parsed conclusion, the open problems and the next action), same FTS5
-    /// availability logic, same fallback table, same orphan pruning and back-fill. The duplication is deliberate: the
-    /// messages half is stable and every behavioural difference here would be a divergence from the one mechanism.
+    /// The ledger's search surface, the exact mirror of the messages one: one text column over the row's searchable prose
+    /// - here the task and the parsed conclusion - created, filled and queried by the same mechanism. The duplication is
+    /// deliberate: the messages half is stable and every behavioural difference here would be a divergence from it.
     /// </summary>
     private const string LedgerFtsSchemaSql =
         "CREATE VIRTUAL TABLE IF NOT EXISTS turn_ledger_fts USING fts5(session_id UNINDEXED, turn_sequence UNINDEXED, text, tokenize='unicode61 remove_diacritics 2')";
 
-    private const string LedgerFallbackSchemaSql =
-        "CREATE TABLE IF NOT EXISTS turn_ledger_text (session_id TEXT NOT NULL, turn_sequence INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (session_id, turn_sequence))";
-
     private const string AllLedgerRowsSql =
         "SELECT session_id, turn_sequence, task_text, conclusion_text FROM turn_ledger";
 
-    /// <summary>What a ledger row does not yet have a search row for.</summary>
-    private const string UnsearchedLedgerPredicate =
-        "NOT EXISTS (SELECT 1 FROM turn_ledger_text WHERE turn_ledger_text.session_id = turn_ledger.session_id " +
-        "AND turn_ledger_text.turn_sequence = turn_ledger.turn_sequence)";
-
-    /// <summary>The rows the fallback table still lacks; a top-up reads exactly these.</summary>
-    private const string UnsearchedLedgerSql = AllLedgerRowsSql + " WHERE " + UnsearchedLedgerPredicate;
-
-    private const string UnindexedLedgerPredicate =
-        "NOT EXISTS (SELECT 1 FROM turn_ledger_fts WHERE turn_ledger_fts.session_id = turn_ledger.session_id " +
-        "AND turn_ledger_fts.turn_sequence = turn_ledger.turn_sequence)";
-
-    private const string UnindexedLedgerSql = AllLedgerRowsSql + " WHERE " + UnindexedLedgerPredicate;
-
-    /// <summary>What a row of <c>turn_ledger_fts</c> has no ledger row behind (see <see cref="OrphanedSearchRowsPredicate"/>).</summary>
-    private const string OrphanedLedgerSearchRowsPredicate =
-        "NOT EXISTS (SELECT 1 FROM turn_ledger WHERE turn_ledger.session_id = turn_ledger_fts.session_id " +
-        "AND turn_ledger.turn_sequence = turn_ledger_fts.turn_sequence)";
-
     private const string AllMessagesSql = "SELECT session_id, seq, content_json FROM messages";
 
-    /// <summary>What a message row of <c>messages</c> does not yet have a search row for.</summary>
-    private const string UnsearchedMessagesPredicate =
-        "NOT EXISTS (SELECT 1 FROM messages_text WHERE messages_text.session_id = messages.session_id " +
-        "AND messages_text.seq = messages.seq)";
-
-    /// <summary>The messages the fallback table still lacks; a top-up reads exactly these.</summary>
-    private const string UnsearchedMessagesSql = AllMessagesSql + " WHERE " + UnsearchedMessagesPredicate;
+    /// <summary>
+    /// The search tables of the removed no-FTS5 fallback. Nothing reads or writes them any more, and a row of
+    /// <c>messages_text</c> would outlive the purge that removed its session, so every open drops them.
+    /// </summary>
+    private const string DropFallbackTablesSql = "DROP TABLE IF EXISTS messages_text; DROP TABLE IF EXISTS turn_ledger_text;";
 
     /// <summary>
-    /// What a message row of <c>messages</c> does not yet have a row in the FTS index for: the mirror image of
-    /// <see cref="UnsearchedMessagesPredicate"/>, for the messages a build without FTS5 appended while the index sat
-    /// idle. Written as a correlated <c>NOT EXISTS</c>, never <c>NOT IN</c>, so a NULL comparison cannot hide a message
-    /// that still needs an index row, and the top-up cannot insert the same row twice.
+    /// Brings the database to <see cref="Version"/> and makes sure its full-text search tables exist. FTS5 is not probed
+    /// for: every build ships the bundled SQLite that has the module, so a file whose index cannot be created fails the
+    /// open instead of quietly searching through a plain table.
     /// </summary>
-    private const string UnindexedMessagesPredicate =
-        "NOT EXISTS (SELECT 1 FROM messages_fts WHERE messages_fts.session_id = messages.session_id " +
-        "AND messages_fts.seq = messages.seq)";
-
-    /// <summary>The messages the FTS index still lacks; a top-up reads exactly these.</summary>
-    private const string UnindexedMessagesSql = AllMessagesSql + " WHERE " + UnindexedMessagesPredicate;
-
-    /// <summary>
-    /// What a row of <c>messages_fts</c> has no message behind: the mark a purge leaves when the build running it could
-    /// not read the index. Written as a correlated <c>NOT EXISTS</c>, never <c>NOT IN</c>, so a row whose session id
-    /// cannot be read is dropped as well instead of surviving on a NULL comparison.
-    /// </summary>
-    private const string OrphanedSearchRowsPredicate =
-        "NOT EXISTS (SELECT 1 FROM messages WHERE messages.session_id = messages_fts.session_id)";
-
-    /// <summary>
-    /// Brings the database to <see cref="Version"/> and makes sure the message search table exists. Returns true when
-    /// FTS5 is available (searches then use it), false when the fallback table is used instead.
-    /// </summary>
-    public static async Task<bool> EnsureAsync(SqliteConnection connection, string databasePath, CancellationToken ct)
+    public static async Task EnsureAsync(SqliteConnection connection, string databasePath, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(connection);
         var version = await ReadUserVersionAsync(connection, ct).ConfigureAwait(false);
@@ -347,9 +299,17 @@ internal static class StorageSchema
             version = await MigrateNextAsync(connection, databasePath, ct).ConfigureAwait(false);
         }
 
-        var messagesSearch = await EnsureSearchTableAsync(connection, ct).ConfigureAwait(false);
+        await DropFallbackTablesAsync(connection, ct).ConfigureAwait(false);
+        await EnsureSearchTableAsync(connection, ct).ConfigureAwait(false);
         await EnsureLedgerSearchAsync(connection, ct).ConfigureAwait(false);
-        return messagesSearch;
+    }
+
+    /// <summary>Drops the search tables of the removed no-FTS5 fallback; idempotent, so every later open is two lookups.</summary>
+    private static async Task DropFallbackTablesAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = DropFallbackTablesSql;
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -844,8 +804,8 @@ internal static class StorageSchema
     /// <summary>
     /// The v16 step, the turn ledger: one row per task turn (<c>(session_id, turn_sequence)</c>), opened pending at the
     /// turn's start and settled in place at its end - no backfill, a new table, so nothing has to be carried over. Its
-    /// full-text surface is built outside the transaction by the same open-time logic the messages pair uses, because
-    /// which of the two search tables exists depends on this SQLite build's FTS5 module, not on the schema version.
+    /// full-text surface is built outside the transaction by the open-time logic the messages pair uses, not by a
+    /// schema step: an index is derived data, rebuilt from its own table whenever it is missing.
     /// </summary>
     private const string V16SchemaSql = """
         CREATE TABLE IF NOT EXISTS turn_ledger (
@@ -1249,185 +1209,26 @@ internal static class StorageSchema
     }
 
     /// <summary>
-    /// Makes sure a search table exists and is populated. The table is created and backfilled in one transaction, so an
-    /// interrupted first run cannot leave an empty index behind: messages stored before this schema existed (or before
-    /// the SQLite build had FTS5) stay findable. Which of the two tables is used is decided per build, so a database
-    /// written by an FTS5-capable build stays writable and searchable by one that has no FTS5 module.
+    /// Makes sure the message index exists and is populated. The table is created and backfilled in one transaction, so an
+    /// interrupted first run cannot leave an empty index behind: messages stored before this schema existed stay findable.
     /// </summary>
-    private static async Task<bool> EnsureSearchTableAsync(SqliteConnection connection, CancellationToken ct)
+    private static async Task EnsureSearchTableAsync(SqliteConnection connection, CancellationToken ct)
     {
         if (await SearchTableExistsAsync(connection, "messages_fts", null, ct).ConfigureAwait(false))
         {
-            return await ReadFtsOrDegradeAsync(connection, ct).ConfigureAwait(false);
-        }
-
-        if (await SearchTableExistsAsync(connection, "messages_text", null, ct).ConfigureAwait(false))
-        {
-            return false;
+            return;
         }
 
         using var transaction = connection.BeginTransaction(deferred: false);
         if (await SearchTableExistsAsync(connection, "messages_fts", transaction, ct).ConfigureAwait(false))
         {
             transaction.Rollback();
-            return await ReadFtsOrDegradeAsync(connection, ct).ConfigureAwait(false);
+            return;
         }
 
-        if (await SearchTableExistsAsync(connection, "messages_text", transaction, ct).ConfigureAwait(false))
-        {
-            transaction.Rollback();
-            return false;
-        }
-
-        var fts5 = true;
-        await using (var search = connection.CreateCommand())
-        {
-            search.Transaction = transaction;
-            search.CommandText = FtsSchemaSql;
-            try
-            {
-                await search.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            }
-            catch (SqliteException)
-            {
-                fts5 = false;
-                search.CommandText = FallbackSchemaSql;
-                await search.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            }
-        }
-
-        await BackfillSearchAsync(connection, transaction, fts5, onlyMissing: false, ct).ConfigureAwait(false);
+        await ExecuteAsync(connection, transaction, FtsSchemaSql, ct).ConfigureAwait(false);
+        await BackfillSearchAsync(connection, transaction, ct).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return fts5;
-    }
-
-    /// <summary>
-    /// True when this build can read the <c>messages_fts</c> it found. One that cannot - the index was written by a
-    /// build whose SQLite had the FTS5 module, this one's has not - reads and writes <c>messages_text</c> instead, so
-    /// that table is made ready here: without it every append would write its search row into a table that does not
-    /// exist (and search would read the same missing table), which fails the whole write batch instead of degrading.
-    /// A build that can read the index trims whatever a degraded one could not delete from it and fills what one
-    /// appended while it was idle, so search sees the same messages a degraded build did.
-    /// </summary>
-    private static async Task<bool> ReadFtsOrDegradeAsync(SqliteConnection connection, CancellationToken ct)
-    {
-        if (await CanReadFtsAsync(connection, ct).ConfigureAwait(false))
-        {
-            await PruneOrphanedSearchRowsAsync(connection, ct).ConfigureAwait(false);
-            await BackfillMissingIndexRowsAsync(connection, ct).ConfigureAwait(false);
-            return true;
-        }
-
-        await EnsureFallbackTableAsync(connection, ct).ConfigureAwait(false);
-        return false;
-    }
-
-    /// <summary>
-    /// Drops the index rows the sessions they name no longer have a message for. A build without the FTS5 module purges
-    /// a session from <c>messages</c> and <c>messages_text</c> and cannot touch the index it cannot read, so the text of
-    /// a purged session would otherwise still be found by the full-text search of the next build that has the module.
-    /// The fallback table is what marks that history - a build without FTS5 creates it on its first open - so a database
-    /// FTS5 has never been missing from is not scanned at all. Nothing else deletes a <c>messages</c> row, so no row a
-    /// live session still owns is dropped here.
-    /// </summary>
-    private static async Task PruneOrphanedSearchRowsAsync(SqliteConnection connection, CancellationToken ct)
-    {
-        if (!await SearchTableExistsAsync(connection, "messages_text", null, ct).ConfigureAwait(false))
-        {
-            return;
-        }
-
-        await using var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM messages_fts WHERE " + OrphanedSearchRowsPredicate;
-        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// Adds the index rows a degraded build could not write, the mirror image of <see cref="PruneOrphanedSearchRowsAsync"/>.
-    /// A build without FTS5 appends to <c>messages</c> and <c>messages_text</c> only, so the next build that can read the
-    /// index would otherwise not find those messages in full-text search. The fallback table is what marks that history -
-    /// a database with an index has one only if a degraded build opened it - so a database FTS5 was never missing from
-    /// is neither scanned nor written. An index with nothing missing is left alone too, keeping a normal open a read.
-    /// </summary>
-    private static async Task BackfillMissingIndexRowsAsync(SqliteConnection connection, CancellationToken ct)
-    {
-        if (!await SearchTableExistsAsync(connection, "messages_text", null, ct).ConfigureAwait(false))
-        {
-            return;
-        }
-
-        if (!await HasUnindexedMessagesAsync(connection, null, ct).ConfigureAwait(false))
-        {
-            return;
-        }
-
-        using var transaction = connection.BeginTransaction(deferred: false);
-        await BackfillSearchAsync(connection, transaction, fts5: true, onlyMissing: true, ct).ConfigureAwait(false);
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// Creates <c>messages_text</c> and fills it from <c>messages</c> in one transaction, like the first run does. An
-    /// existing table is only topped up with the messages it lacks - the ones an FTS5-capable build stored in
-    /// <c>messages_fts</c> in between - and a complete one is left alone, so opening a degraded database stays a read.
-    /// </summary>
-    private static async Task EnsureFallbackTableAsync(SqliteConnection connection, CancellationToken ct)
-    {
-        var exists = await SearchTableExistsAsync(connection, "messages_text", null, ct).ConfigureAwait(false);
-        if (exists && !await HasUnsearchedMessagesAsync(connection, null, ct).ConfigureAwait(false))
-        {
-            return;
-        }
-
-        using var transaction = connection.BeginTransaction(deferred: false);
-        // Re-read under the write lock: another process opening the same file may have created and filled it already.
-        exists = await SearchTableExistsAsync(connection, "messages_text", transaction, ct).ConfigureAwait(false);
-        await ExecuteAsync(connection, transaction, FallbackSchemaSql, ct).ConfigureAwait(false);
-        await BackfillSearchAsync(connection, transaction, fts5: false, onlyMissing: exists, ct).ConfigureAwait(false);
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
-    }
-
-    /// <summary>True when <c>messages</c> holds a row the FTS index does not.</summary>
-    private static async Task<bool> HasUnindexedMessagesAsync(
-        SqliteConnection connection,
-        SqliteTransaction? transaction,
-        CancellationToken ct)
-    {
-        await using var command = StorageDb.Command(
-            connection, transaction, "SELECT 1 FROM messages WHERE " + UnindexedMessagesPredicate + " LIMIT 1");
-        var value = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
-        return value is not null and not DBNull;
-    }
-
-    /// <summary>True when <c>messages</c> holds a row the fallback search table does not.</summary>
-    private static async Task<bool> HasUnsearchedMessagesAsync(
-        SqliteConnection connection,
-        SqliteTransaction? transaction,
-        CancellationToken ct)
-    {
-        await using var command = StorageDb.Command(
-            connection, transaction, "SELECT 1 FROM messages WHERE " + UnsearchedMessagesPredicate + " LIMIT 1");
-        var value = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
-        return value is not null and not DBNull;
-    }
-
-    /// <summary>
-    /// Prepares a statement against the FTS table. The module is resolved while preparing, so this reports whether this
-    /// SQLite build can use a table an earlier build created, without touching the rows.
-    /// </summary>
-    private static async Task<bool> CanReadFtsAsync(SqliteConnection connection, CancellationToken ct)
-    {
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT rowid FROM messages_fts LIMIT 0";
-        try
-        {
-            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            return true;
-        }
-        catch (SqliteException)
-        {
-            return false;
-        }
     }
 
     private static async Task<bool> SearchTableExistsAsync(
@@ -1443,18 +1244,15 @@ internal static class StorageSchema
         return (value is long count ? count : Convert.ToInt64(value, CultureInfo.InvariantCulture)) > 0;
     }
 
+    /// <summary>The first fill of the index: every message whose text is readable, in the same transaction as the create.</summary>
     private static async Task BackfillSearchAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
-        bool fts5,
-        bool onlyMissing,
         CancellationToken ct)
     {
         await using var select = connection.CreateCommand();
         select.Transaction = transaction;
-        // Either top-up selects what the target table lacks, so the FTS index (which has no primary key) never takes a
-        // row twice; a first fill of either table reads every message.
-        select.CommandText = onlyMissing ? (fts5 ? UnindexedMessagesSql : UnsearchedMessagesSql) : AllMessagesSql;
+        select.CommandText = AllMessagesSql;
         await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
@@ -1475,9 +1273,7 @@ internal static class StorageSchema
 
             await using var insert = connection.CreateCommand();
             insert.Transaction = transaction;
-            insert.CommandText = fts5
-                ? "INSERT INTO messages_fts (session_id, seq, text) VALUES ($s, $q, $t)"
-                : "INSERT OR REPLACE INTO messages_text (session_id, seq, text) VALUES ($s, $q, $t)";
+            insert.CommandText = "INSERT INTO messages_fts (session_id, seq, text) VALUES ($s, $q, $t)";
             insert.Parameters.AddWithValue("$s", reader.GetString(0));
             insert.Parameters.AddWithValue("$q", reader.GetInt64(1));
             insert.Parameters.AddWithValue("$t", text);
@@ -1486,156 +1282,26 @@ internal static class StorageSchema
     }
 
     /// <summary>
-    /// The ledger's copy of <see cref="EnsureSearchTableAsync"/>: same decisions, same shapes, its own tables. Returns true
-    /// when the ledger's search runs on <c>turn_ledger_fts</c>, false when it runs on the <c>turn_ledger_text</c> fallback.
+    /// The ledger's copy of <see cref="EnsureSearchTableAsync"/>: the same create-and-fill transaction over its own table.
     /// </summary>
-    public static async Task<bool> EnsureLedgerSearchAsync(SqliteConnection connection, CancellationToken ct)
+    private static async Task EnsureLedgerSearchAsync(SqliteConnection connection, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(connection);
         if (await SearchTableExistsAsync(connection, "turn_ledger_fts", null, ct).ConfigureAwait(false))
         {
-            return await ReadLedgerFtsOrDegradeAsync(connection, ct).ConfigureAwait(false);
-        }
-
-        if (await SearchTableExistsAsync(connection, "turn_ledger_text", null, ct).ConfigureAwait(false))
-        {
-            return false;
+            return;
         }
 
         using var transaction = connection.BeginTransaction(deferred: false);
         if (await SearchTableExistsAsync(connection, "turn_ledger_fts", transaction, ct).ConfigureAwait(false))
         {
             transaction.Rollback();
-            return await ReadLedgerFtsOrDegradeAsync(connection, ct).ConfigureAwait(false);
+            return;
         }
 
-        if (await SearchTableExistsAsync(connection, "turn_ledger_text", transaction, ct).ConfigureAwait(false))
-        {
-            transaction.Rollback();
-            return false;
-        }
-
-        var fts5 = true;
-        await using (var search = connection.CreateCommand())
-        {
-            search.Transaction = transaction;
-            search.CommandText = LedgerFtsSchemaSql;
-            try
-            {
-                await search.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            }
-            catch (SqliteException)
-            {
-                fts5 = false;
-                search.CommandText = LedgerFallbackSchemaSql;
-                await search.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            }
-        }
-
-        await BackfillLedgerSearchAsync(connection, transaction, fts5, onlyMissing: false, ct).ConfigureAwait(false);
+        await ExecuteAsync(connection, transaction, LedgerFtsSchemaSql, ct).ConfigureAwait(false);
+        await BackfillLedgerSearchAsync(connection, transaction, ct).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return fts5;
-    }
-
-    /// <summary>The ledger's <see cref="ReadFtsOrDegradeAsync"/>: same reasons, its own tables.</summary>
-    private static async Task<bool> ReadLedgerFtsOrDegradeAsync(SqliteConnection connection, CancellationToken ct)
-    {
-        if (await CanReadLedgerFtsAsync(connection, ct).ConfigureAwait(false))
-        {
-            await PruneOrphanedLedgerSearchRowsAsync(connection, ct).ConfigureAwait(false);
-            await BackfillMissingLedgerIndexRowsAsync(connection, ct).ConfigureAwait(false);
-            return true;
-        }
-
-        await EnsureLedgerFallbackTableAsync(connection, ct).ConfigureAwait(false);
-        return false;
-    }
-
-    /// <summary>The ledger's <see cref="PruneOrphanedSearchRowsAsync"/>: rows a degraded purge left behind go here.</summary>
-    private static async Task PruneOrphanedLedgerSearchRowsAsync(SqliteConnection connection, CancellationToken ct)
-    {
-        if (!await SearchTableExistsAsync(connection, "turn_ledger_text", null, ct).ConfigureAwait(false))
-        {
-            return;
-        }
-
-        await using var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM turn_ledger_fts WHERE " + OrphanedLedgerSearchRowsPredicate;
-        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-    }
-
-    /// <summary>The ledger's <see cref="BackfillMissingIndexRowsAsync"/>: what a degraded build wrote while the index sat idle.</summary>
-    private static async Task BackfillMissingLedgerIndexRowsAsync(SqliteConnection connection, CancellationToken ct)
-    {
-        if (!await SearchTableExistsAsync(connection, "turn_ledger_text", null, ct).ConfigureAwait(false))
-        {
-            return;
-        }
-
-        if (!await HasUnindexedLedgerRowsAsync(connection, null, ct).ConfigureAwait(false))
-        {
-            return;
-        }
-
-        using var transaction = connection.BeginTransaction(deferred: false);
-        await BackfillLedgerSearchAsync(connection, transaction, fts5: true, onlyMissing: true, ct).ConfigureAwait(false);
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
-    }
-
-    /// <summary>The ledger's <see cref="EnsureFallbackTableAsync"/>: created and topped up when this build cannot read the index.</summary>
-    private static async Task EnsureLedgerFallbackTableAsync(SqliteConnection connection, CancellationToken ct)
-    {
-        var exists = await SearchTableExistsAsync(connection, "turn_ledger_text", null, ct).ConfigureAwait(false);
-        if (exists && !await HasUnsearchedLedgerRowsAsync(connection, null, ct).ConfigureAwait(false))
-        {
-            return;
-        }
-
-        using var transaction = connection.BeginTransaction(deferred: false);
-        exists = await SearchTableExistsAsync(connection, "turn_ledger_text", transaction, ct).ConfigureAwait(false);
-        await ExecuteAsync(connection, transaction, LedgerFallbackSchemaSql, ct).ConfigureAwait(false);
-        await BackfillLedgerSearchAsync(connection, transaction, fts5: false, onlyMissing: exists, ct).ConfigureAwait(false);
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
-    }
-
-    /// <summary>True when <c>turn_ledger</c> holds a row the FTS index does not.</summary>
-    private static async Task<bool> HasUnindexedLedgerRowsAsync(
-        SqliteConnection connection,
-        SqliteTransaction? transaction,
-        CancellationToken ct)
-    {
-        await using var command = StorageDb.Command(
-            connection, transaction, "SELECT 1 FROM turn_ledger WHERE " + UnindexedLedgerPredicate + " LIMIT 1");
-        var value = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
-        return value is not null and not DBNull;
-    }
-
-    /// <summary>True when <c>turn_ledger</c> holds a row the fallback search table does not.</summary>
-    private static async Task<bool> HasUnsearchedLedgerRowsAsync(
-        SqliteConnection connection,
-        SqliteTransaction? transaction,
-        CancellationToken ct)
-    {
-        await using var command = StorageDb.Command(
-            connection, transaction, "SELECT 1 FROM turn_ledger WHERE " + UnsearchedLedgerPredicate + " LIMIT 1");
-        var value = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
-        return value is not null and not DBNull;
-    }
-
-    /// <summary><see cref="CanReadFtsAsync"/> against the ledger's index.</summary>
-    private static async Task<bool> CanReadLedgerFtsAsync(SqliteConnection connection, CancellationToken ct)
-    {
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT rowid FROM turn_ledger_fts LIMIT 0";
-        try
-        {
-            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            return true;
-        }
-        catch (SqliteException)
-        {
-            return false;
-        }
     }
 
     /// <summary>The ledger's <see cref="BackfillSearchAsync"/>: the row's searchable prose is its task then its conclusion,
@@ -1643,13 +1309,11 @@ internal static class StorageSchema
     private static async Task BackfillLedgerSearchAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
-        bool fts5,
-        bool onlyMissing,
         CancellationToken ct)
     {
         await using var select = connection.CreateCommand();
         select.Transaction = transaction;
-        select.CommandText = onlyMissing ? (fts5 ? UnindexedLedgerSql : UnsearchedLedgerSql) : AllLedgerRowsSql;
+        select.CommandText = AllLedgerRowsSql;
         await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
@@ -1661,9 +1325,7 @@ internal static class StorageSchema
 
             await using var insert = connection.CreateCommand();
             insert.Transaction = transaction;
-            insert.CommandText = fts5
-                ? "INSERT INTO turn_ledger_fts (session_id, turn_sequence, text) VALUES ($s, $t, $x)"
-                : "INSERT OR REPLACE INTO turn_ledger_text (session_id, turn_sequence, text) VALUES ($s, $t, $x)";
+            insert.CommandText = "INSERT INTO turn_ledger_fts (session_id, turn_sequence, text) VALUES ($s, $t, $x)";
             insert.Parameters.AddWithValue("$s", reader.GetString(0));
             insert.Parameters.AddWithValue("$t", reader.GetInt64(1));
             insert.Parameters.AddWithValue("$x", text);

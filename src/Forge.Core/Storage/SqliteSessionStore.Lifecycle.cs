@@ -836,7 +836,7 @@ public sealed partial class SqliteSessionStore
                 var at = DateTimeOffset.UtcNow;
                 for (var index = 0; index < messages.Count; index++)
                 {
-                    await store.InsertMessageAsync(connection, transaction, created.Id, index + 1, messages[index], null, at).ConfigureAwait(false);
+                    await SqliteSessionStore.InsertMessageAsync(connection, transaction, created.Id, index + 1, messages[index], null, at).ConfigureAwait(false);
                 }
 
                 if (create.CopyTodosAndPlans)
@@ -1124,19 +1124,10 @@ public sealed partial class SqliteSessionStore
             var json = JsonArray(ids);
             await DeleteSessionRowsAsync(connection, transaction, "messages", json).ConfigureAwait(false);
 
-            // Both search tables, each on its own existence: clearing only the one this build uses leaves the purged
-            // text in the other, where a build that switches to it finds a session that is gone. The FTS5 index joins
-            // only when this build can write it - without the module no statement against the virtual table can even
-            // be prepared, and its rows are unreachable here, so they do not fail the purge. The rows such a build
-            // leaves behind are trimmed against messages by the next build that can read the index
-            // (StorageSchema.PruneOrphanedSearchRowsAsync), so the purged text stops being findable there too.
-            string[] searchTables = store.Fts5Available ? ["messages_fts", "messages_text"] : ["messages_text"];
-            foreach (var search in searchTables)
+            // The index is purged with the messages it mirrors, so a removed session's text stops being findable.
+            if (await TableExistsAsync(connection, transaction, "messages_fts").ConfigureAwait(false))
             {
-                if (await TableExistsAsync(connection, transaction, search).ConfigureAwait(false))
-                {
-                    await DeleteSessionRowsAsync(connection, transaction, search, json).ConfigureAwait(false);
-                }
+                await DeleteSessionRowsAsync(connection, transaction, "messages_fts", json).ConfigureAwait(false);
             }
 
             foreach (var table in new[] { "summaries", "todos", "todo_groups", "plan_summaries", "plan_summary_revisions", "turn_checkpoints" })
@@ -1159,20 +1150,13 @@ public sealed partial class SqliteSessionStore
             }
 
             // The turn ledger arrives with the v16 ladder step, so a database at an older version has no table yet; the
-            // purge is then simply skipped (the rows cannot exist). Its search pair is cleaned with the same rule the
-            // messages' pair uses above: both tables, each on its own existence, and the FTS index only when this build
-            // can write it - a build without the module cannot even prepare the delete, and the orphaned rows it leaves
-            // behind are trimmed by the next capable build's open.
+            // purge is then simply skipped (the rows cannot exist). Its index is purged with the rows it mirrors.
             if (await TableExistsAsync(connection, transaction, "turn_ledger").ConfigureAwait(false))
             {
                 await DeleteSessionRowsAsync(connection, transaction, "turn_ledger", json).ConfigureAwait(false);
-                string[] ledgerSearchTables = store.Fts5Available ? ["turn_ledger_fts", "turn_ledger_text"] : ["turn_ledger_text"];
-                foreach (var search in ledgerSearchTables)
+                if (await TableExistsAsync(connection, transaction, "turn_ledger_fts").ConfigureAwait(false))
                 {
-                    if (await TableExistsAsync(connection, transaction, search).ConfigureAwait(false))
-                    {
-                        await DeleteSessionRowsAsync(connection, transaction, search, json).ConfigureAwait(false);
-                    }
+                    await DeleteSessionRowsAsync(connection, transaction, "turn_ledger_fts", json).ConfigureAwait(false);
                 }
             }
 
