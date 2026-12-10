@@ -12,8 +12,12 @@ namespace Forge.IO;
 /// <summary>
 /// How a child's bytes become text. Cross-platform tools (git, dotnet, node) write UTF-8, but a native Windows console tool
 /// (ping, ipconfig, dir, subst) writes the console OEM code page (936 on a Chinese system), which UTF-8 decoding turns into
-/// U+FFFD. So: valid UTF-8 stays UTF-8 (ASCII is both), and the first invalid sequence switches the stream to the OEM code
-/// page. Off Windows there is no legacy page and the old behaviour (replace invalid bytes) stays.
+/// U+FFFD. Which of the two a piece of output is comes from how much of it is not UTF-8 - decided per line of a capture and
+/// per read of the live tail. A stray damaged byte in an otherwise valid UTF-8 segment is not evidence for the OEM decoder:
+/// PowerShell's own code-page round trip swallows the tail of a character whose bytes form no legal OEM pair, and reading
+/// the whole stream with the OEM page in answer turned every Chinese line of a build log into different characters. Only a
+/// segment whose non-ASCII bytes are mostly not UTF-8 is a legacy-code-page one. Off Windows there is no legacy page and
+/// invalid bytes become U+FFFD.
 /// <para>The build enables <c>InvariantGlobalization</c>, so <c>CultureInfo.CurrentCulture.TextInfo.OEMCodePage</c> always
 /// reports 437 instead of the machine's OEM page. On Windows the real OEM code page is read from
 /// <c>HKLM\SYSTEM\CurrentControlSet\Control\Nls\CodePage\OEMCP</c> through BCL <see cref="Registry"/> (no P/Invoke).</para>
@@ -29,14 +33,15 @@ internal static class ProcessTextDecoding
     /// <summary>The system OEM encoding on Windows (UTF-8 when the machine uses UTF-8 or lookup fails); UTF-8 off Windows.</summary>
     public static Encoding SystemOemEncoding => WindowsOem ?? Encoding.UTF8;
 
-    /// <summary>One decoder per stream; it carries a split character and the UTF-8 / legacy decision across chunks.</summary>
+    /// <summary>One decoder per stream; it carries a split character over and decides the OEM code page read by read.</summary>
     public static Decoder CreateDecoder() => new AdaptiveDecoder(Legacy);
 
     /// <summary>
-    /// Decodes a whole captured buffer: UTF-8 unless it holds an invalid sequence. A cap cuts characters, and a cut is not
-    /// invalid data: <paramref name="cutAtTail"/> forgives 1–3 trailing bytes that begin a character (a head that stopped at
-    /// the cap) and <paramref name="cutAtStart"/> drops 1–3 leading continuation bytes (a tail ring that begins inside one).
-    /// Without the second, the whole end of a stream would be decoded as the OEM code page on a machine that has one.
+    /// Decodes a whole captured buffer, a line at a time once any line is damaged. A clean buffer is one UTF-8 string, and a
+    /// cap cuts characters, and a cut is not invalid data: <paramref name="cutAtTail"/> forgives 1–3 trailing bytes that
+    /// begin a character (a head that stopped at the cap) and <paramref name="cutAtStart"/> drops 1–3 leading continuation
+    /// bytes (a tail ring that begins inside one). Without the second, the whole end of a stream would read as damage and
+    /// could hand the tail to the OEM decoder.
     /// </summary>
     public static string Decode(ReadOnlySpan<byte> bytes, bool cutAtTail = false, bool cutAtStart = false)
     {
@@ -60,44 +65,89 @@ internal static class ProcessTextDecoding
             }
         }
 
-        if (Legacy is not null && !IsUtf8(bytes, allowIncompleteTail: cutAtTail))
+        if (Legacy is null)
         {
-            return Legacy.GetString(bytes);
+            return Encoding.UTF8.GetString(bytes);
         }
 
-        return Encoding.UTF8.GetString(bytes);
+        CountDamage(bytes, cutAtTail, out var nonAscii, out var invalid);
+        if (invalid == 0)
+        {
+            return Encoding.UTF8.GetString(bytes);
+        }
+
+        // Damage exists and is local, so each line answers for itself: one OEM line must not turn the UTF-8 lines around it
+        // into different characters, and one damaged byte must not turn a UTF-8 log into OEM text.
+        var text = new StringBuilder(bytes.Length);
+        var start = 0;
+        for (var index = 0; index < bytes.Length; index++)
+        {
+            if (bytes[index] is not ((byte)'\n' or (byte)'\r'))
+            {
+                continue;
+            }
+
+            text.Append(DecodeSegment(bytes[start..(index + 1)], allowIncompleteTail: false));
+            start = index + 1;
+        }
+
+        if (start < bytes.Length)
+        {
+            text.Append(DecodeSegment(bytes[start..], cutAtTail));
+        }
+
+        return text.ToString();
     }
 
     /// <summary>A byte that continues a multi-byte sequence rather than starting one.</summary>
     private static bool IsContinuation(byte value) => (value & 0xC0) == 0x80;
 
     /// <summary>
-    /// True when <paramref name="bytes"/> is valid UTF-8. When <paramref name="allowIncompleteTail"/> is true (a capture hit
-    /// its byte cap), 1–3 trailing bytes that begin a valid UTF-8 sequence are treated as a cut character rather than invalid data.
+    /// One line, or one live read: the OEM code page only when most of its non-ASCII bytes are not UTF-8, so a few damaged
+    /// bytes leave the text UTF-8 with U+FFFD in their place. A character running past the end is a cut, never damage.
     /// </summary>
-    private static bool IsUtf8(ReadOnlySpan<byte> bytes, bool allowIncompleteTail)
+    private static string DecodeSegment(ReadOnlySpan<byte> segment, bool allowIncompleteTail)
     {
-        if (Utf8.IsValid(bytes))
-        {
-            return true;
-        }
+        CountDamage(segment, allowIncompleteTail, out var nonAscii, out var invalid);
+        return PrefersLegacy(nonAscii, invalid) ? Legacy!.GetString(segment) : Encoding.UTF8.GetString(segment);
+    }
 
-        if (!allowIncompleteTail)
-        {
-            return false;
-        }
+    /// <summary>True when damage is most of a segment's non-ASCII bytes: a legacy stream, not a UTF-8 one with strays.</summary>
+    private static bool PrefersLegacy(int nonAscii, int invalid) => invalid * 2 > nonAscii;
 
-        var maxTail = Math.Min(3, bytes.Length);
-        for (var tail = 1; tail <= maxTail; tail++)
+    /// <summary>Counts a segment's non-ASCII bytes and how many of them are not part of a valid UTF-8 sequence.</summary>
+    private static void CountDamage(ReadOnlySpan<byte> bytes, bool allowIncompleteTail, out int nonAscii, out int invalid)
+    {
+        nonAscii = 0;
+        invalid = 0;
+        var index = 0;
+        while (index < bytes.Length)
         {
-            if (Rune.DecodeFromUtf8(bytes[^tail..], out _, out _) == OperationStatus.NeedMoreData
-                && Utf8.IsValid(bytes[..^tail]))
+            if (bytes[index] < 0x80)
             {
-                return true;
+                index++;
+                continue;
             }
-        }
 
-        return false;
+            var status = Rune.DecodeFromUtf8(bytes[index..], out _, out var consumed);
+            if (status == OperationStatus.NeedMoreData)
+            {
+                // Only the end of the buffer can hold half a character, and only a cap or a split read can cut it there.
+                var remaining = bytes.Length - index;
+                nonAscii += remaining;
+                invalid += allowIncompleteTail ? 0 : remaining;
+                return;
+            }
+
+            var taken = Math.Max(1, consumed);
+            nonAscii += taken;
+            if (status == OperationStatus.InvalidData)
+            {
+                invalid += taken;
+            }
+
+            index += taken;
+        }
     }
 
     /// <summary>
@@ -154,26 +204,18 @@ internal static class ProcessTextDecoding
     {
         private readonly Decoder? legacyDecoder = legacy?.GetDecoder();
         private byte[] carry = [];
-        private bool useLegacy;
 
         public override int GetCharCount(byte[] bytes, int index, int count) =>
             GetCharCount(bytes.AsSpan(index, count), flush: false);
 
-        public override int GetCharCount(ReadOnlySpan<byte> bytes, bool flush) =>
-            useLegacy
-                ? legacyDecoder!.GetCharCount(bytes, flush)
-                : bytes.Length + carry.Length;
+        /// <summary>An upper bound: one byte never becomes more than one character under either encoding.</summary>
+        public override int GetCharCount(ReadOnlySpan<byte> bytes, bool flush) => bytes.Length + carry.Length;
 
         public override int GetChars(byte[] bytes, int byteIndex, int byteCount, char[] chars, int charIndex) =>
             GetChars(bytes.AsSpan(byteIndex, byteCount), chars.AsSpan(charIndex), flush: false);
 
         public override int GetChars(ReadOnlySpan<byte> bytes, Span<char> chars, bool flush)
         {
-            if (useLegacy)
-            {
-                return legacyDecoder!.GetChars(bytes, chars, flush);
-            }
-
             ReadOnlySpan<byte> input = bytes;
             if (carry.Length > 0)
             {
@@ -184,39 +226,26 @@ internal static class ProcessTextDecoding
                 carry = [];
             }
 
-            var status = Utf8.ToUtf16(input, chars, out var read, out var written, replaceInvalidSequences: false, isFinalBlock: flush);
-            switch (status)
+            CountDamage(input, allowIncompleteTail: true, out var nonAscii, out var invalid);
+            if (legacyDecoder is not null && PrefersLegacy(nonAscii, invalid))
             {
-                case OperationStatus.InvalidData when legacyDecoder is not null:
-                    useLegacy = true;
-                    return written + legacyDecoder.GetChars(input[read..], chars[written..], flush);
-                case OperationStatus.InvalidData:
-                    // No legacy page: replace invalid sequences while still carrying an incomplete trailing character over.
-                    var fallbackStatus = Utf8.ToUtf16(
-                        input[read..],
-                        chars[written..],
-                        out var fallbackRead,
-                        out var fallbackWritten,
-                        replaceInvalidSequences: true,
-                        isFinalBlock: flush);
-                    if (fallbackStatus == OperationStatus.NeedMoreData)
-                    {
-                        carry = input[(read + fallbackRead)..].ToArray();
-                    }
-
-                    return written + fallbackWritten;
-                case OperationStatus.NeedMoreData:
-                    carry = input[read..].ToArray();
-                    return written;
-                default:
-                    return written;
+                return legacyDecoder.GetChars(input, chars, flush);
             }
+
+            // The two decoders never share a pending character: leaving the legacy one mid-sequence would drop it.
+            legacyDecoder?.Reset();
+            var status = Utf8.ToUtf16(input, chars, out var read, out var written, replaceInvalidSequences: true, isFinalBlock: flush);
+            if (status == OperationStatus.NeedMoreData)
+            {
+                carry = input[read..].ToArray();
+            }
+
+            return written;
         }
 
         public override void Reset()
         {
             carry = [];
-            useLegacy = false;
             legacyDecoder?.Reset();
         }
     }
