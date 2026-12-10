@@ -69,6 +69,21 @@ public sealed class HomePathTests : IDisposable
 
     // forge-io/R3
     [Fact]
+    public void A_redundant_separator_is_folded_but_a_rooted_remainder_is_refused()
+    {
+        Assert.Equal(
+            WorkspacePath.ResolveRealPath(Path.Combine(Home, "x")),
+            WorkspacePath.Resolve(workspace, "~//x", rootIsReal: false, allowOutside: true));
+
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Throws<WorkspacePathException>(() => WorkspacePath.Resolve(workspace, "~/C:/x", rootIsReal: false, allowOutside: true));
+            Assert.Throws<WorkspacePathException>(() => WorkspacePath.Resolve(workspace, @"~/\\server\share\x", rootIsReal: false, allowOutside: true));
+        }
+    }
+
+    // forge-io/R3
+    [Fact]
     public void The_scope_scan_and_grants_use_the_expanded_home_path()
     {
         Assert.True(ToolScopes.NamesOutside("~/notes.txt", workspace));

@@ -47,18 +47,20 @@ public static class HomePath
                 $"'{path}' uses '~' with a user name, which is not supported: only '~' and '~/' name the user's home directory.");
         }
 
-        // A second separator (`~//x`) is the same place; an absolute remainder (`~/C:/x`) would leave the home directory by way of
-        // Path.Combine's rooted-path rule, so it is refused rather than quietly rebased.
-        var rest = trimmed[2..].TrimStart('/', '\\');
-        if (rest.Length == 0)
-        {
-            return home;
-        }
-
-        if (Path.IsPathRooted(rest))
+        // One redundant separator (`~//x`) is the same place; anything still rooted after that (`~//server/share`, `~/C:/x`) would
+        // leave the home directory by way of Path.Combine's rooted-path rule, so it is refused rather than quietly rebased.
+        var remainder = trimmed[2..];
+        var candidate = remainder.Length > 0 && remainder[0] is '/' or '\\' ? remainder[1..] : remainder;
+        if (Path.IsPathRooted(candidate))
         {
             throw new ArgumentException(
                 $"'{path}' names an absolute path after '~', which is not supported: use '~/…' for a path below your home directory.");
+        }
+
+        var rest = candidate.TrimStart('/', '\\');
+        if (rest.Length == 0)
+        {
+            return home;
         }
 
         return Path.Combine(home, rest);

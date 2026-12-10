@@ -209,11 +209,11 @@ public static class WorkspacePath
     }
 
     /// <summary>
-    /// Whether <paramref name="path"/> (already resolved by the caller) is the user's home directory itself. The comparison
-    /// resolves the home's own links too, so a home reached through a symlinked ancestor (<c>/home</c> → <c>/var/home</c> on
-    /// some systems) is still recognized - the guard in <see cref="FileOps"/> must not miss it.
+    /// Whether <paramref name="path"/> (already resolved by the caller) is the user's home directory itself. Both the plain and
+    /// the link-resolved spellings are recognized, so a home reached through a symlinked ancestor (<c>/home</c> →
+    /// <c>/var/home</c> on some systems) is still caught - a guard that misses it is no guard.
     /// </summary>
-    internal static bool IsHomeDirectory(string path) =>
+    public static bool IsHomeDirectory(string path) =>
         HomePath.Directory is { } home
         && (string.Equals(path, Normalize(home), Comparison) || string.Equals(path, ResolveRealPath(home), Comparison));
 
