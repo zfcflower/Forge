@@ -197,7 +197,7 @@ internal sealed class ProcessOutputCollector
         if (chunks.Count == 1)
         {
             var single = chunks[0];
-            return Decode(single.Buffer.AsSpan(0, single.Count), truncated: true);
+            return Decode(single.Buffer.AsSpan(0, single.Count), cutAtTail: true);
         }
 
         var head = GC.AllocateUninitializedArray<byte>(written);
@@ -209,7 +209,7 @@ internal sealed class ProcessOutputCollector
             position += item.Count;
         }
 
-        return Decode(head, truncated: true);
+        return Decode(head, cutAtTail: true);
     }
 
     /// <summary>The newest bytes in order, from the ring, decoded as its own buffer.</summary>
@@ -223,13 +223,13 @@ internal sealed class ProcessOutputCollector
         var first = Math.Min(tailCount, tailCapacity - tailStart);
         if (first == tailCount)
         {
-            return Decode(tail.AsSpan(tailStart, tailCount), truncated: false);
+            return Decode(tail.AsSpan(tailStart, tailCount), cutAtStart: true);
         }
 
         var ordered = GC.AllocateUninitializedArray<byte>(tailCount);
         tail.AsSpan(tailStart, first).CopyTo(ordered);
         tail.AsSpan(0, tailCount - first).CopyTo(ordered.AsSpan(first));
-        return Decode(ordered, truncated: false);
+        return Decode(ordered, cutAtStart: true);
     }
 
     /// <summary>
@@ -283,7 +283,7 @@ internal sealed class ProcessOutputCollector
         }
     }
 
-    private static string Decode(ReadOnlySpan<byte> bytes, bool truncated)
+    private static string Decode(ReadOnlySpan<byte> bytes, bool cutAtTail = false, bool cutAtStart = false)
     {
         ReadOnlySpan<byte> preamble = [0xEF, 0xBB, 0xBF];
         if (bytes.StartsWith(preamble))
@@ -293,6 +293,6 @@ internal sealed class ProcessOutputCollector
 
         // Invalid sequences decode to U+FFFD rather than throwing: half a multi-byte character at the truncation point is
         // expected output, not a failure of the run.
-        return ProcessTextDecoding.Decode(bytes, truncated);
+        return ProcessTextDecoding.Decode(bytes, cutAtTail, cutAtStart);
     }
 }

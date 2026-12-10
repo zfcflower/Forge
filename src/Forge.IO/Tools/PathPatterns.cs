@@ -142,9 +142,20 @@ internal static class PathPatterns
             // into one would cost a subtree for nothing (and `*` in a repository is where that subtree is largest).
             var mayMatchDotNames = rest.Any(static segment => segment.StartsWith('.'));
             // The rules a filter applies are workspace-relative while the walk below is base-relative, so the prefix is added
-            // here, once per alternative, instead of at every entry.
-            var filter = ignore?.Invoke(baseDirectory);
-            var relativeBase = filter is null ? string.Empty : WorkspacePath.RelativeTo(root, baseDirectory);
+            // here, once per alternative, instead of at every entry. A start outside the workspace has no workspace-relative
+            // form at all (the rules do not describe it either), so the allowed outside call expands unfiltered.
+            var relativeBase = string.Empty;
+            var outside = false;
+            try
+            {
+                relativeBase = WorkspacePath.RelativeTo(root, baseDirectory);
+            }
+            catch (WorkspacePathException)
+            {
+                outside = true;
+            }
+
+            var filter = outside ? null : ignore?.Invoke(baseDirectory);
             Walk(
                 baseDirectory,
                 string.Empty,

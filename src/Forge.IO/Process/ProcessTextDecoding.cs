@@ -32,21 +32,44 @@ internal static class ProcessTextDecoding
     /// <summary>One decoder per stream; it carries a split character and the UTF-8 / legacy decision across chunks.</summary>
     public static Decoder CreateDecoder() => new AdaptiveDecoder(Legacy);
 
-    /// <summary>Decodes a whole captured buffer: UTF-8 unless it holds an invalid sequence (a cap cutting the last character is not one).</summary>
-    public static string Decode(ReadOnlySpan<byte> bytes, bool truncated = false)
+    /// <summary>
+    /// Decodes a whole captured buffer: UTF-8 unless it holds an invalid sequence. A cap cuts characters, and a cut is not
+    /// invalid data: <paramref name="cutAtTail"/> forgives 1–3 trailing bytes that begin a character (a head that stopped at
+    /// the cap) and <paramref name="cutAtStart"/> drops 1–3 leading continuation bytes (a tail ring that begins inside one).
+    /// Without the second, the whole end of a stream would be decoded as the OEM code page on a machine that has one.
+    /// </summary>
+    public static string Decode(ReadOnlySpan<byte> bytes, bool cutAtTail = false, bool cutAtStart = false)
     {
         if (bytes.IsEmpty)
         {
             return string.Empty;
         }
 
-        if (Legacy is not null && !IsUtf8(bytes, allowIncompleteTail: truncated))
+        if (cutAtStart)
+        {
+            var skip = 0;
+            while (skip < Math.Min(3, bytes.Length) && IsContinuation(bytes[skip]))
+            {
+                skip++;
+            }
+
+            bytes = bytes[skip..];
+            if (bytes.IsEmpty)
+            {
+                return string.Empty;
+            }
+        }
+
+        if (Legacy is not null && !IsUtf8(bytes, allowIncompleteTail: cutAtTail))
         {
             return Legacy.GetString(bytes);
         }
 
         return Encoding.UTF8.GetString(bytes);
     }
+
+    /// <summary>A byte that continues a multi-byte sequence rather than starting one.</summary>
+    private static bool IsContinuation(byte value) => (value & 0xC0) == 0x80;
 
     /// <summary>
     /// True when <paramref name="bytes"/> is valid UTF-8. When <paramref name="allowIncompleteTail"/> is true (a capture hit

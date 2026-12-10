@@ -100,21 +100,29 @@ public sealed class ListTool : ToolBase
             entries.Add((entry, ignore is not null && ignore.IsIgnored(entry.RelativePath, entry.IsDirectory)));
         }
 
-        // Level one is listed as it is on disk - an ignored directory is part of "what is here" - and only the walk below it
-        // stands down. That keeps `ls` answering the question it exists for while a deep listing stops at build output.
-        foreach (var entry in FileWalker.Walk(anchor, start, 1, filter: null, ct))
+        // Every level is listed as it is on disk - an ignored entry is part of "what is here", and says so - and only the walk
+        // *below* an ignored directory stands down. Passing the filter to the walker instead would hide ignored files on level
+        // two and deeper, which is more than "do not descend": the listing would claim they are not there.
+        void WalkLevel(string directory, int levelsLeft)
         {
-            Add(entry);
-            if (depth.Value > 1
-                && entry is { IsDirectory: true, IsLink: false }
-                && (ignore is null || !ignore.IsIgnored(entry.RelativePath, isDirectory: true)))
+            if (levelsLeft <= 0)
             {
-                foreach (var deeper in FileWalker.Walk(anchor, entry.FullPath, depth.Value - 1, ignore, ct))
+                return;
+            }
+
+            foreach (var entry in FileWalker.Walk(anchor, directory, 1, filter: null, ct))
+            {
+                Add(entry);
+                if (levelsLeft > 1
+                    && entry is { IsDirectory: true, IsLink: false }
+                    && (ignore is null || !ignore.IsIgnored(entry.RelativePath, isDirectory: true)))
                 {
-                    Add(deeper);
+                    WalkLevel(entry.FullPath, levelsLeft - 1);
                 }
             }
         }
+
+        WalkLevel(start, depth.Value);
 
         entries.Sort(static (left, right) => string.CompareOrdinal(left.Entry.RelativePath, right.Entry.RelativePath));
 

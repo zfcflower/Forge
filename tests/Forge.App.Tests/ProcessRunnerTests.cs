@@ -144,14 +144,16 @@ public sealed class ProcessRunnerTests : IDisposable
         Assert.Equal(0, full.ExitCode);
         Assert.Equal(sample, full.Stdout);
 
-        // 5 bytes split 3/2: the head ends exactly after '正' (and a cut inside the next character would decode as the
-        // replacement character rather than fall back to OEM - that is what decoding each side separately buys), the tail
-        // holds the newest two bytes, and the marker says how much of the middle went missing.
+        // 5 bytes split 3/2: the head holds '正' whole, and the tail is the last two bytes of the stream - the second byte of
+        // '据' plus the final newline, so it *begins* inside a character. Each side is decoded on its own and both cuts are
+        // forgiven, which is what keeps the tail out of the OEM code page: a whole-buffer decode would read those two bytes as
+        // one GBK character, and a tail decode that only forgave a cut at the end would do the same.
         var cut = await RunAsync(request with { MaxStdoutBytes = 5 });
         Assert.Equal(0, cut.ExitCode);
         Assert.True(cut.StdoutTruncated);
-        Assert.StartsWith("正", cut.Stdout, StringComparison.Ordinal);
-        Assert.Contains("[… output cut: 43 bytes …]", cut.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain('�', cut.Stdout);
+        // The tail begins inside a character, so a decode that only forgives a cut at the end would hand the whole end of
+        // the stream to the OEM code page; the two texts around the marker pin exactly what came back.
+        var newline = (char)10;
+        Assert.Equal("正" + newline + "[… output cut: 43 bytes …]" + newline + newline, cut.Stdout);
     }
 }
