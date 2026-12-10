@@ -318,7 +318,7 @@ internal static class TurnResultElision
         HashSet<string>? laterModifiedPaths = null;
         HashSet<string>? laterFullReadPaths = null;
         HashSet<string>? laterExactReads = null;
-        HashSet<string>? laterBashCommands = null;
+        HashSet<string>? laterShellCommands = null;
 
         for (var index = history.Count - 1; index >= start; index--)
         {
@@ -335,7 +335,7 @@ internal static class TurnResultElision
             List<string>? batchModified = null;
             List<string>? batchFullReads = null;
             List<string>? batchExactReads = null;
-            List<string>? batchBashCommands = null;
+            List<string>? batchShellCommands = null;
 
             foreach (var block in held.Message.Content)
             {
@@ -361,12 +361,12 @@ internal static class TurnResultElision
                 }
                 else if (string.Equals(call.Name, "shell", StringComparison.Ordinal))
                 {
-                    if (BuildBashKey(call.ArgumentsJson) is { } bashKey)
+                    if (BuildShellKey(call.ArgumentsJson) is { } shellKey)
                     {
-                        if (laterBashCommands is not null
-                            && laterBashCommands.Contains(bashKey)
+                        if (laterShellCommands is not null
+                            && laterShellCommands.Contains(shellKey)
                             && result is not null
-                            && (result.IsError || IsFailedBashOutput(result.Text)))
+                            && (result.IsError || IsFailedShellOutput(result.Text)))
                         {
                             (stale ??= new HashSet<string>(StringComparer.Ordinal)).Add(call.Id);
                         }
@@ -374,7 +374,7 @@ internal static class TurnResultElision
                         // Only a shell call that actually executed (not denied/refused/bad-workdir) supersedes an earlier failed run.
                         if (succeeded)
                         {
-                            (batchBashCommands ??= []).Add(bashKey);
+                            (batchShellCommands ??= []).Add(shellKey);
                         }
                     }
                 }
@@ -411,12 +411,12 @@ internal static class TurnResultElision
                 }
             }
 
-            if (batchBashCommands is not null)
+            if (batchShellCommands is not null)
             {
-                laterBashCommands ??= new HashSet<string>(StringComparer.Ordinal);
-                foreach (var command in batchBashCommands)
+                laterShellCommands ??= new HashSet<string>(StringComparer.Ordinal);
+                foreach (var command in batchShellCommands)
                 {
-                    laterBashCommands.Add(command);
+                    laterShellCommands.Add(command);
                 }
             }
         }
@@ -497,7 +497,7 @@ internal static class TurnResultElision
         return string.Concat(normalizedPath, "", offset, "", limit);
     }
 
-    private static string? BuildBashKey(string argumentsJson)
+    private static string? BuildShellKey(string argumentsJson)
     {
         if (string.IsNullOrWhiteSpace(argumentsJson))
         {
@@ -663,7 +663,7 @@ internal static class TurnResultElision
         return null;
     }
 
-    private static bool IsFailedBashOutput(string text)
+    private static bool IsFailedShellOutput(string text)
     {
         var exitLine = FindExitLine(text);
         if (exitLine.Length == 0)
@@ -810,7 +810,7 @@ internal static class TurnResultElision
     {
         if (call is { Name: "shell" } || text.StartsWith("$ ", StringComparison.Ordinal))
         {
-            return BashSummaryHead(text);
+            return ShellSummaryHead(text);
         }
 
         if (call is { Name: "grep" })
@@ -849,11 +849,11 @@ internal static class TurnResultElision
         return "read";
     }
 
-    private static string BashSummaryHead(string text)
+    private static string ShellSummaryHead(string text)
     {
         var first = FirstLine(text);
         var exitLine = FindExitLine(text);
-        var tailLine = FindBashTailLine(text, first, exitLine);
+        var tailLine = FindShellTailLine(text, first, exitLine);
 
         var builder = new StringBuilder(first.Length + 192);
         builder.Append(first);
@@ -916,7 +916,7 @@ internal static class TurnResultElision
         return string.Empty;
     }
 
-    private static string FindBashTailLine(string text, string first, string exitLine)
+    private static string FindShellTailLine(string text, string first, string exitLine)
     {
         var span = text.AsSpan();
         // Exclude trailing harness footers (spill receipt and [changed] file list) so the diagnostic line comes from
