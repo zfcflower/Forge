@@ -928,8 +928,8 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     /// <summary>Opens (or brings forward) the tab of an agent-session row by its child session id.</summary>
     public Func<string, CancellationToken, Task>? OpenAgentSession { get; set; }
 
-    /// <summary>Whether an agent session has a reply the user has not looked at; read when a row is applied (UI thread).</summary>
-    public Func<string, bool>? IsAgentSessionUnread { get; set; }
+    /// <summary>Whether a session has a reply the user has not looked at; read when a row is applied (UI thread).</summary>
+    public Func<string, bool>? IsSessionUnread { get; set; }
 
     /// <summary>A session was renamed: the shell renames the open tab of it too, wherever that tab is.</summary>
     public Action<string, string>? SessionRenamed { get; set; }
@@ -1136,6 +1136,23 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                 && string.Equals(node.SessionId, sessionId, StringComparison.Ordinal))
             {
                 node.IsRunning = isRunning;
+            }
+        }
+    }
+
+    /// <summary>
+    /// A session's row carries (or drops) the unread mark in place. <see cref="RefreshAgentTrees"/> cannot do this: it replans
+    /// the sub-agent rows under a session row and never the row's own label, so a mark written only through the flag would
+    /// wait for a full tree read to show up (and to go away).
+    /// </summary>
+    public void MarkSessionUnread(string sessionId, bool unread)
+    {
+        foreach (var node in Enumerate(Sections))
+        {
+            if (node.Kind is TreeNodeKind.Session or TreeNodeKind.AgentSession
+                && string.Equals(node.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                node.IsUnread = unread;
             }
         }
     }
@@ -2248,7 +2265,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         // A session row (a root's or an agent session's) carries the mark while it has a reply the user has not seen: an
         // ended agent-session turn and a receipt another session delivered to a root raise the same one.
         node.IsUnread = plan.Kind is TreeNodeKind.AgentSession or TreeNodeKind.Session
-                        && IsAgentSessionUnread?.Invoke(plan.Session?.Id ?? string.Empty) == true;
+                        && IsSessionUnread?.Invoke(plan.Session?.Id ?? string.Empty) == true;
         node.IsActiveSession = plan.Kind is TreeNodeKind.Session or TreeNodeKind.AgentSession
             && string.Equals(node.SessionId, activeSessionId, StringComparison.Ordinal);
         node.IsActiveAgent = node.IsAgent && string.Equals(plan.AgentId, activeAgentId, StringComparison.Ordinal);

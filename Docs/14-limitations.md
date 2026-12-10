@@ -55,7 +55,7 @@
 | 文件追踪的广度 | `read` 记**实际显示的行范围**（取回答的 `Shown lines X–Y` 或 `path: N lines`，不取请求的 limit），`edit`/`write`/`delete`/`copy`/`move` 只记路径；`grep`/`ls`/`find` 与插件工具不产生条目 |
 | 无标签的投递回合没有工具计数 | Core 自驱的 `message_session` 回合会写 `turn_metrics`（token/流式时长/状态都真实），但工具调用次数未知，该行 `tool_calls` 写 NULL 而不是 0 |
 | 根终结路径不等待在飞回合 | 归档（以及移除工作区前的归档）会关闭 Agent 会话标签并直接释放根 runtime，可能打断其正在跑的一轮；当前未调用 `SessionMessenger.CancelPending`，因此已投递但尚未完成的任务可能收不到回执。正常关标签路径会保留 runtime 到回合结束；交接前有合并了 Agent 会话忙原因的守卫，不会在它们忙时拆除 |
-| Agent 会话的未读是文本前缀 | 标签与树行用 `● ` 前缀而非图形圆点（`TabModel`/`TabHeaderView`/`ProjectView` 未加未读状态） |
+| 会话的未读是文本前缀 | 标签与树行用 `● ` 前缀而非图形圆点（`TabModel`/`TabHeaderView`/`ProjectView` 未加未读状态）；根会话收到回执与 Agent 会话结束回合共用这一个标记 |
 | 打开 PR 前的自检 | 打开 PR 是 App 的动作，它只检查分支已发布；diff 是否重读过、清理是否彻底、`## Testing` 是否属实，都是 Agent 与用户的判断 |
 | 评论队列 | 队列接受与数据库标记不是跨系统原子事务，不承诺 exactly-once 或崩溃恢复；接受后标记失败必须提示并在本次运行阻塞重复发送；应用退出时异步恢复可能尚未完成 |
 | 合并冲突快照 | 冲突在终端里解决后，标志要等下一次树刷新才解除（回合前校验按只读快照，不跑 git） |

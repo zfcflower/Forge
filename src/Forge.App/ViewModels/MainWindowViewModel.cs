@@ -258,7 +258,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         Projects.AgentKinds = workspacePath =>
             AgentCatalogue.Resolve(composition.PromptTemplates.Resolve(workspacePath), composition.AgentDefaults);
         Projects.OpenAgentSession = OpenAgentSessionByIdAsync;
-        Projects.IsAgentSessionUnread = IsAgentSessionUnread;
+        Projects.IsSessionUnread = IsSessionUnread;
         Projects.SessionRenamed = OnSessionRenamed;
         WireLifecycle(Projects);
         Projects.AgentTrees = sessionId =>
@@ -289,7 +289,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             HasVsCode = instruments.HasVsCode,
             OpenInVsCode = instruments.OpenInVsCode,
             OpenAgentSession = OpenAgentSessionByIdAsync,
-            IsAgentSessionUnread = IsAgentSessionUnread,
+            IsSessionUnread = IsSessionUnread,
             SessionRenamed = OnSessionRenamed,
         };
         WireLifecycle(GeneralChats);
@@ -716,6 +716,16 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         // A session going busy or idle changes whether its fork / merge entries can run.
         NotifyTreeCommandStates();
+    }
+
+    /// <summary>
+    /// The unread mark of one session's rows, both sides of it: the flag lives on the open view, and a row is repainted in
+    /// place - no tree read, and none of the expansion it would rebuild.
+    /// </summary>
+    private void SetSessionUnread(string sessionId, bool unread)
+    {
+        GeneralChats.MarkSessionUnread(sessionId, unread);
+        Projects.MarkSessionUnread(sessionId, unread);
     }
 
     private void SetTreesActiveSession(string? sessionId)
@@ -3162,12 +3172,12 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         }
 
         // The tab that is on screen has nothing unread: the mark it may carry goes now - an agent session's ended turn and a
-        // receipt another session delivered to a root both raise the same one - and its tree row with it.
-        var wasUnread = session.HasAgentUnread;
-        session.MarkAgentSeen();
+        // receipt another session delivered to this one both raise the same one - and its tree row with it.
+        var wasUnread = session.HasUnread;
+        session.MarkSeen();
         if (wasUnread)
         {
-            RefreshTreeAgents();
+            SetSessionUnread(session.SessionId, unread: false);
         }
 
         if (!ReferenceEquals(session, activeSession))

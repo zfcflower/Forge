@@ -559,7 +559,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// of any session's label: an ended agent-session turn and a receipt another session delivered to a root raise the same
     /// one, and <see cref="Title"/> already spells an agent session's own label.
     /// </summary>
-    public string TabTitle => (agentUnread ? AgentSessionLabel.UnreadMark : string.Empty) + Title;
+    public string TabTitle => (unread ? AgentSessionLabel.UnreadMark : string.Empty) + Title;
 
     public string WorkDir => Info.WorkspacePath;
 
@@ -4323,23 +4323,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         subAgentToolCalls.TryRemove(finishedEvent.AgentId, out _);
         subAgentLastCards.TryRemove(finishedEvent.AgentId, out _);
 
-        // A clean finish is already visible in the child's own tab; a failure is what the user has to be told about
-        // wherever they are. The toast is where the reason lives - the stats row and the tree row say the state in one
-        // word each, and the child's footnote is only readable once its tab is open.
-        if (finishedEvent.Status == SubAgentStatus.Failed)
-        {
-            // The child's speakable id names the toast (its kind alone cannot tell three workers apart), and the run's
-            // terminal moment makes the toast its own: a resumed child that fails again gets a fresh toast with the new
-            // reason, not a repeat count on the first one. An event with an empty reason falls back to the status word
-            // rather than ending the body on a bare separator.
-            notifications.Notify(
-                NotificationLevel.Error,
-                NotificationsStrings.NotificationsTitleSubAgentFailedText(),
-                NotificationsStrings.NotificationsBodySubAgentFailedText(
-                    agent.DisplayName,
-                    finishedEvent.Error is { Length: > 0 } rawReason ? ToolRowViewModel.Compact(rawReason, 160) : agent.StatusText),
-                "subagent:" + finishedEvent.AgentId + ":" + finishedEvent.At.UtcTicks.ToString(CultureInfo.InvariantCulture));
-        }
         FinishToolsOf(finishedEvent.AgentId);
         // The child keeps its tab and stays on the roster until its reuse window closes (Tick retires it): the job just
         // finished is still the best context for the next one of the same kind, so it is not history the moment its report
