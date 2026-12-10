@@ -51,6 +51,36 @@ public static class AtomicFile
         ReplaceFileCore(temporary, destination, budget, cancellationToken);
     }
 
+    /// <summary>Streams content into a temporary file in the destination directory, flushes it to disk, then replaces
+    /// <paramref name="path"/> atomically with the same durability and retry policy as <see cref="WriteAllBytes"/>.</summary>
+    public static void Write(string path, Action<Stream> write, AtomicFileOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(write);
+        var budget = ResolveBudget(options);
+        var destination = Path.GetFullPath(path);
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureDirectory(destination);
+
+        var temporary = TemporaryPath(destination);
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize))
+            {
+                write(stream);
+                cancellationToken.ThrowIfCancellationRequested();
+                stream.Flush(flushToDisk: true);
+            }
+        }
+        catch
+        {
+            TryDelete(temporary);
+            throw;
+        }
+
+        ReplaceFileCore(temporary, destination, budget, cancellationToken);
+    }
+
     /// <summary>Async variant of <see cref="WriteAllBytes"/>; the retry wait is cancellable.</summary>
     public static Task WriteAllBytesAsync(string path, ReadOnlyMemory<byte> data, AtomicFileOptions? options = null, CancellationToken cancellationToken = default)
     {

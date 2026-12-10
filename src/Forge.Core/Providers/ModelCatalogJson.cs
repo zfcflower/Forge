@@ -23,101 +23,107 @@ public static class ModelCatalogJson
     public static byte[] Write(ModelCatalogSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        using var buffer = new MemoryStream(1024 * 1024);
-        using (var writer = new Utf8JsonWriter(buffer))
+        using var buffer = new MemoryStream(64 * 1024);
+        Write(buffer, snapshot);
+        return buffer.ToArray();
+    }
+
+    /// <summary>Streams the cache's JSON bytes directly into <paramref name="destination"/> without a whole-file LOH copy.</summary>
+    public static void Write(Stream destination, ModelCatalogSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        ArgumentNullException.ThrowIfNull(snapshot);
+        using var writer = new Utf8JsonWriter(destination);
+        writer.WriteStartObject();
+        writer.WriteNumber("version", Version);
+        writer.WriteString("sourceUrl", snapshot.SourceUrl);
+        if (string.IsNullOrEmpty(snapshot.ETag))
         {
-            writer.WriteStartObject();
-            writer.WriteNumber("version", Version);
-            writer.WriteString("sourceUrl", snapshot.SourceUrl);
-            if (string.IsNullOrEmpty(snapshot.ETag))
-            {
-                writer.WriteNull("etag");
-            }
-            else
-            {
-                writer.WriteString("etag", snapshot.ETag);
-            }
+            writer.WriteNull("etag");
+        }
+        else
+        {
+            writer.WriteString("etag", snapshot.ETag);
+        }
 
-            writer.WriteString("fetchedAt", snapshot.FetchedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
-            if (snapshot.CheckedAt is { } checkedAt)
+        writer.WriteString("fetchedAt", snapshot.FetchedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        if (snapshot.CheckedAt is { } checkedAt)
+        {
+            writer.WriteString("checkedAt", checkedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        }
+
+        writer.WriteStartObject("providers");
+        foreach (var (providerId, models) in snapshot.Providers)
+        {
+            writer.WriteStartObject(providerId);
+            foreach (var (modelId, model) in models)
             {
-                writer.WriteString("checkedAt", checkedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
-            }
-            writer.WriteStartObject("providers");
-            foreach (var (providerId, models) in snapshot.Providers)
-            {
-                writer.WriteStartObject(providerId);
-                foreach (var (modelId, model) in models)
+                // An entry that knows nothing is not written at all: it would cost bytes and read back as nothing.
+                if (model.ContextWindow is null && model.MaxOutputTokens is null && model.Pricing is null
+                    && model.Inputs is null && model.Reasoning is null && model.ReasoningSteps is null)
                 {
-                    // An entry that knows nothing is not written at all: it would cost bytes and read back as nothing.
-                    if (model.ContextWindow is null && model.MaxOutputTokens is null && model.Pricing is null
-                        && model.Inputs is null && model.Reasoning is null && model.ReasoningSteps is null)
-                    {
-                        continue;
-                    }
+                    continue;
+                }
 
-                    writer.WriteStartObject(modelId);
-                    if (model.ContextWindow is { } context)
-                    {
-                        writer.WriteNumber("context", context);
-                    }
+                writer.WriteStartObject(modelId);
+                if (model.ContextWindow is { } context)
+                {
+                    writer.WriteNumber("context", context);
+                }
 
-                    if (model.MaxOutputTokens is { } maxOutput)
-                    {
-                        writer.WriteNumber("maxOutput", maxOutput);
-                    }
+                if (model.MaxOutputTokens is { } maxOutput)
+                {
+                    writer.WriteNumber("maxOutput", maxOutput);
+                }
 
-                    if (model.Pricing is { } pricing)
-                    {
-                        writer.WriteStartArray("cost");
-                        writer.WriteNumberValue(pricing.Input);
-                        writer.WriteNumberValue(pricing.Output);
-                        writer.WriteNumberValue(pricing.CacheRead);
-                        writer.WriteNumberValue(pricing.CacheWrite);
-                        writer.WriteEndArray();
-                    }
+                if (model.Pricing is { } pricing)
+                {
+                    writer.WriteStartArray("cost");
+                    writer.WriteNumberValue(pricing.Input);
+                    writer.WriteNumberValue(pricing.Output);
+                    writer.WriteNumberValue(pricing.CacheRead);
+                    writer.WriteNumberValue(pricing.CacheWrite);
+                    writer.WriteEndArray();
+                }
 
-                    if (model.Inputs is { } inputs)
+                if (model.Inputs is { } inputs)
+                {
+                    writer.WriteStartArray("inputs");
+                    foreach (var (flag, name) in InputNames)
                     {
-                        writer.WriteStartArray("inputs");
-                        foreach (var (flag, name) in InputNames)
+                        if ((inputs & flag) != 0)
                         {
-                            if ((inputs & flag) != 0)
-                            {
-                                writer.WriteStringValue(name);
-                            }
+                            writer.WriteStringValue(name);
                         }
-
-                        writer.WriteEndArray();
                     }
 
-                    if (model.Reasoning is { } reasons)
+                    writer.WriteEndArray();
+                }
+
+                if (model.Reasoning is { } reasons)
+                {
+                    writer.WriteBoolean("reasoning", reasons);
+                }
+
+                if (model.ReasoningSteps is { } steps)
+                {
+                    writer.WriteStartArray("efforts");
+                    foreach (var step in steps)
                     {
-                        writer.WriteBoolean("reasoning", reasons);
+                        writer.WriteStringValue(EffortName(step));
                     }
 
-                    if (model.ReasoningSteps is { } steps)
-                    {
-                        writer.WriteStartArray("efforts");
-                        foreach (var step in steps)
-                        {
-                            writer.WriteStringValue(EffortName(step));
-                        }
-
-                        writer.WriteEndArray();
-                    }
-
-                    writer.WriteEndObject();
+                    writer.WriteEndArray();
                 }
 
                 writer.WriteEndObject();
             }
 
             writer.WriteEndObject();
-            writer.WriteEndObject();
         }
 
-        return buffer.ToArray();
+        writer.WriteEndObject();
+        writer.WriteEndObject();
     }
 
     /// <summary>

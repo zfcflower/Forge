@@ -408,8 +408,11 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
     private StoredMessage ReadMessage(Microsoft.Data.Sqlite.SqliteDataReader reader, string sessionId)
     {
         var seq = reader.GetInt64(0);
-        var message = MessageJson.Deserialize(reader.GetString(1));
-        var usage = reader.IsDBNull(2) ? null : MessageJson.ParseUsage(reader.GetString(2));
+        // Read the raw UTF-8 bytes directly from SQLite so JSON parsing skips the UTF-16 string allocation and
+        // UTF-16 -> UTF-8 re-encoding round-trip.
+        var contentBytes = reader.IsDBNull(1) ? [] : reader.GetFieldValue<byte[]>(1);
+        var message = MessageJson.Deserialize(contentBytes);
+        var usage = reader.IsDBNull(2) ? null : MessageJson.ParseUsage(reader.GetFieldValue<byte[]>(2));
         var row = $"message {seq.ToString(CultureInfo.InvariantCulture)} of session {sessionId}";
         var at = StorageDb.ParseCanonicalTimestamp(
             StorageDb.ReadText(reader, 3, "at", _databasePath, row),

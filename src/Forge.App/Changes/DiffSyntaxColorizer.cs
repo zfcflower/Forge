@@ -172,9 +172,10 @@ internal sealed class DiffSyntaxColorizer : DocumentColorizingTransformer
 
     internal readonly record struct Token(int Start, int End, IBrush? Brush, FontStyle Style);
 
-    /// <summary>Registry, theme and grammars of one TextMate theme; shared by every colorizer.</summary>
+    /// <summary>Registry, theme and grammars of one TextMate theme; shared by every colorizer and editor.</summary>
     internal sealed class ThemeContext
     {
+        private readonly object gate = new();
         private readonly Registry registry;
         private readonly Dictionary<string, IGrammar?> grammars = [];
         private readonly Dictionary<int, IBrush?> brushes = [];
@@ -193,23 +194,84 @@ internal sealed class DiffSyntaxColorizer : DocumentColorizingTransformer
 
         public IGrammar? GrammarFor(string scope)
         {
-            if (!grammars.TryGetValue(scope, out var grammar))
+            lock (gate)
             {
-                try
+                if (!grammars.TryGetValue(scope, out var grammar))
                 {
-                    grammar = registry.LoadGrammar(scope);
-                }
-                catch (Exception exception) when (exception is IOException or InvalidOperationException or KeyNotFoundException
-                    or NotSupportedException or FormatException or System.Text.Json.JsonException)
-                {
-                    AppLogs.Diff.ZLogWarning($"grammar failed: {exception.Message}");
-                    grammar = null;
+                    try
+                    {
+                        var loaded = registry.LoadGrammar(scope);
+                        grammar = loaded is null ? null : new SynchronizedGrammar(loaded, gate);
+                    }
+                    catch (Exception exception) when (exception is IOException or InvalidOperationException or KeyNotFoundException
+                        or NotSupportedException or FormatException or System.Text.Json.JsonException)
+                    {
+                        AppLogs.Diff.ZLogWarning($"grammar failed: {exception.Message}");
+                        grammar = null;
+                    }
+
+                    grammars[scope] = grammar;
                 }
 
-                grammars[scope] = grammar;
+                return grammar;
+            }
+        }
+
+        /// <summary>
+        /// Serializes tokenization against one shared <see cref="IGrammar"/>: TextMateSharp's compiled rule tables and
+        /// regex caches mutate lazily during tokenization, so editor <c>TMModel</c> threads and UI colorizers must not
+        /// enter the same grammar concurrently.
+        /// </summary>
+        private sealed class SynchronizedGrammar(IGrammar inner, object gate) : IGrammar
+        {
+            public bool IsCompiling
+            {
+                get
+                {
+                    lock (gate)
+                    {
+                        return inner.IsCompiling;
+                    }
+                }
             }
 
-            return grammar;
+            public string GetName() => inner.GetName();
+
+            public string GetScopeName() => inner.GetScopeName();
+
+            public ICollection<string> GetFileTypes() => inner.GetFileTypes();
+
+            public ITokenizeLineResult TokenizeLine(LineText lineText)
+            {
+                lock (gate)
+                {
+                    return inner.TokenizeLine(lineText);
+                }
+            }
+
+            public ITokenizeLineResult TokenizeLine(LineText lineText, IStateStack prevState, TimeSpan timeLimit)
+            {
+                lock (gate)
+                {
+                    return inner.TokenizeLine(lineText, prevState, timeLimit);
+                }
+            }
+
+            public ITokenizeLineResult2 TokenizeLine2(LineText lineText)
+            {
+                lock (gate)
+                {
+                    return inner.TokenizeLine2(lineText);
+                }
+            }
+
+            public ITokenizeLineResult2 TokenizeLine2(LineText lineText, IStateStack prevState, TimeSpan timeLimit)
+            {
+                lock (gate)
+                {
+                    return inner.TokenizeLine2(lineText, prevState, timeLimit);
+                }
+            }
         }
 
         /// <summary>Tokenizes one line and returns the coloured spans plus the state to carry to the next line.</summary>

@@ -466,9 +466,11 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
     /// <summary>Characters of the first line the collapsed row shows before it stops with an ellipsis.</summary>
     internal const int PreviewCharacters = 160;
 
-    private StringBuilder? text = new();
+    private string? raw;
+    private StringBuilder? text;
     private string? materialized;
     private string? preview;
+    private RelayCommand? toggleCommand;
     private bool hasText;
     private bool isStreaming = true;
     private bool isExpanded;
@@ -499,7 +501,7 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
     /// </summary>
     public object? ExpandedBody => isExpanded ? this : null;
 
-    public RelayCommand ToggleCommand => new(() => IsExpanded = !IsExpanded);
+    public RelayCommand ToggleCommand => toggleCommand ??= new(() => IsExpanded = !IsExpanded);
 
     /// <summary>Whether anything at all has arrived; a reasoning row with no text is not shown as a preview.</summary>
     public bool HasText => hasText;
@@ -508,7 +510,31 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
     /// The reasoning as it arrived, with runs of blank lines collapsed to one: providers separate paragraphs with one or two
     /// empty lines, and three or more read as a hole in the block rather than as spacing.
     /// </summary>
-    public string Text => materialized ??= text is null ? string.Empty : Collapse(text.ToString());
+    public string Text
+    {
+        get
+        {
+            if (materialized is not null)
+            {
+                return materialized;
+            }
+
+            if (text is { } buffer)
+            {
+                materialized = Collapse(buffer.ToString());
+                return materialized;
+            }
+
+            if (raw is { } value)
+            {
+                materialized = Collapse(value);
+                raw = materialized;
+                return materialized;
+            }
+
+            return string.Empty;
+        }
+    }
 
     private static string Collapse(string raw)
     {
@@ -553,8 +579,22 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
             return;
         }
 
-        text ??= new StringBuilder(materialized);
-        text.Append(chunk);
+        if (text is null && raw is null)
+        {
+            raw = chunk;
+        }
+        else
+        {
+            if (text is null)
+            {
+                text = new StringBuilder(raw!.Length + chunk.Length);
+                text.Append(raw);
+                raw = null;
+            }
+
+            text.Append(chunk);
+        }
+
         hasText = true;
         materialized = null;
         preview = null;
@@ -568,8 +608,7 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
     {
         if (text is { } buffer)
         {
-            materialized ??= Collapse(buffer.ToString());
-            preview ??= BuildPreviewFrom(materialized);
+            raw = buffer.ToString();
             text = null;
         }
 
@@ -599,7 +638,7 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
             return end < buffer.Length && buffer[end] != '\n' ? line + "…" : line;
         }
 
-        return BuildPreviewFrom(materialized ?? string.Empty);
+        return BuildPreviewFrom(raw ?? materialized ?? string.Empty);
     }
 
     private static string BuildPreviewFrom(string value)

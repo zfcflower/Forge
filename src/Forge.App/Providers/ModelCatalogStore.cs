@@ -88,7 +88,7 @@ internal sealed class ModelCatalogStore
     public void Apply(ModelCatalogSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        AtomicFile.WriteAllBytes(path, ModelCatalogJson.Write(snapshot));
+        AtomicFile.Write(path, stream => ModelCatalogJson.Write(stream, snapshot));
         view = ModelCatalogView.Create(snapshot);
         loadProblem = null;
         loadFinished = true;

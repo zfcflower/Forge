@@ -19,17 +19,17 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
 {
     private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
 
-    private readonly List<(int Start, int End, string Url)> links = [];
+    private List<(int Start, int End, string Url)>? links;
 
     /// <summary>Links that come from inline code that merely looks like a path: they only count once the file exists.</summary>
-    private readonly HashSet<string> probed = [];
+    private HashSet<string>? probed;
 
     /// <summary>The runs of those paths, styled as links once the file is found (see <see cref="StyleLivePathsAsync"/>).</summary>
-    private readonly List<(Run Run, string Path)> pathRuns = [];
+    private List<(Run Run, string Path)>? pathRuns;
 
     protected override Type StyleKeyOverride => typeof(SelectableTextBlock);
 
-    internal IReadOnlyList<(int Start, int End, string Url)> Links => links;
+    internal IReadOnlyList<(int Start, int End, string Url)> Links => links ?? (IReadOnlyList<(int Start, int End, string Url)>)[];
 
     /// <summary>
     /// The text a card's selection counts into. A rendered paragraph is built from <see cref="TextBlock.Inlines"/>, so
@@ -42,23 +42,98 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
 
     internal void SetInlines(IReadOnlyList<MdInline> source)
     {
-        links.Clear();
-        probed.Clear();
-        pathRuns.Clear();
+        links?.Clear();
+        probed?.Clear();
+        pathRuns?.Clear();
+
+        if (TryAsPlainText(source, out var plain))
+        {
+            Inlines = null;
+            Text = plain;
+            return;
+        }
+
+        Text = null;
         var collection = new InlineCollection();
         var position = 0;
         AddInlines(collection, source, ref position, bold: false);
         Inlines = collection;
-        if (this.IsAttachedToVisualTree())
+        if (pathRuns is { Count: > 0 } && this.IsAttachedToVisualTree())
         {
             _ = StyleLivePathsAsync();
         }
     }
 
+    private static bool TryAsPlainText(IReadOnlyList<MdInline> source, out string text)
+    {
+        if (source.Count == 0)
+        {
+            text = string.Empty;
+            return true;
+        }
+
+        if (source.Count == 1)
+        {
+            if (source[0].Kind == MdInlineKind.Text)
+            {
+                text = source[0].Text;
+                return true;
+            }
+
+            if (source[0].Kind == MdInlineKind.SoftBreak)
+            {
+                text = " ";
+                return true;
+            }
+
+            text = string.Empty;
+            return false;
+        }
+
+        var length = 0;
+        foreach (var inline in source)
+        {
+            if (inline.Kind == MdInlineKind.Text)
+            {
+                length += inline.Text.Length;
+            }
+            else if (inline.Kind == MdInlineKind.SoftBreak)
+            {
+                length++;
+            }
+            else
+            {
+                text = string.Empty;
+                return false;
+            }
+        }
+
+        text = string.Create(length, source, static (span, items) =>
+        {
+            var offset = 0;
+            foreach (var inline in items)
+            {
+                if (inline.Kind == MdInlineKind.Text)
+                {
+                    inline.Text.CopyTo(span[offset..]);
+                    offset += inline.Text.Length;
+                }
+                else
+                {
+                    span[offset++] = ' ';
+                }
+            }
+        });
+        return true;
+    }
+
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        _ = StyleLivePathsAsync();
+        if (pathRuns is { Count: > 0 })
+        {
+            _ = StyleLivePathsAsync();
+        }
     }
 
     /// <summary>
@@ -68,6 +143,11 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
     /// </summary>
     private async Task StyleLivePathsAsync()
     {
+        if (pathRuns is not { Count: > 0 })
+        {
+            return;
+        }
+
         var inlines = Inlines;
         foreach (var (run, path) in pathRuns.ToArray())
         {
@@ -107,9 +187,9 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
                     target.Add(run);
                     if (LinkTarget.LooksLikeFilePath(inline.Text))
                     {
-                        links.Add((position, position + inline.Text.Length, inline.Text));
-                        probed.Add(inline.Text);
-                        pathRuns.Add((run, inline.Text));
+                        (links ??= []).Add((position, position + inline.Text.Length, inline.Text));
+                        (probed ??= []).Add(inline.Text);
+                        (pathRuns ??= []).Add((run, inline.Text));
                     }
 
                     position += inline.Text.Length;
@@ -174,7 +254,7 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
                     AddInlines(span.Inlines, inline.Children ?? [], ref position, bold);
                     if (inline.Url is { Length: > 0 } url)
                     {
-                        links.Add((start, position, url));
+                        (links ??= []).Add((start, position, url));
                     }
 
                     target.Add(span);
@@ -186,7 +266,7 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
 
     private string? LinkAt(Point point)
     {
-        if (links.Count == 0 || TextLayout is null)
+        if (links is not { Count: > 0 } || TextLayout is null)
         {
             return null;
         }
@@ -239,7 +319,7 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
     }
 
     private bool IsLive(string url) =>
-        probed.Contains(url) ? LinkLauncher.ExistsCached(this, url) : MarkdownRenderer.IsOpenable(url);
+        probed is not null && probed.Contains(url) ? LinkLauncher.ExistsCached(this, url) : MarkdownRenderer.IsOpenable(url);
 
     private Task LaunchAsync(string url) => LinkLauncher.OpenAsync(this, url);
 

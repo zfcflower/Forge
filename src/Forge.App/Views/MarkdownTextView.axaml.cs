@@ -49,7 +49,7 @@ public partial class MarkdownTextView : UserControl
 
         try
         {
-            Body.Children.Add(MarkdownRenderer.RenderBlocks(MarkdownBlockParser.Parse(text.ReplaceLineEndings("\n").Split('\n'))));
+            Body.Children.Add(MarkdownRenderer.RenderBlocks(MarkdownBlockParser.Parse(SplitLines(text))));
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -57,5 +57,33 @@ public partial class MarkdownTextView : UserControl
             AppLogs.Markdown.ZLogWarning($"could not render markdown: {exception.Message}");
             Body.Children.Add(new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
         }
+    }
+
+    private static string[] SplitLines(string text)
+    {
+        if (!text.Contains('\r'))
+        {
+            return text.Split('\n');
+        }
+
+        var lines = new List<string>();
+        var start = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c is '\n' or '\r')
+            {
+                lines.Add(text[start..i]);
+                if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
+                {
+                    i++;
+                }
+
+                start = i + 1;
+            }
+        }
+
+        lines.Add(text[start..]);
+        return [.. lines];
     }
 }
