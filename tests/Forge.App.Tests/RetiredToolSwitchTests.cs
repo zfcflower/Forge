@@ -5,9 +5,10 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// A saved tool switch that names a tool the catalog no longer has must not silently switch its replacement on
-/// (forge-app-settings "工具目录与开关"). The one case so far: <c>extension_create</c> and <c>extension_update</c> shared a
-/// schema and became the single <c>extension_stage</c>, so a list that still names either of them has to disable the merged
-/// tool - the user threw that switch, and re-enabling is one click.
+/// (forge-app-settings "工具目录与开关"). Three renames so far: <c>bash</c> became <c>shell</c>; <c>extension_create</c> and
+/// <c>extension_update</c> shared a schema and became <c>extension_stage</c>; <c>extension_disable</c> and
+/// <c>extension_delete</c> became <c>extension_manage</c>. A list that still names one of them has to disable its replacement -
+/// the user threw that switch, and re-enabling is one click.
 /// </summary>
 public sealed class RetiredToolSwitchTests
 {
@@ -21,6 +22,7 @@ public sealed class RetiredToolSwitchTests
     }
 
     [Theory]
+    [InlineData("bash", "shell")]
     [InlineData("extension_create", "extension_stage")]
     [InlineData("extension_update", "extension_stage")]
     [InlineData("extension_disable", "extension_manage")]
@@ -29,11 +31,11 @@ public sealed class RetiredToolSwitchTests
     {
         var preferences = Loaded("read", retired);
 
-        Assert.Equal([current, "read"], preferences.ToolsDisabled);
+        Assert.Equal(new[] { current, "read" }.Order(StringComparer.Ordinal), preferences.ToolsDisabled);
         Assert.False(preferences.IsToolEnabled(current));
         // Only the retired name moved: the rest of the saved list is untouched, and a name it never had stays enabled.
         Assert.False(preferences.IsToolEnabled("read"));
-        Assert.True(preferences.IsToolEnabled("shell"));
+        Assert.True(preferences.IsToolEnabled("grep"));
     }
 
     [Fact]

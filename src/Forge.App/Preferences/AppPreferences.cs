@@ -1543,6 +1543,8 @@ internal sealed class AppPreferences : ObservableObject
     /// </summary>
     private static readonly (string Retired, string Current)[] RetiredToolNames =
     [
+        // The shell tool was called `bash` before it learned to describe both platforms' dialects.
+        ("bash", "shell"),
         // create and update shared one schema and became one tool with a `mode`...
         ("extension_create", "extension_stage"),
         ("extension_update", "extension_stage"),
