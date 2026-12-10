@@ -13,18 +13,18 @@ parent: forge-architecture
 
 - **R1** 覆盖已有文件只经 `AtomicFile`(同目录临时文件 → fsync → 改名覆盖);只读目标在改名前拒绝,不重试。
 - **R2** `AtomicJsonStore` 读到损坏内容抛 `InvalidDataException`,绝不当作空状态。
-- **R3** 写路径只经 `WorkspacePath.Resolve` 校验,逐段解析链接后必须落在工作区内(被允许的域外调用除外);`read`/`ls`/`find`/`grep` 不设界。
+- **R3** 写路径只经 `WorkspacePath.Resolve` 校验,解析链接后必须落在工作区内(获准的域外调用除外);`~`/`~/` 展开为主目录(`~user` 报错);`read`/`ls`/`find`/`grep` 不设界。
 - **R4** 可选字符串参数的空白等于省略;参数错误转成 `IsError` 结果,只有取消外抛。
 - **R5** `edit` 只接受唯一匹配(或 `replace_all`),失败时文件不变;`write`/`edit`/`append` 落盘的就是模型给的字节(行尾原样),只有 BOM 与 UTF-16 编码仍按原文件处理。
 - **R6** `write` 覆盖已存在文件前,本 Agent 须有与磁盘一致的记录**且已读全该文件**(分页区间累加覆盖到末行);身份(长度+mtime)变了而内容哈希相同仍算一致,只读一半就整份覆盖被拒。
-- **R7** `delete`/`move` 永不作用于工作区根与 `.git`(含其下),被允许的域外调用也一样。
+- **R7** `delete`/`move` 永不作用于工作区根、主目录本身与 `.git`(含其下),获准的域外调用也一样。
 - **R8** 进程参数永远是向量;输出按字节封顶,上限内头尾各留一半、中段计数后丢弃并标注 `[… output cut: N bytes …]`;超时与取消杀整棵进程树。
 - **R9** 读过的重定向流由调用方释放,结束后不留管道句柄。
 - **R10** 托管 grep 与 rg 后端给出同一命中集合。
 - **R11** 同一工作区的非廉价命令串行。
 - **R12** `shell` 只拒绝 Agent 缺少对应写能力的命令,读放行。
 - **R13** 泵的读异常不静默:结果标明哪一路流因读错误而不完整(`shell` 头写 `cut by a read error`),上限丢字节仍只写 `truncated`。
-- **R14** `read` 的成功结果就是文件原文(CRLF 的 CR 也算内容,不改写):不写行号,也不加文件信息行;超内联上限时用同一句续读语法 `… [next: read {"path":"…","offset":N}]`,单行被截时附 `line N truncated at col K`;`read`/`grep` 把回答压在同一预算内(含自己的续读指针),`ls`/`find`/`shell` 超预算转存 artifact。
+- **R14** `read` 的成功结果就是文件原文(CRLF 的 CR 也算内容,不改写):不写行号、不加信息行;超预算用统一 `next: read {…}` 续读,单行被截时附 `line N truncated at col K`;`read`/`grep` 把自己压在同一预算内,`ls`/`find`/`shell` 超预算转存 artifact。
 - **R15** 只有一套 glob:`GlobSet` 编译期展开 `{a,b}`、`GlobMatcher` 逐段匹配;`find`/`grep` 收 `{a,b}` 且点号名字可搜;`GitIgnore` 把 `{` 当字符,路径展开按 shell 规则只让点开头的段匹配点号名字。
 - **R16** `find`/`grep` 的 `include_ignored` 只关 `.gitignore` 与目录名列表;`.git` 与链接任何情况下都不进入、不跟随。
 - **R17** `shell` 子进程的 `TMPDIR`/`TMP`/`TEMP` 指向本会话的 `.forge/context/_work/<sessionId>`(释放时删除);五个写入点(含 `delete`)拒绝系统临时目录,`copy`/`move` 的源除外。
@@ -61,7 +61,7 @@ parent: forge-architecture
 - **文件操作留在进程内。** 读、写、改、列、找、搜全部是原生实现,不搭 `cat`/`sed`/`find` 进程;只有真需要外部程序时才创建子进程,`grep` 的 ripgrep 后端只是可选加速。
 - **常量 schema。** 每个工具的 `InputSchemaJson` 是 `const string`,参数由 `JsonDocument` 读取(无反射);两次请求字节相同,提示词缓存不被无意义地打散。
 - **可选字符串的空白等于省略。** 可选参数按“空白 = 没给”读,取各自 schema 里写的默认值:`path`(`grep`/`ls`/`find`,经 `ToolJson.OptionalPath`)、`workdir`、`glob`、`pattern`、`git_diff` 的 `base`、`models` 的 `provider`。依据:模型常把未使用的可选字符串填成 `""`,当成输入错误会让三个只读遍历工具 100% 失败。`WorkspacePath.Resolve` 自己的空白守卫不动——它挡的是调用方漏传。
-- **审批看副作用与边界。** `read`/`ls`/`find`/`grep` 是 `ReadOnly`(策略的只读规则放行),`write`/`edit`/`copy`/`move`/`delete` 是 `Write`,`shell` 声明 `Execute`、按调用判定(`IToolSideEffectResolver`):只读行是 `ReadOnly`,见下「`shell` 的只读行」。**四个只读工具没有工作区边界**(走 `ResolveReadable`,见「路径」),所以不实现 `IToolCallScope`;**文件五件与 `shell` 这六个写/执行工具实现 `IToolCallScope`**:`CallScope` 只看参数的字面拼写(绝对路径落在工作区外、`~`、`..` 逃逸、带 glob 的取第一个通配符前的目录、`shell` 另看 `workdir` 与命令里非开关的词),答 `OutsideWorkspace` 时策略出卡;它**不碰盘**,工作区内链接指向域外由执行时的包含性检查拒绝(错误,不是卡)。只有 `ToolContext.OutOfWorkspaceAllowed` 才把 `allowOutside` 传给 `WorkspacePath.Resolve`/`FileOps.ResolveTarget`/`ResolveEntry`/`PathPatterns.Expand`/`ShellTool` 的 `workdir`。**这一步的代价实测**(`tools/Forge.Bench` 的 `approval.scope.*`,i9-14900HX/Win11、Release、n=20):`approval.scope.write.1KiB` p50 0.001 ms / 352 B、`write.1MiB` 0.109 ms / 352 B(分配与 payload 无关)、`approval.scope.shell` 0.002 ms / 1,168 B;相对 1 MiB 原子写本身(见「基准」)约 3%,1 KiB 写可忽略。**十个工具都进 `run_code` 的脚本注册表**(放置见 forge-app SPEC);脚本内层调用的审批与直连同一份策略,整文件 `write` 的“先读再覆盖”检查用每 run 一份的读取账本(见 forge-host-client 与下「`write` 覆盖检查」)。用户在 `tools` 分区关掉某个工具后,脚本面也同步去掉它(`Tools.List` 不列、调用按未知名拒绝)。运行一文件 C# 应用的边界见下「运行一文件 C# 应用按命令行判边界」。
+- **审批看副作用与边界。** `read`/`ls`/`find`/`grep` 是 `ReadOnly`(策略的只读规则放行),`write`/`edit`/`copy`/`move`/`delete` 是 `Write`,`shell` 声明 `Execute`、按调用判定(`IToolSideEffectResolver`):只读行是 `ReadOnly`,见下「`shell` 的只读行」。**四个只读工具没有工作区边界**(走 `ResolveReadable`,见「路径」),所以不实现 `IToolCallScope`;**文件五件与 `shell` 这六个写/执行工具实现 `IToolCallScope`**:`CallScope` 只看参数的字面拼写(绝对路径落在工作区外、`~`/`~/`(展开到主目录后判)、`..` 逃逸、带 glob 的取第一个通配符前的目录、`shell` 另看 `workdir` 与命令里非开关的词),答 `OutsideWorkspace` 时策略出卡;它**不碰盘**,工作区内链接指向域外由执行时的包含性检查拒绝(错误,不是卡)。只有 `ToolContext.OutOfWorkspaceAllowed` 才把 `allowOutside` 传给 `WorkspacePath.Resolve`/`FileOps.ResolveTarget`/`ResolveEntry`/`PathPatterns.Expand`/`ShellTool` 的 `workdir`。**这一步的代价实测**(`tools/Forge.Bench` 的 `approval.scope.*`,i9-14900HX/Win11、Release、n=20):`approval.scope.write.1KiB` p50 0.001 ms / 352 B、`write.1MiB` 0.109 ms / 352 B(分配与 payload 无关)、`approval.scope.shell` 0.002 ms / 1,168 B;相对 1 MiB 原子写本身(见「基准」)约 3%,1 KiB 写可忽略。**十个工具都进 `run_code` 的脚本注册表**(放置见 forge-app SPEC);脚本内层调用的审批与直连同一份策略,整文件 `write` 的“先读再覆盖”检查用每 run 一份的读取账本(见 forge-host-client 与下「`write` 覆盖检查」)。用户在 `tools` 分区关掉某个工具后,脚本面也同步去掉它(`Tools.List` 不列、调用按未知名拒绝)。运行一文件 C# 应用的边界见下「运行一文件 C# 应用按命令行判边界」。
 
 ### 读与写
 
@@ -145,6 +145,7 @@ parent: forge-architecture
 - **`ResolveRealPath` 对不存在的尾段原样追加**(不返回最深的已存在祖先):`a/b/c.txt` 全不存在时结果是 `.../a/b/c.txt`,否则 `write` 建新目录会写到错误的位置。
 - **`Resolve(root, requested)` 是工具路径校验的唯一入口:** `GetFullPath` → 逐段解析已存在组件的链接 → 结果必须等于 root 或在 root 之下(Windows 不区分大小写);越界抛 `WorkspacePathException`,工具转成错误结果。两处例外:读走 `ResolveReadable`(域外按 `GetFullPath` + `ResolveRealPath` 取);写侧 `allowOutside` 只关掉包含性检查,链接照旧解析。工具看到的根也必须是真实路径(`ToolBase.Root` 做 `ResolveRealPath`),否则工作区本身经过链接时(macOS 的 `/var`、junction、subst 盘)受守卫的工具会全部失败。逐段解析让链接无法跨出工作区,但挡不住 TOCTOU。
 - **无边界的一侧是读,不是写。** 四个只读工具(`read`/`ls`/`find`/`grep`)的起点都走 `WorkspacePath.ResolveReadable`:工作区内的相对路径仍走 `Resolve`(`read` 与 `edit` 的版本账本是同一个键),工作区外的路径按 `GetFullPath` + `ResolveRealPath` 解析。域外时报告的路径是**绝对路径**(`read` 本来如此;`ls`/`find` 每行、`grep` 的 `path:line` 都带绝对路径),因为这些名字要能直接交给 `read`/`edit`,相对拼写会读到别处去。**`ls`/`find` 只按条目封顶,不再自己按字符截断**:完整列表交给循环,超过内联上限时转存 artifact,`read_artifact` 能取回最后一条路径;内存护栏是 `ListMaxEntries`/`FindMaxResults`。`ls`/`find`/`grep` 的起点在域外时用它自己的目录作锚(`FileOps.ReadAnchor`):`.gitignore` 与构建目录名只看那棵树,报告路径再冠上该目录。代价:读取等于进程权限,模型可以读任意可读文件。
+- **`~` 是用户主目录。** 文件工具的参数只认 `~`(主目录本身)与 `~/…`(其下,`\` 同 `/`);`~user`、以及解不出主目录的环境一律报错,不退化成字面 `~` 目录。展开发生在 `WorkspacePath` 的四个入口(`Resolve`/`ResolveReadable`、`FileOps.ResolveTarget`/`ResolveEntry`)之前,之后与普通路径同规则:主目录通常在工作区外,所以读照旧不问、写按域外出卡(获准后 `allowOutside` 放行);`delete`/`move` 的目标不能是主目录本身。`shell` 的 `~` 仍由 shell 展开,`CallScope` 对命令文本里的 `~` 按域外处理(它在 shell 里是真的);模式(`copy`/`move`/`delete`)的 `~` 前缀经 `WorkspacePath.Resolve` 解析,所以 `~/x/*` 走主目录下的 `x`。
 - **逐段解析的开销:** 每段只做一次目录项读取(存在性与是否链接同一次得到)。调用方已持有真实根时用 `Resolve(root, requested, rootIsReal: true)`:根不再重走,位于根下的路径只解析根以下的段;不在根下仍整条解析。`copy`/`move`/`delete` 的单文件三连调用实测 9.9 ms → 2.6 ms(bench `copy.single`,基线为裸 `File.*` 0.9 ms)。
 - **同一个路径的写串行。** `PathGate` 用引用计数门,条目归零即移除,长会话不会积累百万条目;跨会话共享一个实例,两个会话可能指向同一个目录。
 

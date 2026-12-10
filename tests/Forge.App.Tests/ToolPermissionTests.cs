@@ -745,22 +745,6 @@ public sealed class ToolPermissionTests : IDisposable
         Assert.False(grants.Covers(request));
     }
 
-
-    [Fact]
-    public async Task A_home_relative_path_is_refused_rather_than_treated_as_a_workspace_path()
-    {
-        var write = new WriteTool();
-        Assert.Equal(ToolCallScope.InsideWorkspace, write.ScopeOf(Call(write, """{"path":"~/notes.txt","content":"x"}"""), workspace));
-
-        var result = await write.InvokeAsync(
-            new ToolCall("call", "write", """{"path":"~/notes.txt","content":"x"}"""),
-            new ToolContext("session", workspace),
-            TestContext.Current.CancellationToken);
-        Assert.True(result.IsError);
-        Assert.Contains("is not expanded", result.Content, StringComparison.Ordinal);
-        Assert.False(Directory.Exists(Path.Combine(workspace, "~")));
-    }
-
     // forge-io/R7
     [Fact]
     public async Task An_allowed_outside_call_still_cannot_delete_a_version_control_directory()

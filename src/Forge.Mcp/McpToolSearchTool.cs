@@ -87,7 +87,6 @@ public sealed class McpToolSearchTool : ITool
             if (match.SideEffect != ToolSideEffect.ReadOnly)
             {
                 builder.Append(", ").Append(match.SideEffect == ToolSideEffect.Execute ? "executes" : "writes");
-                builder.Append("; needs approval");
             }
 
             builder.Append("]: ").Append(FirstLine(match.Definition.Description)).Append('\n');

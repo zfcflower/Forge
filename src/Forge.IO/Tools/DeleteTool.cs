@@ -13,7 +13,7 @@ namespace Forge.IO.Tools;
 public sealed class DeleteTool : ToolBase, IToolCallRefusal, IToolCallScope
 {
     private const string Schema =
-        """{"type":"object","properties":{"path":{"description":"What to delete: a path, a glob pattern (* ? [a-z] ** {a,b}) or an array of them; workspace-relative or absolute.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"recursive":{"type":"boolean","description":"Delete non-empty directories with everything below them; default false."},"include_ignored":{"type":"boolean","description":"Let a pattern match what the project ignores: .gitignore rules and the build-output directory list stand down for this call. `.git` is never matched and links are never followed, whatever this says; default false. A plain path is never filtered."}},"required":["path"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"description":"What to delete: a path, a glob pattern (* ? [a-z] ** {a,b}) or an array of them; workspace-relative, absolute, or `~/…`.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"recursive":{"type":"boolean","description":"Delete non-empty directories with everything below them; default false."},"include_ignored":{"type":"boolean","description":"Let a pattern match what the project ignores: .gitignore rules and the build-output directory list stand down for this call. `.git` is never matched and links are never followed, whatever this says; default false. A plain path is never filtered."}},"required":["path"],"additionalProperties":false}""";
 
     private const string Description =
         "Delete files and directories (rm -r). 'path' takes paths, glob patterns or an array. Paths inside the workspace are deleted " +

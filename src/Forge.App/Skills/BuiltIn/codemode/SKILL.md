@@ -2,7 +2,7 @@
 name: codemode
 description: >-
   Use when one script replaces several round trips - chaining data-dependent tool calls (inventories, counts,
-  groupings, fan-outs, edit-then-build) or calling MCP and plugin tools, which are never offered directly -
+  groupings, fan-outs, edit-then-build) or calling MCP and plugin tools, which may be offered only inside a script -
   so only the answer enters conversation context. Every file and shell tool is offered directly: do not wrap a
   single isolated call in a script. For standalone programs on the machine (bulk file rewrites, data conversion,
   Roslyn refactors), use `csharp-file-apps`. Does not apply if `run_code` is not in your tools.
@@ -30,7 +30,7 @@ Callable: **only tools your agent holds AND on the script surface** (file/shell 
 
 Never callable inside `run_code` (always call directly if held):
 - Harness tools: `run_code`, `read_artifact`, `read_session`, `search_session`, `pin_context`, `ask_user`, `todo`, `set_title`, `skill`, `models`, `spawn_agent`, `subagent_steer`, `subagent_followup`, `subagent_stop`, `message_session`, `request_review`
-- `mcp_tool_search`, spec tools (`spec_get`, `spec_graph`, `spec_validate`), `git_diff`, git write tools, all PR/review-comment tools, and extension authoring tools.
+- `mcp_tool_search`, spec tools (`spec_get`, `spec_graph`, `spec_validate`), `git_diff`, git write tools, the review-comment tools, and extension authoring tools.
 
 See `run_code`'s tool description for live limits and the one-line helpers. Every helper takes the tool's own schema argument names — `await Edit(path, oldString, newString)`, `await Shell(command, timeoutSeconds: 120)` — so `Tools.Describe("name")` is the one source for a call that is not obvious. Quick notes:
 - Use `Tools.Describe("tool_name")` (sync, no `await`) for schema/description; `await Tools.Call("name", new { ... })` for array arguments or non-helper tools; `Tools.Json<T>(text)` to parse JSON; `Log(value)` to append diagnostics.

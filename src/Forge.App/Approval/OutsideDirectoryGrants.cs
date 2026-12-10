@@ -15,8 +15,9 @@ internal sealed class OutsideDirectoryGrants
 
     /// <summary>
     /// The directories a card may offer to allow for this call, or null when none can be offered: nothing outside was found, a
-    /// path is home-relative (<c>~</c> is not expanded here), a directory is a filesystem root (one click must not open a drive),
-    /// or the call is a shell line whose behaviour lives outside its own text (<see cref="ShellReach"/>).
+    /// path is a home form the tools refuse (<c>~user</c>, an unknown home - its real directory is not known, so nothing can be
+    /// granted), a directory is a filesystem root (one click must not open a drive), or the call is a shell line whose behaviour
+    /// lives outside its own text (<see cref="ShellReach"/>).
     /// </summary>
     public static IReadOnlyList<string>? Offer(ApprovalRequest request)
     {

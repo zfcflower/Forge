@@ -446,8 +446,9 @@ public static class ToolScopes
 
     /// <summary>
     /// The strings of a call's arguments that name a place outside the workspace, whatever their key: each string whole plus its
-    /// shell fragments. Reading more than a tool's own scope check does can only add paths, so a grant built from this list
-    /// covers a call only when it covers everything the check could have seen. Empty when the arguments are not JSON.
+    /// shell fragments, with a leading <c>~</c> already expanded (a grant must store a path that can be compared with the next
+    /// call). Reading more than a tool's own scope check does can only add paths, so a grant built from this list covers a call
+    /// only when it covers everything the check could have seen. Empty when the arguments are not JSON.
     /// </summary>
     public static IReadOnlyList<string> OutsidePaths(string? argumentsJson, string workingDirectory)
     {
@@ -486,7 +487,9 @@ public static class ToolScopes
 
                 var candidates = new List<string> { text };
                 AddShellFragments(text, candidates);
-                into.AddRange(candidates.Where(candidate => NamesOutside(candidate, workingDirectory)).Select(candidate => candidate.Trim()));
+                into.AddRange(candidates
+                    .Where(candidate => NamesOutside(candidate, workingDirectory))
+                    .Select(candidate => HomePath.ExpandOrSelf(candidate).Trim()));
                 break;
             case JsonValueKind.Array:
                 foreach (var item in element.EnumerateArray())
@@ -640,8 +643,9 @@ public static class ToolScopes
     }
 
     /// <summary>
-    /// True when a path argument can only mean something outside the workspace: home-relative (the tools never expand <c>~</c>), or
-    /// rooted or escaping upwards by a <c>..</c> segment and resolving outside, or a path the platform refuses to parse. The test is
+    /// True when a path argument can only mean something outside the workspace: home-relative (<c>~</c> is expanded through
+    /// <see cref="HomePath"/>; a form it refuses counts as outside, so the user is asked rather than silently skipped), or rooted
+    /// or escaping upwards by a <c>..</c> segment and resolving outside, or a path the platform refuses to parse. The test is
     /// lexical - it reads no directory - so a plain relative name is inside; a link inside the workspace that points outside is left
     /// to the tool's own containment check, which then answers with an error rather than a card.
     /// </summary>
@@ -655,7 +659,15 @@ public static class ToolScopes
 
         if (trimmed[0] == '~')
         {
-            return true;
+            try
+            {
+                trimmed = HomePath.Expand(trimmed);
+            }
+            catch (ArgumentException)
+            {
+                // `~user` or a host without a home directory: the caller can only tell the user why after asking.
+                return true;
+            }
         }
 
         var rooted = Path.IsPathRooted(trimmed);

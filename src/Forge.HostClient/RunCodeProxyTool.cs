@@ -332,8 +332,9 @@ internal static class RunCodeDescription
         var text = new StringBuilder(2048);
         text.Append("Run one C# script in an isolated process and return its final value once.\n\n");
         text.Append("Use it when one script replaces several round trips: a dependent chain (search → read hits → edit → build), a ")
-            .Append("cross-file aggregation, or the same action over many files. Every tool you hold is offered directly too - keep an ")
-            .Append("isolated operation a direct call, never split a chain into repeated one-call turns, and return only what decides ")
+            .Append("cross-file aggregation, or the same action over many files. The ten file and shell tools are offered directly too, so keep an ")
+            .Append("isolated operation a direct call; web, read-only git, plugin and MCP tools may be offered only inside a script. ")
+            .Append("Never split a chain into repeated one-call turns, and return only what decides ")
             .Append("the next step (with `path:line`) rather than the raw output. A script sees only what `Tools.List()` names, and has ")
             .Append("no file, process or network APIs of its own: each effect is an inner tool call, approval-checked like a direct one.\n");
         text.Append("For heavy machine work (bulk file rewrites, data conversion, Roslyn), Write `.forge/context/_work/scripts/<name>.cs` ")
@@ -365,7 +366,7 @@ internal static class RunCodeDescription
             .Append(" chars (head+tail inline, `read_artifact` for the rest).\n");
         text.Append("Errors/ledger: any compile or unhandled runtime error aborts the script; failed or denied inner calls throw `ToolCallException` (catch to continue). ")
             .Append("Runs that call tools end with a `[calls]` ledger (up to 50 lines) of what landed. Cannot nest inside another script or plugin callback.\n");
-        text.Append("Never callable from a script: the harness's own tools (session, agent tree, code mode itself, retrieval), spec tools, `git_diff`, git write tools, PR/review-comment tools and extension authoring tools.\n");
+        text.Append("Never callable from a script: the harness's own tools (session, agent tree, code mode itself, retrieval), spec tools, `git_diff`, git write tools, review-comment tools and extension authoring tools.\n");
         return text.ToString();
     }
 
