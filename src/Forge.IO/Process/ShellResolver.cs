@@ -63,9 +63,10 @@ public sealed record Shell(string FileName, ShellDialect Dialect)
         MustStartTheScript(command) ? command : Utf8ConsolePrologue + command;
 
     /// <summary>
-    /// True when the script's first statement is one that only works at the top: <c>using</c>, the attribute list of a
-    /// <c>param</c> block, the block itself, or a block comment opened before one of them - what follows a statement like the
-    /// encoding assignment stops being the first statement, and PowerShell then refuses the whole script.
+    /// True when the script's first statement has to stay first: a <c>param</c> block (with or without its attribute list, and
+    /// with its parenthesis on the next line), <c>using</c>, anything else starting with <c>[</c> - telling a real attribute
+    /// list from an ordinary statement behind a type accelerator is not worth a parser, and withholding only costs that
+    /// script the encoding fix - or a script opening with a block comment, since what follows it is still the first statement.
     /// </summary>
     private static bool MustStartTheScript(string command)
     {
@@ -88,17 +89,17 @@ public sealed record Shell(string FileName, ShellDialect Dialect)
                 return line.Length > "using".Length && char.IsWhiteSpace(line["using".Length]);
             }
 
-            if (!line.StartsWith("param", StringComparison.OrdinalIgnoreCase) || line.Length == "param".Length)
-            {
-                return false;
-            }
-
-            var rest = line["param".Length..].TrimStart();
-            return rest.Length > 0 && rest[0] == '(';
+            return StartsParamBlock(line);
         }
 
         return false;
     }
+
+    /// <summary><c>param</c> as the statement's first word, with the parenthesis it takes on the next line or without one.</summary>
+    private static bool StartsParamBlock(string statement) =>
+        statement.Length >= "param".Length
+        && statement.StartsWith("param", StringComparison.OrdinalIgnoreCase)
+        && (statement.Length == "param".Length || !char.IsLetterOrDigit(statement["param".Length]));
 }
 
 /// <summary>
