@@ -88,22 +88,6 @@
   <data name="agents.review.maxRoundsHint" feature="agentSettings" xml:space="preserve">
     <value>How many fix-and-re-review rounds one step may run automatically (1–10). At the limit the agent must explain the situation and ask you how to proceed instead of looping on. Only used while auto-fix is on.</value>
   </data>
-  <data name="agents.review.model" feature="agentSettings" xml:space="preserve">
-    <value>Review model</value>
-  </data>
-  <data name="agents.review.modelHint" feature="agentSettings" xml:space="preserve">
-    <value>A model id, or a fragment of one, that the connected models match; empty keeps the Reviewer agent's own model (settings &gt; agents). Read when a review starts, so it applies to the next one, and a model it cannot resolve falls back to that same default without failing the review.</value>
-  </data>
-  <data name="agents.review.thinking" feature="agentSettings" xml:space="preserve">
-    <value>Review thinking effort</value>
-  </data>
-  <data name="agents.review.thinkingDefault" feature="agentSettings" xml:space="preserve">
-    <value>The Reviewer's own step</value>
-    <comment>Shown by the review thinking picker while no step is pinned.</comment>
-  </data>
-  <data name="agents.review.thinkingHint" feature="agentSettings" xml:space="preserve">
-    <value>off, minimal, low, medium, high, xhigh or max. Nothing chosen keeps the step the review model is configured with, and a step that model does not accept is lowered to the nearest one it does.</value>
-  </data>
   <data name="agents.maxParallel" feature="agentSettings" xml:space="preserve">
     <value>Agents running at once</value>
   </data>
