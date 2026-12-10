@@ -241,11 +241,6 @@ internal abstract class ImageThumbnailViewModel : ObservableObject
     private bool loading;
     private bool released;
 
-    /// <summary>How many decoded thumbnails this class still holds across the process (a measurement the retention tests read).</summary>
-    internal static int LiveDecodedCount => Volatile.Read(ref liveDecoded);
-
-    private static int liveDecoded;
-
     /// <summary>
     /// <paramref name="maxLongEdge"/> bounds the long edge of the lazily decoded preview; 0 keeps the codec's own
     /// default size. Subclasses that do not care pass nothing and keep working.
@@ -262,11 +257,6 @@ internal abstract class ImageThumbnailViewModel : ObservableObject
     /// <summary>Accounts a decoded bitmap the instance now holds.</summary>
     private static Bitmap? Count(Bitmap? decoded)
     {
-        if (decoded is not null)
-        {
-            Interlocked.Increment(ref liveDecoded);
-        }
-
         return decoded;
     }
 
@@ -316,7 +306,6 @@ internal abstract class ImageThumbnailViewModel : ObservableObject
         if (thumbnail is { } decoded)
         {
             thumbnail = null;
-            Interlocked.Decrement(ref liveDecoded);
             decoded.Dispose();
             OnPropertyChanged(nameof(Thumbnail));
         }

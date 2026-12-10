@@ -264,7 +264,6 @@ internal static partial class TranscriptScenarios
             var failures = new List<string>();
             var shots = new Dictionary<bool, List<Func<int, int, Avalonia.Media.Color>>>();
             var size = new PixelSize(0, 0);
-            var pooledCount = 0;
             var rentedBefore = Forge.App.Views.RowControlPool.Rented;
             try
             {
@@ -304,7 +303,6 @@ internal static partial class TranscriptScenarios
                     if (!unpooled)
                     {
                         var rented = Forge.App.Views.RowControlPool.Rented - rentedBefore;
-                        pooledCount = Forge.App.Views.RowControlPool.Count;
 
                         // A waiting control carries no data context: the cache never keeps a session (or a row) alive.
                         var carrying = Forge.App.Views.RowControlPool.WaitingWithData;
@@ -351,7 +349,7 @@ internal static partial class TranscriptScenarios
                     throw new InvalidOperationException("pooled rows: " + string.Join("; ", failures.Take(6)));
                 }
 
-                return $"{samples.Count} rows render pixel for pixel like the stock list after the pool was used ({pooledCount} controls waiting, {Forge.App.Views.RowControlPool.Rented - rentedBefore} handed out during the drag)";
+                return $"{samples.Count} rows render pixel for pixel like the stock list after the pool was used ({Forge.App.Views.RowControlPool.Rented - rentedBefore} handed out during the drag)";
             }
             finally
             {

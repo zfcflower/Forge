@@ -28,16 +28,6 @@ internal static class LinkLauncher
     private static readonly Dictionary<string, bool> ExistsCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly KeyOrder ExistsOrder = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>How many answers the cache holds (a measurement the retention tests read).</summary>
-    internal static int CachedCount => ExistsCache.Count;
-
-    /// <summary>Empties the remembered answers, so a retention test starts from a known cache.</summary>
-    internal static void ResetForTests()
-    {
-        ExistsCache.Clear();
-        ExistsOrder.Clear();
-    }
-
     /// <summary>
     /// Whether an inline code path points at a real file of this session. Asked on hover, so the answer is remembered: the disk
     /// is touched once per path, not on every pointer move. Remembered answers are dropped wholesale past a bound.

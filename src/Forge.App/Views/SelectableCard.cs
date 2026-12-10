@@ -128,9 +128,6 @@ internal sealed class SelectableCard : Border
     /// <summary>The one card holding a selection; a press anywhere else clears it.</summary>
     private static SelectableCard? owner;
 
-    /// <summary>Which card holds the selection right now (a measurement the retention tests read, like <c>RowControlPool.Count</c>).</summary>
-    internal static SelectableCard? SelectionHolder => owner;
-
     private readonly List<ISelectableBlock> range = [];
 
     /// <summary>

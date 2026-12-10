@@ -58,7 +58,7 @@ internal static class TemporaryFolders
         + $"Use {WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/ inside the workspace instead "
         + $"(its path is what the user opens), and keep deliverables under {WorkspaceLayout.ContextDirectory}/.";
 
-    /// <summary>The temporary roots in force, for tests and for the message the tool writes.</summary>
+    /// <summary>The temporary roots in force, which the message the tool writes names.</summary>
     internal static IReadOnlyList<string> Current => Roots;
 
     /// <summary>Whether <paramref name="path"/> is <paramref name="root"/> or lies below it.</summary>
