@@ -2453,6 +2453,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             return;
         }
 
+        // The unread mark is the open view's, so it goes with it - and the row is cleared here rather than at the next full
+        // tree read, which would recompute it to "no view, no mark" anyway and leave a stale dot until then.
+        SetSessionUnread(session.SessionId, unread: false);
         UnhookAutomations(session);
         session.Dispose();
         if (HasAgentSessionsUsingRuntime(session.SessionId))
@@ -3172,13 +3175,11 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         }
 
         // The tab that is on screen has nothing unread: the mark it may carry goes now - an agent session's ended turn and a
-        // receipt another session delivered to this one both raise the same one - and its tree row with it.
-        var wasUnread = session.HasUnread;
+        // receipt another session delivered to this one both raise the same one - and its tree row with it. The row is cleared
+        // unconditionally, not by the flag: a tab closed before it was ever looked at took the flag with it, and the row the
+        // direct write left behind would otherwise outlive the view that explains it.
         session.MarkSeen();
-        if (wasUnread)
-        {
-            SetSessionUnread(session.SessionId, unread: false);
-        }
+        SetSessionUnread(session.SessionId, unread: false);
 
         if (!ReferenceEquals(session, activeSession))
         {
