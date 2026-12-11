@@ -110,7 +110,6 @@ internal sealed class AppPreferences : ObservableObject
     public const int MinAgentsMaxParallelSubAgents = 1;
     public const int MaxAgentsMaxParallelSubAgents = 16;
     public const int DefaultAgentsMaxParallelSubAgents = 4;
-    public const bool DefaultOrchestrationEnabled = true;
     public const bool DefaultReviewToolEnabled = false;
     public const bool DefaultStepReviewRequired = false;
     public const bool DefaultPlanApprovalRequired = false;
@@ -256,7 +255,6 @@ internal sealed class AppPreferences : ObservableObject
     private bool editorTabsToSpaces = true;
     private string editorColumnRulers = string.Empty;
     private int agentsMaxParallelSubAgents = DefaultAgentsMaxParallelSubAgents;
-    private bool orchestrationEnabled = DefaultOrchestrationEnabled;
     private bool reviewToolEnabled = DefaultReviewToolEnabled;
     private bool stepReviewRequired = DefaultStepReviewRequired;
     private bool planApprovalRequired = DefaultPlanApprovalRequired;
@@ -592,8 +590,6 @@ internal sealed class AppPreferences : ObservableObject
     /// that sends features, behavior changes and bug fixes through the workflow skills. Read when a session's agent host
     /// is built, so a change applies to the next host and never rewrites a cached prefix mid-turn.
     /// </summary>
-    public bool OrchestrationEnabled { get => orchestrationEnabled; set => Set(ref orchestrationEnabled, value); }
-
     /// <summary>
     /// Whether the agent is offered <c>request_review</c> (it may start an independent review on its own). Read when a
     /// session's agent host is built; without the tool the step gate below cannot exist either.
@@ -924,7 +920,6 @@ internal sealed class AppPreferences : ObservableObject
         agentsMaxParallelSubAgents = section.AgentsMaxParallelSubAgents is { } agentsMaxParallelSubAgentsLoaded
             ? Math.Clamp(agentsMaxParallelSubAgentsLoaded, MinAgentsMaxParallelSubAgents, MaxAgentsMaxParallelSubAgents)
             : DefaultAgentsMaxParallelSubAgents;
-        orchestrationEnabled = section.OrchestrationEnabled ?? DefaultOrchestrationEnabled;
         reviewToolEnabled = section.ReviewToolEnabled ?? DefaultReviewToolEnabled;
         // The old master switch (workflowGatesEnabled) became three independent settings; an old file that turned it off keeps
         // the step gate off (a reviewed, verified step is now fixed behaviour).
@@ -1056,7 +1051,6 @@ internal sealed class AppPreferences : ObservableObject
             EditorTabsToSpaces = editorTabsToSpaces,
             EditorColumnRulers = editorColumnRulers,
             AgentsMaxParallelSubAgents = agentsMaxParallelSubAgents,
-            OrchestrationEnabled = orchestrationEnabled,
             ReviewToolEnabled = reviewToolEnabled,
             StepReviewRequired = stepReviewRequired,
             PlanApprovalRequired = planApprovalRequired,
@@ -1399,8 +1393,6 @@ internal sealed class PreferencesSection
     public int? AgentsMaxParallelSubAgents { get; set; }
 
 
-    [JsonPropertyName("orchestrationEnabled")]
-    public bool? OrchestrationEnabled { get; set; }
 
     /// <summary>The retired master switch: read so an old file keeps its meaning, never written back.</summary>
     [JsonPropertyName("workflowGatesEnabled")]

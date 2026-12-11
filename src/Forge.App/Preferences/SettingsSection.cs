@@ -81,15 +81,19 @@ internal static class SettingsGroups
     /// <summary>How the workbench looks and behaves.</summary>
     public const string Interface = "interface";
 
+    /// <summary>The repositories the agent works in and the projects it may start: git behaviour and how a project is cloned.</summary>
+    public const string Repository = "repository";
+
     /// <summary>Host-level behaviour: extensions and the paths/services the shell found.</summary>
     public const string System = "system";
 
-    /// <summary>The three group headings in page order.</summary>
-    public static IReadOnlyList<string> All { get; } = [Agent, Interface, System];
+    /// <summary>The four group headings in page order.</summary>
+    public static IReadOnlyList<string> All { get; } = [Agent, Interface, Repository, System];
 
     public static string TitleKey(string group) => group switch
     {
         Interface => Forge.App.Localization.CoreStrings.Keys.SettingsGroupInterface,
+        Repository => Forge.App.Localization.CoreStrings.Keys.SettingsGroupRepository,
         System => Forge.App.Localization.CoreStrings.Keys.SettingsGroupSystem,
         _ => Forge.App.Localization.CoreStrings.Keys.SettingsGroupAgent,
     };

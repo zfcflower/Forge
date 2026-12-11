@@ -1202,6 +1202,9 @@
   <data name="settings.group.interface" feature="core" xml:space="preserve">
     <value>界面</value>
   </data>
+  <data name="settings.group.repository" feature="core" xml:space="preserve">
+    <value>仓库与项目</value>
+  </data>
   <data name="settings.group.system" feature="core" xml:space="preserve">
     <value>系统</value>
   </data>

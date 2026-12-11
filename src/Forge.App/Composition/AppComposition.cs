@@ -439,7 +439,7 @@ internal sealed class AppComposition : IAsyncDisposable
             GitStrings.Keys.GitSettingsSection,
             SettingsSectionIds.GitOrder,
             gitSettings,
-            SettingsGroups.Interface,
+            SettingsGroups.Repository,
             "IconBranch"));
         // Wave W17b appends the review rows in the section's own view; SectionViewTemplate is matched before the app-level
         // templates, so the section keeps its place without an edit to the frozen App.axaml.
@@ -835,8 +835,6 @@ internal sealed class AppComposition : IAsyncDisposable
                 LocText.Literal(body),
                 key: $"review:{completion.SessionId}:{completion.StepId}:{completion.Status}:{completion.Verdict}");
         };
-        // The default orchestration is a prompt snapshot taken when a host is built, like the prompt templates above.
-        runtimeServices.OrchestrationEnabled = () => preferences.Current.OrchestrationEnabled;
         runtimeServices.ReviewLimits = () => GitToolPreferences.ReviewLimits(preferences.Current);
         // Each finished review is recorded into reviews.db (wave W17b), so a verdict outlives the turn that produced it. The
         // same store the review panels use; without a workspace services block the fallback is the same reviews directory

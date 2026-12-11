@@ -1215,6 +1215,9 @@
   <data name="settings.group.interface" feature="core" xml:space="preserve">
     <value>INTERFACE</value>
   </data>
+  <data name="settings.group.repository" feature="core" xml:space="preserve">
+    <value>Repositories &amp; projects</value>
+  </data>
   <data name="settings.group.system" feature="core" xml:space="preserve">
     <value>SYSTEM</value>
   </data>

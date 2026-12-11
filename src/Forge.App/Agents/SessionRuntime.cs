@@ -134,13 +134,6 @@ internal sealed record AgentRuntimeServices(
     public Action<Forge.Core.Tools.ReviewCompletion>? ReviewCompleted { get; set; }
 
     /// <summary>
-    /// Whether the default orchestration is injected into the root agent (<c>preferences.orchestrationEnabled</c>). Read
-    /// when a host is built, like the prompt templates: a change applies to the next host, never to a cached prefix
-    /// mid-turn. Null = on.
-    /// </summary>
-    public Func<bool>? OrchestrationEnabled { get; set; }
-
-    /// <summary>
     /// The directory the product's own skills were materialized into (<c>&lt;UserData&gt;/builtin-skills/&lt;version&gt;</c>),
     /// published once by the composition root at startup; null when they could not be written. Process-wide because an
     /// installation has one data root. The lowest-priority skill source: a same-named workspace or user skill wins.
@@ -2429,9 +2422,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // finding an older list behind the snapshot.
         Volatile.Write(ref preHostSkills, null);
         var breakdown = OrchestrationPrompt.Describe(skills.RootSkills);
-        orchestration = services.OrchestrationEnabled is { } orchestrationEnabled && !orchestrationEnabled()
-            ? string.Empty
-            : breakdown.Text;
+        orchestration = breakdown.Text;
         Volatile.Write(ref orchestrationBreakdown, orchestration.Length > 0 ? breakdown : OrchestrationBreakdown.Empty);
         specToolsOn = orchestration.Length > 0 || WorkspaceHasSpecs(Session.WorkspacePath);
         gitToolsOn = !IsGeneralSession();
