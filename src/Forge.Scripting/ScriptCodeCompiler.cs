@@ -317,6 +317,9 @@ public sealed class ScriptCodeCompiler
             diagnostic.GetMessage(CultureInfo.InvariantCulture).Trim(),
             inSource ? span.Line + 1 : 0,
             inSource ? span.Character + 1 : 0,
-            diagnostic.Location.SourceTree?.FilePath);
+            diagnostic.Location.SourceTree?.FilePath)
+        {
+            SourceLine = DiagnosticText.LineAt(diagnostic.Location),
+        };
     }
 }

@@ -40,6 +40,7 @@ public sealed class FileTools
         Move = new MoveTool();
         Delete = new DeleteTool(options);
         Shell = new ShellTool(processes, options);
+        RepoMap = new RepoMapTool(options);
 
         All = [Read, Write, Edit, List, Find, Grep, Copy, Move, Delete, Shell];
     }
@@ -63,6 +64,15 @@ public sealed class FileTools
     public ITool Delete { get; }
 
     public ITool Shell { get; }
+
+    /// <summary>
+    /// The repository map (<c>repo_map</c>): the directory skeleton, the build entry points and the file counts, in one
+    /// answer. It is not part of <see cref="All"/>, because that list is the three-way contract the file tools carry (the
+    /// prompt whitelists, <c>run_code</c>'s always-direct set and the published tool array all name exactly its ten
+    /// entries); the map is offered by name like the spec tools, and it is a read that ends the step, so it stays a direct
+    /// call rather than a script primitive.
+    /// </summary>
+    public ITool RepoMap { get; }
 
     /// <summary>
     /// Every tool in the order the model reads them: the file and directory tools first, the shell last (the published tool
