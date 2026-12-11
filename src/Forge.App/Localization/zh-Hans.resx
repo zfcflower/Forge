@@ -2744,12 +2744,6 @@
   <data name="inspector.editorLsp.hover.references" feature="inspector" xml:space="preserve">
     <value>查找引用</value>
   </data>
-  <data name="inspector.editorLsp.hover.pin" feature="inspector" xml:space="preserve">
-    <value>固定</value>
-  </data>
-  <data name="inspector.editorLsp.hover.pinned" feature="inspector" xml:space="preserve">
-    <value>已固定</value>
-  </data>
   <data name="files.editorLsp.snippetsConverted" feature="inspector" xml:space="preserve">
     <value>{0} 个代码片段补全已按纯文本插入（不提供占位符跳转）。</value>
   </data>

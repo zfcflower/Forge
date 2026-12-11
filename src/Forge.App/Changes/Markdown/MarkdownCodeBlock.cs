@@ -44,6 +44,9 @@ internal sealed class MarkdownCodeBlock : Border, ICopyableText
     /// <summary>The block's current text, read by the header's copy button when it is pressed.</summary>
     public string CopyText => code;
 
+    /// <summary>Lays the code out wrapped to the block's width instead of a sideways scrolling strip.</summary>
+    internal void WrapCode() => body.WrapCode();
+
     /// <summary>Replaces the code and language label in place - a streaming block grows without being rebuilt.</summary>
     public void Update(string code, string info)
     {

@@ -2719,12 +2719,6 @@ Try again once it is idle.</value>
   <data name="inspector.editorLsp.hover.references" feature="inspector" xml:space="preserve">
     <value>Find references</value>
   </data>
-  <data name="inspector.editorLsp.hover.pin" feature="inspector" xml:space="preserve">
-    <value>Pin</value>
-  </data>
-  <data name="inspector.editorLsp.hover.pinned" feature="inspector" xml:space="preserve">
-    <value>Pinned</value>
-  </data>
   <data name="files.editorLsp.snippetsConverted" feature="inspector" xml:space="preserve">
     <value>{0} snippet completions were inserted as plain text (no placeholder navigation).</value>
   </data>

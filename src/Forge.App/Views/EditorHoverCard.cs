@@ -26,18 +26,14 @@ internal sealed class EditorHoverCard : Border
     private readonly StackPanel diagnostics = new() { Spacing = 2 };
     private readonly MarkdownTextView markdown = new();
     private readonly SelectableTextBlock plain = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock pinLabel = new() { VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button pin;
-    private bool pinned;
 
     public EditorHoverCard(TextEditor editor)
     {
         ArgumentNullException.ThrowIfNull(editor);
         this.editor = editor;
 
-        // Bottom margin, not padding: a fenced block scrolls sideways inside its own surface, and its scrollbar is drawn in
-        // that surface's bottom edge — flush against the footer it is clipped to a few pixels of thumb.
-        var body = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 12) };
+        // The diagnostics sit above the server's own answer, and the answer is Markdown: one body, one renderer.
+        var body = new StackPanel { Spacing = 8 };
         body.Children.Add(diagnostics);
         body.Children.Add(markdown);
         body.Children.Add(plain);
@@ -48,16 +44,17 @@ internal sealed class EditorHoverCard : Border
         definition.Click += (_, _) => DefinitionRequested?.Invoke(this, EventArgs.Empty);
         var references = Action(Loc.Instance[InspectorStrings.Keys.InspectorEditorLspHoverReferences]);
         references.Click += (_, _) => ReferencesRequested?.Invoke(this, EventArgs.Empty);
-        pin = Action(pinLabel);
-        pin.Click += (_, _) => SetPinned(!pinned, raise: true);
 
-        var footer = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto") };
-        Grid.SetColumn(definition, 0);
-        Grid.SetColumn(references, 1);
-        Grid.SetColumn(pin, 3);
+        // The actions sit at the card's trailing edge: the body above them is prose, so a left-aligned pair read as the
+        // card's first lines instead of its controls.
+        var footer = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 6,
+        };
         footer.Children.Add(definition);
         footer.Children.Add(references);
-        footer.Children.Add(pin);
 
         var sections = new StackPanel { Spacing = 8 };
         sections.Children.Add(new ScrollViewer
@@ -75,8 +72,9 @@ internal sealed class EditorHoverCard : Border
         CornerRadius = new CornerRadius(8);
         MaxWidth = CardMaxWidth;
         MinWidth = 220;
+        // The card's width is its own, so its code wraps (SPEC「悬停卡片 · 内容」).
+        markdown.WrapCode = true;
         ApplyBrushes();
-        SetPinned(false);
     }
 
     /// <summary>The reader asked to jump to the definition of the symbol this card answers about.</summary>
@@ -85,12 +83,7 @@ internal sealed class EditorHoverCard : Border
     /// <summary>The reader asked for that symbol's references.</summary>
     public event EventHandler? ReferencesRequested;
 
-    /// <summary>Raised when the reader pins or unpins the card.</summary>
-    public event EventHandler? PinToggled;
-
-    public bool Pinned => pinned;
-
-    /// <summary>Replaces the card's content; where the card sits is the popup's business.</summary>
+    /// <summary>Replaces the card's content; where the card sits is the host layer's business.</summary>
     public void Show(EditorLspHoverContent content)
     {
         ArgumentNullException.ThrowIfNull(content);
@@ -113,23 +106,6 @@ internal sealed class EditorHoverCard : Border
         markdown.Text = content.IsMarkdown ? content.Markup : null;
         plain.IsVisible = !content.IsMarkdown;
         plain.Text = content.IsMarkdown ? null : content.Markup;
-        SetPinned(pinned);
-    }
-
-    /// <summary>Sets the pinned state; <paramref name="raise"/> is true only when the reader toggled it.</summary>
-    public void SetPinned(bool value, bool raise = false)
-    {
-        pinned = value;
-        pinLabel.Text = value
-            ? Loc.Instance[InspectorStrings.Keys.InspectorEditorLspHoverPinned]
-            : Loc.Instance[InspectorStrings.Keys.InspectorEditorLspHoverPin];
-        // The pinned state swaps the outlined tier for the tinted one, exactly as an active toggle reads elsewhere.
-        pin.Classes.Set("outline", !value);
-        pin.Classes.Set("tinted", value);
-        if (raise)
-        {
-            PinToggled?.Invoke(this, EventArgs.Empty);
-        }
     }
 
     /// <summary>One footer action, wearing the app's small outlined button — a card action is a bordered button.</summary>
@@ -139,7 +115,6 @@ internal sealed class EditorHoverCard : Border
         {
             Content = content,
             Classes = { "outline" },
-            Margin = new Thickness(0, 0, 6, 0),
             VerticalAlignment = VerticalAlignment.Center,
         };
         return button;
