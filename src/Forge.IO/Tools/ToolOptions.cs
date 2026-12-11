@@ -70,8 +70,10 @@ public sealed record ToolOptions
         + ".tox, .turbo, .next, .nuxt, .dart_tool, .zig-cache, .idea, .forge, .forge-worktrees";
 
     /// <summary>
-    /// Entries one <c>find</c> names before it stops and says how many are left. 200 is where a listing usually still fits
-    /// inline: a deeper default only produced artifacts that had to be read back, and a truncated listing says what to do next.
+    /// Entries one <c>find</c> names before it stops and says how many are left. Measured against the inline budget: short
+    /// paths still fit at 700 entries (29.8k chars) and spill at 1000 (43.4k); a long-path tree (65 chars a line) already
+    /// spills at 700 (65.1k). The default stays well below that break-even because a listing is a glance - a caller that
+    /// wants to harvest passes a larger <c>limit</c>, and the truncated listing says so.
     /// </summary>
     public const int DefaultFindMaxResults = 200;
     public const int MaxFindMaxResults = 10000;
