@@ -92,7 +92,7 @@
 
 ## 15.3 设置分区速查
 
-`provider` 100 · `agents` 120 · `prompts` 130 · `automations` 150 · `appearance` 200 · `keymap` 210 · `editor` 350 · `palette` 380 · `git` 500 · `projects` 510 · `notifications` 550 · `idle-archive` 570 · `network` 580 · `extensions` 600 · `skills` 710 · `mcp` 720 · `tools` 730 · `updates` 800 · `environment` 880。分组：AGENT（100–150、710–730）、界面（200–380、500–510）、系统（550–600、800–880）。每个分区的内容见 [07-workbench-ui.md](07-workbench-ui.md) 7.12。
+`provider` 100 · `agents` 120 · `prompts` 130 · `automations` 150 · `appearance` 200 · `keymap` 210 · `editor` 350 · `palette` 380 · `git` 500 · `projects` 510 · `notifications` 550 · `idle-archive` 570 · `network` 580 · `extensions` 600 · `skills` 710 · `mcp` 720 · `tools` 730 · `updates` 800 · `environment` 880。分组：AGENT（100–150、710–730）、界面（200–380）、仓库与项目（500–510）、系统（550–600、800–880）。每个分区的内容见 [07-workbench-ui.md](07-workbench-ui.md) 7.12。
 
 ## 15.4 数据文件速查
 
@@ -124,7 +124,7 @@
 | 已查看 / 已保留 | diff 审阅的两种标记，按会话存在 `reviews.db` |
 | 首启向导 | 四步覆盖层（语言、环境自检、提供商、通知权限）；环境自检在无缺件时整步跳过，由 `ui_state` 决定向导是否显示 |
 | 资源窗口 | 一眼看全**当前这个 Agent**（根会话或 Agent 会话）的自动化子 Agent、起效的 MCP、真实持有的工具与真实收到的提示词 |
-| 编排（orchestration） | 五份内置技能 + 根 Agent 的 per-task 路由，开关 `orchestrationEnabled` |
+| 编排（orchestration） | 五份内置技能 + 根 Agent 的 per-task 路由，由输入条编排 chip 逐条选择 |
 | 机械门禁 | 由代码强制（而非提示引导）的一个节点：步骤完成门禁（出货改为界面动作 + 技能，PR 不再有 `pr_*` 工具） |
 
 相关文档：[README.md](README.md)、[02-agent-runtime.md](02-agent-runtime.md)、[07-workbench-ui.md](07-workbench-ui.md)、[11-extensions-and-codemode.md](11-extensions-and-codemode.md)、[14-limitations.md](14-limitations.md)。

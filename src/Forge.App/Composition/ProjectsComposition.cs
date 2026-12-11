@@ -30,7 +30,7 @@ internal static class ProjectsComposition
             ProjectFlowStrings.Keys.ProjectFlowSectionTitle,
             SettingsSectionIds.ProjectsOrder,
             section,
-            SettingsGroups.Interface,
+            SettingsGroups.Repository,
             "IconFolder"));
 
         SectionViewTemplate.Register<ProjectsSettingsSectionViewModel>(static () => new ProjectsSettingsSectionView());

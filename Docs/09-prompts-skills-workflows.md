@@ -67,7 +67,7 @@
 - `OrchestrationPrompt.Build` 是纯函数：列出技能名 + 描述（按目录序数排序），加一句 per-task 路由规则（新工作先取 `choosing-a-workflow`，由它决定路由；谁压过路由由系统层的优先级规则管，这里不复写）。路由表本身只在 `choosing-a-workflow` 技能里维护，前缀里不再复写。没有技能或没有路由技能时返回空串。
 - 只追加到**根 Agent 的 role 层**（不写回根定义，`SameDefinition` 仍比较用户所选，不会每回合重建根）；**不进 system 层**——system 层整棵 Agent 树共享，注入它会让被派活的子 Agent 也去选工作流、访谈用户。
 - 用户选定的 Agent 种类若带显式工具白名单且不含 `skill`，不注入；索引与路由是每次建宿主的快照。
-- 开关 `preferences.orchestrationEnabled`（默认开）：关掉即不注入；九份内置技能是模型输入，英文、不本地化。关掉 `choosing-a-workflow` 会让整段路由消失。
+- 没有全局开关：要不要走编排由输入条的编排 chip 逐条决定（自动 / 直接执行 / 某个工作流）；九份内置技能是模型输入，英文、不本地化。
 - 编排块只给两种根会话（常规对话与主 Agent 会话）；Agent 会话与子 Agent 只拿到自己种类的技能索引，不带路由规则，所以被派出去的 Worker 不会再回头访谈用户。
 - 编排的约束力是混合的：路由、头脑风暴、计划都是**提示引导**（Agent 可以不遵守）；只有一个节点由代码强制——改了代码的 TODO 步骤标 done 要过步骤完成门禁（02.7）。步骤门禁与自动修复的开关见 02.7（`reviewToolEnabled`/`stepReviewRequired`/`reviewAutoFix`）。
 
