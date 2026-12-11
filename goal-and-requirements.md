@@ -10,7 +10,7 @@ title: Forge — C# 编码 Agent Harness
 
 ## Overview
 
-Forge 承载 LLM 编码 Agent 的完整工作环境:会话、工作区、工具、子 Agent、工作流、编辑器与评审。产品形态与核心功能参考 ThinkRail,系统提示词/Agent 机制与 PI harness 一致。全部代码用 C#,不含 Python 或 JS。架构与模块边界见 `forge-architecture`。
+Forge 承载 LLM 编码 Agent 的完整工作环境:会话、工作区、工具、子 Agent、工作流、编辑器与评审。全部代码用 C#,不含 Python 或 JS。架构与模块边界见 `forge-architecture`。
 
 ## Problem
 
@@ -50,13 +50,13 @@ Forge 承载 LLM 编码 Agent 的完整工作环境:会话、工作区、工具�
 - MCP servers:接入并管理 MCP 服务器及其工具。
 - 提供商自选:用户自配模型提供商与凭据(OpenAI 兼容、Anthropic)。
 - codemode:Agent 生成 C# 脚本,经 Host 常驻编译服务编译、在一次性执行器中并行按需调用已注册的 C# 工具,只向模型返回最终一次结果。
-- 动态工作流:可自定义,参考 ThinkRail 的 choosing-a-workflow(按任务类型路由到不同工作流技能)。
-- 可自定义命令、工具、Prompts:系统提示词 + 全局 Agent + 项目 Agent 三层,机制与 PI harness 一致。
+- 动态工作流:可自定义,按任务类型路由到不同工作流技能(`choosing-a-workflow`)。
+- 可自定义命令、工具、Prompts:系统提示词 + 全局 Agent + 项目 Agent 三层叠加。
 - 可重用 SubAgents:相同目的的子 Agent 复用提示词缓存以省 Token;内置 Scout、Worker、Plan、Reviewer;嵌套深度上限 2。
 - 用户侧动态扩展:Agent 可在使用中自主发现能力缺口,创建、修改、注册、禁用、删除工具与插件;扩展持久化、重启自动恢复,不需要重新编译主程序。扩展形态为声明式工作流(L0)与动态 C# 插件(L2);插件默认未批准,按源码哈希审批,默认在独立 Worker 进程执行。UI 面板为声明式 Schema,由主程序按契约接收;当前阶段只记录与传递声明,尚未注册或渲染面板。
 
 **界面与编辑**
-- Avalonia 桌面 UI,风格参考 ThinkRail,支持 Windows / macOS / Linux(已确认)。
+- Avalonia 桌面 UI,支持 Windows / macOS / Linux(已确认)。
 - 界面语言可选;字体可自定义。
 - 可独立打开的终端。
 - 内置 TODO、规格树、文件树、评审意见面板。

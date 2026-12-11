@@ -89,7 +89,7 @@ depends-on: [forge-goal]
 
 **可靠性。** Worker 支持超时、进程树清理、并发上限、崩溃自动恢复(在途请求明确失败、重启后重新注册工具);Windows 可设 Job Object 内存与进程数上限,其他平台不承诺。Host 崩溃时主程序检测退出、失败在途请求、重启 Host、恢复已批准插件并重新注册工具。进程隔离不是安全沙箱:同一操作系统账户下插件仍可访问该账户可访问的文件与网络;OS 级沙箱不在早期阶段承诺。
 
-**提示词三层。** 系统提示词 → 全局 Agent → 项目 Agent,逐层叠加,机制与 PI harness 一致。系统提示词本身是一个可覆盖的内置槽位;命令、Agent 与其它内置提示词统一为"内置 → `~/.forge` → 项目 `.forge`"三层(替换或追加),细节见 `forge-core-providers`「提示词模板」。
+**提示词三层。** 系统提示词 → 全局 Agent → 项目 Agent,逐层叠加。系统提示词本身是一个可覆盖的内置槽位;命令、Agent 与其它内置提示词统一为"内置 → `~/.forge` → 项目 `.forge`"三层(替换或追加),细节见 `forge-core-providers`「提示词模板」。
 
 **SubAgent 与缓存。** 相同目的的 SubAgent 共享稳定的提示词前缀以命中提示词缓存;动态内容作为请求末尾的一条临时 user 消息,不进历史与存储。内置 Scout、Worker、Plan、Reviewer,每种可单独设置模型与思考强度;同类型实例可按 id 续跑。嵌套深度上限 2、同时活跃的 Agent 数按整棵树计数(默认 4),父 Agent 等待子 Agent 结果时交还名额;均由 `forge-core` 强制。
 
@@ -105,9 +105,9 @@ depends-on: [forge-goal]
 
 **评审。** 评审意见属于工作区,按行/块锚定到 Diff;支持草稿批量发送和单条发送。评审方式可配置为 Reviewer SubAgent 一次评审或人工逐行评审。
 
-**动态工作流。** 工作流以 Markdown 技能文件定义(frontmatter + 步骤文本,同 ThinkRail/PI 的 SKILL.md),由 Agent 阅读并执行;用户与插件均可提供,由路由工作流按任务类型选择。不引入新语法,也不提供 C# 状态机形态(已确认)。
+**动态工作流。** 工作流以 Markdown 技能文件定义(frontmatter + 步骤文本,`SKILL.md` 形态),由 Agent 阅读并执行;用户与插件均可提供,由路由工作流按任务类型选择。不引入新语法,也不提供 C# 状态机形态(已确认)。
 
-**默认编排随产品发布,承载是嵌入式技能文件。** 产品自带六份编排技能(`choosing-a-workflow`/`brainstorming`/`todos`/`shipping-a-pr`/`reviewing-a-pr`/`hardening-tests`,范式取 ThinkRail),作为 `Forge.App` 的嵌入资源发布,启动时物化到 `<UserData>/builtin-skills/<内容哈希>/`,成为技能发现的**第四个、优先级最低**的来源——工作区与用户目录的同名技能覆盖它,所以「默认编排可改」不需要第二套机制。技能正文按设计经 `skill` 工具按名送达模型,不走 `read`:物化目录在工作区之外,但 `read` 当前允许工作区外的绝对路径,所以这不是路径守卫强制边界。路由是 **per-task** 的,索引与路由文本只注入**根 Agent 的 role 层**,不进 system 层——system 层整棵 Agent 树共享,注入它会让被派活的子 Agent 也去选工作流、访谈用户。开关 `preferences.orchestrationEnabled`(默认开)。
+**默认编排随产品发布,承载是嵌入式技能文件。** 产品自带六份编排技能(`choosing-a-workflow`/`brainstorming`/`todos`/`shipping-a-pr`/`reviewing-a-pr`/`hardening-tests`),作为 `Forge.App` 的嵌入资源发布,启动时物化到 `<UserData>/builtin-skills/<内容哈希>/`,成为技能发现的**第四个、优先级最低**的来源——工作区与用户目录的同名技能覆盖它,所以「默认编排可改」不需要第二套机制。技能正文按设计经 `skill` 工具按名送达模型,不走 `read`:物化目录在工作区之外,但 `read` 当前允许工作区外的绝对路径,所以这不是路径守卫强制边界。路由是 **per-task** 的,索引与路由文本只注入**根 Agent 的 role 层**,不进 system 层——system 层整棵 Agent 树共享,注入它会让被派活的子 Agent 也去选工作流、访谈用户。开关 `preferences.orchestrationEnabled`(默认开)。
 
 **编排的约束力:关键 gate 机械,其余提示。** 路由、头脑风暴、计划都是提示引导(Agent 可以不遵守,这是技能范式的固有代价);一个节点由代码强制:改了代码的 TODO 步骤要标 done,必须先有 `request_review` 的 approve 结论与真实 `verification`(见 forge-core「步骤完成门禁」)。步骤门禁与自动修复由 `preferences.reviewToolEnabled`、`preferences.stepReviewRequired`、`preferences.reviewAutoFix`/`reviewAutoFixMaxRounds` 分别控制;没有 `workflowGatesEnabled` 这个总开关:读到旧文件里的 `false` 迁移为 `stepReviewRequired=false`。产品**不认任何仓库特定的测试收据文件**:`forge-test.ps1`/`artifacts/testruns/` 是本仓的开发约定,不是产品能力,通用仓库没有它;证据来源是 Core 声明的窄接口,项目要接真收据源时实现它,不改契约。
 
