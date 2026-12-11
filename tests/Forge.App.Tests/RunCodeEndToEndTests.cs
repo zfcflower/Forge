@@ -36,7 +36,8 @@ public sealed class RunCodeEndToEndTests : IDisposable
             var result = await RunAsync(client, new Registry(echo), held: new Registry(echo));
 
             Assert.False(result.IsError);
-            Assert.Equal("done\n[calls] 1\necho · ok\n", result.Content);
+            Assert.Equal("done", result.Content);
+            Assert.Equal("[calls 1 total]\n#1 echo · ok", result.Footer);
             Assert.Equal("""echo:{"text":"hi"}""", seen);
             Assert.Equal(["""{"text":"hi"}"""], echo.Calls);
         }
@@ -89,14 +90,15 @@ public sealed class RunCodeEndToEndTests : IDisposable
             var result = await RunAsync(client, new Registry(write), held: new Registry(write), reported.Add);
 
             Assert.True(result.IsError);
-            // The header counts what did not succeed and the lines lead with those calls: a reader sees the failure before
-            // the successes, and no failure is left to a "... N more" that cannot name it.
+            Assert.Equal("boom", result.Content);
+            // The header counts what did not succeed and names its numbers, and the lines lead with those calls: a reader sees
+            // the failure before the successes, and no failure is left to a "… N more" that cannot name it.
             Assert.Equal(
-                "boom\n[calls] 3 (1 denied, 1 refused)\n"
-                + "write · denied · The main program denied 'write'.\n"
-                + "shell · refused · Unknown tool 'shell'.\n"
-                + "write · ok · a.txt\n",
-                result.Content);
+                "[calls 3 total, 1 denied, 1 refused (#2, #3)]\n"
+                + "#2 write · denied · secret.txt — The main program denied 'write'.\n"
+                + "#3 shell · refused · ls — Unknown tool 'shell'.\n"
+                + "#1 write · ok · a.txt",
+                result.Footer);
             Assert.Equal(
                 [InnerCallOutcome.Ok, InnerCallOutcome.Denied, InnerCallOutcome.Refused],
                 reported.Select(call => call.Outcome));
@@ -162,8 +164,8 @@ public sealed class RunCodeEndToEndTests : IDisposable
 
             // The call was inside the tool when the budget fired: it may have half-run, so the ledger names it and says why.
             Assert.True(result.IsError);
-            Assert.Contains("[calls] 1", result.Content, StringComparison.Ordinal);
-            Assert.Contains("the run ended while this call was running", result.Content, StringComparison.Ordinal);
+            Assert.Contains("[calls 1 total, 1 failed (#1)]", result.Footer, StringComparison.Ordinal);
+            Assert.Contains("#1 probe · failed — the run ended while this call was running", result.Footer, StringComparison.Ordinal);
         }
     }
 
@@ -275,6 +277,47 @@ public sealed class RunCodeEndToEndTests : IDisposable
         Assert.Equal([ToolSideEffect.ReadOnly, ToolSideEffect.Execute], asked);
     }
 
+    /// <summary>
+    /// The number a script's log block header prints is the number the run's ledger prints for that call: the main program
+    /// assigns it once (the ledger's own counter), the call's result carries it back, and the script's facade names the value
+    /// with it. Two numbers that could disagree would be worse than no numbers, so the link is asserted through a real host
+    /// and a real executor rather than by feeding the facade an index.
+    /// </summary>
+    // forge-host-client/R8, forge-script-runtime/R7
+    [Fact]
+    public async Task Real_extension_host_prints_the_same_call_number_in_the_log_block_and_in_the_ledger()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var echo = new RecordingTool("echo", ToolSideEffect.ReadOnly, arguments => "echo:" + arguments);
+        var tools = new Registry(echo);
+        var client = CreateRealHostClient("number");
+
+        await client.StartAsync(ct);
+        try
+        {
+            var runCode = client.CreateRunCodeTool(tools);
+            var context = new ToolContext("session-number", workspace) { Tools = tools };
+
+            var result = await runCode.InvokeAsync(
+                new ToolCall(
+                    "c1",
+                    "run_code",
+                    """{"code":"var answer = await Tools.Call(\"echo\", new { path = \"src/a.cs\" }); Log(answer); return \"done\";"}"""),
+                context,
+                ct);
+
+            Assert.False(result.IsError, result.Content);
+            Assert.Equal(
+                "[result]\ndone\n\n[log output block 1 · #1 echo src/a.cs]\necho:{\"path\":\"src/a.cs\"}",
+                result.Content);
+            Assert.Equal("[calls 1 total]\n#1 echo · ok · src/a.cs", result.Footer);
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+    }
+
     // forge-extension-host/R1, forge-extension-host/R7
     [Fact]
     public async Task Real_extension_host_runs_sequential_scripts_through_prewarmed_executors_and_shuts_down_cleanly()
@@ -295,7 +338,8 @@ public sealed class RunCodeEndToEndTests : IDisposable
                 context,
                 ct);
             Assert.False(first.IsError, first.Content);
-            Assert.Equal("echo:{\"step\":1}\n[calls] 1\necho · ok\n", first.Content);
+            Assert.Equal("[result]\necho:{\"step\":1}", first.Content);
+            Assert.Equal("[calls 1 total]\n#1 echo · ok", first.Footer);
 
             var second = await runCode.InvokeAsync(
                 new ToolCall(
@@ -305,9 +349,8 @@ public sealed class RunCodeEndToEndTests : IDisposable
                 context,
                 ct);
             Assert.False(second.IsError, second.Content);
-            Assert.Equal(
-                "echo:{}|echo:{\"step\":2}|echo:{}\n[calls] 3\necho · ok\necho · ok\necho · ok\n",
-                second.Content);
+            Assert.Equal("[result]\necho:{}|echo:{\"step\":2}|echo:{}", second.Content);
+            Assert.Equal("[calls 3 total]\n#1 echo · ok\n#2 echo · ok\n#3 echo · ok", second.Footer);
 
             var invalidArgs = await runCode.InvokeAsync(
                 new ToolCall("c3", "run_code", """{"code":"await Tools.Call(\"echo\", 42)"}"""),
@@ -375,9 +418,8 @@ public sealed class RunCodeEndToEndTests : IDisposable
             for (var index = 0; index < results.Length; index++)
             {
                 Assert.False(results[index].IsError, results[index].Content);
-                Assert.Equal(
-                    $"echo:{{\"n\":{index + 1}}}\n[calls] 1\necho · ok\n",
-                    results[index].Content);
+                Assert.Equal($"[result]\necho:{{\"n\":{index + 1}}}", results[index].Content);
+                Assert.Equal("[calls 1 total]\n#1 echo · ok", results[index].Footer);
             }
 
             await client.StopAsync(ct);

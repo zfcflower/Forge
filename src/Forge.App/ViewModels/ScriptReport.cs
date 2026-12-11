@@ -4,7 +4,7 @@ using Forge.HostClient;
 
 namespace Forge.App.ViewModels;
 
-/// <summary>One tool call a script made, as its <c>[calls]</c> ledger line or its live event tells it.</summary>
+/// <summary>One tool call a script made, as its <c>[calls …]</c> ledger line or its live event tells it.</summary>
 internal sealed record ScriptCallRow(string Name, string Outcome, string Summary)
 {
     public static ScriptCallRow From(InnerToolCall call) =>
@@ -55,9 +55,9 @@ internal sealed record ScriptCallGroup(string Tool, int Count, IReadOnlyList<Scr
 }
 
 /// <summary>
-/// A tool result split into what the tool said and the two blocks the harness appends to it: a script's <c>[calls]</c>
-/// ledger (<c>name · outcome · summary</c> lines) and the <c>[changed]</c> files a command left in the working tree. Parsed
-/// from the stored text, so a reopened session shows the same rows; text that does not have the exact shape stays body.
+/// A tool result split into what the tool said and the two blocks the harness appends to it: a script's <c>[calls …]</c>
+/// ledger (<c>#N name · outcome · subject — detail</c> lines) and the <c>[changed N files]</c> paths a command left in the working
+/// tree. Parsed from the stored text, so a reopened session shows the same rows; text that does not have the exact shape stays body.
 /// </summary>
 internal sealed record ScriptReport(
     string Body,
@@ -130,12 +130,12 @@ internal sealed record ScriptReport(
 
         IReadOnlyList<string> changed = [];
         var changedTotal = 0;
-        if (Header(lines, 0, end, "[changed] ") is { } changedAt
-            && Block(lines, changedAt.Index + 1, end, static line => line.Length > 0 ? line : null) is { } paths)
+        if (ChangedHeader(lines, 0, end) is { } changedAt
+            && Block(lines, changedAt.Index + 1, end, ChangedPath) is { } paths)
         {
             changed = paths;
             changedTotal = changedAt.Count;
-            end = changedAt.Index;
+            end = Before(lines, changedAt.Index);
         }
 
         IReadOnlyList<ScriptCallRow> calls = [];
@@ -147,21 +147,34 @@ internal sealed record ScriptReport(
             calls = rows;
             callsTotal = callsAt.Total;
             callsNotOk = callsAt.NotOk;
-            end = callsAt.Index;
+            end = Before(lines, callsAt.Index);
         }
 
         var body = string.Join('\n', lines, 0, end).TrimEnd();
         return new ScriptReport(body, calls, callsTotal, callsNotOk, changed, changedTotal);
     }
 
+    /// <summary>The index a block ends before: its own header, with the blank lines that separate it from the block above
+    /// left out - a header is written with one blank line before it, and that line is not a row of the block above.</summary>
+    private static int Before(string[] lines, int headerIndex)
+    {
+        var end = headerIndex;
+        while (end > 0 && lines[end - 1].Length == 0)
+        {
+            end--;
+        }
+
+        return end;
+    }
+
     /// <summary>
-    /// The <c>[calls]</c> header: the total and the non-zero outcome counts the ledger writes after it
-    /// (<c>[calls] 61 (1 failed, 2 denied)</c>). Older transcripts carry the total alone, so a missing tail reads as zero
-    /// rather than unreadable.
+    /// The <c>[calls]</c> header the ledger writes: the total, then the non-zero outcome counts, then the numbers of the calls
+    /// that did not succeed (<c>[calls 4 total, 1 failed (#2)]</c>).
     /// </summary>
     private static (int Index, int Total, int NotOk)? CallsHeader(string[] lines, int from, int to)
     {
-        const string Prefix = "[calls] ";
+        const string Prefix = "[calls ";
+        const string TotalWord = " total";
         for (var index = to - 1; index >= from; index--)
         {
             if (!lines[index].StartsWith(Prefix, StringComparison.Ordinal))
@@ -170,48 +183,88 @@ internal sealed record ScriptReport(
             }
 
             var rest = lines[index].AsSpan(Prefix.Length);
-            var digits = 0;
-            while (digits < rest.Length && char.IsAsciiDigit(rest[digits]))
+            // The header's own bracket closes it; what is left is the counts and then the numbers.
+            if (rest.EndsWith("]"))
             {
-                digits++;
+                rest = rest[..^1];
             }
 
-            if (digits == 0
-                || !int.TryParse(rest[..digits], NumberStyles.None, CultureInfo.InvariantCulture, out var total)
-                || total <= 0)
+            var (total, afterTotal) = LeadingCount(rest);
+            if (total <= 0 || afterTotal == 0 || !rest[afterTotal..].StartsWith(TotalWord, StringComparison.Ordinal))
             {
                 continue;
             }
 
             var notOk = 0;
-            var tail = rest[digits..];
-            var close = tail.IndexOf(')');
-            if (tail.StartsWith(" (") && close > 2)
+            var readable = true;
+            var counts = rest[(afterTotal + TotalWord.Length)..];
+            // The counts end where the numbers of the failed calls begin: `, 1 failed, 1 denied (#2, #3)`.
+            var numbers = counts.IndexOf(" (", StringComparison.Ordinal);
+            if (numbers >= 0)
             {
-                foreach (var part in tail[2..close].ToString().Split(", "))
+                counts = counts[..numbers];
+            }
+
+            if (counts.Length > 0)
+            {
+                if (!counts.StartsWith(", ", StringComparison.Ordinal))
                 {
-                    var space = part.IndexOf(' ');
-                    if (space > 0 && int.TryParse(part[..space], NumberStyles.None, CultureInfo.InvariantCulture, out var count))
+                    readable = false;
+                }
+                else
+                {
+                    foreach (var part in counts[2..].ToString().Split(", "))
                     {
+                        var (count, length) = LeadingCount(part);
+                        if (length == 0)
+                        {
+                            readable = false;
+                            break;
+                        }
+
                         notOk += count;
                     }
                 }
             }
 
-            return (index, total, notOk);
+            if (readable)
+            {
+                return (index, total, notOk);
+            }
         }
 
         return null;
     }
 
-    /// <summary>The last line in [from, to) that is <paramref name="prefix"/> plus a count.</summary>
-    private static (int Index, int Count)? Header(string[] lines, int from, int to, string prefix)
+    /// <summary>The count at the start of <paramref name="text"/> and how many characters it took; zero when there is none.</summary>
+    private static (int Value, int Length) LeadingCount(ReadOnlySpan<char> text)
     {
+        var digits = 0;
+        while (digits < text.Length && char.IsAsciiDigit(text[digits]))
+        {
+            digits++;
+        }
+
+        return digits == 0 || !int.TryParse(text[..digits], NumberStyles.None, CultureInfo.InvariantCulture, out var value)
+            ? (0, 0)
+            : (value, digits);
+    }
+
+    /// <summary>The <c>[changed N files]</c> header.</summary>
+    private static (int Index, int Count)? ChangedHeader(string[] lines, int from, int to)
+    {
+        const string Prefix = "[changed ";
         for (var index = to - 1; index >= from; index--)
         {
-            if (lines[index].StartsWith(prefix, StringComparison.Ordinal)
-                && int.TryParse(lines[index].AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var count)
-                && count > 0)
+            if (!lines[index].StartsWith(Prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var rest = lines[index].AsSpan(Prefix.Length);
+            var (count, length) = LeadingCount(rest);
+            if (count > 0 && length > 0
+                && (rest[length..].SequenceEqual(" file]") || rest[length..].SequenceEqual(" files]")))
             {
                 return (index, count);
             }
@@ -220,6 +273,10 @@ internal sealed record ScriptReport(
         return null;
     }
 
+    /// <summary>One path of the <c>[changed]</c> block (<c>- path</c>).</summary>
+    private static string? ChangedPath(string line) =>
+        line.StartsWith("- ", StringComparison.Ordinal) && line.Length > 2 ? line[2..] : null;
+
     /// <summary>Every line in [from, to) parsed, the last one allowed to be <c>... N more</c>; null when any line does not fit.</summary>
     private static List<T>? Block<T>(string[] lines, int from, int to, Func<string, T?> parse)
         where T : class
@@ -227,7 +284,8 @@ internal sealed record ScriptReport(
         var items = new List<T>(to - from);
         for (var index = from; index < to; index++)
         {
-            if (index == to - 1 && lines[index].StartsWith("... ", StringComparison.Ordinal) && lines[index].EndsWith(" more", StringComparison.Ordinal))
+            if (index == to - 1 && (lines[index].StartsWith("… ", StringComparison.Ordinal) || lines[index].StartsWith("... ", StringComparison.Ordinal))
+                && lines[index].EndsWith(" more", StringComparison.Ordinal))
             {
                 return items;
             }
@@ -243,11 +301,35 @@ internal sealed record ScriptReport(
         return items.Count == 0 ? null : items;
     }
 
+    /// <summary>One ledger line: <c>#N name · outcome · subject — detail</c>. The reason a call did not succeed is what its
+    /// own row shows, so a failed or denied call reads by its detail and a successful one by what it touched.</summary>
     private static ScriptCallRow? Call(string line)
     {
-        var parts = line.Split(Separator, 3);
-        return parts.Length >= 2 && parts[0].Length > 0 && parts[1] is "ok" or "failed" or "denied" or "refused"
-            ? new ScriptCallRow(parts[0], parts[1], parts.Length == 3 ? parts[2] : string.Empty)
-            : null;
+        if (!line.StartsWith('#'))
+        {
+            return null;
+        }
+
+        var space = line.IndexOf(' ');
+        if (space <= 1 || !int.TryParse(line.AsSpan(1, space - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+            || number <= 0)
+        {
+            return null;
+        }
+
+        var parts = line[(space + 1)..].Split(Separator, 3);
+        if (parts.Length < 2 || parts[0].Length == 0 || parts[1] is not ("ok" or "failed" or "denied" or "refused"))
+        {
+            return null;
+        }
+
+        var rest = parts.Length == 3 ? parts[2] : string.Empty;
+        var dash = rest.IndexOf(" — ", StringComparison.Ordinal);
+        var subject = dash < 0 ? rest : rest[..dash];
+        var detail = dash < 0 ? string.Empty : rest[(dash + 3)..];
+        return new ScriptCallRow(
+            parts[0],
+            parts[1],
+            parts[1] == "ok" || detail.Length == 0 ? subject : detail);
     }
 }

@@ -927,10 +927,14 @@ internal static class TurnResultElision
             span = span[..spillAt];
         }
 
-        var changedAt = span.LastIndexOf("\n[changed] ", StringComparison.Ordinal);
-        if (changedAt >= 0)
+        var changedAt = span.LastIndexOf("\n[changed ", StringComparison.Ordinal);
+        var callsAt = span.LastIndexOf("\n[calls ", StringComparison.Ordinal);
+        // Both harness footers sit at the tail, in whichever order the layers added them; the first of the two is where the
+        // command's own output ends.
+        var footerAt = changedAt < 0 ? callsAt : callsAt < 0 ? changedAt : Math.Min(changedAt, callsAt);
+        if (footerAt >= 0)
         {
-            span = span[..changedAt];
+            span = span[..footerAt];
         }
 
         var end = span.Length;

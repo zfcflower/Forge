@@ -14,6 +14,11 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class ScriptReportTests
 {
+    /// <summary>What the loop stores: the tool's own text with the harness footer after it (the loop appends the footer after
+    /// any spill, so the stored text - which is what a reopened session parses - carries both).</summary>
+    private static ToolResult Stored(ToolResult result) =>
+        result.Footer is { Length: > 0 } footer ? new ToolResult(result.Content + "\n\n" + footer) : result;
+
     [Fact]
     public void A_finished_script_row_counts_its_calls_on_the_card_and_lists_them_merged_per_tool_with_files_to_open()
     {
@@ -26,10 +31,12 @@ public sealed class ScriptReportTests
         ledger.Add(new InnerToolCall("read", """{"path":"src/b.cs"}""", InnerCallOutcome.Ok, "1→y"));
         ledger.Add(new InnerToolCall("read", """{"path":"src/a.cs"}""", InnerCallOutcome.Ok, "1→x"));
         ledger.Add(new InnerToolCall("delete", """{"path":"old.txt"}""", InnerCallOutcome.Ok, "deleted"));
-        var result = AgentLoop.WithChangedFiles(new ToolResult(ledger.AppendTo("built with 1 error")), ["src/a.cs", "obj/gen.cs"]);
+        var result = AgentLoop.WithChangedFiles(
+            new ToolResult("built with 1 error") { Footer = ledger.Footer() },
+            ["src/a.cs", "obj/gen.cs"]);
         var row = new ToolRowViewModel("run_code", """{"code":"await Edit(\"src/a.cs\", \"3\", \"5\");\nreturn 1;"}""");
 
-        row.Complete(result);
+        row.Complete(Stored(result));
 
         // The card: every call counted, the two that did not succeed first; two distinct files read, two commands, two changed.
         Assert.True(row.HasScriptStats);
@@ -48,7 +55,7 @@ public sealed class ScriptReportTests
             [
                 ("read", 3, "a.cs|src/a.cs, b.cs|src/b.cs"),
                 ("edit", 1, "a.cs|src/a.cs"),
-                ("shell", 1, "dotnet test|"),
+                ("shell", 1, "dotnet test --no-build|"),
                 ("delete", 1, "old.txt|"),
             ],
             row.ScriptCallGroups.Select(static group =>
@@ -81,7 +88,7 @@ public sealed class ScriptReportTests
 
         var row = new ToolRowViewModel("run_code", """{"code":"x"}""");
 
-        row.Complete(new ToolResult(ledger.AppendTo("done")));
+        row.Complete(Stored(new ToolResult("done") { Footer = ledger.Footer() }));
 
         // Sixty calls, fifty lines: the ten failures are all listed and all ten are counted in the header, so a failure is
         // never the number a long ledger drops - only successful noise is.
@@ -101,7 +108,7 @@ public sealed class ScriptReportTests
     {
         var row = new ToolRowViewModel("shell", """{"command":"cat notes"}""");
 
-        row.Complete(new ToolResult("notes:\n[calls] 2\nthis is prose, not a ledger"));
+        row.Complete(new ToolResult("notes:\n[calls 2 total]\nthis is prose, not a ledger"));
 
         Assert.False(row.HasReport);
         Assert.True(row.IsPlainResult);

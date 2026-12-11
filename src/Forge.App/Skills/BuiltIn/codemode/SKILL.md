@@ -37,8 +37,9 @@ Never callable inside `run_code` (always call directly if held):
 
 See `run_code`'s tool description for live limits and the one-line helpers. Every helper takes the tool's own schema argument names — `await Edit(path, oldString, newString)`, `await Shell(command, timeoutSeconds: 120)` — and returns the tool's own text as a `string` (assign it; there is no `.Content`), so `Tools.Describe("name")` is the one source for a call that is not obvious. Quick notes:
 - `var hits = await Grep(pattern: "ITool", path: "src")` puts the tool's text in `hits`; the same holds for `Read`, `Shell`, `WebFetch` and the rest — no result object, no `.Content`, no property to unwrap.
-- Use `Tools.Describe("tool_name")` (sync, no `await`) for schema/description; `await Tools.Call("name", new { ... })` for array arguments or non-helper tools; `Tools.Json<T>(text)` to parse JSON; `Log(value)` to append diagnostics.
-- Any run that invokes tools ends with a `[calls]` ledger: the header counts every outcome (`[calls] 12 (1 failed)`) and the lines list the calls that did not succeed first (`failed`/`denied`/`refused`), then the successful ones, up to 50 lines. A call cut off by the run ending is listed too - it may have half-run.
+- Use `Tools.Describe("tool_name")` (sync, no `await`) for schema/description; `await Tools.Call("name", new { ... })` for array arguments or non-helper tools; `Tools.Json<T>(text)` to parse JSON.
+- `Log(x)` appends one output block: a header naming it (`[log output block 3 · #2 grep src]` — the number the call ledger prints) and then x. The header names the call only when x is a tool result; otherwise it echoes the argument as written — `Log(hits)` shows `hits`, `Log(await Grep(...))` shows the call. Log the call (or a variable named after it) when two similar results must stay apart.
+- Any run that invokes tools ends with a `[calls N total, M failed (#k)]` ledger and one `#k name · outcome · subject — detail` line per call: the calls that did not succeed come first (`failed`/`denied`/`refused`), then the successful ones, up to 50 lines, and the header names the numbers that did not succeed. A call cut off by the run ending is listed too - it may have half-run.
 
 ## Landmines
 

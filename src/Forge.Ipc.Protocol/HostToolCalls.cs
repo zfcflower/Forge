@@ -27,7 +27,7 @@ public static class HostToolCalls
             var result = await peer
                 .RequestAsync<HostToolCallRequest, ToolResult>(ExtensionProtocol.HostToolCall, request, ct)
                 .ConfigureAwait(false);
-            return new HostToolResult(result.Content ?? string.Empty, result.IsError);
+            return new HostToolResult(result.Content ?? string.Empty, result.IsError, result.Index);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

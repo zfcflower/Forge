@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -36,6 +37,14 @@ public sealed class ToolsFacade : IDisposable
     private readonly SemaphoreSlim slots;
     private readonly int maxResultChars;
     private readonly CancellationToken ct;
+
+    /// <summary>
+    /// Which call produced a value: its text, or the exception it threw, keyed by reference. Weak keys, so a result stays
+    /// alive exactly as long as the script (or the log) still holds it, and there is no cap to tune. This is the only proof
+    /// available that a value logged later belongs to a particular call - the alternative, guessing from the value, is what
+    /// a header must not do.
+    /// </summary>
+    private readonly ConditionalWeakTable<object, CallRef> calls = new();
 
     internal ToolsFacade(
         IHostFacade host,
@@ -187,6 +196,23 @@ public sealed class ToolsFacade : IDisposable
             }
 
             var content = TextBounds.Truncate(result.Content ?? string.Empty, maxResultChars, "tool result");
+            if (result.Index > 0 && content.Length > 0)
+            {
+                // An empty answer is not registered: `string.Empty` is one shared instance, so two empty results (or a literal
+                // "") would otherwise be "the same" value and a header could name a call that never produced it.
+                var call = new CallRef(result.Index, toolName, ToolCallSubject.Of(arguments));
+                calls.AddOrUpdate(content, call);
+                if (result.IsError)
+                {
+                    // The exception is what a script logs when it catches, so it carries the same identity as the text.
+                    var failure = new ToolCallException(toolName, content);
+                    calls.AddOrUpdate(failure, call);
+                    throw failure;
+                }
+
+                return content;
+            }
+
             if (result.IsError)
             {
                 throw new ToolCallException(toolName, content);
@@ -198,6 +224,20 @@ public sealed class ToolsFacade : IDisposable
         {
             slots.Release();
         }
+    }
+
+    /// <summary>The call a value came from, as <c>#4 read src/a.cs</c>; null when the value is not one a numbered call
+    /// returned (a literal, a rewritten string, or a call the caller does not number).</summary>
+    internal string? CallLabel(object? value)
+    {
+        if (value is null || !calls.TryGetValue(value, out var call))
+        {
+            return null;
+        }
+
+        return string.IsNullOrEmpty(call.Subject)
+            ? string.Create(CultureInfo.InvariantCulture, $"#{call.Number} {call.Tool}")
+            : string.Create(CultureInfo.InvariantCulture, $"#{call.Number} {call.Tool} {call.Subject}");
     }
 
     private static async Task<T> DeserializeCallAsync<T>(string toolName, Task<string> callTask)
@@ -310,4 +350,7 @@ public sealed class ToolsFacade : IDisposable
     /// run has settled; a run abandoned to a still-running script is deliberately not disposed, exactly like its token
     /// source, because that script still calls tools through this facade.</summary>
     public void Dispose() => slots.Dispose();
+
+    /// <summary>One inner call as a log block header names it.</summary>
+    private sealed record CallRef(int Number, string Tool, string? Subject);
 }

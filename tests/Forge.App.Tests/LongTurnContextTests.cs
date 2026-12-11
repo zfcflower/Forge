@@ -287,8 +287,8 @@ public sealed class LongTurnContextTests : IDisposable
             + new string('x', 11_800) + "\n"
             + "Failed! - Failed: 2, Passed: 10\n"
             + "--- stderr (0 bytes) ---\n"
-            + "[changed] 1\n"
-            + "src/Generated.cs\n";
+            + "[changed 1 file]\n"
+            + "- src/Generated.cs\n";
         var passedBashText = "$ dotnet test tests/Core.Tests\nmode: direct\nexit: 0  duration: 900ms\n--- stdout (10 bytes) ---\nPassed!\n";
 
         var tools = new ITool[]

@@ -1918,6 +1918,11 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         Environment.NewLine,
         "（同一轮里重复的同一条调用：没有再次执行，编号与结果仍是上面这次。）");
 
+    /// <summary>
+    /// The command's result with the files it changed appended as a <c>[changed]</c> footer: the model learns what a build or a
+    /// one-file app wrote from the working tree, not from what the program chose to print. A footer, not text, so a long
+    /// result's preview cannot cut the one block that names the writes.
+    /// </summary>
     internal static ToolResult WithChangedFiles(ToolResult result, IReadOnlyList<string> changed)
     {
         if (changed.Count == 0)
@@ -1925,27 +1930,22 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             return result;
         }
 
-        var text = new System.Text.StringBuilder(32 + (Math.Min(changed.Count, MaxChangedListed) * 32));
-        text.Append("[changed] ").Append(changed.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
-        for (var index = 0; index < Math.Min(changed.Count, MaxChangedListed); index++)
+        var listed = Math.Min(changed.Count, MaxChangedListed);
+        var text = new System.Text.StringBuilder(32 + (listed * 32));
+        text.Append("[changed ").Append(changed.Count.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .Append(changed.Count == 1 ? " file]" : " files]").Append('\n');
+        for (var index = 0; index < listed; index++)
         {
-            text.Append(changed[index]).Append('\n');
+            text.Append("- ").Append(changed[index]).Append('\n');
         }
 
-        if (changed.Count > MaxChangedListed)
+        if (changed.Count > listed)
         {
-            text.Append("... ").Append((changed.Count - MaxChangedListed).ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(" more\n");
+            text.Append("… ").Append((changed.Count - listed).ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(" more\n");
         }
 
-        // Joined to the tool's own last text so the block reads as the end of the same output, not a separate result.
-        var blocks = result.Blocks;
-        if (blocks.Count > 0 && blocks[^1] is TextBlock last)
-        {
-            var separator = last.Text.Length > 0 && last.Text[^1] != '\n' ? "\n" : string.Empty;
-            return result with { Blocks = [.. blocks.Take(blocks.Count - 1), new TextBlock(last.Text + separator + text)] };
-        }
-
-        return result with { Blocks = [.. blocks, new TextBlock(text.ToString())] };
+        var block = text.ToString().TrimEnd('\n');
+        return result with { Footer = string.IsNullOrEmpty(result.Footer) ? block : result.Footer + "\n\n" + block };
     }
 
     /// <summary>The working tree's changed files, or null when it cannot be read (not a repository, git failed, cancelled).</summary>
@@ -2517,7 +2517,38 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         handed?.Dispose();
     }
 
+    /// <summary>
+    /// The loop's one place that shortens an oversized tool result. The harness's footer - a script's call ledger, the files a
+    /// command changed - is not the tool's output: it is taken off the result first and appended after the preview and its
+    /// receipt, so the part of the text that records what actually happened can never be the part a preview cuts.
+    /// </summary>
     private async Task<ToolResult> SpillAsync(AgentInstance instance, ITool tool, ToolResult result, CancellationToken ct)
+    {
+        var footer = result.Footer;
+        if (string.IsNullOrEmpty(footer))
+        {
+            return await SpillCoreAsync(instance, tool, result, ct).ConfigureAwait(false);
+        }
+
+        var spilled = await SpillCoreAsync(instance, tool, result with { Footer = null }, ct).ConfigureAwait(false);
+        return AppendFooter(spilled, footer);
+    }
+
+    /// <summary>The footer after the tool's own text (and after a spill receipt), separated by a blank line so it reads as the
+    /// harness's own block rather than the tail of the tool's output.</summary>
+    private static ToolResult AppendFooter(ToolResult result, string footer)
+    {
+        var blocks = result.Blocks;
+        if (blocks.Count > 0 && blocks[^1] is TextBlock last)
+        {
+            var separator = last.Text.Length == 0 ? string.Empty : last.Text[^1] == '\n' ? "\n" : "\n\n";
+            return result with { Blocks = [.. blocks.Take(blocks.Count - 1), new TextBlock(last.Text + separator + footer)] };
+        }
+
+        return result with { Blocks = [.. blocks, new TextBlock(footer)] };
+    }
+
+    private async Task<ToolResult> SpillCoreAsync(AgentInstance instance, ITool tool, ToolResult result, CancellationToken ct)
     {
         var budget = services.Options.Budget;
         // The budget is the one number: the preview is taken from the same object, so it can never be larger than the answer it
