@@ -13,7 +13,6 @@ internal static class FeatureComposition
         RuntimeSettingsComposition.Register(composition, settings);
         PaletteComposition.Register(composition, settings);
         ViewerSettingsComposition.Register(composition, settings);
-        InspectorComposition.Register(composition, settings);
         ProjectsComposition.Register(composition, settings);
         UpdatesComposition.Register(composition, settings);
         PrerequisitesComposition.Register(composition, settings);

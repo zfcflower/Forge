@@ -31,7 +31,7 @@ Cmd/Ctrl+P 三个入口之外没有第四种面板:一个覆盖层、五个来�
 
 **空与失败。** 列表为空说清原因:没有会话、没有打开的编辑器文件、没有语言服务器、搜索失败(带原因)、首份快照还在读;都呈现为一条不可打开的 notice 行。
 
-**可配置项。** `preferences.palettePerSourceLimit`(默认 50,钳在 [10, 500])与 `preferences.paletteExcludeDirectories`(逗号/分号/换行分隔的目录名,任意层级整段匹配、大小写不敏感;留空只遵循 `.gitignore`)。两者在设置页 `palette` 分区(界面组,`SettingsSectionIds.PaletteOrder`)编辑,写穿到活偏好,下一次按键即生效;分区由 `Composition/PaletteComposition.cs` 注册视图模型与视图(`SectionViewTemplate`)。排除目录在结果侧过滤:`GrepEngine` 不接受排除钩子,配了排除目录时要 4 倍上限的匹配行再丢掉排除目录下的行;过滤后仍多于上限或引擎自己截断时,状态行注明"只显示前 N 条"。
+**可配置项。** `preferences.palettePerSourceLimit`(默认 50,钳在 [10, 500])在设置页 `palette` 分区(界面组,`SettingsSectionIds.PaletteOrder`)编辑,写穿到活偏好,下一次按键即生效;分区由 `Composition/PaletteComposition.cs` 注册视图模型与视图(`SectionViewTemplate`)。**排除目录不是第二个设置**:内容搜索读 `preferences.toolsIgnoredDirectories`,并用与工具同一个解析器 `ToolOptions.ParseIgnoredDirectories`,所以两条搜索对同一串文本给出同一份目录名。排除在结果侧过滤:`GrepEngine` 不接受排除钩子,配了排除目录时要 4 倍上限的匹配行再丢掉排除目录下的行;过滤后仍多于上限或引擎自己截断时,状态行注明"只显示前 N 条"。
 
 ## 关键决策
 
@@ -194,4 +194,4 @@ Cmd/Ctrl+P 三个入口之外没有第四种面板:一个覆盖层、五个来�
   - 图片预览在后台线程解码,先从头部读尺寸(`ImageHeader`:PNG/GIF/JPEG/WebP),长边超 4096 时**直接解码到 4096**,不先全尺寸解码——几十 MB 的截图展开是几百 MB 像素;头部读不出时才退回原尺寸解码后缩放并释放原图;小图从不放大(工具缩略图走同一个有界解码);解码函数可注入(`Create(imageDecoder:)`),无头测试不碰真实渲染。表格是真 RFC 4180 读取器:引号字段、成对引号、CRLF/LF、字段内换行、参差行补齐;TSV 用制表符且不认引号;超过行数上限的行照常流式读完,只计数(不建字符串)并于标题下说明跳过多少;单字段最多保留 4096 字符、单行最多 1024 列(防御上限:改名成 `.csv` 的二进制或单行巨型导出不能变成几 GB 字符串);读取过程可取消;列宽按前 200 行最宽单元格估算,行由 `TableView` 虚拟化(行容器与单元格一起回收),不把整张表画成一段等宽文本。
   - 笔记本读 `nbformat`:`stream`/`execute_result`/`display_data`/`error` 四种输出,每段输出按字符上限截断(截断点不落在代理对中间)并标出截断,`image/png` 输出按需用与图片预览相同的有界解码器解码、超过 5 MB 的直接不显示,坏 JSON 出提示不出异常;整个 `.ipynb` 以读取上限 8 MiB 把关(它按文本读,和编辑器文档同一条界限),否则一张带大截图的笔记本会把几百 MB 拉进内存。每个非文本预览都继承 `FilePreviewViewModel`(路径、名称、字节数、本地化标题、打开命令、失败提示),切换界面语言时由 `FileDocumentView` 在 `Loc.LanguageChanged` 上调用 `FileDocumentViewModel.RefreshText`,重发标签页与预览卡片的本地化属性(VM 自己不订阅全局事件,离屏标签重新挂上时补刷);`Release()` 释放已解码的位图并计数(`ReleaseCount`,重复调用无害);换文件、取消、被后续加载顶掉的三条路径都释放——竞赛失败那一份也要释放,否则位图跟着看不见的 VM 一起活到 GC,这条有专门的并发测试(两个加载重叠,输的那份恰好释放一次、赢的那份只在关闭文档时释放一次)。分类、CSV/笔记本/LFS 解析都是纯逻辑,单测覆盖;真实解码与文件选择器在无头测试中不覆盖。
 
-**`files` 设置分区(`Settings/FilesSettingsSectionViewModel.cs`,同一个模块注册)。** 界面组,order 360(`SettingsSectionIds.FilesOrder`),图标 `IconEye`,三项都用登记的偏好原单位编辑,控件范围直接取自偏好的夹取常量:CSV/TSV 预览行数(`FilesCsvMaxRows`,100–100000,默认 1000)、`.ipynb` 单段输出(`FilesNotebookOutputKilobytes`,1–1024 KB,默认 20 KB)、图片预览上限(`FilesImagePreviewMaxMegabytes`,1–256 MB,默认 20 MB)。`FilePreviewSettings`(与 `EditorSettings` 同一种投影)把偏好透给查看器,单位换算只在它一处:KB→字符、MB→字节。
+**`files` 是 `editor` 分区末尾的一块(`Settings/FilesSettingsSectionViewModel.cs`,经 `EditorSettingsSectionViewModel` 挂上)。** 编辑器分区的视图由本模块注册(`EditorSettingsSectionView`),三项文件预览限制都用登记的偏好原单位编辑,控件范围直接取自偏好的夹取常量:CSV/TSV 预览行数(`FilesCsvMaxRows`,100–100000,默认 1000)、`.ipynb` 单段输出(`FilesNotebookOutputKilobytes`,1–1024 KB,默认 20 KB)、图片预览上限(`FilesImagePreviewMaxMegabytes`,1–256 MB,默认 20 MB)。`FilePreviewSettings`(与 `EditorSettings` 同一种投影)把偏好透给查看器,单位换算只在它一处:KB→字符、MB→字节。

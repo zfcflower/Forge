@@ -18,8 +18,8 @@ internal static class MermaidSettings
     /// <summary>The comma-separated whitelist, exactly as stored in the <c>chat</c> section.</summary>
     internal static Func<string> DiagramTypes { get; set; } = static () => AppPreferences.DefaultChatMermaidDiagramTypes;
 
-    /// <summary>Longest one diagram may render before it is reported as timed out.</summary>
-    internal static Func<int> TimeoutMilliseconds { get; set; } = static () => AppPreferences.DefaultChatMermaidTimeoutMilliseconds;
+    /// <summary>Longest one diagram may render before it is reported as timed out. A render budget, not a preference.</summary>
+    internal const int TimeoutMilliseconds = 2000;
 
     /// <summary>
     /// The whitelist as flags. Parsing happens once per distinct setting value, not once per diagram: this is read for every
@@ -41,21 +41,13 @@ internal static class MermaidSettings
         }
     }
 
-    /// <summary>The configured render timeout as a <see cref="TimeSpan"/>, clamped like the preference itself.</summary>
-    internal static TimeSpan Timeout()
-    {
-        var milliseconds = Math.Clamp(
-            TimeoutMilliseconds(),
-            AppPreferences.MinChatMermaidTimeoutMilliseconds,
-            AppPreferences.MaxChatMermaidTimeoutMilliseconds);
-        return TimeSpan.FromMilliseconds(milliseconds);
-    }
+    /// <summary>The render timeout as a <see cref="TimeSpan"/>.</summary>
+    internal static TimeSpan Timeout() => TimeSpan.FromMilliseconds(TimeoutMilliseconds);
 
     /// <summary>Restores the defaults; the composition root re-binds the projections on the next start.</summary>
     internal static void Reset()
     {
         DiagramTypes = static () => AppPreferences.DefaultChatMermaidDiagramTypes;
-        TimeoutMilliseconds = static () => AppPreferences.DefaultChatMermaidTimeoutMilliseconds;
         parsed = 0;
         parsedFrom = null;
     }

@@ -185,10 +185,6 @@ internal sealed class ForgeEditorBridge : IDisposable
             RebindIndentation();
         }
 
-        if (e.PropertyName is nameof(EditorSettings.Theme))
-        {
-            ApplyTheme();
-        }
 
         editor.TextArea.TextView.Redraw();
     }

@@ -106,6 +106,7 @@
       <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding [agents.review.stepRequired], Source={x:Static loc:Loc.Instance}}" />
       <CheckBox Grid.Column="1"
                 IsChecked="{Binding StepReviewRequired, Mode=TwoWay}"
+                IsEnabled="{Binding ReviewToolEnabled}"
                 AutomationProperties.AutomationId="agents-step-review-required"
                 AutomationProperties.Name="{Binding [agents.review.stepRequired], Source={x:Static loc:Loc.Instance}}" />
     </Grid>
@@ -266,20 +267,6 @@
     </StackPanel>
 
 
-    <!-- Thumbnail edge of tool-result images: the decode bound, never a re-encode of the stored image. -->
-    <Grid ColumnDefinitions="200,*" Margin="0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [chat.settings.thumbnailEdge], Source={x:Static loc:Loc.Instance}}" />
-      <NumericUpDown Grid.Column="1"
-                     Minimum="{x:Static set:ChatSettingsSectionViewModel.MinThumbnailEdgeDecimal}"
-                     Maximum="{x:Static set:ChatSettingsSectionViewModel.MaxThumbnailEdgeDecimal}"
-                     Increment="16"
-                     Value="{Binding Chat.ThumbnailEdge, Mode=TwoWay}"
-                     AutomationProperties.AutomationId="chat-thumbnail-edge"
-                     AutomationProperties.Name="{Binding [chat.settings.thumbnailEdge], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-
     <!-- Whether the tool result's images reach the model; the transcript always shows them. -->
     <Grid ColumnDefinitions="200,*" Margin="0,9,0,3">
       <TextBlock Classes="label"
@@ -305,20 +292,6 @@
                    TextWrapping="Wrap"
                    Text="{Binding [chat.settings.mermaidTypesHint], Source={x:Static loc:Loc.Instance}}" />
       </StackPanel>
-    </Grid>
-
-    <!-- Wall-clock bound of one diagram render; the preference clamps it to the same bounds as this control. -->
-    <Grid ColumnDefinitions="200,*" Margin="0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [chat.settings.mermaidTimeout], Source={x:Static loc:Loc.Instance}}" />
-      <NumericUpDown Grid.Column="1"
-                     Minimum="{x:Static set:ChatSettingsSectionViewModel.MinMermaidTimeoutDecimal}"
-                     Maximum="{x:Static set:ChatSettingsSectionViewModel.MaxMermaidTimeoutDecimal}"
-                     Increment="100"
-                     Value="{Binding Chat.MermaidTimeoutMilliseconds, Mode=TwoWay}"
-                     AutomationProperties.AutomationId="chat-mermaid-timeout"
-                     AutomationProperties.Name="{Binding [chat.settings.mermaidTimeout], Source={x:Static loc:Loc.Instance}}" />
     </Grid>
 
     <TextBlock Classes="caption"

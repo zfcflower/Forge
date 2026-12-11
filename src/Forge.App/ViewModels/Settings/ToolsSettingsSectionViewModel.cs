@@ -133,7 +133,9 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
     }
 
     /// <summary>Smallest per-call result length the field offers.</summary>
-    public int MinCodeScriptInnerResultChars => AppPreferences.MinCodeScriptInnerResultChars;
+    /// <summary>Smallest result length the field offers: the session's inline output limit, because a smaller number would never run.</summary>
+    public int MinCodeScriptInnerResultChars =>
+        Math.Max(AppPreferences.MinCodeScriptInnerResultChars, SpillChars);
 
     /// <summary>Largest per-call result length the field offers.</summary>
     public int MaxCodeScriptInnerResultChars => AppPreferences.MaxCodeScriptInnerResultChars;
@@ -146,31 +148,7 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         {
             composition.Preferences.CodeScriptInnerResultChars = value;
             OnPropertyChanged();
-            NotifyEffectiveInnerResultChars();
         }
-    }
-
-    /// <summary>
-    /// The value that actually runs: the field above raised to the session's inline output limit. Shown next to the field
-    /// while the two disagree, so a dial that has no effect cannot look like it had one.
-    /// </summary>
-    public int EffectiveCodeScriptInnerResultChars =>
-        CodeModeSettings.RaisedInnerResultChars(CodeScriptInnerResultChars, SpillChars);
-
-    /// <summary>Whether the field is being raised, which is what makes the caption beside it appear.</summary>
-    public bool CodeScriptInnerResultCharsRaised =>
-        CodeModeSettings.RaisesInnerResultChars(CodeScriptInnerResultChars, SpillChars);
-
-    /// <summary>The caption beside the field: what runs, in the language on screen.</summary>
-    public string CodeScriptInnerResultCharsEffective => CodeScriptInnerResultCharsRaised
-        ? CodeModeStrings.CodeModeSettingsInnerResultCharsEffective(EffectiveCodeScriptInnerResultChars)
-        : string.Empty;
-
-    private void NotifyEffectiveInnerResultChars()
-    {
-        OnPropertyChanged(nameof(EffectiveCodeScriptInnerResultChars));
-        OnPropertyChanged(nameof(CodeScriptInnerResultCharsRaised));
-        OnPropertyChanged(nameof(CodeScriptInnerResultCharsEffective));
     }
 
     /// <summary>Tools a script may call (comma, semicolon or newline separated, a trailing <c>*</c> as a wildcard); blank means every candidate.</summary>
@@ -188,29 +166,6 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
 
     public string LimitsTitle => ToolsLimitsStrings.ToolsLimitsSection;
 
-    public string BashCaptureLabel => ToolsLimitsStrings.ToolsLimitsBashCapture;
-
-    public string BashCaptureHint => ToolsLimitsStrings.ToolsLimitsBashCaptureHint;
-
-    public int MinBashCaptureKilobytes => AppPreferences.MinToolsBashCaptureKilobytes;
-
-    public int MaxBashCaptureKilobytes => AppPreferences.MaxToolsBashCaptureKilobytes;
-
-    /// <summary>Kilobytes of one command's output kept (16 to 4096); re-read after writing, so the field shows the clamped value.</summary>
-    public int BashCaptureKilobytes
-    {
-        get => composition.Preferences.ToolsBashCaptureKilobytes;
-        set
-        {
-            composition.Preferences.ToolsBashCaptureKilobytes = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public string GrepResultsLabel => ToolsLimitsStrings.ToolsLimitsGrepResults;
-
-    public string GrepResultsHint => ToolsLimitsStrings.ToolsLimitsGrepResultsHint;
-
     public string IgnoredDirectoriesLabel => ToolsLimitsStrings.ToolsLimitsIgnoredDirectories;
 
     public string IgnoredDirectoriesHint => ToolsLimitsStrings.ToolsLimitsIgnoredDirectoriesHint;
@@ -222,21 +177,6 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         set
         {
             composition.Preferences.ToolsIgnoredDirectories = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public int MinGrepResults => AppPreferences.MinToolsGrepMaxResults;
-
-    public int MaxGrepResults => AppPreferences.MaxToolsGrepMaxResults;
-
-    /// <summary>Matching lines one search returns (1 to 10000).</summary>
-    public int GrepMaxResults
-    {
-        get => composition.Preferences.ToolsGrepMaxResults;
-        set
-        {
-            composition.Preferences.ToolsGrepMaxResults = value;
             OnPropertyChanged();
         }
     }
@@ -255,7 +195,27 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         {
             composition.Preferences.ChatArtifactSpillChars = value;
             OnPropertyChanged();
-            NotifyEffectiveInnerResultChars();
+            // The script field's floor moves with the inline budget, so its own range is re-read too.
+            OnPropertyChanged(nameof(MinCodeScriptInnerResultChars));
+        }
+    }
+
+    public string InspectorTailLinesLabel => ResourceInspectorStrings.ResourcesSettingsTailLines;
+
+    public string InspectorTailLinesHint => ResourceInspectorStrings.ResourcesSettingsTailLinesHint;
+
+    public int MinInspectorTailLines => AppPreferences.MinInspectorLogTailLines;
+
+    public int MaxInspectorTailLines => AppPreferences.MaxInspectorLogTailLines;
+
+    /// <summary>Lines of a running command the transcript shows when its row is expanded (20 to 1000).</summary>
+    public int InspectorTailLines
+    {
+        get => composition.Preferences.InspectorLogTailLines;
+        set
+        {
+            composition.Preferences.InspectorLogTailLines = value;
+            OnPropertyChanged();
         }
     }
 
@@ -305,15 +265,16 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         // re-fills the fields.
         OnPropertyChanged(nameof(CodeScriptMaxConcurrentCalls));
         OnPropertyChanged(nameof(CodeScriptInnerResultChars));
-        NotifyEffectiveInnerResultChars();
         OnPropertyChanged(nameof(CodeScriptTools));
-        OnPropertyChanged(nameof(BashCaptureKilobytes));
-        OnPropertyChanged(nameof(GrepMaxResults));
         OnPropertyChanged(nameof(IgnoredDirectories));
         OnPropertyChanged(nameof(SpillChars));
         OnPropertyChanged(nameof(PreviewChars));
+        OnPropertyChanged(nameof(InspectorTailLines));
         OnPropertyChanged(nameof(TerminalFontFamily));
         OnPropertyChanged(nameof(TerminalFontSize));
+        OnPropertyChanged(nameof(ToolsShellPath));
+        OnPropertyChanged(nameof(ToolsRipgrepPath));
+        OnPropertyChanged(nameof(BashTimeoutSeconds));
         OnPropertyChanged(nameof(TerminalShell));
         OnPropertyChanged(nameof(TerminalArguments));
         OnPropertyChanged(nameof(TerminalScrollbackLines));
@@ -342,12 +303,12 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
     /// Font size of the terminal: 0 follows the code font, anything else is clamped to [8, 32] by the preference setter.
     /// The field re-reads the stored value, so it shows the clamped number rather than what was typed.
     /// </summary>
-    public decimal TerminalFontSize
+    public decimal? TerminalFontSize
     {
-        get => (decimal)composition.Preferences.TerminalFontSize;
+        get => (decimal?)composition.Preferences.TerminalFontSize;
         set
         {
-            composition.Preferences.TerminalFontSize = (double)value;
+            composition.Preferences.TerminalFontSize = (double?)value;
             OnPropertyChanged();
         }
     }
@@ -370,6 +331,45 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         set
         {
             composition.Preferences.TerminalArguments = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>Shell a script-mode <c>shell</c> call runs in; empty means the platform default.</summary>
+    public string ToolsShellPath
+    {
+        get => composition.Preferences.ToolsShellPath;
+        set
+        {
+            composition.Preferences.ToolsShellPath = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>Optional ripgrep executable; empty means the managed search engine.</summary>
+    public string ToolsRipgrepPath
+    {
+        get => composition.Preferences.ToolsRipgrepPath;
+        set
+        {
+            composition.Preferences.ToolsRipgrepPath = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>Smallest command timeout the field offers.</summary>
+    public int MinBashTimeoutSeconds => AppPreferences.MinToolBashTimeoutSeconds;
+
+    /// <summary>Largest command timeout the field offers.</summary>
+    public int MaxBashTimeoutSeconds => AppPreferences.MaxToolBashTimeoutSeconds;
+
+    /// <summary>Default timeout of one <c>shell</c> call, in seconds; the preference setter clamps it.</summary>
+    public int BashTimeoutSeconds
+    {
+        get => composition.Preferences.ToolsBashTimeoutSeconds;
+        set
+        {
+            composition.Preferences.ToolsBashTimeoutSeconds = value;
             OnPropertyChanged();
         }
     }

@@ -41,9 +41,6 @@ internal sealed class GitSettingsSectionViewModel : ObservableObject, IDisposabl
     /// <summary>Replaced (not mutated) on a language switch: the picker only re-reads its items for a new list.</summary>
     private GitPullStrategyOption[] options = CreateOptions();
 
-    /// <summary>Same rule as <see cref="options"/>: the review mode picker re-reads its labels from a new list.</summary>
-    private GitReviewModeOption[] reviewModes = CreateReviewModes();
-
     private bool disposed;
 
     public GitSettingsSectionViewModel(AppPreferences preferences)
@@ -325,27 +322,6 @@ internal sealed class GitSettingsSectionViewModel : ObservableObject, IDisposabl
         }
     }
 
-    /// <summary>The two review modes in display order, with localized labels.</summary>
-    public IReadOnlyList<GitReviewModeOption> ReviewModes => reviewModes;
-
-    /// <summary>Who reviews a step: the sub-agent (default) or by hand. Written to <see cref="AppPreferences.ReviewMode"/>.</summary>
-    public GitReviewModeOption SelectedReviewMode
-    {
-        get => ReviewModeOf(preferences.ReviewMode);
-        set
-        {
-            if (value is null)
-            {
-                return;
-            }
-
-            preferences.ReviewMode = value.Token;
-
-            // The preference normalizes an unknown token to the default, so the picker re-reads what it settled on.
-            OnPropertyChanged();
-        }
-    }
-
     /// <summary>
     /// Full path of the hosting platform's command line tool; empty means the tool's own name looked up on PATH. Stored in
     /// the adapter's preference (<c>gitGhPath</c> for the GitHub adapter, the only one) and picked up by the next platform
@@ -379,9 +355,6 @@ internal sealed class GitSettingsSectionViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(PullStrategies));
         OnPropertyChanged(nameof(SelectedPullStrategy));
 
-        reviewModes = CreateReviewModes();
-        OnPropertyChanged(nameof(ReviewModes));
-        OnPropertyChanged(nameof(SelectedReviewMode));
     }
 
     private static GitPullStrategyOption[] CreateOptions() =>
@@ -390,16 +363,6 @@ internal sealed class GitSettingsSectionViewModel : ObservableObject, IDisposabl
         new(GitPullStrategy.Rebase, GitStrings.Keys.GitSettingsPullStrategyRebase),
         new(GitPullStrategy.Merge, GitStrings.Keys.GitSettingsPullStrategyMerge),
     ];
-
-    private static GitReviewModeOption[] CreateReviewModes() =>
-    [
-        new(StepReviewSettings.SubAgentModeToken, GitStrings.Keys.GitSettingsReviewModeSubagent),
-        new(StepReviewSettings.ManualModeToken, GitStrings.Keys.GitSettingsReviewModeManual),
-    ];
-
-    /// <summary>The picker item for the stored token; the preference setter keeps it one of the two, so the default wins.</summary>
-    private GitReviewModeOption ReviewModeOf(string token) =>
-        string.Equals(token, StepReviewSettings.ManualModeToken, StringComparison.Ordinal) ? reviewModes[1] : reviewModes[0];
 
     private GitPullStrategyOption ChoiceOf(GitPullStrategy strategy) => strategy switch
     {
@@ -411,15 +374,6 @@ internal sealed class GitSettingsSectionViewModel : ObservableObject, IDisposabl
 
 /// <summary>One choice in the pull-strategy picker; <see cref="Label"/> is re-read on a language switch.</summary>
 internal sealed record GitPullStrategyOption(GitPullStrategy Value, string LabelKey)
-{
-    public string Label => Localization.Loc.Instance[LabelKey];
-}
-
-/// <summary>
-/// One choice in the review mode picker (wave W17b): the value written to <see cref="AppPreferences.ReviewMode"/> and the
-/// <see cref="Loc"/> key of its label, re-read on a language switch like <see cref="GitPullStrategyOption"/>.
-/// </summary>
-internal sealed record GitReviewModeOption(string Token, string LabelKey)
 {
     public string Label => Localization.Loc.Instance[LabelKey];
 }

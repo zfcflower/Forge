@@ -3,6 +3,7 @@ using Forge.App.Localization;
 using Forge.App.Logging;
 using Forge.App.Services;
 using Forge.IO;
+using Forge.IO.Tools;
 using ZLogger;
 
 namespace Forge.App.ViewModels;
@@ -110,13 +111,16 @@ internal sealed partial class PaletteViewModel
             : PaletteSources.Symbols(symbols, effectiveQuery, limit);
     }
 
-    /// <summary>The configured excluded directory names, re-parsed only when the setting's text changed.</summary>
+    /// <summary>
+    /// The directory names the content search skips: the tools page's one list, parsed with the same parser the tools use, so
+    /// both searches treat the same text the same way. Re-parsed only when the setting's text changed.
+    /// </summary>
     private IReadOnlyList<string> ExcludedDirectories()
     {
-        var raw = preferences.PaletteExcludeDirectories;
+        var raw = preferences.ToolsIgnoredDirectories;
         if (!string.Equals(raw, excludedRaw, StringComparison.Ordinal))
         {
-            excluded = PaletteSources.ParseDirectoryNames(raw);
+            excluded = ToolOptions.ParseIgnoredDirectories(raw);
             excludedRaw = raw;
         }
 

@@ -4,15 +4,13 @@ using Forge.App.Preferences;
 namespace Forge.App.ViewModels;
 
 /// <summary>
-/// The live preference a tool-row image reads, ambient like <c>EditorSettings.Current</c>: transcript rows are built by
-/// a data template deep inside a session and cannot be handed the composition root, so the composition root replaces
-/// <see cref="ThumbnailEdge"/> with a read of <see cref="AppPreferences.ChatToolImageThumbnailPixels"/> before the first
-/// window opens. Any host without preferences keeps the built-in default.
+/// How large a tool-row image is decoded: a decode budget, not a preference. Transcript rows are built by a data template
+/// deep inside a session, so the number lives here instead of travelling from the composition root.
 /// </summary>
 internal static class ToolImageSettings
 {
     /// <summary>Longest edge a tool-row thumbnail is decoded to, in device-independent pixels.</summary>
-    internal static Func<int> ThumbnailEdge { get; set; } = static () => AppPreferences.DefaultChatToolImageThumbnailPixels;
+    internal const int ThumbnailEdge = 256;
 }
 
 /// <summary>
@@ -49,7 +47,7 @@ internal sealed partial class ToolRowViewModel
     partial void CaptureImages(IReadOnlyList<ContentBlock> blocks)
     {
         List<ToolImageViewModel>? found = null;
-        var edge = ToolImageSettings.ThumbnailEdge();
+        var edge = ToolImageSettings.ThumbnailEdge;
         for (var index = 0; index < blocks.Count; index++)
         {
             if (blocks[index] is ImageBlock image)

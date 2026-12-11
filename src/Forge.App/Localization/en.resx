@@ -50,7 +50,7 @@
     <value>Chat</value>
   </data>
   <data name="agents.review.intro" feature="agentSettings" xml:space="preserve">
-    <value>A review has an independent reviewer session check what the agent changed. The four settings below are independent; the step gate (an approved review and a non-empty verification before a step is done) is fixed and not affected by them.</value>
+    <value>A review has an independent reviewer session check what the agent changed. The settings below are independent; the step gate (an approving review plus a verification that is not "not verified") only exists while the review tool is offered - with the tool off there is nothing to earn a verdict with, so completion is not gated.</value>
   </data>
   <data name="agents.review.tool" feature="agentSettings" xml:space="preserve">
     <value>Offer the review tool</value>
@@ -1071,9 +1071,6 @@
   <data name="changes.review.revert.missing" feature="changesReview" xml:space="preserve">
     <value>Cannot revert: the file no longer exists.</value>
   </data>
-  <data name="chat.settings.thumbnailEdge" feature="chat" xml:space="preserve">
-    <value>Tool image thumbnail edge (pixels)</value>
-  </data>
   <data name="chat.settings.sendToolImages" feature="chat" xml:space="preserve">
     <value>Send tool images to the model</value>
   </data>
@@ -1092,11 +1089,8 @@
   <data name="chat.settings.mermaidTypesPicker" feature="chat" xml:space="preserve">
     <value>Click a row to turn a type on or off; a type left off stays an ordinary code block.</value>
   </data>
-  <data name="chat.settings.mermaidTimeout" feature="chat" xml:space="preserve">
-    <value>Mermaid render timeout (ms)</value>
-  </data>
   <data name="chat.settings.hint" feature="chat" xml:space="preserve">
-    <value>The thumbnail edge only bounds how large a tool image is decoded for the transcript; the stored image is never re-encoded. The switch only decides whether the model receives the images — the transcript always shows them.</value>
+    <value>The thumbnail size only bounds the decode done for a row, never a re-encode of the stored image; the switch only decides whether the model receives those images, and the transcript always shows them.</value>
   </data>
   <data name="chat.selection.copy" feature="chat" xml:space="preserve">
     <value>Copy</value>
@@ -1119,11 +1113,8 @@
   <data name="codeMode.settings.innerResultChars" feature="codeMode" xml:space="preserve">
     <value>Per-call result characters</value>
   </data>
-  <data name="codeMode.settings.innerResultCharsEffective" feature="codeMode" xml:space="preserve">
-    <value>Runs as {0:N0}</value>
-  </data>
   <data name="codeMode.settings.innerResultCharsHint" feature="codeMode" xml:space="preserve">
-    <value>How many characters one Tools.Call result inside the script may hold (500-400000); anything beyond is cut off. It only ever raises the bound: a value below the session's inline output limit (the "Inline output limit (read / spill)" row) has no effect, because read and grep inside a script page themselves at that limit - cutting again would cut the same text twice, and a script has no artifact to read the rest back from.</value>
+    <value>How many characters one Tools.Call result inside the script may hold (500-400000); anything beyond is cut off. The field starts at the session's inline output limit - read and grep inside a script page themselves at that budget, so a smaller bound would cut the same text twice and a script has no artifact to read the rest back from. One number, and the field cannot name a value that would not run.</value>
   </data>
   <data name="codeMode.settings.tools" feature="codeMode" xml:space="preserve">
     <value>Visible tools</value>
@@ -1355,18 +1346,6 @@
   </data>
   <data name="editor.settings.rulersHint" feature="editor" xml:space="preserve">
     <value>Comma-separated columns, e.g. 80,120; empty draws none.</value>
-  </data>
-  <data name="editor.settings.theme" feature="editor" xml:space="preserve">
-    <value>Syntax theme</value>
-  </data>
-  <data name="editor.settings.theme.auto" feature="editor" xml:space="preserve">
-    <value>Follow the UI</value>
-  </data>
-  <data name="editor.settings.theme.light" feature="editor" xml:space="preserve">
-    <value>Always light</value>
-  </data>
-  <data name="editor.settings.theme.dark" feature="editor" xml:space="preserve">
-    <value>Always dark</value>
   </data>
   <data name="editor.menu.label" feature="editor" xml:space="preserve">
     <value>Editor options</value>
@@ -1992,18 +1971,6 @@ Try again once it is idle.</value>
   </data>
   <data name="git.settings.reviewHint" feature="git" xml:space="preserve">
     <value>Caps on what request_review hands the reviewer: diff characters (1000–500000, a longer diff is cut and says so), commit lines listed (5–500), file lines listed (20–2000), and the characters kept of the intent, step text, focus, commit subjects and the narrowed-to path list (200–20000); a change applies to the next review.</value>
-  </data>
-  <data name="git.settings.reviewMode" feature="git" xml:space="preserve">
-    <value>Review mode</value>
-  </data>
-  <data name="git.settings.reviewMode.subagent" feature="git" xml:space="preserve">
-    <value>Sub-agent review</value>
-  </data>
-  <data name="git.settings.reviewMode.manual" feature="git" xml:space="preserve">
-    <value>Manual</value>
-  </data>
-  <data name="git.settings.reviewModeHint" feature="git" xml:space="preserve">
-    <value>The review mode decides who reviews: sub-agent review starts the read-only Reviewer for one request_review pass, manual leaves the check to you. A change applies to the next review.</value>
   </data>
   <data name="git.settings.platform" feature="git" xml:space="preserve">
     <value>Hosting platform</value>
@@ -4933,12 +4900,6 @@ Try again once it is idle.</value>
   <data name="palette.settings.limitHint" feature="palette" xml:space="preserve">
     <value>How many rows one source may list ({0}–{1}); a longer list says it shows only the first rows.</value>
   </data>
-  <data name="palette.settings.exclude" feature="palette" xml:space="preserve">
-    <value>Directories excluded from content search</value>
-  </data>
-  <data name="palette.settings.excludeHint" feature="palette" xml:space="preserve">
-    <value>Comma-separated directory names, matched at any depth; empty means .gitignore only.</value>
-  </data>
   <data name="plan.title" feature="plan" xml:space="preserve">
     <value>Plan</value>
   </data>
@@ -5569,7 +5530,7 @@ Try again once it is idle.</value>
     <value>Clone timeout (s)</value>
   </data>
   <data name="settings.projects.timeoutHint" feature="projectCreation" xml:space="preserve">
-    <value>A clone that runs longer is stopped; 0 means no limit.</value>
+    <value>A clone that runs longer is stopped (10-3600 seconds, default 120).</value>
   </data>
   <data name="settings.projects.directoryLabel" feature="projectCreation" xml:space="preserve">
     <value>Default directory</value>
@@ -6804,9 +6765,6 @@ Try again once it is idle.</value>
   <data name="resources.agent.child" feature="resourceInspector" xml:space="preserve">
     <value>Sub-agent</value>
   </data>
-  <data name="resources.settings.title" feature="resourceInspector" xml:space="preserve">
-    <value>Resources and commands</value>
-  </data>
   <data name="resources.settings.hint" feature="resourceInspector" xml:space="preserve">
     <value>The Resources window lists the session's automation agents, MCP servers and the context its tools and prompts take; a running command shows its output tail when expanded in the transcript.</value>
   </data>
@@ -7721,7 +7679,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>Font size</value>
   </data>
   <data name="terminal.settings.fontsHint" feature="terminal" xml:space="preserve">
-    <value>Leave both blank (or 0) to follow the code font of the appearance section; a size of its own takes 8–32.</value>
+    <value>Leave a field blank to follow the code font of the appearance section; a size of its own takes 8-32.</value>
   </data>
   <data name="terminal.settings.shell" feature="terminal" xml:space="preserve">
     <value>Shell</value>
@@ -7813,17 +7771,23 @@ This folder is not a git repository. Run git init here?</value>
   <data name="tools.limits.section" feature="toolsLimits" xml:space="preserve">
     <value>Context footprint</value>
   </data>
-  <data name="tools.limits.bashCapture" feature="toolsLimits" xml:space="preserve">
-    <value>Command output kept (KB)</value>
+  <data name="tools.shell.path" feature="instruments" xml:space="preserve">
+    <value>Shell program for the shell tool</value>
   </data>
-  <data name="tools.limits.bashCaptureHint" feature="toolsLimits" xml:space="preserve">
-    <value>How much of one command's output is kept; the rest is dropped and the result says so. Default 512. Lower saves context, higher keeps more diagnostics — one build log can eat a turn's budget.</value>
+  <data name="tools.shell.pathHint" feature="instruments" xml:space="preserve">
+    <value>The shell a script-mode command runs in; leave it empty for the platform default (pwsh, then cmd on Windows; /bin/bash, then /bin/sh elsewhere). Unlike the terminal above, this is what the model's commands run in.</value>
   </data>
-  <data name="tools.limits.grepResults" feature="toolsLimits" xml:space="preserve">
-    <value>Search results (lines)</value>
+  <data name="tools.shell.ripgrep" feature="instruments" xml:space="preserve">
+    <value>ripgrep executable</value>
   </data>
-  <data name="tools.limits.grepResultsHint" feature="toolsLimits" xml:space="preserve">
-    <value>Matching lines one search returns; past it the result is cut and reports how many matched in all. Default 1000.</value>
+  <data name="tools.shell.ripgrepHint" feature="instruments" xml:space="preserve">
+    <value>An optional ripgrep binary that speeds up grep; leave it empty to use the built-in search engine.</value>
+  </data>
+  <data name="tools.shell.timeout" feature="instruments" xml:space="preserve">
+    <value>Command timeout (seconds)</value>
+  </data>
+  <data name="tools.shell.timeoutHint" feature="instruments" xml:space="preserve">
+    <value>Longest one shell call may run unless the model asks for less.</value>
   </data>
   <data name="tools.limits.ignoredDirectories" feature="toolsLimits" xml:space="preserve">
     <value>Directories a search skips</value>
@@ -7962,7 +7926,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>Update manifest URL</value>
   </data>
   <data name="updates.settings.manifestUrlHint" feature="updates" xml:space="preserve">
-    <value>A JSON manifest describing the latest version and packages of each channel. Leave it empty to disable update checks. A change applies to the next check.</value>
+    <value>A JSON manifest describing the latest version and packages of each channel, fixed by the build that ships this app. Update checks read it and cannot be pointed elsewhere.</value>
   </data>
   <data name="updates.settings.frequency" feature="updates" xml:space="preserve">
     <value>Check automatically</value>

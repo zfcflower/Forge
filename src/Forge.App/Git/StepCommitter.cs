@@ -603,30 +603,21 @@ internal sealed class StepCommitter : IStepCommitter
 /// Review preferences read at each step commit (the composition root hands in <see cref="Live"/>, so a change in settings
 /// applies to the next commit without a restart).
 /// </summary>
-/// <param name="SubAgentMode">The <c>reviewMode</c> is <c>subagent</c>; the <c>manual</c> mode never triggers automatic re-review.</param>
-/// <param name="AutoRereview">The <c>reviewAutoRereview</c> switch; on by default, and the switch that makes a committed fix start a delta re-review by itself.</param>
-internal readonly record struct StepReviewSettings(bool SubAgentMode, bool AutoRereview = false)
+/// <param name="AutoRereview">The <c>reviewAutoRereview</c> switch; on by default, and the only thing that decides whether a committed fix starts a delta re-review by itself.</param>
+internal readonly record struct StepReviewSettings(bool AutoRereview = false)
 {
-    /// <summary>The <c>reviewMode</c> token of the default mode: one read-only Reviewer pass per review.</summary>
-    internal const string SubAgentModeToken = "subagent";
-
-    /// <summary>The <c>reviewMode</c> token of the mode that only reviews by hand.</summary>
-    internal const string ManualModeToken = "manual";
-
     /// <summary>
     /// A committed fix is re-reviewed automatically (<c>reviewAutoRereview</c>, on by default): after the agent acted on a
     /// request-changes verdict and committed, one delta review of what changed is what says whether the findings are answered.
     /// It is the host's own review, not a hand-off asking the agent to start one, so it costs no turn.
     /// </summary>
-    public bool WantsAutoRereview => AutoRereview && SubAgentMode;
+    public bool WantsAutoRereview => AutoRereview;
 
     /// <summary>The live reader the composition root hands to <see cref="StepCommitter"/>.</summary>
     public static Func<StepReviewSettings> Live(Forge.App.Preferences.AppPreferences preferences)
     {
         ArgumentNullException.ThrowIfNull(preferences);
-        return () => new StepReviewSettings(
-            !string.Equals(preferences.ReviewMode, ManualModeToken, StringComparison.Ordinal),
-            preferences.ReviewAutoRereview);
+        return () => new StepReviewSettings(preferences.ReviewAutoRereview);
     }
 }
 

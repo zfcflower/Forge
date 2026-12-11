@@ -343,13 +343,11 @@ internal sealed partial class TerminalControl : Control
             : preferences?.CodeFontFamily ?? AppPreferences.DefaultCodeFontFamily;
 
     /// <summary>
-    /// The size the terminal draws with: its own <see cref="AppPreferences.TerminalFontSize"/> when one is set (0 means unset,
-    /// the preference clamps the rest to 8-32), the code font size otherwise.
+    /// The size the terminal draws with: its own <see cref="AppPreferences.TerminalFontSize"/> when one is set (null means
+    /// follow the code font), the code font size otherwise.
     /// </summary>
     internal static double FontSizeOf(AppPreferences? preferences) =>
-        preferences is { TerminalFontSize: > 0 } configured
-            ? configured.TerminalFontSize
-            : preferences?.CodeFontSize ?? AppPreferences.DefaultCodeFontSize;
+        preferences?.TerminalFontSize ?? preferences?.CodeFontSize ?? AppPreferences.DefaultCodeFontSize;
 
     private void UpdateMetrics()
     {

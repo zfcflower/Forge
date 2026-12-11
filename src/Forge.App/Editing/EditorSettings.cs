@@ -32,7 +32,6 @@ internal sealed class EditorSettings : ObservableObject
     private int indentationSize = AppPreferences.DefaultEditorIndentationSize;
     private bool tabsToSpaces = true;
     private string columnRulers = string.Empty;
-    private string theme = AppPreferences.DefaultEditorTheme;
 
     public EditorSettings(AppPreferences? preferences = null)
     {
@@ -56,7 +55,6 @@ internal sealed class EditorSettings : ObservableObject
         indentationSize = preferences.EditorIndentationSize;
         tabsToSpaces = preferences.EditorTabsToSpaces;
         columnRulers = preferences.EditorColumnRulers;
-        theme = preferences.EditorTheme;
     }
 
     /// <summary>The instance every editor reads; replaced once by the composition root.</summary>
@@ -247,43 +245,6 @@ internal sealed class EditorSettings : ObservableObject
     /// <summary>The ruler columns the editor draws; empty when the setting is blank.</summary>
     public IReadOnlyList<int> ColumnRulerColumns => AppPreferences.ParseRulers(columnRulers);
 
-    /// <summary><c>auto</c>, <c>light</c> or <c>dark</c>; the TextMate theme follows it.</summary>
-    public string Theme
-    {
-        get => theme;
-        set
-        {
-            var token = AppPreferences.ThemeToken(value);
-            if (Set(ref theme, token))
-            {
-                preferences?.EditorTheme = token;
-                OnPropertyChanged(nameof(ThemeIndex));
-            }
-        }
-    }
-
-    /// <summary>The theme picker's index: 0 follows the UI, 1 is light, 2 is dark.</summary>
-    public int ThemeIndex
-    {
-        get => theme switch
-        {
-            AppPreferences.EditorThemeLight => 1,
-            AppPreferences.EditorThemeDark => 2,
-            _ => 0,
-        };
-        set => Theme = value switch
-        {
-            1 => AppPreferences.EditorThemeLight,
-            2 => AppPreferences.EditorThemeDark,
-            _ => AppPreferences.EditorThemeAuto,
-        };
-    }
-
-    /// <summary>Whether the TextMate theme should be dark for <paramref name="uiIsDark"/>; the two fixed modes ignore the UI.</summary>
-    public bool IsDarkTheme(bool uiIsDark) => theme switch
-    {
-        AppPreferences.EditorThemeDark => true,
-        AppPreferences.EditorThemeLight => false,
-        _ => uiIsDark,
-    };
+    /// <summary>Whether the TextMate theme is the dark one: it follows the window's variant, with no choice of its own.</summary>
+    public bool IsDarkTheme(bool uiIsDark) => uiIsDark;
 }

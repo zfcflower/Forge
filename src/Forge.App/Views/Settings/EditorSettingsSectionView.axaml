@@ -1,0 +1,86 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Forge.App.Localization"
+             xmlns:settings="using:Forge.App.Settings"
+             xmlns:views="using:Forge.App.Views.Settings"
+             x:Class="Forge.App.Views.Settings.EditorSettingsSectionView"
+             x:DataType="settings:EditorSettingsSectionViewModel">
+  <UserControl.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+  </UserControl.Styles>
+  <!-- The editor section: every option is a live switch on the editor settings the open editors read, then the limits the
+       file viewers parse with. Both blocks write the live preferences. -->
+  <StackPanel Spacing="2">
+    <TextBlock Classes="caption"
+               Margin="0,0,0,6"
+               TextWrapping="Wrap"
+               Text="{Binding [editor.settings.hint], Source={x:Static loc:Loc.Instance}}"
+               AutomationProperties.AutomationId="editor-settings-hint" />
+    <CheckBox Content="{Binding [editor.settings.lineNumbers], Source={x:Static loc:Loc.Instance}}"
+              IsChecked="{Binding Editor.ShowLineNumbers, Mode=TwoWay}"
+              AutomationProperties.AutomationId="editor-settings-line-numbers" />
+    <CheckBox Content="{Binding [editor.settings.wordWrap], Source={x:Static loc:Loc.Instance}}"
+              IsChecked="{Binding Editor.WordWrap, Mode=TwoWay}"
+              AutomationProperties.AutomationId="editor-settings-word-wrap" />
+    <CheckBox Content="{Binding [editor.settings.spaces], Source={x:Static loc:Loc.Instance}}"
+              IsChecked="{Binding Editor.ShowSpaces, Mode=TwoWay}"
+              AutomationProperties.AutomationId="editor-settings-spaces" />
+    <CheckBox Content="{Binding [editor.settings.tabs], Source={x:Static loc:Loc.Instance}}"
+              IsChecked="{Binding Editor.ShowTabs, Mode=TwoWay}"
+              AutomationProperties.AutomationId="editor-settings-tabs" />
+    <CheckBox Content="{Binding [editor.settings.endOfLine], Source={x:Static loc:Loc.Instance}}"
+              IsChecked="{Binding Editor.ShowEndOfLine, Mode=TwoWay}"
+              AutomationProperties.AutomationId="editor-settings-eol" />
+    <CheckBox Content="{Binding [editor.settings.controlCharacters], Source={x:Static loc:Loc.Instance}}"
+              IsChecked="{Binding Editor.ShowControlCharacters, Mode=TwoWay}"
+              AutomationProperties.AutomationId="editor-settings-control" />
+    <CheckBox Content="{Binding [editor.settings.currentLine], Source={x:Static loc:Loc.Instance}}"
+              IsChecked="{Binding Editor.HighlightCurrentLine, Mode=TwoWay}"
+              AutomationProperties.AutomationId="editor-settings-current-line" />
+    <CheckBox Content="{Binding [editor.settings.scrollBelow], Source={x:Static loc:Loc.Instance}}"
+              IsChecked="{Binding Editor.ScrollBelowDocument, Mode=TwoWay}"
+              AutomationProperties.AutomationId="editor-settings-scroll-below" />
+    <CheckBox Content="{Binding [editor.settings.hyperlinks], Source={x:Static loc:Loc.Instance}}"
+              IsChecked="{Binding Editor.Hyperlinks, Mode=TwoWay}"
+              AutomationProperties.AutomationId="editor-settings-hyperlinks" />
+    <CheckBox Content="{Binding [editor.settings.folding], Source={x:Static loc:Loc.Instance}}"
+              IsChecked="{Binding Editor.AutoFolding, Mode=TwoWay}"
+              AutomationProperties.AutomationId="editor-settings-folding" />
+    <CheckBox Content="{Binding [editor.settings.inlayHints], Source={x:Static loc:Loc.Instance}}"
+              IsChecked="{Binding Editor.ShowInlayHints, Mode=TwoWay}"
+              AutomationProperties.AutomationId="editor-settings-inlay-hints" />
+    <CheckBox Content="{Binding [editor.settings.tabsToSpaces], Source={x:Static loc:Loc.Instance}}"
+              IsChecked="{Binding Editor.TabsToSpaces, Mode=TwoWay}"
+              AutomationProperties.AutomationId="editor-settings-tabs-to-spaces" />
+    <Grid ColumnDefinitions="150,*" Margin="0,6,0,0">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [editor.settings.indentation], Source={x:Static loc:Loc.Instance}}" />
+      <NumericUpDown Grid.Column="1"
+                     Minimum="1"
+                     Maximum="8"
+                     Value="{Binding Editor.IndentationSize, Mode=TwoWay}"
+                     AutomationProperties.AutomationId="editor-settings-indentation" />
+    </Grid>
+    <Grid ColumnDefinitions="150,*" Margin="0,3">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [editor.settings.rulers], Source={x:Static loc:Loc.Instance}}" />
+      <StackPanel Grid.Column="1" Spacing="2">
+        <TextBox MinWidth="170"
+                 HorizontalAlignment="Left"
+                 Text="{Binding Editor.ColumnRulers, Mode=TwoWay}"
+                 AutomationProperties.AutomationId="editor-settings-rulers" />
+        <TextBlock Classes="caption"
+                   TextWrapping="Wrap"
+                   Text="{Binding [editor.settings.rulersHint], Source={x:Static loc:Loc.Instance}}" />
+      </StackPanel>
+    </Grid>
+
+    <!-- The file viewers' limits: what a preview parses, how much of a notebook output is kept, how large an image may be. -->
+    <TextBlock Classes="h2"
+               Margin="0,18,0,0"
+               Text="{Binding [files.preview.settings.sectionTitle], Source={x:Static loc:Loc.Instance}}" />
+    <views:FilesSettingsSectionView DataContext="{Binding Files}" />
+  </StackPanel>
+</UserControl>
