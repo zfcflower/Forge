@@ -460,7 +460,7 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
         }
     }
 
-    /// <summary>The result split into the tool's own text and the harness's <c>[calls]</c> / <c>[changed]</c> blocks.</summary>
+    /// <summary>The result split into the tool's own text and the harness's <c>[calls …]</c> / <c>[changed N files]</c> blocks.</summary>
     private ScriptReport Report => report ??= ScriptReport.Parse(ResultDisplay ?? string.Empty);
 
     /// <summary>A finished script whose result carries the harness's blocks: its card shows their counts instead of a line of code.</summary>
@@ -497,7 +497,7 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
 
     /// <summary>"Not ok N · " ahead of the card's counts when some of the script's calls did not succeed; empty otherwise.</summary>
     public string ScriptFailedStat => HasScriptStats && Report.CallsNotOk > 0
-        ? SessionStrings.TurnScriptStatFailed(TextFormat.Number(Math.Max(Report.CallsNotOk, Report.Failed.Count))) + " · "
+        ? SessionStrings.TurnScriptStatFailed(TextFormat.Number(Report.CallsNotOk)) + " · "
         : string.Empty;
 
     /// <summary>The non-script result layout: a label over the tool's text.</summary>

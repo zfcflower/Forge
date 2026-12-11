@@ -720,10 +720,11 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         return WithLedger(run, content, isError);
     }
 
-    /// <summary>A script's result with its call ledger appended: whichever way the run ended, the calls that already
-    /// happened are named, so a failed script never hides the edits it made before failing.</summary>
+    /// <summary>A script's result with its call ledger as the result's footer: whichever way the run ended, the calls that
+    /// already happened are named, so a failed script never hides the edits it made before failing. A footer, not text, so
+    /// the loop's spill leaves the ledger whole.</summary>
     private static ToolResult WithLedger(ExtensionRun run, string content, bool isError) =>
-        new(run.Ledger?.AppendTo(content) ?? content, isError);
+        new ToolResult(content, isError) { Footer = run.Ledger?.Footer() };
 
     /// <summary>Runs one contributed command in its plugin's worker after the main program's approval path allows a
     /// main-program-confirmed <see cref="ToolSideEffect.Execute"/> call.</summary>
@@ -1927,14 +1928,17 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
     private static Task AnswerInnerCallAsync(
         IpcPeer active, long requestId, ExtensionRun run, BoundToolCall call, string content, InnerCallOutcome outcome)
     {
+        var number = 0;
         if (run.Ledger is { } ledger)
         {
             var inner = new InnerToolCall(call.Name, call.ArgumentsJson, outcome, content);
-            ledger.Add(inner);
+            number = ledger.Add(inner);
             run.Context.InnerCalls?.Invoke(inner);
         }
 
-        return RespondToolOutputAsync(active, requestId, content, isError: outcome != InnerCallOutcome.Ok);
+        // The number the ledger gave the call travels back with its result, so a script's log header and the ledger name
+        // the same call by the same number.
+        return RespondToolOutputAsync(active, requestId, content, isError: outcome != InnerCallOutcome.Ok, number);
     }
 
     /// <summary>Reads a run-bound <c>host.tool_call</c> (<see cref="HostToolCallForward"/>). A call whose payload does
@@ -2272,7 +2276,12 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
             : $"The script was stopped after {Seconds(budget)} s (run_code timeout). Narrow the work, raise timeout_seconds, or split it into several calls.";
 
     private static Task RespondToolOutputAsync(IpcPeer active, long requestId, string content, bool isError) =>
-        active.IsClosed ? Task.CompletedTask : RespondAsync(active, requestId, content, isError);
+        RespondToolOutputAsync(active, requestId, content, isError, index: 0);
+
+    /// <summary>Answers one nested call with the number the run's ledger gave it; <paramref name="index"/> is 0 only for a
+    /// reply that answers no numbered call at all.</summary>
+    private static Task RespondToolOutputAsync(IpcPeer active, long requestId, string content, bool isError, int index) =>
+        active.IsClosed ? Task.CompletedTask : RespondAsync(active, requestId, content, isError, index);
 
     private static Task RespondErrorAsync(IpcPeer active, long requestId, string code, string message) =>
         active.IsClosed ? Task.CompletedTask : RespondErrorCoreAsync(active, requestId, code, message);
@@ -2291,11 +2300,11 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         }
     }
 
-    private static async Task RespondAsync(IpcPeer active, long requestId, string content, bool isError)
+    private static async Task RespondAsync(IpcPeer active, long requestId, string content, bool isError, int index)
     {
         try
         {
-            await active.RespondAsync(requestId, new Sdk.ToolResult(content ?? string.Empty, isError), CancellationToken.None)
+            await active.RespondAsync(requestId, new Sdk.ToolResult(content ?? string.Empty, isError, index), CancellationToken.None)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IpcConnectionClosedException or IOException or ObjectDisposedException

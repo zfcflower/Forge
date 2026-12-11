@@ -310,7 +310,7 @@ internal static class RunCodeDescription
         ("Tools.List()", "the names this script may call"),
         ("""Tools.Describe("name")""", "one tool's side effect, description and schema; snake_case tool name, synchronous"),
         ("Tools.Json<T>(jsonText)", "parse JSON text into T"),
-        ("Log(value)", "appended to the result"),
+        ("Log(value)", "one output block: a header naming it, then the value"),
         ("Cancellation", "cancelled when the run times out; call ThrowIfCancellationRequested() in long loops"),
     ];
 
@@ -369,8 +369,10 @@ internal static class RunCodeDescription
             .Append(" chars (a direct `Read`/`Grep` answers inside the session's own budget instead); long outputs (including `Log`) spill whole to an artifact up to ")
             .Append(execution.MaxResultChars.ToString(CultureInfo.InvariantCulture))
             .Append(" chars (head+tail inline, `read_artifact` for the rest).\n");
+        text.Append("Output: the result is `[result]` followed by the returned value, and every `Log(x)` appends one block - a header `[log output block N · …]` and then the value, N counting Log calls in print order. ")
+            .Append("The header names the call that produced the value (`#3 grep src`, the same number the ledger prints) when x is a tool result, and otherwise echoes your argument as written - so `Log(hits)` shows `hits`, while `Log(await Grep(...))` shows the call: log the call, or name the variable after it, when a reader must tell two similar results apart.\n");
         text.Append("Errors/ledger: any compile or unhandled runtime error aborts the script; failed or denied inner calls throw `ToolCallException` (catch to continue). ")
-            .Append("Runs that call tools end with a `[calls]` ledger (up to 50 lines) of what landed. Cannot nest inside another script or plugin callback.\n");
+            .Append("A run that calls tools ends with `[calls N total, M failed (#k)]` and one `#k name · outcome · subject — detail` line per call (failures always listed, up to 50 lines), then `[changed N files]` when the working tree changed. Cannot nest inside another script or plugin callback.\n");
         text.Append("Never callable from a script: the harness's own tools (session, agent tree, code mode itself, retrieval), spec tools, `git_diff`, git write tools, review-comment tools and extension authoring tools.\n");
         return text.ToString();
     }

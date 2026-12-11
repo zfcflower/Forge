@@ -70,7 +70,7 @@ internal static class ScriptSourceBuilder
         // members are exactly this run's.
         builder.Append("    private ").Append(ScriptArtifact.DefaultEntryPointType)
             .Append("(global::Forge.Scripting.ScriptGlobals globals)\n")
-            .Append("        : base(globals.Tools, globals.Log, globals.Cancellation)\n    {\n    }\n\n");
+            .Append("        : base(globals)\n    {\n    }\n\n");
 
         builder.Append("    internal static async global::System.Threading.Tasks.Task<object?> ")
             .Append(ScriptArtifact.DefaultEntryPointMethod)

@@ -33,7 +33,7 @@ File apps cannot call Forge tools directly: let `run_code` gather inputs into `.
 4. **Verify SDK ≥ 10 once**: `dotnet --version` in the workspace must be 10+ (`global.json` may pin older). If unavailable, use built-in tools if sufficient or report missing .NET 10+ SDK — never fall back to python or node.
 5. **State side effects before running**: running apps are unrestricted (paths, processes, network) and only prompt for approval if the command line names an out-of-workspace path. State in 1–2 lines what the script reads, writes, deletes, and calls; if the user declines approval, stop and ask.
 6. **Prefer BCL over NuGet**: if using `#:package Name@1.2.3`, name the package and version before running.
-7. **Fail visibly & print only the answer**: return non-zero on failure (`return 1;`). Changed workspace files are reported automatically as `[changed]`. Do not print secrets or whole files.
+7. **Fail visibly & print only the answer**: return non-zero on failure (`return 1;`). Changed workspace files are reported automatically as a `[changed N files]` block. Do not print secrets or whole files.
 8. **Clean up**: delete one-off scripts after use; keep reusable ones and report their path.
 
 ## Directives

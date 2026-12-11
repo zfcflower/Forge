@@ -34,6 +34,18 @@ public sealed class ScriptBuiltInCallsTests
 
     private static ToolDeclaration Declared(string name) => new(name, name, "{}", Forge.Plugin.Sdk.ToolSideEffect.Write);
 
+    /// <summary>A host that numbers its answers the way the main program numbers calls, so a header can name one.</summary>
+    private sealed class NumberedHost : IHostFacade
+    {
+        private int count;
+
+        public Task<HostToolResult> CallToolAsync(string name, JsonElement arguments, CancellationToken ct)
+        {
+            var number = Interlocked.Increment(ref count);
+            return Task.FromResult(new HostToolResult("answer " + number, Index: number));
+        }
+    }
+
     /// <summary>A host whose answer is as long as a tool's own budget allows, so the script-side cut is what shows.</summary>
     private sealed class LongAnswerHost(int length) : IHostFacade
     {
@@ -59,7 +71,7 @@ public sealed class ScriptBuiltInCallsTests
             new CodeExecutionOptions());
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("cut at 32000", result.Content);
+        Assert.Equal("[result]\ncut at 32000", result.Content);
     }
 
     // forge-script-runtime/R6: the facade's JSON helpers are reached as `Tools.Json<T>(...)`, i.e. through an *instance*
@@ -78,7 +90,7 @@ public sealed class ScriptBuiltInCallsTests
             []);
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("1|2|3", result.Content);
+        Assert.Equal("[result]\n1|2|3", result.Content);
     }
 
     // forge-script-runtime/R6
@@ -105,7 +117,7 @@ public sealed class ScriptBuiltInCallsTests
             [Declared("edit"), Declared("shell"), Declared("grep"), Declared("read"), Declared("find"), Declared("web_fetch"), Declared("web_search"), Declared("ls")]);
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("edit ok|shell ok", result.Content);
+        Assert.Equal("[result]\nedit ok|shell ok", result.Content);
         Assert.Equal(
             [
                 ("edit", """{"path":"src/a.cs","old_string":"maxAttempts: 3","new_string":"maxAttempts: 5"}"""),
@@ -220,7 +232,10 @@ public sealed class ScriptBuiltInCallsTests
             []);
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("done\n[log]\n" + new string('a', 30_000) + "\ntail", result.Content);
+        Assert.Equal(
+            "[result]\ndone\n\n[log output block 1 · new string('a', 30_000)]\n" + new string('a', 30_000)
+            + "\n\n[log output block 2 · \"tail\"]\ntail",
+            result.Content);
     }
 
     /// <summary>
@@ -246,7 +261,70 @@ public sealed class ScriptBuiltInCallsTests
         Assert.False(result.IsError, result.Content);
         Assert.True(result.Content.Length <= options.MaxResultChars, result.Content.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
         Assert.Contains("result truncated", result.Content, StringComparison.Ordinal);
-        Assert.EndsWith("\n[log]\nfirst line\ntail", result.Content, StringComparison.Ordinal);
+        Assert.StartsWith("[result]\n", result.Content, StringComparison.Ordinal);
+        Assert.EndsWith(
+            "\n[log output block 1 · \"first line\"]\nfirst line\n\n[log output block 2 · \"tail\"]\ntail",
+            result.Content,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A logged tool result names the call that returned it - the same number the run's call ledger prints - so two similar
+    /// results stay apart; a value that is no longer that exact text (or was never a tool result) falls back to the argument as
+    /// the script wrote it, which is the only other fact there is.
+    /// </summary>
+    // forge-script-runtime/R7
+    [Fact]
+    public async Task A_logged_tool_result_names_its_call_and_anything_else_names_the_expression()
+    {
+        var result = await RunAsync(
+            """
+            var first = await Tools.Call("read", new { path = "src/a.cs" });
+            Log(first);
+            var second = await Tools.Call("read", new { path = "src/b.cs" });
+            Log(second + "!");
+            Log("step done");
+            return "ok";
+            """,
+            new NumberedHost(),
+            [Declared("read")]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(
+            "[result]\nok\n\n"
+            + "[log output block 1 · #1 read src/a.cs]\nanswer 1\n\n"
+            + "[log output block 2 · second + \"!\"]\nanswer 2!\n\n"
+            + "[log output block 3 · \"step done\"]\nstep done",
+            result.Content);
+    }
+
+    /// <summary>
+    /// A header stays one line whatever the argument looked like in the source: newlines and runs of spaces fold to one space
+    /// and a long expression is cut, because a header names a block and must not become a second copy of the script.
+    /// </summary>
+    // forge-script-runtime/R7
+    [Fact]
+    public async Task A_block_header_folds_and_cuts_the_expression_it_names()
+    {
+        var folded = await RunAsync(
+            """
+            Log("first" +
+                "second");
+            return "ok";
+            """,
+            new RecordingHost(),
+            []);
+
+        Assert.False(folded.IsError, folded.Content);
+        Assert.Equal("[result]\nok\n\n[log output block 1 · \"first\" + \"second\"]\nfirstsecond", folded.Content);
+
+        var literal = new string('a', 130);
+        var cut = await RunAsync("Log(\"" + literal + "\");\nreturn \"ok\";", new RecordingHost(), []);
+
+        Assert.False(cut.IsError, cut.Content);
+        Assert.Equal(
+            "[result]\nok\n\n[log output block 1 · \"" + new string('a', 119) + "…]\n" + literal,
+            cut.Content);
     }
 
     /// <summary>
@@ -282,7 +360,7 @@ public sealed class ScriptBuiltInCallsTests
             host,
             [Declared("echo")]);
         Assert.False(valueResult.IsError, valueResult.Content);
-        Assert.Equal("echo ok", valueResult.Content);
+        Assert.Equal("[result]\necho ok", valueResult.Content);
         Assert.Equal([("echo", """{"x":7}""")], host.Calls);
 
         var voidResult = await RunWithCompilerAsync(
@@ -291,7 +369,7 @@ public sealed class ScriptBuiltInCallsTests
             host,
             []);
         Assert.False(voidResult.IsError, voidResult.Content);
-        Assert.Equal("null\n[log]\nside-effect", voidResult.Content);
+        Assert.Equal("[result]\nnull\n\n[log output block 1 · \"side-effect\"]\nside-effect", voidResult.Content);
     }
 
     // forge-script-runtime/R6
@@ -327,7 +405,7 @@ public sealed class ScriptBuiltInCallsTests
             });
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("{\"tag\":\"first\"}|{\"tag\":\"queued\"}", result.Content);
+        Assert.Equal("[result]\n{\"tag\":\"first\"}|{\"tag\":\"queued\"}", result.Content);
     }
 
     private sealed class GatedHost(TaskCompletionSource firstEntered, TaskCompletionSource releaseFirst) : IHostFacade

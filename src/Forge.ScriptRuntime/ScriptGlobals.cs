@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
+using Forge.Plugin.Sdk;
 
 namespace Forge.Scripting;
 
@@ -10,6 +12,7 @@ namespace Forge.Scripting;
 public class ScriptGlobals
 {
     private readonly Action<object?> log;
+    private int blocks;
 
     /// <summary>Public, and not sealed, so the compiled script type (a separate assembly) can derive from it and see
     /// <c>Tools</c>, <c>Log</c> and <c>Cancellation</c> as its own members, exactly as the old script engine exposed them.</summary>
@@ -22,11 +25,39 @@ public class ScriptGlobals
         Cancellation = cancellation;
     }
 
+    /// <summary>Carries one run's members into the compiled script type. The block counter starts at zero for that
+    /// instance, which is why the copy is made once per run.</summary>
+    protected ScriptGlobals(ScriptGlobals source)
+        : this(source.Tools, source.log, source.Cancellation)
+    {
+    }
+
     public ToolsFacade Tools { get; }
 
     public CancellationToken Cancellation { get; }
 
-    public void Log(object? value) => log(value);
+    /// <summary>
+    /// Appends one output block to the result: a header naming the block (its number in print order, and the call it holds
+    /// when the value is one a tool call returned) followed by the value's own text. The header is what lets a reader tell two
+    /// similar results apart, so it names the call rather than the expression when both are known.
+    /// </summary>
+    /// <param name="value">The value to print.</param>
+    /// <param name="expression">The argument as the script wrote it, filled in by the compiler.</param>
+    public void Log(object? value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string? expression = null)
+    {
+        var number = Interlocked.Increment(ref blocks);
+        log(string.Create(
+            CultureInfo.InvariantCulture,
+            $"[log output block {number} · {Label(value, expression)}]\n{value?.ToString() ?? "null"}"));
+    }
+
+    /// <summary>The call a value came from (<c>#4 read src/a.cs</c>), else the argument's own source text; see
+    /// <see cref="ToolsFacade.CallLabel"/>. Both are written as one bounded line, the same rule the call ledger follows.</summary>
+    private string Label(object? value, string? expression) => Tools.CallLabel(value) ?? Expression(expression);
+
+    private static string Expression(string? expression) => string.IsNullOrWhiteSpace(expression)
+        ? "(no expression)"
+        : ToolCallSubject.OneLine(expression);
 
     // The built-in tools as one-line calls, so a single edit in a script is no longer than the direct call it replaces:
     // `await Edit("a.cs", "3", "5")`. Fixed text (no per-run generation), so the run_code description and the compile cache
@@ -53,14 +84,21 @@ public class ScriptGlobals
     public Task<string> Delete(string path, bool recursive = false, bool includeIgnored = false) =>
         Call("delete", ("path", path), ("recursive", recursive ? true : null), ("include_ignored", includeIgnored ? true : null));
 
-    public Task<string> Ls(string? path = null, int? depth = null, int? limit = null, bool includeIgnored = false) =>
-        Call("ls", ("path", path), ("depth", depth), ("limit", limit), ("include_ignored", includeIgnored ? true : null));
+    public Task<string> Ls(string? path = null, int? depth = null, int? limit = null, int? totalChars = null, bool includeIgnored = false) =>
+        Call(
+            "ls",
+            ("path", path),
+            ("depth", depth),
+            ("limit", limit),
+            ("total_chars", totalChars),
+            ("include_ignored", includeIgnored ? true : null));
 
     public Task<string> Find(
         string glob,
         string? path = null,
         int? depth = null,
         int? limit = null,
+        int? totalChars = null,
         bool includeIgnored = false) =>
         Call(
             "find",
@@ -68,6 +106,7 @@ public class ScriptGlobals
             ("path", path),
             ("depth", depth),
             ("limit", limit),
+            ("total_chars", totalChars),
             ("include_ignored", includeIgnored ? true : null));
 
     public Task<string> Grep(

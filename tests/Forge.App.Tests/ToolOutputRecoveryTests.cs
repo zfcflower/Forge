@@ -65,7 +65,13 @@ public sealed class ToolOutputRecoveryTests
         return string.Join('\n', message.Content.OfType<ToolResultBlock>().SelectMany(block => block.Blocks).OfType<TextBlock>().Select(text => text.Text));
     }
 
-    private static async Task<CapturingProvider> RunAsync(string workspace, IArtifactStore artifacts, ITool tool, AgentOptions options, string arguments = "{}")
+    private static async Task<CapturingProvider> RunAsync(
+        string workspace,
+        IArtifactStore artifacts,
+        ITool tool,
+        AgentOptions options,
+        string arguments = "{}",
+        params ITool[] alsoHeld)
     {
         var provider = new CapturingProvider(index => index == 1
             ? new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", tool.Definition.Name, arguments)])
@@ -73,7 +79,7 @@ public sealed class ToolOutputRecoveryTests
         var host = new AgentHost(new AgentHostOptions
         {
             Providers = _ => provider,
-            Tools = [tool],
+            Tools = [tool, .. alsoHeld],
             Layers = new PromptLayers("sys", null, null),
             Artifacts = artifacts,
             Options = options,
@@ -518,6 +524,71 @@ public sealed class ToolOutputRecoveryTests
             Assert.False(rest.IsError);
             var first = rest.Content.Split('\n').Single(entry => entry.StartsWith("1→", StringComparison.Ordinal));
             Assert.EndsWith("yyyyyyyyyy", first, StringComparison.Ordinal);
+        }
+        finally
+        {
+            TempDirectories.Delete(directory);
+        }
+    }
+
+    /// <summary>
+    /// A script's call ledger is harness annotation, not tool output: a result long enough to spill keeps it whole after the
+    /// receipt, so the calls that did not succeed - the lines a reader needs - are never the ones a preview cuts.
+    /// </summary>
+    // forge-core/R7, forge-host-client/R8
+    [Fact]
+    public async Task A_spilled_script_result_keeps_its_whole_call_ledger_after_the_receipt()
+    {
+        var directory = TempDirectories.Create("forge-spill-ledger");
+        try
+        {
+            var artifacts = TempDirectories.Own(directory, FileArtifactStore.ForDataDirectory(directory));
+            var text = string.Concat(Enumerable.Range(1, 6000).Select(index => $"row {index:D5}\n"));
+            var echo = new RunCodeEndToEndTests.RecordingTool("echo", ToolSideEffect.ReadOnly, arguments => "echo:" + arguments);
+            var (host, client) = await FakeExtensionHost.ConnectAsync(
+                async run =>
+                {
+                    try
+                    {
+                        await run.CallAsync("echo", """{"path":"src/secret.cs"}""");
+                    }
+                    catch (Exception)
+                    {
+                        // The denied call throws where the script called it; the run goes on and returns its answer.
+                    }
+
+                    await run.CallAsync("echo", """{"path":"src/a.cs"}""");
+                    return new Forge.Plugin.Sdk.CodeExecutionResult(text);
+                },
+                (request, _) => ValueTask.FromResult(
+                    request.ArgumentsJson.Contains("secret", StringComparison.Ordinal)
+                        ? ApprovalDecision.Deny
+                        : ApprovalDecision.Allow));
+            await using (host)
+            await using (client)
+            {
+                var runCode = client.CreateRunCodeTool(new RunCodeEndToEndTests.Registry(echo));
+
+                var provider = await RunAsync(
+                    directory,
+                    artifacts,
+                    runCode,
+                    new AgentOptions(),
+                    """{"code":"await Tools.Call(\"echo\", new { path = \"src/a.cs\" });"}""",
+                    echo);
+
+                var note = ToolResultText(provider.Requests[1]);
+
+                // Spilled, and the ledger survived the cut: the header's count, the number of the call that did not succeed,
+                // and that call's line are all after the receipt, in call order.
+                Assert.True(SpillNote.TryParse(note, out _, out _), note);
+                Assert.EndsWith(
+                    "[calls 2 total, 1 denied (#1)]\n"
+                    + "#1 echo · denied · src/secret.cs — The main program denied 'echo'.\n"
+                    + "#2 echo · ok · src/a.cs",
+                    note,
+                    StringComparison.Ordinal);
+            }
         }
         finally
         {

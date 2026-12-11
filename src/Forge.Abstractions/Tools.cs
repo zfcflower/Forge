@@ -33,6 +33,13 @@ public sealed record ToolResult(IReadOnlyList<ContentBlock> Blocks, bool IsError
     /// <summary>The tool's own words, without a placeholder for its images; see <see cref="ToolResultBlocks.TextOnly"/>.</summary>
     public string Text => ToolResultBlocks.TextOnly(Blocks);
 
+    /// <summary>
+    /// Harness-written notes about the call itself - a script's call ledger, the files a command changed - carried outside the
+    /// tool's text so the loop's spill leaves them whole: they describe what happened, which a preview cut may not drop. The
+    /// loop appends them after the tool's own text (and after a spill receipt); null when the harness has nothing to add.
+    /// </summary>
+    public string? Footer { get; init; }
+
     /// <summary>Whether the result carries a picture, without building a list of them.</summary>
     public bool HasImages => ToolResultBlocks.HasImage(Blocks);
 

@@ -634,7 +634,7 @@ public sealed class TurnLedgerLoopTests : IDisposable
         // The model is told too, at the end of the command's own output: it does not depend on what the program printed.
         var result = Assert.Single(provider.Requests[1].Messages.Last(message => message.Role == MessageRole.Tool)
             .Content.OfType<ToolResultBlock>());
-        Assert.Equal("exit 0\n[changed] 2\na.txt\ngen/b.txt\n", Assert.IsType<TextBlock>(Assert.Single(result.Blocks)).Text);
+        Assert.Equal("exit 0\n\n[changed 2 files]\n- a.txt\n- gen/b.txt", Assert.IsType<TextBlock>(Assert.Single(result.Blocks)).Text);
     }
 
     // forge-core/R12

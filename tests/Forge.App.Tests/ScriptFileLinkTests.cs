@@ -33,7 +33,7 @@ public sealed class ScriptFileLinkTests : IDisposable
         var ledger = new RunLedger();
         ledger.Add(new InnerToolCall("read", JsonSerializer.Serialize(new { path = file }), InnerCallOutcome.Ok, "1→class Notes { }"));
         var row = new ToolRowViewModel("run_code", """{"code":"return 1;"}""");
-        row.Complete(new ToolResult(ledger.AppendTo("1")));
+        row.Complete(new ToolResult("1\n\n" + ledger.Footer()));
 
         var previous = EditorFileOpener.Handler;
         string? edited = null;

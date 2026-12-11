@@ -12,6 +12,10 @@ internal sealed class ScriptLog(int limit)
     private readonly Lock gate = new();
     private bool truncated;
 
+    /// <summary>Appends one block. Blocks are separated by a blank line: each one starts with its own header, and the reader
+    /// must see where the block begins instead of only where the previous body stopped.</summary>
+    private const string Gap = "\n\n";
+
     public void Write(object? value)
     {
         var line = value?.ToString() ?? "null";
@@ -24,14 +28,14 @@ internal sealed class ScriptLog(int limit)
             }
 
             var room = limit - buffer.Length;
-            if (line.Length > room)
+            if (line.Length + Gap.Length > room)
             {
-                buffer.Append(line, 0, room);
+                buffer.Append(line, 0, Math.Min(line.Length, room));
                 truncated = true;
                 return;
             }
 
-            buffer.Append(line).Append('\n');
+            buffer.Append(line).Append(Gap);
         }
     }
 
