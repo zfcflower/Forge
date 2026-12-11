@@ -1110,6 +1110,18 @@ internal static class MarkdownBlockParser
                     sb.Append(c);
                     i++;
                     break;
+                case '&':
+                    // A character reference is one character to the reader, not five (see MarkdownEntities).
+                    if (MarkdownEntities.TryDecode(s.AsSpan(), i, end, out var reference, out var referenceLength))
+                    {
+                        sb.Append(reference);
+                        i += referenceLength;
+                        continue;
+                    }
+
+                    sb.Append(c);
+                    i++;
+                    break;
                 case '`':
                     i = CodeSpan(s, i, end, sb, o);
                     break;

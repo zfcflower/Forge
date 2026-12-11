@@ -25,6 +25,7 @@ parent: forge-app
 - **R12** 「新建工作区」点完后不再有第二次确认:是否建根会话只由弹窗里的开关决定。(manual)
 - **R13** 子 Agent 结束不发任何通知,成功、失败与停止一样:终局只体现在孩子标签的状态行与树行的状态点上,原因在轮卡脚注,不进状态行备注。
 - **R14** 同一工作树上有别的活跃根/用户驱动会话时,每个请求的动态尾加一行声明它;只提醒,不阻止写入、不做文件租约。
+- **R15** Markdown 文本里的 HTML 字符引用解成它代表的字符(`&nbsp;` 是普通空格);代码、围栏与数学里保持字面,认不出的引用也保持字面。
 
 ## 关键决策
 
@@ -115,6 +116,7 @@ parent: forge-app
   - **子 Agent 转录只折叠、没有卡头**(`CollapseOlderTurns`:只展开最新轮):折叠/展开的把手是**轮末行**——数字垫底里多一枚折叠箭头(`turn-divider-toggle`,可点、`Cursor=Hand`、读屏名「折叠本轮/展开本轮」),点它把这一轮的块行收起或放回(脚注与轮末行始终在);主会话的轮末行没有箭头。`AgentTurnCompleted` 是实例累计用量,卡上显示本轮差值(五字段,含 1h 写),root 的差值落在**轮自己的卡**(`turnCard`,轮开始时记住)而非 `Transcript.Current`——Background flush 迟于下一轮 BeginTurn 到达时不得把上一轮的 token 误投给新卡;子 Agent 用 `AgentSubAgentFinished` 的本 run 用量;未上报一律「—」。**展开的思考区**用 `StreamFollow`(附加行为)让内层滚动条贴底跟随数据流(用户上滚即停、回底恢复,池化复用时随 DataContext 重置);思考正文与工具输出的展开体左缩进与各自伸缩标题对齐。折叠时标题「思考」(与折叠摘要)取 `TextSecondaryBrush`:它是低声标题,不是可跟进的链接——`Button.link TextBlock` 会把品牌色灌给子文本,所以 `Resources/Controls.axaml` 在那条之后补了 `Button.link TextBlock.thinking-line`。
 
 **聊天 Markdown 渲染。** 助手回复按 Markdown 渲染(标题、段落、列表与任务项、引用、表格、分隔线、链接、围栏代码块),复用 diff 预览与计划面板的同一套 `MarkdownBlockParser`/`MarkdownRenderer`/`Resources/MarkdownStyles.axaml`;用户消息仍按纯文本渲染。渲染是**增量**的:`TurnTextViewModel` 持纯状态机 `Changes/Markdown/StreamingMarkdown`(无 Avalonia 依赖,可单独测),把回复切成「已定稿块前缀 + 未定稿区」;定稿边界是**围栏代码块之外**的最后一个空行,前缀只追加、永不重排。
+  - **HTML 字符引用(`MarkdownEntities`,R15)。** 行内文本里 `&amp;` 这类引用在解析时就解成字符,所以悬停卡片(见 forge-app-editor「悬停卡片」)、回复、计划摘要与 diff 预览读到的是排版后的字。表只有六条(XML 的 `lt`/`gt`/`amp`/`quot`/`apos` 加 `nbsp`)加数字引用(`&#160;`、`&#x41;`),因为到达这个渲染器的只有这几条;搬一整份 HTML5 实体表等于为一个不存在的输入再写一遍 HTML。`&nbsp;` 与 `&#160;` 都落成**普通空格**:卡片自己决定换行点,不换行空格会把这个决定偷走。未知引用、`&` 后面先遇到空格或第二个 `&`、以及控制字符与孤立代理项的数字引用一律保持字面,所以散文里的 `AT&T`、半截的 `&nbs` 不会被改写。代码段与围栏走各自的路(`CodeSpan`/`MdBlock.Text`),不解;数学同理。`&amp;lt;` 只解一次——纯文本分支(`EditorLspMarkup.ToPlain`)用同一份表一次扫完,不是链式 `Replace`(链式会把 `&amp;lt;` 解成 `<`)。
   - 还能被后续行延长的块(列表、缩进代码、未闭合的 HTML 注释)由**边界之后的第一行**决定:仍是同类列表项 / 仍缩进 ≥4 才留在未定稿区继续长,否则照常定稿;后续内容还没到时先不决定,所以松列表不会在中间被切成两个列表,而结尾段落一开始写、列表当帧就定稿。围栏代码块与 YAML front matter 解析完即闭合。未定稿区每帧整体重解析:末尾块若仍是同一段落/标题,只换 `Inlines`(不建控件、不动兄弟节点);若仍是同一围栏代码块,只换 `Text`;列表与表格就地生长:来自**已结束行**的表格行、以及后面已有一项从已结束行开始的列表项保留原控件,只重建其后的部分;引用与类型变了的块才重建该块及其后缀。正在写的行若以半个代理对结尾(emoji 跨 delta),那半个字符先不显示。
   - **嵌套深度上限。** 引用/列表项与行内强调、链接标签的嵌套最多 32 层(`MarkdownBlockParser.MaxNesting`),超出的部分按纯文本保留;数学公式解析另有 40 层与 4000 字符上限(`MathLayout`)。解析器与遍历其结果的渲染器按层递归,栈溢出无法捕获、会直接结束进程。
   - 超过 4096 字的单段落按行收口成若干已定稿块,避免每帧对整段做内联解析与文本整形;`Complete()` 再把全文解析一次并与 `stable + live` 逐块比较 `(Kind, StartLine, EndLine)`,不一致就以整篇为准整体替换一次控件树——**最终渲染恒等于「对全文做一次块解析」**。分片解析传 `top: false`(块解析器的 `Parse` 多一个 `bool top = true` 形参),否则以 `---` 开头的分片会被当成 YAML front matter 吞成代码块。flush 仍走 `FrameCoalescer`,状态机与控件都在 UI 线程,不加锁。
