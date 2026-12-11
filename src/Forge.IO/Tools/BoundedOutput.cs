@@ -47,4 +47,38 @@ internal static class BoundedOutput
 
         return text.ToString();
     }
+
+    /// <summary>
+    /// One line cut to <paramref name="maxRunes"/> code points, in the unit a continuation column counts in: a UTF-16 index
+    /// would point the continuation at the wrong place on any line holding an emoji or a character outside the basic plane, and
+    /// would cut a surrogate pair in half. Null when the line fits. This is the one place that knows how a line is cut, so
+    /// every line-oriented tool that has to name where the rest of a line lives cuts the same way.
+    /// </summary>
+    /// <param name="Prefix">The characters kept, always ending on a whole code point.</param>
+    /// <param name="PrefixRunes">How many code points the prefix holds - the column to continue from.</param>
+    /// <param name="OmittedRunes">How many code points the marker says were left out.</param>
+    public static (string Prefix, int PrefixRunes, int OmittedRunes)? CutLine(string text, int maxRunes)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        // UTF-16 units are never fewer than code points, so a short-enough string is short enough in either unit: the scan
+        // below only runs for the rare long line instead of once per match of every answer.
+        if (text.Length <= maxRunes)
+        {
+            return null;
+        }
+
+        var total = 0;
+        var cutAt = -1;
+        for (var index = 0; index < text.Length;)
+        {
+            index += index + 1 < text.Length && char.IsSurrogatePair(text[index], text[index + 1]) ? 2 : 1;
+            total++;
+            if (total == maxRunes)
+            {
+                cutAt = index;
+            }
+        }
+
+        return total <= maxRunes ? null : (text[..cutAt], maxRunes, total - maxRunes);
+    }
 }
