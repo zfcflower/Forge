@@ -225,6 +225,28 @@ internal sealed record AgentRuntimeServices(
     public IReadOnlyList<ITool> FileTools { get; set; } = [];
 
     /// <summary>
+    /// The repository map (<c>repo_map</c>): the directory skeleton, the build entry points and the file counts in one
+    /// answer. Offered to every session that has file tools and — unlike the five language-server tools — needs no server to
+    /// answer, because it reads the filesystem through the same walker and ignore rule as <c>ls</c>/<c>find</c>. Null when the
+    /// runtime was assembled without the composition root, which then has no map to offer.
+    /// <para>Kept apart from <see cref="FileTools"/> because that list is the ten-tool contract the prompt whitelist,
+    /// <c>run_code</c>'s always-direct set and the published tool array all name exactly; a map that ends the step adds a
+    /// tenth-and-a-half name there without being a file operation.</para>
+    /// </summary>
+    public ITool? RepoMap { get; set; }
+
+    /// <summary>
+    /// The five code-intelligence tools (<c>file_outline</c>, <c>find_symbol</c>, <c>goto_definition</c>,
+    /// <c>find_references</c>, <c>diagnostics</c>), which ask the editor's language servers the questions a lexical search
+    /// cannot answer. Empty without the composition root, or when the session's workspace has no language with a server at
+    /// all — a tool that could only report "no server" is worse than no tool, because its definition is still bytes of the
+    /// cached prefix.
+    /// <para>Read when a host is built, like the spec tools: whether a workspace has a language server is a property of the
+    /// workspace, and the five definitions must not move under a running turn.</para>
+    /// </summary>
+    public Func<string?, IReadOnlyList<ITool>>? CodeTools { get; set; }
+
+    /// <summary>
     /// The spec-graph tools (<c>spec_get</c>, <c>spec_graph</c>, <c>spec_validate</c>), all read-only. Stateless across sessions
     /// like <see cref="FileTools"/>: every call resolves the graph of its <see cref="ToolContext"/> directory, and the resolver
     /// caches one index per directory for the whole app. Handed to a host only while the session's workspace has specs (or the
@@ -2846,6 +2868,11 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         var plugins = services.HostClient?.Tools ?? [];
         IReadOnlyList<ITool> web = [];
         fixedTools.AddRange(services.FileTools);
+        if (services.RepoMap is { } repoMap)
+        {
+            fixedTools.Add(repoMap);
+        }
+
         fixedTools.Add(skillTool ??= new SkillTool(() => Volatile.Read(ref skillSnapshot)));
         if (services.Providers is { } providerCatalog)
         {
@@ -2867,6 +2894,13 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         if (specToolsOn)
         {
             conditional.AddRange(services.SpecTools.All);
+        }
+
+        // The code-intelligence tools, for a workspace whose language has a server: five definitions that ask the editor's
+        // pool a question a lexical search cannot. Empty rather than failing when nothing can answer.
+        if (services.CodeTools is { } codeTools)
+        {
+            conditional.AddRange(codeTools(Session.WorkspacePath));
         }
 
         if (gitToolsOn)
@@ -3051,6 +3085,14 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         AddNames(reserved, services.FileTools);
         reserved.Add(SkillTool.Name);
         reserved.Add(ModelsTool.Name);
+        if (services.RepoMap is { } repoMap)
+        {
+            reserved.Add(repoMap.Definition.Name);
+        }
+
+        // A plugin tool named `find_references` would run under the built-in's approval rule on the script surface while the
+        // session resolves the built-in one, which is the mismatch this whole method exists to prevent.
+        reserved.UnionWith(CodeIntelligenceTools.Names);
         AddNames(reserved, services.ReviewTools);
         AddNames(reserved, web);
         if (services.Git is { } git)

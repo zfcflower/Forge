@@ -98,6 +98,18 @@ public sealed class RepoMapTool : ToolBase
         var (anchor, absolute) = FileOps.ReadFrame(root, start);
         var ignore = SearchFilter.ForSearch(anchor, start, bounds.IgnoredDirectories, includeIgnored: false);
 
+        // The walker reports every path relative to the root it was given, which is the workspace even when the map starts
+        // lower down. The map is about the start, so that prefix is stripped here: otherwise mapping `src` would indent its
+        // directories by the workspace's depth and report the workspace's files as the start's own.
+        var startRelative = WorkspacePath.IsUnder(start, anchor) ? WorkspacePath.RelativeTo(anchor, start) : string.Empty;
+        string BelowStart(string relativePath) => startRelative.Length == 0
+            ? relativePath
+            : string.Equals(relativePath, startRelative, StringComparison.Ordinal)
+                ? string.Empty
+                : relativePath.StartsWith(startRelative + "/", StringComparison.Ordinal)
+                    ? relativePath[(startRelative.Length + 1)..]
+                    : relativePath;
+
         // One walk feeds all three sections. Keys are the walker's own relative form (forward slashes), so grouping and the
         // tree order are the same on every platform; only the printed paths differ when the start lies outside the workspace.
         var directories = new HashSet<string>(StringComparer.Ordinal);
@@ -116,23 +128,26 @@ public sealed class RepoMapTool : ToolBase
             }
 
             walked++;
+            var path = BelowStart(entry.RelativePath);
             if (entry.IsDirectory)
             {
-                directories.Add(entry.RelativePath);
+                directories.Add(path);
                 continue;
             }
 
-            var slash = entry.RelativePath.LastIndexOf('/');
-            var parent = slash < 0 ? string.Empty : entry.RelativePath[..slash];
+            var slash = path.LastIndexOf('/');
+            var parent = slash < 0 ? string.Empty : path[..slash];
             filesIn[parent] = filesIn.TryGetValue(parent, out var existing) ? existing + 1 : 1;
 
-            var name = slash < 0 ? entry.RelativePath : entry.RelativePath[(slash + 1)..];
+            var name = slash < 0 ? path : path[(slash + 1)..];
             var extension = Path.GetExtension(name);
             var key = extension.Length == 0 ? "(none)" : extension.ToLowerInvariant();
             byExtension[key] = byExtension.TryGetValue(key, out var counted) ? counted + 1 : 1;
 
             if (IsBuildEntry(name))
             {
+                // Build entries stay workspace-relative: the path is what a `read` call takes back, and a map of a
+                // subdirectory is still read from the workspace.
                 builds.Add(entry.RelativePath);
             }
         }
@@ -146,10 +161,11 @@ public sealed class RepoMapTool : ToolBase
         // The start is the skeleton's own root line, so the files sitting directly in it are counted like every other
         // directory's: a map whose top level reports no count reads as "nothing here" on a flat repository.
         var rootFiles = filesIn.TryGetValue(string.Empty, out var atRoot) ? atRoot : 0;
+        var startLabel = startRelative.Length == 0 ? "." : startRelative + "/";
         var lines = new List<string>(MaxSkeletonDirectories + MaxBuildEntries + MaxExtensions + 6)
         {
-            $"{FileOps.Display(root, start)}/  ({rootFiles})  "
-            + $"(depth {depth.Value}; .gitignore and build-output directories applied)",
+            $"{startLabel}  "
+            + $"({Count(rootFiles, "file")} here; depth {depth.Value}; .gitignore and build-output directories applied)",
         };
 
         // A directory's depth is its number of separators plus one, so the start itself is level 0 and "depth 1" means its
@@ -198,7 +214,7 @@ public sealed class RepoMapTool : ToolBase
             builds.Sort(StringComparer.Ordinal);
             for (var index = 0; index < builds.Count && index < MaxBuildEntries; index++)
             {
-                lines.Add("  " + Display(anchor, builds[index], absolute, start));
+                lines.Add("  " + Show(anchor, builds[index], absolute));
             }
 
             if (builds.Count > MaxBuildEntries)
@@ -241,7 +257,7 @@ public sealed class RepoMapTool : ToolBase
             }
         }
 
-        lines.Add($"total: {files} files, {directories.Count} directories");
+        lines.Add($"total: {Count(files, "file")}, {Count(directories.Count, "directory", "directories")}");
 
         if (walkCapped)
         {
@@ -256,7 +272,15 @@ public sealed class RepoMapTool : ToolBase
         return new ValueTask<ToolResult>(new ToolResult(string.Join('\n', lines)));
     }
 
-    /// <summary>How deep a walker-relative directory path sits below the walk's start: the start is 0, its children 1.</summary>
+    /// <summary>
+    /// A counted noun with its number, so an answer reads "1 file" and "2 files" rather than "1 files": the map is prose a
+    /// model reads, and a number that disagrees with its noun is the kind of noise that makes a longer answer harder to trust.
+    /// The plural is given for a noun that does not take a bare <c>s</c>.
+    /// </summary>
+    private static string Count(int count, string singular, string? plural = null) =>
+        $"{count} {(count == 1 ? singular : plural ?? singular + "s")}";
+
+    /// <summary>How deep a start-relative directory path sits: its children are 1, their children 2.</summary>
     private static int Levels(string directory)
     {
         var levels = 1;
@@ -272,12 +296,12 @@ public sealed class RepoMapTool : ToolBase
     }
 
     /// <summary>
-    /// The printable form of a walker-relative path: the walker's own spelling inside the workspace, and the real path (the
-    /// one every other tool can take back) when the start lies outside it.
+    /// The printable form of a start-relative path: the walker's own spelling inside the workspace, and the real path (the one
+    /// every other tool can take back) when the start lies outside it.
     /// </summary>
-    private static string Display(string anchor, string relativePath, bool absolute, string start) =>
+    private static string Show(string anchor, string relativePath, bool absolute) =>
         absolute
-            ? relativePath.Length == 0 ? start : Path.Combine(anchor, relativePath.Replace('/', Path.DirectorySeparatorChar))
+            ? relativePath.Length == 0 ? anchor : Path.Combine(anchor, relativePath.Replace('/', Path.DirectorySeparatorChar))
             : relativePath.Length == 0 ? "." : relativePath;
 
     private static bool IsBuildEntry(string fileName)

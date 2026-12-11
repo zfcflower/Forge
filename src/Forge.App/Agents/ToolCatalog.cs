@@ -97,6 +97,24 @@ internal static class ToolCatalog
             Add(tool.Definition.Name, ToolOrigin.BuiltIn, ToolGroups.Files);
         }
 
+        // The repository map answers from the filesystem alone (no language server), so it is listed exactly when the file
+        // tools are: a session that can read can map.
+        if (services.RepoMap is { } repoMap)
+        {
+            Add(repoMap.Definition.Name, ToolOrigin.BuiltIn, ToolGroups.Files);
+        }
+
+        // The code-intelligence tools answer only for a workspace whose language has a server, which is a property of the
+        // session's directory: each entry is listed anyway, because the switch it carries is global - a user who switched
+        // `diagnostics` off does not want it back in the next workspace that happens to have a server.
+        if (services.CodeTools is not null)
+        {
+            foreach (var name in CodeIntelligenceTools.Names)
+            {
+                Add(name, ToolOrigin.BuiltIn, ToolGroups.Files);
+            }
+        }
+
         if (services.Git is { } git)
         {
             foreach (var tool in git.All)
