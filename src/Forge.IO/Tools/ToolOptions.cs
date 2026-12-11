@@ -34,7 +34,11 @@ public sealed record ToolOptions
     public const int MaxShellTimeoutSeconds = 600;
     public const int DefaultMaxConcurrentProcesses = 8;
 
-    public const int DefaultGrepMaxResults = 1000;
+    /// <summary>
+    /// The matching lines one <c>grep</c> answer lists unless the caller names a larger <c>limit</c>. A constant, not a
+    /// preference: the character budget is what decides how much context a search may cost, and this only shapes the answer.
+    /// </summary>
+    public const int DefaultGrepMaxResults = 100;
     public const int MinGrepMaxResults = 1;
     public const int MaxGrepMaxResults = 10000;
 
