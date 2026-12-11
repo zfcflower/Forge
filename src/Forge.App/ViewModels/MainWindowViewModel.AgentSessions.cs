@@ -607,9 +607,10 @@ internal sealed partial class MainWindowViewModel
     /// </summary>
     private void OnAgentSessionTurnEnded(SessionWorkspaceViewModel session)
     {
-        if (!ReferenceEquals(session, activeSession))
+        if (!IsOnScreen(session))
         {
-            session.HasAgentUnread = true;
+            session.HasUnread = true;
+            SetSessionUnread(session.SessionId, unread: true);
         }
 
         SetTreeRunning(session.SessionId, false);
@@ -776,6 +777,8 @@ internal sealed partial class MainWindowViewModel
 
         DetachAgentSessionView(session);
         agentTabs.Remove(AgentTabKey(session));
+        // The unread mark belongs to the open view, so it goes with the tab.
+        SetSessionUnread(session.SessionId, unread: false);
         var root = session.AgentSessionRoot;
         if (session.AgentChildSessionId is { } childId)
         {
@@ -809,9 +812,9 @@ internal sealed partial class MainWindowViewModel
         ReleaseRootRuntimeIfUnused(root);
     }
 
-    /// <summary>Whether the agent session with this child id has a reply the user has not looked at (the tree row's mark).</summary>
-    private bool IsAgentSessionUnread(string sessionId) =>
-        sessions.TryGetValue(sessionId, out var view) && view.HasAgentUnread;
+    /// <summary>Whether the session with this id has a reply the user has not looked at (the tree row's mark).</summary>
+    private bool IsSessionUnread(string sessionId) =>
+        sessions.TryGetValue(sessionId, out var view) && view.HasUnread;
 
     /// <summary>
     /// A session was renamed from the tree: its open tab follows, whether it is the session's own tab or an agent session's

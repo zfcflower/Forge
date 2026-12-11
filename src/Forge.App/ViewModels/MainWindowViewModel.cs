@@ -258,7 +258,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         Projects.AgentKinds = workspacePath =>
             AgentCatalogue.Resolve(composition.PromptTemplates.Resolve(workspacePath), composition.AgentDefaults);
         Projects.OpenAgentSession = OpenAgentSessionByIdAsync;
-        Projects.IsAgentSessionUnread = IsAgentSessionUnread;
+        Projects.IsSessionUnread = IsSessionUnread;
         Projects.SessionRenamed = OnSessionRenamed;
         WireLifecycle(Projects);
         Projects.AgentTrees = sessionId =>
@@ -289,7 +289,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             HasVsCode = instruments.HasVsCode,
             OpenInVsCode = instruments.OpenInVsCode,
             OpenAgentSession = OpenAgentSessionByIdAsync,
-            IsAgentSessionUnread = IsAgentSessionUnread,
+            IsSessionUnread = IsSessionUnread,
             SessionRenamed = OnSessionRenamed,
         };
         WireLifecycle(GeneralChats);
@@ -543,6 +543,33 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
     public bool HasActiveSession => activeSession is not null;
 
+    /// <summary>
+    /// Whether this session's transcript is in front of the user right now. <see cref="activeSession"/> does not answer it:
+    /// every open, restore and retire writes that field, so it says which session the shell last dealt with.
+    /// </summary>
+    private bool IsOnScreen(SessionWorkspaceViewModel session) => SessionsOnScreen().Contains(session);
+
+    /// <summary>
+    /// Every session transcript showing right now: the main group's active tab, and each tab floated into a window of its
+    /// own (that window shows nothing else).
+    /// </summary>
+    private IEnumerable<SessionWorkspaceViewModel> SessionsOnScreen()
+    {
+        if (Workbench.MainTabs.ActiveTab?.Content is SessionWorkspaceViewModel shown)
+        {
+            yield return shown;
+        }
+
+        var floating = Workbench.Floating;
+        for (var i = 0; i < floating.Count; i++)
+        {
+            if (floating[i].Tab.Content is SessionWorkspaceViewModel floated)
+            {
+                yield return floated;
+            }
+        }
+    }
+
     public string ActiveSessionTitle => activeSession?.Title ?? ShellStrings.ShellNoOpenSession;
 
     /// <summary>The active session's branch as the Git tab last read it; empty outside a repository.</summary>
@@ -716,6 +743,16 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         // A session going busy or idle changes whether its fork / merge entries can run.
         NotifyTreeCommandStates();
+    }
+
+    /// <summary>
+    /// The unread mark of one session's rows, both sides of it: the flag lives on the open view, and a row is repainted in
+    /// place - no tree read, and none of the expansion it would rebuild.
+    /// </summary>
+    private void SetSessionUnread(string sessionId, bool unread)
+    {
+        GeneralChats.MarkSessionUnread(sessionId, unread);
+        Projects.MarkSessionUnread(sessionId, unread);
     }
 
     private void SetTreesActiveSession(string? sessionId)
@@ -1190,6 +1227,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         sessions.Remove(view.SessionId);
         openTabs.Remove(view.SessionId);
+        // The mark is the open view's (see ReleaseClosedSession); this view is on its way out, and the view built for the
+        // row it leaves behind has not seen that reply.
+        SetSessionUnread(view.SessionId, unread: false);
         view.BecameReadOnly -= OnSessionBecameReadOnly;
         view.TurnCompleted -= OnTurnCompleted;
         view.SubAgentsChanged -= OnSubAgentsChanged;
@@ -2443,6 +2483,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             return;
         }
 
+        // The unread mark is the open view's, so it goes with it - and the row is cleared here rather than at the next full
+        // tree read, which would recompute it to "no view, no mark" anyway and leave a stale dot until then.
+        SetSessionUnread(session.SessionId, unread: false);
         UnhookAutomations(session);
         session.Dispose();
         if (HasAgentSessionsUsingRuntime(session.SessionId))
@@ -3162,13 +3205,11 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         }
 
         // The tab that is on screen has nothing unread: the mark it may carry goes now - an agent session's ended turn and a
-        // receipt another session delivered to a root both raise the same one - and its tree row with it.
-        var wasUnread = session.HasAgentUnread;
-        session.MarkAgentSeen();
-        if (wasUnread)
-        {
-            RefreshTreeAgents();
-        }
+        // receipt another session delivered to this one both raise the same one - and its tree row with it. The row is cleared
+        // unconditionally, not by the flag: a tab closed before it was ever looked at took the flag with it, and the row the
+        // direct write left behind would otherwise outlive the view that explains it.
+        session.MarkSeen();
+        SetSessionUnread(session.SessionId, unread: false);
 
         if (!ReferenceEquals(session, activeSession))
         {

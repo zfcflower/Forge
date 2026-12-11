@@ -113,7 +113,7 @@ internal sealed partial class SessionWorkspaceViewModel
     /// </summary>
     private int agentTurnCompleted;
 
-    private bool agentUnread;
+    private bool unread;
 
     /// <summary>
     /// The child session id whose naming window the running turn opened; null when the turn may not name it or no turn is
@@ -220,14 +220,14 @@ internal sealed partial class SessionWorkspaceViewModel
 
     /// <summary>
     /// A reply arrived while this tab was not the one on screen: the tab's label and its tree row carry the mark until the
-    /// tab is shown. Fed by the turn's own end, which is the signal the shell already has; no store read and no core change.
+    /// tab is shown. Raised by an agent session's ended turn and by a receipt another session delivered to this one.
     /// </summary>
-    public bool HasAgentUnread
+    public bool HasUnread
     {
-        get => agentUnread;
+        get => unread;
         internal set
         {
-            if (Set(ref agentUnread, value))
+            if (Set(ref unread, value))
             {
                 RaiseAgentTitleChanged();
             }
@@ -237,10 +237,10 @@ internal sealed partial class SessionWorkspaceViewModel
     /// <summary>
     /// The session is on screen again: the mark goes. Called by the shell when this tab becomes the active one.
     /// </summary>
-    internal void MarkAgentSeen()
+    internal void MarkSeen()
     {
-        agentUnread = false;
-        OnPropertyChanged(nameof(HasAgentUnread));
+        unread = false;
+        OnPropertyChanged(nameof(HasUnread));
         RaiseAgentTitleChanged();
     }
 
