@@ -54,6 +54,9 @@ public partial class FileDocumentView : UserControl
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
         Editor.AddHandler(InputElement.KeyDownEvent, OnEditorKeyDown, RoutingStrategies.Tunnel);
+        // The problems panel is not the editor's popup: it closes on Escape while the focus is on one of its own rows as well.
+        AddHandler(InputElement.KeyDownEvent, OnProblemsPanelKeyDown, RoutingStrategies.Tunnel);
+        ProblemsView.CloseRequested += (_, _) => ProblemsPanelCard.IsVisible = false;
         InitEditorMenu();
         InitEditorLsp();
         review = new ReviewOverlay(Editor, new ReviewOverlayParts

@@ -2729,6 +2729,27 @@
   <data name="files.editorLsp.feature.definition" feature="inspector" xml:space="preserve">
     <value>跳转定义</value>
   </data>
+  <data name="inspector.editorProblems.open" feature="inspector" xml:space="preserve">
+    <value>问题面板</value>
+  </data>
+  <data name="inspector.editorSignature.overloads" feature="inspector" xml:space="preserve">
+    <value>重载</value>
+  </data>
+  <data name="inspector.editorSignature.hint" feature="inspector" xml:space="preserve">
+    <value>↑↓ 浏览 · Esc 关闭</value>
+  </data>
+  <data name="inspector.editorLsp.hover.definition" feature="inspector" xml:space="preserve">
+    <value>转到定义</value>
+  </data>
+  <data name="inspector.editorLsp.hover.references" feature="inspector" xml:space="preserve">
+    <value>查找引用</value>
+  </data>
+  <data name="inspector.editorLsp.hover.pin" feature="inspector" xml:space="preserve">
+    <value>固定</value>
+  </data>
+  <data name="inspector.editorLsp.hover.pinned" feature="inspector" xml:space="preserve">
+    <value>已固定</value>
+  </data>
   <data name="files.editorLsp.snippetsConverted" feature="inspector" xml:space="preserve">
     <value>{0} 个代码片段补全已按纯文本插入（不提供占位符跳转）。</value>
   </data>
@@ -2835,6 +2856,9 @@
   </data>
   <data name="problems.row.picked" feature="inspector" xml:space="preserve">
     <value>已选中</value>
+  </data>
+  <data name="problems.close" feature="inspector" xml:space="preserve">
+    <value>关闭问题面板</value>
   </data>
   <data name="problems.filter.all" feature="inspector" xml:space="preserve">
     <value>全部</value>
@@ -7485,9 +7509,6 @@
   </data>
   <data name="workbench.specTree" feature="shell" xml:space="preserve">
     <value>规格树</value>
-  </data>
-  <data name="workbench.problems" feature="shell" xml:space="preserve">
-    <value>问题</value>
   </data>
   <data name="workbench.changes" feature="shell" xml:space="preserve">
     <value>± 改动</value>

@@ -3,7 +3,11 @@ using System.Globalization;
 using System.Text;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Media;
 using Avalonia.Threading;
+using AvaloniaEdit;
+using AvaloniaEdit.Document;
+using Forge.App.Editing;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
 using Forge.App.Views;
@@ -32,7 +36,48 @@ internal static class EditorScenarios
         yield return Open(fixtures, "cs-64KiB", ".cs", CSharpSource());
         yield return Open(fixtures, "txt-64KiB", ".txt", Fixtures.MakeText(PlainBytes));
         yield return Open(fixtures, "cs-64KiB-second", ".cs", CSharpSource(), second: true);
+        yield return Hover(card: true);
+        // The same measurement with the old path on the measured side, so its own allocation line exists beside the card's:
+        // the comparison table only carries latency, and "how much did a hover allocate before" is part of the answer.
+        yield return Hover(card: false);
     }
+
+    /// <summary>
+    /// One hover, new path against old: the Markdown card (<see cref="EditorHoverCard"/>) versus the plain-text tooltip content
+    /// it replaced (<see cref="EditorLspMarkup.ToPlain"/> plus a wrapped <see cref="TextBlock"/>). Both are measured on the UI
+    /// thread with the same two answers alternating, so neither side hits a "same text as last time, nothing to do" shortcut.
+    /// The card also lays out - a card the reader never sees is not a hover - while the old content is only built, because the
+    /// tooltip it went into was Avalonia's own and its layout was never Forge's to time.
+    /// </summary>
+    private static BenchScenario Hover(bool card) => new(
+        card ? "editor.hover-card" : "editor.hover-tip",
+        "editor",
+        Heavy: false,
+        PrepareAsync: async cancellationToken =>
+        {
+            var rig = await EditorRig.GetAsync(cancellationToken).ConfigureAwait(false);
+            await rig.PrepareHoverAsync().ConfigureAwait(false);
+            return new BenchCase
+            {
+                Warmup = 4,
+                Iterations = 30,
+                ProcessWideAllocation = true,
+                Note = "one hover: fenced C# signature + two paragraphs, UI thread",
+                Run = async _ =>
+                {
+                    var ms = await rig.ShowHoverAsync(card).ConfigureAwait(false);
+                    return new OpResult(Items: 1, Signature: (long)ms, Observation: $"{ms:F2} ms");
+                },
+                Baseline = card
+                    ? async _ =>
+                    {
+                        var ms = await rig.ShowHoverAsync(card: false).ConfigureAwait(false);
+                        return new OpResult(Items: 1, Signature: (long)ms, Observation: $"{ms:F2} ms");
+                    }
+                    : null,
+                BaselineName = card ? "plain-text tooltip (before)" : null,
+            };
+        });
 
     /// <summary>
     /// The same open a second time in a process that already opened this language: if the grammar or the theme is installed
@@ -175,6 +220,81 @@ internal static class EditorScenarios
             window.Show();
             Dispatcher.UIThread.RunJobs();
         }).GetTask();
+
+        /// <summary>An editor in the rig's window plus one built card, so iterations measure a hover and not a start-up.</summary>
+        public Task PrepareHoverAsync() => Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            hoverEditor = new TextEditor
+            {
+                Document = new TextDocument(HoverDocument),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = 13,
+            };
+            window.Content = hoverEditor;
+            window.UpdateLayout();
+            hoverCard = new EditorHoverCard(hoverEditor);
+            hoverCard.Show(HoverMarkdown(0));
+            hoverCard.Show(HoverMarkdown(1));
+            window.UpdateLayout();
+        }).GetTask();
+
+        /// <summary>One hover on the UI thread; returns the milliseconds that thread spent making it visible.</summary>
+        public Task<double> ShowHoverAsync(bool card) =>
+            Dispatcher.UIThread.InvokeAsync<double>(() =>
+            {
+                // Alternating answers: two symbols in one file, which is what moving along a line does.
+                variant = 1 - variant;
+                var watch = Stopwatch.StartNew();
+                if (card)
+                {
+                    hoverCard!.Show(HoverMarkdown(variant));
+                    window.UpdateLayout();
+                }
+                else
+                {
+                    // The old path's whole content work: strip the Markdown, wrap it as one tip block.
+                    var text = EditorLspMarkup.ToPlain(HoverMarkdown(variant).Markup, 4000, 40);
+                    hoverTip = ToolTipText.Wrap(text);
+                }
+
+                return watch.Elapsed.TotalMilliseconds;
+            }).GetTask();
+
+        /// <summary>What Roslyn answers for a method: a fenced signature, its summary, and the parameter's own words.</summary>
+        private static EditorLspHoverContent HoverMarkdown(int variant) => new(
+            [],
+            variant == 0 ? HoverAnswerA : HoverAnswerB,
+            IsMarkdown: true);
+
+        private const string HoverAnswerA =
+            """
+            ```csharp
+            Task<IReadOnlyList<InlayHint>?> RequestInlayHintsAsync(TextDocument document, LspRange range, CancellationToken ct = default)
+            ```
+
+            Inline hints for `range`, or `null` when the session is not ready or the server declares no `inlayHintProvider`.
+
+            - The answer is bucketed per line before it reaches the renderer.
+            - Offsets are mapped against the snapshot the answer belongs to.
+            """;
+
+        private const string HoverAnswerB =
+            """
+            ```csharp
+            void SetIndex(InlayHintLineIndex next)
+            ```
+
+            Publishes a new index and redraws what is on screen; the caller posts this to the UI thread.
+
+            The index is kept whole between answers, so switching the hints off and on is a redraw and not a refetch.
+            """;
+
+        private const string HoverDocument = "var total = Add(1, 2);\nConsole.WriteLine(total);\n";
+
+        private TextEditor? hoverEditor;
+        private EditorHoverCard? hoverCard;
+        private TextBlock? hoverTip;
+        private int variant;
 
         public Task<OpenReport> OpenAsync(string path, CancellationToken cancellationToken) =>
             Dispatcher.UIThread.InvokeAsync(async () =>

@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Input;
 using Avalonia.Media;
 using AvaloniaEdit;
 using AvaloniaEdit.Editing;
@@ -8,12 +9,17 @@ namespace Forge.App.Editing;
 
 /// <summary>
 /// The light bulb next to the caret line: it appears while the language server has code actions for the caret and is the
-/// clickable half of the feature (Ctrl+. is the keyboard half). The margin measures zero width while there is nothing to
-/// offer, so it neither draws nor takes clicks when the server has nothing.
+/// clickable half of the feature (Ctrl+. is the keyboard half). The margin always holds its width — only the bulb's drawing
+/// and its pointer cue come and go — because a strip that re-measured itself would move the text sideways under the caret.
 /// </summary>
 internal sealed class EditorCodeActionMargin : AbstractMargin
 {
     private const double Strip = 18;
+
+    /// <summary>The pointer cue over the strip: the bulb, or the plain arrow when there is nothing to offer.</summary>
+    internal static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+    internal static readonly Cursor ArrowCursor = new(StandardCursorType.Arrow);
+
     private readonly TextEditor editor;
     private IBrush brush = Brushes.SlateBlue;
     private bool hasActions;
@@ -23,6 +29,7 @@ internal sealed class EditorCodeActionMargin : AbstractMargin
     {
         ArgumentNullException.ThrowIfNull(editor);
         this.editor = editor;
+        Cursor = ArrowCursor;
     }
 
     /// <summary>Raised when the bulb is clicked; the view then opens the action list.</summary>
@@ -33,7 +40,8 @@ internal sealed class EditorCodeActionMargin : AbstractMargin
     /// <summary>The 1-based document line whose actions the bulb stands for.</summary>
     public int CaretLine => caretLine;
 
-    /// <summary>Shows or hides the bulb; a hidden bulb gives the margin back its zero width.</summary>
+    /// <summary>Shows or hides the bulb. The margin keeps its width either way: a margin that appeared and disappeared with the
+    /// bulb would shift the whole text area sideways on every caret move onto a line with actions.</summary>
     public void SetActions(bool value)
     {
         if (hasActions == value)
@@ -43,7 +51,8 @@ internal sealed class EditorCodeActionMargin : AbstractMargin
 
         hasActions = value;
         brush = EditorOptionsApplier.Brush(editor, editor.ActualThemeVariant, "BrandActionBrush") ?? Brushes.SlateBlue;
-        InvalidateMeasure();
+        // The whole strip is the click target, so it carries the pointer's cue rather than only the 7 DIP of the bulb.
+        Cursor = value ? HandCursor : ArrowCursor;
         InvalidateVisual();
     }
 
@@ -59,7 +68,7 @@ internal sealed class EditorCodeActionMargin : AbstractMargin
         InvalidateVisual();
     }
 
-    protected override Size MeasureOverride(Size availableSize) => hasActions ? new Size(Strip, 0) : new Size(0, 0);
+    protected override Size MeasureOverride(Size availableSize) => new(Strip, 0);
 
     protected override void OnTextViewChanged(TextView? oldTextView, TextView? newTextView)
     {

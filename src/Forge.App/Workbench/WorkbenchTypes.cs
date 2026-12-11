@@ -32,9 +32,6 @@ internal enum TabKind
     /// <summary>The artifacts tree beside it, fixed as well.</summary>
     Artifacts,
 
-    /// <summary>The workspace-wide diagnostic list of the inspector's tools group.</summary>
-    Problems,
-
 
     /// <summary>An interactive terminal of the active session; it lives in the bottom group and is never persisted.</summary>
     Terminal,
@@ -75,7 +72,6 @@ internal static class WorkbenchIds
     public const string SpecsTab = "specs";
     public const string FilesTab = "files-tab";
     public const string ArtifactsTab = "artifacts";
-    public const string ProblemsTab = "problems";
     public const string ChangesTab = "changes";
 
     /// <summary>The reusable preview tab: a plain click on a file replaces its content.</summary>

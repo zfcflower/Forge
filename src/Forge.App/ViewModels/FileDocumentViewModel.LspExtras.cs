@@ -77,10 +77,26 @@ internal sealed partial class FileDocumentViewModel
             return null;
         }
 
-        var signature = help.Signatures[help.ActiveSignature];
-        var active = signature.ActiveParameter ?? help.ActiveParameter;
-        var (start, end) = (uint)active < (uint)signature.Parameters.Count ? (signature.Parameters[active].Start, signature.Parameters[active].End) : (0, 0);
-        return new EditorSignatureHelp(request.Snapshot.Version, signature.Label, start, end, signature.Documentation, help.ActiveSignature, help.Signatures.Count);
+        if (help.Signatures.Count == 0)
+        {
+            return null;
+        }
+
+        var signatures = new List<EditorSignature>(help.Signatures.Count);
+        foreach (var signature in help.Signatures)
+        {
+            // A signature may pin its own active parameter; otherwise the answer's index applies to all of them.
+            var active = signature.ActiveParameter ?? help.ActiveParameter;
+            var (start, end) = (uint)active < (uint)signature.Parameters.Count
+                ? (signature.Parameters[active].Start, signature.Parameters[active].End)
+                : (0, 0);
+            signatures.Add(new EditorSignature(signature.Label, start, end, signature.Documentation));
+        }
+
+        return new EditorSignatureHelp(
+            request.Snapshot.Version,
+            signatures,
+            Math.Clamp(help.ActiveSignature, 0, signatures.Count - 1));
     }
 
     /// <summary>Every occurrence of the symbol at <paramref name="offset"/>; null (not empty) when the server has no answer.</summary>

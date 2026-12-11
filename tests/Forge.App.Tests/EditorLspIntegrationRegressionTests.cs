@@ -2,8 +2,12 @@ using System.Collections.Concurrent;
 using System.IO.Pipelines;
 using System.Text;
 using System.Text.Json;
+using Avalonia;
+using Avalonia.Headless;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
 using Forge.App.Editing;
+using Forge.App.Localization;
 using Forge.App.ViewModels;
 using Forge.App.Views;
 using Forge.Editor.Languages;
@@ -573,6 +577,323 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         }
     }
 
+    [Fact]
+    public Task Typing_a_parenthesis_lists_the_overloads_in_an_overlay() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "signature.cs");
+        const string source = """
+            class C
+            {
+                void M() { Add(1, 2); }
+                int Add(int left, int right) => left + right;
+            }
+            """;
+        await File.WriteAllTextAsync(file, source, ct);
+
+        using var server = new FlexibleLspServer
+        {
+            SignatureResult = """{"signatures":[{"label":"int Add(int left, int right)"},{"label":"double Add(double left, double right)"}],"activeSignature":0,"activeParameter":0}""",
+        };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            window.Activate();
+            SharedUi.Settle(window, 6);
+
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            view.SignatureOpened += (_, _) => opened.TrySetResult();
+
+            // Type the trigger character right after "Add(": the server declared "(" as its trigger.
+            view.Editor.TextArea.Focus();
+            view.Editor.TextArea.Caret.Offset = view.Editor.Document.GetLineByNumber(3).Offset + 19;
+            SharedUi.Settle(window, 3);
+            window.KeyTextInput("(");
+
+            await opened.Task.WaitAsync(HangGuard, ct);
+            SharedUi.Settle(window, 3);
+
+            Assert.True(view.IsSignatureOpen);
+            var list = view.SignatureOverlay!;
+            Assert.Equal(2, list.Count);
+            Assert.Equal(0, list.ActiveIndex);
+
+            // Clear of the caret's line — above it, and below it only when the top of the view has no room: the completion
+            // window opens the other way, so the two never sit on each other.
+            var layer = (Avalonia.Controls.Canvas)list.Parent!;
+            var textView = view.Editor.TextArea.TextView;
+            var lineTop = LineTopIn(textView, layer, 3);
+            var lineBottom = LineBottomIn(textView, layer, 3);
+            var listTop = Avalonia.Controls.Canvas.GetTop(list);
+            Assert.True(
+                listTop + list.Bounds.Height <= lineTop + 0.5 || listTop >= lineBottom - 0.5,
+                $"top={listTop} height={list.Bounds.Height} line={lineTop}..{lineBottom}");
+        }
+        finally
+        {
+            window.Close();
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task Problems_panel_takes_the_list_the_shell_hands_in_after_the_tab_exists() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "panel-handin.cs");
+        await File.WriteAllTextAsync(file, "class C { }", ct);
+
+        var vm = FileDocumentViewModel.Create();
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+
+        using var model = new ProblemsPanelViewModel(null, _ => { }, _ => { });
+        model.SetWorkspace(root, hasActiveRoot: true);
+
+        // The tab and its bindings exist before the shell attaches the document — the order the window uses.
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            vm.Problems = model;
+            SharedUi.Settle(window, 6);
+
+            ClickStatusLine(window, 0.40);
+
+            Assert.Same(model, view.ProblemsView.DataContext);
+            var fix = view.ProblemsView.GetVisualDescendants().OfType<Avalonia.Controls.Button>()
+                .Single(button => Avalonia.Automation.AutomationProperties.GetAutomationId(button) == "problems-fix");
+            Assert.Equal(InspectorStrings.ProblemsFixSelected, fix.Content);
+        }
+        finally
+        {
+            window.Close();
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task Hover_card_stays_open_after_it_opens() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "hover.cs");
+        await File.WriteAllTextAsync(file, "class C\n{\n    void M() { Add(1, 2); }\n    int Add(int left, int right) => left + right;\n}\n", ct);
+
+        using var server = new FlexibleLspServer
+        {
+            HoverResult = """{"contents":{"kind":"markdown","value":"```csharp\nint Add(int left, int right)\n```\n\nAdds two numbers."},"range":{"start":{"line":2,"character":15},"end":{"line":2,"character":18}}}""",
+        };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            window.Activate();
+            SharedUi.Settle(window, 6);
+
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            view.HoverCardOpened += (_, _) => opened.TrySetResult();
+
+            // Point at "Add" on line 3 (1-based); the editor's own hover timer does the rest.
+            var textView = view.Editor.TextArea.TextView;
+            var position = textView.GetVisualPosition(
+                new AvaloniaEdit.TextViewPosition(new AvaloniaEdit.Document.TextLocation(3, 16)),
+                AvaloniaEdit.Rendering.VisualYPosition.TextMiddle);
+            var origin = textView.TranslatePoint(default, window)!.Value;
+            window.MouseMove(new Avalonia.Point(4, 4), Avalonia.Input.RawInputModifiers.None);
+            window.MouseMove(
+                new Avalonia.Point(origin.X + position.X - textView.ScrollOffset.X, origin.Y + position.Y - textView.ScrollOffset.Y),
+                Avalonia.Input.RawInputModifiers.None);
+
+            await opened.Task.WaitAsync(HangGuard, ct);
+
+            Assert.True(view.IsHoverCardOpen);
+            // Opening the card used to make the editor report the pointer as gone — a light-dismiss overlay took it — which
+            // armed the 220 ms grace and closed the card right after it appeared.
+            Assert.False(view.IsHoverCloseScheduled);
+            // Clear of the symbol's line — above it, or below it when the top of the view has no room.
+            SharedUi.Settle(window, 3);
+            var card = view.HoverCardView!;
+            var hoverLayer = (Avalonia.Controls.Canvas)card.Parent!;
+            var hoverTextView = view.Editor.TextArea.TextView;
+            var symbolTop = LineTopIn(hoverTextView, hoverLayer, 3);
+            var symbolBottom = LineBottomIn(hoverTextView, hoverLayer, 3);
+            var cardTop = Avalonia.Controls.Canvas.GetTop(card);
+            Assert.True(
+                cardTop + card.Bounds.Height <= symbolTop + 0.5 || cardTop >= symbolBottom - 0.5,
+                $"top={cardTop} height={card.Bounds.Height} line={symbolTop}..{symbolBottom}");
+
+            // A card that measures to nothing is a popup nobody can see; the headless popup root never lays it out, so the
+            // card is measured here instead of read off its bounds.
+            card.Measure(new Avalonia.Size(900, 700));
+            Assert.True(card.DesiredSize.Width >= 220 && card.DesiredSize.Height > 20, card.DesiredSize.ToString());
+        }
+        finally
+        {
+            window.Close();
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task Status_line_counts_this_file_and_opens_the_problems_panel_over_the_editor() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "problems.cs");
+        await File.WriteAllTextAsync(file, "class C\n{\n    int a = \"text\";\n}\n", ct);
+
+        using var server = new FlexibleLspServer
+        {
+            // Pull diagnostics: one error and one warning, each on a different line of this file.
+            DiagnosticHandler = static _ => """{"kind":"full","items":[{"range":{"start":{"line":2,"character":12},"end":{"line":2,"character":18}},"severity":1,"message":"cannot convert","code":"CS0029"},{"range":{"start":{"line":1,"character":0},"end":{"line":1,"character":1}},"severity":2,"message":"unreachable code","code":"CS0162"}]}""",
+        };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            await UntilAsync(vm, static model => model.EditorErrorCount == 1 && model.EditorWarningCount == 1, ct);
+            SharedUi.Settle(window);
+
+            // The status line carries this file's counts and nothing else's.
+            Assert.Equal("1", AutomationText(window, "editor-status-errors"));
+            Assert.Equal("1", AutomationText(window, "editor-status-warnings"));
+            Assert.Equal("0", AutomationText(window, "editor-status-information"));
+            Assert.Equal("0", AutomationText(window, "editor-status-hints"));
+
+            var panel = AutomationControl(window, "editor-problems-panel");
+            Assert.False(panel.IsVisible);
+
+            // A click on the status line raises the panel; the same click again puts it away.
+            ClickStatusLine(window, 0.40);
+            Assert.True(panel.IsVisible);
+            ClickStatusLine(window, 0.72);
+            Assert.False(panel.IsVisible);
+
+            // Escape is the keyboard's exit: the editor keeps the focus while the panel is open.
+            ClickStatusLine(window, 0.16);
+            Assert.True(panel.IsVisible);
+            // The text area is what holds keyboard focus in the editor; the TextEditor itself is only a host.
+            view.Editor.TextArea.Focus();
+            SharedUi.Settle(window);
+            window.KeyPress(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Escape, null);
+            SharedUi.Settle(window);
+            Assert.False(panel.IsVisible);
+        }
+        finally
+        {
+            window.Close();
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    /// <summary>The top of a 1-based line in <paramref name="layer"/>'s coordinates (the overlay canvases share them).</summary>
+    private static double LineTopIn(AvaloniaEdit.Rendering.TextView textView, Avalonia.Visual layer, int line) =>
+        LineEdgeIn(textView, layer, line, AvaloniaEdit.Rendering.VisualYPosition.LineTop);
+
+    private static double LineBottomIn(AvaloniaEdit.Rendering.TextView textView, Avalonia.Visual layer, int line) =>
+        LineEdgeIn(textView, layer, line, AvaloniaEdit.Rendering.VisualYPosition.LineBottom);
+
+    private static double LineEdgeIn(AvaloniaEdit.Rendering.TextView textView, Avalonia.Visual layer, int line, AvaloniaEdit.Rendering.VisualYPosition edge)
+    {
+        var position = textView.GetVisualPosition(new AvaloniaEdit.TextViewPosition(new AvaloniaEdit.Document.TextLocation(line, 1)), edge);
+        return textView.TranslatePoint(
+            new Avalonia.Point(position.X - textView.ScrollOffset.X, position.Y - textView.ScrollOffset.Y),
+            layer)!.Value.Y;
+    }
+
+    /// <summary>Waits on the view model's own notifications, so the dispatcher keeps pumping the pull loop's answers.</summary>
+    private static async Task UntilAsync(FileDocumentViewModel model, Func<FileDocumentViewModel, bool> done, CancellationToken ct)
+    {
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (done(model))
+            {
+                reached.TrySetResult();
+            }
+        }
+
+        model.PropertyChanged += OnChanged;
+        try
+        {
+            if (!done(model))
+            {
+                await reached.Task.WaitAsync(HangGuard, ct);
+            }
+        }
+        finally
+        {
+            model.PropertyChanged -= OnChanged;
+        }
+
+        Assert.True(done(model), "the view model never reported the pulled diagnostics");
+    }
+
+    private static Avalonia.Controls.Control AutomationControl(Avalonia.Controls.Window window, string automationId) =>
+        window.GetVisualDescendants()
+            .OfType<Avalonia.Controls.Control>()
+            .Single(control => Avalonia.Automation.AutomationProperties.GetAutomationId(control) == automationId);
+
+    private static string? AutomationText(Avalonia.Controls.Window window, string automationId) =>
+        AutomationControl(window, automationId) is Avalonia.Controls.TextBlock text ? text.Text : null;
+
+    /// <summary>
+    /// Clicks the status line <paramref name="along"/> of its width. Successive clicks must land far apart: the headless input
+    /// source folds a second press near the first one inside the double-click interval into it, while the whole row is the hit
+    /// target, so a click anywhere along it is the same gesture.
+    /// </summary>
+    private static void ClickStatusLine(Avalonia.Controls.Window window, double along)
+    {
+        var line = AutomationControl(window, "editor-status-line");
+        var point = line.TranslatePoint(new Avalonia.Point(line.Bounds.Width * along, line.Bounds.Height / 2), window)!.Value;
+        window.MouseMove(new Avalonia.Point(4, 4), Avalonia.Input.RawInputModifiers.None);
+        window.MouseMove(point, Avalonia.Input.RawInputModifiers.None);
+        window.MouseDown(point, Avalonia.Input.MouseButton.Left, Avalonia.Input.RawInputModifiers.None);
+        window.MouseUp(point, Avalonia.Input.MouseButton.Left, Avalonia.Input.RawInputModifiers.None);
+        SharedUi.Settle(window);
+    }
+
+
     private sealed class FlexibleLspServer : IDisposable
     {
         private readonly Pipe toServer = new();
@@ -587,6 +908,10 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         public Func<JsonElement, string>? DiagnosticHandler { get; init; }
 
         public string CompletionResult { get; init; } = """{"isIncomplete":false,"items":[]}""";
+
+        public string HoverResult { get; init; } = "null";
+
+        public string SignatureResult { get; init; } = "null";
 
         public string PositionEncoding { get; init; } = "utf-16";
 
@@ -647,8 +972,10 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
 
         private string ResultFor(string method, JsonElement parameters) => method switch
         {
-            "initialize" => """{"capabilities":{"positionEncoding":"__ENC__","textDocumentSync":2,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":true,"diagnosticProvider":{"interFileDependencies":false,"workspaceDiagnostics":false},"inlayHintProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":["variable"],"tokenModifiers":[]},"full":true}}}""".Replace("__ENC__", PositionEncoding, StringComparison.Ordinal),
+            "initialize" => """{"capabilities":{"positionEncoding":"__ENC__","textDocumentSync":2,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":true,"diagnosticProvider":{"interFileDependencies":false,"workspaceDiagnostics":false},"inlayHintProvider":true,"hoverProvider":true,"signatureHelpProvider":{"triggerCharacters":["("]},"semanticTokensProvider":{"legend":{"tokenTypes":["variable"],"tokenModifiers":[]},"full":true}}}""".Replace("__ENC__", PositionEncoding, StringComparison.Ordinal),
             "textDocument/completion" => CompletionResult,
+            "textDocument/hover" => HoverResult,
+            "textDocument/signatureHelp" => SignatureResult,
             "textDocument/codeAction" => "[]",
             "textDocument/diagnostic" => DiagnosticHandler?.Invoke(parameters) ?? """{"kind":"full","items":[]}""",
             "textDocument/inlayHint" => "[]",

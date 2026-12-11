@@ -9,24 +9,22 @@ using Forge.App.ViewModels;
 namespace Forge.App.Views;
 
 /// <summary>
-/// The Problems tab: the active workspace's diagnostics as one severity-banded list. A plain click (or Enter/Space) opens the
-/// file with the caret on the diagnostic and makes that row the pick; Shift+click extends the pick to the anchor, the
-/// platform's command key toggles one row — the same gestures the changed-files tree uses. The footer hands the pick to a
-/// Worker session.
+/// The workspace-wide diagnostic list. Opening a row opens its file at the diagnostic; the checkbox at the row's head is the
+/// hand-off pick, and the footer hands that pick to a Worker session. There is no other selection: the list used to make a
+/// click both open and pick, and to extend the pick with Shift/Ctrl — one gesture answering two questions.
 /// </summary>
 public partial class ProblemsPanelView : UserControl
 {
     public ProblemsPanelView()
     {
         InitializeComponent();
-        // The modified clicks are decided before the row's button sees the press, so a pick never also opens a file the user
-        // only wanted to add to the batch; a plain press stays the button's, which keeps focus and Enter/Space working.
-        ProblemList.AddHandler(InputElement.PointerPressedEvent, OnRowPressed, RoutingStrategies.Tunnel);
-        ProblemList.AddHandler(InputElement.KeyDownEvent, OnRowKeyDown, RoutingStrategies.Tunnel);
         // A narrow panel cannot show all five bands side by side: the wheel walks the band horizontally, so the last ones
         // stay reachable without a scrollbar eating the 28 px line.
         BandScroll.PointerWheelChanged += OnBandWheel;
     }
+
+    /// <summary>Raised by the close box on the counts row; the host that raised the panel decides what closing means.</summary>
+    public event EventHandler? CloseRequested;
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
@@ -51,7 +49,9 @@ public partial class ProblemsPanelView : UserControl
         e.Handled = true;
     }
 
-    /// <summary>A plain click or Enter/Space on a row: open the file at the diagnostic and make that row the pick.</summary>
+    private void OnCloseClick(object? sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>A click or Enter/Space on a row opens its file at the diagnostic; picking is the row's checkbox.</summary>
     private void OnRowClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is ProblemsPanelViewModel model && sender is Control { DataContext: ProblemRowViewModel row })
@@ -60,63 +60,12 @@ public partial class ProblemsPanelView : UserControl
         }
     }
 
-    private static ListBoxItem? ItemOf(object? source)
+    /// <summary>The row's checkbox: the only way in or out of the hand-off pick. Opening a row does not pick it.</summary>
+    private void OnRowPicked(object? sender, RoutedEventArgs e)
     {
-        for (var node = source as Visual; node is not null; node = node.GetVisualParent())
+        if (DataContext is ProblemsPanelViewModel model && sender is CheckBox { DataContext: ProblemRowViewModel row } box)
         {
-            if (node is ListBoxItem { DataContext: ProblemRowViewModel } item)
-            {
-                return item;
-            }
-        }
-
-        return null;
-    }
-
-    private void OnRowPressed(object? sender, PointerPressedEventArgs e)
-    {
-        if (DataContext is not ProblemsPanelViewModel model
-            || ItemOf(e.Source) is not { DataContext: ProblemRowViewModel row } item
-            || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-        {
-            return;
-        }
-
-        var command = Application.Current?.PlatformSettings?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
-        {
-            model.Extend(row);
-            item.Focus();
-            e.Handled = true;
-        }
-        else if (e.KeyModifiers.HasFlag(command))
-        {
-            model.Toggle(row);
-            item.Focus();
-            e.Handled = true;
-        }
-    }
-
-    /// <summary>The keyboard's way to pick: Ctrl/Cmd+Space toggles the focused row, Shift+Space extends to it.</summary>
-    private void OnRowKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (DataContext is not ProblemsPanelViewModel model
-            || e.Key != Key.Space
-            || ItemOf(e.Source) is not { DataContext: ProblemRowViewModel row })
-        {
-            return;
-        }
-
-        var command = Application.Current?.PlatformSettings?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
-        {
-            model.Extend(row);
-            e.Handled = true;
-        }
-        else if (e.KeyModifiers.HasFlag(command))
-        {
-            model.Toggle(row);
-            e.Handled = true;
+            model.SetPicked(row, box.IsChecked == true);
         }
     }
 }

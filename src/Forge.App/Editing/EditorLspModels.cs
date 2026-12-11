@@ -33,7 +33,12 @@ internal sealed record EditorLspCompletion(
 
 internal sealed record EditorLspCompletionMap(EditorLspCompletion Completion, int ConvertedSnippets, int InvalidItems);
 
-internal sealed record EditorLspHover(int Version, int Start, int End, string Text);
+/// <summary>What a hover answers about: the symbol's range and the text as the server sent it, plus whether that text is
+/// Markdown (the client asks for Markdown first, so most answers are).</summary>
+internal sealed record EditorLspHover(int Version, int Start, int End, string Markup, bool IsMarkdown);
+
+/// <summary>The card's content: the diagnostics on that offset (already formatted) and the server's text.</summary>
+internal sealed record EditorLspHoverContent(IReadOnlyList<string> Diagnostics, string Markup, bool IsMarkdown);
 
 internal enum EditorLspDefinitionKind
 {
@@ -50,6 +55,39 @@ internal sealed record EditorLspDiagnostic(int Start, int End, DiagnosticSeverit
 internal sealed record EditorLspDiagnosticSet(int Version, IReadOnlyList<EditorLspDiagnostic> Items, int Malformed = 0)
 {
     public static EditorLspDiagnosticSet Empty { get; } = new(-1, []);
+}
+
+/// <summary>How many diagnostics of each severity the editor holds right now: the status line's whole content.</summary>
+internal readonly record struct EditorDiagnosticCounts(int Errors, int Warnings, int Information, int Hints)
+{
+    public static EditorDiagnosticCounts From(IReadOnlyList<EditorLspDiagnostic> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        var errors = 0;
+        var warnings = 0;
+        var information = 0;
+        var hints = 0;
+        foreach (var item in items)
+        {
+            switch (item.Severity)
+            {
+                case DiagnosticSeverity.Error:
+                    errors++;
+                    break;
+                case DiagnosticSeverity.Warning:
+                    warnings++;
+                    break;
+                case DiagnosticSeverity.Information:
+                    information++;
+                    break;
+                default:
+                    hints++;
+                    break;
+            }
+        }
+
+        return new EditorDiagnosticCounts(errors, warnings, information, hints);
+    }
 }
 
 internal sealed class EditorLspDiagnosticsEventArgs(EditorLspDiagnosticSet set) : EventArgs

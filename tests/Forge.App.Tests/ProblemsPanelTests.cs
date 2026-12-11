@@ -88,27 +88,23 @@ public sealed class ProblemsPanelTests
         await UntilAsync(model, () => model.Items.Count == 4);
         var rows = model.Items;
 
+        // Opening a row opens its file and picks nothing: reading a problem and handing it to a Worker are two acts.
         model.Click(rows[0]);
-        Assert.Equal("E1", Assert.Single(model.PickedDiagnostics()).Message);
         Assert.Equal("a.ts", Assert.Single(opened));
+        Assert.Equal(0, model.PickedCount);
+        Assert.False(rows[0].IsPicked);
+
+        // The row's checkbox is the only pick, and it does not open anything.
+        model.SetPicked(rows[0], true);
+        Assert.Equal("E1", Assert.Single(model.PickedDiagnostics()).Message);
         Assert.True(rows[0].IsPicked);
         Assert.False(rows[1].IsPicked);
+        Assert.Equal("a.ts", Assert.Single(opened));
 
-        // A plain click somewhere else replaces the pick (and opens that file).
-        model.Click(rows[2]);
-        Assert.Equal("E3", Assert.Single(model.PickedDiagnostics()).Message);
-
-        // The command key adds and removes; Shift extends from the last row the pointer decided.
-        model.Toggle(rows[0]);
+        model.SetPicked(rows[3], true);
         Assert.Equal(2, model.PickedCount);
-        model.Toggle(rows[2]);
-        Assert.Equal("E1", Assert.Single(model.PickedDiagnostics()).Message);
-
-        // Shift extends from the anchor (the row the last click or toggle decided): rows[2]..rows[3].
-        model.Extend(rows[3]);
-        Assert.Equal(
-            ["E3", "E4"],
-            model.PickedDiagnostics().Select(static diagnostic => diagnostic.Message).ToArray());
+        model.SetPicked(rows[0], false);
+        Assert.Equal("E4", Assert.Single(model.PickedDiagnostics()).Message);
 
         // A diagnostic that goes away takes its pick with it.
         source.Set(
@@ -135,10 +131,10 @@ public sealed class ProblemsPanelTests
         Assert.Equal(InspectorStrings.ProblemsFixSelected, model.FixLabel);
 
         model.SetWorkspace(Workspace, hasActiveRoot: true);
-        model.Click(model.Items[0]);
+        model.SetPicked(model.Items[0], true);
         Assert.True(model.CanFix);
         Assert.Equal(InspectorStrings.ProblemsFixSelectedCountText(1).Resolve(), model.FixLabel);
-        model.Toggle(model.Items[1]);
+        model.SetPicked(model.Items[1], true);
         model.FixCommand.Execute(null);
         var sent = Assert.Single(handled);
         Assert.Equal(["Property 'x' does not exist", "Unused import"], sent.Select(static diagnostic => diagnostic.Message).ToArray());
@@ -198,17 +194,21 @@ public sealed class ProblemsPanelTests
         Assert.Equal(InspectorStrings.ProblemsFixSelected, fix.Content);
         Assert.False(fix.IsEffectivelyEnabled);
 
-        // A plain click opens the file and makes the row the pick, exactly as the row's button reports it.
+        // A click opens the file and picks nothing; the checkbox at the row's head is the pick.
         Click(window, Row(window, 0), RawInputModifiers.None);
         Assert.Equal("a.ts", Assert.Single(opened));
+        Assert.Empty(model.PickedDiagnostics());
+        Assert.False(fix.IsEffectivelyEnabled);
+
+        Pick(window, 0);
         Assert.Equal("E1", Assert.Single(model.PickedDiagnostics()).Message);
         Assert.True(fix.IsEffectivelyEnabled);
         Assert.Equal(InspectorStrings.ProblemsFixSelectedCountText(1).Resolve(), fix.Content);
 
-        // Shift+click extends from the anchor, the command key takes a row back out.
-        Click(window, Row(window, 1), RawInputModifiers.Shift);
+        // A second checkbox adds; unchecking the first takes it back out.
+        Pick(window, 1);
         Assert.Equal(2, model.PickedCount);
-        Click(window, Row(window, 0), RawInputModifiers.Control);
+        Pick(window, 0);
         Assert.Equal("W1", Assert.Single(model.PickedDiagnostics()).Message);
 
         // The pick paints the row, and it is the pick's own background (the list's selection stays blank).
@@ -272,9 +272,8 @@ public sealed class ProblemsPanelTests
         var message = row.GetVisualDescendants().OfType<TextBlock>().First(text => text.Classes.Contains("problem-message"));
 
         // The row's leading severity bar and the bands along its top and bottom edges belong to the row's own hit target: a
-        // plain click there opens the file and makes the row the pick, exactly like a click on the message line. Those strips
-        // used to be dead - the row's button started after the bar - so a click did nothing and the Shift+click after it
-        // extended from a stale anchor, which read as a row that cannot be picked.
+        // click there opens the file, exactly like a click on the message line. Those strips used to be dead - the row's
+        // button started after the bar - so a click did nothing at all.
         var points = new (Control Target, Point Point)[]
         {
             (bar, new Point(bar.Bounds.Width / 2, bar.Bounds.Height / 2)),
@@ -288,17 +287,9 @@ public sealed class ProblemsPanelTests
             opened.Clear();
             ClickAt(window, target, point, RawInputModifiers.None);
             Assert.Equal("a.ts", Assert.Single(opened));
-            Assert.Equal("E1", Assert.Single(model.PickedDiagnostics()).Message);
-            Assert.Equal(1, model.PickedCount);
+            // Opening a problem is not picking it: the list's selection stays empty through every one of those clicks.
+            Assert.Equal(0, model.PickedCount);
         }
-
-        // The command key adds the row below from that same bar strip without opening it.
-        var below = window.GetVisualDescendants().OfType<ListBoxItem>().ElementAt(1)
-            .GetVisualDescendants().OfType<Border>().First(border => border.Classes.Contains("problem-bar"));
-        opened.Clear();
-        ClickAt(window, below, new Point(below.Bounds.Width / 2, below.Bounds.Height / 2), RawInputModifiers.Control);
-        Assert.Empty(opened);
-        Assert.Equal(2, model.PickedCount);
         window.Close();
         model.Dispose();
     });
@@ -358,6 +349,18 @@ public sealed class ProblemsPanelTests
         var at = target.TranslatePoint(point, window)!.Value;
         window.MouseDown(at, MouseButton.Left, modifiers);
         window.MouseUp(at, MouseButton.Left, modifiers);
+        SharedUi.Settle(window);
+    }
+
+    /// <summary>Clicks the checkbox at the head of the <paramref name="index"/>-th row: the list's only pick.</summary>
+    private static void Pick(Window window, int index)
+    {
+        var box = window.GetVisualDescendants().OfType<CheckBox>()
+            .Where(check => AutomationProperties.GetAutomationId(check) == "problem-pick")
+            .ElementAt(index);
+        var point = box.TranslatePoint(new Point(box.Bounds.Width / 2, box.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+        window.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
         SharedUi.Settle(window);
     }
 

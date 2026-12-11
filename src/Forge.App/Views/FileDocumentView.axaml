@@ -5,6 +5,7 @@
              xmlns:preview="using:Forge.App.ViewModels.Preview"
              xmlns:pv="using:Forge.App.Views.Preview"
              xmlns:wc="using:Forge.App.Workbench.Controls"
+             xmlns:views="using:Forge.App.Views"
              xmlns:loc="using:Forge.App.Localization"
              xmlns:ae="using:AvaloniaEdit"
              x:Class="Forge.App.Views.FileDocumentView"
@@ -30,6 +31,12 @@
     <Style Selector="Button.reviewMarker.lost wc|FluentIcon.reviewGlyph">
       <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
     </Style>
+    <Style Selector="Border#ProblemsGrabber:pointerover Border.grabber-line">
+      <Setter Property="Background" Value="{DynamicResource BrandInteractiveBrush}" />
+    </Style>
+    <Style Selector="Border#ProblemsGrabber.dragging Border.grabber-line">
+      <Setter Property="Background" Value="{DynamicResource BrandInteractiveBrush}" />
+    </Style>
     <Style Selector="Border.reviewComposer">
       <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
@@ -54,7 +61,7 @@
       <pv:PlaceholderPreviewView />
     </DataTemplate>
   </UserControl.DataTemplates>
-  <Grid RowDefinitions="Auto,Auto,*" Background="{DynamicResource CardBackgroundBrush}">
+  <Grid RowDefinitions="Auto,Auto,*,Auto" Background="{DynamicResource CardBackgroundBrush}">
     <Border Classes="toolbar">
       <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
         <TextBlock Classes="mono" Text="{Binding PathDisplay}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
@@ -148,6 +155,12 @@
       </ScrollViewer>
       <ContentControl x:Name="PreviewHost" Content="{Binding Preview}" IsVisible="{Binding HasPreview}"
                       AutomationProperties.AutomationId="file-preview" />
+      <!-- The hover card and the overload list live here rather than in popups: an overlay in the editor's own coordinates
+           renders with the text it explains and needs no platform placement. Both are added in code (they read the editor's
+           theme), and they stack in this order. -->
+      <Canvas x:Name="HoverLayer" ClipToBounds="True" />
+      <Canvas x:Name="SignatureLayer" ClipToBounds="True" />
+
       <Canvas x:Name="ReviewLayer" ClipToBounds="True">
         <Button x:Name="ReviewIconButton" Classes="reviewIcon" MinWidth="0" MinHeight="0" Width="26" Height="26" IsVisible="False"
                 AutomationProperties.AutomationId="review-add">
@@ -170,6 +183,82 @@
           </StackPanel>
         </Border>
       </Canvas>
+
+      <!-- The problems panel rises over the bottom of the editor, above the status line: it covers text, it never reflows it,
+           so opening and closing the list cannot move the caret's line. Height is dragged by the strip at its top. -->
+      <Border x:Name="ProblemsPanelCard"
+              IsVisible="False"
+              VerticalAlignment="Bottom"
+              Height="320"
+              Background="{DynamicResource SidebarBackgroundBrush}"
+              BorderThickness="0"
+              AutomationProperties.AutomationId="editor-problems-panel">
+        <Grid RowDefinitions="5,*">
+          <!-- The divider itself is the drag target, one hairline in the workbench dividers' own colour and width — no strip
+               around it, because a strip painted the panel's surface read as a white band above the counts row. It turns the
+               theme's interactive colour while the pointer is on it and stays that colour for the whole drag. -->
+          <Border x:Name="ProblemsGrabber"
+                  Grid.Row="0"
+                  Background="Transparent"
+                  Cursor="SizeNorthSouth"
+                  PointerPressed="OnProblemsGrabberPressed"
+                  PointerMoved="OnProblemsGrabberMoved"
+                  PointerReleased="OnProblemsGrabberReleased"
+                  AutomationProperties.AutomationId="editor-problems-grabber">
+            <!-- The line sits on the strip's own top edge, so the panel starts exactly where it says it does; the 4 px under
+                 it are the pointer's target and read as the counts row's lead-in, not as a band above the line. -->
+            <Border Classes="grabber-line"
+                    Height="1"
+                    VerticalAlignment="Top"
+                    Background="{DynamicResource BorderStrongBrush}" />
+          </Border>
+          <views:ProblemsPanelView x:Name="ProblemsView" Grid.Row="1" DataContext="{Binding Problems}" />
+        </Grid>
+      </Border>
     </Grid>
+
+    <!-- The editor's own status line: this file's four counts, and the entry to the workspace list they belong to. The numbers
+         are per file; the panel behind them is the workspace, so the row carries the counts and the panel says "工作区". -->
+    <Border Grid.Row="3"
+            x:Name="EditorStatusLine"
+            Height="24"
+            IsVisible="{Binding IsSourceVisible}"
+            Background="{DynamicResource PanelBandBrush}"
+            BorderBrush="{DynamicResource BorderBrush}"
+            BorderThickness="0,1,0,0"
+            Cursor="Hand"
+            PointerPressed="OnEditorStatusLinePressed"
+            AutomationProperties.AutomationId="editor-status-line"
+            AutomationProperties.Name="{Binding [inspector.editorProblems.open], Source={x:Static loc:Loc.Instance}}">
+      <Grid ColumnDefinitions="Auto,*,Auto" Margin="10,0">
+        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+          <StackPanel Orientation="Horizontal" Spacing="4">
+            <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="{DynamicResource StatusErrorBrush}" />
+            <TextBlock Classes="caption" VerticalAlignment="Center" Text="{Binding EditorErrorCount}"
+                       AutomationProperties.AutomationId="editor-status-errors" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="4">
+            <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="{DynamicResource StatusWarningBrush}" />
+            <TextBlock Classes="caption" VerticalAlignment="Center" Text="{Binding EditorWarningCount}"
+                       AutomationProperties.AutomationId="editor-status-warnings" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="4">
+            <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="{DynamicResource StatusInfoBrush}" />
+            <TextBlock Classes="caption" VerticalAlignment="Center" Text="{Binding EditorInformationCount}"
+                       AutomationProperties.AutomationId="editor-status-information" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="4">
+            <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="{DynamicResource TextMutedBrush}" />
+            <TextBlock Classes="caption" VerticalAlignment="Center" Text="{Binding EditorHintCount}"
+                       AutomationProperties.AutomationId="editor-status-hints" />
+          </StackPanel>
+        </StackPanel>
+        <TextBlock Grid.Column="2"
+                   Classes="caption"
+                   VerticalAlignment="Center"
+                   Foreground="{DynamicResource TextMutedBrush}"
+                   Text="{Binding [inspector.editorProblems.open], Source={x:Static loc:Loc.Instance}}" />
+      </Grid>
+    </Border>
   </Grid>
 </UserControl>

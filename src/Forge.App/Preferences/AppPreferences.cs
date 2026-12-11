@@ -298,7 +298,7 @@ internal sealed class AppPreferences : ObservableObject
     private bool editorHighlightCurrentLine = true;
     private bool editorHyperlinks = true;
     private bool editorAutoFolding = true;
-    private bool editorShowInlayHints = true;
+    private bool editorShowInlayHints;
     private int editorIndentationSize = DefaultEditorIndentationSize;
     private bool editorTabsToSpaces = true;
     private string editorColumnRulers = string.Empty;
@@ -1088,7 +1088,7 @@ internal sealed class AppPreferences : ObservableObject
         editorHighlightCurrentLine = section.EditorHighlightCurrentLine ?? true;
         editorHyperlinks = section.EditorHyperlinks ?? true;
         editorAutoFolding = section.EditorAutoFolding ?? true;
-        editorShowInlayHints = section.EditorShowInlayHints ?? true;
+        editorShowInlayHints = section.EditorShowInlayHints ?? false;
         editorIndentationSize = section.EditorIndentationSize is { } indentationSize
             ? Math.Clamp(indentationSize, MinEditorIndentationSize, MaxEditorIndentationSize)
             : DefaultEditorIndentationSize;

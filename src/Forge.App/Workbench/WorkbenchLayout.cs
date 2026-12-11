@@ -55,8 +55,6 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
     private double bottomHeight = WorkbenchMetrics.DefaultBottomHeight;
 
     /// <summary>Whether the inspector's tools group carries the problems tab; its heading names the tabs it holds.</summary>
-    private readonly bool hasProblemsTab;
-
     /// <summary>The bottom group's intent to sit at title-bar height; held while the group has nothing to show.</summary>
     private bool bottomMinimized;
 
@@ -96,11 +94,8 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
         object review,
         object specs,
         object? generalContent = null,
-        object? problems = null,
         object? home = null)
     {
-        // Before any tab exists: the inspector group's heading names the tabs it holds, and it is built a few lines down.
-        hasProblemsTab = problems is not null;
         project = new RegionModel(RegionRole.Project, WorkbenchMetrics.DefaultProjectWidth);
         main = new RegionModel(RegionRole.Main, 0);
         inspector = new RegionModel(RegionRole.Inspector, WorkbenchMetrics.DefaultInspectorWidth);
@@ -139,11 +134,6 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
         inspectorTools.Tabs.Add(CreateTab(WorkbenchIds.TodoTab, TabKind.Todo, todo, ShellStrings.WorkbenchTodo, closable: false, inspectorTools));
         inspectorTools.Tabs.Add(CreateTab(WorkbenchIds.ReviewTab, TabKind.Review, review, ShellStrings.WorkbenchReview, closable: false, inspectorTools));
         inspectorTools.Tabs.Add(CreateTab(WorkbenchIds.SpecsTab, TabKind.Specs, specs, ShellStrings.WorkbenchSpecTree, closable: false, inspectorTools));
-        if (problems is not null)
-        {
-            inspectorTools.Tabs.Add(CreateTab(WorkbenchIds.ProblemsTab, TabKind.Problems, problems, ShellStrings.WorkbenchProblems, closable: false, inspectorTools));
-            inspectorTools.Title = InspectorToolsTitle;
-        }
         inspectorTools.ActiveTab = inspectorTools.Tabs[0];
 
         project.Panels.Add(projectPanel);
@@ -198,7 +188,7 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
         mainTabs.Title = ShellStrings.WorkbenchDocuments;
         bottomTabs.Title = ShellStrings.WorkbenchSubAgents;
         previewTabs.Title = ShellStrings.WorkbenchPreview;
-        inspectorTools.Title = InspectorToolsTitle;
+        inspectorTools.Title = BaseInspectorToolsTitle;
         fileTabs.Title = FilesTabsTitle;
 
         RefreshFixedTabTitle(WorkbenchIds.FilesTab, ShellStrings.WorkbenchFiles);
@@ -206,7 +196,6 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
         RefreshFixedTabTitle(WorkbenchIds.TodoTab, ShellStrings.WorkbenchTodo);
         RefreshFixedTabTitle(WorkbenchIds.ReviewTab, ShellStrings.WorkbenchReview);
         RefreshFixedTabTitle(WorkbenchIds.SpecsTab, ShellStrings.WorkbenchSpecTree);
-        RefreshFixedTabTitle(WorkbenchIds.ProblemsTab, ShellStrings.WorkbenchProblems);
         RefreshFixedTabTitle(WorkbenchIds.ChangesTab, ShellStrings.WorkbenchChanges);
     }
 
@@ -216,11 +205,6 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
     /// <summary>The tabs the inspector tools group holds, in order: it has no single heading to name it.</summary>
     private static string BaseInspectorToolsTitle =>
         ShellStrings.WorkbenchTodo + " | " + ShellStrings.WorkbenchReview + " | " + ShellStrings.WorkbenchSpecTree;
-
-    /// <summary>The group's heading: the tabs it actually holds, so a host without the problems tab still reads right.</summary>
-    private string InspectorToolsTitle => hasProblemsTab
-        ? BaseInspectorToolsTitle + " | " + ShellStrings.WorkbenchProblems
-        : BaseInspectorToolsTitle;
 
     private void RefreshFixedTabTitle(string id, string title)
     {

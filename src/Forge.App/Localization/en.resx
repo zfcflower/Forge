@@ -2704,6 +2704,27 @@ Try again once it is idle.</value>
   <data name="files.editorLsp.feature.definition" feature="inspector" xml:space="preserve">
     <value>go to definition</value>
   </data>
+  <data name="inspector.editorProblems.open" feature="inspector" xml:space="preserve">
+    <value>Open the problems panel</value>
+  </data>
+  <data name="inspector.editorSignature.overloads" feature="inspector" xml:space="preserve">
+    <value>Overloads</value>
+  </data>
+  <data name="inspector.editorSignature.hint" feature="inspector" xml:space="preserve">
+    <value>↑↓ browse · Esc closes</value>
+  </data>
+  <data name="inspector.editorLsp.hover.definition" feature="inspector" xml:space="preserve">
+    <value>Go to definition</value>
+  </data>
+  <data name="inspector.editorLsp.hover.references" feature="inspector" xml:space="preserve">
+    <value>Find references</value>
+  </data>
+  <data name="inspector.editorLsp.hover.pin" feature="inspector" xml:space="preserve">
+    <value>Pin</value>
+  </data>
+  <data name="inspector.editorLsp.hover.pinned" feature="inspector" xml:space="preserve">
+    <value>Pinned</value>
+  </data>
   <data name="files.editorLsp.snippetsConverted" feature="inspector" xml:space="preserve">
     <value>{0} snippet completions were inserted as plain text (no placeholder navigation).</value>
   </data>
@@ -2811,6 +2832,9 @@ Try again once it is idle.</value>
   </data>
   <data name="problems.row.picked" feature="inspector" xml:space="preserve">
     <value>Selected</value>
+  </data>
+  <data name="problems.close" feature="inspector" xml:space="preserve">
+    <value>Close the problems panel</value>
   </data>
   <data name="problems.filter.all" feature="inspector" xml:space="preserve">
     <value>All</value>
@@ -7491,9 +7515,6 @@ Try again once it is idle.</value>
   </data>
   <data name="workbench.specTree" feature="shell" xml:space="preserve">
     <value>Spec tree</value>
-  </data>
-  <data name="workbench.problems" feature="shell" xml:space="preserve">
-    <value>Problems</value>
   </data>
   <data name="workbench.changes" feature="shell" xml:space="preserve">
     <value>± Changes</value>
