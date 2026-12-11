@@ -14,10 +14,11 @@ parent: forge-app
 - **R1** 五工具(`file_outline`/`find_symbol`/`goto_definition`/`find_references`/`diagnostics`)只读、免审批,全部经 `LanguageSessionPool` 回答;工作区语言表里没有带服务器的语言时不注册。
 - **R2** 查询按需 `didOpen` 目标文件:编辑器已打开同一文件时复用它那份文档、不重发,否则开一个并在查询结束后关闭自己开的那个。
 - **R3** 符号定位收 `path`+`line`+`symbol` 文本,列号由工具在该行求得;该行没有这个标识符即参数错误,绝不改问另一个 token。
-- **R4** `diagnostics` 按握手声明的 `diagnosticProvider` 分流:pull 的答案就是该文件的全集,不与该文件的 push 记录合并。
+- **R4** `diagnostics` 按握手声明的 `diagnosticProvider` 分流:pull 的答案就是该文件的全集,不与该文件的 push 记录合并;pull 未答成(非空集)时报失败本身,绝不回退到 push 记录。
 - **R5** 每个内置 Agent 种类都持有这五个工具,名字只在 `CodeToolNames` 定义一次。
 - **R6** 五工具在 `tools` 分区各占一行、可被用户关掉;关掉后会话不再注册它们。
 - **R7** 五工具的单次答案预算读 `ToolOptions.ReadMaxChars`(用户编辑的那一个内联预算),不自带常量;裁剪处写明略去了多少条。
+- **R8** `find_references` 按路径、再按行号与列号数值排序,不按渲染后的 `path:line:col` 字符串排;协议不标哪条是声明,答案不声称。
 
 ## 工具面
 

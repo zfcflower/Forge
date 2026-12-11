@@ -272,12 +272,12 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
     /// One location as <c>path:line:col</c>, 1-based on both axes so it matches what <c>read</c>, <c>grep</c> and the editor
     /// show; a URI that is not a file keeps the spelling the server gave it rather than turning into a failed lookup.
     /// </summary>
-    protected static string Location(string workspace, string uri, LspRange range)
-    {
-        var path = LspUri.ToPath(uri);
-        var shown = path is null ? uri : Display(workspace, path);
-        return $"{shown}:{range.Start.Line + 1}:{range.Start.Character + 1}";
-    }
+    protected static string Location(string workspace, string uri, LspRange range) =>
+        $"{ShownPath(workspace, uri)}:{range.Start.Line + 1}:{range.Start.Character + 1}";
+
+    /// <summary>The path a location is printed with: workspace-relative when it is inside, else the workspace itself.</summary>
+    protected static string ShownPath(string workspace, string uri) =>
+        LspUri.ToPath(uri) is { } path ? Display(workspace, path) : uri;
 
     /// <summary>The workspace-relative form of a path, or the path itself when it lies outside the workspace.</summary>
     protected static string Display(string workspace, string path) =>
@@ -652,12 +652,27 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
         }
 
         var lines = new List<string>(references.Count);
-        foreach (var reference in references)
+        var ordered = new List<LspLocation>(references);
+        // By path, then line, then column - numerically, not as rendered text: a lexical sort of "file:10:5" against
+        // "file:2:5" puts line 10 before line 2, which is the order nobody reads and the order the description promises not to
+        // give. The declaration is not singled out: the protocol does not say which reference is one (forge-app-agents).
+        ordered.Sort(static (left, right) =>
+        {
+            var byPath = string.CompareOrdinal(left.Uri, right.Uri);
+            if (byPath != 0)
+            {
+                return byPath;
+            }
+
+            var byLine = left.Range.Start.Line.CompareTo(right.Range.Start.Line);
+            return byLine != 0 ? byLine : left.Range.Start.Character.CompareTo(right.Range.Start.Character);
+        });
+
+        foreach (var reference in ordered)
         {
             lines.Add(Location(workspace, reference.Uri, reference.Range));
         }
 
-        lines.Sort(StringComparer.Ordinal);
         return Lines(
             lines,
             lines.Count,
@@ -693,6 +708,7 @@ internal sealed class DiagnosticsTool(LanguageSessionPool pool, Func<ToolOptions
             var other => throw new ToolArgumentException($"'severity' is '{other}'; it must be error, warning or all."),
         };
 
+        var failure = (string?)null;
         var (diagnostics, reason) = await WithDocumentAsync(
             Pool,
             workspace,
@@ -706,12 +722,28 @@ internal sealed class DiagnosticsTool(LanguageSessionPool pool, Func<ToolOptions
                 if (session.Capabilities?.SupportsDiagnosticPull == true)
                 {
                     var pulled = await session.RequestDiagnosticsAsync(document, null, ct).ConfigureAwait(false);
-                    return pulled?.Items ?? session.Diagnostics.GetForPath(path)?.Diagnostics ?? [];
+                    if (pulled is null)
+                    {
+                        // Not an empty answer: `null` means the pull did not happen at all (the session crashed, lost its
+                        // lease, or the protocol broke, and `LastError` says which). Reading the push record instead would
+                        // serve a set this tool's own contract forbids serving next to a pull - and it would be exactly the
+                        // error the edit already fixed. The failure is the answer.
+                        failure = $"diagnostics: the language server did not answer for '{requested}'"
+                            + (session.LastError is { Length: > 0 } error ? $": {error}" : ".");
+                        return null;
+                    }
+
+                    return pulled.Items;
                 }
 
                 return session.Diagnostics.GetForPath(path)?.Diagnostics ?? [];
             },
             ct).ConfigureAwait(false);
+
+        if (failure is not null)
+        {
+            return new ToolResult(failure, IsError: true);
+        }
 
         var reported = diagnostics is null
             ? null

@@ -219,6 +219,36 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
+    public async Task Find_references_orders_by_line_number_not_by_the_rendered_text()
+    {
+        // forge-app-agents/R8: the server returns references in its own order, and a lexical sort of the rendered
+        // "path:line:col" puts line 10 before line 2. References are ordered by path, then by line and column numerically.
+        var file = Make("caller.cs", "class C\n{\n    void M() { Use(); Use(); }\n}\n");
+        var uri = LspUri.FromPath(file);
+        string At(int line, int character) =>
+            "{\"uri\":\"" + uri + "\",\"range\":{\"start\":{\"line\":" + line + ",\"character\":" + character
+            + "},\"end\":{\"line\":" + line + ",\"character\":" + (character + 3) + "}}}";
+
+        using var server = new FakeLspServer
+        {
+            // Deliberately out of order, and with line 10 before line 2 as a lexical sort would leave them.
+            References = "[" + At(9, 4) + "," + At(2, 24) + "," + At(2, 5) + "]",
+        };
+        var (tools, _, pool) = await StartAsync(server);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_references").InvokeAsync(
+            new ToolCall("call", "find_references", """{"path":"caller.cs","line":3,"symbol":"Use"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(
+            ["caller.cs:3:6", "caller.cs:3:25", "caller.cs:10:5"],
+            result.Content.Split('\n'));
+    }
+
+    [Fact]
     public async Task Diagnostics_reports_errors_and_warnings_at_the_default_threshold_and_drops_hints()
     {
         Make("broken.cs", "class C\n{\n    void M( { }\n}\n");
@@ -266,6 +296,58 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         Assert.False(result.IsError, result.Content);
         // "clean" and "checked nothing" must not read the same, so the answer says which severity it looked for.
         Assert.Equal("clean.cs: no errors or warnings.", result.Content);
+    }
+
+    [Fact]
+    public async Task Diagnostics_answers_a_failed_pull_with_the_failure_rather_than_a_stale_push_record()
+    {
+        // forge-app-agents/R4: a pull that did not happen is not an empty answer. The server pushes a record when the document
+        // opens and then fails the pull request, which is what a crash or a lost lease looks like; serving that push record
+        // would report an error the edit may already have fixed, and would do it with the confidence of a fresh answer.
+        Make("clean.cs", "class C { }\n");
+        using var server = new FakeLspServer
+        {
+            DeclaresDiagnosticPull = true,
+            DiagnosticsError = "server crashed",
+            PushOnOpenItems = """[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":5}},"severity":1,"code":"CS9999","message":"fixed an hour ago"}]""",
+        };
+        var (tools, _, pool) = await StartAsync(server);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "diagnostics").InvokeAsync(
+            new ToolCall("call", "diagnostics", """{"path":"clean.cs"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError, result.Content);
+        Assert.StartsWith("diagnostics: the language server did not answer for 'clean.cs'", result.Content, StringComparison.Ordinal);
+        Assert.Contains("server crashed", result.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("fixed an hour ago", result.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Diagnostics_reports_a_pull_servers_empty_answer_as_clean_even_with_a_push_record()
+    {
+        // The other half of R4: an empty pull answer is the answer ("clean"), so a push record left over from before the edit
+        // must not surface through it. The two records stay disjoint in this direction too.
+        Make("clean.cs", "class C { }\n");
+        using var server = new FakeLspServer
+        {
+            DeclaresDiagnosticPull = true,
+            Diagnostics = """{"kind":"full","items":[]}""",
+            PushOnOpenItems = """[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":5}},"severity":1,"code":"CS9999","message":"fixed an hour ago"}]""",
+        };
+        var (tools, _, pool) = await StartAsync(server);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "diagnostics").InvokeAsync(
+            new ToolCall("call", "diagnostics", """{"path":"clean.cs"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("clean.cs: no errors or warnings.", result.Content);
+        Assert.Contains(server.Requests, request => request.Method == "textDocument/diagnostic");
     }
 
     [Fact]
@@ -428,7 +510,22 @@ public sealed class CodeIntelligenceToolTests : IDisposable
 
         public string WorkspaceSymbols { get; init; } = "[]";
 
+        /// <summary>The <c>textDocument/references</c> result, in whatever order the server chose.</summary>
+        public string References { get; init; } = "[]";
+
         public string Diagnostics { get; init; } = """{"kind":"full","items":[]}""";
+
+        /// <summary>
+        /// When set, <c>textDocument/diagnostic</c> is answered with a JSON-RPC error carrying this message instead of a
+        /// result: the same shape a server that crashed or lost its lease produces, which is not an empty answer.
+        /// </summary>
+        public string? DiagnosticsError { get; init; }
+
+        /// <summary>
+        /// A diagnostics payload the server pushes (as a notification) when a document is opened, i.e. the push record a
+        /// pull-capable server leaves in the store. Used to prove that record is never served as a pull answer.
+        /// </summary>
+        public string? PushOnOpenItems { get; init; }
 
         /// <summary>Whether the initialization result declares <c>diagnosticProvider</c> (LSP 3.17 pull support).</summary>
         public bool DeclaresDiagnosticPull { get; init; } = true;
@@ -462,7 +559,24 @@ public sealed class CodeIntelligenceToolTests : IDisposable
             }
         }
 
-        public void Dispose() => writeLock.Dispose();
+        /// <summary>
+        /// Ends the reader loop: completing the pipe's writer makes the blocked frame read see end-of-stream, so
+        /// <see cref="RunAsync"/> returns instead of waiting on a pipe nobody will close until the process exits.
+        /// </summary>
+        public void Dispose()
+        {
+            try
+            {
+                toServer.Writer.Complete();
+                toClient.Writer.Complete();
+            }
+            catch (InvalidOperationException)
+            {
+                // Already completed by a test that closed it itself; the reader is on its way out either way.
+            }
+
+            writeLock.Dispose();
+        }
 
         public ProcessStreams Connect() => new(toServer.Writer.AsStream(), toClient.Reader.AsStream());
 
@@ -494,6 +608,21 @@ public sealed class CodeIntelligenceToolTests : IDisposable
                         }
                         if (!message.TryGetProperty("id", out var id))
                         {
+                            // A notification: the only one this fake answers is the open, which is when a server publishes
+                            // the push record some tools must not mistake for a pull answer.
+                            if (method == "textDocument/didOpen" && PushOnOpenItems is { Length: > 0 } pushed)
+                            {
+                                using var opened = JsonDocument.Parse(parameters);
+                                var uri = opened.RootElement.GetProperty("textDocument").GetProperty("uri").GetString();
+                                await WriteAsync($$$"""{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":{{{JsonSerializer.Serialize(uri)}}},"diagnostics":{{{pushed}}}}}""");
+                            }
+
+                            continue;
+                        }
+
+                        if (method == "textDocument/diagnostic" && DiagnosticsError is { Length: > 0 } failure)
+                        {
+                            await WriteAsync($$$"""{"jsonrpc":"2.0","id":{{{id.GetRawText()}}},"error":{"code":-32603,"message":{{{JsonSerializer.Serialize(failure)}}}}}""");
                             continue;
                         }
 
@@ -536,7 +665,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
                 }
 
                 case "textDocument/references":
-                    return "[]";
+                    return References;
                 case "textDocument/diagnostic":
                     return Diagnostics;
                 case "shutdown":
