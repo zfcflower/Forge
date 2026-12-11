@@ -1,0 +1,321 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using Forge.App.Agents;
+using Forge.App.Localization;
+using Forge.App.Preferences;
+using Forge.App.Providers;
+using Forge.App.Prompts;
+using Forge.App.ViewModels;
+using Forge.Core.Providers;
+
+namespace Forge.App.Settings;
+
+/// <summary>
+/// The block of the <c>agents</c> page that sets a conversation up before it starts: the global default context window, the
+/// automatic compaction thresholds, and each built-in agent's model and thinking effort.
+/// <para>
+/// It lives here rather than on the provider page because none of the three describes a provider: the window is a default
+/// for every model the catalogue resolves, compaction is a property of a turn, and the agent rows name a
+/// <c>提供商 · 模型</c> pair that may come from any connected provider. The provider page keeps what is about providers —
+/// the model catalog, the connected list and the built-in vendors.
+/// </para>
+/// <para>
+/// The provider catalogue is read live: the page re-reads the rows when the catalogue changes, so a provider added or removed
+/// elsewhere reaches the model combos without a restart. Writes go through the same stores the session runtimes read, so a
+/// saved default applies to the next session.
+/// </para>
+/// </summary>
+internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposable
+{
+    private readonly ProviderServices services;
+    private readonly AgentDefaultsStore agentDefaults;
+    private readonly PromptTemplateService promptTemplates;
+    private readonly AppPreferences? preferences;
+    private readonly Action<Action> post;
+
+    /// <summary>The thread the section was built on (the UI thread); a catalogue notification from another one is not ours.</summary>
+    private readonly int uiThread = Environment.CurrentManagedThreadId;
+
+    private string defaultContextWindowText = string.Empty;
+    private string? agentsProblem;
+    private bool disposed;
+
+    public ModelDefaultsSettingsViewModel(
+        ProviderServices services,
+        AgentDefaultsStore? agentDefaults = null,
+        PromptTemplateService? promptTemplates = null,
+        Action<Action>? post = null,
+        CompactionSettingsStore? compaction = null,
+        AppPreferences? preferences = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        this.services = services;
+        this.agentDefaults = agentDefaults ?? new AgentDefaultsStore(services.Store.SettingsPath);
+        this.promptTemplates = promptTemplates ?? new PromptTemplateService(AgentRuntimeServices.UserDirectory());
+        this.preferences = preferences;
+        this.post = post ?? (static action => action());
+        Compaction = new CompactionSettingsViewModel(compaction ?? new CompactionSettingsStore(services.Store.SettingsPath), preferences);
+
+        services.Changed += OnProvidersChanged;
+        this.promptTemplates.Changed += OnPromptTemplatesChanged;
+        if (preferences is not null)
+        {
+            preferences.PropertyChanged += OnPreferencesChanged;
+        }
+
+        Loc.Instance.LanguageChanged += OnLanguageChanged;
+    }
+
+    /// <summary>The automatic compaction block: thresholds relative to each model's effective window.</summary>
+    public CompactionSettingsViewModel Compaction { get; }
+
+    public string DefaultContextWindowLabel => ProviderStrings.ProvidersDefaultsContextWindow;
+
+    public string DefaultContextWindowHint => ProviderStrings.ProvidersDefaultsContextWindowHint;
+
+    /// <summary>
+    /// The global context window, as text while it is being typed: a token count, or a share of each model's own window
+    /// such as <c>50%</c>. Empty means "use each model's catalog value"; the commit parses it and re-saves the section, so
+    /// an invalid entry is reported instead of clearing the setting.
+    /// </summary>
+    public string DefaultContextWindowText
+    {
+        get => defaultContextWindowText;
+        set => Set(ref defaultContextWindowText, value ?? string.Empty);
+    }
+
+    /// <summary>Why the last window or agent-default write was refused; null when it succeeded or nothing was written yet.</summary>
+    public string? Problem
+    {
+        get => agentsProblem;
+        private set => SetAndNotify(ref agentsProblem, value, nameof(HasProblem));
+    }
+
+    public bool HasProblem => Problem is { Length: > 0 };
+
+    /// <summary>The built-in agent defaults: main plus the four built-in kinds, then the user's agents.</summary>
+    public ObservableCollection<AgentDefaultsRowViewModel> AgentRows { get; } = [];
+
+    public string AgentsTitle => ProviderStrings.ProvidersAgentsTitle;
+
+    public string AgentsHint => ProviderStrings.ProvidersAgentsHint;
+
+    /// <summary>The two column headings of the agent rows.</summary>
+    public string AgentsModelHeader => ProviderStrings.ProvidersAgentsModel;
+
+    public string AgentsThinkingHeader => ProviderStrings.ProvidersAgentsThinking;
+
+    /// <summary>
+    /// Re-reads what the block shows: the stored window, the agent rows from the live catalogue, and the compaction values.
+    /// The settings page calls this when the section is shown; the catalogue notifications do the same after an edit.
+    /// </summary>
+    public void Reload()
+    {
+        DefaultContextWindowText = services.Catalog.DefaultContextWindow.ToString();
+        Compaction.Reload();
+        agentDefaults.Reload();
+        RebuildAgentRows();
+    }
+
+    /// <summary>
+    /// Commits the global context window typed in the block. An entry that is neither empty, a positive whole number nor a
+    /// share such as <c>50%</c> is reported and not saved — clearing the setting has to be an explicit empty box, not a
+    /// typo. The write reuses the provider save, which is what keeps <c>modelCatalog</c> and <c>providers</c> in one file.
+    /// </summary>
+    public async Task<bool> CommitDefaultContextWindowAsync(CancellationToken cancellationToken = default)
+    {
+        if (!ContextWindowDefault.TryParse(DefaultContextWindowText, out var window))
+        {
+            Problem = ProviderStrings.ProvidersDefaultsContextWindowInvalid;
+            return false;
+        }
+
+        var catalog = services.Catalog;
+        try
+        {
+            await services
+                .SaveAsync(
+                    [.. catalog.Providers.Select(static provider => provider.Definition)],
+                    catalog.Default?.Id,
+                    window,
+                    cancellationToken: cancellationToken)
+                .ConfigureAwait(true);
+            Problem = null;
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Problem = exception.Message;
+            return false;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
+        services.Changed -= OnProvidersChanged;
+        promptTemplates.Changed -= OnPromptTemplatesChanged;
+        if (preferences is not null)
+        {
+            preferences.PropertyChanged -= OnPreferencesChanged;
+        }
+
+        Loc.Instance.LanguageChanged -= OnLanguageChanged;
+        Compaction.Dispose();
+    }
+
+    /// <summary>Rebuilds the agent rows from the store and the live catalogue, keeping each stored choice selected.</summary>
+    private void RebuildAgentRows()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        AgentRows.Clear();
+        var catalog = services.Catalog;
+        var notSet = ProviderStrings.ProvidersAgentsNotSet;
+        foreach (var agentId in AgentIds.All)
+        {
+            AgentRows.Add(new AgentDefaultsRowViewModel(
+                agentId,
+                AgentLabel(agentId),
+                agentDefaults.Get(agentId),
+                catalog,
+                notSet,
+                changed: OnAgentChanged,
+                preferences: preferences));
+        }
+
+        // User agents follow the built-ins. Their label is the agent's own name: it is the user's content, not localized.
+        foreach (var (agentId, name) in UserAgents())
+        {
+            AgentRows.Add(new AgentDefaultsRowViewModel(
+                agentId,
+                name,
+                agentDefaults.Get(agentId),
+                catalog,
+                notSet,
+                changed: OnAgentChanged,
+                preferences: preferences));
+        }
+    }
+
+    /// <summary>The agents of the global template scope that are not one of the fixed rows, as id and name; empty when unreadable.</summary>
+    private List<(string Id, string Name)> UserAgents()
+    {
+        var found = new List<(string, string)>();
+        try
+        {
+            var seen = new HashSet<string>(AgentIds.All, StringComparer.Ordinal);
+            foreach (var agent in promptTemplates.Resolve(workspace: null).ResolvedAgents)
+            {
+                if (seen.Add(agent.Id))
+                {
+                    found.Add((agent.Id, agent.Definition.Name));
+                }
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // An unreadable agents directory leaves the section with the fixed rows; the store's own problem line covers the rest.
+        }
+
+        return found;
+    }
+
+    private static string AgentLabel(string agentId) => Loc.Instance[agentId switch
+    {
+        AgentIds.Main => ProviderStrings.Keys.ProvidersAgentsMain,
+        AgentIds.Scout => ProviderStrings.Keys.ProvidersAgentsScout,
+        AgentIds.Worker => ProviderStrings.Keys.ProvidersAgentsWorker,
+        AgentIds.Plan => ProviderStrings.Keys.ProvidersAgentsPlan,
+        _ => ProviderStrings.Keys.ProvidersAgentsReviewer,
+    }];
+
+    private void OnAgentChanged(AgentDefaultsRowViewModel row) => _ = SaveAgentAsync(row);
+
+    /// <summary>
+    /// Writes one changed row through the store on the pool. The store takes the same settings mutex as the provider save
+    /// and only replaces the <c>agents</c> node, so a failure here cannot lose the provider section, and the refusal is shown
+    /// under the block instead of throwing through the binding.
+    /// </summary>
+    private async Task SaveAgentAsync(AgentDefaultsRowViewModel row)
+    {
+        var value = row.Current;
+        try
+        {
+            await Task.Run(() => agentDefaults.Save(row.AgentId, value)).ConfigureAwait(true);
+            if (!disposed)
+            {
+                Problem = null;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            if (!disposed)
+            {
+                Problem = ProviderStrings.ProvidersAgentsSaveFailed(exception.Message);
+            }
+        }
+    }
+
+    private void OnProvidersChanged(object? sender, EventArgs e)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        if (Environment.CurrentManagedThreadId != uiThread)
+        {
+            return;
+        }
+
+        Reload();
+    }
+
+    private void OnPromptTemplatesChanged() => post(() =>
+    {
+        if (!disposed)
+        {
+            RebuildAgentRows();
+        }
+    });
+
+    /// <summary>A model hidden or shown in a model window must reach the agent-defaults combos that are already built.</summary>
+    private void OnPreferencesChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AppPreferences.ModelsHidden))
+        {
+            post(() =>
+            {
+                if (!disposed)
+                {
+                    RebuildAgentRows();
+                }
+            });
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        if (disposed || Environment.CurrentManagedThreadId != uiThread)
+        {
+            return;
+        }
+
+        OnPropertyChanged(nameof(DefaultContextWindowLabel));
+        OnPropertyChanged(nameof(DefaultContextWindowHint));
+        OnPropertyChanged(nameof(AgentsTitle));
+        OnPropertyChanged(nameof(AgentsHint));
+        OnPropertyChanged(nameof(AgentsModelHeader));
+        OnPropertyChanged(nameof(AgentsThinkingHeader));
+        RebuildAgentRows();
+    }
+}

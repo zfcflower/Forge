@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using Forge.Abstractions;
 using Forge.Core.Providers;
 using Xunit;
@@ -170,6 +170,33 @@ public sealed class RetryLadderTests
         Assert.Empty(harness.Waits);
     }
 
+    [Fact]
+    public async Task A_server_that_says_do_not_retry_is_obeyed_even_on_a_5xx()
+    {
+        // `x-should-retry: false` on a 500 is the endpoint telling us the second attempt is wasted too; the status alone would
+        // have spent the short ladder on it.
+        var inner = new RefusingProvider(500, "internal error", shouldRetry: false);
+        var harness = new Harness(inner);
+
+        await Assert.ThrowsAsync<ProviderException>(() => harness.DrainAsync());
+
+        Assert.Equal(1, inner.Calls);
+        Assert.Empty(harness.Waits);
+    }
+
+    [Fact]
+    public async Task A_server_that_says_retry_is_obeyed_on_a_status_that_is_usually_final()
+    {
+        // An early 400 from a gateway that asks to be retried: the status is not in the retryable set, the header is.
+        var inner = new RefusingProvider(400, "worker restarted", shouldRetry: true);
+        var harness = new Harness(inner);
+
+        await Assert.ThrowsAsync<ProviderException>(() => harness.DrainAsync());
+
+        Assert.Equal(3, inner.Calls);
+        Assert.Equal(2, harness.Waits.Count);
+    }
+
     /// <summary>One request, an always-refusing endpoint, and a delay that records instead of sleeping.</summary>
     private sealed class Harness(IChatProvider inner)
     {
@@ -219,7 +246,12 @@ public sealed class RetryLadderTests
     }
 
     /// <summary>An endpoint that rejects every attempt before it produces anything: the only shape the retry layer owns.</summary>
-    private sealed class RefusingProvider(int statusCode, string body, TimeSpan? retryAfter = null, string? rawBody = null) : IChatProvider
+    private sealed class RefusingProvider(
+        int statusCode,
+        string body,
+        TimeSpan? retryAfter = null,
+        string? rawBody = null,
+        bool? shouldRetry = null) : IChatProvider
     {        public int Calls { get; private set; }
 
         public string Id => "gw";
@@ -247,6 +279,11 @@ public sealed class RetryLadderTests
             if (rawBody is { } raw)
             {
                 failure.Data[ProviderErrors.ErrorBodyKey] = raw;
+            }
+
+            if (shouldRetry is { } verdict)
+            {
+                failure.Data[ProviderErrors.ShouldRetryKey] = verdict;
             }
 
             throw failure;

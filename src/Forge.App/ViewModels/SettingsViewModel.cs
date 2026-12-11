@@ -17,7 +17,6 @@ namespace Forge.App.ViewModels;
 internal sealed class SettingsViewModel : ObservableObject, IDisposable
 {
     private readonly AppComposition composition;
-    private readonly PathsSettingsSectionViewModel paths;
     private readonly int uiThread = Environment.CurrentManagedThreadId;
     private bool isOpen;
     private SettingsSection? selectedSection;
@@ -26,21 +25,9 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
     {
         this.composition = composition;
 
-        paths = new PathsSettingsSectionViewModel();
-
-        // The registry belongs to the composition root (that is where features append their sections); the shell only
-        // guarantees that its own diagnostics section is there.
+        // The registry belongs to the composition root (that is where features append their sections); the shell adds none
+        // of its own: the paths it used to own are a block of the environment page now.
         Sections = composition.Settings;
-        if (!Sections.Items.Any(static section => string.Equals(section.Id, SettingsSectionIds.Paths, StringComparison.Ordinal)))
-        {
-            Sections.Add(new SettingsSection(
-                SettingsSectionIds.Paths,
-                CoreStrings.Keys.SettingsSectionPaths,
-                SettingsSectionIds.PathsOrder,
-                paths,
-                SettingsGroups.System,
-                "IconFolder"));
-        }
 
         NavGroups = [];
         Loc.Instance.LanguageChanged += OnLanguageChanged;
@@ -136,39 +123,43 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public void Rebuild()
     {
-        paths.Paths.Clear();
-        paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathFile, composition.Paths.SettingsPath));
-        paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathData, composition.Paths.UserDataDirectory));
-        paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathWorkspace, composition.WorkspaceDirectory));
-        paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathGeneralWorkspace, composition.Paths.GeneralWorkspaceDirectory));
-        paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathHostData, composition.Paths.HostDataDirectory));
-        paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathPlugins, composition.Paths.PluginsDirectory));
+        var lines = new List<SettingLine>
+        {
+            new(CoreStrings.SettingsPathFile, composition.Paths.SettingsPath),
+            new(CoreStrings.SettingsPathData, composition.Paths.UserDataDirectory),
+            new(CoreStrings.SettingsPathWorkspace, composition.WorkspaceDirectory),
+            new(CoreStrings.SettingsPathGeneralWorkspace, composition.Paths.GeneralWorkspaceDirectory),
+            new(CoreStrings.SettingsPathHostData, composition.Paths.HostDataDirectory),
+            new(CoreStrings.SettingsPathPlugins, composition.Paths.PluginsDirectory),
+        };
 
         if (composition.PreferencesProblem is { Length: > 0 } preferencesProblem)
         {
-            paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathPreferences, preferencesProblem));
+            lines.Add(new SettingLine(CoreStrings.SettingsPathPreferences, preferencesProblem));
         }
 
         var hostProblem = composition.HostProblem;
         if (!hostProblem.IsEmpty)
         {
-            paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathHost, hostProblem.Resolve()));
+            lines.Add(new SettingLine(CoreStrings.SettingsPathHost, hostProblem.Resolve()));
         }
 
         if (composition.ApprovalsDatabasePath is { Length: > 0 } approvalsDatabase)
         {
-            paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathApprovals, approvalsDatabase));
+            lines.Add(new SettingLine(CoreStrings.SettingsPathApprovals, approvalsDatabase));
         }
 
         if (composition.Mcp is { } mcp)
         {
-            paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathMcp, ShellStrings.DiagMcpDetail(mcp.ConfiguredServers, mcp.ConfigDiagnostics)));
+            lines.Add(new SettingLine(CoreStrings.SettingsPathMcp, ShellStrings.DiagMcpDetail(mcp.ConfiguredServers, mcp.ConfigDiagnostics)));
         }
 
         if (composition.Editor is { } editor)
         {
-            paths.Paths.Add(new SettingLine(CoreStrings.SettingsPathEditor, ShellStrings.EditorDetail(editor.LanguageCount, editor.GrammarCount, editor.Problem)));
+            lines.Add(new SettingLine(CoreStrings.SettingsPathEditor, ShellStrings.EditorDetail(editor.LanguageCount, editor.GrammarCount, editor.Problem)));
         }
+
+        composition.EnvironmentSection?.ReplacePaths(lines);
     }
 
     /// <summary>Drops the language subscription; the window disposes the settings page with itself.</summary>
@@ -244,11 +235,5 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
     }
 }
 
-/// <summary>The <c>paths</c> section: the data root, the workspace and the services the shell found.</summary>
-internal sealed class PathsSettingsSectionViewModel
-{
-    public ObservableCollection<SettingLine> Paths { get; } = [];
-}
-
-/// <summary>One label/value row of the settings panel.</summary>
+/// <summary>One label/value row of the settings panel's path block.</summary>
 internal sealed record SettingLine(string Label, string Value);

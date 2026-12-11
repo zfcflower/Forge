@@ -33,12 +33,22 @@ internal static class RuntimeSettingsComposition
             }
         };
 
+        // The model defaults (context window, compaction, per-agent models) moved here from the provider page: none of the
+        // three describes a provider, and the agent rows name a model of any connected one.
+        var modelDefaults = new ModelDefaultsSettingsViewModel(
+            composition.Providers,
+            composition.AgentDefaultsStore,
+            composition.PromptTemplates,
+            static action => Avalonia.Threading.Dispatcher.UIThread.Post(action),
+            composition.CompactionSettings,
+            preferences);
+
         SectionViewTemplate.Register<AgentsSettingsSectionViewModel>(static () => new AgentsSettingsSectionView());
         settings.Add(new SettingsSection(
             SettingsSectionIds.Agents,
             AgentSettingsStrings.Keys.AgentsSection,
             SettingsSectionIds.AgentsOrder,
-            new AgentsSettingsSectionViewModel(preferences),
+            new AgentsSettingsSectionViewModel(preferences, modelDefaults),
             SettingsGroups.Agent,
             "IconBot"));
 
@@ -57,13 +67,14 @@ internal static class RuntimeSettingsComposition
         // notification settling the state.
         var guide = new SystemNotificationPermissionGuide(new SystemNotifier());
         composition.NotificationPermissionGuide = guide;
-        SectionViewTemplate.Register<NotificationPermissionSettingsViewModel>(static () => new NotificationPermissionSettingsView());
+        // The notifications page is one page for the whole surface: the switch on top, the system permission below it.
+        SectionViewTemplate.Register<NotificationsSettingsViewModel>(static () => new NotificationsSettingsView());
         settings.Add(new SettingsSection(
-            SettingsSectionIds.NotificationPermission,
-            NotificationsStrings.Keys.NotificationsPermissionSection,
-            SettingsSectionIds.NotificationPermissionOrder,
-            new NotificationPermissionSettingsViewModel(preferences, guide),
+            SettingsSectionIds.Notifications,
+            NotificationsStrings.Keys.NotificationsSection,
+            SettingsSectionIds.NotificationsOrder,
+            new NotificationsSettingsViewModel(preferences, new NotificationPermissionSettingsViewModel(preferences, guide)),
             SettingsGroups.System,
-            "IconShieldCheck"));
+            "IconBell"));
     }
 }

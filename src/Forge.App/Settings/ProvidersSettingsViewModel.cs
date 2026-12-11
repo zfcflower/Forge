@@ -1,4 +1,5 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
+using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.Localization;
 using Forge.App.Preferences;
@@ -17,41 +18,28 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
 {
     private readonly ProviderServices services;
     private readonly AppPreferences? preferences;
-    private readonly AgentDefaultsStore agentDefaults;
     private readonly ModelCatalogRefreshService? modelCatalogRefresh;
     private readonly Action<Action> post;
-    private readonly Forge.App.Prompts.PromptTemplateService promptTemplates;
     private readonly int uiThread = Environment.CurrentManagedThreadId;
     private bool saving;
     private string? problem;
-    private string? agentsProblem;
     private string? catalogProblem;
-    private string defaultContextWindowText = string.Empty;
     private string catalogSourceUrlText = string.Empty;
     private bool showsNeedProviderBanner;
     private bool disposed;
 
     public ProvidersSettingsViewModel(
         ProviderServices services,
-        AgentDefaultsStore? agentDefaults = null,
         ModelCatalogRefreshService? modelCatalogRefresh = null,
         Action<Action>? post = null,
-        Forge.App.Prompts.PromptTemplateService? promptTemplates = null,
-        CompactionSettingsStore? compaction = null,
         AppPreferences? preferences = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         this.services = services;
         this.preferences = preferences;
-        Compaction = new CompactionSettingsViewModel(compaction ?? new CompactionSettingsStore(services.Store.SettingsPath), preferences);
-        this.agentDefaults = agentDefaults ?? new AgentDefaultsStore(services.Store.SettingsPath);
         this.modelCatalogRefresh = modelCatalogRefresh;
-        // The settings page is global, so it lists the user agents of ~/.forge/agents; project agents belong to a session.
-        this.promptTemplates = promptTemplates ?? new Forge.App.Prompts.PromptTemplateService(AgentRuntimeServices.UserDirectory());
         this.post = post ?? (static action => action());
         services.Changed += OnProvidersChanged;
-        // A save on the prompts page runs on the thread pool; the agent rows are rebuilt on the UI thread.
-        this.promptTemplates.Changed += OnPromptTemplatesChanged;
         if (preferences is not null)
         {
             preferences.PropertyChanged += OnPreferencesChanged;
@@ -76,9 +64,6 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
     internal AppPreferences? Preferences => preferences;
 
     public AsyncRelayCommand RefreshCommand { get; }
-
-    /// <summary>The compaction block under the default context window: thresholds relative to each model's effective window.</summary>
-    public CompactionSettingsViewModel Compaction { get; }
 
     /// <summary>The connected providers, in stored order.</summary>
     public ObservableCollection<ProviderRowViewModel> Rows { get; } = [];
@@ -112,6 +97,76 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
 
     public string RefreshText => ProviderStrings.ProvidersSectionRefresh;
 
+    // ---------------------------------------------------------------- local budget (formerly the `rate-limit` page)
+
+    /// <summary>Whether the local budget is enforced; off makes the limiter authorize every request without arithmetic, from the next one.</summary>
+    public bool RateLimitEnabled
+    {
+        get => preferences?.RateLimitEnabled ?? AppPreferences.DefaultRateLimitEnabled;
+        set
+        {
+            if (preferences is { } current)
+            {
+                current.RateLimitEnabled = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public int MinRequestsPerMinute => AppPreferences.MinRateLimitRequestsPerMinute;
+
+    public int MaxRequestsPerMinute => AppPreferences.MaxRateLimitRequestsPerMinute;
+
+    /// <summary>Requests per minute one provider may receive; the next request already waits for it.</summary>
+    public int RequestsPerMinute
+    {
+        get => preferences?.RateLimitRequestsPerMinute ?? AppPreferences.DefaultRateLimitRequestsPerMinute;
+        set
+        {
+            if (preferences is { } current)
+            {
+                current.RateLimitRequestsPerMinute = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public int MinTokensPerMinute => AppPreferences.MinRateLimitTokensPerMinute;
+
+    public int MaxTokensPerMinute => AppPreferences.MaxRateLimitTokensPerMinute;
+
+    /// <summary>Tokens per minute one provider may receive; charged on the estimate before the request and reconciled afterwards.</summary>
+    public int TokensPerMinute
+    {
+        get => preferences?.RateLimitTokensPerMinute ?? AppPreferences.DefaultRateLimitTokensPerMinute;
+        set
+        {
+            if (preferences is { } current)
+            {
+                current.RateLimitTokensPerMinute = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public int MinAutomationGapSeconds => AppPreferences.MinRateLimitAutomationGapSeconds;
+
+    public int MaxAutomationGapSeconds => AppPreferences.MaxRateLimitAutomationGapSeconds;
+
+    /// <summary>Seconds between two automated resumes of the same provider (0 spaces nothing); the next resume waits for it.</summary>
+    public int AutomationGapSeconds
+    {
+        get => preferences?.RateLimitAutomationGapSeconds ?? AppPreferences.DefaultRateLimitAutomationGapSeconds;
+        set
+        {
+            if (preferences is { } current)
+            {
+                current.RateLimitAutomationGapSeconds = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
     /// <summary>
     /// "All models (23 shown / 100 total)" next to the connected heading: a read-only count over the distinct model names
     /// every connected provider offers, so it agrees with the hidden set (which is keyed by name, not provider).
@@ -140,42 +195,6 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
 
             return ProviderStrings.ModelStats(visible, names.Count);
         }
-    }
-
-    public string DefaultContextWindowLabel => ProviderStrings.ProvidersDefaultsContextWindow;
-
-    public string DefaultContextWindowHint => ProviderStrings.ProvidersDefaultsContextWindowHint;
-
-    /// <summary>The built-in agent defaults at the bottom of the page: main plus the four built-in kinds.</summary>
-    public ObservableCollection<AgentDefaultsRowViewModel> AgentRows { get; } = [];
-
-    public string AgentsTitle => ProviderStrings.ProvidersAgentsTitle;
-
-    public string AgentsHint => ProviderStrings.ProvidersAgentsHint;
-
-    /// <summary>The two column headings of the agent rows.</summary>
-    public string AgentsModelHeader => ProviderStrings.ProvidersAgentsModel;
-
-    public string AgentsThinkingHeader => ProviderStrings.ProvidersAgentsThinking;
-
-    /// <summary>Why the last agent-defaults write was refused; null when it succeeded or nothing was written yet.</summary>
-    public string? AgentsProblem
-    {
-        get => agentsProblem;
-        private set => SetAndNotify(ref agentsProblem, value, nameof(HasAgentsProblem));
-    }
-
-    public bool HasAgentsProblem => AgentsProblem is { Length: > 0 };
-
-    /// <summary>
-    /// The global context window, as text while it is being typed: a token count, or a share of each model's own window
-    /// such as <c>50%</c>. Empty means "use each model's catalog value"; the commit parses it and re-saves the section, so
-    /// an invalid entry is reported instead of clearing the setting.
-    /// </summary>
-    public string DefaultContextWindowText
-    {
-        get => defaultContextWindowText;
-        set => Set(ref defaultContextWindowText, value ?? string.Empty);
     }
 
     // ---------------------------------------------------------------- model catalog row
@@ -262,11 +281,9 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
 
         // A damaged secret store is a different problem from "no provider configured": it says the keys cannot be read,
         // which is exactly the case where a row must not claim a missing key.
-        DefaultContextWindowText = catalog.DefaultContextWindow.ToString();
         CatalogSourceUrl = catalog.ModelCatalogSourceUrl;
         Problem = services.Secrets.Problem ?? (catalog.IsConfigured ? null : catalog.StatusText.Resolve());
         ShowsNeedProviderBanner = !Rows.Any(row => row.IsReady);
-        RebuildAgentRows();
         OnPropertyChanged(nameof(HasProblem));
         OnPropertyChanged(nameof(DefaultId));
         OnPropertyChanged(nameof(ModelStatsText));
@@ -311,7 +328,7 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
         IsSaving = true;
         try
         {
-            await services.SaveAsync(current, defaultId, ParseDefaultContextWindow(), cancellationToken: cancellationToken).ConfigureAwait(true);
+            await services.SaveAsync(current, defaultId, services.Catalog.DefaultContextWindow, cancellationToken: cancellationToken).ConfigureAwait(true);
             Problem = services.Secrets.Problem;
             return true;
         }
@@ -338,26 +355,7 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
     public async Task RefreshAsync(CancellationToken cancellationToken)
     {
         await services.ReloadAsync(cancellationToken).ConfigureAwait(true);
-        agentDefaults.Reload();
-        Compaction.Reload();
         Reload();
-    }
-
-    /// <summary>
-    /// Commits the global context window typed in the section. An entry that is neither empty, a positive whole number nor
-    /// a share such as <c>50%</c> is reported and not saved — clearing the setting has to be an explicit empty box, not a
-    /// typo.
-    /// </summary>
-    public async Task CommitDefaultContextWindowAsync(CancellationToken cancellationToken = default)
-    {
-        if (!TryParseDefaultContextWindow(out _))
-        {
-            Problem = ProviderStrings.ProvidersDefaultsContextWindowInvalid;
-            OnPropertyChanged(nameof(HasProblem));
-            return;
-        }
-
-        await SaveAsync(edited: null, cancellationToken: cancellationToken).ConfigureAwait(true);
     }
 
     /// <summary>
@@ -380,7 +378,7 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
         try
         {
             await services
-                .SaveAsync(current, DefaultId, ParseDefaultContextWindow(), text, cancellationToken)
+                .SaveAsync(current, DefaultId, services.Catalog.DefaultContextWindow, text, cancellationToken)
                 .ConfigureAwait(true);
             CatalogProblem = null;
         }
@@ -418,12 +416,6 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
         OnCatalogChanged(this, EventArgs.Empty);
     }
 
-    private bool TryParseDefaultContextWindow(out ContextWindowDefault window) =>
-        ContextWindowDefault.TryParse(DefaultContextWindowText, out window);
-
-    private ContextWindowDefault ParseDefaultContextWindow() =>
-        TryParseDefaultContextWindow(out var window) ? window : services.Catalog.DefaultContextWindow;
-
     /// <summary>Makes one provider the default new sessions start on.</summary>
     public Task MakeDefaultAsync(ProviderRowViewModel row, CancellationToken cancellationToken = default)
     {
@@ -445,7 +437,6 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
     {
         disposed = true;
         services.Changed -= OnProvidersChanged;
-        promptTemplates.Changed -= OnPromptTemplatesChanged;
         if (preferences is not null)
         {
             preferences.PropertyChanged -= OnPreferencesChanged;
@@ -458,7 +449,6 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
         }
 
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
-        Compaction.Dispose();
     }
 
     /// <summary>The catalog or a refresh changed (from either thread): re-read the row through the injected post.</summary>
@@ -510,17 +500,11 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
         OnPropertyChanged(nameof(BuiltInTitle));
         OnPropertyChanged(nameof(BuiltInHint));
         OnPropertyChanged(nameof(RefreshText));
-        OnPropertyChanged(nameof(DefaultContextWindowLabel));
-        OnPropertyChanged(nameof(DefaultContextWindowHint));
         OnPropertyChanged(nameof(CatalogLabel));
         OnPropertyChanged(nameof(CatalogActionText));
         OnPropertyChanged(nameof(CatalogSourceLabel));
         OnPropertyChanged(nameof(CatalogSourceHint));
         OnPropertyChanged(nameof(CatalogStatusText));
-        OnPropertyChanged(nameof(AgentsTitle));
-        OnPropertyChanged(nameof(AgentsHint));
-        OnPropertyChanged(nameof(AgentsModelHeader));
-        OnPropertyChanged(nameof(AgentsThinkingHeader));
         Reload();
     }
 
@@ -533,111 +517,12 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
             {
                 if (!disposed)
                 {
-                    RebuildAgentRows();
                     OnPropertyChanged(nameof(ModelStatsText));
                 }
             });
         }
     }
 
-    private void OnPromptTemplatesChanged() => post(() =>
-    {
-        if (!disposed)
-        {
-            RebuildAgentRows();
-        }
-    });
-
-    /// <summary>Rebuilds the agent rows from the store and the live catalogue, keeping each stored choice selected.</summary>
-    private void RebuildAgentRows()
-    {
-        AgentRows.Clear();
-        var catalog = services.Catalog;
-        var notSet = ProviderStrings.ProvidersAgentsNotSet;
-        foreach (var agentId in AgentIds.All)
-        {
-            AgentRows.Add(new AgentDefaultsRowViewModel(
-                agentId,
-                AgentLabel(agentId),
-                agentDefaults.Get(agentId),
-                catalog,
-                notSet,
-                changed: OnAgentChanged,
-                preferences: preferences));
-        }
-
-        // User agents follow the built-ins. Their label is the agent's own name: it is the user's content, not localized.
-        foreach (var (agentId, name) in UserAgents())
-        {
-            AgentRows.Add(new AgentDefaultsRowViewModel(
-                agentId,
-                name,
-                agentDefaults.Get(agentId),
-                catalog,
-                notSet,
-                changed: OnAgentChanged,
-                preferences: preferences));
-        }
-    }
-
-    /// <summary>The agents of the global template scope that are not one of the fixed rows, as id and name; empty when unreadable.</summary>
-    private List<(string Id, string Name)> UserAgents()
-    {
-        var found = new List<(string, string)>();
-        try
-        {
-            var seen = new HashSet<string>(AgentIds.All, StringComparer.Ordinal);
-            foreach (var agent in promptTemplates.Resolve(workspace: null).ResolvedAgents)
-            {
-                if (seen.Add(agent.Id))
-                {
-                    found.Add((agent.Id, agent.Definition.Name));
-                }
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // An unreadable agents directory leaves the page with the fixed rows.
-        }
-
-        return found;
-    }
-
-    private static string AgentLabel(string agentId) => Loc.Instance[agentId switch
-    {
-        AgentIds.Main => ProviderStrings.Keys.ProvidersAgentsMain,
-        AgentIds.Scout => ProviderStrings.Keys.ProvidersAgentsScout,
-        AgentIds.Worker => ProviderStrings.Keys.ProvidersAgentsWorker,
-        AgentIds.Plan => ProviderStrings.Keys.ProvidersAgentsPlan,
-        _ => ProviderStrings.Keys.ProvidersAgentsReviewer,
-    }];
-
-    private void OnAgentChanged(AgentDefaultsRowViewModel row) => _ = SaveAgentAsync(row);
-
-    /// <summary>
-    /// Writes one changed row through the store on the pool. The store takes the same settings mutex as the provider save
-    /// and only replaces the <c>agents</c> node, so a failure here cannot lose the provider section, and the refusal is shown
-    /// under the section instead of throwing through the binding.
-    /// </summary>
-    private async Task SaveAgentAsync(AgentDefaultsRowViewModel row)
-    {
-        var value = row.Current;
-        try
-        {
-            await Task.Run(() => agentDefaults.Save(row.AgentId, value)).ConfigureAwait(true);
-            if (!disposed)
-            {
-                AgentsProblem = null;
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
-        {
-            if (!disposed)
-            {
-                AgentsProblem = ProviderStrings.ProvidersAgentsSaveFailed(exception.Message);
-            }
-        }
-    }
 }
 
 /// <summary>
@@ -685,7 +570,10 @@ internal sealed class ProviderRowViewModel : ObservableObject
     /// Saves a new cache lifetime for this provider; null when the row is built without a catalogue behind it (a design-time
     /// instance), in which case the control still shows the current value but does nothing.
     /// </param>
-    public ProviderRowViewModel(ConnectedProvider provider, bool isDefault, Func<string?, Task>? cacheTtlChanged = null)
+    public ProviderRowViewModel(
+        ConnectedProvider provider,
+        bool isDefault,
+        Func<string?, Task>? cacheTtlChanged = null)
     {
         ArgumentNullException.ThrowIfNull(provider);
         Provider = provider;

@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
@@ -36,6 +36,10 @@ public sealed class ResourceInspectorViewTests
         }
 
         public ResourceUsage DescribeUsage() => Usage;
+
+        public ProviderUsageView? ProviderUsage { get; set; }
+
+        public ProviderUsageView? DescribeProviderUsage() => ProviderUsage;
 
         public void OpenAgent(SubAgentViewModel agent)
         {

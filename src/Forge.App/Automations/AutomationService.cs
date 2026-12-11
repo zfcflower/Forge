@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using Forge.Abstractions;
 using Forge.App.Approval;
 using Forge.App.Localization;
@@ -266,10 +266,25 @@ internal sealed class AutomationService : IAsyncDisposable
     {
         try
         {
-            var note = new QuotaNote(quota.ProviderId, quota.Model, quota.ResetAt, time.GetUtcNow(), title, quota.Message);
+            var note = new QuotaNote(quota.ProviderId, quota.Model, quota.ResetAt, time.GetUtcNow(), title, quota.Message)
+            {
+                RecoversByWaiting = quota.RecoversByWaiting,
+            };
             await runs.SetStateAsync(QuotaNote.LatestPrefix + sessionId, note.Serialize(), CancellationToken.None).ConfigureAwait(false);
             if (!IsEnabled(BuiltInAutomations.QuotaResume))
             {
+                return;
+            }
+
+            if (!quota.RecoversByWaiting)
+            {
+                // A spent balance or a hard limit does not come back by itself; a probe loop would only repeat the same
+                // refusal every few minutes until the user pays. Say what to do once, and leave the session alone.
+                notifications.Notify(
+                    NotificationLevel.Warning,
+                    AutomationStrings.AutomationsQuotaNeedsActionTitleText(),
+                    AutomationStrings.AutomationsQuotaNeedsActionBodyText(title, quota.Message),
+                    "quota-needs-action:" + sessionId);
                 return;
             }
 

@@ -41,33 +41,6 @@ internal sealed partial class ProvidersSettingsView : UserControl
     }
 
     /// <summary>
-    /// The global context window is committed on focus loss (and on Enter) rather than per keystroke: it re-saves the
-    /// section, and a half-typed number must not become a saved limit.
-    /// </summary>
-    private void OnDefaultWindowCommit(object? sender, RoutedEventArgs e) => _ = Model?.CommitDefaultContextWindowAsync();
-
-    /// <summary>The compaction percentages are saved on focus loss and Enter, like the context window, never per keystroke.</summary>
-    private void OnCompactionCommit(object? sender, RoutedEventArgs e) => Model?.Compaction.Commit();
-
-    private void OnCompactionKeyDown(object? sender, Avalonia.Input.KeyEventArgs e)
-    {
-        if (e.Key == Avalonia.Input.Key.Enter)
-        {
-            e.Handled = true;
-            Model?.Compaction.Commit();
-        }
-    }
-
-    private void OnDefaultWindowKeyDown(object? sender, Avalonia.Input.KeyEventArgs e)
-    {
-        if (e.Key == Avalonia.Input.Key.Enter)
-        {
-            e.Handled = true;
-            _ = Model?.CommitDefaultContextWindowAsync();
-        }
-    }
-
-    /// <summary>
     /// The catalog address is committed on focus loss (and on Enter) for the same reason the context window is: it re-saves
     /// the section and may start a fetch, and a half-typed URL must not become a saved source.
     /// </summary>

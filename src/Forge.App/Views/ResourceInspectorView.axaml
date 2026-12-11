@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+﻿<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Forge.App.ViewModels"
              xmlns:wc="using:Forge.App.Workbench.Controls"
@@ -490,6 +490,53 @@
               </Border>
             </StackPanel>
 
+
+            <!-- The account behind this session's provider: the same two windows the strip counts down, with the bar, the
+                 server's own status and the instant they were read. It follows the session: the reading is this session's
+                 last answer, and switching the provider hides it until the new one answers. -->
+            <StackPanel Spacing="6" IsVisible="{Binding HasProviderUsage}" AutomationProperties.AutomationId="inspector-provider-usage">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Classes="label" FontWeight="SemiBold" Text="{Binding ProviderUsageTitle}" />
+                <TextBlock Classes="caption"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           Text="{Binding ProviderUsageProvider}" />
+                <TextBlock Classes="caption"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           Text="{Binding ProviderUsageObservedText}" />
+              </StackPanel>
+              <ItemsControl ItemsSource="{Binding ProviderUsageChips}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Orientation="Horizontal" Spacing="18" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ProviderUsageChip">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <TextBlock Classes="caption"
+                                 VerticalAlignment="Center"
+                                 Foreground="{DynamicResource TextSecondaryBrush}"
+                                 Text="{Binding Name}" />
+                      <Border Classes="usage-track" VerticalAlignment="Center">
+                        <Border Classes="usage-fill"
+                                Classes.warn="{Binding IsWarning}"
+                                Classes.bad="{Binding IsRejected}"
+                                Width="{Binding BarWidth}" />
+                      </Border>
+                      <TextBlock Classes="caption" VerticalAlignment="Center" Text="{Binding Percent}" />
+                      <TextBlock Classes="caption"
+                                 VerticalAlignment="Center"
+                                 Foreground="{DynamicResource TextMutedBrush}"
+                                 IsVisible="{Binding HasReset}"
+                                 Text="{Binding ResetText}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ProviderUsageHint}" />
+            </StackPanel>
             <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding HasUsage}" Text="{Binding EstimateNote}" />
           </StackPanel>
       </wc:WindowShell.Body>

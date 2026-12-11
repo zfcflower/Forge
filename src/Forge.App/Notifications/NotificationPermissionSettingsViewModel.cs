@@ -8,7 +8,7 @@ using ZLogger;
 namespace Forge.App.Notifications;
 
 /// <summary>
-/// The <c>notification-permission</c> settings section (<see cref="SettingsSectionIds.NotificationPermission"/>): one
+/// The permission block of the <c>notifications</c> page: one
 /// sentence saying what is known about the system's notification permission, two actions that change it (send a real test
 /// notification, open the platform's notification settings) and the "ask again" switch the first-run wizard reads.
 /// <para>It holds no state of its own beyond whether a test is running: the sentence reads
@@ -20,7 +20,7 @@ namespace Forge.App.Notifications;
 /// too), so the sentence is also re-read through <see cref="Reload"/> whenever the page shows the section: a test the
 /// wizard sent is reflected the next time the user looks at this page instead of staying stale until they press something.</para>
 /// </summary>
-internal sealed class NotificationPermissionSettingsViewModel : ObservableObject, IDisposable, IReloadableSettingsSection
+internal sealed class NotificationPermissionSettingsViewModel : ObservableObject, IDisposable
 {
     private readonly AppPreferences preferences;
     private readonly INotificationPermissionSection guide;

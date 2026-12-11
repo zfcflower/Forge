@@ -1,4 +1,4 @@
-namespace Forge.Abstractions;
+﻿namespace Forge.Abstractions;
 
 // Automations: scheduled and event-driven runs. Semantics live in the forge-core / forge-app SPECs; these are the
 // contracts between Core (engine, stores, quota) and App (runners, UI).
@@ -384,7 +384,16 @@ public interface IChildAgentLauncher
 }
 
 /// <summary>A provider refused because a quota (not a short rate limit) is used up. <paramref name="ResetAt"/> null = unknown.</summary>
-public sealed record ProviderQuotaExhausted(string? ProviderId, string Model, DateTimeOffset? ResetAt, string Message);
+public sealed record ProviderQuotaExhausted(string? ProviderId, string Model, DateTimeOffset? ResetAt, string Message)
+{
+    /// <summary>
+    /// Whether waiting can bring the quota back: true for a spent window (the reset, or a probe, will find it open again) and
+    /// false for a spent balance or hard limit (<c>insufficient_quota</c>, <c>billing_hard_limit_reached</c>, 余额不足), where
+    /// only the user's next step — paying, raising the limit — changes anything. The automation reads it to decide between
+    /// waiting and reporting.
+    /// </summary>
+    public bool RecoversByWaiting { get; init; } = true;
+}
 
 /// <summary>Emitted just before the <see cref="AgentFailed"/> of a turn that failed because a quota is exhausted.</summary>
 public sealed record AgentQuotaExhausted(string AgentId, ProviderQuotaExhausted Quota) : AgentEvent(AgentId);

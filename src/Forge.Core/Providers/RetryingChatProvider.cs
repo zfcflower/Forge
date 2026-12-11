@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using Forge.Abstractions;
 using Forge.Core.Agents;
@@ -247,9 +247,15 @@ public sealed class RetryingChatProvider : IChatProvider
         failure is ProviderException provider
         && ProviderQuota.Classify(provider, new ModelSettings(string.Empty), _time.GetUtcNow()) is not null;
 
+    /// <summary>
+    /// Whether this failure is worth another attempt. The server's own verdict (<c>x-should-retry</c>) outranks the status it
+    /// came with: a 500 it tells us not to repeat is final, and a 400 it tells us to repeat is not (a gateway that answers early
+    /// looks exactly like that). A spent quota still ends the attempt list whatever the header says — the automation flow waits
+    /// for the window, and hammering it here would only burn the same refusal.
+    /// </summary>
     private static bool IsRetryable(Exception failure, CancellationToken ct) => failure switch
     {
-        ProviderException provider => provider.Retryable,
+        ProviderException provider when ProviderErrors.TryGetShouldRetry(provider, out var shouldRetry) => shouldRetry,
         OperationCanceledException => false,
         HttpRequestException or IOException or TimeoutException => !ct.IsCancellationRequested,
         _ => false,

@@ -1,4 +1,4 @@
-using Forge.Abstractions;
+﻿using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.Core.Providers;
 

@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using Forge.Abstractions;
 using Forge.App.Agents;
@@ -854,6 +854,12 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
                 providerId);
         }
     }
+
+    /// <summary>
+    /// The display name of the provider the picker points at (the id when the catalogue no longer has it): what the resource
+    /// window names above the account windows, so the two read as one sentence.
+    /// </summary>
+    public string ProviderDisplayName => catalog.Find(providerId)?.Definition.DisplayName ?? providerId;
 
     /// <summary>The definition the root agent should run with, or null for the untouched default.</summary>
     public AgentDefinition? CurrentDefinition()

@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:loc="using:Forge.App.Localization"
              xmlns:set="using:Forge.App.ViewModels.Settings"
+             xmlns:webset="using:Forge.App.Web"
              x:Class="Forge.App.Views.ToolsSettingsSectionView"
              x:DataType="set:ToolsSettingsSectionViewModel">
   <UserControl.Styles>
@@ -257,6 +258,71 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
+
+      <Separator Margin="0,4,0,0" />
+      <!-- The web block: how web_search and web_fetch reach the web (backend, key or SearXNG address, test, private-network
+           switch). It was a section of its own, which made "which tools exist" and "how the web ones work" two stops. -->
+      <StackPanel Spacing="6">
+        <TextBlock Classes="h2" Text="{Binding [web.section], Source={x:Static loc:Loc.Instance}}" />
+        <StackPanel Spacing="8" DataContext="{Binding Web}" x:DataType="webset:WebSettingsSectionViewModel">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="caption" TextWrapping="Wrap"
+                     Text="{Binding [web.hint], Source={x:Static loc:Loc.Instance}}" />
+          <Grid ColumnDefinitions="150,*" Margin="0,3">
+            <TextBlock Classes="label" VerticalAlignment="Center"
+                       Text="{Binding [web.backend], Source={x:Static loc:Loc.Instance}}" />
+            <ComboBox Grid.Column="1" MinWidth="200"
+                      ItemsSource="{Binding Backends}"
+                      SelectedItem="{Binding SelectedBackend, Mode=TwoWay}"
+                      AutomationProperties.AutomationId="web-backend">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="webset:WebBackendOption">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <!-- The green dot marks a backend that can search right now; the fixed-width box keeps the labels aligned
+                         while an unusable entry has no dot. -->
+                    <Border Width="10">
+                      <Ellipse Width="7" Height="7" HorizontalAlignment="Left" VerticalAlignment="Center"
+                               Fill="{DynamicResource StatusSuccessBrush}"
+                               IsVisible="{Binding IsUsable}" />
+                    </Border>
+                    <TextBlock Text="{Binding Label}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+          </Grid>
+          <StackPanel Spacing="4" IsVisible="{Binding ShowsKey}">
+            <TextBlock Classes="label" Text="{Binding [web.apiKey], Source={x:Static loc:Loc.Instance}}" />
+            <TextBox Text="{Binding ApiKeyText, Mode=TwoWay}" PasswordChar="•"
+                     PlaceholderText="{Binding [web.apiKey.placeholder], Source={x:Static loc:Loc.Instance}}"
+                     AutomationProperties.AutomationId="web-api-key" />
+            <TextBlock Classes="caption" IsVisible="{Binding HasStoredKey}"
+                       Text="{Binding [web.apiKey.stored], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding KeyIsOptional}"
+                       Text="{Binding [web.apiKey.optional], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding ShowsSharedKeyNote}"
+                       Text="{Binding [web.apiKey.shared], Source={x:Static loc:Loc.Instance}}" />
+          </StackPanel>
+          <StackPanel Spacing="4" IsVisible="{Binding ShowsUrl}">
+            <TextBlock Classes="label" Text="{Binding [web.searxngUrl], Source={x:Static loc:Loc.Instance}}" />
+            <TextBox Text="{Binding SearxngUrl, Mode=TwoWay}" PlaceholderText="https://searx.example.org"
+                     AutomationProperties.AutomationId="web-searxng-url" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="primary" Content="{Binding [web.save], Source={x:Static loc:Loc.Instance}}"
+                    Command="{Binding SaveCommand}" AutomationProperties.AutomationId="web-save" />
+            <Button Classes="ghost" Content="{Binding [web.test], Source={x:Static loc:Loc.Instance}}"
+                    Command="{Binding TestCommand}" AutomationProperties.AutomationId="web-test" />
+          </StackPanel>
+          <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding StatusText}" />
+          <CheckBox Content="{Binding [web.allowPrivate], Source={x:Static loc:Loc.Instance}}"
+                    IsChecked="{Binding AllowPrivateNetwork, Mode=TwoWay}"
+                    AutomationProperties.AutomationId="web-allow-private" />
+          <TextBlock Classes="caption" TextWrapping="Wrap"
+                     Text="{Binding [web.allowPrivate.hint], Source={x:Static loc:Loc.Instance}}" />
+        </StackPanel>
+        </StackPanel>
+      </StackPanel>
     </StackPanel>
   </ScrollViewer>
 </UserControl>

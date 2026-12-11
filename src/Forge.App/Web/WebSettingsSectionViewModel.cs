@@ -9,14 +9,13 @@ namespace Forge.App.Web;
 internal sealed record WebBackendOption(string? Token, string Label, bool IsUsable);
 
 /// <summary>
-/// The <c>web</c> settings section: search backend picker, the key (masked, written to the encrypted secret store on Save)
-/// or the SearXNG URL, a one-search test and the private-network switch. The picker and the switch persist at once; the key
-/// and URL need Save so a half-typed value is never written.
+/// The web block of the <c>tools</c> page: search backend picker, the key (masked, written to the encrypted secret store on
+/// Save) or the SearXNG URL, a one-search test and the private-network switch. The picker and the switch persist at once; the
+/// key and URL need Save so a half-typed value is never written. It was a section of its own; a page about tools is where a
+/// reader looks for the two it configures, so the tools page owns it and calls <see cref="Reload"/> with its own.
 /// </summary>
-internal sealed class WebSettingsSectionViewModel : ObservableObject, IDisposable, IReloadableSettingsSection
+internal sealed class WebSettingsSectionViewModel : ObservableObject, IDisposable
 {
-    public const string SectionId = "web";
-    public const int SectionOrder = 140;
 
     private readonly WebServices services;
     private WebBackendOption[] options;
