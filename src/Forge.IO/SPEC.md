@@ -86,7 +86,8 @@ parent: forge-architecture
 - **工作区产物目录的 seed(`WorkspaceSeed`)。** `EnsureArtifacts(root)` 建 `.forge/context/` 与 `reports/`、`mockups/`、`data/`、`attachments/`、`_work/`,并在 `.forge/context/.gitignore` 写 `*`:整棵子树不进 git,且不碰仓库自己的 `.gitignore`。幂等:已存在的 `.gitignore` 不重写。尽力而为:`.forge/context` 被文件占位、目录只读或写入被拒时返回 false 而不抛——会话不因一个可有可无的目录失败,真正需要它的那次写入自己会报错。目录名与 `WorkspaceLayout` 同源,提示词 `# Artifacts` 段插的也是它。
 
 - **编码策略明确。** 嗅探 BOM(UTF-8 / UTF-16LE / UTF-16BE);无 BOM 时按 UTF-8 **严格**解码,且只严格校验前 8 KiB(此后按宽松解码,半行截断本就会切在多字节字符中间)。首 8 KiB 含 `0x00` 或严格解码失败的判为二进制/非 UTF-8 并报错(带字节数),不返回乱码。
-- **`edit` 要求唯一匹配。** 0 次出现、多于 1 次又没给 `replace_all` 都返回错误,并给出文件行数与前两处行号:猜一处是最坏的结果。0 命中时另附诊断,最多两行:payload 自带 ``/`
+- **`edit` 要求唯一匹配。** 0 次出现、多于 1 次又没给 `replace_all` 都返回错误,并给出文件行数与前两处行号:猜一处是最坏的结果。0 命中时另附诊断,最多两行:payload 自带 `
+`/`
 ` 两个字面字符的提示、与最能对上的一行及其首个分歧字符;**去空白后完全相同而缩进不同**时明说是缩进差(`file: 1 tab(s), old_string: 4 space(s)`)——比较本身跑在 trim 过的文本上,不说这一句就只剩“整行相符”这个误导性提示。匹配在归一 LF 之后做(见下行尾契约)。读-改-写整段持同一把 `PathGate` 租约,写回走 `AtomicFile`。
 - **读的是源文本,写的是给的字节。** `read` 交给模型的是文件自己的字节:CRLF 的 `\r` 是内容,不删、不换行尾(裸 `\r` 同样保留);`write` 整写把 `content` 原样落盘,`append` 原样追加,`edit` 只替换命中的那一段——命中之前与之后的字节逐字节不变,`new_string` 原样插入。BOM(`0xEF 0xBB 0xBF`)仍按编码标记处理:读时剥掉、覆盖时按原文件恢复;`edit` 遇到既有 UTF-16 文件整写时仍写回无 BOM UTF-8(已知偏差,不静默)。**匹配**可以在 LF 视图上做(`LineEndings.Normalize` 把正文与 `old_string` 的 `\r`、裸 `\r` 归一成 `\n` 再找),但替换按 `LineEndings.MapToOriginal` 把命中区间映回原文再拼接——否则一次编辑会把别的仓库的 CRLF 整份洗成 LF,而 FORGE 自己的 LF 规矩只适用于 FORGE 这个仓库,不是用来改写用户项目的。取舍写明:`read` 不再提供"干净的 LF 视图",所以模型必须按文件真实的行尾理解文本;反过来 `edit` 对 `old_string` 的两种拼写都宽容(都在归一空间里找)。已接受边界:不读 `.gitattributes`/`.editorconfig`;CR-only(旧 Mac)文件上 `edit` 报的行号与行数按 `\r` 切分计数,整个 CR-only 文件算 1 行(`read` 同样)。
 
@@ -177,7 +178,7 @@ parent: forge-architecture
 - **构建与分析器**:`IsAotCompatible` 打开,AOT/裁剪分析器零告警;序列化只走调用方提供的 `JsonTypeInfo<T>`。
 ### 工具实现的常量
 
-上限集中在 `ToolOptions` 里,每个值都有硬上限(偏好只能在硬上限内移动默认值,不能撑开):读 32,000 字符 / 2000 行(字符上限 4,000–256,000、行上限 20000);`edit` 整文件上限 8 MiB(硬上限 32 MiB);`shell` 每流 512 KiB(硬上限 4 MiB)、默认超时 120 s(1–600)、全局并发 8;`grep` 1000 条命中(硬上限 10000)、单文件 8 MiB、并发 `min(核数, 8)`;`find` 200 条(硬上限 10000);`ls` 默认 200 条、上限取 `ListMaxEntries`(默认 10000,硬上限 50000);遍历深度上限 64。
+上限集中在 `ToolOptions` 里,每个值都有硬上限(偏好只能在硬上限内移动默认值,不能撑开):读 32,000 字符 / 2000 行(字符上限 4,000–256,000、行上限 20000);`edit` 整文件上限 8 MiB(硬上限 32 MiB);`shell` 每流 512 KiB 的内存捕获(由内联预算派生,见 `ToolPreferences.CaptureBytes`;硬上限 4 MiB)、默认超时 120 s(1–600)、全局并发 8;`grep` 100 条命中(硬上限 10000,默认值是工具的常量而不是偏好)、单文件 8 MiB、并发 `min(核数, 8)`;`find` 200 条(硬上限 10000);`ls` 默认 200 条、上限取 `ListMaxEntries`(默认 10000,硬上限 50000);遍历深度上限 64。
 
 读路径的探测窗 8 KiB、读块 64 KiB;进程的退出等待 10 s、泵等待 3 s + 1 s;rg 的 stdout 采集上限按 512 B/命中 缩放并夹在 1–16 MiB。这些都是安全默认,不是性能最优值。
 
