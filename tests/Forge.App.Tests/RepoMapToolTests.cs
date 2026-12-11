@@ -128,10 +128,11 @@ public sealed class RepoMapToolTests : IDisposable
     }
 
     [Fact]
-    public async Task A_depth_whose_directories_were_cut_points_at_the_effective_ceiling()
+    public async Task A_directory_cut_by_the_cap_advises_a_narrower_path_not_a_larger_depth()
     {
-        // More directories than a map names: the cut is stated, and because the depth is already at its ceiling the advice
-        // is to narrow the path, not to raise a number that is already as high as it goes.
+        // More directories at this depth than a map names: every one of them is within the requested depth, so a larger
+        // `depth` cannot bring any of them back - it only adds directories the same cap then drops, and a model told to
+        // raise the number climbs to the identical cut. Narrowing the path is the only advice that recovers them.
         for (var index = 0; index < 320; index++)
         {
             Make($"d{index:D3}/f.txt");
@@ -139,10 +140,20 @@ public sealed class RepoMapToolTests : IDisposable
 
         var lines = await MapAsync("""{"depth":4}""");
 
-        Assert.Contains(
-            lines,
-            line => line.Contains("more directories below this depth", StringComparison.Ordinal)
-                && line.Contains("depth is already at its ceiling, narrow path instead", StringComparison.Ordinal));
+        Assert.Contains("… (20 more directories this map does not name; narrow path instead)", lines);
+        Assert.DoesNotContain(lines, line => line.Contains("raise depth", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Directories_below_the_requested_depth_advise_raising_it()
+    {
+        // The other cut: nothing was dropped by the cap, the depth itself is what hides `c/`, so raising it does help.
+        Make("a/b/c/file.cs");
+
+        var lines = await MapAsync();
+
+        Assert.Contains("… (1 more directory below this depth; raise depth to see them)", lines);
+        Assert.DoesNotContain(lines, line => line.Contains("narrow path", StringComparison.Ordinal));
     }
 
     [Fact]

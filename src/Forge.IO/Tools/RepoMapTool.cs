@@ -171,17 +171,21 @@ public sealed class RepoMapTool : ToolBase
         // A directory's depth is its number of separators plus one, so the start itself is level 0 and "depth 1" means its
         // direct children - the same reading `ls` and `find` give the number.
         var shown = 0;
-        var omitted = 0;
+        var cutByCap = 0;
+        var belowDepth = 0;
         foreach (var directory in directories.Order(StringComparer.Ordinal))
         {
             if (Levels(directory) > depth.Value)
             {
+                // Counted, not just skipped: "there is more than this depth shows" is a different fact from "this depth
+                // shows more than one answer names", and the two take opposite advice (see below).
+                belowDepth++;
                 continue;
             }
 
             if (shown == MaxSkeletonDirectories)
             {
-                omitted++;
+                cutByCap++;
                 continue;
             }
 
@@ -191,11 +195,21 @@ public sealed class RepoMapTool : ToolBase
             lines.Add($"{new string(' ', Levels(directory) * 2)}{directory[nameAt..]}/  ({count})");
         }
 
-        if (omitted > 0)
+        // Two cuts, two different sentences, because their advice is opposite. A directory dropped by the cap is one the
+        // requested depth already covers, so a larger `depth` cannot bring it back - it only adds directories that are then
+        // dropped by the same cap, and a model told to raise the number spends turns climbing to the same cut. The only
+        // answer that recovers it is a narrower `path`. Directories the depth itself left out are the case where raising the
+        // number does help... until the ceiling, where it cannot.
+        if (cutByCap > 0)
+        {
+            lines.Add($"… ({Count(cutByCap, "more directory", "more directories")} this map does not name; narrow path instead)");
+        }
+
+        if (belowDepth > 0)
         {
             lines.Add(depth.Value >= MaxDepth
-                ? $"… ({omitted} more director{(omitted == 1 ? "y" : "ies")} below this depth; depth is already at its ceiling, narrow path instead)"
-                : $"… ({omitted} more director{(omitted == 1 ? "y" : "ies")} below this depth; raise depth or narrow path)");
+                ? $"… ({Count(belowDepth, "more directory", "more directories")} below this depth; depth is already at its ceiling, narrow path instead)"
+                : $"… ({Count(belowDepth, "more directory", "more directories")} below this depth; raise depth to see them)");
         }
 
         if (shown == 0)
