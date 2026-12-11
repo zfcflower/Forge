@@ -1,4 +1,4 @@
----
+﻿---
 id: forge-core-providers
 type: submodule-design
 title: Forge.Core 提供商与网络

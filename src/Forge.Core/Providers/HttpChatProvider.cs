@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -351,7 +351,7 @@ public abstract class HttpChatProvider : IChatProvider
         using (response)
         {
             var text = await ReadErrorBodyAsync(response, _idleTimeout, Time, ct).ConfigureAwait(false);
-            throw ProviderErrors.FromStatus(Id, status, text, retryAfter, rateLimit);
+            throw ProviderErrors.FromStatus(Id, status, text, retryAfter, rateLimit, ProviderErrors.ReadShouldRetry(response.Headers));
         }
     }
 

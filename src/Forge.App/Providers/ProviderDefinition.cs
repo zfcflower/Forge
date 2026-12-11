@@ -117,6 +117,15 @@ internal sealed record ProviderDefinition
     public IReadOnlyDictionary<string, string> Headers { get; init; } =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// This provider's own request ceiling, or <c>null</c> to inherit the global number. It belongs to the connection
+    /// because it is a property of the endpoint the operator runs, not of the app; the limiter's policy reads it from here.
+    /// </summary>
+    public int? RequestsPerMinute { get; init; }
+
+    /// <summary>This provider's own token ceiling, or <c>null</c> to inherit the global number.</summary>
+    public int? TokensPerMinute { get; init; }
+
     public ProviderPreset Preset => ProviderPresets.FindOrDefault(PresetId);
 
     public ModelSettings DefaultModelSettings => new(DefaultModel, Thinking, MaxOutputTokens, Id);
@@ -163,6 +172,8 @@ internal sealed record ProviderDefinition
         SendPromptCacheKey = SendPromptCacheKey is false ? false : null,
         PromptCacheTtl = PromptCacheTtl,
         Headers = Headers.Count == 0 ? null : new Dictionary<string, string>(Headers, StringComparer.OrdinalIgnoreCase),
+        RequestsPerMinute = RequestsPerMinute,
+        TokensPerMinute = TokensPerMinute,
     };
 
     /// <summary>
@@ -353,8 +364,20 @@ internal sealed record ProviderDefinition
             Headers = headers,
             SendPromptCacheKey = entry.SendPromptCacheKey,
             PromptCacheTtl = ProviderDefinition.ParsePromptCacheTtl(entry.PromptCacheTtl),
+            RequestsPerMinute = ClampCeiling(entry.RequestsPerMinute, Forge.App.Preferences.AppPreferences.MaxRateLimitRequestsPerMinute),
+            TokensPerMinute = ClampCeiling(entry.TokensPerMinute, Forge.App.Preferences.AppPreferences.MaxRateLimitTokensPerMinute),
         };
     }
+
+    /// <summary>
+    /// A stored ceiling, clamped to the range the limiter's own policy accepts; a negative value reads as 0 ("no limit for
+    /// this provider"), not as "inherit" — an explicit number in the file was meant as a ceiling. The
+    /// file is hand-editable, so the numbers that reach the policy are normalized exactly where the rest of an entry is.
+    /// </summary>
+    /// <param name="value">The stored ceiling, or <c>null</c>.</param>
+    /// <param name="maximum">The largest ceiling the policy accepts for that dimension.</param>
+    private static int? ClampCeiling(int? value, int maximum) =>
+        value is { } number ? Math.Clamp(number, 0, maximum) : null;
 
     /// <summary>
     /// <c>promptCacheTtl</c>: <c>"auto"</c> (default — short lifetime until the session pauses, then the hour), <c>"5m"</c>,

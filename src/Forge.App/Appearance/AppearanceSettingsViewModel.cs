@@ -44,6 +44,7 @@ internal sealed class AppearanceSettingsViewModel : ObservableObject, IDisposabl
         dispatcher = Application.Current is { } app && app.CheckAccess() ? app.Dispatcher : null;
         Ui = new FontGroupViewModel(preferences, FontGroupKind.Ui);
         Code = new FontGroupViewModel(preferences, FontGroupKind.Code);
+        Language = new LanguageSettingsViewModel(preferences);
 
         preferences.PropertyChanged += OnPreferencesChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
@@ -56,6 +57,13 @@ internal sealed class AppearanceSettingsViewModel : ObservableObject, IDisposabl
     public FontGroupViewModel Ui { get; }
 
     public FontGroupViewModel Code { get; }
+
+    /// <summary>
+    /// The UI language: "follow the system" plus every language this build ships. It is the first block of the page because
+    /// it is the one choice that changes every other label on it; it was a section of its own, which made "how the app looks"
+    /// and "what language it speaks" two stops in the same group.
+    /// </summary>
+    public LanguageSettingsViewModel Language { get; }
 
     /// <summary>
     /// The theme segments in <see cref="ThemeOrder"/> order, in the current language: the capsule draws one segment per entry.
@@ -107,6 +115,7 @@ internal sealed class AppearanceSettingsViewModel : ObservableObject, IDisposabl
         disposed = true;
         preferences.PropertyChanged -= OnPreferencesChanged;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
+        Language.Dispose();
     }
 
     private async Task LoadFamiliesAsync(SystemFontCatalog catalog)

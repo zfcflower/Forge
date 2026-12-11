@@ -10,6 +10,20 @@
   </UserControl.Styles>
   <StackPanel Spacing="{StaticResource Space4}">
 
+    <!-- The UI language: "follow the system" (naming what it resolves to) and every shipped language, each named in its own
+         script. First, because it is the choice that changes every other label on the page. -->
+    <StackPanel Spacing="{StaticResource Space2}" DataContext="{Binding Language}" x:DataType="loc:LanguageSettingsViewModel">
+      <TextBlock Classes="h2" Text="{Binding [language.section.title], Source={x:Static loc:Loc.Instance}}" />
+      <ItemsControl ItemsSource="{Binding Choices}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="loc:LanguageChoice">
+            <RadioButton GroupName="ui-language" Content="{Binding Text}" IsChecked="{Binding IsSelected, Mode=TwoWay}" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Classes="caption" Margin="0,6,0,0" TextWrapping="Wrap" Text="{Binding Hint}" />
+    </StackPanel>
+
     <!-- Theme: the whole window's light/dark variant, pinned or following the OS. The group's heading names the choice, so the
          capsule sits straight under it and the row carries no label of its own. -->
     <StackPanel Spacing="{StaticResource Space2}">

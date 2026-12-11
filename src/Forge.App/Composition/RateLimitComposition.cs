@@ -1,63 +1,43 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using Forge.App.Localization;
 using Forge.App.Preferences;
-using Forge.App.Settings;
-using Forge.App.Views;
+using Forge.App.Providers;
 using Forge.Core.Providers;
 
 namespace Forge.App.Composition;
 
 /// <summary>
-/// Wave W15's composition module: the <c>rate-limit</c> settings section, its view, and the one runtime wiring the whole wave
-/// needs — publishing the user's numbers into <see cref="ProviderRateLimiter.Shared"/>, which every model request is acquired
-/// from (the retry middleware already defaults to it). <see cref="FeatureComposition.RegisterAll"/> calls this, so the wave
-/// never edits the settings page or <c>App.axaml</c>. Section ids and orders are in <see cref="SettingsSectionIds"/>.
+/// The local per-provider budget: publishing the user's numbers into <see cref="ProviderRateLimiter.Shared"/>, which every
+/// model request is acquired from (the retry middleware already defaults to it).
 /// <para>
-/// Publishing happens at three moments, all of them needed: here, so a session that starts before the preferences have been
-/// read is not given the loose defaults as its policy; from
-/// <see cref="AppComposition.InitializeWorkbenchAsync"/> once the file has been read, because
+/// The switches and the global numbers are edited on the provider page (they are properties of this connection set, not a
+/// page of their own), and a provider's own ceilings live in its <c>providers.items[]</c> entry, so the policy is built from
+/// two sources: the preferences for the global numbers, the live catalogue for the overrides. Publishing therefore happens
+/// at four moments: here, so a session that starts before the preferences have been read is not given the loose defaults
+/// as its policy; from <see cref="AppComposition.InitializeWorkbenchAsync"/> once the file has been read, because
 /// <see cref="AppPreferences.ApplyLoaded"/> deliberately raises no change notification (the same pattern the appearance
-/// feature uses); and on every change of one of the four values, so an edit reaches running sessions on their next request.
+/// feature uses); on every change of one of the four global values; and whenever the provider catalogue changes, because a
+/// provider's own ceilings are part of its definition.
 /// </para>
 /// </summary>
 internal static class RateLimitComposition
 {
+    /// <summary>The catalogue to read the per-provider ceilings from; null until the composition has registered.</summary>
+    private static ProviderServices? providers;
+
+    /// <summary>The live preferences the global numbers come from; null until the composition has registered.</summary>
+    private static AppPreferences? preferences;
+
     public static void Register(AppComposition composition, SettingsSections settings)
     {
         ArgumentNullException.ThrowIfNull(composition);
         ArgumentNullException.ThrowIfNull(settings);
 
-        // The provider table reads the live catalogue every time the section is selected, so a provider added after this module
-        // was built appears there without a restart.
-        RegisterSection(
-            composition.Preferences,
-            settings,
-            () => [.. composition.Providers.Catalog.Providers.Select(static provider => (provider.Definition.Id, provider.Definition.DisplayName))]);
-    }
-
-    /// <summary>
-    /// The section, its view template and the publish wiring, without the composition root: the entry point the module calls,
-    /// so the registration and the published policy are reachable without building the whole graph.
-    /// </summary>
-    internal static void RegisterSection(
-        AppPreferences preferences,
-        SettingsSections settings,
-        Func<IReadOnlyList<(string Id, string Name)>>? providers = null)
-    {
-        ArgumentNullException.ThrowIfNull(preferences);
-        ArgumentNullException.ThrowIfNull(settings);
-
-        settings.Add(new SettingsSection(
-            SettingsSectionIds.RateLimit,
-            RateLimitStrings.Keys.RateLimitSettingsTitle,
-            SettingsSectionIds.RateLimitOrder,
-            new RateLimitSettingsSectionViewModel(preferences, providers),
-            SettingsGroups.Agent,
-            "IconLock"));
-        SectionViewTemplate.Register<RateLimitSettingsSectionViewModel>(static () => new RateLimitSettingsSectionView());
-
+        providers = composition.Providers;
+        preferences = composition.Preferences;
+        providers.Changed += OnProvidersChanged;
         preferences.PropertyChanged += OnPreferenceChanged;
-        Publish(preferences);
+        Publish(preferences, providers.Catalog);
     }
 
     /// <summary>
@@ -65,7 +45,7 @@ internal static class RateLimitComposition
     /// already exist in place, so a lowered ceiling takes effect on the next request without rebuilding a provider; a policy
     /// change can therefore arrive from any thread and needs no dispatcher.
     /// </summary>
-    internal static void Publish(AppPreferences preferences)
+    public static void Publish(AppPreferences preferences, ProviderCatalog? catalog = null)
     {
         ArgumentNullException.ThrowIfNull(preferences);
         ProviderRateLimiter.Shared.Publish(new ProviderRateLimitPolicy
@@ -74,51 +54,49 @@ internal static class RateLimitComposition
             RequestsPerMinute = preferences.RateLimitRequestsPerMinute,
             TokensPerMinute = preferences.RateLimitTokensPerMinute,
             AutomationGap = TimeSpan.FromSeconds(preferences.RateLimitAutomationGapSeconds),
-            Overrides = Overrides(preferences),
+            Overrides = Overrides(catalog ?? providers?.Catalog),
         });
     }
 
     /// <summary>
-    /// The per-provider ceilings the table holds, keyed by provider id. Built on every publish (startup, a settings edit) from
-    /// the normalized preference entries; the limiter's buckets are reconfigured in place from it, so an entry added, changed or
-    /// cleared reaches the provider that is already running.
+    /// The per-provider ceilings the provider entries carry, keyed by provider id. Built on every publish from the live
+    /// catalogue, so an entry added, changed or cleared reaches the provider that is already running.
     /// </summary>
-    private static IReadOnlyDictionary<string, ProviderRateLimitLimits> Overrides(AppPreferences preferences)
+    private static IReadOnlyDictionary<string, ProviderRateLimitLimits> Overrides(ProviderCatalog? catalog)
     {
-        if (preferences.RateLimitOverrides.Count == 0)
+        if (catalog is null || catalog.Providers.Count == 0)
         {
             return ProviderRateLimitPolicy.NoOverrides;
         }
 
         var overrides = new Dictionary<string, ProviderRateLimitLimits>(StringComparer.Ordinal);
-        foreach (var entry in preferences.RateLimitOverrides)
+        foreach (var provider in catalog.Providers)
         {
-            var parts = entry.Split(AppPreferences.RateLimitOverrideSeparator);
-            if (parts.Length < 3)
+            var definition = provider.Definition;
+            if (definition.RequestsPerMinute is null && definition.TokensPerMinute is null)
             {
                 continue;
             }
 
-            // The preference layer already normalized the numbers; the parse is only turning them back into the policy's shape
-            // (an empty field stays null, which inherits).
-            overrides[parts[0]] = new ProviderRateLimitLimits(
-                Parse(parts[1]),
-                Parse(parts[2]));
+            overrides[definition.Id] = new ProviderRateLimitLimits(definition.RequestsPerMinute, definition.TokensPerMinute);
         }
 
         return overrides.Count == 0 ? ProviderRateLimitPolicy.NoOverrides : overrides;
-
-        static int? Parse(string text) =>
-            int.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var value)
-                ? value
-                : null;
     }
 
     private static void OnPreferenceChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (sender is AppPreferences preferences && IsRateLimitProperty(e.PropertyName))
         {
-            Publish(preferences);
+            Publish(preferences, providers?.Catalog);
+        }
+    }
+
+    private static void OnProvidersChanged(object? sender, EventArgs e)
+    {
+        if (providers is { } services && preferences is { } current)
+        {
+            Publish(current, services.Catalog);
         }
     }
 
@@ -128,7 +106,6 @@ internal static class RateLimitComposition
         nameof(AppPreferences.RateLimitRequestsPerMinute) => true,
         nameof(AppPreferences.RateLimitTokensPerMinute) => true,
         nameof(AppPreferences.RateLimitAutomationGapSeconds) => true,
-        nameof(AppPreferences.RateLimitOverrides) => true,
         _ => false,
     };
 }

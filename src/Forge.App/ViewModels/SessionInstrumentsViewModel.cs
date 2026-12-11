@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.Services;
@@ -73,6 +73,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     private TokenUsage usage = TokenUsage.Empty;
     private ProviderRateLimit? rateLimit;
     private string? rateLimitProvider;
+    private DateTimeOffset? rateLimitObservedAt;
     private string? cacheTtl;
     private int? contextTokens;
     private int? usableTokens;
@@ -277,8 +278,18 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         ArgumentNullException.ThrowIfNull(limit);
         rateLimit = limit;
         rateLimitProvider = providerId;
+        rateLimitObservedAt = DateTimeOffset.UtcNow;
         RaiseQuota();
     }
+
+    /// <summary>
+    /// The account windows the session's last answer reported, for the resource window: null unless the strip would show
+    /// them, so the two surfaces never disagree about which account is being read.
+    /// </summary>
+    internal ProviderRateLimit? CurrentRateLimit => HasQuota ? rateLimit : null;
+
+    /// <summary>When that reading arrived; the window prints it, because the numbers only move when a request happens.</summary>
+    internal DateTimeOffset? RateLimitObservedAt => rateLimitObservedAt;
 
     private void RaiseQuota()
     {
@@ -366,7 +377,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         }
 
         var window = utilization is { } value
-            ? InstrumentsStrings.SessionStripQuotaWindow(label, QuotaPercent(value, "0"))
+            ? InstrumentsStrings.SessionStripQuotaWindow(label, QuotaPercentText(value))
             : InstrumentsStrings.SessionStripQuotaWindowUnknown(label);
         return resetAt is { } at && at > now
             ? window + " · " + InstrumentsStrings.SessionStripQuotaReset(InstrumentsStrings.QuotaCountdown(at - now))
@@ -395,6 +406,13 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
             : InstrumentsStrings.SessionStripQuotaNoReset;
         return InstrumentsStrings.SessionStripQuotaTooltipWindow(label, percent, reset);
     }
+
+    /// <summary>
+    /// A 0-1 window share as the whole percent the strip and the provider row both print. One implementation, because a
+    /// second one would be a second answer to "is 103% clamped".
+    /// </summary>
+    /// <param name="value">The share the server reported, 0-1.</param>
+    internal static string QuotaPercentText(double value) => QuotaPercent(value, "0");
 
     /// <summary>
     /// A 0-1 share as a percent string. Clamped to 100 because the server may report a window slightly past full while overage

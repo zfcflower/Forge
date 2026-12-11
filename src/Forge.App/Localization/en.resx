@@ -122,7 +122,7 @@
     <value>All root sessions</value>
   </data>
   <data name="appearance.section" feature="appearance" xml:space="preserve">
-    <value>Appearance</value>
+    <value>General</value>
   </data>
   <data name="appearance.ui.title" feature="appearance" xml:space="preserve">
     <value>Interface font</value>
@@ -374,6 +374,15 @@
   </data>
   <data name="automations.quota.again" feature="automation" xml:space="preserve">
     <value>The quota ran out again: {0}</value>
+  </data>
+  <data name="automations.quota.needsAction" feature="automation" xml:space="preserve">
+    <value>The quota is spent and waiting will not bring it back ({0})</value>
+  </data>
+  <data name="automations.quota.needsActionTitle" feature="automation" xml:space="preserve">
+    <value>Quota needs your action</value>
+  </data>
+  <data name="automations.quota.needsActionBody" feature="automation" xml:space="preserve">
+    <value>「{0}」 could not continue: {1}. Check the account balance or its limits before resuming.</value>
   </data>
   <data name="automations.ci.failedTitle" feature="automation" xml:space="preserve">
     <value>CI checks failed</value>
@@ -5779,7 +5788,7 @@ Try again once it is idle.</value>
     <value>The file could not be read: {0}</value>
   </data>
   <data name="providers.section.title" feature="provider" xml:space="preserve">
-    <value>Providers &amp; models</value>
+    <value>Model providers</value>
   </data>
   <data name="providers.banner.needProvider" feature="provider" xml:space="preserve">
     <value>Connect at least one provider to run an agent</value>
@@ -6398,9 +6407,6 @@ Try again once it is idle.</value>
   <data name="rateLimit.settings.overrides" feature="rateLimit" xml:space="preserve">
     <value>Per-provider ceilings</value>
   </data>
-  <data name="rateLimit.settings.overridesHint" feature="rateLimit" xml:space="preserve">
-    <value>Fill these in only for a provider that is stricter than the defaults above: a self-hosted gateway, a small plan. Blank means the global number applies; 0 means no local limit for that provider. These are local budgets only - a limit the provider reports itself still wins.</value>
-  </data>
   <data name="rateLimit.settings.requestsColumn" feature="rateLimit" xml:space="preserve">
     <value>Requests/min</value>
   </data>
@@ -6409,12 +6415,6 @@ Try again once it is idle.</value>
   </data>
   <data name="rateLimit.settings.inheritHint" feature="rateLimit" xml:space="preserve">
     <value>Blank = inherit the global value above</value>
-  </data>
-  <data name="rateLimit.settings.noProviders" feature="rateLimit" xml:space="preserve">
-    <value>No provider is connected yet, so there is nothing to give its own ceilings to.</value>
-  </data>
-  <data name="rateLimit.settings.clearUnused" feature="rateLimit" xml:space="preserve">
-    <value>Clear ceilings of removed providers</value>
   </data>
   <data name="rateLimit.waiting" feature="rateLimit" xml:space="preserve">
     <value>Rate limit: waiting for {0} to refill, about {1}s</value>
@@ -6740,6 +6740,15 @@ Try again once it is idle.</value>
   </data>
   <data name="resources.prompts.title" feature="resourceInspector" xml:space="preserve">
     <value>Prompts in use</value>
+  </data>
+  <data name="resources.usage.title" feature="resourceInspector" xml:space="preserve">
+    <value>Account quota</value>
+  </data>
+  <data name="resources.usage.hint" feature="resourceInspector" xml:space="preserve">
+    <value>These windows belong to the account and are shared by every session. The numbers come from this session's last answer and are not kept across runs.</value>
+  </data>
+  <data name="resources.usage.observed" feature="resourceInspector" xml:space="preserve">
+    <value>Read {0}</value>
   </data>
   <data name="resources.prompts.source" feature="resourceInspector" xml:space="preserve">
     <value>Source</value>
@@ -8326,7 +8335,7 @@ This folder is not a git repository. Run git init here?</value>
     <comment>Month-day minute pattern; numeric specifiers only.</comment>
   </data>
   <data name="environment.settings.title" feature="environment" xml:space="preserve">
-    <value>Environment</value>
+    <value>Runtime environment</value>
   </data>
   <data name="environment.settings.hint" feature="environment" xml:space="preserve">
     <value>The check runs in the background at startup and only reads files; it never uses the network. Run it again here at any time; download pages open in the system browser. Terminals that are already open do not pick up a directory the check resolved.</value>
@@ -8422,7 +8431,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>{0} prerequisites not ready</value>
   </data>
   <data name="environment.status.tooltip" feature="environment" xml:space="preserve">
-    <value>The environment check found problems. Open Settings › Environment.</value>
+    <value>The environment check found problems. Open Settings › Runtime environment.</value>
   </data>
   <data name="onboarding.environment.title" feature="onboarding" xml:space="preserve">
     <value>Environment</value>

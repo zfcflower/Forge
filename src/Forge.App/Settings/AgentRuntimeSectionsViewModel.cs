@@ -10,22 +10,37 @@ namespace Forge.App.Settings;
 /// spawn tree may run at once, and whether a session may spawn sub-agents at all. It edits <see cref="AppPreferences"/>
 /// directly, and <c>SessionRuntime</c> reads both values before every turn, so a change reaches a running session without a
 /// restart; the range shown by the field is the range the preference setter clamps to, so the two cannot disagree.
-/// <para>The page is merged: it also holds the review settings (the <c>request_review</c> tool, the step gate and the
-/// auto-fix loop) and the conversation display settings (<see cref="Chat"/>, formerly the separate <c>chat</c> section).</para>
+/// <para>The page is merged: it also holds the model defaults a conversation starts from (<see cref="Defaults"/>: the
+/// global context window, automatic compaction and the built-in agents' models), the review settings (the
+/// <c>request_review</c> tool, the step gate and the auto-fix loop) and the conversation display settings
+/// (<see cref="Chat"/>, formerly the separate <c>chat</c> section).</para>
 /// </summary>
-internal sealed class AgentsSettingsSectionViewModel : ObservableObject
+internal sealed class AgentsSettingsSectionViewModel : ObservableObject, IReloadableSettingsSection, IDisposable
 {
     private readonly AppPreferences preferences;
 
-    public AgentsSettingsSectionViewModel(AppPreferences preferences)
+    public AgentsSettingsSectionViewModel(AppPreferences preferences, ModelDefaultsSettingsViewModel defaults)
     {
         ArgumentNullException.ThrowIfNull(preferences);
+        ArgumentNullException.ThrowIfNull(defaults);
         this.preferences = preferences;
+        Defaults = defaults;
         Chat = new ChatSettingsSectionViewModel(preferences);
     }
 
+    /// <summary>
+    /// What a conversation starts from: the global default context window, the automatic compaction thresholds and each
+    /// built-in agent's model and effort. Moved here from the provider page — none of the three describes a provider.
+    /// </summary>
+    public ModelDefaultsSettingsViewModel Defaults { get; }
+
     /// <summary>The conversation display settings (tool images, Mermaid) shown as the last block of the page.</summary>
     public ChatSettingsSectionViewModel Chat { get; }
+
+    /// <summary>Re-reads the three moved blocks when the page is shown; the provider catalogue is read then, never on a timer.</summary>
+    public void Reload() => Defaults.Reload();
+
+    public void Dispose() => Defaults.Dispose();
 
     /// <summary>Smallest auto-fix round cap the field offers.</summary>
     public int MinReviewRounds => AppPreferences.MinReviewAutoFixMaxRounds;

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Forge.Abstractions;
 using Forge.App.Localization;
+using Forge.App.Preferences;
 using Forge.App.Providers;
 using Forge.App.ViewModels;
 using Forge.Core.Providers;
@@ -59,6 +60,8 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
     private string keyText = string.Empty;
     private string headersText = string.Empty;
     private decimal? maxOutput;
+    private decimal? requestsPerMinute;
+    private decimal? tokensPerMinute;
     private ProviderProtocolChoice selectedProtocol;
     private ProviderTestState testState;
     private IReadOnlyList<string>? testedModels;
@@ -116,6 +119,8 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
             keyText = definition.EnvironmentVariable ?? string.Empty;
             headersText = FormatHeaders(definition.Headers);
             maxOutput = definition.MaxOutputTokens;
+            requestsPerMinute = definition.RequestsPerMinute;
+            tokensPerMinute = definition.TokensPerMinute;
             testedModels = definition.Models;
             // Editing a provider that already works: saving needs no re-test until the URL or the key changes.
             testState = ProviderTestState.Passed;
@@ -415,6 +420,30 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
 
     public static decimal MaxMaxOutputBound => MaxOutputCeiling;
 
+    /// <summary>
+    /// This provider's own request ceiling: empty inherits the global number, 0 means no request limit for this endpoint. It
+    /// is a property of the connection (a self-hosted gateway knows its own), so it is edited here rather than in a table on
+    /// a page of its own; the limiter's policy reads it from this provider's entry.
+    /// </summary>
+    public decimal? RequestsPerMinute
+    {
+        get => requestsPerMinute;
+        set => Set(ref requestsPerMinute, IntegerField.Of(value));
+    }
+
+    /// <summary>This provider's own token ceiling; empty inherits the global number, 0 means no token limit.</summary>
+    public decimal? TokensPerMinute
+    {
+        get => tokensPerMinute;
+        set => Set(ref tokensPerMinute, IntegerField.Of(value));
+    }
+
+    public static decimal MinRateLimitBound => 0;
+
+    public static decimal MaxRequestsPerMinuteBound => AppPreferences.MaxRateLimitRequestsPerMinute;
+
+    public static decimal MaxTokensPerMinuteBound => AppPreferences.MaxRateLimitTokensPerMinute;
+
     private void RevalidateName()
     {
         if (nameError is not null)
@@ -547,6 +576,8 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
             Project = ShowsVertex ? Project.Trim() : basis.Project,
             Location = ShowsVertex ? Location.Trim() : basis.Location,
             MaxOutputTokens = (int?)maxOutput,
+            RequestsPerMinute = (int?)requestsPerMinute,
+            TokensPerMinute = (int?)tokensPerMinute,
         };
     }
 

@@ -86,13 +86,21 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
     private string inventoryText = string.Empty;
     private bool disposed;
 
-    public ToolsSettingsSectionViewModel(AppComposition composition)
+    public ToolsSettingsSectionViewModel(AppComposition composition, Forge.App.Web.WebSettingsSectionViewModel web)
     {
+        ArgumentNullException.ThrowIfNull(web);
         this.composition = composition;
+        Web = web;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
     }
 
     public string Hint => InstrumentsStrings.SettingsToolsHint;
+
+    /// <summary>
+    /// How the web tools reach the web: the search backend, its key or SearXNG address, the test and the private-network
+    /// switch. It was a section of its own; a page about tools is where a reader looks for the two tools it configures.
+    /// </summary>
+    public Forge.App.Web.WebSettingsSectionViewModel Web { get; }
 
     public ObservableCollection<ToolGroupViewModel> Groups { get; } = [];
 
@@ -281,6 +289,9 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         {
             Groups.Add(group);
         }
+
+        // The web block reads the saved backend and the key store, so it follows the page like the catalog does.
+        Web.Reload();
 
         OnPropertyChanged(nameof(Hint));
         OnPropertyChanged(nameof(PermissionHeading));
@@ -508,6 +519,7 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
 
         disposed = true;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
+        Web.Dispose();
     }
 
     private static ToolRowViewModel[] Sorted(List<ToolRowViewModel> rows) =>

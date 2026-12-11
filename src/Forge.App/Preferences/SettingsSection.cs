@@ -100,14 +100,12 @@ internal static class SettingsSectionIds
 {
     public const string Provider = "provider";
     public const string Appearance = "appearance";
-    public const string Language = "language";
     public const string Editor = "editor";
     public const string Terminal = "terminal";
     public const string Git = "git";
     public const string Notifications = "notifications";
     public const string Network = "network";
     public const string Extensions = "extensions";
-    public const string Paths = "paths";
 
     /// <summary>The environment check: runtime, git and the extension-side components, each with what it costs and a way out.</summary>
     public const string Environment = "environment";
@@ -130,17 +128,11 @@ internal static class SettingsSectionIds
     // The sections of the settings pages. The ids and orders are allocated here once so no page edits this file; the
     // feature that owns a section registers it (its Composition module) and picks the group.
 
-    /// <summary>The per-provider request/token budget and the automation gap.</summary>
-    public const string RateLimit = "rate-limit";
-
     /// <summary>Sub-agent limits (wave W1).</summary>
     public const string Agents = "agents";
 
     /// <summary>Idle-workspace archiving (wave W1).</summary>
     public const string IdleArchive = "idle-archive";
-
-    /// <summary>Notification permission guidance (wave W1).</summary>
-    public const string NotificationPermission = "notification-permission";
 
     /// <summary>Palette sources and limits (wave W3).</summary>
     public const string Palette = "palette";
@@ -162,7 +154,6 @@ internal static class SettingsSectionIds
 
     public const int ProviderOrder = 100;
     public const int AppearanceOrder = 200;
-    public const int LanguageOrder = 300;
 
     /// <summary>The editor sits between the language choice and the terminal: it is a display choice like appearance, not a tool.</summary>
     public const int EditorOrder = 350;
@@ -175,7 +166,6 @@ internal static class SettingsSectionIds
 
     public const int NetworkOrder = 580;
     public const int ExtensionsOrder = 600;
-    public const int PathsOrder = 900;
 
     /// <summary>Just before the paths diagnostics: what the machine provides, then where the app keeps its files.</summary>
     public const int EnvironmentOrder = 880;
@@ -194,17 +184,10 @@ internal static class SettingsSectionIds
     /// <summary>After the providers (100), before the automations (150).</summary>
     public const int PromptsOrder = 130;
 
-    /// <summary>
-    /// Right after the model list and before the sub-agent caps: the budget is a property of the provider connection, so it
-    /// belongs with what the providers offer rather than with the interface below it.
-    /// </summary>
-    public const int RateLimitOrder = 115;
-
     public const int AgentsOrder = 120;
     public const int FilesOrder = 360;
     public const int PaletteOrder = 380;
     public const int ProjectsOrder = 510;
-    public const int NotificationPermissionOrder = 560;
     public const int IdleArchiveOrder = 570;
     public const int InspectorOrder = 740;
     public const int UpdatesOrder = 800;

@@ -1,4 +1,4 @@
-using Forge.App.Agents;
+﻿using Forge.App.Agents;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
 using Xunit;
@@ -24,6 +24,10 @@ public sealed class ResourceInspectorViewModelTests
         public void CollectAutomationAgents(List<SubAgentViewModel> into) => into.AddRange(Agents);
 
         public ResourceUsage DescribeUsage() => Usage;
+
+        public ProviderUsageView? ProviderUsage { get; set; }
+
+        public ProviderUsageView? DescribeProviderUsage() => ProviderUsage;
 
         public void OpenAgent(SubAgentViewModel agent) => Opened = agent;
 

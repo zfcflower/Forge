@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.RegularExpressions;
 using Forge.Abstractions;
 
@@ -28,6 +28,26 @@ public static partial class ProviderQuota
         "billing_hard_limit_reached",         // OpenAI: organization hard limit
         "credit balance is too low",          // Anthropic: 400 invalid_request_error
         "余额不足",                            // GLM / Zhipu, DeepSeek-CN: insufficient balance
+        "go usage limit error",               // GLM coding plan: the window is spent
+        "free usage limit error",             // GLM free tier
+        "monthly usage limit reached",        // DeepSeek/GLM monthly cap; the period wording alone is weaker
+        "out of budget",                      // a gateway whose budget is a balance, not a window
+        "subscription_sharing_usage_limit_exceeded",          // OpenAI: the plan's shared pool is spent
+        "subscription_sharing_workplace_individual_usage_limit_exceeded",
+    ];
+
+    /// <summary>
+    /// Markers that mean the account is out of money rather than out of a window. Waiting cannot bring it back, so the
+    /// automation must not start a probe loop for it: the failure is reported once, and the user's next step is the billing page.
+    /// <c>available balance</c> is deliberately absent — it also appears in replies that merely show a balance.
+    /// </summary>
+    private static readonly string[] BalanceMarkers =
+    [
+        "insufficient_quota",                 // OpenAI: credit exhausted
+        "credit balance is too low",          // Anthropic
+        "billing_hard_limit_reached",         // OpenAI: organization hard limit
+        "余额不足",                            // GLM / Zhipu
+        "out of budget",                      // a gateway whose budget is a balance
     ];
 
     // Wording that usually means a spent quota but also appears in per-minute rate limits ("Quota exceeded for metric:
@@ -60,6 +80,7 @@ public static partial class ProviderQuota
         if (exception.RateLimit is { IsRejected: true } reading)
         {
             var windowReset = reading.ResetAt;
+            // A reported window is a window: whatever the wording says, waiting for its reset is the right move.
             return new ProviderQuotaExhausted(
                 model.ProviderId,
                 model.Model,
@@ -83,13 +104,21 @@ public static partial class ProviderQuota
             return null;
         }
 
-        DateTimeOffset? resetAt = hasRetryAfter ? now + retryAfter : ParseReset(message, now);
+        // The instant the body names is better than a relative wait: it is the window the server itself measured, and it
+        // survives the round trip (the retry layer never waits for one this wide). A header's Retry-After is the fallback,
+        // then the wording.
+        DateTimeOffset? resetAt = ProviderErrors.TryGetResetAt(exception, out var stated)
+            ? stated
+            : hasRetryAfter ? now + retryAfter : ParseReset(message, now);
         if (resetAt is { } at && at <= now)
         {
             resetAt = null;
         }
 
-        return new ProviderQuotaExhausted(model.ProviderId, model.Model, resetAt, Trim(message));
+        return new ProviderQuotaExhausted(model.ProviderId, model.Model, resetAt, Trim(message))
+        {
+            RecoversByWaiting = !IsBalanceSpent(evidence),
+        };
     }
 
     /// <summary>
@@ -98,6 +127,20 @@ public static partial class ProviderQuota
     /// 429 with it so the shell can say “rate limited” instead of “overloaded”.
     /// </summary>
     public static bool IsRateWording(string message) => RateWordingRegex().IsMatch(message);
+
+    /// <summary>Whether the text says the account is out of money rather than out of a window.</summary>
+    private static bool IsBalanceSpent(string message)
+    {
+        foreach (var marker in BalanceMarkers)
+        {
+            if (message.Contains(marker, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>A code or a fixed sentence that means the balance or the plan window is spent, whatever wait it states.</summary>
     private static bool IsDefiniteQuota(string message)

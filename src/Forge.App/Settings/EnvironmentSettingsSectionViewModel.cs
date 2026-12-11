@@ -57,6 +57,30 @@ internal sealed class EnvironmentSettingsSectionViewModel : NotifyingObject, IDi
     /// <summary>The dependency trees that are currently installed under the data root.</summary>
     public ObservableCollection<InstalledDependencyViewModel> Dependencies { get; } = [];
 
+    /// <summary>
+    /// Where this installation keeps its files, plus the services the shell found and any problem reading them: the block
+    /// that used to be the <c>paths</c> section. It is filled by the settings page when the section is shown, because the
+    /// values come from the composition, not from the probe.
+    /// </summary>
+    public ObservableCollection<SettingLine> Paths { get; } = [];
+
+    /// <summary>False in the first-run wizard, which shows this page's dependency rows only.</summary>
+    public bool HasPaths => Paths.Count > 0;
+
+    /// <summary>Replaces the path rows; the settings page calls this right before it shows the section.</summary>
+    /// <param name="lines">The label/value rows, in display order.</param>
+    public void ReplacePaths(IReadOnlyList<SettingLine> lines)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+        Paths.Clear();
+        foreach (var line in lines)
+        {
+            Paths.Add(line);
+        }
+
+        OnPropertyChanged(nameof(HasPaths));
+    }
+
     public AsyncRelayCommand RecheckCommand { get; }
 
     public AsyncRelayCommand ConfirmInstallCommand { get; }

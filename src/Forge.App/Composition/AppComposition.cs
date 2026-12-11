@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Net;
 using System.Reflection;
 using Avalonia;
@@ -400,6 +400,12 @@ internal sealed class AppComposition : IAsyncDisposable
     /// </summary>
     public Func<string, ModelSettings?>? AgentDefaults { get; private set; }
 
+    /// <summary>The <c>agents</c> store behind <see cref="AgentDefaults"/>: the settings block and the agent rows read and write it.</summary>
+    public AgentDefaultsStore? AgentDefaultsStore { get; private set; }
+
+    /// <summary>The <c>compaction</c> store: the settings block edits it, each session host reads it when it is built.</summary>
+    public CompactionSettingsStore? CompactionSettings { get; private set; }
+
     public static AppComposition Create()
     {
         // 0. Preferences own the `preferences` section of the same settings.json the provider reads. Constructed
@@ -425,16 +431,6 @@ internal sealed class AppComposition : IAsyncDisposable
             SettingsGroups.Interface,
             "IconEdit"));
 
-        // The language section edits AppPreferences.Language only: OnPreferencesChanged pushes the value into Loc and
-        // PreferencesStore persists it, so it needs nothing but the preferences.
-        settings.Add(new SettingsSection(
-            SettingsSectionIds.Language,
-            LanguageStrings.Keys.LanguageSectionTitle,
-            SettingsSectionIds.LanguageOrder,
-            new LanguageSettingsViewModel(preferences.Current),
-            SettingsGroups.Interface,
-            "IconLanguage"));
-
         // 0b. Git: the settings section edits the live preferences, so it exists as soon as they do; the section is
         //     registered here (id and order from SettingsSectionIds) like every other feature's.
         var gitSettings = new GitSettingsSectionViewModel(preferences.Current);
@@ -456,13 +452,8 @@ internal sealed class AppComposition : IAsyncDisposable
         var notifications = new NotificationCenter(
             () => preferences.Current.Notifications,
             systemNotifier);
-        settings.Add(new SettingsSection(
-            SettingsSectionIds.Notifications,
-            NotificationsStrings.Keys.NotificationsSection,
-            SettingsSectionIds.NotificationsOrder,
-            new NotificationsSettingsViewModel(preferences.Current),
-            SettingsGroups.System,
-            "IconBell"));
+        // The section itself is registered by the wave that owns the permission guide: the page shows the switch and the
+        // permission block, and the block needs the guide the shell builds there.
 
         // 0d. Network: ONE stack for every outbound connection (providers, model catalog, web tools, MCP over HTTP). The
         //     `network` section is read before the first client exists, so the first connection already uses it; Apply on
@@ -641,11 +632,8 @@ internal sealed class AppComposition : IAsyncDisposable
             // posted to the UI thread exactly like the automations page's.
             new ProvidersSettingsViewModel(
                 providers,
-                agentDefaults,
                 modelCatalogRefresh,
                 action => Avalonia.Threading.Dispatcher.UIThread.Post(action),
-                promptTemplates,
-                compactionSettings,
                 preferences.Current),
             SettingsGroups.Agent,
             "IconPlug"));
@@ -657,13 +645,6 @@ internal sealed class AppComposition : IAsyncDisposable
             network,
             // DeepSeek's search API bills the same account as its model API, so a configured DeepSeek provider's key serves both.
             () => providers.Catalog.DeepSeekApiKey());
-        settings.Add(new SettingsSection(
-            Forge.App.Web.WebSettingsSectionViewModel.SectionId,
-            WebStrings.Keys.WebSection,
-            Forge.App.Web.WebSettingsSectionViewModel.SectionOrder,
-            new Forge.App.Web.WebSettingsSectionViewModel(webServices),
-            SettingsGroups.Agent,
-            "IconSearch"));
         // --- end web tools ---
 
         // 7. Workbench storage: one forge.db under the data root for sessions, projects, todos, UI state and checkpoints.
@@ -880,7 +861,7 @@ internal sealed class AppComposition : IAsyncDisposable
         runtimeServices.SessionMessages = () => created?.SessionMessagingEndpoint;
         var runtimes = new AgentRuntimeManager(runtimeServices);
 
-        var initialization = InitializeWorkbenchAsync(projects, worktrees, paths, preferences, appearance);
+        var initialization = InitializeWorkbenchAsync(projects, worktrees, paths, preferences, appearance, providers);
 
         // The extensions settings section: installed extensions, staged drafts and the remembered approval rules.
         settings.Add(new SettingsSection(
@@ -934,6 +915,8 @@ internal sealed class AppComposition : IAsyncDisposable
         composition.PromptTemplates = promptTemplates;
         composition.ToolInventory = runtimeServices.Inventory;
         composition.AgentDefaults = runtimeServices.AgentDefaults;
+        composition.AgentDefaultsStore = agentDefaults;
+        composition.CompactionSettings = compactionSettings;
         composition.TodoStepCommitter = stepCommitter;
         composition.CommitScopes = commitScopes;
         composition.Gh = gh;
@@ -1019,7 +1002,7 @@ internal sealed class AppComposition : IAsyncDisposable
             SettingsSectionIds.Tools,
             InstrumentsStrings.Keys.SettingsToolsTitle,
             SettingsSectionIds.ToolsOrder,
-            new ToolsSettingsSectionViewModel(composition),
+            new ToolsSettingsSectionViewModel(composition, new Forge.App.Web.WebSettingsSectionViewModel(webServices)),
             SettingsGroups.Agent,
             "IconWrench"));
 
@@ -1098,7 +1081,8 @@ internal sealed class AppComposition : IAsyncDisposable
         WorktreeService worktrees,
         AppPaths paths,
         PreferencesStore preferences,
-        AppearanceFeature appearance)
+        AppearanceFeature appearance,
+        ProviderServices providers)
     {
         await preferences.LoadAsync(CancellationToken.None).ConfigureAwait(true);
         ApplyLanguage(preferences.Current.Language);
@@ -1109,7 +1093,7 @@ internal sealed class AppComposition : IAsyncDisposable
             .Run(() => MaterializeBuiltInSkills(paths.UserDataDirectory))
             .ConfigureAwait(false);        // The loaded values reach the limiter here, for the same reason the appearance feature re-applies: ApplyLoaded raises no
         // change notification, so the ones wired in Register only see edits the user makes after this point.
-        RateLimitComposition.Publish(preferences.Current);
+        RateLimitComposition.Publish(preferences.Current, providers.Catalog);
 
         var general = await worktrees.EnsureGeneralWorkspaceAsync(paths.GeneralWorkspaceDirectory, CancellationToken.None)
             .ConfigureAwait(false);

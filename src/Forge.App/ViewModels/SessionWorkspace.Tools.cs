@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.Localization;
@@ -56,6 +56,24 @@ internal sealed partial class SessionWorkspaceViewModel : IResourceInspectorSour
         }
 
         return live.DescribeUsage(scope, toolCallsByName);
+    }
+
+    /// <summary>
+    /// The account windows the provider this session is on reported in its last answer. The strip already holds them (it reads
+    /// the same <c>AgentRateLimitUpdated</c> events), so the window shows what the composer's picker points at and nothing
+    /// more: a reading from a provider the session has since left is not shown, exactly as on the strip.
+    /// </summary>
+    ProviderUsageView? IResourceInspectorSource.DescribeProviderUsage()
+    {
+        if (disposed || Instruments.CurrentRateLimit is not { } reading)
+        {
+            return null;
+        }
+
+        return new ProviderUsageView(
+            Composer.ProviderDisplayName,
+            reading,
+            Instruments.RateLimitObservedAt ?? DateTimeOffset.UtcNow);
     }
 
     /// <summary>

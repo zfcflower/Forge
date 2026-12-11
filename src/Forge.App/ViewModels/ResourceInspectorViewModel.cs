@@ -1,5 +1,6 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using Avalonia.Threading;
+using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.Composition;
 using Forge.App.Localization;
@@ -37,6 +38,12 @@ internal interface IResourceInspectorSource
     /// <summary>UI thread: what the session's tools and prompt snapshot cost in context. Empty before the first turn.</summary>
     ResourceUsage DescribeUsage();
 
+    /// <summary>
+    /// UI thread: the account windows the provider this session is on reported in its last answer, or null when it has not
+    /// answered yet (or the picker moved to another provider). Not persisted: it is what this session saw, not a global ledger.
+    /// </summary>
+    ProviderUsageView? DescribeProviderUsage();
+
     /// <summary>True while the prompt files changed on disk since the snapshot the host holds was taken.</summary>
     bool PromptsStale { get; }
 
@@ -49,6 +56,76 @@ internal interface IResourceInspectorSource
     /// <summary>UI thread: the automation set, the prompt snapshot or the reload state changed, or the session is closing.</summary>
     event EventHandler? RunningResourcesChanged;
 }
+
+/// <summary>
+/// One window of the account's usage as the resource window draws it: "5h  [bar] 62% · 2h41m 后重置". The bar is the
+/// server's own share, so a reading the response did not mention (a null utilization) has a text but no fill.
+/// </summary>
+/// <param name="Name">The window's short name (5h / 周).</param>
+/// <param name="Percent">Its used share as a whole percent, or an em dash when the response gave none.</param>
+/// <param name="ResetText">"2h41m 后重置", or empty when there is no reset to count down to.</param>
+/// <param name="BarWidth">The filled width in pixels at the bar's 64 px track; 0 when the share is unknown.</param>
+internal sealed record ProviderUsageChip(string Name, string Percent, string ResetText, double BarWidth)
+{
+    /// <summary>Where the fill is: normal, the server's own near-limit warning, or refused.</summary>
+    public bool IsWarning { get; init; }
+
+    public bool IsRejected { get; init; }
+
+    public bool HasReset => ResetText.Length > 0;
+
+    private const double TrackWidth = 64;
+
+    /// <summary>
+    /// The chips one reading turns into, shorter window first. A window the response said nothing about (no share and no
+    /// status) is left out rather than drawn empty; a reading with no windows at all (an API key's minute rate) yields none,
+    /// and the window then draws no usage block.
+    /// </summary>
+    /// <param name="usage">What the session's last answer reported, or null.</param>
+    /// <param name="now">The instant the countdowns count from.</param>
+    /// <returns>The chips, possibly none.</returns>
+    public static IReadOnlyList<ProviderUsageChip> For(ProviderUsageView? usage, DateTimeOffset now)
+    {
+        if (usage is not { } entry)
+        {
+            return [];
+        }
+
+        var chips = new List<ProviderUsageChip>(2);
+        Add(RateLimitWindow.FiveHour, entry.Reading.FiveHourUtilization, entry.Reading.FiveHourResetAt, entry.Reading.FiveHour);
+        Add(RateLimitWindow.Weekly, entry.Reading.WeeklyUtilization, entry.Reading.WeeklyResetAt, entry.Reading.Weekly);
+        return chips;
+
+        void Add(RateLimitWindow window, double? utilization, DateTimeOffset? resetAt, RateLimitStatus status)
+        {
+            if (utilization is null && resetAt is null && status == RateLimitStatus.Unknown)
+            {
+                return;
+            }
+
+            ProviderUsageChip Build() => new(
+                InstrumentsStrings.QuotaWindowName(window),
+                utilization is { } share ? SessionInstrumentsViewModel.QuotaPercentText(share) + "%" : "—",
+                resetAt is { } at && at > now
+                    ? InstrumentsStrings.SessionStripQuotaReset(InstrumentsStrings.QuotaCountdown(at - now))
+                    : string.Empty,
+                utilization is { } width ? Math.Round(Math.Clamp(width, 0, 1) * TrackWidth, 1) : 0)
+            {
+                IsWarning = status == RateLimitStatus.AllowedWarning,
+                IsRejected = status == RateLimitStatus.Rejected,
+            };
+
+            chips.Add(Build());
+        }
+    }
+}
+
+/// <summary>
+/// The account behind the provider this session ran on, as its last answer reported it: the provider's name, the windows and
+/// the instant they were read. <c>null</c> from <see cref="IResourceInspectorSource.DescribeProviderUsage"/> before the first
+/// answer, which is why the window can show nothing rather than zeroes.
+/// </summary>
+internal sealed record ProviderUsageView(string ProviderName, ProviderRateLimit Reading, DateTimeOffset ObservedAt);
 
 /// <summary>One tool of a group: its name and what its definition costs; a tool reached only inside run_code costs nothing
 /// and says where it is instead.</summary>
@@ -461,6 +538,8 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
 
     private bool promptsStale;
     private PromptReloadState reloadState;
+    private ProviderUsageView? providerUsage;
+    private IReadOnlyList<ProviderUsageChip> providerUsageChips = [];
     private bool skillsExpanded;
     private int refreshQueued;
 
@@ -616,6 +695,27 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
 
     public string EstimateNote => ResourceInspectorStrings.ResourcesEstimateNote;
 
+    // ---------------------------------------------------------------- the account behind this session's provider
+
+    public string ProviderUsageTitle => ResourceInspectorStrings.ResourcesUsageTitle;
+
+    /// <summary>What the numbers are and are not: the account's windows, read from this session's last answer.</summary>
+    public string ProviderUsageHint => ResourceInspectorStrings.ResourcesUsageHint;
+
+    /// <summary>True once this session's provider reported its windows in an answer; the block is absent before that.</summary>
+    public bool HasProviderUsage => providerUsageChips.Count > 0;
+
+    /// <summary>The provider the session is on, named above the windows.</summary>
+    public string ProviderUsageProvider => providerUsage?.ProviderName ?? string.Empty;
+
+    /// <summary>The windows, shorter first — the same two the strip shows, with the bar and the reset countdown.</summary>
+    public IReadOnlyList<ProviderUsageChip> ProviderUsageChips => providerUsageChips;
+
+    /// <summary>"读数 12:03": the numbers move only when a request happens, so the window dates them.</summary>
+    public string ProviderUsageObservedText => providerUsage is { } reading
+        ? ResourceInspectorStrings.ResourcesUsageObserved(TextFormat.ShortStamp(reading.ObservedAt))
+        : string.Empty;
+
     /// <summary>Reads the session and the MCP manager once, so the window is drawn populated on its first frame.</summary>
     public void Start() => Refresh();
 
@@ -651,6 +751,20 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
         {
             usageSnapshot = source.DescribeUsage();
         }
+
+        // The account's windows come from the session itself (its last answer), not from any cache: before the first answer
+        // there is nothing to draw, which is the honest state rather than a zeroed bar.
+        var hadProviderUsage = HasProviderUsage;
+        providerUsage = source.DescribeProviderUsage();
+        providerUsageChips = ProviderUsageChip.For(providerUsage, DateTimeOffset.UtcNow);
+        if (hadProviderUsage != HasProviderUsage)
+        {
+            OnPropertyChanged(nameof(HasProviderUsage));
+        }
+
+        OnPropertyChanged(nameof(ProviderUsageProvider));
+        OnPropertyChanged(nameof(ProviderUsageChips));
+        OnPropertyChanged(nameof(ProviderUsageObservedText));
 
         var usage = usageSnapshot;
         var hadTools = HasTools;

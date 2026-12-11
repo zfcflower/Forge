@@ -122,7 +122,7 @@
     <value>全部根会话</value>
   </data>
   <data name="appearance.section" feature="appearance" xml:space="preserve">
-    <value>外观</value>
+    <value>常规设置</value>
   </data>
   <data name="appearance.ui.title" feature="appearance" xml:space="preserve">
     <value>界面字体</value>
@@ -374,6 +374,15 @@
   </data>
   <data name="automations.quota.again" feature="automation" xml:space="preserve">
     <value>额度再次用尽：{0}</value>
+  </data>
+  <data name="automations.quota.needsAction" feature="automation" xml:space="preserve">
+    <value>额度已用尽，而且等待无法恢复（{0}）</value>
+  </data>
+  <data name="automations.quota.needsActionTitle" feature="automation" xml:space="preserve">
+    <value>额度需要你处理</value>
+  </data>
+  <data name="automations.quota.needsActionBody" feature="automation" xml:space="preserve">
+    <value>「{0}」没能继续：{1}。继续前请检查账户余额或额度设置。</value>
   </data>
   <data name="automations.ci.failedTitle" feature="automation" xml:space="preserve">
     <value>CI 检查失败</value>
@@ -5779,7 +5788,7 @@
     <value>无法读取文件:{0}</value>
   </data>
   <data name="providers.section.title" feature="provider" xml:space="preserve">
-    <value>提供商/模型设置</value>
+    <value>模型提供商</value>
   </data>
   <data name="providers.banner.needProvider" feature="provider" xml:space="preserve">
     <value>至少连接一个提供商才能运行 agent</value>
@@ -6395,9 +6404,6 @@
   <data name="rateLimit.settings.overrides" feature="rateLimit" xml:space="preserve">
     <value>每个提供商自己的额度</value>
   </data>
-  <data name="rateLimit.settings.overridesHint" feature="rateLimit" xml:space="preserve">
-    <value>只为比上面默认值更严格的提供商填：自建网关、小额度套餐这类。留空 = 用上面的全局数字；填 0 = 这家不限。这里只是本地预算，提供商自己报出的真实限额仍然优先。</value>
-  </data>
   <data name="rateLimit.settings.requestsColumn" feature="rateLimit" xml:space="preserve">
     <value>请求/分钟</value>
   </data>
@@ -6406,12 +6412,6 @@
   </data>
   <data name="rateLimit.settings.inheritHint" feature="rateLimit" xml:space="preserve">
     <value>留空 = 继承上面的全局值</value>
-  </data>
-  <data name="rateLimit.settings.noProviders" feature="rateLimit" xml:space="preserve">
-    <value>还没有连接提供商，所以没有可以单独设限度的对象。</value>
-  </data>
-  <data name="rateLimit.settings.clearUnused" feature="rateLimit" xml:space="preserve">
-    <value>清除已移除提供商的限度</value>
   </data>
   <data name="rateLimit.waiting" feature="rateLimit" xml:space="preserve">
     <value>本地限流：等待 {0} 恢复额度，约 {1} 秒</value>
@@ -6736,6 +6736,15 @@
   </data>
   <data name="resources.prompts.title" feature="resourceInspector" xml:space="preserve">
     <value>使用的提示词</value>
+  </data>
+  <data name="resources.usage.title" feature="resourceInspector" xml:space="preserve">
+    <value>账号额度</value>
+  </data>
+  <data name="resources.usage.hint" feature="resourceInspector" xml:space="preserve">
+    <value>该账号的订阅窗口由所有会话共享；数字来自本会话最近一次响应，不在本进程外保留。</value>
+  </data>
+  <data name="resources.usage.observed" feature="resourceInspector" xml:space="preserve">
+    <value>读数 {0}</value>
   </data>
   <data name="resources.prompts.source" feature="resourceInspector" xml:space="preserve">
     <value>来源</value>
@@ -8331,7 +8340,7 @@
     <comment>Month-day minute pattern; numeric specifiers only.</comment>
   </data>
   <data name="environment.settings.title" feature="environment" xml:space="preserve">
-    <value>环境</value>
+    <value>运行时环境</value>
   </data>
   <data name="environment.settings.hint" feature="environment" xml:space="preserve">
     <value>自检在启动时后台运行,结论只读文件、不联网。这里可以随时重新检测;下载页会在系统浏览器里打开。已打开的终端不会跟随新解析出的目录。</value>
@@ -8427,7 +8436,7 @@
     <value>{0} 项依赖未就绪</value>
   </data>
   <data name="environment.status.tooltip" feature="environment" xml:space="preserve">
-    <value>环境自检发现问题,点击查看设置 › 环境</value>
+    <value>环境自检发现问题，点击查看设置 › 运行时环境</value>
   </data>
   <data name="onboarding.environment.title" feature="onboarding" xml:space="preserve">
     <value>环境自检</value>

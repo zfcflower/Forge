@@ -1,6 +1,8 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Forge.App.Localization"
              xmlns:settings="using:Forge.App.Settings"
+             xmlns:vm="using:Forge.App.ViewModels"
              x:Class="Forge.App.Views.EnvironmentSettingsSectionView"
              x:DataType="settings:EnvironmentSettingsSectionViewModel">
   <!-- The environment check: one row per prerequisite, in the probe's order. A row carries the finding, what it costs, the
@@ -125,5 +127,27 @@
         </DataTemplate>
       </ItemsControl.ItemTemplate>
     </ItemsControl>
+
+    <!-- Where this installation keeps its files, and the services the shell found: the block that used to be the `paths`
+         section. Hidden while it has no rows, which is the first-run wizard (it shows the dependency rows only). -->
+    <StackPanel Spacing="4" IsVisible="{Binding HasPaths}" AutomationProperties.AutomationId="environment-paths">
+      <TextBlock Classes="h2"
+                 Margin="0,12,0,0"
+                 Text="{Binding [settings.section.paths], Source={x:Static loc:Loc.Instance}}" />
+      <ItemsControl ItemsSource="{Binding Paths}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:SettingLine">
+            <Grid ColumnDefinitions="150,*" Margin="0,3">
+              <TextBlock Classes="label" Text="{Binding Label}" VerticalAlignment="Top" />
+              <TextBlock Grid.Column="1"
+                         Classes="caption"
+                         Text="{Binding Value}"
+                         TextTrimming="CharacterEllipsis"
+                         ToolTip.Tip="{Binding Value}" />
+            </Grid>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
   </StackPanel>
 </UserControl>

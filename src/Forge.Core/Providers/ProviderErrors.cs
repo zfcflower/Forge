@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Text.RegularExpressions;
 using Forge.Abstractions;
@@ -10,6 +10,18 @@ public static partial class ProviderErrors
 {
     /// <summary>Key under which a provider records the server's Retry-After delay on <see cref="ProviderException.Data"/>.</summary>
     public const string RetryAfterKey = "Forge.RetryAfter";
+
+    /// <summary>
+    /// The server's own answer to "should this request be retried" (<c>x-should-retry</c>), when it gave one. It outranks the
+    /// status code in both directions: a 500 with <c>false</c> is final, and a 400 with <c>true</c> is worth another attempt.
+    /// </summary>
+    public const string ShouldRetryKey = "Forge.ShouldRetry";
+
+    /// <summary>
+    /// The instant a failure body says the account's window comes back (<c>error.resets_at</c>, the shape OpenAI's plan
+    /// endpoints send). Absolute, so it survives the retry layer and reaches the automation that waits for the window.
+    /// </summary>
+    public const string ResetAtKey = "Forge.QuotaResetAt";
 
     /// <summary>
     /// Key under which a rejected request keeps the body the server sent, verbatim. The exception's message is the readable
@@ -152,7 +164,8 @@ public static partial class ProviderErrors
         HttpStatusCode status,
         string body,
         RetryConditionHeaderValue? retryAfter,
-        ProviderRateLimit? rateLimit = null)
+        ProviderRateLimit? rateLimit = null,
+        bool? shouldRetry = null)
     {
         var code = (int)status;
         var exception = new ProviderException(
@@ -164,6 +177,16 @@ public static partial class ProviderErrors
         };
         exception.Data[ErrorBodyKey] = body;
         AttachRetryAfter(exception, retryAfter);
+        if (shouldRetry is { } decision)
+        {
+            exception.Data[ShouldRetryKey] = decision;
+        }
+
+        if (BodyResetAt(body) is { } reset)
+        {
+            exception.Data[ResetAtKey] = reset;
+        }
+
         if (retryAfter is null && BodyRetryDelay(body) is { } stated)
         {
             // Google states the wait inside the failure body rather than in a header: "retryDelay":"37s" in the details of a
@@ -237,6 +260,38 @@ public static partial class ProviderErrors
         return ticks <= TimeSpan.MaxValue.Ticks ? new TimeSpan(decimal.ToInt64(decimal.Truncate(ticks))) : null;
     }
 
+    /// <summary>
+    /// The window's return from a failure body, in OpenAI's plan-endpoint shape (<c>"resets_at":1765432100</c>, seconds or
+    /// milliseconds). Floor and ceiling are deliberately narrow: an instant in the past or more than a year out is not a window
+    /// anyone can wait for, so it is dropped rather than turned into a wait that never ends.
+    /// </summary>
+    private static DateTimeOffset? BodyResetAt(string body)
+    {
+        if (!body.Contains("resets_at", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var match = BodyResetAtRegex().Match(body);
+        if (!match.Success || !long.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var number))
+        {
+            return null;
+        }
+
+        try
+        {
+            var instant = match.Groups[1].Value.Length >= 13
+                ? DateTimeOffset.FromUnixTimeMilliseconds(number)
+                : DateTimeOffset.FromUnixTimeSeconds(number);
+            var now = DateTimeOffset.UtcNow;
+            return instant > now && instant <= now.AddYears(1) ? instant : null;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>The longest wait a <see cref="TimeSpan"/> holds, to the tick, so the bound it is compared against is exact.</summary>
     private const decimal MaxDelaySeconds = 922_337_203_685.4775807m;
 
@@ -244,6 +299,10 @@ public static partial class ProviderErrors
     private const decimal MaxDelayMinutes = MaxDelaySeconds / 60;
 
     private const decimal MaxDelayMilliseconds = MaxDelaySeconds * 1_000;
+
+    /// <summary>An instant written as <c>"resets_at": 1765432100</c> (seconds) or <c>...123</c> (milliseconds).</summary>
+    [GeneratedRegex(@"""resets_at""\s*:\s*(\d{10,13})", RegexOptions.CultureInvariant)]
+    private static partial Regex BodyResetAtRegex();
 
     /// <summary>A duration written the way Google writes it: a number and one unit letter, e.g. <c>37s</c> or <c>1.5s</c>.</summary>
     [GeneratedRegex("\"retryDelay\"\\s*:\\s*\"(\\d+(?:\\.\\d+)?)(ms|s|m)\"", RegexOptions.CultureInvariant)]
@@ -273,6 +332,59 @@ public static partial class ProviderErrors
             var wait = date - DateTimeOffset.UtcNow;
             exception.Data[RetryAfterKey] = wait > TimeSpan.Zero ? wait : TimeSpan.Zero;
         }
+    }
+
+    /// <summary>
+    /// The server's retry verdict (<c>x-should-retry: true|false</c>), when the response carried one. Anything but those two
+    /// spellings is not a verdict and is ignored.
+    /// </summary>
+    /// <param name="headers">The response headers, or null.</param>
+    /// <returns>The verdict, or null when the response gave none.</returns>
+    public static bool? ReadShouldRetry(HttpResponseHeaders? headers)
+    {
+        if (headers is null || !headers.TryGetValues("x-should-retry", out var values))
+        {
+            return null;
+        }
+
+        return values.FirstOrDefault()?.Trim().ToLowerInvariant() switch
+        {
+            "true" => true,
+            "false" => false,
+            _ => null,
+        };
+    }
+
+    /// <summary>The server's retry verdict attached to a failure, when it had one.</summary>
+    /// <param name="exception">The failure.</param>
+    /// <param name="shouldRetry">True/false as the server stated it.</param>
+    /// <returns>True when the failure carries a verdict.</returns>
+    public static bool TryGetShouldRetry(ProviderException exception, out bool shouldRetry)
+    {
+        if (exception.Data[ShouldRetryKey] is bool value)
+        {
+            shouldRetry = value;
+            return true;
+        }
+
+        shouldRetry = false;
+        return false;
+    }
+
+    /// <summary>The instant a failure body names as the window's return (<c>error.resets_at</c>), when it named one in the future.</summary>
+    /// <param name="exception">The failure.</param>
+    /// <param name="resetAt">The instant, in UTC.</param>
+    /// <returns>True when the body stated one.</returns>
+    public static bool TryGetResetAt(ProviderException exception, out DateTimeOffset resetAt)
+    {
+        if (exception.Data[ResetAtKey] is DateTimeOffset value)
+        {
+            resetAt = value;
+            return true;
+        }
+
+        resetAt = default;
+        return false;
     }
 
     public static bool TryGetRetryAfter(ProviderException exception, out TimeSpan delay)

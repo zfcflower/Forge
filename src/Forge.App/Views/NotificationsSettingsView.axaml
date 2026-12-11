@@ -1,0 +1,28 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Forge.App.Localization"
+             xmlns:notif="using:Forge.App.Notifications"
+             xmlns:views="using:Forge.App.Views"
+             x:Class="Forge.App.Views.NotificationsSettingsView"
+             x:DataType="notif:NotificationsSettingsViewModel">
+  <UserControl.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+  </UserControl.Styles>
+  <!-- The `notifications` page: the one switch that decides whether anything is shown at all, in the window or on the
+       desktop, then the system permission that decides whether anything can be shown at all. They were two sections; both
+       answer "will a notification arrive". -->
+  <StackPanel Spacing="6">
+    <CheckBox Content="{Binding [notifications.enabled], Source={x:Static loc:Loc.Instance}}"
+              IsChecked="{Binding Enabled, Mode=TwoWay}"
+              AutomationProperties.AutomationId="notifications-enabled"
+              AutomationProperties.Name="{Binding [notifications.enabled], Source={x:Static loc:Loc.Instance}}" />
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [notifications.enabledHint], Source={x:Static loc:Loc.Instance}}" />
+
+    <TextBlock Classes="h2"
+               Margin="0,18,0,0"
+               Text="{Binding [notifications.permission.section], Source={x:Static loc:Loc.Instance}}" />
+    <views:NotificationPermissionSettingsView DataContext="{Binding Permission}" />
+  </StackPanel>
+</UserControl>

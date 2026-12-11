@@ -1,6 +1,7 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+﻿<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:wc="using:Forge.App.Workbench.Controls"
+             xmlns:loc="using:Forge.App.Localization"
              xmlns:settings="using:Forge.App.Settings"
              x:Class="Forge.App.Settings.ProvidersSettingsView"
              x:DataType="settings:ProvidersSettingsViewModel">
@@ -41,119 +42,6 @@
                  TextWrapping="Wrap"
                  Foreground="{DynamicResource StatusWarningBrush}" />
     </Border>
-
-    <!-- Model metadata that is not per provider: the window every model uses unless it has its own. -->
-    <StackPanel Spacing="3">
-      <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="10">
-        <TextBlock Grid.Column="0"
-                   Classes="label"
-                   Text="{Binding DefaultContextWindowLabel}"
-                   VerticalAlignment="Center" />
-        <TextBox Grid.Column="1"
-                 Width="120"
-                 Text="{Binding DefaultContextWindowText, Mode=TwoWay}"
-                 LostFocus="OnDefaultWindowCommit"
-                 KeyDown="OnDefaultWindowKeyDown"
-                 AutomationProperties.AutomationId="providers-default-context"
-                 AutomationProperties.Name="{Binding DefaultContextWindowLabel}" />
-      </Grid>
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Text="{Binding DefaultContextWindowHint}" />
-    </StackPanel>
-
-    <!-- Automatic compaction: a trigger line in percent of each model's usable window (the window above caps it), the
-         mid-turn line, and how many of the newest turns a fold leaves alone. -->
-    <StackPanel Spacing="3" DataContext="{Binding Compaction}" x:DataType="settings:CompactionSettingsViewModel">
-      <Grid ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="10">
-        <CheckBox Grid.Column="0"
-                  IsChecked="{Binding Enabled, Mode=TwoWay}"
-                  Content="{Binding EnabledLabel}"
-                  VerticalAlignment="Center"
-                  AutomationProperties.AutomationId="providers-compaction-enabled" />
-        <TextBlock Grid.Column="1"
-                   Classes="label"
-                   Text="{Binding TriggerLabel}"
-                   VerticalAlignment="Center" />
-        <NumericUpDown Grid.Column="2"
-                       Value="{Binding Trigger, Mode=TwoWay}"
-                       Minimum="{x:Static settings:CompactionSettingsViewModel.MinTriggerBound}"
-                       Maximum="{x:Static settings:CompactionSettingsViewModel.MaxTriggerBound}"
-                       IsEnabled="{Binding Enabled}"
-                       Classes.invalid="{Binding HasTriggerError}"
-                       ToolTip.Tip="{Binding TriggerError}"
-                       LostFocus="OnCompactionCommit"
-                       KeyDown="OnCompactionKeyDown"
-                       AutomationProperties.AutomationId="providers-compaction-trigger"
-                       AutomationProperties.Name="{Binding TriggerLabel}" />
-      </Grid>
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Foreground="{DynamicResource StatusErrorBrush}"
-                 IsVisible="{Binding HasTriggerError}"
-                 Text="{Binding TriggerError}" />
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Text="{Binding TriggerHint}" />
-      <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="10">
-        <TextBlock Grid.Column="0"
-                   Classes="label"
-                   Text="{Binding KeepRecentTurnsLabel}"
-                   VerticalAlignment="Center" />
-        <NumericUpDown Grid.Column="1"
-                       Value="{Binding KeepRecentTurns, Mode=TwoWay}"
-                       Minimum="{x:Static settings:CompactionSettingsViewModel.MinKeepRecentTurnsBound}"
-                       Maximum="{x:Static settings:CompactionSettingsViewModel.MaxKeepRecentTurnsBound}"
-                       IsEnabled="{Binding Enabled}"
-                       Classes.invalid="{Binding HasKeepRecentTurnsError}"
-                       ToolTip.Tip="{Binding KeepRecentTurnsError}"
-                       LostFocus="OnCompactionCommit"
-                       KeyDown="OnCompactionKeyDown"
-                       AutomationProperties.AutomationId="providers-compaction-keep-turns"
-                       AutomationProperties.Name="{Binding KeepRecentTurnsLabel}" />
-      </Grid>
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Foreground="{DynamicResource StatusErrorBrush}"
-                 IsVisible="{Binding HasKeepRecentTurnsError}"
-                 Text="{Binding KeepRecentTurnsError}" />
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Text="{Binding KeepRecentTurnsHint}" />
-      <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="10">
-        <TextBlock Grid.Column="0"
-                   Classes="label"
-                   Text="{Binding EmergencyLabel}"
-                   VerticalAlignment="Center" />
-        <NumericUpDown Grid.Column="1"
-                       Value="{Binding Emergency, Mode=TwoWay}"
-                       Minimum="{x:Static settings:CompactionSettingsViewModel.MinEmergencyBound}"
-                       Maximum="{x:Static settings:CompactionSettingsViewModel.MaxEmergencyBound}"
-                       IsEnabled="{Binding Enabled}"
-                       Classes.invalid="{Binding HasEmergencyError}"
-                       ToolTip.Tip="{Binding EmergencyError}"
-                       LostFocus="OnCompactionCommit"
-                       KeyDown="OnCompactionKeyDown"
-                       AutomationProperties.AutomationId="providers-compaction-emergency"
-                       AutomationProperties.Name="{Binding EmergencyLabel}" />
-      </Grid>
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Foreground="{DynamicResource StatusErrorBrush}"
-                 IsVisible="{Binding HasEmergencyError}"
-                 Text="{Binding EmergencyError}" />
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Text="{Binding EmergencyHint}" />
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Foreground="{DynamicResource StatusErrorBrush}"
-                 IsVisible="{Binding HasSaveError}"
-                 Text="{Binding SaveError}" />
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Text="{Binding Hint}" />
-    </StackPanel>
 
     <!-- The fetched catalog: the layer between the compiled table and what a provider reports. -->
     <StackPanel Spacing="3">
@@ -359,67 +247,76 @@
       </ItemsControl.ItemTemplate>
     </ItemsControl>
 
-    <!-- 4. Built-in agent defaults: which model and thinking step each built-in agent runs on. Last, because it depends on
-         the model lists above it. -->
+    <!-- 4. The local budget: whether this machine paces how fast it sends, the ceilings every provider starts with, and the
+         spacing of automated resumes. Last, because it is the one block here that is a runtime policy rather than a
+         connection; a provider's own ceilings live in its entry, in the editor. -->
     <Border Classes="divider" Margin="0,6" />
 
     <StackPanel Spacing="4">
-      <TextBlock Classes="h2" Text="{Binding AgentsTitle}" />
+      <TextBlock Classes="h2" Text="{Binding [rateLimit.settings.title], Source={x:Static loc:Loc.Instance}}" />
       <TextBlock Classes="caption"
-                 Text="{Binding AgentsHint}"
-                 TextWrapping="Wrap" />
+                 TextWrapping="Wrap"
+                 Text="{Binding [rateLimit.settings.hint], Source={x:Static loc:Loc.Instance}}" />
     </StackPanel>
 
-    <Grid ColumnDefinitions="120,*,170" ColumnSpacing="8">
-      <TextBlock Grid.Column="1" Classes="label" Text="{Binding AgentsModelHeader}" />
-      <TextBlock Grid.Column="2" Classes="label" Text="{Binding AgentsThinkingHeader}" />
+    <Grid ColumnDefinitions="180,*" Margin="0,6,0,3">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [rateLimit.settings.enabled], Source={x:Static loc:Loc.Instance}}" />
+      <CheckBox Grid.Column="1"
+                IsChecked="{Binding RateLimitEnabled, Mode=TwoWay}"
+                AutomationProperties.AutomationId="providers-budget-enabled"
+                AutomationProperties.Name="{Binding [rateLimit.settings.enabled], Source={x:Static loc:Loc.Instance}}" />
     </Grid>
-
-    <ItemsControl ItemsSource="{Binding AgentRows}" AutomationProperties.AutomationId="providers-agent-defaults">
-      <ItemsControl.ItemTemplate>
-        <DataTemplate x:DataType="settings:AgentDefaultsRowViewModel">
-          <Border Classes="provider-row">
-            <Grid ColumnDefinitions="120,*,170" ColumnSpacing="8">
-              <TextBlock Text="{Binding Name}"
-                         VerticalAlignment="Center" />
-
-              <ComboBox Grid.Column="1"
-                        HorizontalAlignment="Stretch"
-                        ItemsSource="{Binding Models}"
-                        SelectedItem="{Binding SelectedModel, Mode=TwoWay}"
-                        AutomationProperties.AutomationId="{Binding AgentId, StringFormat=agent-model-{0}}"
-                        AutomationProperties.Name="{Binding Name}">
-                <ComboBox.ItemTemplate>
-                  <DataTemplate x:DataType="settings:AgentModelChoice">
-                    <TextBlock Text="{Binding Display}" TextTrimming="CharacterEllipsis" />
-                  </DataTemplate>
-                </ComboBox.ItemTemplate>
-              </ComboBox>
-
-              <ComboBox Grid.Column="2"
-                        HorizontalAlignment="Stretch"
-                        ItemsSource="{Binding ThinkingChoices}"
-                        SelectedItem="{Binding SelectedThinking, Mode=TwoWay}"
-                        IsEnabled="{Binding CanChooseThinking}"
-                        AutomationProperties.AutomationId="{Binding AgentId, StringFormat=agent-thinking-{0}}"
-                        AutomationProperties.Name="{Binding Name}">
-                <ComboBox.ItemTemplate>
-                  <DataTemplate x:DataType="settings:AgentThinkingChoice">
-                    <TextBlock Text="{Binding Name}" />
-                  </DataTemplate>
-                </ComboBox.ItemTemplate>
-              </ComboBox>
-            </Grid>
-          </Border>
-        </DataTemplate>
-      </ItemsControl.ItemTemplate>
-    </ItemsControl>
-
     <TextBlock Classes="caption"
-               IsVisible="{Binding HasAgentsProblem}"
                TextWrapping="Wrap"
-               Foreground="{DynamicResource StatusErrorBrush}"
-               Text="{Binding AgentsProblem}"
-               AutomationProperties.AutomationId="providers-agents-problem" />
+               Text="{Binding [rateLimit.settings.enabledHint], Source={x:Static loc:Loc.Instance}}" />
+
+    <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [rateLimit.settings.requests], Source={x:Static loc:Loc.Instance}}" />
+      <NumericUpDown Grid.Column="1"
+                     Minimum="{Binding MinRequestsPerMinute}"
+                     Maximum="{Binding MaxRequestsPerMinute}"
+                     Increment="10"
+                     Value="{Binding RequestsPerMinute, Mode=TwoWay}"
+                     AutomationProperties.AutomationId="providers-budget-requests"
+                     AutomationProperties.Name="{Binding [rateLimit.settings.requests], Source={x:Static loc:Loc.Instance}}" />
+    </Grid>
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [rateLimit.settings.requestsHint], Source={x:Static loc:Loc.Instance}}" />
+
+    <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [rateLimit.settings.tokens], Source={x:Static loc:Loc.Instance}}" />
+      <NumericUpDown Grid.Column="1"
+                     Minimum="{Binding MinTokensPerMinute}"
+                     Maximum="{Binding MaxTokensPerMinute}"
+                     Increment="100000"
+                     Value="{Binding TokensPerMinute, Mode=TwoWay}"
+                     AutomationProperties.AutomationId="providers-budget-tokens"
+                     AutomationProperties.Name="{Binding [rateLimit.settings.tokens], Source={x:Static loc:Loc.Instance}}" />
+    </Grid>
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [rateLimit.settings.tokensHint], Source={x:Static loc:Loc.Instance}}" />
+
+    <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [rateLimit.settings.automationGap], Source={x:Static loc:Loc.Instance}}" />
+      <NumericUpDown Grid.Column="1"
+                     Minimum="{Binding MinAutomationGapSeconds}"
+                     Maximum="{Binding MaxAutomationGapSeconds}"
+                     Value="{Binding AutomationGapSeconds, Mode=TwoWay}"
+                     AutomationProperties.AutomationId="providers-budget-automation-gap"
+                     AutomationProperties.Name="{Binding [rateLimit.settings.automationGap], Source={x:Static loc:Loc.Instance}}" />
+    </Grid>
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [rateLimit.settings.automationGapHint], Source={x:Static loc:Loc.Instance}}" />
   </StackPanel>
 </UserControl>

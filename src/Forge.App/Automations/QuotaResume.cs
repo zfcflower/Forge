@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.Notifications;
@@ -10,6 +10,12 @@ namespace Forge.App.Automations;
 /// <summary>What a quota-resume run remembers across restarts (automation state, one line per field).</summary>
 internal sealed record QuotaNote(string? ProviderId, string Model, DateTimeOffset? ResetAt, DateTimeOffset At, string Title, string Message)
 {
+    /// <summary>
+    /// False when the failure is a spent balance rather than a window: a run that resumes after a restart must not fall back
+    /// to probing for something only the user's next step can change. Older notes (six lines) read as true.
+    /// </summary>
+    public bool RecoversByWaiting { get; init; } = true;
+
     /// <summary>The latest quota failure of one session, written by every failure (also while a run is already active).</summary>
     public const string LatestPrefix = "quota.latest:";
 
@@ -23,7 +29,8 @@ internal sealed record QuotaNote(string? ProviderId, string Model, DateTimeOffse
         ResetAt?.UtcTicks.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
         At.UtcTicks.ToString(CultureInfo.InvariantCulture),
         Flatten(Title),
-        Flatten(Message));
+        Flatten(Message),
+        RecoversByWaiting ? "1" : "0");
 
     public static QuotaNote? Parse(string? text)
     {
@@ -48,7 +55,10 @@ internal sealed record QuotaNote(string? ProviderId, string Model, DateTimeOffse
             reset,
             new DateTimeOffset(at, TimeSpan.Zero),
             parts[4],
-            parts[5]);
+            parts[5])
+        {
+            RecoversByWaiting = parts.Length < 7 || parts[6] != "0",
+        };
     }
 
     public ModelSettings Settings => new(Model, ProviderId: ProviderId);
@@ -103,6 +113,12 @@ internal sealed class QuotaResumeRunner(
             return AutomationRunOutcome.Failed(AutomationStrings.AutomationsRunNoTarget);
         }
 
+        if (!note.RecoversByWaiting)
+        {
+            // Written by a build that already knew waiting cannot help (or by this one before a restart): reporting beats probing.
+            return AutomationRunOutcome.Failed(AutomationStrings.AutomationsQuotaNeedsAction(note.Message));
+        }
+
         try
         {
             for (var round = 1; ; round++)
@@ -149,7 +165,15 @@ internal sealed class QuotaResumeRunner(
                     return AutomationRunOutcome.Failed(result.Reason ?? string.Empty);
                 }
 
-                var latest = new QuotaNote(spent.ProviderId, spent.Model, spent.ResetAt, time.GetUtcNow(), note.Title, spent.Message);
+                var latest = new QuotaNote(spent.ProviderId, spent.Model, spent.ResetAt, time.GetUtcNow(), note.Title, spent.Message)
+                {
+                    RecoversByWaiting = spent.RecoversByWaiting,
+                };
+                if (!latest.RecoversByWaiting)
+                {
+                    // The window came back but the balance did not: nothing this run can wait for, so it ends with the reason.
+                    return AutomationRunOutcome.Failed(AutomationStrings.AutomationsQuotaNeedsAction(latest.Message));
+                }
 
                 if (round >= MaxRounds)
                 {
