@@ -84,7 +84,7 @@
 
 ### 动态工作流（Markdown 技能）
 
-- 工作流以 Markdown 技能文件定义（frontmatter + 步骤文本，同 SKILL.md 形态），由 Agent 阅读并执行；用户与插件均可提供，由路由工作流按任务类型选择（参考 ThinkRail 的 choosing-a-workflow）。
+- 工作流以 Markdown 技能文件定义（frontmatter + 步骤文本，同 SKILL.md 形态），由 Agent 阅读并执行；用户与插件均可提供，由路由工作流按任务类型选择。
 - 不引入新语法，也不提供 C# 状态机形态。
 
 ### 声明式工作流（L0，JSON）
