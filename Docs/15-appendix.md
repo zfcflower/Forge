@@ -65,7 +65,7 @@
 | 计划摘要修订 | 50 条/会话 | limit 1–50 |
 | 评审包 | diff 48000 字符 / 提交 50 / 文件 200 / 字段 2000 | 1000–500000 / 5–500 / 20–2000 / 200–20000 |
 | Reviewer 原文上限 | 8000 字符 | — |
-| 本地限速 | 600 req/min、4,000,000 tok/min、自动化间隔 10 s | 1–100000 / 1000–1e9 / 0–600 |
+| 本地限速 | 无设置项：取提供商上报的分钟上限，未上报即不限 | — |
 | 限速 hold 上限 | 1 小时 | — |
 | 上下文默认窗口 | 无（未知） | 正整数或 1–1000% |
 | `/models` 列表分页 | `limit=1000`（Anthropic） | — |
@@ -92,7 +92,7 @@
 
 ## 15.3 设置分区速查
 
-`provider` 100 · `rate-limit` 115 · `agents` 120 · `prompts` 130 · `web` 140 · `automations` 150 · `appearance` 200 · `keymap` 210 · `language` 300 · `editor` 350 · `files` 360 · `palette` 380 · `git` 500 · `projects` 510 · `notifications` 550 · `notification-permission` 560 · `idle-archive` 570 · `network` 580 · `extensions` 600 · `approvals` 700 · `skills` 710 · `mcp` 720 · `tools` 730 · `inspector` 740 · `updates` 800 · `paths` 900。分组：AGENT（100–150、700–730）、界面（200–380、500–510、740）、系统（550–600、800–900）。每个分区的内容见 [07-workbench-ui.md](07-workbench-ui.md) 7.12。
+`provider` 100 · `agents` 120 · `prompts` 130 · `automations` 150 · `appearance` 200 · `keymap` 210 · `editor` 350 · `files` 360 · `palette` 380 · `git` 500 · `projects` 510 · `notifications` 550 · `idle-archive` 570 · `network` 580 · `extensions` 600 · `approvals` 700 · `skills` 710 · `mcp` 720 · `tools` 730 · `inspector` 740 · `updates` 800 · `environment` 880。分组：AGENT（100–150、700–730）、界面（200–380、500–510、740）、系统（550–600、800–880）。每个分区的内容见 [07-workbench-ui.md](07-workbench-ui.md) 7.12。
 
 ## 15.4 数据文件速查
 

@@ -1091,9 +1091,7 @@ internal sealed class AppComposition : IAsyncDisposable
         // restores tabs), so the first root agent already sees them in its skill index. Off the UI thread: it is file IO.
         AgentRuntimeServices.ProductSkillsDirectory = await Task
             .Run(() => MaterializeBuiltInSkills(paths.UserDataDirectory))
-            .ConfigureAwait(false);        // The loaded values reach the limiter here, for the same reason the appearance feature re-applies: ApplyLoaded raises no
-        // change notification, so the ones wired in Register only see edits the user makes after this point.
-        RateLimitComposition.Publish(preferences.Current, providers.Catalog);
+            .ConfigureAwait(false);
 
         var general = await worktrees.EnsureGeneralWorkspaceAsync(paths.GeneralWorkspaceDirectory, CancellationToken.None)
             .ConfigureAwait(false);

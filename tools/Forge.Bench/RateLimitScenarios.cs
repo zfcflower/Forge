@@ -10,7 +10,7 @@ namespace Forge.Bench;
 /// The <c>ratelimit</c> command: the per-provider token bucket the provider layer acquires from before every request.
 /// A bucket is charged once per model request (plus its token estimate), so the acquire is a hot path: it must not allocate
 /// and must stay well inside a hundred nanoseconds when nothing else is running.
-/// <para>The implementation is <see cref="ProviderRateLimiter"/> under a policy that never refuses. The baseline is the shape
+/// <para>The implementation is <see cref="ProviderRateLimiter"/> configured by a reported budget that never refuses. The baseline is the shape
 /// the design rejected — one mutable bucket under a lock — implemented here rather than taken from a package, so the two
 /// sides differ only in the concurrency mechanism; both are keyed by provider the same way, so the dictionary lookup is
 /// measured on both sides and the difference is the bucket itself.</para>
@@ -47,16 +47,26 @@ internal static class RateLimitScenarios
         yield return RequestOverhead();
     }
 
-    /// <summary>A limiter whose budget is far above anything the batch can spend, so the row measures the acquire itself.</summary>
+    /// <summary>
+    /// A limiter whose budget comes from a synthetic response, the way a real one is configured: the numbers are what a provider
+    /// reports, and the row then measures the acquire itself. A zero dimension is reported as "no limit".
+    /// </summary>
     private static ProviderRateLimiter Limiter(int requestsPerMinute = 6_000_000, int tokensPerMinute = 400_000_000)
     {
         var limiter = new ProviderRateLimiter();
-        limiter.Publish(
-            new ProviderRateLimitPolicy
+        limiter.Observe(
+            Provider,
+            new ProviderRateLimit(null, null, RateLimitStatus.Unknown, null, null, RateLimitStatus.Unknown, null, RateLimitStatus.Unknown)
             {
-                RequestsPerMinute = requestsPerMinute,
-                TokensPerMinute = tokensPerMinute,
-            });
+                Throttle = new ProviderThrottle(
+                    RequestLimit: requestsPerMinute > 0 ? requestsPerMinute : null,
+                    RequestRemaining: requestsPerMinute > 0 ? requestsPerMinute : null,
+                    RequestResetAt: null,
+                    TokenLimit: tokensPerMinute > 0 ? tokensPerMinute : null,
+                    TokenRemaining: tokensPerMinute > 0 ? tokensPerMinute : null,
+                    TokenResetAt: null),
+            },
+            DateTimeOffset.UtcNow);
         return limiter;
     }
 

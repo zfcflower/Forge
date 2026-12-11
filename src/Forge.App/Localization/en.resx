@@ -382,7 +382,7 @@
     <value>Quota needs your action</value>
   </data>
   <data name="automations.quota.needsActionBody" feature="automation" xml:space="preserve">
-    <value>「{0}」 could not continue: {1}. Check the account balance or its limits before resuming.</value>
+    <value>"{0}" could not continue: {1}. Check the account balance or its limits before resuming.</value>
   </data>
   <data name="automations.ci.failedTitle" feature="automation" xml:space="preserve">
     <value>CI checks failed</value>
@@ -6373,48 +6373,6 @@ Try again once it is idle.</value>
   </data>
   <data name="questions.notify.body" feature="questions" xml:space="preserve">
     <value>{0}: {1}</value>
-  </data>
-  <data name="rateLimit.settings.title" feature="rateLimit" xml:space="preserve">
-    <value>Rate limits</value>
-  </data>
-  <data name="rateLimit.settings.hint" feature="rateLimit" xml:space="preserve">
-    <value>These are local budgets: a request waits here instead of being refused by the provider. Each provider gets its own, so a slow one never eats an unrelated provider's allowance; the defaults are loose on purpose and only stop a runaway loop from burning a whole minute's allowance in one second. Once a response reports the real limit, the local budget tightens to it by itself, so these numbers only need changing when you want to be stricter than the provider. A change applies to the next request; no restart.</value>
-  </data>
-  <data name="rateLimit.settings.enabled" feature="rateLimit" xml:space="preserve">
-    <value>Enforce the local budget</value>
-  </data>
-  <data name="rateLimit.settings.enabledHint" feature="rateLimit" xml:space="preserve">
-    <value>Off means no request is checked against the local budget and only the provider's own refusals apply; the automation gap stops spacing resumes too.</value>
-  </data>
-  <data name="rateLimit.settings.requests" feature="rateLimit" xml:space="preserve">
-    <value>Requests per minute per provider</value>
-  </data>
-  <data name="rateLimit.settings.requestsHint" feature="rateLimit" xml:space="preserve">
-    <value>1 to 100000, 600 by default. A minute of ordinary conversation is dozens of requests, so the default is deliberately generous; a fan-out of sub-agents is what reaches it first.</value>
-  </data>
-  <data name="rateLimit.settings.tokens" feature="rateLimit" xml:space="preserve">
-    <value>Tokens per minute per provider</value>
-  </data>
-  <data name="rateLimit.settings.tokensHint" feature="rateLimit" xml:space="preserve">
-    <value>1000 to 1000000000, 4000000 by default. Counted in tokens, not characters: the estimate is charged before the request and reconciled with the real usage when the answer arrives. A cached long context passes a million in a minute, so the default sits above every published tier.</value>
-  </data>
-  <data name="rateLimit.settings.automationGap" feature="rateLimit" xml:space="preserve">
-    <value>Automation gap (seconds)</value>
-  </data>
-  <data name="rateLimit.settings.automationGapHint" feature="rateLimit" xml:space="preserve">
-    <value>How long two automated resumes of the same provider are kept apart: 0 to 600 seconds, 10 by default; 0 means no spacing.</value>
-  </data>
-  <data name="rateLimit.settings.overrides" feature="rateLimit" xml:space="preserve">
-    <value>Per-provider ceilings</value>
-  </data>
-  <data name="rateLimit.settings.requestsColumn" feature="rateLimit" xml:space="preserve">
-    <value>Requests/min</value>
-  </data>
-  <data name="rateLimit.settings.tokensColumn" feature="rateLimit" xml:space="preserve">
-    <value>Tokens/min</value>
-  </data>
-  <data name="rateLimit.settings.inheritHint" feature="rateLimit" xml:space="preserve">
-    <value>Blank = inherit the global value above</value>
   </data>
   <data name="rateLimit.waiting" feature="rateLimit" xml:space="preserve">
     <value>Rate limit: waiting for {0} to refill, about {1}s</value>

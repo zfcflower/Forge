@@ -113,9 +113,10 @@ public sealed class RetryingChatProvider : IChatProvider
         ArgumentNullException.ThrowIfNull(request);
 
         // The estimate is charged before each attempt and reconciled with the usage the answer reports, so a retry pays for
-        // itself instead of hiding behind a reservation made once. With no limiter, or with the budget switched off, nobody
-        // reads the number, so the walk over the messages (an enumerator per message) is not paid at all.
-        var reserved = _rateLimiter is { Policy.Enabled: true } ? EstimateTokens(request) : 0;
+        // itself instead of hiding behind a reservation made once. With no limiter nobody reads the number, so the walk over
+        // the messages (an enumerator per message) is not paid at all; the bucket itself decides whether the provider has
+        // reported a token ceiling to charge against.
+        var reserved = _rateLimiter is null ? 0 : EstimateTokens(request);
         var charged = 0;
         var slept = TimeSpan.Zero;
 
@@ -256,6 +257,7 @@ public sealed class RetryingChatProvider : IChatProvider
     private static bool IsRetryable(Exception failure, CancellationToken ct) => failure switch
     {
         ProviderException provider when ProviderErrors.TryGetShouldRetry(provider, out var shouldRetry) => shouldRetry,
+        ProviderException provider => provider.Retryable,
         OperationCanceledException => false,
         HttpRequestException or IOException or TimeoutException => !ct.IsCancellationRequested,
         _ => false,

@@ -270,7 +270,6 @@ internal sealed class AutomationService : IAsyncDisposable
             {
                 RecoversByWaiting = quota.RecoversByWaiting,
             };
-            await runs.SetStateAsync(QuotaNote.LatestPrefix + sessionId, note.Serialize(), CancellationToken.None).ConfigureAwait(false);
             if (!IsEnabled(BuiltInAutomations.QuotaResume))
             {
                 return;
@@ -293,7 +292,8 @@ internal sealed class AutomationService : IAsyncDisposable
                 if (run.AutomationId == BuiltInAutomations.QuotaResume &&
                     string.Equals(run.TargetSessionId, sessionId, StringComparison.Ordinal))
                 {
-                    // The active run sees the failure of its own "continue" through the latest note and waits again.
+                    // The active run sees the failure of its own "continue" through the mailbox result and waits again; this
+                    // second run would only duplicate it.
                     return;
                 }
             }

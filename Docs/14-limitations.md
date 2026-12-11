@@ -65,7 +65,7 @@
 | CodeMode | 会话落库的 `prefix_fingerprint` 会陈旧一拍（`run_code` 描述随可见名单/预算活变，指纹只在回合边界重算） |
 | CodeMode 可见性 | 按决定不做：脚本的内层调用不在转录里逐条成行；卡片上显示调用统计，展开 `run_code` 行时运行中逐条列出已结束的调用、结束后按工具合并（文件可点开），edit 的 diff 只在改动面板里看 |
 | Copilot 成本读数 | OpenAI 兼容面把缓存写入摊进 `prompt_tokens`、只报 `cached_tokens`，写入按普通输入价计；字段不存在，不做估算 |
-| 限速 hold | 只有 1 小时封顶与“发布一次策略”两个出口，没有 UI 上显式忽略服务端 hold；`x-ratelimit-limit-requests` 一律按每分钟解释（某些兼容服务发日/小时限额，会偏松不会误锁） |
+| 限速 hold | 出口只有 1 小时封顶、到点、以及后续读数报到“还有剩余”；没有 UI 上显式忽略服务端 hold。**没报过限流头的提供商（Gemini、Copilot、ChatGPT 订阅）本地完全不过闸**，扇出只能靠服务端 429 与重试兜；`x-ratelimit-limit-requests` 一律按每分钟解释（某些兼容服务发日/小时限额，会偏松不会误锁） |
 | 审批授权 | 只能按**目录**记住（会话内存，结束即失效）：没有“始终允许这个工具”，也没有持久化；域外 `shell` 里点名脚本文件、一文件 C# 应用或带重定向的行仍逐次询问 |
 | `ReviewStore` 释放 | 不可释放；池化句柄靠 `SqliteSessionStore` 拆除时进程级 `ClearAllPools` 才释放，拆除顺序一变就会回退 |
 | 路径守卫 | `WorkspacePath` 只挡意外与明显越界，不是安全沙箱（能在工作区内建链接并抢在检查后替换的调用方仍可逃逸，TOCTOU） |

@@ -16,9 +16,6 @@ internal sealed record QuotaNote(string? ProviderId, string Model, DateTimeOffse
     /// </summary>
     public bool RecoversByWaiting { get; init; } = true;
 
-    /// <summary>The latest quota failure of one session, written by every failure (also while a run is already active).</summary>
-    public const string LatestPrefix = "quota.latest:";
-
     /// <summary>The model a run waits for, keyed by the run's occurrence.</summary>
     public const string RunPrefix = "quota.run:";
 
