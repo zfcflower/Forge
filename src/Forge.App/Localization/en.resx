@@ -7799,7 +7799,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>Inline output limit (read / spill)</value>
   </data>
   <data name="tools.limits.spillHint" feature="toolsLimits" xml:space="preserve">
-    <value>A tool result past this size is stored as an artifact: the context keeps a head+tail preview and the id, and the model reads the rest with read_artifact. It is also the cap on one read answer (the old max_chars), which pages with offset instead; read/grep page on their own, everything else (ls/find/shell/web/MCP) spills past it. Default 32000. The read cap applies immediately; the spill threshold applies to the next session host. A script's inner Tools.Call result is never cut below this number.</value>
+    <value>A tool result past this size is stored as an artifact: the context keeps a head+tail preview and the id, and the model reads the rest with read_artifact. It is also the cap on one read answer (the old max_chars) and the character budget that decides how many entries find and ls name: read, grep, find and ls each keep their answer inside this number, so shell, web and MCP results are the ones that spill. Default 32000. The read cap applies immediately; the spill threshold applies to the next session host. A script's inner Tools.Call result is never cut below this number.</value>
   </data>
   <data name="tools.limits.preview" feature="toolsLimits" xml:space="preserve">
     <value>Artifact preview (characters)</value>
