@@ -33,6 +33,15 @@ public sealed record ProcessRequest
 
     public int MaxStderrBytes { get; init; } = 512 * 1024;
 
+    /// <summary>Where the complete streams are written, one <c>stdout.log</c>/<c>stderr.log</c> per stream: the caps above bound
+    /// what the answer carries, this bound. Null keeps both streams in memory only, which is what a caller without a session
+    /// folder gets.</summary>
+    public string? FullOutputDirectory { get; init; }
+
+    /// <summary>How much of each stream may reach <see cref="FullOutputDirectory"/>; past it the file stops and says it is
+    /// partial. The ceiling is disk, not conversation, so it is set far above the inline caps.</summary>
+    public int FullOutputMaxBytes { get; init; } = DefaultFullOutputMaxBytes;
+
     /// <summary>
     /// The complete environment the child sees, relative to the parent's: a value of <c>null</c> removes the variable and
     /// any other value sets or overrides it. <c>null</c> means "inherit unchanged".
@@ -51,6 +60,8 @@ public sealed record ProcessRequest
     public TimeSpan OutputInterval { get; init; } = TimeSpan.FromMilliseconds(250);
 
     public int OutputTailChars { get; init; } = 16 * 1024;
+
+    public const int DefaultFullOutputMaxBytes = 64 * 1024 * 1024;
 }
 
 /// <summary>What one process run did. Output is captured as bytes with a hard cap per stream, then decoded once.</summary>
@@ -71,10 +82,17 @@ public sealed record ProcessResult(
     TimeSpan Duration,
     PosixSignal? Signal = null,
     bool StdoutIncomplete = false,
-    bool StderrIncomplete = false)
+    bool StderrIncomplete = false,
+    FullOutputFile? StdoutFile = null,
+    FullOutputFile? StderrFile = null)
 {
     public bool Success => EndReason == ProcessEndReason.Exited && ExitCode == 0;
 }
+
+/// <summary>One stream's complete output on disk: where it is, how much of it was written, and whether the ceiling stopped it.</summary>
+/// <param name="Complete">False when <see cref="ProcessRequest.FullOutputMaxBytes"/> cut the file or a write failed.
+/// The file then holds a prefix and the caller must say so instead of calling it the whole output.</param>
+public sealed record FullOutputFile(string Path, long Bytes, bool Complete);
 
 /// <summary>Starts a process, captures both output streams without a cap that can wedge the child, and cleans up the tree.</summary>
 public interface IProcessRunner

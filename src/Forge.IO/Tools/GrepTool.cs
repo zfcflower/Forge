@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
@@ -289,9 +290,10 @@ public sealed class GrepTool : ToolBase
         }
 
         var rendered = new List<List<string>>(groups.Count);
+        string? cutPointer = null;
         foreach (var group in groups)
         {
-            rendered.Add(Render(group.Path, group.Lines, absoluteRoot));
+            rendered.Add(Render(group.Path, group.Lines, absoluteRoot, ref cutPointer));
         }
 
         var overBudget = new int[groups.Count];
@@ -306,6 +308,13 @@ public sealed class GrepTool : ToolBase
         if (capped > 0)
         {
             notes.Add($"… (max_per_file={shaping.MaxPerFile}: {capped} matching line(s) left out)");
+        }
+
+        if (cutPointer is not null)
+        {
+            // The count alone would leave the model with a prefix and no address to the rest of the line: the one thing a
+            // minified file needs is where to continue, and `read` already takes that column.
+            notes.Add($"… ({cutPointer})");
         }
 
         var trimmed = overBudget.Sum();
@@ -369,19 +378,72 @@ public sealed class GrepTool : ToolBase
     }
 
     /// <summary>One file's lines as the model reads them: <c>path:line:text</c>, <c>path-line-text</c> for context.</summary>
-    private static List<string> Render(string path, List<GrepLine> source, string? absoluteRoot)
+    private static List<string> Render(string path, List<GrepLine> source, string? absoluteRoot, ref string? cutPointer)
     {
         var shown = absoluteRoot is null ? path : Shown(absoluteRoot, path);
         var rendered = new List<string>(source.Count);
         foreach (var line in source)
         {
+            var text = line.Text;
+            if (Cut(line.Text) is { } cut)
+            {
+                // One line, cut once, with the address of the rest: a 2 MB minified bundle used to fit no line at all and the
+                // answer showed nothing. The first cut is the one the pointer names; later ones are visible in the marker.
+                cutPointer ??= string.Concat(
+                    "line ", shown, ":", line.LineNumber.ToString(CultureInfo.InvariantCulture),
+                    " cut at ", cut.PrefixRunes.ToString(CultureInfo.InvariantCulture), " chars; ",
+                    Continuation.Next("read", Continuation.Arguments(
+                        Continuation.Json("path", shown),
+                        Continuation.Json("offset", line.LineNumber),
+                        Continuation.Json("column", cut.PrefixRunes))));
+                text = string.Concat(
+                    cut.Prefix,
+                    "… (+",
+                    cut.OmittedRunes.ToString(CultureInfo.InvariantCulture),
+                    " chars)");
+            }
+
             var separator = line.IsMatch ? ':' : '-';
-            var builder = new StringBuilder(shown.Length + line.Text.Length + 16);
-            builder.Append(shown).Append(separator).Append(line.LineNumber).Append(separator).Append(line.Text);
+            var builder = new StringBuilder(shown.Length + text.Length + 16);
+            builder.Append(shown).Append(separator).Append(line.LineNumber).Append(separator).Append(text);
             rendered.Add(builder.ToString());
         }
 
         return rendered;
+    }
+
+    /// <summary>
+    /// One line cut to <see cref="ToolOptions.MaxGrepLineChars"/> code points, in the unit <c>read</c>'s <c>column</c> counts in:
+    /// a UTF-16 index would point the continuation at the wrong place on any line holding an emoji or a character outside the
+    /// basic plane, and would cut a surrogate pair in half. Null when the line fits.
+    /// </summary>
+    /// <param name="Prefix">The characters kept, always ending on a whole code point.</param>
+    /// <param name="PrefixRunes">How many code points the prefix holds - the column to continue from.</param>
+    /// <param name="OmittedRunes">How many code points the marker says were left out.</param>
+    private static (string Prefix, int PrefixRunes, int OmittedRunes)? Cut(string text)
+    {
+        // UTF-16 units are never fewer than code points, so a short-enough string is short enough in either unit: the scan
+        // below only runs for the rare long line instead of once per match of every answer.
+        if (text.Length <= ToolOptions.MaxGrepLineChars)
+        {
+            return null;
+        }
+
+        var total = 0;
+        var cutAt = -1;
+        for (var index = 0; index < text.Length;)
+        {
+            index += index + 1 < text.Length && char.IsSurrogatePair(text[index], text[index + 1]) ? 2 : 1;
+            total++;
+            if (total == ToolOptions.MaxGrepLineChars)
+            {
+                cutAt = index;
+            }
+        }
+
+        return total <= ToolOptions.MaxGrepLineChars
+            ? null
+            : (text[..cutAt], ToolOptions.MaxGrepLineChars, total - ToolOptions.MaxGrepLineChars);
     }
 
     /// <summary>

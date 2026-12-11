@@ -296,4 +296,53 @@ public sealed class ProcessRunnerTests : IDisposable
         var newline = (char)10;
         Assert.Equal("正" + newline + "[… output cut: 43 bytes …]" + newline + newline, cut.Stdout);
     }
+
+    // forge-io/R8: the answer's byte cap bounds the answer, not what the run left behind.
+    [Fact]
+    public async Task The_complete_stream_is_written_to_disk_even_when_the_answer_is_capped()
+    {
+        var big = Path.Combine(workspace, "big.txt");
+        File.WriteAllText(big, new string('x', 200_000));
+        var request = (OperatingSystem.IsWindows()
+            ? Command("cmd.exe", "/c", "type", big)
+            : Command("/bin/cat", big)) with
+        {
+            MaxStdoutBytes = 1024,
+            FullOutputDirectory = Path.Combine(workspace, "full"),
+        };
+
+        var result = await RunAsync(request);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.True(result.StdoutTruncated);
+        Assert.NotNull(result.StdoutFile);
+        var file = result.StdoutFile!;
+        Assert.True(file.Complete);
+        Assert.Equal(200_000, file.Bytes);
+        Assert.Equal(200_000, new FileInfo(file.Path).Length);
+        Assert.Null(result.StderrFile);
+    }
+
+    [Fact]
+    public async Task The_disk_ceiling_stops_the_file_and_the_result_calls_it_partial()
+    {
+        var big = Path.Combine(workspace, "big.txt");
+        File.WriteAllText(big, new string('x', 200_000));
+        var request = (OperatingSystem.IsWindows()
+            ? Command("cmd.exe", "/c", "type", big)
+            : Command("/bin/cat", big)) with
+        {
+            MaxStdoutBytes = 1024,
+            FullOutputDirectory = Path.Combine(workspace, "full"),
+            FullOutputMaxBytes = 4096,
+        };
+
+        var result = await RunAsync(request);
+
+        Assert.NotNull(result.StdoutFile);
+        var file = result.StdoutFile!;
+        Assert.False(file.Complete);
+        Assert.Equal(4096, file.Bytes);
+        Assert.Equal(4096, new FileInfo(file.Path).Length);
+    }
 }

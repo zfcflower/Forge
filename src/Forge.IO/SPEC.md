@@ -18,15 +18,15 @@ parent: forge-architecture
 - **R5** `edit` 只接受唯一匹配(或 `replace_all`),失败时文件不变;`write`/`edit`/`append` 落盘的就是模型给的字节(行尾原样),只有 BOM 与 UTF-16 编码仍按原文件处理。
 - **R6** `write` 覆盖已存在文件前,本 Agent 须有与磁盘一致的记录**且已读全该文件**(分页区间累加覆盖到末行);身份(长度+mtime)变了而内容哈希相同仍算一致,只读一半就整份覆盖被拒。
 - **R7** `delete`/`move` 永不作用于工作区根、主目录本身与 `.git`(含其下),获准的域外调用也一样。
-- **R8** 进程参数永远是向量;输出按字节封顶,上限内头尾各留一半、中段计数后丢弃并标注 `[… output cut: N bytes …]`;超时与取消杀整棵进程树。
+- **R8** 进程参数永远是向量;内存只留头尾并标注 `[… output cut: N bytes …]`,有 scratch 时完整流写进去并给路径(每流 64 MiB);超时与取消杀整棵进程树。
 - **R9** 读过的重定向流由调用方释放,结束后不留管道句柄。
 - **R10** 托管 grep 与 rg 后端给出同一命中集合。
 - **R11** 同一工作区的非廉价命令串行。
 - **R12** `shell` 只拒绝 Agent 缺少对应写能力的命令,读放行。
-- **R13** 泵的读异常不静默:结果标明哪一路流因读错误而不完整(`shell` 头写 `cut by a read error`),上限丢字节仍只写 `truncated`。
-- **R14** `read` 的成功结果就是文件原文(CRLF 的 CR 也算内容,不改写):不写行号、不加信息行;超预算用统一 `next: read {…}` 续读,单行被截时附 `line N truncated at col K`;`read`/`grep` 把自己压在同一预算内,`ls`/`find`/`shell` 超预算转存 artifact。
+- **R13** 泵的读异常不静默:哪一路因读错误不完整就写明(`cut by a read error`),上限丢字节只写 `truncated`。
+- **R14** `read` 的成功结果就是文件原文(CRLF 的 CR 也算内容):不写行号、不加信息行;超预算用 `next: read {…}` 续读,单行被截时附 `line N truncated at col K`;`grep` 单行按 500 字符切开并给续读指针;`read`/`grep` 压在同一预算内,`ls`/`find`/`shell` 超预算转存 artifact。
 - **R15** 只有一套 glob:`GlobSet` 编译期展开 `{a,b}`、`GlobMatcher` 逐段匹配;`find`/`grep` 收 `{a,b}` 且点号名字可搜;`GitIgnore` 把 `{` 当字符,路径展开按 shell 规则只让点开头的段匹配点号名字。
-- **R16** `find`/`grep` 的 `include_ignored` 只关 `.gitignore` 与目录名列表;`.git` 与链接任何情况下都不进入、不跟随。
+- **R16** `include_ignored` 只关 `.gitignore` 与目录名列表;`.git` 与链接任何情况下都不进入、不跟随。
 - **R17** `shell` 子进程的 `TMPDIR`/`TMP`/`TEMP` 指向本会话的 `.forge/context/_work/<sessionId>`(释放时删除);五个写入点(含 `delete`)拒绝系统临时目录,`copy`/`move` 的源除外。
 
 ## 边界
@@ -58,6 +58,7 @@ parent: forge-architecture
 ### 工具面
 
 - **只给十个工具,名字对齐提示词。** `read`/`write`/`edit`/`ls`/`find`/`grep`/`copy`/`move`/`delete`/`shell` 的名字与 `Forge.Core.Prompts.BuiltInAgents` 的白名单逐字一致(各 Agent 的工具集见 forge-core),工具落地因此不用改提示词与白名单。`copy`/`move`/`delete` 是独立工具而非 `shell` 一行命令:进程启动比文件操作本身贵得多(同一批 600 个文件,进程 306 ms 对复制、112 ms 对删除;文件侧见「基准」),且工作区边界与 `PathGate` 看不到 shell 命令里的路径。
+- **`repo_map` 在这十个之外,读-only、不进 `FileTools.All`。** 它回答“这个仓库长什么样”:一次 `FileWalker` 遍历产出目录骨架(每层标直属文件数)、构建入口(`*.slnx`/`*.sln`/`*.csproj`/`package.json` 一类的路径,只给路径不猜命令)与按扩展名的计数,忽略规则取自与 `find`/`grep` 同一条 `SearchFilter`,所以构建产物不算“项目的一部分”。不含 AGENTS.md 与 SPEC——前者在提示词里,后者有 `spec_*` 三个工具,再列一遍就是同一个事实的第二份。它**不在** `All` 里:那份列表是提示词白名单、`run_code` 直出面与已发布工具数组三方共用的十项契约,而地图是一次调用即终结的读,由 `AgentRuntimeServices.RepoMap` 单独接线。上限都写在 `RepoMapTool`:深度(默认 2,封顶 4)、骨架目录数、构建入口数、扩展名数与走查条目数,每处裁剪都写明略去了多少;`depth` 已到顶时不再提示“调大”,那会让模型绕圈。
 - **文件操作留在进程内。** 读、写、改、列、找、搜全部是原生实现,不搭 `cat`/`sed`/`find` 进程;只有真需要外部程序时才创建子进程,`grep` 的 ripgrep 后端只是可选加速。
 - **常量 schema。** 每个工具的 `InputSchemaJson` 是 `const string`,参数由 `JsonDocument` 读取(无反射);两次请求字节相同,提示词缓存不被无意义地打散。
 - **可选字符串的空白等于省略。** 可选参数按“空白 = 没给”读,取各自 schema 里写的默认值:`path`(`grep`/`ls`/`find`,经 `ToolJson.OptionalPath`)、`workdir`、`glob`、`pattern`、`git_diff` 的 `base`、`models` 的 `provider`。依据:模型常把未使用的可选字符串填成 `""`,当成输入错误会让三个只读遍历工具 100% 失败。`WorkspacePath.Resolve` 自己的空白守卫不动——它挡的是调用方漏传。
@@ -103,6 +104,7 @@ parent: forge-architecture
 - **`find`/`ls` 的空结果与截断同样要能判定。** `find` 的否定结果带走过的条目数:一个都没走到时写 `no entries: the directory is empty or excluded by .gitignore — verify with ls`,走了 N 个但 glob 不匹配时写 `no entry matched '<glob>' (walked N entries)`;两个工具的 limit 截断都补 `: raise limit or narrow path`(`find` 写 `narrow glob`),已经顶到上限时改说“limit is already at its ceiling”而不是让人再调大。裸 `(empty)` 分不清“glob 没匹配”和“目录被剪空”。
 - **命中行按路径与行号排序输出。** 后端并发跑文件,`GrepResult.Lines` 仍是完成顺序(内存不变),但 `grep` 拼装文本时按 `path`(平台比较)+ 行号排一次。未排序时模型看不出哪个文件里有什么,于是又发一次 grep。排序让一次调用就能从上往下读,两后端的输出顺序也因此一致。
 - **`grep` 的整形参数。** `files_only` 只要文件名单(`<path>: N matching lines`,无行文本);`max_per_file`(1–10000)按文件封顶匹配行,被丢弃匹配的上下文行随之丢弃、保留匹配的上下文照旧保留,不会留下孤立片段;`total_chars`(1000–32000)是整份答案的预算,裁剪顺序**按文件行数从多到少**,密集文件吃不掉全部预算。两种截断各自自报:`… (max_per_file=N: K matching line(s) left out)` 与 `… (total_chars=N: K more line(s) left out; raise total_chars or narrow with glob)`。`files_only` 也受 `total_chars` 限制并自报未列出的文件数。未给这三个参数时输出与不带整形参数时逐字节相同。
+- **`grep` 的单行也有上限,且切开后可续读。** 一行超过 `ToolOptions.MaxGrepLineChars`(500 字符)时只留前缀加 `… (+N chars)`,答案尾部给一次续读指针 `… (line <path>:<line> cut at 500 chars; next: read {"path":…,"offset":<line>,"column":500})`。没有这条时一行 2 MB 的 minified 文件命中会让整行无法入预算,答案只剩“0 行可见”;有了它,“单行超长”与“答案超预算”是两件事。指针指向第一个被切的行,一行一次就够——后续被切的行在各自的行内标记里可见。**切口与 `column` 同单位(码点)**:按 UTF-16 下标切会切开代理对,且指针在含 emoji/基本平面外字符的行上会指向错误位置。
 - **数值参数两种策略,取舍标准是“越界是不是把请求变成了另一个请求”。** 低于语义下界的值(从第 0 行开始读、负数条数、`timeout_seconds` 为 0、非整数)是调用错误,报错并写明收到的值与下界;从下界往上,**上界一律是预算**——夹到边界并在结果里写明实际生效值,一句话模板(`Forge.Abstractions.ToolNumber.Capped`:`limit 50000 requested, capped at 20000`)用于 `read`/`find`/`ls`/`grep`/`read_artifact`/`git_log`/`search_session`/`mcp_tool_search`/`web_search` 的 `limit`,以及 `grep` 的 `context`/`max_per_file`/`total_chars`、`ls`/`find` 的 `depth`、`shell` 的 `timeout_seconds`。理由:报错只省下工具的实现,却花掉模型一个回合;而“把 2000 当 1000 用会让它以为这就是全部命中”这个担心由那句声明解决——声明说的正是真实生效值,不声明才是欺骗。**两处例外写明,不是遗漏**:`read` 的声明只出现在它本来就会有的续读指针里(成功结果就是文件原文,不能加行,见 R14),上限没有切到内容时没有声明;`run_code` 的预算跨进程边界,只在脚本真的被它停住时由超时消息点名请求值与生效值(host 那一层不知道模型原本要多久)。
 - **二进制口径两边一致。** 第一个 NUL 落在**前 8 KiB**内的文件整体跳过(不产生任何命中);NUL 在探针之外时,只保留 NUL **之前**的命中并停在那儿(托管引擎把扫描截在 NUL,rg 在 `end.binary_offset` 处停止,并丢弃 `absolute_offset >= binary_offset` 的条目)。两种情形都计入 `FilesSkippedBinary`;没有这条,同一查询换后端就会给出不同结果。
 - **rg 只是加速,失败就退回。** 未配置、启动失败、退出码 ≥2、输出超过采集上限而没到 `limit`,都回退托管实现并在结果尾部写出原因:宁可慢,也不给模型半截结果。退出码 1 是“没有匹配”,不是错误。
@@ -112,7 +114,7 @@ parent: forge-architecture
 
 - **参数永远是向量。** `ArgumentList`,绝不 `string.Join` 拼命令行。
 - **Direct 优先。** `CommandLine.TryParseSimple` 引用感知切分,只要出现 `| & ; < > ( ) $ ` * ? [ ] { } ~ # !`、换行、前导 `VAR=` 或未闭合引号就走脚本模式;否则直接启动 `argv[0]`(PATH 交给 OS);OS 起不来它(`NotStarted`:shell 内建如 `echo`/`true`/`dir`,或只有 shell 认的垫片如 `npm.cmd`)时改走脚本模式重跑一次——direct 行没有 shell 语法,shell 对它的解读与切分一致,且什么都没运行过。`\` 算转义,否则 Windows 上 `dotnet build src\a.csproj` 会被误判。误判成脚本只是慢一点,误判成 direct 才是错的。
-- **输出按字节有上限,且上限内继续读。** 每流独立上限(默认 512 KiB);达到上限后继续读取并**丢弃**,否则子进程会因管道写满而永久阻塞。结束只解码一次(UTF-8,剥 BOM),截断位与真实字节数一起回报。
+- **输出按字节有上限,且上限内继续读。** 每流独立上限(默认 512 KiB);达到上限后继续读取并**丢弃**,否则子进程会因管道写满而永久阻塞。结束只解码一次(UTF-8,剥 BOM),截断位与真实字节数一起回报。**完整流同时旁路写盘**:`ProcessRequest.FullOutputDirectory` 非空时每个流写一份 `stdout.log`/`stderr.log`(每流 64 MiB 上限,超限或写失败时文件自称 partial),`shell` 在结果尾部写 `full output: <工作区相对路径>`——内存上限因此只决定答案里有多少,不决定这次输出还剩多少。进不写盘由调用方决定:非工作区会话没有 scratch,照旧只在内存里。
 - **泵读到异常不当作 EOF。** 管道被子进程的孙进程吊住后被杀、句柄被提前关掉时,`ReadAsync` 抛出的 `IOException`/`ObjectDisposedException` 若当成 EOF,半截输出看起来就和完整输出一样。泵因此回报它是怎么结束的(`PumpEnd`):只有 `ReadError` 让 `ProcessResult.StdoutIncomplete`/`StderrIncomplete` 为真,`shell` 在对应的 `--- stdout … ---` 头上写 `cut by a read error`。取消导致的结束是 `Stopped`;被放弃的泵(宽限期用尽)不读结论。
 - **输出解码:按证据判段,少数坏字节不推翻整段。** 跨平台工具写 UTF-8,Windows 原生控制台程序写 OEM 代码页(中文系统 936),固定按 UTF-8 解码会乱码。`ProcessTextDecoding` 的判据是**这一段里非 ASCII 字节有多少不是合法 UTF-8**:多数才整段按 OEM,否则按 UTF-8(坏字节是 U+FFFD)。按「有没有非法字节」判会让 4 个坏字节把一份 99% 合法的 UTF-8 日志全变成错字(实测 `dotnet test … | Select-Object -Last 15`)。最终捕获按行判:同一段里 OEM 行与 UTF-8 行各按各的字节解码,一行不决定另一行;实时尾部按到达块判,两者共用同一判定函数。截断造成的半个字符是切点不是损坏(`cutAtTail`/`cutAtStart`)。非 Windows 无备用代码页,非法字节一律 U+FFFD。
 - **`pwsh` 脚本模式按 UTF-8 编解码。** PowerShell 用 `[Console]::OutputEncoding`(控制台的 OEM 代码页)解码原生命令输出、再按同一编码写回,UTF-8 工具的输出因此只在这一对字节恰好构成合法 OEM 字节对时原样存活。`ShellResolver.ArgumentsForScript` 因此在用户命令前注入 `[Console]::OutputEncoding` = UTF-8。**首语句只能在最前面时就不注入、原文照跑**(注入只值在这个前提下):`param` 块(`param` 与 `(` 分行也算)、`using `、`param` 块前的特性列表,以及任何以 `[` 或 `<#` 开头的首语句——块注释后面那句仍必须是首语句,而把真正的特性列表与以类型加速器开头的普通语句分开要写一个解析器,不值得。代价写明:这类命令仍走 PowerShell 的 OEM 往返,UTF-8 输出的零星字节损坏照旧(上面那条规则保证它不再整段乱码)。`ShellResolver` 逐行跳过空行与普通 `#` 注释后判定。代价写明:GBK 原生工具(`ipconfig` 等)在管道里与 cmdlet 混用时其输出由 PowerShell 按 UTF-8 解码,显示为 U+FFFD;不经管道仍原样透传,由上面的解码规则处理。`ShellPolicy`、`ShellReach` 仍按模型给的原文分析,注入不进审批与只读判定,`shell` 回显的 `$ <command>` 行也是原文。
