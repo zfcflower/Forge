@@ -37,6 +37,15 @@ public sealed record ToolOptions
     public const int DefaultGrepMaxResults = 1000;
     public const int MinGrepMaxResults = 1;
     public const int MaxGrepMaxResults = 10000;
+
+    /// <summary>
+    /// The longest piece of one matching line a <c>grep</c> answer carries, in code points. A line longer than this (a minified
+    /// bundle, a one-line JSON dump) is cut and the answer ends with the <c>read</c> call that continues inside it, so the line is
+    /// bounded without ever becoming unreadable. Code points, not UTF-16 units: <c>read</c>'s <c>column</c> counts them, and a cut
+    /// inside a surrogate pair would hand the model half a character.</summary>
+    /// </summary>
+    public const int MaxGrepLineChars = 500;
+
     public const int DefaultGrepMaxFileBytes = 8 * 1024 * 1024;
     public const int DefaultGrepContextLines = 0;
     public const int MaxGrepContextLines = 5;

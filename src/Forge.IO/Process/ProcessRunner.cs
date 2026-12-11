@@ -2,6 +2,8 @@ using System.Buffers;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
+using Forge.Abstractions;
+using Forge.Abstractions.Logging;
 using Forge.IO.Tools;
 
 namespace Forge.IO;
@@ -125,9 +127,11 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
             using var tail = request.OnOutput is { } onOutput
                 ? new ProcessOutputTail(onOutput, request.OutputTailChars, request.OutputInterval)
                 : null;
+            using var fullOut = FullOutputSink.Create(request, "stdout.log");
+            using var fullErr = FullOutputSink.Create(request, "stderr.log");
             var pumps = Task.WhenAll(
-                PumpAsync(process.StandardOutput.BaseStream, stdout, tail, pumpStop.Token),
-                PumpAsync(process.StandardError.BaseStream, stderr, tail, pumpStop.Token));
+                PumpAsync(process.StandardOutput.BaseStream, stdout, fullOut, tail, pumpStop.Token),
+                PumpAsync(process.StandardError.BaseStream, stderr, fullErr, tail, pumpStop.Token));
             // The registration kills the tree as soon as the timeout or the caller fires, which also unblocks a wait that
             // is already in progress; the wait below then reports the cancellation.
             using var killOnCancel = linked.Token.Register(static state => TryKill((Process)state!), process);
@@ -193,7 +197,9 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
                     stopwatch.Elapsed,
                     status?.Signal,
                     stdoutIncomplete,
-                    stderrIncomplete);
+                    stderrIncomplete,
+                    fullOut?.Capture(),
+                    fullErr?.Capture());
             }
             finally
             {
@@ -275,7 +281,12 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
     /// pipe fail in platform specific ways and a failed pump must not turn into a failed tool call. It reports how it ended, so
     /// a read error can be told apart from end of stream (see <see cref="ProcessResult.StdoutIncomplete"/>) instead of being
     /// lost in a short capture that looks complete.</summary>
-    private static async Task<PumpEnd> PumpAsync(Stream stream, ProcessOutputCollector capture, ProcessOutputTail? tail, CancellationToken cancellationToken)
+    private static async Task<PumpEnd> PumpAsync(
+        Stream stream,
+        ProcessOutputCollector capture,
+        FullOutputSink? full,
+        ProcessOutputTail? tail,
+        CancellationToken cancellationToken)
     {
         var decoder = tail is null ? null : ProcessTextDecoding.CreateDecoder();
         var buffer = ArrayPool<byte>.Shared.Rent(ReadChunkBytes);
@@ -304,12 +315,153 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
                 }
 
                 capture.Append(buffer.AsSpan(0, read));
+                full?.Append(buffer.AsSpan(0, read));
                 tail?.Append(decoder!, buffer.AsSpan(0, read));
             }
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>
+    /// One stream's complete output written to <see cref="ProcessRequest.FullOutputDirectory"/> while the child runs, so the
+    /// answer's inline cap bounds only the answer: a build log the model may later need is on disk in full, and the tool
+    /// can name it. The file is created on the first byte (a silent run leaves nothing behind), and a write that fails stops
+    /// the file - the run goes on, the capture still answers, and the file reports itself partial instead of pretending to
+    /// be the whole output.
+    /// </summary>
+    private sealed class FullOutputSink : IDisposable
+    {
+        private readonly string directory;
+        private readonly string name;
+        private readonly int limit;
+
+        /// <summary>What the answer reports, replaced on every change; a pump may outlive the run that asked for it.</summary>
+        private readonly Lock gate = new();
+
+        private FileStream? stream;
+        private long written;
+        private bool complete = true;
+        private bool failed;
+        private bool closed;
+
+        private FullOutputSink(string directory, string name, int limit)
+        {
+            this.directory = directory;
+            this.name = name;
+            this.limit = limit;
+        }
+
+        /// <summary>The sink for one stream, or null when the caller asked for no file.</summary>
+        public static FullOutputSink? Create(ProcessRequest request, string name) =>
+            request.FullOutputDirectory is { Length: > 0 } directory
+                ? new FullOutputSink(directory, name, Math.Max(1, request.FullOutputMaxBytes))
+                : null;
+
+        /// <summary>Writes what the stream produced, up to the ceiling; past it the file stays a prefix and says so.</summary>
+        public void Append(ReadOnlySpan<byte> chunk)
+        {
+            lock (gate)
+            {
+                // A pump can outlive the run (a grandchild keeps the pipe open past the wait budget), and the run has already
+                // closed the file it announced. Reopening here would truncate that file, so a late write is simply dropped.
+                if (failed || closed)
+                {
+                    return;
+                }
+
+                if (written >= limit)
+                {
+                    // The ceiling was reached and the child is still writing: the file is a prefix by construction.
+                    complete = false;
+                    return;
+                }
+
+                if (stream is null && !TryOpen())
+                {
+                    return;
+                }
+
+                try
+                {
+                    var room = (int)Math.Min(chunk.Length, limit - written);
+                    stream!.Write(chunk[..room]);
+                    written += room;
+                    if (room < chunk.Length)
+                    {
+                        complete = false;
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or ObjectDisposedException or NotSupportedException)
+                {
+                    complete = false;
+                    Close();
+                    ForgeLog.Info("process.fulloutput", $"stopped writing '{Path.Combine(directory, name)}': {exception.Message}");
+                }
+            }
+        }
+
+        /// <summary>The file as the result reports it, or null when nothing was written at all.</summary>
+        public FullOutputFile? Capture()
+        {
+            lock (gate)
+            {
+                Close();
+                return written > 0 ? new FullOutputFile(Path.Combine(directory, name), written, complete) : null;
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (gate)
+            {
+                Close();
+            }
+        }
+
+        private bool TryOpen()
+        {
+            var path = Path.Combine(directory, name);
+            try
+            {
+                Directory.CreateDirectory(directory);
+                stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, 64 * 1024);
+                return true;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException
+                or ArgumentException)
+            {
+                // No file is a degraded answer, not a failed run: the capture still answers and the caller simply has no path
+                // to print. Tried once, not per chunk, and reported where the rest of the process failures are.
+                failed = true;
+                ForgeLog.Info("process.fulloutput", $"could not create '{path}': {exception.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>Closes the file for good: a late write from a straggling pump then has nowhere to go instead of reopening it.</summary>
+        private void Close()
+        {
+            closed = true;
+            var open = stream;
+            stream = null;
+            if (open is null)
+            {
+                return;
+            }
+
+            try
+            {
+                open.Flush();
+                open.Dispose();
+            }
+            catch (Exception exception) when (exception is IOException or ObjectDisposedException)
+            {
+                complete = false;
+                ForgeLog.Info("process.fulloutput", $"could not flush '{Path.Combine(directory, name)}': {exception.Message}");
+            }
         }
     }
 

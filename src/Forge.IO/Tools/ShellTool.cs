@@ -39,6 +39,9 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
     /// <summary>How long a command waits for the workspace before it gives up and says who is holding it.</summary>
     internal static readonly TimeSpan MaxExecutionWait = TimeSpan.FromMinutes(10);
 
+    /// <summary>Names one call's full-output folder; only makes two concurrent commands' logs distinct.</summary>
+    private static int fullOutputSequence;
+
     private readonly IProcessRunner runner;
     private readonly Func<ToolOptions> options;
     private readonly ExecutionGate executionGate;
@@ -158,6 +161,19 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         // pointed at the session's scratch folder inside the workspace, so `$TMPDIR/x` names a workspace path and only the OS
         // temp folder's own spellings are refused.
         var scratch = ScratchDirectory(context);
+
+        // The complete streams land beside the child's own temporary files, so they are gone when the session is; one folder
+        // per call keeps two concurrent commands from interleaving their logs. No scratch (a session without a workspace) falls
+        // back to memory only, which is what this tool did for every call before.
+        var fullOutputDirectory = scratch is null
+            ? null
+            : Path.Combine(
+                scratch,
+                "shell",
+                string.Concat(
+                    DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture),
+                    "-",
+                    Interlocked.Increment(ref fullOutputSequence).ToString(CultureInfo.InvariantCulture)));
         if (!readOnly && TemporaryCommand.Names(command, Root(context), tempVariablesInWorkspace: scratch is not null) is { } temporary)
         {
             return new ToolResult(TemporaryRefusal.Text(Definition.Name, temporary), IsError: true);
@@ -216,7 +232,8 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         var note = ShellPolicy.ScriptingHint(commands, command) is { } scripting
             ? preferred is null ? scripting : preferred + "\nnote: " + scripting
             : preferred;
-        return new ToolResult(Format(command, mode, lease?.QueuedNote, note, timeout.Note, result, seconds));
+        var root = Root(context);
+        return new ToolResult(Format(command, mode, lease?.QueuedNote, note, timeout.Note, result, seconds, FullOutputLines(root, result)));
 
         (ProcessRequest Request, string Mode) Script()
         {
@@ -232,6 +249,7 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
             Timeout = TimeSpan.FromSeconds(seconds),
             MaxStdoutBytes = captureBytes,
             MaxStderrBytes = captureBytes,
+            FullOutputDirectory = fullOutputDirectory,
             Environment = EnvironmentFor(scratch),
             OnOutput = context.Progress,
         };
@@ -372,7 +390,8 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         string? note,
         string? capNote,
         ProcessResult result,
-        int timeoutSeconds)
+        int timeoutSeconds,
+        IReadOnlyList<string> fullOutputLines)
     {
         var text = new StringBuilder(command.Length + result.Stdout.Length + result.Stderr.Length + 128);
         text.Append("$ ").Append(command).Append('\n');
@@ -416,7 +435,38 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         var (stderr, stderrFolded) = OutputFold.Squeeze(result.Stderr);
         AppendStream(text, "stdout", stdout, result.StdoutBytes, result.StdoutTruncated, result.StdoutIncomplete, stdoutFolded);
         AppendStream(text, "stderr", stderr, result.StderrBytes, result.StderrTruncated, result.StderrIncomplete, stderrFolded);
+        foreach (var line in fullOutputLines)
+        {
+            text.Append(line).Append('\n');
+        }
+
         return text.ToString();
+    }
+
+    /// <summary>
+    /// Where the complete streams landed, one line per file: the answer's byte cap bounds what a model reads now, not what it
+    /// may read later, so a cut stream names the file it can `read` or `grep` instead of leaving the rest nowhere.
+    /// </summary>
+    private static IReadOnlyList<string> FullOutputLines(string root, ProcessResult result)
+    {
+        List<string>? lines = null;
+        Add(result.StdoutFile);
+        Add(result.StderrFile);
+        return lines ?? (IReadOnlyList<string>)[];
+
+        void Add(FullOutputFile? file)
+        {
+            if (file is null)
+            {
+                return;
+            }
+
+            lines ??= new List<string>(2);
+            var display = FileOps.Display(root, file.Path);
+            lines.Add(file.Complete
+                ? $"full output: {display}"
+                : $"full output (partial, {file.Bytes.ToString(CultureInfo.InvariantCulture)} bytes kept): {display}");
+        }
     }
 
     private static void AppendStream(StringBuilder text, string name, string content, long bytes, bool truncated, bool incomplete, bool folded)

@@ -241,4 +241,51 @@ public sealed class GrepToolOutputTests : IDisposable
             ],
             lines);
     }
+
+    [Fact]
+    public async Task A_match_line_longer_than_the_cap_is_cut_and_the_answer_names_the_read_that_continues_it()
+    {
+        // A minified bundle: one line, hundreds of characters, the hit at its very end. Before the cut this answer carried
+        // nothing at all - the line did not fit the budget and was dropped whole.
+        var payload = new string('a', 500) + "needle";
+        Make("a.js", payload + "\n");
+
+        var lines = Lines(await RunAsync(("pattern", "needle")));
+
+        Assert.Equal(
+            [
+                "a.js:1:" + new string('a', 500) + "… (+6 chars)",
+                "… (line a.js:1 cut at 500 chars; next: read {\"path\":\"a.js\",\"offset\":1,\"column\":500})",
+            ],
+            lines);
+    }
+
+    [Fact]
+    public async Task A_line_that_fits_the_cap_is_not_marked_and_no_pointer_is_added()
+    {
+        var payload = new string('a', 490);
+        Make("a.js", payload + "needle\n");
+
+        var lines = Lines(await RunAsync(("pattern", "needle")));
+
+        Assert.Equal(["a.js:1:" + payload + "needle"], lines);
+    }
+
+    [Fact]
+    public async Task The_cut_counts_code_points_so_the_pointer_is_the_column_read_counts_in()
+    {
+        // 600 emoji plus the hit: 1206 UTF-16 units but 606 code points. A cap in units would cut inside the grid's
+        // surrogate pairs and hand `read` a column 500 that lands past the end of a 606-rune line.
+        var emoji = string.Concat(Enumerable.Repeat("\U0001F600", 600));
+        Make("a.js", emoji + "needle\n");
+
+        var lines = Lines(await RunAsync(("pattern", "needle")));
+
+        Assert.Equal(
+            [
+                "a.js:1:" + string.Concat(Enumerable.Repeat("\U0001F600", 500)) + "… (+106 chars)",
+                "… (line a.js:1 cut at 500 chars; next: read {\"path\":\"a.js\",\"offset\":1,\"column\":500})",
+            ],
+            lines);
+    }
 }

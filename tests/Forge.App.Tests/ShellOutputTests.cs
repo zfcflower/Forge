@@ -47,6 +47,19 @@ public sealed class ShellOutputTests : IDisposable
         return (await shell.InvokeAsync(Call(command), context, CancellationToken.None), runner);
     }
 
+    /// <summary>A runner that answers from the request: the full-output file it reports is the one the tool asked for.</summary>
+    private sealed class FullOutputRunner(long bytes, bool complete) : IProcessRunner
+    {
+        public ProcessRequest? Request { get; private set; }
+
+        public Task<ProcessResult> ExecuteAsync(ProcessRequest request, CancellationToken cancellationToken)
+        {
+            Request = request;
+            var path = Path.Combine(request.FullOutputDirectory!, "stdout.log");
+            return Task.FromResult(Result("hello") with { StdoutFile = new FullOutputFile(path, bytes, complete) });
+        }
+    }
+
     [Fact]
     public async Task A_long_run_of_lines_that_differ_only_in_digits_folds_to_one_line_and_a_count()
     {
@@ -235,5 +248,41 @@ public sealed class ShellOutputTests : IDisposable
             captured.Text);
     }
 
+    [Fact]
+    public async Task A_run_that_keeps_its_complete_output_names_the_file_holding_it()
+    {
+        var runner = new FullOutputRunner(123_456, complete: true);
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var context = new ToolContext("session", workspace)
+        {
+            ScratchDirectory = Path.Combine(workspace, ".forge", "context", "_work", "session"),
+        };
 
+        var result = await shell.InvokeAsync(Call("dotnet build"), context, CancellationToken.None);
+
+        var lines = result.Content.Split('\n');
+        Assert.StartsWith("full output: .forge/context/_work/session/shell/", lines[^2]);
+        Assert.EndsWith("/stdout.log", lines[^2]);
+        Assert.StartsWith(
+            Path.Combine(workspace, ".forge", "context", "_work", "session", "shell"),
+            runner.Request!.FullOutputDirectory,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_file_the_disk_ceiling_cut_is_named_as_partial_with_the_count_it_kept()
+    {
+        var runner = new FullOutputRunner(4_096, complete: false);
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var context = new ToolContext("session", workspace)
+        {
+            ScratchDirectory = Path.Combine(workspace, ".forge", "context", "_work", "session"),
+        };
+
+        var result = await shell.InvokeAsync(Call("dotnet build"), context, CancellationToken.None);
+
+        var lines = result.Content.Split('\n');
+        Assert.StartsWith("full output (partial, 4096 bytes kept): .forge/context/_work/session/shell/", lines[^2]);
+        Assert.EndsWith("/stdout.log", lines[^2]);
+    }
 }
