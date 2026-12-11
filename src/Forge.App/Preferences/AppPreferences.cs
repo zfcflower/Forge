@@ -106,19 +106,13 @@ internal sealed class AppPreferences : ObservableObject
     /// <summary>The largest column a ruler may mark; beyond it the ruler would never be reached by a sane line.</summary>
     public const int MaxEditorColumnRuler = 400;
 
-    /// <summary>The three TextMate theme tokens: follow the UI, always light, always dark.</summary>
-    public const string EditorThemeAuto = "auto";
-    public const string EditorThemeLight = "light";
-    public const string EditorThemeDark = "dark";
-    public const string DefaultEditorTheme = EditorThemeAuto;
-
     // Settings the settings pages read. They all live here so a new page only reads them and adds its own section.
     public const int MinAgentsMaxParallelSubAgents = 1;
     public const int MaxAgentsMaxParallelSubAgents = 16;
     public const int DefaultAgentsMaxParallelSubAgents = 4;
     public const bool DefaultOrchestrationEnabled = true;
     public const bool DefaultReviewToolEnabled = false;
-    public const bool DefaultStepReviewRequired = true;
+    public const bool DefaultStepReviewRequired = false;
     public const bool DefaultPlanApprovalRequired = false;
     public const bool DefaultReviewAutoFix = false;
 
@@ -140,20 +134,7 @@ internal sealed class AppPreferences : ObservableObject
     public const int MinPalettePerSourceLimit = 10;
     public const int MaxPalettePerSourceLimit = 500;
     public const int DefaultPalettePerSourceLimit = 50;
-    public const int MinChatToolImageThumbnailPixels = 64;
-    public const int MaxChatToolImageThumbnailPixels = 1024;
-    public const int DefaultChatToolImageThumbnailPixels = 256;
     public const bool DefaultChatToolImagesToModel = true;
-
-    /// <summary>How much of one command's output is kept, in kilobytes; clamped to [16, 4096] by the setter.</summary>
-    public const int MinToolsBashCaptureKilobytes = 16;
-    public const int MaxToolsBashCaptureKilobytes = 4096;
-    public const int DefaultToolsBashCaptureKilobytes = 512;
-
-    /// <summary>How many matching lines one search returns; clamped to [1, 10000].</summary>
-    public const int MinToolsGrepMaxResults = 1;
-    public const int MaxToolsGrepMaxResults = 10000;
-    public const int DefaultToolsGrepMaxResults = 1000;
 
     /// <summary>Directory names a search skips below the path it was given; the default covers the common build layouts.</summary>
     public static string DefaultToolsIgnoredDirectories => ToolOptions.DefaultIgnoredDirectoryText;
@@ -204,12 +185,9 @@ internal sealed class AppPreferences : ObservableObject
     public const int MinInspectorLogTailLines = 20;
     public const int MaxInspectorLogTailLines = 1000;
     public const int DefaultInspectorLogTailLines = 200;
-    public const int MinChatMermaidTimeoutMilliseconds = 500;
-    public const int MaxChatMermaidTimeoutMilliseconds = 30000;
-    public const int DefaultChatMermaidTimeoutMilliseconds = 2000;
-    public const int MinProjectsCloneTimeoutSeconds = 0;
+    public const int MinProjectsCloneTimeoutSeconds = 10;
     public const int MaxProjectsCloneTimeoutSeconds = 3600;
-    public const int DefaultProjectsCloneTimeoutSeconds = 0;
+    public const int DefaultProjectsCloneTimeoutSeconds = 120;
     public const string DefaultIdleArchiveScope = "automation";
     private static readonly string[] IdleArchiveScopeTokens = ["automation", "all"];
     public const string DefaultUpdatesCheckFrequency = "daily";
@@ -221,16 +199,12 @@ internal sealed class AppPreferences : ObservableObject
     // the repository index starts empty so a fresh profile only shows installed extensions and local zip installs.
     public const string DefaultUpdatesManifestUrl = "https://github.com/zfcflower/Forge/releases/download/manifest/updates.json";
     public const string DefaultExtensionRepositoryUrl = "";
-    public const string DefaultReviewMode = "subagent";
-    private static readonly string[] ReviewModeTokens = ["subagent", "manual"];
     public const string DefaultTerminalFontFamily = "";
-    public const double DefaultTerminalFontSize = 0;
     public const double MinTerminalFontSize = 8;
     public const double MaxTerminalFontSize = 32;
 
     /// <summary>One keymap override as <c>actionId|gesture</c> (wave W10e); the action id cannot contain the pipe.</summary>
     public const char KeymapOverrideSeparator = '|';
-    public const string DefaultPaletteExcludeDirectories = "";
     public const string DefaultChatMermaidDiagramTypes = "flowchart,sequence,state,class,er";
     public const string DefaultProjectsCloneDirectory = "";
 
@@ -281,7 +255,6 @@ internal sealed class AppPreferences : ObservableObject
     private int editorIndentationSize = DefaultEditorIndentationSize;
     private bool editorTabsToSpaces = true;
     private string editorColumnRulers = string.Empty;
-    private string editorTheme = DefaultEditorTheme;
     private int agentsMaxParallelSubAgents = DefaultAgentsMaxParallelSubAgents;
     private bool orchestrationEnabled = DefaultOrchestrationEnabled;
     private bool reviewToolEnabled = DefaultReviewToolEnabled;
@@ -294,10 +267,7 @@ internal sealed class AppPreferences : ObservableObject
     private int idleArchiveDays = DefaultIdleArchiveDays;
     private bool notificationPermissionReprompt = DefaultNotificationPermissionReprompt;
     private int palettePerSourceLimit = DefaultPalettePerSourceLimit;
-    private int chatToolImageThumbnailPixels = DefaultChatToolImageThumbnailPixels;
     private bool chatToolImagesToModel = DefaultChatToolImagesToModel;
-    private int toolsBashCaptureKilobytes = DefaultToolsBashCaptureKilobytes;
-    private int toolsGrepMaxResults = DefaultToolsGrepMaxResults;
     private string toolsIgnoredDirectories = DefaultToolsIgnoredDirectories;
     private int chatArtifactSpillChars = DefaultChatArtifactSpillChars;
     private int chatArtifactPreviewChars = DefaultChatArtifactPreviewChars;
@@ -313,7 +283,6 @@ internal sealed class AppPreferences : ObservableObject
     private int mcpToolSearchLimit = DefaultMcpToolSearchLimit;
     private int mcpStderrTailLines = DefaultMcpStderrTailLines;
     private int inspectorLogTailLines = DefaultInspectorLogTailLines;
-    private int chatMermaidTimeoutMilliseconds = DefaultChatMermaidTimeoutMilliseconds;
     private int projectsCloneTimeoutSeconds = DefaultProjectsCloneTimeoutSeconds;
     private string idleArchiveScope = DefaultIdleArchiveScope;
     private string updatesCheckFrequency = DefaultUpdatesCheckFrequency;
@@ -321,10 +290,8 @@ internal sealed class AppPreferences : ObservableObject
     private string updatesManifestUrl = DefaultUpdatesManifestUrl;
     private string extensionRepositoryUrl = DefaultExtensionRepositoryUrl;
     private IReadOnlyList<string> keymapOverrides = [];
-    private string reviewMode = DefaultReviewMode;
     private string terminalFontFamily = DefaultTerminalFontFamily;
-    private double terminalFontSize = DefaultTerminalFontSize;
-    private string paletteExcludeDirectories = DefaultPaletteExcludeDirectories;
+    private double? terminalFontSize;
     private string chatMermaidDiagramTypes = DefaultChatMermaidDiagramTypes;
     private string projectsCloneDirectory = DefaultProjectsCloneDirectory;
     private int codeScriptMaxConcurrentCalls = DefaultCodeScriptMaxConcurrentCalls;
@@ -464,9 +431,6 @@ internal sealed class AppPreferences : ObservableObject
     /// editor parses it with <see cref="ParseRulers"/>.
     /// </summary>
     public string EditorColumnRulers { get => editorColumnRulers; set => Set(ref editorColumnRulers, (value ?? string.Empty).Trim()); }
-
-    /// <summary>TextMate theme token: <c>auto</c> (default), <c>light</c> or <c>dark</c>; unknown tokens mean the default.</summary>
-    public string EditorTheme { get => editorTheme; set => Set(ref editorTheme, ThemeToken(value)); }
 
     /// <summary>
     /// Tools that start switched off until the user turns them on: the extension-authoring tools are rarely needed, and
@@ -688,13 +652,6 @@ internal sealed class AppPreferences : ObservableObject
         set => Set(ref palettePerSourceLimit, Math.Clamp(value, MinPalettePerSourceLimit, MaxPalettePerSourceLimit));
     }
 
-    /// <summary>Longest edge of a tool-result image thumbnail, in pixels (wave W4). Clamped to [<see cref="MinChatToolImageThumbnailPixels"/>, <see cref="MaxChatToolImageThumbnailPixels"/>].</summary>
-    public int ChatToolImageThumbnailPixels
-    {
-        get => chatToolImageThumbnailPixels;
-        set => Set(ref chatToolImageThumbnailPixels, Math.Clamp(value, MinChatToolImageThumbnailPixels, MaxChatToolImageThumbnailPixels));
-    }
-
     /// <summary>Whether images a tool returned are sent back to the model (wave W4).</summary>
     public bool ChatToolImagesToModel { get => chatToolImagesToModel; set => Set(ref chatToolImagesToModel, value); }
 
@@ -702,20 +659,6 @@ internal sealed class AppPreferences : ObservableObject
     /// Whether every request carries one trailing line telling the model its own context usage and trigger line. On by
     /// default: the model then knows how much room is left instead of inferring it from truncated tool output.
     /// </summary>
-
-    /// <summary>Kilobytes of one command's output the model sees; the rest is dropped and the result says so.</summary>
-    public int ToolsBashCaptureKilobytes
-    {
-        get => toolsBashCaptureKilobytes;
-        set => Set(ref toolsBashCaptureKilobytes, Math.Clamp(value, MinToolsBashCaptureKilobytes, MaxToolsBashCaptureKilobytes));
-    }
-
-    /// <summary>Matching lines one search returns; past it the result reports how many matched in all.</summary>
-    public int ToolsGrepMaxResults
-    {
-        get => toolsGrepMaxResults;
-        set => Set(ref toolsGrepMaxResults, Math.Clamp(value, MinToolsGrepMaxResults, MaxToolsGrepMaxResults));
-    }
 
     /// <summary>Directory names a search skips below the path it was given (comma separated); the default covers the common build layouts.</summary>
     public string ToolsIgnoredDirectories
@@ -823,14 +766,7 @@ internal sealed class AppPreferences : ObservableObject
         set => Set(ref inspectorLogTailLines, Math.Clamp(value, MinInspectorLogTailLines, MaxInspectorLogTailLines));
     }
 
-    /// <summary>Longest one Mermaid diagram may take to render (wave W11). Clamped to [<see cref="MinChatMermaidTimeoutMilliseconds"/>, <see cref="MaxChatMermaidTimeoutMilliseconds"/>].</summary>
-    public int ChatMermaidTimeoutMilliseconds
-    {
-        get => chatMermaidTimeoutMilliseconds;
-        set => Set(ref chatMermaidTimeoutMilliseconds, Math.Clamp(value, MinChatMermaidTimeoutMilliseconds, MaxChatMermaidTimeoutMilliseconds));
-    }
-
-    /// <summary>Longest a clone may run; 0 means no timeout (wave W9). Clamped to [<see cref="MinProjectsCloneTimeoutSeconds"/>, <see cref="MaxProjectsCloneTimeoutSeconds"/>].</summary>
+    /// <summary>Longest a clone may run (wave W9). Clamped to [<see cref="MinProjectsCloneTimeoutSeconds"/>, <see cref="MaxProjectsCloneTimeoutSeconds"/>].</summary>
     public int ProjectsCloneTimeoutSeconds
     {
         get => projectsCloneTimeoutSeconds;
@@ -867,21 +803,17 @@ internal sealed class AppPreferences : ObservableObject
         }
     }
 
-    /// <summary>How a plan step is reviewed: <c>subagent</c> (one Reviewer pass) or <c>manual</c>. An unknown token means the default.</summary>
-    public string ReviewMode { get => reviewMode; set => Set(ref reviewMode, Token(value, ReviewModeTokens, DefaultReviewMode)); }
-
     /// <summary>Terminal font family override (wave W17a); empty follows <see cref="CodeFontFamily"/>.</summary>
     public string TerminalFontFamily { get => terminalFontFamily; set => Set(ref terminalFontFamily, Text(value, DefaultTerminalFontFamily)); }
 
-    /// <summary>Terminal font size override (wave W17a); 0 follows <see cref="CodeFontSize"/>, otherwise clamped to [8, 32]. NaN reads as the default, never persisted.</summary>
-    public double TerminalFontSize
+    /// <summary>Terminal font size override (wave W17a); null follows <see cref="CodeFontSize"/>, otherwise clamped to [8, 32]. A zero or NaN read from an old file means "follow", never a number to write back.</summary>
+    public double? TerminalFontSize
     {
         get => terminalFontSize;
-        set => Set(ref terminalFontSize, value <= 0 || double.IsNaN(value) ? 0 : Math.Clamp(value, MinTerminalFontSize, MaxTerminalFontSize));
+        set => Set(ref terminalFontSize, value is { } size && size > 0 && !double.IsNaN(size)
+            ? Math.Clamp(size, MinTerminalFontSize, MaxTerminalFontSize)
+            : null);
     }
-
-    /// <summary>Directories (comma or newline separated) the palette content search skips besides what <c>.gitignore</c> excludes (wave W3).</summary>
-    public string PaletteExcludeDirectories { get => paletteExcludeDirectories; set => Set(ref paletteExcludeDirectories, Text(value, DefaultPaletteExcludeDirectories)); }
 
     /// <summary>Mermaid diagram types that are rendered, comma separated; others stay source text (wave W11).</summary>
     public string ChatMermaidDiagramTypes { get => chatMermaidDiagramTypes; set => Set(ref chatMermaidDiagramTypes, Text(value, DefaultChatMermaidDiagramTypes)); }
@@ -989,7 +921,6 @@ internal sealed class AppPreferences : ObservableObject
             : DefaultEditorIndentationSize;
         editorTabsToSpaces = section.EditorTabsToSpaces ?? true;
         editorColumnRulers = (section.EditorColumnRulers ?? string.Empty).Trim();
-        editorTheme = ThemeToken(section.EditorTheme);
         agentsMaxParallelSubAgents = section.AgentsMaxParallelSubAgents is { } agentsMaxParallelSubAgentsLoaded
             ? Math.Clamp(agentsMaxParallelSubAgentsLoaded, MinAgentsMaxParallelSubAgents, MaxAgentsMaxParallelSubAgents)
             : DefaultAgentsMaxParallelSubAgents;
@@ -1012,16 +943,7 @@ internal sealed class AppPreferences : ObservableObject
         palettePerSourceLimit = section.PalettePerSourceLimit is { } palettePerSourceLimitLoaded
             ? Math.Clamp(palettePerSourceLimitLoaded, MinPalettePerSourceLimit, MaxPalettePerSourceLimit)
             : DefaultPalettePerSourceLimit;
-        chatToolImageThumbnailPixels = section.ChatToolImageThumbnailPixels is { } chatToolImageThumbnailPixelsLoaded
-            ? Math.Clamp(chatToolImageThumbnailPixelsLoaded, MinChatToolImageThumbnailPixels, MaxChatToolImageThumbnailPixels)
-            : DefaultChatToolImageThumbnailPixels;
         chatToolImagesToModel = section.ChatToolImagesToModel ?? DefaultChatToolImagesToModel;
-        toolsBashCaptureKilobytes = section.ToolsBashCaptureKilobytes is { } bashCaptureLoaded
-            ? Math.Clamp(bashCaptureLoaded, MinToolsBashCaptureKilobytes, MaxToolsBashCaptureKilobytes)
-            : DefaultToolsBashCaptureKilobytes;
-        toolsGrepMaxResults = section.ToolsGrepMaxResults is { } grepLoaded
-            ? Math.Clamp(grepLoaded, MinToolsGrepMaxResults, MaxToolsGrepMaxResults)
-            : DefaultToolsGrepMaxResults;
         toolsIgnoredDirectories = section.ToolsIgnoredDirectories ?? DefaultToolsIgnoredDirectories;
         chatArtifactSpillChars = section.ChatArtifactSpillChars is { } spillLoaded
             ? Math.Clamp(spillLoaded, MinChatArtifactSpillChars, MaxChatArtifactSpillChars)
@@ -1065,9 +987,6 @@ internal sealed class AppPreferences : ObservableObject
         inspectorLogTailLines = section.InspectorLogTailLines is { } inspectorLogTailLinesLoaded
             ? Math.Clamp(inspectorLogTailLinesLoaded, MinInspectorLogTailLines, MaxInspectorLogTailLines)
             : DefaultInspectorLogTailLines;
-        chatMermaidTimeoutMilliseconds = section.ChatMermaidTimeoutMilliseconds is { } chatMermaidTimeoutMillisecondsLoaded
-            ? Math.Clamp(chatMermaidTimeoutMillisecondsLoaded, MinChatMermaidTimeoutMilliseconds, MaxChatMermaidTimeoutMilliseconds)
-            : DefaultChatMermaidTimeoutMilliseconds;
         projectsCloneTimeoutSeconds = section.ProjectsCloneTimeoutSeconds is { } projectsCloneTimeoutSecondsLoaded
             ? Math.Clamp(projectsCloneTimeoutSecondsLoaded, MinProjectsCloneTimeoutSeconds, MaxProjectsCloneTimeoutSeconds)
             : DefaultProjectsCloneTimeoutSeconds;
@@ -1077,12 +996,10 @@ internal sealed class AppPreferences : ObservableObject
         updatesManifestUrl = Text(section.UpdatesManifestUrl, DefaultUpdatesManifestUrl);
         extensionRepositoryUrl = Text(section.ExtensionRepositoryUrl, DefaultExtensionRepositoryUrl);
         keymapOverrides = NormalizeKeymapOverrides(section.KeymapOverrides);
-        reviewMode = Token(section.ReviewMode, ReviewModeTokens, DefaultReviewMode);
         terminalFontFamily = Text(section.TerminalFontFamily, DefaultTerminalFontFamily);
-        terminalFontSize = section.TerminalFontSize is { } terminalFontSizeLoaded && !double.IsNaN(terminalFontSizeLoaded)
-            ? (terminalFontSizeLoaded <= 0 ? 0 : Math.Clamp(terminalFontSizeLoaded, MinTerminalFontSize, MaxTerminalFontSize))
-            : DefaultTerminalFontSize;
-        paletteExcludeDirectories = Text(section.PaletteExcludeDirectories, DefaultPaletteExcludeDirectories);
+        terminalFontSize = section.TerminalFontSize is { } terminalFontSizeLoaded && terminalFontSizeLoaded > 0
+            ? Math.Clamp(terminalFontSizeLoaded, MinTerminalFontSize, MaxTerminalFontSize)
+            : null;
         chatMermaidDiagramTypes = Text(section.ChatMermaidDiagramTypes, DefaultChatMermaidDiagramTypes);
         projectsCloneDirectory = Text(section.ProjectsCloneDirectory, DefaultProjectsCloneDirectory);
         codeScriptMaxConcurrentCalls = section.CodeScriptMaxConcurrentCalls is { } codeScriptMaxConcurrentCallsLoaded
@@ -1135,7 +1052,6 @@ internal sealed class AppPreferences : ObservableObject
             EditorIndentationSize = editorIndentationSize,
             EditorTabsToSpaces = editorTabsToSpaces,
             EditorColumnRulers = editorColumnRulers,
-            EditorTheme = editorTheme,
             AgentsMaxParallelSubAgents = agentsMaxParallelSubAgents,
             OrchestrationEnabled = orchestrationEnabled,
             ReviewToolEnabled = reviewToolEnabled,
@@ -1148,10 +1064,7 @@ internal sealed class AppPreferences : ObservableObject
             IdleArchiveDays = idleArchiveDays,
             NotificationPermissionReprompt = notificationPermissionReprompt,
             PalettePerSourceLimit = palettePerSourceLimit,
-            ChatToolImageThumbnailPixels = chatToolImageThumbnailPixels,
             ChatToolImagesToModel = chatToolImagesToModel,
-            ToolsBashCaptureKilobytes = toolsBashCaptureKilobytes,
-            ToolsGrepMaxResults = toolsGrepMaxResults,
             ToolsIgnoredDirectories = toolsIgnoredDirectories,
             ChatArtifactSpillChars = chatArtifactSpillChars,
             ChatArtifactPreviewChars = chatArtifactPreviewChars,
@@ -1167,7 +1080,6 @@ internal sealed class AppPreferences : ObservableObject
             McpToolSearchLimit = mcpToolSearchLimit,
             McpStderrTailLines = mcpStderrTailLines,
             InspectorLogTailLines = inspectorLogTailLines,
-            ChatMermaidTimeoutMilliseconds = chatMermaidTimeoutMilliseconds,
             ProjectsCloneTimeoutSeconds = projectsCloneTimeoutSeconds,
             IdleArchiveScope = idleArchiveScope,
             UpdatesCheckFrequency = updatesCheckFrequency,
@@ -1175,10 +1087,8 @@ internal sealed class AppPreferences : ObservableObject
             UpdatesManifestUrl = updatesManifestUrl,
             ExtensionRepositoryUrl = extensionRepositoryUrl,
             KeymapOverrides = keymapOverrides.Count == 0 ? null : [.. keymapOverrides],
-            ReviewMode = reviewMode,
             TerminalFontFamily = terminalFontFamily,
             TerminalFontSize = terminalFontSize,
-            PaletteExcludeDirectories = paletteExcludeDirectories,
             ChatMermaidDiagramTypes = chatMermaidDiagramTypes,
             ProjectsCloneDirectory = projectsCloneDirectory,
             CodeScriptMaxConcurrentCalls = codeScriptMaxConcurrentCalls,
@@ -1299,16 +1209,6 @@ internal sealed class AppPreferences : ObservableObject
         columns.Sort();
         return columns;
     }
-
-    /// <summary>Reads a theme token; a missing or unknown value means “follow the UI”.</summary>
-    internal static string ThemeToken(string? value) =>
-        value?.Trim().ToLowerInvariant() switch
-        {
-            EditorThemeLight => EditorThemeLight,
-            EditorThemeDark => EditorThemeDark,
-            _ => EditorThemeAuto,
-        };
-
     private static string[] NormalizeNames(IEnumerable<string>? names) =>
         names is null
             ? []
@@ -1491,8 +1391,6 @@ internal sealed class PreferencesSection
     [JsonPropertyName("editorColumnRulers")]
     public string? EditorColumnRulers { get; set; }
 
-    [JsonPropertyName("editorTheme")]
-    public string? EditorTheme { get; set; }
 
     [JsonPropertyName("agentsMaxParallelSubAgents")]
     public int? AgentsMaxParallelSubAgents { get; set; }
@@ -1536,17 +1434,11 @@ internal sealed class PreferencesSection
     [JsonPropertyName("palettePerSourceLimit")]
     public int? PalettePerSourceLimit { get; set; }
 
-    [JsonPropertyName("chatToolImageThumbnailPixels")]
-    public int? ChatToolImageThumbnailPixels { get; set; }
 
     [JsonPropertyName("chatToolImagesToModel")]
     public bool? ChatToolImagesToModel { get; set; }
 
-    [JsonPropertyName("toolsBashCaptureKilobytes")]
-    public int? ToolsBashCaptureKilobytes { get; set; }
 
-    [JsonPropertyName("toolsGrepMaxResults")]
-    public int? ToolsGrepMaxResults { get; set; }
 
     [JsonPropertyName("toolsIgnoredDirectories")]
     public string? ToolsIgnoredDirectories { get; set; }
@@ -1593,8 +1485,6 @@ internal sealed class PreferencesSection
     [JsonPropertyName("inspectorLogTailLines")]
     public int? InspectorLogTailLines { get; set; }
 
-    [JsonPropertyName("chatMermaidTimeoutMilliseconds")]
-    public int? ChatMermaidTimeoutMilliseconds { get; set; }
 
     [JsonPropertyName("projectsCloneTimeoutSeconds")]
     public int? ProjectsCloneTimeoutSeconds { get; set; }
@@ -1619,8 +1509,6 @@ internal sealed class PreferencesSection
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string[]? KeymapOverrides { get; set; }
 
-    [JsonPropertyName("reviewMode")]
-    public string? ReviewMode { get; set; }
 
     [JsonPropertyName("terminalFontFamily")]
     public string? TerminalFontFamily { get; set; }
@@ -1628,8 +1516,6 @@ internal sealed class PreferencesSection
     [JsonPropertyName("terminalFontSize")]
     public double? TerminalFontSize { get; set; }
 
-    [JsonPropertyName("paletteExcludeDirectories")]
-    public string? PaletteExcludeDirectories { get; set; }
 
     [JsonPropertyName("chatMermaidDiagramTypes")]
     public string? ChatMermaidDiagramTypes { get; set; }

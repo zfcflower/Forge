@@ -20,15 +20,9 @@ internal static class ToolPreferences
                 preferences.ToolsBashTimeoutSeconds,
                 ToolOptions.MinShellTimeoutSeconds,
                 ToolOptions.MaxShellTimeoutSeconds),
-            // The fields are human-sized (kilobytes, result counts); the caps stay the tool's own hard limits.
-            ShellCaptureBytes = Math.Clamp(
-                preferences.ToolsBashCaptureKilobytes * 1024,
-                ToolOptions.MinShellCaptureBytes,
-                ToolOptions.MaxShellCaptureBytes),
-            GrepMaxResults = Math.Clamp(
-                preferences.ToolsGrepMaxResults,
-                ToolOptions.MinGrepMaxResults,
-                ToolOptions.MaxGrepMaxResults),
+            // The complete output of a command is kept on disk in full; this in-memory cap only bounds what the answer
+            // carries, so it is derived from the one inline budget the user edits rather than being a second dial.
+            ShellCaptureBytes = CaptureBytes(preferences),
             // One number for the inline answer budget: the read tool caps at it, and the loop spills anything longer (ls/
             // find/shell included) at the same point, so the user edits one setting instead of two that can disagree.
             ReadMaxChars = ReadMaxChars(preferences),
@@ -53,4 +47,16 @@ internal static class ToolPreferences
             ToolOptions.MinReadMaxChars,
             ToolOptions.MaxReadMaxChars);
     }
+    /// <summary>
+    /// How much of one command's output is buffered in memory, derived from the inline budget: 16 times it (a build log worth
+    /// keeping is far longer than one answer), clamped to [256 KiB, 4 MiB] so a tiny budget still keeps a usable tail and a
+    /// huge one cannot multiply the buffer of eight concurrent commands.
+    /// </summary>
+    internal static int CaptureBytes(AppPreferences preferences)
+    {
+        ArgumentNullException.ThrowIfNull(preferences);
+        var inline = ReadMaxChars(preferences);
+        return Math.Clamp(inline * 16, 256 * 1024, ToolOptions.MaxShellCaptureBytes);
+    }
+
 }

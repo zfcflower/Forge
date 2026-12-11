@@ -101,7 +101,6 @@ internal static class SettingsSectionIds
     public const string Provider = "provider";
     public const string Appearance = "appearance";
     public const string Editor = "editor";
-    public const string Terminal = "terminal";
     public const string Git = "git";
     public const string Notifications = "notifications";
     public const string Network = "network";
@@ -109,9 +108,6 @@ internal static class SettingsSectionIds
 
     /// <summary>The environment check: runtime, git and the extension-side components, each with what it costs and a way out.</summary>
     public const string Environment = "environment";
-
-    /// <summary>The four session-instrument sections: what a session can use and what it has used, read-only.</summary>
-    public const string Approvals = "approvals";
 
     public const string Skills = "skills";
 
@@ -138,10 +134,6 @@ internal static class SettingsSectionIds
     public const string Palette = "palette";
 
     /// <summary>File viewers: CSV, notebooks, images (wave W4).</summary>
-    public const string Files = "files";
-
-    /// <summary>The resource inspector (wave W8).</summary>
-    public const string Inspector = "inspector";
 
     /// <summary>Cloning and creating projects (wave W9).</summary>
     public const string Projects = "projects";
@@ -158,7 +150,6 @@ internal static class SettingsSectionIds
     /// <summary>The editor sits between the language choice and the terminal: it is a display choice like appearance, not a tool.</summary>
     public const int EditorOrder = 350;
 
-    public const int TerminalOrder = 400;
     public const int GitOrder = 500;
 
     /// <summary>The notification switch sits right after git: it is the one place a window-wide preference lives.</summary>
@@ -169,9 +160,6 @@ internal static class SettingsSectionIds
 
     /// <summary>Just before the paths diagnostics: what the machine provides, then where the app keeps its files.</summary>
     public const int EnvironmentOrder = 880;
-
-    /// <summary>The instrument sections sit after the extension host and before the paths diagnostics.</summary>
-    public const int ApprovalsOrder = 700;
 
     public const int SkillsOrder = 710;
 
@@ -185,11 +173,9 @@ internal static class SettingsSectionIds
     public const int PromptsOrder = 130;
 
     public const int AgentsOrder = 120;
-    public const int FilesOrder = 360;
     public const int PaletteOrder = 380;
     public const int ProjectsOrder = 510;
     public const int IdleArchiveOrder = 570;
-    public const int InspectorOrder = 740;
     public const int UpdatesOrder = 800;
 
     /// <summary>Keyboard shortcuts sit with the interface choices, right after appearance (wave W10e).</summary>

@@ -2,6 +2,7 @@ using Forge.App.Localization;
 using Forge.App.Preferences;
 using Forge.App.Services;
 using Forge.App.ViewModels;
+using Forge.App.ViewModels.Settings;
 using Forge.Approval;
 using Forge.HostClient;
 using Forge.Plugin.Sdk;
@@ -15,7 +16,7 @@ namespace Forge.App.Approval;
 /// snapshot on the UI thread - and a host that is missing or not running is shown as exactly that, never as "no
 /// extensions".
 /// </summary>
-internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDisposable
+internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDisposable, Preferences.IReloadableSettingsSection
 {
     private readonly IExtensionsAdmin? admin;
     private readonly IExtensionHostState host;
@@ -40,8 +41,10 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         Func<string, CancellationToken, Task<bool>> openPendingCard,
         IApprovalDispatcher dispatcher,
         AppPreferences? preferences = null,
-        HttpClient? repositoryHttp = null)
+        HttpClient? repositoryHttp = null,
+        string? approvalsDatabasePath = null)
     {
+        Approvals = new ApprovalsRecordsViewModel(approvalsDatabasePath);
         this.admin = admin;
         this.host = host ?? throw new ArgumentNullException(nameof(host));
         this.openPendingCard = openPendingCard ?? throw new ArgumentNullException(nameof(openPendingCard));
@@ -59,6 +62,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
 
         host.Changed += OnHostChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
+        Approvals.Reload();
     }
 
     public RangeObservableCollection<InstalledExtensionViewModel> Installed { get; } = [];
@@ -70,6 +74,15 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
     public AsyncRelayCommand RefreshCommand { get; }
 
     public AsyncRelayCommand BrowseRepositoryCommand { get; }
+
+    /// <summary>
+    /// The approval records of every plugin version: read-only, and shown under the three blocks above because this page is
+    /// where plugins are approved, disabled and removed.
+    /// </summary>
+    public ApprovalsRecordsViewModel Approvals { get; }
+
+    /// <summary>Re-reads what the page shows when it is selected: the approval records here, the host snapshot by its own command.</summary>
+    public void Reload() => Approvals.Reload();
 
     public string InstalledTitle => ExtensionsStrings.ExtensionsSettingsInstalled;
 
@@ -410,6 +423,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         disposed = true;
         host.Changed -= OnHostChanged;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
+        Approvals.Dispose();
         foreach (var row in Repository)
         {
             // The section is going away (the shell is closing): an install still running must not finish into a

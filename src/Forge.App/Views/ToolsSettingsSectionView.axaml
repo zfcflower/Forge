@@ -54,25 +54,17 @@
         <TextBlock Classes="caption"
                    TextWrapping="Wrap"
                    Text="{Binding [codeMode.settings.concurrencyHint], Source={x:Static loc:Loc.Instance}}" />
-        <Grid ColumnDefinitions="180,*,Auto" Margin="0,9,0,3">
+        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
           <TextBlock Classes="label"
                      VerticalAlignment="Center"
                      Text="{Binding [codeMode.settings.innerResultChars], Source={x:Static loc:Loc.Instance}}" />
+          <!-- The floor is the session's inline output limit, so a value that would not run cannot be typed in. -->
           <NumericUpDown Grid.Column="1"
                          Minimum="{Binding MinCodeScriptInnerResultChars}"
                          Maximum="{Binding MaxCodeScriptInnerResultChars}"
                          Value="{Binding CodeScriptInnerResultChars, Mode=TwoWay}"
                          AutomationProperties.AutomationId="settings-code-inner-result-chars"
                          AutomationProperties.Name="{Binding [codeMode.settings.innerResultChars], Source={x:Static loc:Loc.Instance}}" />
-          <!-- What runs when the field is raised to the session's inline output limit: the number above is the dial, this is
-               the bound. Hidden while they agree, so an untouched page stays quiet. -->
-          <TextBlock Grid.Column="2"
-                     Classes="caption"
-                     Margin="12,0,0,0"
-                     VerticalAlignment="Center"
-                     AutomationProperties.AutomationId="settings-code-inner-result-chars-effective"
-                     IsVisible="{Binding CodeScriptInnerResultCharsRaised}"
-                     Text="{Binding CodeScriptInnerResultCharsEffective}" />
         </Grid>
         <TextBlock Classes="caption"
                    TextWrapping="Wrap"
@@ -96,28 +88,6 @@
            session host is built (artifact spill and preview). -->
       <StackPanel Spacing="6">
         <TextBlock Classes="h2" Text="{Binding LimitsTitle}" />
-        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
-          <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding BashCaptureLabel}" />
-          <NumericUpDown Grid.Column="1"
-                         Minimum="{Binding MinBashCaptureKilobytes}"
-                         Maximum="{Binding MaxBashCaptureKilobytes}"
-                         Increment="16"
-                         Value="{Binding BashCaptureKilobytes, Mode=TwoWay}"
-                         AutomationProperties.AutomationId="settings-bash-capture"
-                         AutomationProperties.Name="{Binding BashCaptureLabel}" />
-        </Grid>
-        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding BashCaptureHint}" />
-        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
-          <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding GrepResultsLabel}" />
-          <NumericUpDown Grid.Column="1"
-                         Minimum="{Binding MinGrepResults}"
-                         Maximum="{Binding MaxGrepResults}"
-                         Increment="100"
-                         Value="{Binding GrepMaxResults, Mode=TwoWay}"
-                         AutomationProperties.AutomationId="settings-grep-results"
-                         AutomationProperties.Name="{Binding GrepResultsLabel}" />
-        </Grid>
-        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding GrepResultsHint}" />
         <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
           <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding IgnoredDirectoriesLabel}" />
           <TextBox Grid.Column="1"
@@ -149,6 +119,17 @@
                          AutomationProperties.Name="{Binding PreviewLabel}" />
         </Grid>
         <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding PreviewHint}" />
+        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
+          <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding InspectorTailLinesLabel}" />
+          <NumericUpDown Grid.Column="1"
+                         Minimum="{Binding MinInspectorTailLines}"
+                         Maximum="{Binding MaxInspectorTailLines}"
+                         Increment="50"
+                         Value="{Binding InspectorTailLines, Mode=TwoWay}"
+                         AutomationProperties.AutomationId="inspector-tail-lines"
+                         AutomationProperties.Name="{Binding InspectorTailLinesLabel}" />
+        </Grid>
+        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding InspectorTailLinesHint}" />
       </StackPanel>
       <Separator Margin="0,4,0,0" />
       <!-- Wave W17a: how the terminal looks and which shell it starts. The font fields follow the code font of the appearance
@@ -177,7 +158,7 @@
                      VerticalAlignment="Center"
                      Text="{Binding [terminal.settings.fontSize], Source={x:Static loc:Loc.Instance}}" />
           <NumericUpDown Grid.Column="1"
-                         Minimum="0"
+                         Minimum="8"
                          Maximum="{Binding MaxTerminalFontSize}"
                          Value="{Binding TerminalFontSize, Mode=TwoWay}"
                          AutomationProperties.AutomationId="settings-terminal-font-size"
@@ -219,6 +200,48 @@
                          AutomationProperties.AutomationId="settings-terminal-scrollback"
                          AutomationProperties.Name="{Binding [terminal.settings.scrollback], Source={x:Static loc:Loc.Instance}}" />
         </Grid>
+        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
+          <TextBlock Classes="label"
+                     VerticalAlignment="Center"
+                     Text="{Binding [tools.shell.path], Source={x:Static loc:Loc.Instance}}" />
+          <TextBox Grid.Column="1"
+                   Classes="mono"
+                   HorizontalAlignment="Stretch"
+                   Text="{Binding ToolsShellPath, Mode=TwoWay}"
+                   AutomationProperties.AutomationId="settings-tools-shell-path"
+                   AutomationProperties.Name="{Binding [tools.shell.path], Source={x:Static loc:Loc.Instance}}" />
+        </Grid>
+        <TextBlock Classes="caption"
+                   TextWrapping="Wrap"
+                   Text="{Binding [tools.shell.pathHint], Source={x:Static loc:Loc.Instance}}" />
+        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
+          <TextBlock Classes="label"
+                     VerticalAlignment="Center"
+                     Text="{Binding [tools.shell.ripgrep], Source={x:Static loc:Loc.Instance}}" />
+          <TextBox Grid.Column="1"
+                   Classes="mono"
+                   HorizontalAlignment="Stretch"
+                   Text="{Binding ToolsRipgrepPath, Mode=TwoWay}"
+                   AutomationProperties.AutomationId="settings-tools-ripgrep-path"
+                   AutomationProperties.Name="{Binding [tools.shell.ripgrep], Source={x:Static loc:Loc.Instance}}" />
+        </Grid>
+        <TextBlock Classes="caption"
+                   TextWrapping="Wrap"
+                   Text="{Binding [tools.shell.ripgrepHint], Source={x:Static loc:Loc.Instance}}" />
+        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
+          <TextBlock Classes="label"
+                     VerticalAlignment="Center"
+                     Text="{Binding [tools.shell.timeout], Source={x:Static loc:Loc.Instance}}" />
+          <NumericUpDown Grid.Column="1"
+                         Minimum="{Binding MinBashTimeoutSeconds}"
+                         Maximum="{Binding MaxBashTimeoutSeconds}"
+                         Value="{Binding BashTimeoutSeconds, Mode=TwoWay}"
+                         AutomationProperties.AutomationId="settings-tools-bash-timeout"
+                         AutomationProperties.Name="{Binding [tools.shell.timeout], Source={x:Static loc:Loc.Instance}}" />
+        </Grid>
+        <TextBlock Classes="caption"
+                   TextWrapping="Wrap"
+                   Text="{Binding [tools.shell.timeoutHint], Source={x:Static loc:Loc.Instance}}" />
         <TextBlock Classes="caption"
                    TextWrapping="Wrap"
                    Text="{Binding [terminal.settings.hint], Source={x:Static loc:Loc.Instance}}" />

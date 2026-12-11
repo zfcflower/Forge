@@ -27,26 +27,19 @@ internal static class ViewerSettingsComposition
         // options: both are read when a document or a row is built, so a change in the settings page applies to the next one.
         // Bound here, before the first window opens; a host without preferences keeps the built-in defaults.
         FilePreviewSettings.Current = new FilePreviewSettings(preferences);
-        ToolImageSettings.ThumbnailEdge = () => preferences.ChatToolImageThumbnailPixels;
 
-        // Wave W11: a Mermaid block is built by the Markdown renderer and cannot be handed the preferences, so the two values it
-        // reads are projections of the live preferences, like the thumbnail edge above.
+        // Wave W11: a Mermaid block is built by the Markdown renderer and cannot be handed the preferences, so the whitelist it
+        // reads is a projection of the live preference. The render timeout is a constant, not a setting.
         MermaidSettings.DiagramTypes = () => preferences.ChatMermaidDiagramTypes;
-        MermaidSettings.TimeoutMilliseconds = () => preferences.ChatMermaidTimeoutMilliseconds;
 
         // The section bodies come from this module's own views: SectionViewTemplate is the one data template App.axaml keeps
         // for the waves' settings sections, so registering the factory here is what replaced editing that frozen file.
-        SectionViewTemplate.Register<FilesSettingsSectionViewModel>(static () => new FilesSettingsSectionView());
+        SectionViewTemplate.Register<EditorSettingsSectionViewModel>(static () => new EditorSettingsSectionView());
 
         // The chat settings (tool images, Mermaid) are a block of the merged `agents` page, registered by the runtime module.
 
-        // The files section: what the rich viewer parses (CSV rows, notebook output, image size limit).
-        settings.Add(new SettingsSection(
-            SettingsSectionIds.Files,
-            PreviewStrings.Keys.FilesPreviewSettingsSectionTitle,
-            SettingsSectionIds.FilesOrder,
-            new FilesSettingsSectionViewModel(preferences),
-            SettingsGroups.Interface,
-            "IconEye"));
+        // The file-preview limits are a block of the editor section, whose body is a view of this module: the section itself is
+        // registered by the composition root, its view here where the files view lives.
+
     }
 }

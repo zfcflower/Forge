@@ -272,33 +272,6 @@ internal static class PaletteSources
         return false;
     }
 
-    /// <summary>
-    /// The directory names of the <c>paletteExcludeDirectories</c> setting: a list separated by ',', ';', a line break or a
-    /// tab, each entry trimmed, deduplicated case-insensitively and sorted; an empty entry is dropped, so a trailing comma
-    /// is not an error. Lives with <see cref="IsExcluded"/> because the two are the two halves of one rule.
-    /// </summary>
-    public static IReadOnlyList<string> ParseDirectoryNames(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return [];
-        }
-
-        var names = new List<string>(4);
-        foreach (var part in value.Split([',', ';', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (part.Length == 0 || names.Contains(part, StringComparer.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            names.Add(part);
-        }
-
-        names.Sort(StringComparer.OrdinalIgnoreCase);
-        return names;
-    }
-
     /// <summary>The badge word of a symbol kind, at the granularity the list needs.</summary>
     public static string SymbolKindBadge(SymbolKind kind) => kind switch
     {

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Forge.Abstractions;
 using Forge.App.Composition;
+using Forge.Approval;
 using Forge.App.Localization;
 using Forge.App.Notifications;
 using Forge.App.Preferences;
@@ -72,7 +73,8 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
             OpenPendingCardAsync,
             Queue.Dispatcher,
             preferences,
-            repositoryHttp);
+            repositoryHttp,
+            Path.Combine(paths.HostDataDirectory, ApprovalStore.FileName));
 
         if (host is not null && host.Status == HostStatus.Running)
         {

@@ -121,14 +121,10 @@ internal sealed class ProjectCreationService
     }
 
     /// <summary>
-    /// The clone timeout the setting asks for: <c>0</c> means no timeout, spelled <see cref="Timeout.InfiniteTimeSpan"/>
-    /// because a <c>null</c> <see cref="GitCloneOptions.Timeout"/> means "the git layer's default" (two minutes) — the
-    /// opposite of what the setting says.
+    /// The clone timeout the setting asks for. Always a real bound: a clone that never ends is a stuck workspace, and the
+    /// preference's own range (10-3600 seconds) is what keeps it useful.
     /// </summary>
-    public TimeSpan CloneTimeout =>
-        preferences.ProjectsCloneTimeoutSeconds > 0
-            ? TimeSpan.FromSeconds(preferences.ProjectsCloneTimeoutSeconds)
-            : Timeout.InfiniteTimeSpan;
+    public TimeSpan CloneTimeout => TimeSpan.FromSeconds(preferences.ProjectsCloneTimeoutSeconds);
 
     /// <summary>
     /// The folder name a clone suggests: the last path segment of the URL without a trailing slash, a query or the

@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using Forge.App.Approval;
-using Forge.App.Composition;
 using Forge.App.Localization;
 using Forge.App.Services;
 using Forge.Approval;
@@ -113,27 +112,26 @@ internal abstract class InstrumentSettingsSectionViewModel : ObservableObject, I
     }
 }
 
-/// <summary>The <c>approvals</c> section: every plugin version the approval engine has a record for.</summary>
-internal sealed class ApprovalsSettingsSectionViewModel(AppComposition composition) : InstrumentSettingsSectionViewModel
+/// <summary>
+/// The read-only approval records block of the <c>extensions</c> page: every plugin version the approval engine has a record
+/// for. It was a section of its own until the page that approves and revokes plugins started showing them too.
+/// </summary>
+internal sealed class ApprovalsRecordsViewModel(string? databasePath) : InstrumentSettingsSectionViewModel
 {
     protected override string HintText => InstrumentsStrings.SettingsApprovalsHint;
 
-    public override void Reload()
-    {
-        var databasePath = composition.ApprovalsDatabasePath;
-        _ = LoadAsync(databasePath);
-    }
+    public override void Reload() => _ = LoadAsync(databasePath);
 
-    private async Task LoadAsync(string? databasePath)
+    private async Task LoadAsync(string? path)
     {
         IReadOnlyList<PluginRecord> records;
         var unavailable = false;
         try
         {
-            records = string.IsNullOrWhiteSpace(databasePath)
+            records = string.IsNullOrWhiteSpace(path)
                 ? []
                 : await BackgroundRead
-                    .RunAsync(token => ApprovalStore.ListReadOnlyAsync(databasePath, token), CancellationToken.None)
+                    .RunAsync(token => ApprovalStore.ListReadOnlyAsync(path, token), CancellationToken.None)
                     .ConfigureAwait(true);
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException

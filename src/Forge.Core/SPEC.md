@@ -47,7 +47,7 @@ Agent 循环、模型提供商、提示词合成、SubAgent 调度与会话存�
 - 请求的令牌估算用 `ApproximateTokenCounter`(拉丁/代码/空白每字符 2 单位、CJK 每字符 5 单位,8 单位 = 1 token),与分批预算同一口径;真实用量在应答回来后经 `Settle` 校正,所以估算偏差只影响一两个请求的提前等待,不会累积。
 - **一轮没有请求数上限**;`NoEvidenceTurnLimit`(默认 3,0 关闭)连续无新证据时先提示、再正常收尾。取舍与"没有新证据"的两种形状见 `forge-core-loop`「一轮没有请求数上限」。不靠按请求数截断:该停的是"原地打转",不是"做了很多步"。
 - Artifact 阈值、keepRecent 默认值与摘要文件清单的两个字符预算(4000/8000)都未经使用验证(前两项现分别由 `preferences.chatArtifactSpillChars`/`ChatArtifactPreviewChars` 与 `compaction.keepRecentTurns` 覆盖);清单预算没有设置项,按长会话实测再调。
-- 评审方式已接线（`git` 分区）：`reviewMode` = `subagent`（默认）/ `manual`。步骤完成前由步骤门禁与 `request_review` 守门，评审结论被步骤完成门禁读取并持久化到 `step_review_verdicts`，计划面板按步骤只读显示它。
+- 评审没有“方式”开关：谁发起谁评审——Agent 发起走 Reviewer 子 Agent，人发起就是自己在评审面板看，人批准也写同一份结论。步骤完成前的门禁只在会话持有 `request_review` 时成立；评审结论持久化到 `step_review_verdicts`，计划面板按步骤只读显示它。自动重评只由 `reviewAutoRereview` 一个开关决定。
 - 分批预算按 4 字符/token 折算,对中文等高密度文本偏乐观,0.6 的窗口份额是余量;旧 Turn Context 的合并依赖摘要模型遵从指令,代码只保证正式标题不叠加。
 - Tavily 的 Bearer 认证方式未经实测。
 - Exa 公共 MCP 的匿名限额与可用性未量化实测(已实调成功);其文本区块格式与 DeepSeek Search 的字段映射未经长期验证,DeepSeek 的 Bearer 鉴权也未实测(无密钥)。

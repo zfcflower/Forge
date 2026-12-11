@@ -6,7 +6,7 @@ using Forge.App.ViewModels.Preview;
 namespace Forge.App.Settings;
 
 /// <summary>
-/// The <c>files</c> settings section (<see cref="SettingsSectionIds.Files"/>): the three limits the file viewer reads.
+/// The file-preview block at the end of the <c>editor</c> section: the three limits the file viewer reads.
 /// Edits <see cref="AppPreferences"/> directly, so every change applies to the next preview and is persisted by the
 /// preferences store's debounce. The image limit is edited in MiB: the byte preference is divided on the way out and
 /// multiplied on the way in.

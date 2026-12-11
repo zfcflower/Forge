@@ -54,25 +54,6 @@
     <Grid ColumnDefinitions="150,*" Margin="0,9,0,3">
       <TextBlock Classes="label"
                  VerticalAlignment="Center"
-                 Text="{Binding [git.settings.reviewMode], Source={x:Static loc:Loc.Instance}}" />
-      <ComboBox Grid.Column="1"
-                ItemsSource="{Binding ReviewModes}"
-                SelectedItem="{Binding SelectedReviewMode, Mode=TwoWay}"
-                AutomationProperties.AutomationId="git-review-mode"
-                AutomationProperties.Name="{Binding [git.settings.reviewMode], Source={x:Static loc:Loc.Instance}}">
-        <ComboBox.ItemTemplate>
-          <DataTemplate x:DataType="git:GitReviewModeOption">
-            <TextBlock Text="{Binding Label}" />
-          </DataTemplate>
-        </ComboBox.ItemTemplate>
-      </ComboBox>
-    </Grid>
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [git.settings.reviewModeHint], Source={x:Static loc:Loc.Instance}}" />
-    <Grid ColumnDefinitions="150,*" Margin="0,9,0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
                  Text="{Binding [git.settings.reviewDiffChars], Source={x:Static loc:Loc.Instance}}" />
       <NumericUpDown Grid.Column="1"
                      Minimum="1000"

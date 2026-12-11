@@ -50,7 +50,7 @@
     <value>对话</value>
   </data>
   <data name="agents.review.intro" feature="agentSettings" xml:space="preserve">
-    <value>评审是让一个独立的评审会话检查 Agent 做完的改动。下面四项互相独立；步骤门禁（评审通过、验证非空才允许标为完成）是固定的，不受这些开关影响。</value>
+    <value>评审是让一个独立的评审会话检查 Agent 做完的改动。下面几项互相独立;步骤门禁(评审通过、验证非空才允许标为完成)只在提供评审工具时成立——工具关掉就没有结论可取,完成也不受门禁约束。</value>
   </data>
   <data name="agents.review.tool" feature="agentSettings" xml:space="preserve">
     <value>提供评审工具</value>
@@ -1056,9 +1056,6 @@
     <value>无法撤销：文件已不存在。</value>
   </data>
 
-  <data name="chat.settings.thumbnailEdge" feature="chat" xml:space="preserve">
-    <value>工具图片缩略图最长边（像素）</value>
-  </data>
   <data name="chat.settings.sendToolImages" feature="chat" xml:space="preserve">
     <value>把工具图片发送给模型</value>
   </data>
@@ -1077,11 +1074,8 @@
   <data name="chat.settings.mermaidTypesPicker" feature="chat" xml:space="preserve">
     <value>点一行选中或取消；未选中的类型按普通代码块显示。</value>
   </data>
-  <data name="chat.settings.mermaidTimeout" feature="chat" xml:space="preserve">
-    <value>Mermaid 渲染超时（毫秒）</value>
-  </data>
   <data name="chat.settings.hint" feature="chat" xml:space="preserve">
-    <value>缩略图只约束会话记录里显示时解码的大小，从不重新编码已存储的图片；此开关只决定模型是否收到这些图片，记录始终照常显示。</value>
+    <value>缩略图只约束会话记录里显示时解码的大小,从不重新编码已存储的图片;此开关只决定模型是否收到这些图片,记录始终照常显示。</value>
   </data>
   <data name="chat.selection.copy" feature="chat" xml:space="preserve">
     <value>复制</value>
@@ -1105,11 +1099,8 @@
   <data name="codeMode.settings.innerResultChars" feature="codeMode" xml:space="preserve">
     <value>单次调用结果上限</value>
   </data>
-  <data name="codeMode.settings.innerResultCharsEffective" feature="codeMode" xml:space="preserve">
-    <value>实际生效 {0:N0}</value>
-  </data>
   <data name="codeMode.settings.innerResultCharsHint" feature="codeMode" xml:space="preserve">
-    <value>脚本内一次 Tools.Call 的结果最多多少字符(500–400000),超出部分被截断。它只能往上抬:低于会话的内联输出上限(「Inline output limit (read / spill)」那行)时不生效——脚本里的 read/grep 本来就按那个上限分页,再砍一刀等于把同一段文本砍两次,而脚本没有 artifact 可以把剩下那段读回来。</value>
+    <value>脚本内一次 Tools.Call 的结果最多多少字符(500–400000),超出部分被截断。控件下限就是会话的内联输出上限:脚本里的 read/grep 本来就按那个上限分页,再砍一刀等于把同一段文本砍两次,而脚本没有 artifact 可以把剩下那段读回来。只有一个数,也填不进不会生效的值。</value>
   </data>
   <data name="codeMode.settings.tools" feature="codeMode" xml:space="preserve">
     <value>可见工具名单</value>
@@ -1345,18 +1336,6 @@
   </data>
   <data name="editor.settings.rulersHint" feature="editor" xml:space="preserve">
     <value>以逗号分隔的列号，例如 80,120；留空不显示。</value>
-  </data>
-  <data name="editor.settings.theme" feature="editor" xml:space="preserve">
-    <value>语法着色主题</value>
-  </data>
-  <data name="editor.settings.theme.auto" feature="editor" xml:space="preserve">
-    <value>跟随界面</value>
-  </data>
-  <data name="editor.settings.theme.light" feature="editor" xml:space="preserve">
-    <value>始终亮色</value>
-  </data>
-  <data name="editor.settings.theme.dark" feature="editor" xml:space="preserve">
-    <value>始终暗色</value>
   </data>
   <data name="editor.menu.label" feature="editor" xml:space="preserve">
     <value>编辑器选项</value>
@@ -1983,18 +1962,6 @@
   </data>
   <data name="git.settings.reviewHint" feature="git" xml:space="preserve">
     <value>request_review 交给评审者的材料上限：diff 字符数（1000–500000，超出会截断并注明）、列出的提交行数（5–500）、文件行数（20–2000），以及意图、步骤说明、关注点、提交标题与限定路径列表各自保留的字符数（200–20000）；改动对下一次评审生效。</value>
-  </data>
-  <data name="git.settings.reviewMode" feature="git" xml:space="preserve">
-    <value>评审方式</value>
-  </data>
-  <data name="git.settings.reviewMode.subagent" feature="git" xml:space="preserve">
-    <value>子 Agent 评审</value>
-  </data>
-  <data name="git.settings.reviewMode.manual" feature="git" xml:space="preserve">
-    <value>人工</value>
-  </data>
-  <data name="git.settings.reviewModeHint" feature="git" xml:space="preserve">
-    <value>评审方式决定谁来评审：子 Agent 评审每次起一个只读的 Reviewer 跑一遍 request_review，人工则由自己检查。改动对下一次评审生效。</value>
   </data>
   <data name="git.settings.platform" feature="git" xml:space="preserve">
     <value>托管平台</value>
@@ -4939,12 +4906,6 @@
   <data name="palette.settings.limitHint" feature="palette" xml:space="preserve">
     <value>每个来源最多列出多少条（{0}–{1}）；超出时列表会说明只显示了前几条。</value>
   </data>
-  <data name="palette.settings.exclude" feature="palette" xml:space="preserve">
-    <value>内容搜索排除的目录</value>
-  </data>
-  <data name="palette.settings.excludeHint" feature="palette" xml:space="preserve">
-    <value>逗号分隔的目录名，在任意层级匹配；留空表示只遵循 .gitignore。</value>
-  </data>
   <data name="plan.title" feature="plan" xml:space="preserve">
     <value>计划</value>
   </data>
@@ -5569,7 +5530,7 @@
     <value>克隆超时(秒)</value>
   </data>
   <data name="settings.projects.timeoutHint" feature="projectCreation" xml:space="preserve">
-    <value>超过这个时长未完成的克隆会被中止;0 表示不限制。</value>
+    <value>超过这个时长未完成的克隆会被中止(10–3600 秒,默认 120)。</value>
   </data>
   <data name="settings.projects.directoryLabel" feature="projectCreation" xml:space="preserve">
     <value>默认目录</value>
@@ -6798,9 +6759,6 @@
   <data name="resources.agent.child" feature="resourceInspector" xml:space="preserve">
     <value>子 Agent</value>
   </data>
-  <data name="resources.settings.title" feature="resourceInspector" xml:space="preserve">
-    <value>资源与命令</value>
-  </data>
   <data name="resources.settings.hint" feature="resourceInspector" xml:space="preserve">
     <value>“资源”窗口列出当前会话的自动化 Agent、MCP 服务器以及工具和提示词占用的上下文;运行中的命令在转录里展开时显示输出尾部。</value>
   </data>
@@ -7721,7 +7679,7 @@
     <value>字号</value>
   </data>
   <data name="terminal.settings.fontsHint" feature="terminal" xml:space="preserve">
-    <value>两项都留空或写 0 时跟随外观分区的代码字体；字号单独填时取 8–32。</value>
+    <value>字段留空即跟随外观分区的代码字体;单独填字号取 8–32。</value>
   </data>
   <data name="terminal.settings.shell" feature="terminal" xml:space="preserve">
     <value>Shell 程序</value>
@@ -7813,17 +7771,23 @@
   <data name="tools.limits.section" feature="toolsLimits" xml:space="preserve">
     <value>上下文占用</value>
   </data>
-  <data name="tools.limits.bashCapture" feature="toolsLimits" xml:space="preserve">
-    <value>shell 捕获上限（KB）</value>
+  <data name="tools.shell.path" feature="instruments" xml:space="preserve">
+    <value>shell 工具的 Shell 程序</value>
   </data>
-  <data name="tools.limits.bashCaptureHint" feature="toolsLimits" xml:space="preserve">
-    <value>一次命令保留的输出量，超出部分丢弃并在结果里标注。默认 512。调小省上下文，调大排查更完整；一次构建日志可能吃掉整轮预算。</value>
+  <data name="tools.shell.pathHint" feature="instruments" xml:space="preserve">
+    <value>脚本模式命令用的 shell;留空用平台默认(Windows 上 pwsh,其次 cmd;其余平台 /bin/bash,其次 /bin/sh)。与上面的终端不同,这里决定模型跑命令用哪个 shell。</value>
   </data>
-  <data name="tools.limits.grepResults" feature="toolsLimits" xml:space="preserve">
-    <value>grep 结果上限（行）</value>
+  <data name="tools.shell.ripgrep" feature="instruments" xml:space="preserve">
+    <value>ripgrep 可执行文件</value>
   </data>
-  <data name="tools.limits.grepResultsHint" feature="toolsLimits" xml:space="preserve">
-    <value>一次搜索返回的匹配行数上限，超出部分被截断并报出命中总数。默认 1000。</value>
+  <data name="tools.shell.ripgrepHint" feature="instruments" xml:space="preserve">
+    <value>可选的 ripgrep 路径,用来加速 grep;留空用内置搜索引擎。</value>
+  </data>
+  <data name="tools.shell.timeout" feature="instruments" xml:space="preserve">
+    <value>命令超时(秒)</value>
+  </data>
+  <data name="tools.shell.timeoutHint" feature="instruments" xml:space="preserve">
+    <value>一次 shell 调用最长能跑多久;模型可以在单次调用里要求更短。</value>
   </data>
   <data name="tools.limits.ignoredDirectories" feature="toolsLimits" xml:space="preserve">
     <value>搜索跳过的目录</value>
@@ -7962,7 +7926,7 @@
     <value>更新清单地址</value>
   </data>
   <data name="updates.settings.manifestUrlHint" feature="updates" xml:space="preserve">
-    <value>一个 JSON 清单，描述每个渠道的最新版本与安装包。留空会关闭更新检查。改动对下一次检查生效。</value>
+    <value>一个描述各渠道最新版本与安装包的 JSON 清单,由发布这个版本的构建决定;更新检查只读它,不能改指向。</value>
   </data>
   <data name="updates.settings.frequency" feature="updates" xml:space="preserve">
     <value>自动检查</value>

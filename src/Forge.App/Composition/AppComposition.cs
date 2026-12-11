@@ -421,13 +421,13 @@ internal sealed class AppComposition : IAsyncDisposable
         var settings = new SettingsSections();
         var appearance = AppearanceFeature.Create(preferences.Current, settings);
 
-        // The editor section edits the live editor settings, which write through to the preferences and are persisted by
-        // the store's debounce. The section's body is the settings object itself (App.axaml has its data template).
+        // The editor section edits the live editor settings (which write through to the preferences, persisted by the store's
+        // debounce) and shows the file viewers' limits under them: both answer how this app reads and draws a file.
         settings.Add(new SettingsSection(
             SettingsSectionIds.Editor,
             EditorStrings.Keys.EditorSettingsTitle,
             SettingsSectionIds.EditorOrder,
-            EditorSettings.Current,
+            new Settings.EditorSettingsSectionViewModel(preferences.Current),
             SettingsGroups.Interface,
             "IconEdit"));
 
@@ -969,16 +969,9 @@ internal sealed class AppComposition : IAsyncDisposable
         composition.Automations = automations;
         settings.Add(AutomationComposition.Section(automations, projects, sessions, composition.AutomationUi));
 
-        // The four instrument sections: the click target of each counter in the session strip. They read the composition
+        // The three instrument sections: the click target of each counter in the session strip. They read the composition
         // lazily (on the settings page opening), so they are registered here, still inside the composition root, once the
-        // instance they read exists.
-        settings.Add(new SettingsSection(
-            SettingsSectionIds.Approvals,
-            InstrumentsStrings.Keys.SettingsApprovalsTitle,
-            SettingsSectionIds.ApprovalsOrder,
-            new ApprovalsSettingsSectionViewModel(composition),
-            SettingsGroups.Agent,
-            "IconShieldCheck"));
+        // instance they read exists. The approval records are the extensions page's block.
         settings.Add(new SettingsSection(
             SettingsSectionIds.Skills,
             InstrumentsStrings.Keys.SettingsSkillsTitle,
