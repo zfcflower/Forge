@@ -6371,48 +6371,6 @@
   <data name="questions.notify.body" feature="questions" xml:space="preserve">
     <value>{0}:{1}</value>
   </data>
-  <data name="rateLimit.settings.title" feature="rateLimit" xml:space="preserve">
-    <value>按提供商限速</value>
-  </data>
-  <data name="rateLimit.settings.hint" feature="rateLimit" xml:space="preserve">
-    <value>这些是本地预算：请求先在本地排队，而不是等提供商拒绝。每个提供商各有一份独立预算，一个慢的提供商不会占掉另一个的额度；默认值很宽松，只用来防止失控的循环在一秒里烧掉整分钟的额度。响应头里报出真实限额后，本地预算会自动收紧到那个数——所以只有想比提供商更严格时才需要改这里。改动对下一次请求就生效，不需要重启。</value>
-  </data>
-  <data name="rateLimit.settings.enabled" feature="rateLimit" xml:space="preserve">
-    <value>启用本地限速</value>
-  </data>
-  <data name="rateLimit.settings.enabledHint" feature="rateLimit" xml:space="preserve">
-    <value>关掉后请求不再经过本地预算，只受提供商自己的拒绝约束，自动恢复的间隔也一并失效。</value>
-  </data>
-  <data name="rateLimit.settings.requests" feature="rateLimit" xml:space="preserve">
-    <value>每提供商请求/分钟</value>
-  </data>
-  <data name="rateLimit.settings.requestsHint" feature="rateLimit" xml:space="preserve">
-    <value>1 到 100000，默认 600。一分钟的普通对话只有几十次请求，所以默认值给得很宽；子 Agent 的并发扇出是最容易撞上它的情况。</value>
-  </data>
-  <data name="rateLimit.settings.tokens" feature="rateLimit" xml:space="preserve">
-    <value>每提供商令牌/分钟</value>
-  </data>
-  <data name="rateLimit.settings.tokensHint" feature="rateLimit" xml:space="preserve">
-    <value>1000 到 1000000000，默认 4000000。按令牌算，不按字符算；发出前先按估算额度扣，答案回来后再按真实用量对账。上下文被缓存时一分钟很容易过百万，所以默认值高于任何公开档位。</value>
-  </data>
-  <data name="rateLimit.settings.automationGap" feature="rateLimit" xml:space="preserve">
-    <value>自动恢复间隔（秒）</value>
-  </data>
-  <data name="rateLimit.settings.automationGapHint" feature="rateLimit" xml:space="preserve">
-    <value>同一个提供商两次自动恢复之间至少隔这么久，0 到 600 秒，默认 10 秒；0 表示不间隔。</value>
-  </data>
-  <data name="rateLimit.settings.overrides" feature="rateLimit" xml:space="preserve">
-    <value>每个提供商自己的额度</value>
-  </data>
-  <data name="rateLimit.settings.requestsColumn" feature="rateLimit" xml:space="preserve">
-    <value>请求/分钟</value>
-  </data>
-  <data name="rateLimit.settings.tokensColumn" feature="rateLimit" xml:space="preserve">
-    <value>令牌/分钟</value>
-  </data>
-  <data name="rateLimit.settings.inheritHint" feature="rateLimit" xml:space="preserve">
-    <value>留空 = 继承上面的全局值</value>
-  </data>
   <data name="rateLimit.waiting" feature="rateLimit" xml:space="preserve">
     <value>本地限流：等待 {0} 恢复额度，约 {1} 秒</value>
   </data>

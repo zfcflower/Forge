@@ -163,43 +163,39 @@
 - 四个等级决定等级条颜色与停留时长：`Info` 4 秒、`Success` 4 秒、`Warning` 6 秒、`Error` **不自动关闭**（常驻到用户点卡片右上角的 ×）；两行文本（标题说“发生了什么”，正文给“哪一次/为什么”），都进 `Strings.Notifications.cs`。
 - Toast：最新在最上、最多 5 条；同 key 合并成一条并计数 `×N`（key 缺省是“等级 + 标题 + 正文”，重复到来重启计时）；到时先 `IsLeaving` 淡出下滑 180 ms 再移除；浮层与堆栈不带底色、不接收指针，**只有常驻的 `Error` 卡片可点**（× 关闭，正文四行被截断时悬停看全文）；卡片外框与壳上的卡片同档——`RadiusMd`(8) 圆角 + 1 px 描边 + 一枚阴影，描边与阴影在裁剪层外，左缘 3 px 等级条被圆角裁口；集合与计时只在 UI 线程动，`NotifyAsync` 可从任意线程调用。
 - 窗口在最小化或没有 Forge 窗口在前台时才算后台。释放幂等：就地停计时器与字典，只在 UI 线程清空绑定集合。
-- 通知权限引导（14f）：`INotificationPermissionGuide`（`NotApplicable`/`Unknown`/`Granted`/`Denied`）；`SendTestAsync` 真发一条测试通知并把状态落成 Granted/Denied；`OpenSettingsAsync` 打开平台页面（Windows `ms-settings:notifications`、macOS 通知偏好），Linux/NotApplicable 返回 false。设置分区 `notification-permission` 提供状态、发送测试、打开系统设置、`notificationPermissionReprompt`（再次提示）。
+- 通知权限引导（14f）：`INotificationPermissionGuide`（`NotApplicable`/`Unknown`/`Granted`/`Denied`）；`SendTestAsync` 真发一条测试通知并把状态落成 Granted/Denied；`OpenSettingsAsync` 打开平台页面（Windows `ms-settings:notifications`、macOS 通知偏好），Linux/NotApplicable 返回 false。通知页（`notifications`）在总开关下面提供同一块：状态、发送测试、打开系统设置、`notificationPermissionReprompt`（再次提示）。
 - 接入点（每条都带稳定去重 key）：手动提交成功（标题“已提交”，正文是提交主题）、回合/发送失败、提供商未配置、检查点失败、附件拒绝、图片拒绝、读文件失败与文件级上限、换模型后附件阻塞、步骤提交被拒、fetch/pull/push 成功（`Success`，标题按动词）与失败（`Error`）、Git 状态重读失败（`Warning`）、自动评审交接失败、扩展宿主失败、MCP 服务器失败、模型列表拉取失败、`settings.json` 回落默认、启动或数据库初始化失败、项目列表读取失败、移除会话收尾重试失败、终端非零退出、文件保存失败、LSP 应用失败、评审保存失败、审批卡开始等待用户。
 - 不接：生命周期对话框里当场可见的失败、上下文压缩、插话/排队回执、折叠与高亮降级、语言/模型切换、TODO 步骤提交成功、会话回复到货与子 Agent 结束（成功、失败、停止一样——只靠标签与树行的未读点与状态点）。
 
 ## 7.12 设置窗口
 
 - 独立窗口，1040×760，最小 720×480，`BorderOnly` + `WindowShell` 的 40px 标题行；左侧分区导航恒为 240 DIP，按 `AGENT` / `界面` / `系统` 三组排（每行图标来自 `Resources/Icons.axaml`，图标与名字一起显示），右侧正文里一个按选中分区的 `ContentControl`；默认选中 `provider`。左栏没有收起档，标题行也就不再有折叠按钮。
-- 26 个分区（按 order）：
+- 22 个分区（按 order）；用户要求的合并让 `rate-limit`、`notification-permission`、`language`、`paths`、`web` 五个分区消失，各自并入下表的某一页：
 
 | 分区 id | 分组 | 内容 |
 |---|---|---|
-| `provider` 100 | AGENT | 提供商、密钥、模型目录、默认上下文窗口、缓存寿命、模型可见性（模型窗口首列）、内置 Agent 默认、压缩设置 |
-| `rate-limit` 115 | AGENT | 本地限速开关、请求/令牌预算、自动化间隔、每提供商覆盖 |
+| `provider` 100 | AGENT | 模型目录、已连接/自定义/内置提供商、密钥与缓存寿命、模型可见性（模型窗口首列）；账号用量在会话的资源窗口，默认上下文窗口/压缩/内置 Agent 默认在 `agents`，限速没有设置项 |
 | `agents` 120 | AGENT | 合并页“对话与子 Agent”：子 Agent 并发上限（1–16）；评审四项（提供评审工具、完成步骤必须评审通过、评审意见自动修复、自动修复轮数上限 1–10），每项带作用说明；对话块（工具图片缩略图长边、是否把工具结果图片发给模型、Mermaid 图类型（多选）与渲染超时） |
 | `prompts` 130 | AGENT | 命令/Agent/内置提示词的编辑、复制、追加、还原 |
-| `web` 140 | AGENT | 搜索后端（exa/tavily/deepseek/brave/searxng/无，默认 exa；可用项前置绿点）、SearXNG 地址、允许私网 |
 | `automations` 150 | AGENT | 自动化定义与运行历史 |
-| `appearance` 200 | 界面 | 主题模式（系统/浅色/深色）、界面/代码字体（可多选的回退链）与字号 |
+| `appearance` 200 | 界面 | 常规设置：语言（跟随系统 / 中文 / English）、主题模式（系统/浅色/深色）、界面/代码字体（可多选的回退链）与字号 |
 | `keymap` 210 | 界面 | 21 个可重绑动作、冲突检测、恢复默认 |
-| `language` 300 | 界面 | 跟随系统 / 中文 / English |
 | `editor` 350 | 界面 | 编辑器显示开关、缩进、主题等默认值 |
 | `files` 360 | 界面 | CSV 预览行数、`.ipynb` 输出段上限、图片预览上限 |
 | `palette` 380 | 界面 | 每个来源结果上限、排除目录 |
 | `git` 500 | 界面 | 拉取策略、网络超时、评审方式、提交后自动评审、检查轮询与上限、`gh` 路径、评审包上限 |
 | `projects` 510 | 界面 | 克隆超时、默认克隆目录 |
-| `notifications` 550 | 系统 | 通知总开关 |
-| `notification-permission` 560 | 系统 | 通知权限状态、发送测试、打开系统设置、再次提示 |
+| `notifications` 550 | 系统 | 通知总开关，以及系统权限状态、发送测试、打开系统设置、再次提示 |
 | `idle-archive` 570 | 系统 | 自动归档开关、闲置天数（1–365）、范围 |
 | `network` 580 | 系统 | DNS、代理、绕过、测试 |
 | `extensions` 600 | 系统 | 已安装扩展、待审批项 |
 | `approvals` 700 | AGENT | 审批库记录（只读） |
 | `skills` 710 | AGENT | 技能页：按来源分组为卡片（组名在卡外左上角，卡片浅色底），每个技能有总开关与行末集合 chip（常规会话 / 主 Agent / Worker / Scout / …），可加入/移除技能目录（加入在独立窗口里多选） |
 | `mcp` 720 | AGENT | MCP 服务器管理（增删改、启停、测试、导入、资源浏览器） |
-| `tools` 730 | AGENT | 工具权限（工作区授权/全部授权）、产品工具目录与开关（与是否打开会话无关；某会话实际注册了什么看资源窗口）、`run_code` 三个旋钮、终端组（shell/参数/字体/回滚） |
+| `tools` 730 | AGENT | 工具权限（工作区授权/全部授权）、产品工具目录与开关（与是否打开会话无关；某会话实际注册了什么看资源窗口）、`run_code` 三个旋钮、终端组（shell/参数/字体/回滚）、Web 工具（搜索后端、SearXNG 地址、允许私网） |
 | `inspector` 740 | 界面 | 资源窗口（工具输出尾部行数） |
 | `updates` 800 | 系统 | 更新地址/频率/渠道、检查、下载、安装并重启 |
-| `paths` 900 | 系统 | 数据根与常规工作区等路径信息 |
+| `environment` 880 | 系统 | 运行时环境：依赖自检与安装、已下载依赖的清理，页底是路径与服务（数据根、工作区、宿主、插件等） |
 
 - 后加波次不改设置页本身：每个功能在自己的 `Composition/<Feature>Composition.cs` 里 `Settings.Add(...)`，并用 `SectionViewTemplate.Register<TViewModel>(factory)` 挂视图（显式工厂，AOT 安全）。
 

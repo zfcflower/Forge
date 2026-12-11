@@ -39,10 +39,10 @@ public static class ChatProviderPipeline
 /// retry loop itself lives in <see cref="RetryingChatProvider"/>; this only places it in the pipeline.
 /// <para>
 /// It also charges the provider's local budget, through the limiter it was given: the shell passes
-/// <see cref="ProviderRateLimiter.Shared"/> (the one the user's numbers are published into) explicitly, and a null limiter
-/// means no budget at all, so a caller never inherits process-wide state. Retry is the outermost middleware and therefore the only place that sees every
-/// attempt (including the retries it decides on), which is exactly where a per-request budget belongs; putting it inside the
-/// endpoint would charge once for a request that was sent three times.
+/// <see cref="ProviderRateLimiter.Shared"/> (whose numbers are the ones providers reported on the wire) explicitly, and a null
+/// limiter means no budget at all, so a caller never inherits process-wide state. Retry is the outermost middleware and
+/// therefore the only place that sees every attempt (including the retries it decides on), which is exactly where a
+/// per-request budget belongs; putting it inside the endpoint would charge once for a request that was sent three times.
 /// </para>
 /// </summary>
 public sealed class RetryMiddleware : IChatProviderMiddleware

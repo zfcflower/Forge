@@ -17,15 +17,12 @@ public enum RateLimitDecision
 
     /// <summary>The bucket is empty and adds nothing back (a window with no reset time). Waiting would never end.</summary>
     NeverRefills,
-
-    /// <summary>The local budget is switched off; nothing was charged.</summary>
-    Disabled,
 }
 
 /// <summary>
 /// The per-provider request and token budget every model request is acquired from before it leaves, plus the spacing of
-/// automated resumes. One instance serves the whole process (<see cref="Shared"/> is the one the shell publishes the user's
-/// settings into); a caller may build its own with its own <see cref="TimeProvider"/>.
+/// automated resumes. One instance serves the whole process (<see cref="Shared"/>); a caller may build its own with its own
+/// <see cref="TimeProvider"/>.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -36,18 +33,16 @@ public enum RateLimitDecision
 /// "stopped".
 /// </para>
 /// <para>
-/// <b>Calibrated by the wire, not only by settings.</b> A provider that reports its own limits (<c>x-ratelimit-*</c>,
+/// <b>The wire is the policy.</b> There is nothing to configure: a provider that reports its own limits (<c>x-ratelimit-*</c>,
 /// Anthropic's <c>anthropic-ratelimit-requests-*</c>/<c>-tokens-*</c>, already parsed into <see cref="ProviderThrottle"/>) is
-/// telling us the truth about the account, which no setting can know: tier, plan, and what other clients of the same key have
-/// already spent. <see cref="Observe"/> adopts those numbers — ceiling, remaining and reset — so the local budget converges on
-/// the real one after the first response.
+/// telling us the truth about the account — tier, plan, and what other clients of the same key already spent — and
+/// <see cref="Observe"/> adopts those numbers (ceiling, remaining, reset). A provider that reports nothing is not limited
+/// locally at all: inventing a number would pace traffic the server never asked to have paced.
 /// </para>
 /// <para>
 /// <b>One budget per provider, not one for the process.</b> Two providers are two accounts and two throttle windows; sharing a
 /// budget between them would make one slow provider hold up an unrelated one, and would hide a per-account rejection behind a
-/// global number. The numbers come from one policy (<see cref="Publish"/>): global defaults, plus an optional per-provider
-/// override for a gateway the user knows is tighter. The ceiling a bucket enforces is the <em>lower</em> of the policy's number
-/// and the one the provider reported on the wire: a response can tighten the budget, never loosen what the user chose.
+/// global number.
 /// </para>
 /// <para>
 /// <b>What a refusal is not.</b> A spent <em>quota</em> (hours, days) is not this layer's business: it is classified by
@@ -57,63 +52,28 @@ public enum RateLimitDecision
 /// </remarks>
 public sealed class ProviderRateLimiter
 {
-    /// <summary>The process-wide limiter. Its policy is whatever the shell last published.</summary>
+    /// <summary>The process-wide limiter every provider of the shell is acquired from.</summary>
     public static ProviderRateLimiter Shared { get; } = new();
+
+    /// <summary>
+    /// The ladder that paces automated resumes of a provider that has reported no limit: the first waits 30 s after the
+    /// previous resume, the next 20 s, and from the third on 10 s. A provider that reports a minute limit is spaced by that
+    /// number instead (one request out of its own budget); a reported limit is never forgotten, so such a provider never
+    /// consults the ladder again.
+    /// </summary>
+    private static readonly TimeSpan[] AutomationLadder =
+    [
+        TimeSpan.FromSeconds(30),
+        TimeSpan.FromSeconds(20),
+        TimeSpan.FromSeconds(10),
+    ];
 
     private readonly ConcurrentDictionary<string, ProviderBuckets> buckets = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AutomationSlot> automationSlots = new(StringComparer.Ordinal);
     private readonly TimeProvider time;
-    private ProviderRateLimitPolicy policy;
 
     /// <param name="time">The clock; a caller may supply one it can move instead of waiting in real time.</param>
-    public ProviderRateLimiter(TimeProvider? time = null)
-    {
-        this.time = time ?? TimeProvider.System;
-        policy = ProviderRateLimitPolicy.Default;
-    }
-
-    /// <summary>The policy in force. Reading it is one volatile load; there is no lock on the request path.</summary>
-    public ProviderRateLimitPolicy Policy => Volatile.Read(ref policy);
-
-    /// <summary>
-    /// Publishes a new policy. Buckets that already exist are reconfigured in place — a lowered ceiling takes effect on the
-    /// next request, and credit already earned is kept up to the new ceiling — so a settings change reaches running sessions
-    /// without rebuilding any provider.
-    /// </summary>
-    public void Publish(ProviderRateLimitPolicy next)
-    {
-        ArgumentNullException.ThrowIfNull(next);
-        var normalized = next.Normalized();
-        Volatile.Write(ref policy, normalized);
-        foreach (var (providerId, entry) in buckets)
-        {
-            // Each bucket follows the ceilings of its own provider: an override that appears, changes or is removed has to reach
-            // the bucket that already exists, which is the whole point of reconfiguring in place instead of rebuilding providers.
-            Apply(providerId, entry, normalized);
-
-            // A settings change is the user's way out of a hold: whatever a rejected window or a stale reset left behind (a
-            // misread header can put a reset far in the future) ends here, and a still-real one is re-learned from the very
-            // next response.
-            entry.Hold.Release();
-        }
-    }
-
-    /// <summary>
-    /// Points one provider's buckets at the lower of the policy's ceilings and what the provider itself reported. The reported
-    /// numbers live beside the buckets, not in them, so a settings change cannot wash them out.
-    /// </summary>
-    private static void Apply(string providerId, ProviderBuckets entry, ProviderRateLimitPolicy current)
-    {
-        var (requests, tokens) = current.LimitsFor(providerId);
-        var effectiveRequests = Effective(requests, Volatile.Read(ref entry.ReportedRequests));
-        var effectiveTokens = Effective(tokens, Volatile.Read(ref entry.ReportedTokens));
-        entry.Requests.Configure(effectiveRequests, effectiveRequests / 60.0);
-        entry.Tokens.Configure(effectiveTokens, effectiveTokens / 60.0);
-    }
-
-    /// <summary>The binding ceiling: the lower of the two that exist, where zero (or no report) means "no limit from this side".</summary>
-    private static int Effective(int policyLimit, int reported) =>
-        reported <= 0 ? policyLimit : policyLimit <= 0 ? reported : Math.Min(policyLimit, reported);
+    public ProviderRateLimiter(TimeProvider? time = null) => this.time = time ?? TimeProvider.System;
 
     /// <summary>
     /// Asks permission for one request of <paramref name="requestTokens"/> estimated tokens. On
@@ -134,15 +94,9 @@ public sealed class ProviderRateLimiter
         ArgumentException.ThrowIfNullOrEmpty(providerId);
         retryAfter = TimeSpan.Zero;
         chargedTokens = 0;
-        var current = Policy;
-        if (!current.Enabled)
-        {
-            return RateLimitDecision.Disabled;
-        }
-
         // The hold is read first and the clock only when one was ever set: an unheld request pays a field read, not a
         // platform counter call.
-        var entry = Entry(providerId, current);
+        var entry = Entry(providerId);
         var hold = entry.Hold.Remaining();
         if (hold > TimeSpan.Zero)
         {
@@ -150,13 +104,9 @@ public sealed class ProviderRateLimiter
             return RateLimitDecision.Wait;
         }
 
-        // The ceilings this provider actually has: its own override where it has one, else the globals. Skipping a dimension is
-        // decided on those numbers, so an override of 0 really means "no limit here" rather than "whatever the global says".
-        // The ceilings that count are the lower of the policy's and the provider's own report, so a dimension the user left
-        // unlimited is still metered once the provider says it has a limit.
-        var (requestsPerMinute, tokensPerMinute) = current.LimitsFor(providerId);
-        requestsPerMinute = Effective(requestsPerMinute, Volatile.Read(ref entry.ReportedRequests));
-        tokensPerMinute = Effective(tokensPerMinute, Volatile.Read(ref entry.ReportedTokens));
+        // The ceilings are the ones this provider reported: a dimension it never reported is not metered at all.
+        var requestsPerMinute = Volatile.Read(ref entry.ReportedRequests);
+        var tokensPerMinute = Volatile.Read(ref entry.ReportedTokens);
         if (requestsPerMinute > 0)
         {
             var request = entry.Requests.Take(1, out retryAfter);
@@ -228,14 +178,13 @@ public sealed class ProviderRateLimiter
             return;
         }
 
-        var entry = Entry(providerId, Policy);
+        var entry = Entry(providerId);
         var hold = default(DateTimeOffset?);
         var sawRemaining = false;
         if (reading.Throttle is { } throttle)
         {
-            var (policyRequests, policyTokens) = Policy.LimitsFor(providerId);
-            Calibrate(entry.Requests, ref entry.ReportedRequests, policyRequests, throttle.RequestLimit, throttle.RequestRemaining, throttle.RequestResetAt, now, ref hold, ref sawRemaining);
-            Calibrate(entry.Tokens, ref entry.ReportedTokens, policyTokens, throttle.TokenLimit, throttle.TokenRemaining, throttle.TokenResetAt, now, ref hold, ref sawRemaining);
+            Calibrate(entry.Requests, ref entry.ReportedRequests, throttle.RequestLimit, throttle.RequestRemaining, throttle.RequestResetAt, now, ref hold, ref sawRemaining);
+            Calibrate(entry.Tokens, ref entry.ReportedTokens, throttle.TokenLimit, throttle.TokenRemaining, throttle.TokenResetAt, now, ref hold, ref sawRemaining);
         }
 
         // A rejected spending window is not this layer's to wait out, but its reset is a floor: nothing this account sends
@@ -258,9 +207,10 @@ public sealed class ProviderRateLimiter
     }
 
     /// <summary>
-    /// Reserves the provider's next slot for an automated resume and returns how long the caller must wait for it. This is the
-    /// spacing that used to live in the automation flow's own lock-protected dictionary, folded into this component so one
-    /// provider's automatic traffic is one budget instead of two unrelated ones.
+    /// Reserves the provider's next slot for an automated resume and returns how long the caller must wait for it. The spacing
+    /// is derived, never configured: a provider that reported a minute limit is spaced by one request out of that budget, and
+    /// one that reported nothing walks <see cref="AutomationLadder"/> (30 → 20 → 10 s) so a fleet of resumes still does not
+    /// arrive in the same instant.
     /// </summary>
     /// <remarks>
     /// A reservation, not a rate: each call moves the provider's next free moment one gap further, so three resumes reserved
@@ -270,46 +220,28 @@ public sealed class ProviderRateLimiter
     public TimeSpan ReserveAutomationSlot(string providerId)
     {
         ArgumentException.ThrowIfNullOrEmpty(providerId);
-        var current = Policy;
-        var gap = current.AutomationGap;
 
-        // The master switch covers the spacing too ("off" means every request is authorized without arithmetic, and the
-        // setting's own text says the automatic resume interval stops applying with it).
-        if (!current.Enabled || gap <= TimeSpan.Zero)
+        // The counters are already there for the request budget, so the derivation costs one more field read on a path that
+        // runs a handful of times an hour.
+        var reported = Volatile.Read(ref Entry(providerId).ReportedRequests);
+        var slot = automationSlots.GetOrAdd(providerId, CreateSlot);
+        if (reported > 0)
         {
-            return TimeSpan.Zero;
+            // One request out of the provider's own budget: 600/min is a hundred milliseconds, 10/min is six seconds.
+            return slot.Reserve(TimeSpan.FromSeconds(Math.Clamp(60.0 / reported, 1, 60)));
         }
 
-        return automationSlots.GetOrAdd(providerId, CreateSlot).Reserve(gap);
+        return slot.ReserveFromLadder(AutomationLadder);
     }
 
     /// <summary>Where one provider's two budgets and its hold live.</summary>
-    private ProviderBuckets Entry(string providerId, ProviderRateLimitPolicy current)
+    private ProviderBuckets Entry(string providerId)
     {
-        // Read before write: GetOrAdd's factory is a delegate that would capture the policy and allocate on every request,
-        // which is exactly what "0 bytes per acquire" rules out. Creation happens once per provider instead.
-        if (buckets.TryGetValue(providerId, out var existing))
-        {
-            return existing;
-        }
-
-        var (requestsPerMinute, tokensPerMinute) = current.LimitsFor(providerId);
-        var created = new ProviderBuckets(this, requestsPerMinute, tokensPerMinute);
-        if (!buckets.TryAdd(providerId, created))
-        {
-            return buckets[providerId];
-        }
-
-        // Publish writes the policy before it walks the buckets. A bucket built from the policy read above and added after
-        // that walk passed would keep the old ceilings; reading the policy again after the add closes the window: either the
-        // walk saw the bucket, or this read sees the new policy.
-        var latest = Policy;
-        if (!ReferenceEquals(latest, current))
-        {
-            Apply(providerId, created, latest);
-        }
-
-        return created;
+        // Read before write: GetOrAdd's factory would allocate on every request, which is exactly what "0 bytes per acquire"
+        // rules out. Both buckets start unlimited and are configured by the first response that reports a limit.
+        return buckets.TryGetValue(providerId, out var existing)
+            ? existing
+            : buckets.GetOrAdd(providerId, static (_, owner) => new ProviderBuckets(owner), this);
     }
 
     private AutomationSlot CreateSlot(string _) => new(time);
@@ -318,7 +250,6 @@ public sealed class ProviderRateLimiter
     private static void Calibrate(
         RateLimitBucket bucket,
         ref int reportedLimit,
-        int policyLimit,
         int? limit,
         int? remaining,
         DateTimeOffset? resetAt,
@@ -331,15 +262,13 @@ public sealed class ProviderRateLimiter
             return;
         }
 
-        // The reported limit is remembered and the bucket follows the lower of it and the policy's number: the wire may only
-        // tighten what the user set, never loosen it (a stricter ceiling typed on purpose must survive a server that says it
-        // would allow more). It is assumed to be a per-minute budget, which is what the header family means on the providers
-        // that send it. A remaining count without a limit still tells us what is left right now.
+        // The reported limit becomes the bucket's ceiling and its per-second refill: it is assumed to be a per-minute budget,
+        // which is what the header family means on the providers that send it. A remaining count without a limit still tells
+        // us what is left right now.
         if (limit is { } ceiling && ceiling > 0)
         {
             Volatile.Write(ref reportedLimit, ceiling);
-            var effective = Effective(policyLimit, ceiling);
-            bucket.Configure(effective, effective / 60.0);
+            bucket.Configure(ceiling, ceiling / 60.0);
         }
 
         if (remaining is { } left)
@@ -396,7 +325,8 @@ public sealed class ProviderRateLimiter
             }
 
             // Capped: a reset far in the future (a misread header, a weekly window) must not park the provider for days with no
-            // way out. After the cap the next request goes out and the server decides again; a settings change also clears it.
+            // way out. After the cap the next request goes out and the server decides again; a later reading that reports room
+            // left also releases it.
             if (delay > MaxHold)
             {
                 delay = MaxHold;
@@ -425,10 +355,11 @@ public sealed class ProviderRateLimiter
         /// <summary>The same for tokens.</summary>
         public int ReportedTokens;
 
-        public ProviderBuckets(ProviderRateLimiter owner, int requestsPerMinute, int tokensPerMinute)
+        public ProviderBuckets(ProviderRateLimiter owner)
         {
-            Requests = new RateLimitBucket(owner.time, requestsPerMinute, requestsPerMinute / 60.0);
-            Tokens = new RateLimitBucket(owner.time, tokensPerMinute, tokensPerMinute / 60.0);
+            // 0 = no limit: a provider nothing has been heard from is not paced locally.
+            Requests = new RateLimitBucket(owner.time, 0, 0);
+            Tokens = new RateLimitBucket(owner.time, 0, 0);
             Hold = new Hold(owner.time);
         }
 
@@ -446,6 +377,11 @@ public sealed class ProviderRateLimiter
     private sealed class AutomationSlot(TimeProvider time)
     {
         private long next;
+        private int ladder;
+
+        /// <summary>The next fallback gap: 30 s, 20 s, then 10 s for every resume after that.</summary>
+        public TimeSpan ReserveFromLadder(TimeSpan[] steps) =>
+            Reserve(steps[Math.Min(Interlocked.Increment(ref ladder) - 1, steps.Length - 1)]);
 
         public TimeSpan Reserve(TimeSpan gap)
         {

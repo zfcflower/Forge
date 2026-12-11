@@ -207,18 +207,6 @@ internal sealed class ProviderEntryDocument
     [JsonPropertyName("headers")]
     public Dictionary<string, string>? Headers { get; set; }
 
-    /// <summary>
-    /// This provider's own request ceiling, when its operator knows it is tighter than the global one. Absent means it
-    /// inherits the global number; 0 means no request limit for this provider.
-    /// </summary>
-    [JsonPropertyName("requestsPerMinute")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? RequestsPerMinute { get; set; }
-
-    /// <summary>This provider's own token ceiling; absent means it inherits the global number, 0 means no token limit.</summary>
-    [JsonPropertyName("tokensPerMinute")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? TokensPerMinute { get; set; }
 }
 
 /// <summary>

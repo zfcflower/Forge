@@ -90,37 +90,6 @@
           <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding MaxOutputHint}" />
         </StackPanel>
 
-        <!-- This endpoint's own ceilings. Empty inherits the global number from the provider page; 0 means "no limit here",
-             which is what a self-hosted gateway usually wants while a metered vendor keeps the global budget. -->
-        <StackPanel Spacing="4">
-          <TextBlock Classes="label" Text="{Binding [rateLimit.settings.overrides], Source={x:Static loc:Loc.Instance}}" />
-          <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
-            <StackPanel Grid.Column="0" Spacing="2">
-              <TextBlock Classes="caption"
-                         Text="{Binding [rateLimit.settings.requestsColumn], Source={x:Static loc:Loc.Instance}}" />
-              <NumericUpDown Value="{Binding RequestsPerMinute, Mode=TwoWay}"
-                             Minimum="{x:Static settings:ProviderEditorViewModel.MinRateLimitBound}"
-                             Maximum="{x:Static settings:ProviderEditorViewModel.MaxRequestsPerMinuteBound}"
-                             Increment="10"
-                             AutomationProperties.AutomationId="provider-editor-requests-per-minute"
-                             AutomationProperties.Name="{Binding [rateLimit.settings.requestsColumn], Source={x:Static loc:Loc.Instance}}" />
-            </StackPanel>
-            <StackPanel Grid.Column="1" Spacing="2">
-              <TextBlock Classes="caption"
-                         Text="{Binding [rateLimit.settings.tokensColumn], Source={x:Static loc:Loc.Instance}}" />
-              <NumericUpDown Value="{Binding TokensPerMinute, Mode=TwoWay}"
-                             Minimum="{x:Static settings:ProviderEditorViewModel.MinRateLimitBound}"
-                             Maximum="{x:Static settings:ProviderEditorViewModel.MaxTokensPerMinuteBound}"
-                             Increment="100000"
-                             AutomationProperties.AutomationId="provider-editor-tokens-per-minute"
-                             AutomationProperties.Name="{Binding [rateLimit.settings.tokensColumn], Source={x:Static loc:Loc.Instance}}" />
-            </StackPanel>
-          </Grid>
-          <TextBlock Classes="caption"
-                     TextWrapping="Wrap"
-                     Text="{Binding [rateLimit.settings.inheritHint], Source={x:Static loc:Loc.Instance}}" />
-        </StackPanel>
-
         <StackPanel Spacing="6" IsVisible="{Binding ShowsKey}">
           <TextBlock Classes="label" Text="{Binding KeyLabel}" />
           <CheckBox Content="{Binding KeyAsSecretText}"

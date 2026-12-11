@@ -28,8 +28,10 @@ public static partial class ProviderQuota
         "billing_hard_limit_reached",         // OpenAI: organization hard limit
         "credit balance is too low",          // Anthropic: 400 invalid_request_error
         "余额不足",                            // GLM / Zhipu, DeepSeek-CN: insufficient balance
-        "go usage limit error",               // GLM coding plan: the window is spent
-        "free usage limit error",             // GLM free tier
+        "go usage limit error",               // GLM coding plan: readable form of the error
+        "GoUsageLimitError",                  // the same as it arrives in `error.code` (no spaces, camel case)
+        "FreeUsageLimitError",                // GLM free tier, ditto
+        "free usage limit error",
         "monthly usage limit reached",        // DeepSeek/GLM monthly cap; the period wording alone is weaker
         "out of budget",                      // a gateway whose budget is a balance, not a window
         "subscription_sharing_usage_limit_exceeded",          // OpenAI: the plan's shared pool is spent
