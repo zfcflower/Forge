@@ -33,6 +33,12 @@
 | | `find` | 只读 | 遍历 + glob（`* ? [..] ** {a,b}`，与 `copy`/`grep` 同一套引擎；匹配基准是工作区根，域外起点用它自己的目录），列出多少由字符预算 `total_chars` 决定（默认 = 会话内联预算，条数硬上限 10000），`depth` 默认 16、上限 64，遵循完整 gitignore 语义；`include_ignored` 这一次不套忽略规则（`.git` 与链接照旧跳过） |
 | | `grep` | 只读 | 托管引擎（可选 ripgrep 加速），`glob` 收同一套模式（含 `{a,b}`），`include_ignored` 同 `find`，默认 100 条命中（工具常量，每次调用可用 `limit` 抬高，上限 10000），单文件 8 MiB，并发 `min(核数,8)`，正则 2 秒超时 |
 | | `shell` | 执行 | 先 Direct（参数向量、不经 shell），出现 shell 语法才走解释器；命令串的解析器是**平台的那个 shell**（Windows 上 `pwsh`，缺它时 `cmd.exe`；Unix 上 `bash`/`sh`），与工具名无关，多行或嵌套引号的命令应先写成文件；每流 512 KiB、默认超时 120 s（1–600）、全局并发 8；超时/取消杀整棵树；与内置工具重叠的命令照常运行并在结果里提示该用的工具，读（文件、git、网络）从不拒绝，写只在不持有 `write`/`edit` 时拒绝；只由只读命令和 `|` 组成的行（`cat`/`ls`/`grep`/`find`/`wc`/`diff`、PowerShell 的 `Get-ChildItem`/`Get-Content`/`Select-String` 等，可带通配符，但无重定向；`git`/`dotnet` 不算）按只读审批，工作区外也不出卡；网络命令（`curl`/`wget`/`ssh`/`scp` 等）收发都不出卡；git 只认自带子命令（别名与扩展拒绝）；读 git 与读 `gh`/`glab` 的 PR/检查/MR 命令对所有调用者开放，`gh pr|run|workflow|api` 与 `glab mr|issue|ci|api` 的写操作一律拒绝（出货是 App 的动作、合并是人的决定，shell 不是绕过去的路），git 写要求持有 `git_*` 工具，切分支与拉推仍归 `git_branch`/`git_sync`;只过滤管道输入的 `grep/head/tail` 放行；非廉价命令按工作区串行（等锁不计超时）；子进程的 `TMPDIR`/`TMP`/`TEMP` 指向本会话的 `.forge/context/_work/<sessionId>`，系统临时目录本身仍拒绝点名 |
+| | `repo_map` | 只读 | 目录骨架（每层标直属文件数，ignore 感知、有界）、构建入口（`*.slnx`/`*.sln`/`*.csproj`/`package.json` 等，只给路径不猜命令）、按扩展名的文件计数;被目录数上限或深度裁掉时分两种说法:前者说 narrow path——调大 `depth` 只会被同一个上限再丢一次 |
+| 代码智能 | `file_outline` | 只读 | 一个文件声明了什么:名字、种类、行号，按语言服务器的嵌套缩进;比整篇 `read` 便宜 |
+| | `find_symbol` | 只读 | 名字在哪声明（整仓)，精确到种类与所属类型，不含注释与字符串里的同名文本 |
+| | `hover` | 只读 | 这个位置上的符号是什么:类型、签名与服务器带的文档;编辑器里悬停一次就有的答案 |
+| | `goto_definition` | 只读 | 这个位置上的符号定义在哪 |
+| | `find_references` | 只读 | 谁在用它、改动的影响面，按路径与行号数值排序（协议不标哪条是声明，答案不声称) |
 | 会话 | `todo` | 读/写按参数 | 6 种操作：`list`/`add`/`update`/`remove`/`promote`/`plan_summary_get`；写操作先确认条目属于本会话；计划摘要随 `add`/`update` 的 `plan_summary` 写入 |
 | | `set_title` | 写 | 仅在会话首轮可命名；用户改名永久优先，只写 `sessions.title_source`，不动分支与目录 |
 | | `ask_user` | 只读 | 仅在宿主提供问题处理器时注册；问题卡（关于/选项/自由文本/选项补充）；支持多选 min/max |

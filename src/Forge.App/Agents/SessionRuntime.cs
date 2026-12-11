@@ -236,8 +236,8 @@ internal sealed record AgentRuntimeServices(
     public ITool? RepoMap { get; set; }
 
     /// <summary>
-    /// The five code-intelligence tools (<c>file_outline</c>, <c>find_symbol</c>, <c>goto_definition</c>,
-    /// <c>find_references</c>, <c>diagnostics</c>), which ask the editor's language servers the questions a lexical search
+    /// The five code-intelligence tools (<c>file_outline</c>, <c>find_symbol</c>, <c>hover</c>, <c>goto_definition</c>,
+    /// <c>find_references</c>), which ask the editor's language servers the questions a lexical search
     /// cannot answer. Empty without the composition root, or when the session's workspace has no language with a server at
     /// all — a tool that could only report "no server" is worse than no tool, because its definition is still bytes of the
     /// cached prefix.

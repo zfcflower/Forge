@@ -261,7 +261,7 @@ public static class ToolGroups
 
 /// <summary>
 /// The five code-intelligence tools' names, in the order they are offered: what a file declares, where a name is declared,
-/// where a numbered place comes from and who else uses it, and what one file fails to compile. One list because three
+/// what a place is (its type and signature), where that place comes from, and who else uses it. One list because three
 /// readers must agree — the built-in agent whitelists (<c>Forge.Core.Prompts.BuiltInAgents</c>), the <c>tools</c> page that
 /// has to show a switch for each (<c>ToolCatalog</c>), and the factory that builds them — and a stale copy in any of them
 /// would drop a tool from one reader only.
@@ -270,11 +270,11 @@ public static class CodeToolNames
 {
     public const string FileOutline = "file_outline";
     public const string FindSymbol = "find_symbol";
+    public const string Hover = "hover";
     public const string GotoDefinition = "goto_definition";
     public const string FindReferences = "find_references";
-    public const string Diagnostics = "diagnostics";
 
-    public static IReadOnlyList<string> All { get; } = [FileOutline, FindSymbol, GotoDefinition, FindReferences, Diagnostics];
+    public static IReadOnlyList<string> All { get; } = [FileOutline, FindSymbol, Hover, GotoDefinition, FindReferences];
 }
 
 public interface ITool
