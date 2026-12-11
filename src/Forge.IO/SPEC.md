@@ -11,23 +11,24 @@ parent: forge-architecture
 
 ## Rules
 
-- **R1** 覆盖已有文件只经 `AtomicFile`(同目录临时文件 → fsync → 改名覆盖);只读目标在改名前拒绝,不重试。
-- **R2** `AtomicJsonStore` 读到损坏内容抛 `InvalidDataException`,绝不当作空状态。
-- **R3** 写路径只经 `WorkspacePath.Resolve` 校验,解析链接后必须落在工作区内(获准的域外调用除外);`~` 展开为主目录(`~user` 报错);`read`/`ls`/`find`/`grep` 不设界。
-- **R4** 可选字符串参数的空白等于省略;参数错误转成 `IsError` 结果,只有取消外抛。
-- **R5** `edit` 只接受唯一匹配(或 `replace_all`),失败时文件不变;`write`/`edit`/`append` 落盘的就是模型给的字节(行尾原样),只有 BOM 与 UTF-16 编码仍按原文件处理。
-- **R6** `write` 覆盖已存在文件前,本 Agent 须有与磁盘一致的记录**且已读全该文件**(分页区间累加覆盖到末行);身份(长度+mtime)变了而内容哈希相同仍算一致,只读一半就整份覆盖被拒。
-- **R7** `delete`/`move` 永不作用于工作区根、主目录本身与 `.git`(含其下),获准的域外调用也一样。
-- **R8** 进程参数永远是向量;内存只留头尾并标注 `[… output cut: N bytes …]`,有 scratch 时完整流写盘并给路径(每流 64 MiB);超时与取消杀整棵进程树。
+- **R1** 覆盖已有文件只经 `AtomicFile`(同目录临时文件 → fsync → 改名);只读目标改名前拒绝,不重试。
+- **R2** `AtomicJsonStore` 读到损坏内容抛 `InvalidDataException`,不当空状态。
+- **R3** 写路径只经 `WorkspacePath.Resolve` 校验,解析链接后须落在工作区内(获准域外调用除外);`~` 展开为主目录(`~user` 报错);`read`/`ls`/`find`/`grep` 不设界。
+- **R4** 可选字符串参数的空白等于省略;参数错误转 `IsError`,只有取消外抛。
+- **R5** `edit` 只接受唯一匹配(或 `replace_all`),失败时文件不变;`write`/`edit`/`append` 落盘就是给的字节(行尾原样),只有 BOM 与 UTF-16 按原文件处理。
+- **R6** `write` 覆盖已存在文件前,本 Agent 须有与磁盘一致的记录**且已读全**(分页区间累加覆盖到末行);身份变了而内容哈希同仍算一致,只读一半就拒绝覆盖。
+- **R7** `delete`/`move` 永不作用于工作区根、主目录与 `.git`(含其下),获准域外同样。
+- **R8** 进程参数永远是向量;内存只留头尾并标注 `[… output cut: N bytes …]`,有 scratch 时完整流写盘并给路径;超时与取消杀树。
 - **R9** 读过的重定向流由调用方释放,结束后不留管道句柄。
 - **R10** 托管 grep 与 rg 后端给出同一命中集合。
-- **R11** 同一工作区的非廉价命令串行。
-- **R12** `shell` 只拒绝 Agent 缺少对应写能力的命令,读放行。
-- **R13** 泵的读异常不静默:哪一路因读错误不完整就写明(`cut by a read error`),上限丢字节只写 `truncated`。
-- **R14** `read` 的成功结果就是文件原文(CR 也算内容):不写行号、不加信息行;超预算用 `next: read {…}` 续读,单行被截时附 `line N truncated at col K`;`grep` 单行切 500 字符并给续读指针;`read`/`grep` 压在同一预算内,`ls`/`find`/`shell` 超预算转存 artifact。
-- **R15** 只有一套 glob:`GlobSet` 编译期展开 `{a,b}`、`GlobMatcher` 逐段匹配;`find`/`grep` 收 `{a,b}` 且点号名字可搜;`GitIgnore` 把 `{` 当字符,路径展开按 shell 规则只让点开头的段匹配点号名字。
+- **R11** 同工作区的非廉价命令串行。
+- **R12** `shell` 只拒 Agent 缺写能力的命令,读放行。
+- **R13** 泵的读异常不静默:哪一路读错就写明(`cut by a read error`),上限丢字节只写 `truncated`。
+- **R14** `read` 的成功结果就是文件原文(CR 也算内容):不写行号与信息行;超预算给 `next: read {…}` 续读,单行被截附 `line N truncated at col K`;`grep` 单行切 500 字符并给指针;`read`/`grep` 压在同一预算内,`ls`/`find`/`shell` 超预算转存 artifact。
+- **R15** glob 只有一套:`GlobSet` 展开 `{a,b}`、`GlobMatcher` 逐段匹配;`find`/`grep` 收 `{a,b}`、点号名可搜;`GitIgnore` 把 `{` 当字符,路径展开只让点开头的段匹配点号名。
 - **R16** `include_ignored` 只关 `.gitignore` 与目录名列表;`.git` 与链接从不进入、不跟随。
-- **R17** `shell` 子进程的 `TMPDIR`/`TMP`/`TEMP` 指向本会话的 `.forge/context/_work/<sessionId>`(释放时删除);五个写入点(含 `delete`)拒绝系统临时目录,`copy`/`move` 的源除外。
+- **R18** 凡切开必可续读:`read`/`read_artifact` 的 `column`、`grep` 单行指针、`shell` 的完整输出文件;没入口不切。
+- **R17** `shell` 子进程的 `TMPDIR`/`TMP`/`TEMP` 指向本会话 `.forge/context/_work/<sessionId>`(释放时删除);五个写入点(含 `delete`)拒绝系统临时目录,`copy`/`move` 的源除外。
 
 ## 边界
 

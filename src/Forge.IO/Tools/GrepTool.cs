@@ -385,7 +385,7 @@ public sealed class GrepTool : ToolBase
         foreach (var line in source)
         {
             var text = line.Text;
-            if (Cut(line.Text) is { } cut)
+            if (BoundedOutput.CutLine(line.Text, ToolOptions.MaxGrepLineChars) is { } cut)
             {
                 // One line, cut once, with the address of the rest: a 2 MB minified bundle used to fit no line at all and the
                 // answer showed nothing. The first cut is the one the pointer names; later ones are visible in the marker.
@@ -410,40 +410,6 @@ public sealed class GrepTool : ToolBase
         }
 
         return rendered;
-    }
-
-    /// <summary>
-    /// One line cut to <see cref="ToolOptions.MaxGrepLineChars"/> code points, in the unit <c>read</c>'s <c>column</c> counts in:
-    /// a UTF-16 index would point the continuation at the wrong place on any line holding an emoji or a character outside the
-    /// basic plane, and would cut a surrogate pair in half. Null when the line fits.
-    /// </summary>
-    /// <param name="Prefix">The characters kept, always ending on a whole code point.</param>
-    /// <param name="PrefixRunes">How many code points the prefix holds - the column to continue from.</param>
-    /// <param name="OmittedRunes">How many code points the marker says were left out.</param>
-    private static (string Prefix, int PrefixRunes, int OmittedRunes)? Cut(string text)
-    {
-        // UTF-16 units are never fewer than code points, so a short-enough string is short enough in either unit: the scan
-        // below only runs for the rare long line instead of once per match of every answer.
-        if (text.Length <= ToolOptions.MaxGrepLineChars)
-        {
-            return null;
-        }
-
-        var total = 0;
-        var cutAt = -1;
-        for (var index = 0; index < text.Length;)
-        {
-            index += index + 1 < text.Length && char.IsSurrogatePair(text[index], text[index + 1]) ? 2 : 1;
-            total++;
-            if (total == ToolOptions.MaxGrepLineChars)
-            {
-                cutAt = index;
-            }
-        }
-
-        return total <= ToolOptions.MaxGrepLineChars
-            ? null
-            : (text[..cutAt], ToolOptions.MaxGrepLineChars, total - ToolOptions.MaxGrepLineChars);
     }
 
     /// <summary>
