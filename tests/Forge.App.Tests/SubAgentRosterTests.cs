@@ -405,11 +405,12 @@ public sealed class SubAgentRosterTests : IDisposable
         sessionId + "-elsewhere", "Worker-1", "child-elsewhere", "Worker", "Do the thing.", "test-model", stopRequested: null);
 
     /// <summary>
-    /// A failed run is the one ending the user has to hear about wherever they are: the toast carries the reason, the
-    /// stats row stays a single word, and the child's own footnote keeps the whole of it. (forge-app-sessions/R13)
+    /// No ending of a child run announces itself: a clean finish, a stop and a failure all read as the tab's state word and
+    /// the tree's status dot, and a failure keeps its reason on the row for the turn card's footnote. A toast for each of
+    /// them sat on top of a report that already lands in the parent's transcript. (forge-app-sessions/R13)
     /// </summary>
     [Fact]
-    public Task A_failed_run_raises_one_error_toast_with_its_capped_reason() => SharedUi.RunAsync(async () =>
+    public Task No_ending_of_a_child_run_raises_a_notification() => SharedUi.RunAsync(async () =>
     {
         var clock = new Clock();
         var notifications = new RecordingNotifications();
@@ -417,103 +418,27 @@ public sealed class SubAgentRosterTests : IDisposable
         var startedAt = clock.GetUtcNow();
         Start(session, startedAt);
 
-        // Counted as a delta, because the session raises notifications of its own that this test is not about.
+        // Counted as a delta: the session raises notifications of its own that this test is not about.
         var before = notifications.Shown.Count;
+
         var reason = "boom " + new string('x', 300);
-        var at = startedAt.AddMinutes(1);
         session.OnAgentEvent(new AgentSubAgentFinished(
-            "Worker-1", SubAgentStatus.Failed, TokenUsage.Empty, TimeSpan.FromMinutes(1), reason, at));
+            "Worker-1", SubAgentStatus.Failed, TokenUsage.Empty, TimeSpan.FromMinutes(1), reason, startedAt.AddMinutes(1)));
         Pump();
 
         var row = Assert.Single(session.SubAgents);
         Assert.Equal(SubAgentStatus.Failed, row.Status);
         Assert.Equal(reason, row.Error);
-
-        // The stats row says the state in one word; the reason is the toast's material.
         Assert.False(row.HasStatusNote);
-
-        Assert.Equal(before + 1, notifications.Shown.Count);
-        var toast = notifications.Shown[^1];
-        Assert.Equal(NotificationLevel.Error, toast.Level);
-        Assert.Contains("Worker-1", toast.Body); // the speakable id, not the bare kind
-        Assert.Contains("boom", toast.Body);
-        Assert.EndsWith("…", toast.Body);
-
-        // The run's terminal moment makes the toast its own: no other run's failure can fold into this one.
-        Assert.Equal("subagent:Worker-1:" + at.UtcTicks, toast.Key);
-
-        session.Dispose();
-    });
-
-    [Fact]
-    public Task A_resumed_child_that_fails_again_raises_its_own_toast() => SharedUi.RunAsync(async () =>
-    {
-        var clock = new Clock();
-        var notifications = new RecordingNotifications();
-        var session = await SessionAsync(clock, notifications: notifications);
-        var startedAt = clock.GetUtcNow();
-        Start(session, startedAt);
-
-        session.OnAgentEvent(new AgentSubAgentFinished(
-            "Worker-1", SubAgentStatus.Failed, TokenUsage.Empty, TimeSpan.FromMinutes(1), "first boom", startedAt.AddMinutes(1)));
-        Pump();
-        var afterFirst = notifications.Shown.Count;
-        Assert.Contains("first boom", notifications.Shown[afterFirst - 1].Body);
-
-        // The same child is handed its next task: the row is pulled back onto the roster, and its next failure must be
-        // a toast of its own with the new reason - not a repeat count folded onto the first one.
-        Start(session, startedAt.AddMinutes(5));
-        session.OnAgentEvent(new AgentSubAgentFinished(
-            "Worker-1", SubAgentStatus.Failed, TokenUsage.Empty, TimeSpan.FromMinutes(1), "second boom", startedAt.AddMinutes(6)));
-        Pump();
-
-        Assert.Equal(afterFirst + 1, notifications.Shown.Count);
-        Assert.Contains("second boom", notifications.Shown[^1].Body);
-        Assert.NotEqual(notifications.Shown[afterFirst - 1].Key, notifications.Shown[^1].Key);
-
-        session.Dispose();
-    });
-
-    [Fact]
-    public Task A_failed_run_without_a_reason_still_raises_the_error_toast() => SharedUi.RunAsync(async () =>
-    {
-        var clock = new Clock();
-        var notifications = new RecordingNotifications();
-        var session = await SessionAsync(clock, notifications: notifications);
-        var startedAt = clock.GetUtcNow();
-        Start(session, startedAt);
-
-        var before = notifications.Shown.Count;
-        Finish(session, SubAgentStatus.Failed, startedAt.AddMinutes(1));
-
-        // No reason on the event: the toast still fires, the status word standing in for the reason - the body must
-        // end on that word, not on a bare separator.
-        Assert.Equal(before + 1, notifications.Shown.Count);
-        var toast = notifications.Shown[^1];
-        Assert.Equal(NotificationLevel.Error, toast.Level);
-        Assert.Contains("Worker-1", toast.Body);
-        Assert.EndsWith(SessionStrings.SubagentFailed, toast.Body, StringComparison.Ordinal);
-
-        session.Dispose();
-    });
-
-    [Fact]
-    public Task A_clean_or_stopped_finish_raises_no_toast() => SharedUi.RunAsync(async () =>
-    {
-        var clock = new Clock();
-        var notifications = new RecordingNotifications();
-        var session = await SessionAsync(clock, notifications: notifications);
-        var startedAt = clock.GetUtcNow();
-
-        // A clean finish and a user-initiated stop are both already visible in the child's own tab; no toast.
-        Start(session, startedAt);
-        var before = notifications.Shown.Count;
-        Finish(session, SubAgentStatus.Completed, startedAt.AddMinutes(1));
         Assert.Equal(before, notifications.Shown.Count);
 
+        // The same child handed its next task ends as quietly: the ending that matters here is which one, not which level.
         Start(session, startedAt.AddMinutes(5));
-        before = notifications.Shown.Count;
-        Finish(session, SubAgentStatus.Stopped, startedAt.AddMinutes(6));
+        Finish(session, SubAgentStatus.Completed, startedAt.AddMinutes(6));
+        Start(session, startedAt.AddMinutes(10));
+        Finish(session, SubAgentStatus.Stopped, startedAt.AddMinutes(11));
+
+        Assert.Equal(SubAgentStatus.Stopped, Assert.Single(session.SubAgents).Status);
         Assert.Equal(before, notifications.Shown.Count);
 
         session.Dispose();

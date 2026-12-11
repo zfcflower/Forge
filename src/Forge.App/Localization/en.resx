@@ -4597,17 +4597,11 @@ Try again once it is idle.</value>
   <data name="notifications.title.terminalExited" feature="notifications" xml:space="preserve">
     <value>Terminal process exited</value>
   </data>
-  <data name="notifications.title.subAgentFailed" feature="notifications" xml:space="preserve">
-    <value>Sub-agent failed</value>
-  </data>
   <data name="notifications.title.saveFailed" feature="notifications" xml:space="preserve">
     <value>Save failed</value>
   </data>
   <data name="notifications.title.editorFailed" feature="notifications" xml:space="preserve">
     <value>Editor failed</value>
-  </data>
-  <data name="notifications.title.sessionReply" feature="notifications" xml:space="preserve">
-    <value>A session reply arrived</value>
   </data>
   <data name="notifications.title.artifactMissing" feature="notifications" xml:space="preserve">
     <value>The full output is gone</value>
@@ -4615,17 +4609,11 @@ Try again once it is idle.</value>
   <data name="notifications.body.approval" feature="notifications" xml:space="preserve">
     <value>{0} wants to run {1}</value>
   </data>
-  <data name="notifications.body.sessionReply" feature="notifications" xml:space="preserve">
-    <value>The reply is in the transcript; unread tabs and tree rows show a dot</value>
-  </data>
   <data name="notifications.body.approvalRestored" feature="notifications" xml:space="preserve">
     <value>{0} is waiting for approval</value>
   </data>
   <data name="notifications.body.terminalExited" feature="notifications" xml:space="preserve">
     <value>{0} · exit code {1}</value>
-  </data>
-  <data name="notifications.body.subAgentFailed" feature="notifications" xml:space="preserve">
-    <value>{0}: {1}</value>
   </data>
   <data name="notifications.body.pluginWorkflowTerminated" feature="notifications" xml:space="preserve">
     <value>“{0}” was revoked or disabled; {1} in-flight workflow run(s) were terminated.</value>

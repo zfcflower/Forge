@@ -186,7 +186,7 @@ UI 自动化只认 `AutomationProperties.AutomationId`,它不随语言变。
   - `OpenSettingsAsync` 用平台自己的页面(Windows `ms-settings:notifications`、macOS `x-apple.systempreferences:com.apple.preference.notifications`),Linux/`NotApplicable` 返回 `false`;opener 失败或超 5 秒只 trace 并返回 `false`。
   - `ISystemNotifier` 增 `Task<bool> TryNotifyAsync(...)`(是否交给了平台),`NotifyAsync` 委托给它。设置分区 `notification-permission`(order 560):状态文案、“发送测试通知”(运行中禁用并换成进行中文案,结果回填状态)、“打开系统通知设置”(仅 `CanOpenSettings` 时显示)、`notificationPermissionReprompt` 开关;文案键 `notifications.permission.*`。组合根持有单例并暴露成 `AppComposition.NotificationPermissionGuide`,首启向导只调冻结接口。
 
-调用方一律带稳定去重 key(重复只累加 `×N`,如 `session-reply:<会话 id>`、`step-review:<步骤 id>`)。等级按「用户是否为它动手」选,不看是不是失败:`Error`(常驻)给需要用户处理、否则无从察觉的失败与被拒;`Warning` 给能自行回落或继续的;`Success` 给按预期完成;`Info` 给只需知道的(会话回复到货)。接线:`SessionWorkspaceViewModel` 及其转交的 `ComposerViewModel`、`StepCommitter`、`GitSyncViewModel` 经可空尾参拿 `INotifications`,宿主/MCP/审批/步骤提交由组合根注入。**不接**:生命周期对话框(fork/交接/合并/删除)里当场就能看到的失败、上下文压缩、插话/排队回执、折叠与高亮降级、语言/模型切换、TODO 步骤提交成功——都有常驻内联提示。
+调用方一律带稳定去重 key(重复只累加 `×N`,如 `session-role:<会话 id>`、`step-review:<步骤 id>`)。等级按「用户是否为它动手」选,不看是不是失败:`Error`(常驻)给需要用户处理、否则无从察觉的失败与被拒;`Warning` 给能自行回落或继续的;`Success` 给按预期完成;`Info` 给只需知道的(如会话角色变化)。接线:`SessionWorkspaceViewModel` 及其转交的 `ComposerViewModel`、`StepCommitter`、`GitSyncViewModel` 经可空尾参拿 `INotifications`,宿主/MCP/审批/步骤提交由组合根注入。**不接**:生命周期对话框(fork/交接/合并/删除)里当场就能看到的失败、上下文压缩、插话/排队回执、折叠与高亮降级、语言/模型切换、TODO 步骤提交成功——都有常驻内联提示;会话回复到货与子 Agent 结束(成功、失败、停止一样)只靠标签与树行的未读点与状态点([forge-app-sessions](../Sessions/SPEC.md)「回执与名单分层」与 R13)。
 
 ### 面板外观
 

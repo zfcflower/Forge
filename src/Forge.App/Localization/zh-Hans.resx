@@ -4603,17 +4603,11 @@
   <data name="notifications.title.terminalExited" feature="notifications" xml:space="preserve">
     <value>终端进程退出</value>
   </data>
-  <data name="notifications.title.subAgentFailed" feature="notifications" xml:space="preserve">
-    <value>子 Agent 失败</value>
-  </data>
   <data name="notifications.title.saveFailed" feature="notifications" xml:space="preserve">
     <value>保存失败</value>
   </data>
   <data name="notifications.title.editorFailed" feature="notifications" xml:space="preserve">
     <value>编辑器操作失败</value>
-  </data>
-  <data name="notifications.title.sessionReply" feature="notifications" xml:space="preserve">
-    <value>会话回复已到达</value>
   </data>
   <data name="notifications.title.artifactMissing" feature="notifications" xml:space="preserve">
     <value>完整输出已不存在</value>
@@ -4621,17 +4615,11 @@
   <data name="notifications.body.approval" feature="notifications" xml:space="preserve">
     <value>{0} 请求执行 {1}</value>
   </data>
-  <data name="notifications.body.sessionReply" feature="notifications" xml:space="preserve">
-    <value>回复已放进转录，未读的标签与树行会打点</value>
-  </data>
   <data name="notifications.body.approvalRestored" feature="notifications" xml:space="preserve">
     <value>「{0}」等待审批</value>
   </data>
   <data name="notifications.body.terminalExited" feature="notifications" xml:space="preserve">
     <value>{0} · 退出码 {1}</value>
-  </data>
-  <data name="notifications.body.subAgentFailed" feature="notifications" xml:space="preserve">
-    <value>{0}：{1}</value>
   </data>
   <data name="notifications.body.pluginWorkflowTerminated" feature="notifications" xml:space="preserve">
     <value>「{0}」被撤销或停用，{1} 个在途工作流运行已终止。</value>

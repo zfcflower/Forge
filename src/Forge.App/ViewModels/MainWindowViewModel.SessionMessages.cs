@@ -436,8 +436,6 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
     {
         if (!disposed && !closing)
         {
-            NoteReceiptArrived(initiatorSessionId);
-
             // A receipt is a task like any other for this tab: idle runs it now, busy folds it into the turn in flight. It is
             // never stored behind a running turn - the other session finished, and a turn that is still working has to know
             // that before it plans its next step. A receipt no running turn takes (the tab is between turns, compacting, or
@@ -447,6 +445,15 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             // A tab that is not open is opened first (through the delivery path's own rule: Active only, the session the user is
             // looking at put back in front) and then takes the same route, so a background child's report becomes a visible new
             // turn of the session that sent the work instead of a row nobody is told about.
+            // Whether the user is looking at the transcript this reply lands in, read before the delivery may open and
+            // activate the initiator's tab. With no tab yet, the open leaves that tab in front exactly when nobody was in
+            // front to put back; otherwise the session the user is in returns and the reply lands behind it.
+            var shownBefore = ActiveSession is null;
+            if (sessions.TryGetValue(initiatorSessionId, out var initiator))
+            {
+                shownBefore = IsOnScreen(initiator);
+            }
+
             await DeliverReceiptAsync(
                     initiatorSessionId,
                     text,
@@ -455,9 +462,12 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
                     FindOrOpenSessionForDeliveryAsync,
                     row =>
                     {
-                        if (!ReferenceEquals(row, activeSession))
+                        // A reply that landed in a transcript the user is not looking at carries the unread mark; the one
+                        // on screen needs nothing - the transcript it went into is right there.
+                        if (!shownBefore)
                         {
-                            RefreshTreeAgents();
+                            row.HasUnread = true;
+                            SetSessionUnread(row.SessionId, unread: true);
                         }
                     },
                     // No tab this window can open (archived, removed, unreadable, or a window already closing): the row in the store
@@ -510,17 +520,6 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
         await keepInStore().ConfigureAwait(false);
         return false;
     }
-
-    /// <summary>
-    /// One toast for a receipt that lands as a message (forge-app "通知"): the card goes into a tab the user may not be looking
-    /// at, and a dot on the tree is easy to miss. Repeated receipts of one session count on the same toast instead of stacking.
-    /// </summary>
-    private void NoteReceiptArrived(string initiatorSessionId) =>
-        composition.Notifications.Notify(
-            NotificationLevel.Info,
-            NotificationsStrings.NotificationsTitleSessionReplyText(),
-            NotificationsStrings.NotificationsBodySessionReplyText(),
-            "session-reply:" + initiatorSessionId);
 
     /// <summary>
     /// The receipt card's "open the full report": the part of a report past the receipt's caps lives in an artifact whose id
