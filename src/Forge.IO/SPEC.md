@@ -24,7 +24,7 @@ parent: forge-architecture
 - **R11** 同工作区的非廉价命令串行。
 - **R12** `shell` 只拒 Agent 缺写能力的命令,读放行。
 - **R13** 泵的读异常不静默:哪一路读错就写明(`cut by a read error`),上限丢字节只写 `truncated`。
-- **R14** `read` 的成功结果就是文件原文(CR 也算内容):不写行号与信息行;超预算给 `next: read {…}` 续读,单行被截附 `line N truncated at col K`;`grep` 单行切 500 字符并给指针;`read`/`grep` 压在同一预算内,`ls`/`find`/`shell` 超预算转存 artifact。
+- **R14** `read` 的成功结果就是文件原文(CR 也算内容):不写行号与信息;超预算给 `next: read {…}` 续读,单行被截附 `line N truncated at col K`;`grep` 单行切 500 字符并给指针;`read`/`grep`/`find`/`ls` 压在同一预算内,`shell` 超预算转存 artifact。
 - **R15** glob 只有一套:`GlobSet` 展开 `{a,b}`、`GlobMatcher` 逐段匹配;`find`/`grep` 收 `{a,b}`、点号名可搜;`GitIgnore` 把 `{` 当字符,路径展开只让点开头的段匹配点号名。
 - **R16** `include_ignored` 只关 `.gitignore` 与目录名列表;`.git` 与链接从不进入、不跟随。
 - **R18** 凡切开必可续读:`read`/`read_artifact` 的 `column`、`grep` 单行指针、`shell` 的完整输出文件;没入口不切。
@@ -104,6 +104,7 @@ parent: forge-architecture
 - **`find`/`ls` 的空结果与截断同样要能判定。** `find` 的否定结果带走过的条目数:一个都没走到时写 `no entries: the directory is empty or excluded by .gitignore — verify with ls`,走了 N 个但 glob 不匹配时写 `no entry matched '<glob>' (walked N entries)`;两个工具的 limit 截断都补 `: raise limit or narrow path`(`find` 写 `narrow glob`),已经顶到上限时改说“limit is already at its ceiling”而不是让人再调大。裸 `(empty)` 分不清“glob 没匹配”和“目录被剪空”。
 - **命中行按路径与行号排序输出。** 后端并发跑文件,`GrepResult.Lines` 仍是完成顺序(内存不变),但 `grep` 拼装文本时按 `path`(平台比较)+ 行号排一次。未排序时模型看不出哪个文件里有什么,于是又发一次 grep。排序让一次调用就能从上往下读,两后端的输出顺序也因此一致。
 - **`grep` 的整形参数。** `files_only` 只要文件名单(`<path>: N matching lines`,无行文本);`max_per_file`(1–10000)按文件封顶匹配行,被丢弃匹配的上下文行随之丢弃、保留匹配的上下文照旧保留,不会留下孤立片段;`total_chars`(1000–32000)是整份答案的预算,裁剪顺序**按文件行数从多到少**,密集文件吃不掉全部预算。两种截断各自自报:`… (max_per_file=N: K matching line(s) left out)` 与 `… (total_chars=N: K more line(s) left out; raise total_chars or narrow with glob)`。`files_only` 也受 `total_chars` 限制并自报未列出的文件数。未给这三个参数时输出与不带整形参数时逐字节相同。
+- **列表类工具按字符收口(`find`/`ls`)。** `limit` 只是硬上限,回答长度由 `total_chars` 决定(默认与上限都是会话内联预算):在行边界停,末行写 `(truncated: showing N of M entries; total_chars=… reached — …)`。理由是同一预算下条数与字符不成比例:实测 32k 预算里,200 条在短路径树上只用 21%、在长路径树(平均 93 字符/行)上已 42%;抬到 700 条,短树撑满 93%、长树直接溢出。`ls` 先排序再按预算裁,`find` 保持走查顺序。两者因此**不再靠循环转存**——它们按定义不会超过预算。
 - **`grep` 的单行也有上限,且切开后可续读。** 一行超过 `ToolOptions.MaxGrepLineChars`(500 字符)时只留前缀加 `… (+N chars)`,答案尾部给一次续读指针 `… (line <path>:<line> cut at 500 chars; next: read {"path":…,"offset":<line>,"column":500})`。没有这条时一行 2 MB 的 minified 文件命中会让整行无法入预算,答案只剩“0 行可见”;有了它,“单行超长”与“答案超预算”是两件事。指针指向第一个被切的行,一行一次就够——后续被切的行在各自的行内标记里可见。**切口与 `column` 同单位(码点)**:按 UTF-16 下标切会切开代理对,且指针在含 emoji/基本平面外字符的行上会指向错误位置。
 - **数值参数两种策略,取舍标准是“越界是不是把请求变成了另一个请求”。** 低于语义下界的值(从第 0 行开始读、负数条数、`timeout_seconds` 为 0、非整数)是调用错误,报错并写明收到的值与下界;从下界往上,**上界一律是预算**——夹到边界并在结果里写明实际生效值,一句话模板(`Forge.Abstractions.ToolNumber.Capped`:`limit 50000 requested, capped at 20000`)用于 `read`/`find`/`ls`/`grep`/`read_artifact`/`git_log`/`search_session`/`mcp_tool_search`/`web_search` 的 `limit`,以及 `grep` 的 `context`/`max_per_file`/`total_chars`、`ls`/`find` 的 `depth`、`shell` 的 `timeout_seconds`。理由:报错只省下工具的实现,却花掉模型一个回合;而“把 2000 当 1000 用会让它以为这就是全部命中”这个担心由那句声明解决——声明说的正是真实生效值,不声明才是欺骗。**两处例外写明,不是遗漏**:`read` 的声明只出现在它本来就会有的续读指针里(成功结果就是文件原文,不能加行,见 R14),上限没有切到内容时没有声明;`run_code` 的预算跨进程边界,只在脚本真的被它停住时由超时消息点名请求值与生效值(host 那一层不知道模型原本要多久)。
 - **二进制口径两边一致。** 第一个 NUL 落在**前 8 KiB**内的文件整体跳过(不产生任何命中);NUL 在探针之外时,只保留 NUL **之前**的命中并停在那儿(托管引擎把扫描截在 NUL,rg 在 `end.binary_offset` 处停止,并丢弃 `absolute_offset >= binary_offset` 的条目)。两种情形都计入 `FilesSkippedBinary`;没有这条,同一查询换后端就会给出不同结果。
@@ -177,7 +178,7 @@ parent: forge-architecture
 - **构建与分析器**:`IsAotCompatible` 打开,AOT/裁剪分析器零告警;序列化只走调用方提供的 `JsonTypeInfo<T>`。
 ### 工具实现的常量
 
-上限集中在 `ToolOptions` 里,每个值都有硬上限(偏好只能在硬上限内移动默认值,不能撑开):读 32,000 字符 / 2000 行(字符上限 4,000–256,000、行上限 20000);`edit` 整文件上限 8 MiB(硬上限 32 MiB);`shell` 每流 512 KiB 的内存捕获(由内联预算派生,见 `ToolPreferences.CaptureBytes`;硬上限 4 MiB)、默认超时 120 s(1–600)、全局并发 8;`grep` 100 条命中(硬上限 10000,默认值是工具的常量而不是偏好)、单文件 8 MiB、并发 `min(核数, 8)`;`find` 200 条(硬上限 10000);`ls` 默认 200 条、上限取 `ListMaxEntries`(默认 10000,硬上限 50000);遍历深度上限 64。
+上限集中在 `ToolOptions` 里,每个值都有硬上限(偏好只能在硬上限内移动默认值,不能撑开):读 32,000 字符 / 2000 行(字符上限 4,000–256,000、行上限 20000);`edit` 整文件上限 8 MiB(硬上限 32 MiB);`shell` 每流 512 KiB 的内存捕获(由内联预算派生,见 `ToolPreferences.CaptureBytes`;硬上限 4 MiB)、默认超时 120 s(1–600)、全局并发 8;`grep` 100 条命中(硬上限 10000,默认值是工具的常量而不是偏好)、单文件 8 MiB、并发 `min(核数, 8)`;`find`/`ls` 的条数是硬上限(10000;`ls` 取 `ListMaxEntries` 10000、硬上限 50000),实际列多少由 `total_chars`(默认与上限都是内联预算)推出;遍历深度上限 64。
 
 读路径的探测窗 8 KiB、读块 64 KiB;进程的退出等待 10 s、泵等待 3 s + 1 s;rg 的 stdout 采集上限按 512 B/命中 缩放并夹在 1–16 MiB。这些都是安全默认,不是性能最优值。
 

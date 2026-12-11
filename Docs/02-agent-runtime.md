@@ -29,8 +29,8 @@
 | | `edit` | 写 | 要求唯一匹配；0 次或多于 1 次且未 `replace_all` 即报错并给行号；同路径串行 |
 | | `copy` / `move` | 写 | `from` 收路径/glob（`* ? [..] ** {a,b}`）/数组，单个普通路径时 `to` 是确切新路径，多源或含 glob 时 `to` 就是目标目录（尾 `/` 可不写，各源保留自己的名字）；`copy` 的源可在工作区外（读不问），只有目标在工作区外才出卡；全部校验后再执行；目标已存在默认报错，`overwrite` 才替换文件/合并目录；目录树 ≥64 文件时并行复制；不复制链接与 `.git` |
 | | `delete` | 写 | `path` 收路径/glob/数组；非空目录须 `recursive`；删链接不碰目标；工作区根、用户主目录本身与 `.git` 不可删；≥64 文件时并行删 |
-| | `ls` | 只读 | 默认列一层、默认 200 条（上限 10000），`depth` 最大 5；显式目录不套忽略规则，链接以 `l` 标记 |
-| | `find` | 只读 | 遍历 + glob（`* ? [..] ** {a,b}`，与 `copy`/`grep` 同一套引擎；匹配基准是工作区根，域外起点用它自己的目录），默认 200 条（上限 10000），`depth` 默认 16、上限 64，遵循完整 gitignore 语义；`include_ignored` 这一次不套忽略规则（`.git` 与链接照旧跳过） |
+| | `ls` | 只读 | 默认列一层、`depth` 最大 5；列出多少由字符预算 `total_chars` 决定（默认 = 会话内联预算，条数硬上限 10000），显式目录不套忽略规则，链接以 `l` 标记 |
+| | `find` | 只读 | 遍历 + glob（`* ? [..] ** {a,b}`，与 `copy`/`grep` 同一套引擎；匹配基准是工作区根，域外起点用它自己的目录），列出多少由字符预算 `total_chars` 决定（默认 = 会话内联预算，条数硬上限 10000），`depth` 默认 16、上限 64，遵循完整 gitignore 语义；`include_ignored` 这一次不套忽略规则（`.git` 与链接照旧跳过） |
 | | `grep` | 只读 | 托管引擎（可选 ripgrep 加速），`glob` 收同一套模式（含 `{a,b}`），`include_ignored` 同 `find`，默认 100 条命中（工具常量，每次调用可用 `limit` 抬高，上限 10000），单文件 8 MiB，并发 `min(核数,8)`，正则 2 秒超时 |
 | | `shell` | 执行 | 先 Direct（参数向量、不经 shell），出现 shell 语法才走解释器；命令串的解析器是**平台的那个 shell**（Windows 上 `pwsh`，缺它时 `cmd.exe`；Unix 上 `bash`/`sh`），与工具名无关，多行或嵌套引号的命令应先写成文件；每流 512 KiB、默认超时 120 s（1–600）、全局并发 8；超时/取消杀整棵树；与内置工具重叠的命令照常运行并在结果里提示该用的工具，读（文件、git、网络）从不拒绝，写只在不持有 `write`/`edit` 时拒绝；只由只读命令和 `|` 组成的行（`cat`/`ls`/`grep`/`find`/`wc`/`diff`、PowerShell 的 `Get-ChildItem`/`Get-Content`/`Select-String` 等，可带通配符，但无重定向；`git`/`dotnet` 不算）按只读审批，工作区外也不出卡；网络命令（`curl`/`wget`/`ssh`/`scp` 等）收发都不出卡；git 只认自带子命令（别名与扩展拒绝）；读 git 与读 `gh`/`glab` 的 PR/检查/MR 命令对所有调用者开放，`gh pr|run|workflow|api` 与 `glab mr|issue|ci|api` 的写操作一律拒绝（出货是 App 的动作、合并是人的决定，shell 不是绕过去的路），git 写要求持有 `git_*` 工具，切分支与拉推仍归 `git_branch`/`git_sync`;只过滤管道输入的 `grep/head/tail` 放行；非廉价命令按工作区串行（等锁不计超时）；子进程的 `TMPDIR`/`TMP`/`TEMP` 指向本会话的 `.forge/context/_work/<sessionId>`，系统临时目录本身仍拒绝点名 |
 | 会话 | `todo` | 读/写按参数 | 6 种操作：`list`/`add`/`update`/`remove`/`promote`/`plan_summary_get`；写操作先确认条目属于本会话；计划摘要随 `add`/`update` 的 `plan_summary` 写入 |

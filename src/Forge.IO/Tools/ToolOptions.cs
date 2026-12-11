@@ -70,14 +70,13 @@ public sealed record ToolOptions
         + ".tox, .turbo, .next, .nuxt, .dart_tool, .zig-cache, .idea, .forge, .forge-worktrees";
 
     /// <summary>
-    /// Entries one <c>find</c> names before it stops and says how many are left. Measured against the inline budget (32k
-    /// chars): short paths still fit at 700 entries (29.8k) and spill at 1000 (43.4k); a long-path tree (93 chars a line,
-    /// the .NET SDK directory) reaches 30.6k at 400 and spills from 500 (41.8k). The cross-tree ceiling is therefore 400, and
-    /// the default stays below it because a listing is a glance - a caller that wants to harvest passes a larger
-    /// <c>limit</c>, and the truncated listing says so.
+    /// The hard ceiling on entries one <c>find</c> may name, and also its default: how many are shown is decided by the
+    /// answer's character budget (<c>total_chars</c>), because one entry here can be three times as long as another - a fixed
+    /// count of 200 used 21% of the budget on short paths and 42% on long ones, while 700 overflowed the long ones.
     /// </summary>
-    public const int DefaultFindMaxResults = 200;
+    public const int DefaultFindMaxResults = 10000;
     public const int MaxFindMaxResults = 10000;
+    /// <summary>The hard ceiling on entries one <c>ls</c> may name; as with <c>find</c>, the character budget decides what is shown.</summary>
     public const int DefaultListMaxEntries = 10000;
     public const int MaxListMaxEntries = 50000;
     public const int DefaultWalkDepth = 16;

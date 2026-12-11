@@ -265,13 +265,13 @@ public sealed class ReadArtifactTool : ITool
                     Continuation.Json("offset", last + 1)));
                 builder.Append("\n… (truncated) Shown lines ").Append(Number(first)).Append('–').Append(Number(last))
                     .Append(" of ").Append(total.ToString("N0", CultureInfo.InvariantCulture))
-                    .Append(". ").Append(next).Append('.');
+                    .Append(". ").Append(next).Append(';').Append(Previous(id, first, last)).Append('.');
             }
             else if (first > 1)
             {
                 builder.Append("\n… (truncated) Shown lines ").Append(Number(first)).Append('–').Append(Number(last))
                     .Append(" of ").Append(total.ToString("N0", CultureInfo.InvariantCulture))
-                    .Append("; the artifact ends here.");
+                    .Append("; the artifact ends here;").Append(Previous(id, first, last)).Append('.');
             }
 
             if (lines.Note is { } capNote)
@@ -286,6 +286,17 @@ public sealed class ReadArtifactTool : ITool
             return new ToolResult($"read_artifact failed: {exception.Message}", IsError: true);
         }
     }
+
+    /// <summary>
+    /// The call that steps one page back from lines <paramref name="first"/>–<paramref name="last"/>, addressed positively so the
+    /// model never does the relative arithmetic itself. It steps by the lines this answer actually showed, not by the requested
+    /// limit: the character window usually stops short of it, and stepping by the request would skip a page.
+    /// </summary>
+    private static string Previous(string id, long first, long last) => string.Concat(
+        " previous: ", ReadArtifactTool.Name, " ",
+        Continuation.Arguments(
+            Continuation.Json("artifact_id", id),
+            Continuation.Json("offset", Math.Max(1, first - (last - first + 1)))));
 
     /// <summary>
     /// Every line start, in bytes, by one streaming pass: a scan rather than a full read, so a 24 MB artifact costs the line
