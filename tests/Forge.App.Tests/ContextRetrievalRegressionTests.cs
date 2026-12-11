@@ -409,6 +409,37 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         Assert.False(AgentHost.IsLeafSubAgent(depth: 1, maxSubAgentDepth: 1, isUserSession: true));
     }
 
+    [Fact]
+    public async Task Reading_the_tail_names_the_previous_page_positively()
+    {
+        var artifacts = NewArtifacts();
+        var body = string.Join(Environment.NewLine, Enumerable.Range(1, 30).Select(line => $"line {line}"));
+        var info = await artifacts.PutAsync("session", "find-agent", Encoding.UTF8.GetBytes(body), TestContext.Current.CancellationToken);
+        var reader = new ReadArtifactTool(artifacts, OutputBudget.DefaultInlineChars);
+
+        var tail = await reader.InvokeAsync(
+            new ToolCall("call", ReadArtifactTool.Name, $$"""{"artifact_id":"{{info.Id}}","offset":-10}"""),
+            new ToolContext("session", directory),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(tail.IsError, tail.Content);
+        Assert.EndsWith(
+            $"; the artifact ends here; previous: read_artifact {{\"artifact_id\":\"{info.Id}\",\"offset\":11}}.",
+            tail.Content,
+            StringComparison.Ordinal);
+
+        var middle = await reader.InvokeAsync(
+            new ToolCall("call", ReadArtifactTool.Name, $$"""{"artifact_id":"{{info.Id}}","offset":21,"limit":5}"""),
+            new ToolContext("session", directory),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(middle.IsError, middle.Content);
+        Assert.EndsWith(
+            $"Shown lines 21–25 of 30. next: read_artifact {{\"artifact_id\":\"{info.Id}\",\"offset\":26}}; previous: read_artifact {{\"artifact_id\":\"{info.Id}\",\"offset\":16}}.",
+            middle.Content,
+            StringComparison.Ordinal);
+    }
+
     private SqliteTurnLedgerStore NewLedger() =>
         TempDirectories.Own(directory, new SqliteTurnLedgerStore(directory));
 

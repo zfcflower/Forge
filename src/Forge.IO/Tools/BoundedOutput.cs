@@ -81,4 +81,25 @@ internal static class BoundedOutput
 
         return total <= maxRunes ? null : (text[..cutAt], maxRunes, total - maxRunes);
     }
+
+    /// <summary>
+    /// How many leading lines fit in <paramref name="budget"/> characters, leaving <paramref name="reservedTail"/> characters
+    /// for the note that follows them. A list is trimmed by its characters rather than by its entry count, because one entry
+    /// here can be three times as long as another: a count that fits one tree overflows the next, and a count small enough for
+    /// the long one wastes most of the budget on the short one. This is the same choice <c>grep</c>'s <c>total_chars</c> makes.
+    /// </summary>
+    public static int Fit(IReadOnlyList<string> lines, int budget, int reservedTail = 0)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+        var limit = Math.Max(0, budget - Math.Max(0, reservedTail));
+        var used = 0;
+        var fit = 0;
+        while (fit < lines.Count && used + lines[fit].Length + 1 <= limit)
+        {
+            used += lines[fit].Length + 1;
+            fit++;
+        }
+
+        return fit;
+    }
 }

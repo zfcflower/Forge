@@ -17,7 +17,7 @@ public sealed class FindTool : ToolBase
     private const string DefaultPattern = "*";
 
     private const string Schema =
-        """{"type":"object","properties":{"glob":{"type":"string","description":"Path glob, matched against the path relative to the workspace root (or to the searched directory when `path` lies outside it): `*` matches inside one path segment, `**` across segments, `?` one character, `[...]` a class, `{a,b}` either alternative. A pattern without `/` matches a name at any depth; default `*`."},"path":{"type":"string","description":"Directory to search: workspace-relative, absolute (inside or outside the workspace), or `~/…`; default the root."},"depth":{"type":"integer","description":"Levels to descend; default 16, at most 64 (a larger value is capped, and the answer says so).","minimum":1},"limit":{"type":"integer","description":"Maximum entries; default 200, at most 10000 (a larger value is capped, and the answer says so).","minimum":1},"include_ignored":{"type":"boolean","description":"Also search what the project ignores: .gitignore rules and the build-output directory list stand down for this call. `.git` is never entered and links are never followed, whatever this says; default false."}},"additionalProperties":false}""";
+        """{"type":"object","properties":{"glob":{"type":"string","description":"Path glob, matched against the path relative to the workspace root (or to the searched directory when `path` lies outside it): `*` matches inside one path segment, `**` across segments, `?` one character, `[...]` a class, `{a,b}` either alternative. A pattern without `/` matches a name at any depth; default `*`."},"path":{"type":"string","description":"Directory to search: workspace-relative, absolute (inside or outside the workspace), or `~/…`; default the root."},"depth":{"type":"integer","description":"Levels to descend; default 16, at most 64 (a larger value is capped, and the answer says so).","minimum":1},"limit":{"type":"integer","description":"Hard ceiling on entries; default and maximum 10000. How many are actually shown is decided by `total_chars`, so use a small limit only when you want a short list.","minimum":1},"total_chars":{"type":"integer","description":"Character budget for the whole answer; the default and the ceiling are this session's inline answer budget, and a larger value is capped. The listing fills it and says what it left out.","minimum":1000},"include_ignored":{"type":"boolean","description":"Also search what the project ignores: .gitignore rules and the build-output directory list stand down for this call. `.git` is never entered and links are never followed, whatever this says; default false."}},"additionalProperties":false}""";
 
     private readonly Func<ToolOptions> options;
 
@@ -39,8 +39,9 @@ public sealed class FindTool : ToolBase
             + "order. Applies .gitignore and the build-output directory list below the path it is given, never to that "
             + "path itself: a path named in full is searched as-is, like `ls`; `include_ignored` searches those ignored "
             + "directories too. Paths are workspace-relative, and absolute for a "
-            + "directory outside the workspace (reading there needs no approval). Directories end with `/`. Past the limit "
-            + "it reports the total count.",
+            + "directory outside the workspace (reading there needs no approval). Directories end with `/`. The answer fills "
+            + "its character budget (`total_chars`, the session's inline budget by default) and says how many entries it left out; "
+            + "`limit` is only a hard ceiling.",
             Schema,
             ToolSideEffect.ReadOnly)
     {
@@ -78,6 +79,13 @@ public sealed class FindTool : ToolBase
                 1,
                 int.MaxValue),
             ToolOptions.MaxFindMaxResults);
+        // The listing is bounded by characters, not by entries: one entry can be three times as long as another, so a count
+        // that fills the budget on short paths overflows it on long ones. Same number, same rule as `grep`'s total_chars.
+        var inlineBudget = Math.Clamp(bounds.ReadMaxChars, 1_000, ToolOptions.MaxReadMaxChars);
+        var totalChars = ToolNumber.Capped(
+            "total_chars",
+            ToolJson.OptionalInt(arguments, "total_chars", inlineBudget, 1_000, int.MaxValue),
+            inlineBudget);
 
         var includeIgnored = ToolJson.OptionalBool(arguments, "include_ignored", false);
 
@@ -125,7 +133,23 @@ public sealed class FindTool : ToolBase
             lines.Add(entry.IsDirectory ? shown + "/" : shown);
         }
 
-        if (omitted > 0)
+        // The budget decides how many of the collected entries are shown; the rest are counted, never silently dropped.
+        var collected = lines.Count;
+        var budgetReserve = 200;
+        var fit = BoundedOutput.Fit(lines, totalChars.Value, budgetReserve);
+        var overBudget = collected - fit;
+        if (overBudget > 0)
+        {
+            lines.RemoveRange(fit, overBudget);
+        }
+
+        if (overBudget > 0)
+        {
+            var raise = totalChars.Value < inlineBudget ? "raise total_chars or narrow glob" : "narrow glob";
+            lines.Add($"… (truncated: showing {fit} of {collected + omitted} entries; "
+                + $"total_chars={totalChars.Value} reached — {raise})");
+        }
+        else if (omitted > 0)
         {
             // Past the limit entries are only counted, so the answer can say how many there are and what to do next. A limit
             // already at its ceiling is not something to raise: pointing at it would send the model in a circle.
@@ -141,8 +165,8 @@ public sealed class FindTool : ToolBase
                 : $"no entry matched '{pattern}' (walked {walked} entries)");
         }
 
-        // The full listing goes to the loop, which spills at the configured inline limit and keeps the whole thing in the
-        // artifact; the entry cap above is the tool's own memory guard.
+        // The answer is built to fit the inline budget, so the loop does not have to spill it: what did not fit is stated in
+        // its own last line instead of moving to an artifact nobody would read back for a path list.
         if (limit.Note is { } limitNote)
         {
             lines.Add(limitNote);
@@ -151,6 +175,11 @@ public sealed class FindTool : ToolBase
         if (depth.Note is { } depthNote)
         {
             lines.Add(depthNote);
+        }
+
+        if (totalChars.Note is { } totalCharsNote)
+        {
+            lines.Add(totalCharsNote);
         }
 
         return new ValueTask<ToolResult>(new ToolResult(string.Join('\n', lines)));
