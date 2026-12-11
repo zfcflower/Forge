@@ -987,7 +987,10 @@ internal sealed class AppPreferences : ObservableObject
         inspectorLogTailLines = section.InspectorLogTailLines is { } inspectorLogTailLinesLoaded
             ? Math.Clamp(inspectorLogTailLinesLoaded, MinInspectorLogTailLines, MaxInspectorLogTailLines)
             : DefaultInspectorLogTailLines;
+        // 0 used to mean "no limit"; it becomes the new finite default rather than the floor, so a stored 0 does not turn a
+        // large clone into a ten-second failure.
         projectsCloneTimeoutSeconds = section.ProjectsCloneTimeoutSeconds is { } projectsCloneTimeoutSecondsLoaded
+            && projectsCloneTimeoutSecondsLoaded > 0
             ? Math.Clamp(projectsCloneTimeoutSecondsLoaded, MinProjectsCloneTimeoutSeconds, MaxProjectsCloneTimeoutSeconds)
             : DefaultProjectsCloneTimeoutSeconds;
         idleArchiveScope = Token(section.IdleArchiveScope, IdleArchiveScopeTokens, DefaultIdleArchiveScope);

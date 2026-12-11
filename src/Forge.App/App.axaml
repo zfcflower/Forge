@@ -9,7 +9,6 @@
              xmlns:git="using:Forge.App.Git"
              xmlns:notif="using:Forge.App.Notifications"
              xmlns:wc="using:Forge.App.Workbench.Controls"
-             xmlns:editing="using:Forge.App.Editing"
              xmlns:set="using:Forge.App.ViewModels.Settings"
              xmlns:settings="using:Forge.App.Settings"
              xmlns:autoset="using:Forge.App.Automations.Settings"
