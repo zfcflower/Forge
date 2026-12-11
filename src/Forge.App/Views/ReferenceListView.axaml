@@ -3,35 +3,63 @@
              xmlns:vm="using:Forge.App.ViewModels"
              x:Class="Forge.App.Views.ReferenceListView"
              x:DataType="vm:ReferenceListViewModel"
-             Width="460">
-  <Grid RowDefinitions="Auto,*,Auto">
-    <TextBlock Margin="12,10,12,6" Classes="caption" Text="{Binding Summary}" TextTrimming="CharacterEllipsis" />
+             MaxWidth="460">
+  <UserControl.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <StyleInclude Source="avares://Forge.App/Resources/TreeStyles.axaml" />
 
-    <ListBox x:Name="ReferenceList"
-             Grid.Row="1"
-             MaxHeight="300"
-             ItemsSource="{Binding Items}"
-             AutomationProperties.AutomationId="reference-list"
-             DoubleTapped="OnDoubleTapped">
-      <ListBox.ItemTemplate>
-        <DataTemplate x:DataType="vm:ReferenceRowViewModel">
-          <Grid ColumnDefinitions="Auto,*,Auto" Margin="2,2" ColumnSpacing="8">
-            <TextBlock Classes="mono" Text="{Binding FileName}" TextTrimming="CharacterEllipsis" />
-            <TextBlock Grid.Column="1"
-                       Classes="caption"
-                       Text="{Binding Directory}"
-                       TextTrimming="CharacterEllipsis"
-                       Foreground="{DynamicResource TextSecondaryBrush}" />
-            <TextBlock Grid.Column="2" Classes="mono" Text="{Binding Location}" />
-          </Grid>
-        </DataTemplate>
-      </ListBox.ItemTemplate>
-    </ListBox>
+    <!-- A row is a place to go, and says so under the pointer: the shared tree row surface gives it the hover and selected
+         fills, and the hand says a click lands on something. Opening still takes a double click or Enter — one gesture must
+         not answer both "read this row" and "go there". -->
+    <Style Selector="ListBoxItem">
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Border.reference-row">
+      <Setter Property="Padding" Value="8,3" />
+    </Style>
+  </UserControl.Styles>
 
-    <TextBlock Grid.Row="2"
-               Margin="12,6,12,10"
-               Classes="caption"
-               Text="{x:Static vm:ReferenceListViewModel.Hint}"
-               Foreground="{DynamicResource TextMutedBrush}" />
-  </Grid>
+  <!-- The list is an overlay over the code, so it carries the card surface itself: the same white, hairline and radius the
+       editor's other overlays wear (SPEC「查找引用」). -->
+  <Border Background="{DynamicResource CardBackgroundBrush}"
+          BorderBrush="{DynamicResource BorderStrongBrush}"
+          BorderThickness="1"
+          CornerRadius="8">
+    <Grid RowDefinitions="Auto,*,Auto">
+      <TextBlock Margin="12,10,12,6" Classes="caption" Text="{Binding Summary}" TextTrimming="CharacterEllipsis" />
+
+      <ListBox x:Name="ReferenceList"
+               Grid.Row="1"
+               MaxHeight="300"
+               Padding="4,0"
+               ItemsSource="{Binding Items}"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+               AutomationProperties.AutomationId="reference-list"
+               DoubleTapped="OnDoubleTapped">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:ReferenceRowViewModel">
+            <Border Classes="tree-row-content reference-row"
+                    AutomationProperties.AutomationId="reference-row"
+                    AutomationProperties.Name="{Binding Description}">
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                <TextBlock Classes="mono" Text="{Binding FileName}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="1"
+                           Classes="caption"
+                           Text="{Binding Directory}"
+                           TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                <TextBlock Grid.Column="2" Classes="mono" Text="{Binding Location}" />
+              </Grid>
+            </Border>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+
+      <TextBlock Grid.Row="2"
+                 Margin="12,6,12,10"
+                 Classes="caption"
+                 Text="{x:Static vm:ReferenceListViewModel.Hint}"
+                 Foreground="{DynamicResource TextMutedBrush}" />
+    </Grid>
+  </Border>
 </UserControl>

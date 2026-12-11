@@ -7,9 +7,9 @@ using Forge.App.ViewModels;
 namespace Forge.App.Views;
 
 /// <summary>
-/// The "find references" list: one row per reported location, opened as a flyout next to the caret. Enter or a double click
-/// jumps to the row, Escape closes — the flyout's own light dismissal handles that, so the view only forwards the two
-/// gestures a keyboard user needs.
+/// The "find references" list: one row per reported location, shown as an overlay above the line of the symbol it was asked
+/// for. Enter or a double click jumps to the row and Escape closes — the host's own dismissal does the rest, so the view only
+/// forwards the two gestures a keyboard user needs.
 /// </summary>
 public partial class ReferenceListView : UserControl
 {

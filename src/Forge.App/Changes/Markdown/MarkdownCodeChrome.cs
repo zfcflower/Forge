@@ -138,6 +138,13 @@ internal sealed class MarkdownCodeTextView : ScrollViewer
         Content = text;
     }
 
+    /// <summary>Wraps the code to the view's width instead of scrolling it sideways; see <see cref="MarkdownTextView.WrapCode"/>.</summary>
+    internal void WrapCode()
+    {
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+        text.TextWrapping = TextWrapping.Wrap;
+    }
+
     /// <summary>The current text; replacing it does not rebuild the view, which is what a streaming block relies on.</summary>
     internal string Text
     {

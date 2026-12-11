@@ -3,7 +3,9 @@ using System.IO.Pipelines;
 using System.Text;
 using System.Text.Json;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
 using Forge.App.Editing;
@@ -764,6 +766,153 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
     });
 
     [Fact]
+    public Task Hover_card_rests_on_the_top_edge_of_the_line_it_explains() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "hover-long.cs");
+        await File.WriteAllTextAsync(
+            file,
+            string.Join('\n', Enumerable.Range(1, 40).Select(line => $"int Add{line}(int left, int right) => left + right;")),
+            ct);
+
+        using var server = new FlexibleLspServer
+        {
+            HoverResult = """{"contents":{"kind":"markdown","value":"```csharp\nint Add20(int left, int right)\n```\n\nAdds two numbers."},"range":{"start":{"line":19,"character":4},"end":{"line":19,"character":9}}}""",
+        };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            window.Activate();
+            SharedUi.Settle(window, 6);
+
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            view.HoverCardOpened += (_, _) => opened.TrySetResult();
+
+            // Point at "Add20" on line 20: nineteen lines of code above leave the card room to sit above that line, which
+            // is the case the card used to get wrong — it anchored on the line's BOTTOM edge and covered the line itself.
+            var textView = view.Editor.TextArea.TextView;
+            var position = textView.GetVisualPosition(
+                new AvaloniaEdit.TextViewPosition(new AvaloniaEdit.Document.TextLocation(20, 6)),
+                AvaloniaEdit.Rendering.VisualYPosition.TextMiddle);
+            var origin = textView.TranslatePoint(default, window)!.Value;
+            window.MouseMove(new Avalonia.Point(4, 4), Avalonia.Input.RawInputModifiers.None);
+            window.MouseMove(
+                new Avalonia.Point(origin.X + position.X - textView.ScrollOffset.X, origin.Y + position.Y - textView.ScrollOffset.Y),
+                Avalonia.Input.RawInputModifiers.None);
+
+            await opened.Task.WaitAsync(HangGuard, ct);
+            SharedUi.Settle(window, 3);
+
+            var card = view.HoverCardView!;
+            var hoverLayer = (Avalonia.Controls.Canvas)card.Parent!;
+            var cardTop = Avalonia.Controls.Canvas.GetTop(card);
+            var lineTop = LineTopIn(view.Editor.TextArea.TextView, hoverLayer, 20);
+            // Its bottom edge rests on the explained line's top edge, 2 px clear of it.
+            Assert.True(
+                Math.Abs(cardTop + card.Bounds.Height - (lineTop - 2)) <= 1,
+                $"the card ends at {cardTop + card.Bounds.Height}, 2 px above line 20's top edge ({lineTop}) would be {lineTop - 2}");
+        }
+        finally
+        {
+            window.Close();
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task Find_references_opens_over_the_symbols_line_with_rows_that_read_as_links() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "references.cs");
+        await File.WriteAllTextAsync(
+            file,
+            string.Join('\n', Enumerable.Range(1, 40).Select(line => $"int Add{line}(int left, int right) => left + right;")),
+            ct);
+
+        // Two uses of the symbol, one on the queried line and one near the top of the file.
+        var uri = new Uri(file).AbsoluteUri;
+        var locations =
+            "[{\"uri\":\"" + uri + "\",\"range\":{\"start\":{\"line\":19,\"character\":4},\"end\":{\"line\":19,\"character\":9}}},"
+            + "{\"uri\":\"" + uri + "\",\"range\":{\"start\":{\"line\":3,\"character\":4},\"end\":{\"line\":3,\"character\":9}}}]";
+        using var server = new FlexibleLspServer { ReferencesHandler = () => locations };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            window.Activate();
+            SharedUi.Settle(window, 6);
+
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            view.ReferenceListOpened += (_, _) => opened.TrySetResult();
+
+            // Ask for "Add20" on line 20 through the editor's own gesture, with the caret on the symbol.
+            view.Editor.TextArea.Caret.Offset = view.Editor.Document!.GetOffset(20, 6);
+            view.Editor.TextArea.Focus();
+            SharedUi.Settle(window);
+            window.KeyPress(Key.F12, Avalonia.Input.RawInputModifiers.Shift, Avalonia.Input.PhysicalKey.F12, null);
+            await opened.Task.WaitAsync(HangGuard, ct);
+            SharedUi.Settle(window, 3);
+
+            // An overlay in the editor's own canvas — not a platform popup — resting on the queried line's top edge.
+            var list = view.ReferencesView!;
+            var layer = Assert.IsType<Avalonia.Controls.Canvas>(list.Parent);
+            var listTop = Avalonia.Controls.Canvas.GetTop(list);
+            var lineTop = LineTopIn(view.Editor.TextArea.TextView, layer, 20);
+            // Its bottom edge rests on the queried line's top edge, 2 px clear of it — the hover card's placement exactly.
+            Assert.True(
+                Math.Abs(listTop + list.Bounds.Height - (lineTop - 2)) <= 1,
+                $"the list ends at {listTop + list.Bounds.Height}, 2 px above line 20's top edge ({lineTop}) would be {lineTop - 2}");
+            Assert.True(list.Bounds.Width > 240, $"the list collapsed to {list.Bounds.Width} wide");
+
+            // Every row says it goes somewhere: the shared row surface under the pointer, and the hand over it. The list
+            // opens on its first row, so the hover is read on the second one — a selected row keeps its own fill.
+            var rows = list.GetVisualDescendants().OfType<ListBoxItem>().ToList();
+            Assert.Equal(2, rows.Count);
+            var row = rows[1].GetVisualDescendants().OfType<Avalonia.Controls.Border>()
+                .Single(border => border.Classes.Contains("reference-row"));
+            Assert.True(window.TryFindResource("SurfaceHoverBrush", window.ActualThemeVariant, out var hover), "missing resource: SurfaceHoverBrush");
+            Assert.NotEqual(Ink(hover), Ink(row.Background));
+
+            ((IPseudoClasses)row.Classes).Set(":pointerover", true);
+            SharedUi.Settle(window);
+            Assert.Equal(Ink(hover), Ink(row.Background));
+            Assert.Equal("Hand", rows[1].Cursor?.ToString());
+        }
+        finally
+        {
+            window.Close();
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
     public Task Status_line_counts_this_file_and_opens_the_problems_panel_over_the_editor() => SharedUi.RunAsync(async () =>
     {
         var ct = TestContext.Current.CancellationToken;
@@ -825,6 +974,90 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
             await vm.ReleaseDocumentAsync();
         }
     });
+
+    [Fact]
+    public Task Problems_panel_top_edge_is_the_divider_a_docked_splitter_draws() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "divider.cs");
+        await File.WriteAllTextAsync(file, "class C { }", ct);
+
+        var vm = FileDocumentViewModel.Create();
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+
+        using var model = new ProblemsPanelViewModel(null, _ => { }, _ => { });
+        model.SetWorkspace(root, hasActiveRoot: true);
+
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            vm.Problems = model;
+            SharedUi.Settle(window, 6);
+            ClickStatusLine(window, 0.40);
+
+            var panel = AutomationControl(window, "editor-problems-panel");
+            var grabber = AutomationControl(window, "editor-problems-grabber");
+            var line = grabber.GetVisualDescendants().OfType<Avalonia.Controls.Border>()
+                .Single(border => border.Classes.Contains("grabber-line"));
+            Assert.True(panel.IsVisible);
+
+            // The line IS the panel's first pixel: the counts row begins right under it, so no surface band — the white
+            // strip this replaced — can sit between the code and the severity band.
+            var panelTop = panel.TranslatePoint(default, window)!.Value;
+            var lineTop = line.TranslatePoint(default, window)!.Value;
+            Assert.Equal(1, line.Bounds.Height);
+            Assert.Equal(panel.Bounds.Width, line.Bounds.Width);
+            Assert.True(
+                Math.Abs(panelTop.Y - lineTop.Y) <= 0.5,
+                $"the line sits at {lineTop.Y}, the panel starts at {panelTop.Y}");
+            var band = view.ProblemsView.GetVisualDescendants().OfType<Avalonia.Controls.Border>()
+                .Single(border => border.Classes.Contains("band"));
+            var bandTop = band.TranslatePoint(default, window)!.Value.Y;
+            Assert.True(
+                bandTop <= panelTop.Y + 1.5,
+                $"the counts row starts at {bandTop}, {(bandTop - (panelTop.Y + 1)):0.#} px below where the line ends");
+
+            // The drag band straddles the line the way a docked splitter's does: 3 px over the code above it, 3 px over
+            // the counts row below it. A band wholly inside the panel is a target the pointer has to reach past the edge.
+            var centreX = panelTop.X + (panel.Bounds.Width / 2);
+            IInputElement? Hit(double dy) => window.InputHitTest(new Avalonia.Point(centreX, panelTop.Y + dy));
+            Assert.Same(grabber, Hit(-2.5));
+            Assert.Same(grabber, Hit(3.5));
+            Assert.NotSame(grabber, Hit(-4));
+            Assert.NotSame(grabber, Hit(5));
+
+            // The docked splitters' own line colour at rest, the theme's interactive colour under the pointer and for the
+            // whole drag — the states were dead styles while the line carried a local Background of its own.
+            Assert.True(window.TryFindResource("BorderBrush", window.ActualThemeVariant, out var divider), "missing resource: BorderBrush");
+            Assert.True(window.TryFindResource("BrandInteractiveBrush", window.ActualThemeVariant, out var brand), "missing resource: BrandInteractiveBrush");
+            Assert.Equal(Ink(divider), Ink(line.Background));
+
+            ((IPseudoClasses)grabber.Classes).Set(":pointerover", true);
+            SharedUi.Settle(window);
+            Assert.Equal(Ink(brand), Ink(line.Background));
+
+            ((IPseudoClasses)grabber.Classes).Set(":pointerover", false);
+            grabber.Classes.Set("dragging", true);
+            SharedUi.Settle(window);
+            Assert.Equal(Ink(brand), Ink(line.Background));
+
+            grabber.Classes.Set("dragging", false);
+            SharedUi.Settle(window);
+            Assert.Equal(Ink(divider), Ink(line.Background));
+        }
+        finally
+        {
+            window.Close();
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    /// <summary>The one colour a brush draws; the resources are all solid brushes and a style setter must name the same one.</summary>
+    private static Avalonia.Media.Color Ink(object? brush) => ((Avalonia.Media.ISolidColorBrush)brush!).Color;
 
     /// <summary>The top of a 1-based line in <paramref name="layer"/>'s coordinates (the overlay canvases share them).</summary>
     private static double LineTopIn(AvaloniaEdit.Rendering.TextView textView, Avalonia.Visual layer, int line) =>
@@ -907,6 +1140,9 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
 
         public Func<JsonElement, string>? DiagnosticHandler { get; init; }
 
+        /// <summary>The answer to <c>textDocument/references</c>; a function because the URI is the test file's own.</summary>
+        public Func<string>? ReferencesHandler { get; init; }
+
         public string CompletionResult { get; init; } = """{"isIncomplete":false,"items":[]}""";
 
         public string HoverResult { get; init; } = "null";
@@ -972,9 +1208,10 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
 
         private string ResultFor(string method, JsonElement parameters) => method switch
         {
-            "initialize" => """{"capabilities":{"positionEncoding":"__ENC__","textDocumentSync":2,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":true,"diagnosticProvider":{"interFileDependencies":false,"workspaceDiagnostics":false},"inlayHintProvider":true,"hoverProvider":true,"signatureHelpProvider":{"triggerCharacters":["("]},"semanticTokensProvider":{"legend":{"tokenTypes":["variable"],"tokenModifiers":[]},"full":true}}}""".Replace("__ENC__", PositionEncoding, StringComparison.Ordinal),
+            "initialize" => """{"capabilities":{"positionEncoding":"__ENC__","textDocumentSync":2,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":true,"diagnosticProvider":{"interFileDependencies":false,"workspaceDiagnostics":false},"inlayHintProvider":true,"hoverProvider":true,"referencesProvider":true,"signatureHelpProvider":{"triggerCharacters":["("]},"semanticTokensProvider":{"legend":{"tokenTypes":["variable"],"tokenModifiers":[]},"full":true}}}""".Replace("__ENC__", PositionEncoding, StringComparison.Ordinal),
             "textDocument/completion" => CompletionResult,
             "textDocument/hover" => HoverResult,
+            "textDocument/references" => ReferencesHandler?.Invoke() ?? "[]",
             "textDocument/signatureHelp" => SignatureResult,
             "textDocument/codeAction" => "[]",
             "textDocument/diagnostic" => DiagnosticHandler?.Invoke(parameters) ?? """{"kind":"full","items":[]}""",

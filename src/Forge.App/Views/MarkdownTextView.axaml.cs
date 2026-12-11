@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Forge.App.Changes.Markdown;
 using Forge.App.Logging;
@@ -15,13 +16,30 @@ namespace Forge.App.Views;
 /// </summary>
 public partial class MarkdownTextView : UserControl
 {
-    private string? rendered;
+    private (string Text, bool WrapCode)? rendered;
+    private bool wrapCode;
 
     public MarkdownTextView() => InitializeComponent();
 
     /// <summary>The Markdown to show; empty or null leaves the view blank.</summary>
     [GeneratedStyledProperty]
     public partial string? Text { get; set; }
+
+    /// <summary>Lays fenced code out wrapped to the view's width instead of scrolling it sideways.</summary>
+    public bool WrapCode
+    {
+        get => wrapCode;
+        set
+        {
+            if (wrapCode == value)
+            {
+                return;
+            }
+
+            wrapCode = value;
+            Render();
+        }
+    }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
@@ -35,12 +53,14 @@ public partial class MarkdownTextView : UserControl
     private void Render()
     {
         var text = Text ?? string.Empty;
-        if (string.Equals(text, rendered, StringComparison.Ordinal))
+        if (rendered is { } done &&
+            done.WrapCode == wrapCode &&
+            string.Equals(done.Text, text, StringComparison.Ordinal))
         {
             return;
         }
 
-        rendered = text;
+        rendered = (text, wrapCode);
         Body.Children.Clear();
         if (text.Length == 0)
         {
@@ -49,7 +69,16 @@ public partial class MarkdownTextView : UserControl
 
         try
         {
-            Body.Children.Add(MarkdownRenderer.RenderBlocks(MarkdownBlockParser.Parse(SplitLines(text))));
+            var body = MarkdownRenderer.RenderBlocks(MarkdownBlockParser.Parse(SplitLines(text)));
+            if (wrapCode)
+            {
+                foreach (var block in body.GetLogicalDescendants().OfType<MarkdownCodeBlock>())
+                {
+                    block.WrapCode();
+                }
+            }
+
+            Body.Children.Add(body);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
