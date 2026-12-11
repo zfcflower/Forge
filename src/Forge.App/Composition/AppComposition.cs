@@ -751,8 +751,22 @@ internal sealed class AppComposition : IAsyncDisposable
         // The workspace file and shell tools. Built once and shared: they take the session's worktree from each call. The
         // options are read through a factory, so a preference change (ripgrep path, shell path, shell timeout) applies to the
         // next call without rebuilding the tool surface.
-        var fileTools = new FileTools(() => ToolPreferences.From(preferences.Current));
+        var toolOptions = new Func<ToolOptions>(() => ToolPreferences.From(preferences.Current));
+        var fileTools = new FileTools(toolOptions);
         runtimeServices.FileTools = fileTools.All;
+        // The repository map needs no language server, so every session that has file tools gets it.
+        runtimeServices.RepoMap = fileTools.RepoMap;
+        // The code-intelligence tools ask the editor's own language-server pool, so they exist exactly while that layer does
+        // and only for a workspace whose language has a server: a workspace with languages.json emptied of servers gets no
+        // five tools that could only answer "no server". A build without an editor layer leaves the service null rather than
+        // always-empty, because "this installation has no language servers" is the app-wide condition the `tools` page lists
+        // the five switches under (ToolCatalog).
+        if (editor?.Sessions is { } editorSessions)
+        {
+            runtimeServices.CodeTools = workspacePath => CodeIntelligenceTools.Available(editorSessions, workspacePath)
+                ? CodeIntelligenceTools.Create(editorSessions, toolOptions)
+                : [];
+        }
         // Switched-off built-in tools: read before every turn, so a toggle applies from the next turn of every session.
         runtimeServices.DisabledTools = () => preferences.Current.ToolsDisabled;
         // The four skill switches: read when a host is built, because the skill index and the skill tool's set are part of that

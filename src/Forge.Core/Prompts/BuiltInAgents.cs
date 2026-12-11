@@ -5,6 +5,14 @@ namespace Forge.Core.Prompts;
 /// <summary>The agent kinds Forge ships with. Names, prompts and model settings are stable strings: they feed the cacheable prefix.</summary>
 public static class BuiltInAgents
 {
+    /// <summary>
+    /// The five code-intelligence tools every kind holds (forge-app-agents/R5). They are read-only and each answers one question in
+    /// one call, so no kind is better off without them: Scout's reconnaissance is where <c>file_outline</c> saves the most, and
+    /// Plan and Reviewer read code without editing it. A user switches one off in the <c>tools</c> page; a workspace with no
+    /// language server gets none of them, and a whitelist naming an absent tool costs nothing.
+    /// </summary>
+    private static readonly string[] CodeTools = [.. CodeToolNames.All];
+
     public static AgentDefinition Scout { get; } = new(
         "Scout",
         "Read-only reconnaissance; answers one question about the codebase with a concise report.",
@@ -18,7 +26,7 @@ public static class BuiltInAgents
         - Keep the report under 200 words.
         """,
         new ModelSettings("default", ThinkingEffort.Low),
-        ["read", "grep", "find", "ls", "git_log", "git_status", "web_search", "web_fetch", "run_code", "pin_context"]);
+        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_log", "git_status", "web_search", "web_fetch", "run_code", "pin_context"]);
 
     public static AgentDefinition Worker { get; } = new(
         "Worker",
@@ -33,7 +41,7 @@ public static class BuiltInAgents
         - Report the outcome, exact verification commands and results, and any remaining risk or assumption.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),
-        ["read", "grep", "find", "ls", "edit", "write", "copy", "move", "delete", "shell", "git_status", "git_diff", "spec_get", "spec_graph", "spec_validate", "web_search", "web_fetch", "run_code", "pin_context"]);
+        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "edit", "write", "copy", "move", "delete", "shell", "git_status", "git_diff", "spec_get", "spec_graph", "spec_validate", "web_search", "web_fetch", "run_code", "pin_context"]);
 
     public static AgentDefinition Plan { get; } = new(
         "Plan",
@@ -48,7 +56,7 @@ public static class BuiltInAgents
         - Output the plan only: no code, no diffs.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),
-        ["read", "grep", "find", "ls", "git_log", "git_status", "spec_get", "spec_graph", "web_search", "web_fetch", "run_code", "pin_context"]);
+        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_log", "git_status", "spec_get", "spec_graph", "web_search", "web_fetch", "run_code", "pin_context"]);
 
     public static AgentDefinition Reviewer { get; } = new(
         "Reviewer",
@@ -78,7 +86,7 @@ public static class BuiltInAgents
         2. End with exactly one verdict line: `verdict: request changes` if any `blocking` or `major` finding exists, otherwise `verdict: approve`.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),
-        ["read", "grep", "find", "ls", "git_diff", "spec_get", "spec_graph", "run_code", "pin_context"]);
+        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_diff", "spec_get", "spec_graph", "run_code", "pin_context"]);
 
     public static IReadOnlyList<AgentDefinition> All { get; } = [Scout, Worker, Plan, Reviewer];
 }

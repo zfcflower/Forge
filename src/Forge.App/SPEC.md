@@ -34,6 +34,7 @@ Forge 的 Native AOT 桌面主程序(Avalonia 12.2.x,仅桌面)。承载组合�
 
 ## 子规格
 
+- [forge-app-agents](Agents/SPEC.md) — 代码智能五工具:语言服务器问答、文件大纲、符号定位与诊断。
 - [forge-app-tokens](Tokens/SPEC.md) — 配色与令牌、控件形态。
 - [forge-app-ui](Ui/SPEC.md) — 外壳、工作台布局、Git dock、标签与通知、浮层。
 - [forge-app-sessions](Sessions/SPEC.md) — 会话输入、转录与渲染、子 Agent、审批。
