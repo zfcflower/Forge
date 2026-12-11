@@ -56,8 +56,8 @@
 | 常量 | 默认 | 可调范围 |
 |---|---|---|
 | `read` 窗口 | 2000 行 / 32,000 字符 | 上限 20000 行 / 256,000 字符（与转存阈值同值） |
-| `shell` 超时 / 每流输出 / 并发 | 120 s / 512 KiB / 8 | 1–600 s / 16–4096 KiB（硬上限 4 MiB） |
-| `grep` 命中 / 单文件上限 | 1000 / 8 MiB（固定，不可调） | 命中硬上限 10000 |
+| `shell` 超时 / 每流内存捕获 / 并发 | 120 s / 512 KiB（16 × 内联预算，夹 256 KiB–4 MiB）/ 8 | 超时 1–600 s；捕获无独立旋钮 |
+| `grep` 命中 / 单文件上限 | 100 / 8 MiB（固定，不可调） | 命中硬上限 10000 |
 | `find` 命中 / 遍历深度 | 200 / 16 | 命中硬上限 10000；深度 1–64 |
 | 子 Agent 深度 / 并发 | 2 / 4 | 并发 1–16 |
 | 压缩触发 / 目标 / 保留 | 85% / 50% / `max(1, min(20000, 0.2U))` | 触发 50–95；目标 ≥1% 且低于触发；回合内 ≤99 且不低于触发；keepRecent 1000–1000000 |
@@ -74,7 +74,7 @@
 | 终端窗口 / 输入队列 / 终端数 | 1 MiB / 1024×64 KiB / 32 | — |
 | 终端 resize 防抖 / 搜索防抖 | 50 ms / 150 ms | — |
 | 附件上限 | PDF 32 MB、音视频 20 MB、文本 256 KB、非图片 10 个/条 | — |
-| 图片预览 / 工具缩略图 | 4096 长边、20 MB / 256 px | 64–1024 px |
+| 图片预览 / 工具缩略图 | 4096 长边、20 MB / 256 px（常量） | 预览 1–256 MB |
 | CSV 行数 / 笔记本输出 / 笔记本读取 | 1000 / 20 KB / 8 MiB | 100–100000 / 1–1024 KB |
 | MCP schema / 描述 / 图片 | 64 K / 4 K / 5 MB 单张、20 MB 合计 | schema 0 关闭 |
 | MCP 超时 / 重连 / stderr 尾 | 60 s / 1 s / 200 行 | — |
@@ -92,7 +92,7 @@
 
 ## 15.3 设置分区速查
 
-`provider` 100 · `agents` 120 · `prompts` 130 · `automations` 150 · `appearance` 200 · `keymap` 210 · `editor` 350 · `files` 360 · `palette` 380 · `git` 500 · `projects` 510 · `notifications` 550 · `idle-archive` 570 · `network` 580 · `extensions` 600 · `approvals` 700 · `skills` 710 · `mcp` 720 · `tools` 730 · `inspector` 740 · `updates` 800 · `environment` 880。分组：AGENT（100–150、700–730）、界面（200–380、500–510、740）、系统（550–600、800–880）。每个分区的内容见 [07-workbench-ui.md](07-workbench-ui.md) 7.12。
+`provider` 100 · `agents` 120 · `prompts` 130 · `automations` 150 · `appearance` 200 · `keymap` 210 · `editor` 350 · `palette` 380 · `git` 500 · `projects` 510 · `notifications` 550 · `idle-archive` 570 · `network` 580 · `extensions` 600 · `skills` 710 · `mcp` 720 · `tools` 730 · `updates` 800 · `environment` 880。分组：AGENT（100–150、710–730）、界面（200–380、500–510）、系统（550–600、800–880）。每个分区的内容见 [07-workbench-ui.md](07-workbench-ui.md) 7.12。
 
 ## 15.4 数据文件速查
 
