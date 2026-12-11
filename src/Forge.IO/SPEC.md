@@ -13,20 +13,20 @@ parent: forge-architecture
 
 - **R1** 覆盖已有文件只经 `AtomicFile`(同目录临时文件 → fsync → 改名覆盖);只读目标在改名前拒绝,不重试。
 - **R2** `AtomicJsonStore` 读到损坏内容抛 `InvalidDataException`,绝不当作空状态。
-- **R3** 写路径只经 `WorkspacePath.Resolve` 校验,解析链接后必须落在工作区内(获准的域外调用除外);`~`/`~/` 展开为主目录(`~user` 报错);`read`/`ls`/`find`/`grep` 不设界。
+- **R3** 写路径只经 `WorkspacePath.Resolve` 校验,解析链接后必须落在工作区内(获准的域外调用除外);`~` 展开为主目录(`~user` 报错);`read`/`ls`/`find`/`grep` 不设界。
 - **R4** 可选字符串参数的空白等于省略;参数错误转成 `IsError` 结果,只有取消外抛。
 - **R5** `edit` 只接受唯一匹配(或 `replace_all`),失败时文件不变;`write`/`edit`/`append` 落盘的就是模型给的字节(行尾原样),只有 BOM 与 UTF-16 编码仍按原文件处理。
 - **R6** `write` 覆盖已存在文件前,本 Agent 须有与磁盘一致的记录**且已读全该文件**(分页区间累加覆盖到末行);身份(长度+mtime)变了而内容哈希相同仍算一致,只读一半就整份覆盖被拒。
 - **R7** `delete`/`move` 永不作用于工作区根、主目录本身与 `.git`(含其下),获准的域外调用也一样。
-- **R8** 进程参数永远是向量;内存只留头尾并标注 `[… output cut: N bytes …]`,有 scratch 时完整流写进去并给路径(每流 64 MiB);超时与取消杀整棵进程树。
+- **R8** 进程参数永远是向量;内存只留头尾并标注 `[… output cut: N bytes …]`,有 scratch 时完整流写盘并给路径(每流 64 MiB);超时与取消杀整棵进程树。
 - **R9** 读过的重定向流由调用方释放,结束后不留管道句柄。
 - **R10** 托管 grep 与 rg 后端给出同一命中集合。
 - **R11** 同一工作区的非廉价命令串行。
 - **R12** `shell` 只拒绝 Agent 缺少对应写能力的命令,读放行。
 - **R13** 泵的读异常不静默:哪一路因读错误不完整就写明(`cut by a read error`),上限丢字节只写 `truncated`。
-- **R14** `read` 的成功结果就是文件原文(CRLF 的 CR 也算内容):不写行号、不加信息行;超预算用 `next: read {…}` 续读,单行被截时附 `line N truncated at col K`;`grep` 单行按 500 字符切开并给续读指针;`read`/`grep` 压在同一预算内,`ls`/`find`/`shell` 超预算转存 artifact。
+- **R14** `read` 的成功结果就是文件原文(CR 也算内容):不写行号、不加信息行;超预算用 `next: read {…}` 续读,单行被截时附 `line N truncated at col K`;`grep` 单行切 500 字符并给续读指针;`read`/`grep` 压在同一预算内,`ls`/`find`/`shell` 超预算转存 artifact。
 - **R15** 只有一套 glob:`GlobSet` 编译期展开 `{a,b}`、`GlobMatcher` 逐段匹配;`find`/`grep` 收 `{a,b}` 且点号名字可搜;`GitIgnore` 把 `{` 当字符,路径展开按 shell 规则只让点开头的段匹配点号名字。
-- **R16** `include_ignored` 只关 `.gitignore` 与目录名列表;`.git` 与链接任何情况下都不进入、不跟随。
+- **R16** `include_ignored` 只关 `.gitignore` 与目录名列表;`.git` 与链接从不进入、不跟随。
 - **R17** `shell` 子进程的 `TMPDIR`/`TMP`/`TEMP` 指向本会话的 `.forge/context/_work/<sessionId>`(释放时删除);五个写入点(含 `delete`)拒绝系统临时目录,`copy`/`move` 的源除外。
 
 ## 边界
@@ -86,8 +86,7 @@ parent: forge-architecture
 - **工作区产物目录的 seed(`WorkspaceSeed`)。** `EnsureArtifacts(root)` 建 `.forge/context/` 与 `reports/`、`mockups/`、`data/`、`attachments/`、`_work/`,并在 `.forge/context/.gitignore` 写 `*`:整棵子树不进 git,且不碰仓库自己的 `.gitignore`。幂等:已存在的 `.gitignore` 不重写。尽力而为:`.forge/context` 被文件占位、目录只读或写入被拒时返回 false 而不抛——会话不因一个可有可无的目录失败,真正需要它的那次写入自己会报错。目录名与 `WorkspaceLayout` 同源,提示词 `# Artifacts` 段插的也是它。
 
 - **编码策略明确。** 嗅探 BOM(UTF-8 / UTF-16LE / UTF-16BE);无 BOM 时按 UTF-8 **严格**解码,且只严格校验前 8 KiB(此后按宽松解码,半行截断本就会切在多字节字符中间)。首 8 KiB 含 `0x00` 或严格解码失败的判为二进制/非 UTF-8 并报错(带字节数),不返回乱码。
-- **`edit` 要求唯一匹配。** 0 次出现、多于 1 次又没给 `replace_all` 都返回错误,并给出文件行数与前两处行号:猜一处是最坏的结果。0 命中时另附诊断,最多两行:payload 自带 ``/`
-` 这两个转义序列的提示、与最能对上的一行及其首个分歧字符;**去空白后完全相同而缩进不同**时明说是缩进差(`file: 1 tab(s), old_string: 4 space(s)`)——比较本身跑在 trim 过的文本上,不说这一句就只剩“整行相符”这个误导性提示。匹配在归一 LF 之后做(见下行尾契约)。读-改-写整段持同一把 `PathGate` 租约,写回走 `AtomicFile`。
+- **`edit` 要求唯一匹配。** 0 次出现、多于 1 次又没给 `replace_all` 都返回错误,并给出文件行数与前两处行号:猜一处是最坏的结果。0 命中时另附诊断,最多两行:payload 自带 `\r`/`\n` 这两个转义序列的提示、与最能对上的一行及其首个分歧字符;**去空白后完全相同而缩进不同**时明说是缩进差(`file: 1 tab(s), old_string: 4 space(s)`)——比较本身跑在 trim 过的文本上,不说这一句就只剩“整行相符”这个误导性提示。匹配在归一 LF 之后做(见下行尾契约)。读-改-写整段持同一把 `PathGate` 租约,写回走 `AtomicFile`。
 - **读的是源文本,写的是给的字节。** `read` 交给模型的是文件自己的字节:CRLF 的 `\r` 是内容,不删、不换行尾(裸 `\r` 同样保留);`write` 整写把 `content` 原样落盘,`append` 原样追加,`edit` 只替换命中的那一段——命中之前与之后的字节逐字节不变,`new_string` 原样插入。BOM(`0xEF 0xBB 0xBF`)仍按编码标记处理:读时剥掉、覆盖时按原文件恢复;`edit` 遇到既有 UTF-16 文件整写时仍写回无 BOM UTF-8(已知偏差,不静默)。**匹配**可以在 LF 视图上做(`LineEndings.Normalize` 把正文与 `old_string` 的 `\r`、裸 `\r` 归一成 `\n` 再找),但替换按 `LineEndings.MapToOriginal` 把命中区间映回原文再拼接——否则一次编辑会把别的仓库的 CRLF 整份洗成 LF,而 FORGE 自己的 LF 规矩只适用于 FORGE 这个仓库,不是用来改写用户项目的。取舍写明:`read` 不再提供"干净的 LF 视图",所以模型必须按文件真实的行尾理解文本;反过来 `edit` 对 `old_string` 的两种拼写都宽容(都在归一空间里找)。已接受边界:不读 `.gitattributes`/`.editorconfig`;CR-only(旧 Mac)文件上 `edit` 报的行号与行数按 `\r` 切分计数,整个 CR-only 文件算 1 行(`read` 同样)。
 
 ### 遍历、忽略与搜索
