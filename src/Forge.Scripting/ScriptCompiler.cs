@@ -468,7 +468,10 @@ public sealed class ScriptCompiler
                 diagnostic.GetMessage(CultureInfo.InvariantCulture).Trim(),
                 span.StartLinePosition.Line + 1,
                 span.StartLinePosition.Character + 1,
-                diagnostic.Location.IsInSource ? span.Path : null));
+                diagnostic.Location.IsInSource ? span.Path : null)
+            {
+                SourceLine = DiagnosticText.LineAt(diagnostic.Location),
+            });
         }
 
         if (extra is not null)

@@ -53,7 +53,15 @@ internal static class ScriptSourceBuilder
             builder.Append("using ").Append(import).Append(";\n");
         }
 
-        builder.Append(usings);
+        if (usings.Length > 0)
+        {
+            // The lifted directives keep the script's own coordinates: a diagnostic on one of them names the line the
+            // script wrote, not the wrapper header line it was moved to.
+            builder.Append("#line 1 \"").Append(SourceFile).Append("\"\n");
+            builder.Append(usings);
+            builder.Append("#line default\n");
+        }
+
         builder.Append("#nullable disable\n");
         builder.Append("internal sealed class ").Append(ScriptArtifact.DefaultEntryPointType)
             .Append(" : global::Forge.Scripting.ScriptGlobals\n{\n");

@@ -47,6 +47,7 @@ See `run_code`'s tool description for live limits and the one-line helpers. Ever
 - Failed/denied inner calls throw `ToolCallException` — catch it if the script should continue.
 - Non-trivial `Shell` commands serialize per workspace (`Task.WhenAll` queues them).
 - Only pure `System.IO.Path` string helpers exist (`File`, `Directory`, `Path.GetFullPath` are blocked at compile time).
+- A compile error shows the line the compiler saw and a `^` under its column, so a pattern that mixes quotes and backslashes needs no guessing: a JSON value is already decoded by the time the script sees it, so write the C# literal that matches the intended string (a raw string `"""…"""` for a pattern with both `"` and `\`).
 - Long results (including `Log`) spill whole to an artifact (`read_artifact` reads the rest) — do not split one question into tiny scripts.
 
 ## Recipes

@@ -6,8 +6,12 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Forge.Scripting;
 
-/// <summary>One API the run_code whitelist refuses, with 1-based <see cref="Line"/> and <see cref="Column"/>.</summary>
-internal readonly record struct ApiViolation(string Description, int Line, int Column);
+/// <summary>One API the run_code whitelist refuses, with 1-based <see cref="Line"/> and <see cref="Column"/> (the
+/// script coordinates a <c>#line</c> mapping gives) and, when the walk had the tree, the line it inspected.</summary>
+internal readonly record struct ApiViolation(string Description, int Line, int Column)
+{
+    public string? SourceLine { get; init; }
+}
 
 /// <summary>
 /// Semantic walk over a compiled script that rejects the members the reference whitelist cannot remove: the
@@ -176,10 +180,18 @@ internal static class ScriptSecurityAnalyzer
     public static List<ApiViolation> Analyze(SemanticModel model, int maxViolations, CancellationToken ct) =>
         new Walker(model, maxViolations, ct).Run();
 
-    private static void Add(List<ApiViolation> violations, Location location, string description)
+    private static void Add(List<ApiViolation> violations, Location location, string description) =>
+        violations.Add(At(location, description));
+
+    /// <summary>Reported position is the mapped one (the script's own coordinates); the excerpt is the line the walk
+    /// actually inspected, read from the tree that produced it.</summary>
+    private static ApiViolation At(Location location, string description)
     {
         var span = location.GetMappedLineSpan().StartLinePosition;
-        violations.Add(new ApiViolation(description, span.Line + 1, span.Character + 1));
+        return new ApiViolation(description, span.Line + 1, span.Character + 1)
+        {
+            SourceLine = DiagnosticText.LineAt(location),
+        };
     }
 
     private sealed class Walker(SemanticModel model, int maxViolations, CancellationToken ct)
@@ -396,9 +408,8 @@ internal static class ScriptSecurityAnalyzer
                 }
             }
 
-            var span = location.GetMappedLineSpan().StartLinePosition;
             reportedApis.Add((api, violations.Count));
-            violations.Add(new ApiViolation("banned API: " + api, span.Line + 1, span.Character + 1));
+            violations.Add(At(location, "banned API: " + api));
         }
 
         private void ReportMessage(Location location, string text)
@@ -475,7 +486,9 @@ internal static class ScriptSecurityAnalyzer
     }
 }
 
-/// <summary>Bounded text for whitelist violations: at most <c>maxChars</c> characters, one line per violation.</summary>
+/// <summary>Bounded text for whitelist violations: at most <c>maxChars</c> characters, one line per violation
+/// followed by the source line it points at and a caret, exactly as <see cref="DiagnosticText.Format"/> renders a
+/// compiler diagnostic.</summary>
 internal static class ApiViolationText
 {
     public static string Format(string headline, IReadOnlyList<ApiViolation> violations, int maxChars)
@@ -493,6 +506,10 @@ internal static class ApiViolationText
                 .Append(violation.Column.ToString(CultureInfo.InvariantCulture))
                 .Append(": ")
                 .Append(violation.Description);
+            if (violation.SourceLine is { } sourceLine)
+            {
+                DiagnosticText.AppendExcerpt(text, sourceLine, violation.Column);
+            }
         }
 
         return TextBounds.Truncate(text.ToString(), maxChars, "diagnostics");

@@ -17,8 +17,8 @@ Extension Host 的动态 C# 插件编译/缓存/加载层,以及 `run_code` 的�
 - **R3** `CacheKey` 含源码、期望哈希、程序集名、契约版本、编译设置与引用集(按条数与长度分帧);同一键的并发编译单飞,最后一个等待者取消才取消,取消的编译不入缓存。(manual)
 - **R4** 脚本表面 = 白名单 + 语义检查:`#r`/`#load`/`unsafe`/`typeof`/指针在编译前由语法扫描拒绝。(manual)
 - **R5** 已验证镜像模式只从内存装载托管依赖,不探测插件目录、不读 `.deps.json`;本地库在该模式下根本不装载。(manual)
-- **R6** 编译产出可装载 PE(`Embedded PDB`、deterministic),入口 `ForgeScriptEntry`,诊断行列与 `script.csx` 一致。(manual)
-- **R7** 禁用命名空间与受限类型由语义遍历拒绝,违规带 `line N, column M`。
+- **R6** 编译产出可装载 PE(`Embedded PDB`、deterministic),入口 `ForgeScriptEntry`,诊断行列与 `script.csx` 一致,并附编译实际读到的那行源码与指向列的 `^`。
+- **R7** 禁用命名空间与受限类型由语义遍历拒绝,违规带 `line N, column M` 与 R6 的源码行附注。
 
 ## 边界
 
@@ -38,7 +38,7 @@ Extension Host 的动态 C# 插件编译/缓存/加载层,以及 `run_code` 的�
 
 **本地二进制识别。** `ManagedImage.ReadNativeBinaryFormat` 只看文件头而与扩展名无关,返回 ELF、Mach-O(四种 magic)、Mach-O fat/fat64 或无 CLI 头的 PE,数据文件返回 `null`。Worker 在装载前用它拒收本地二进制。
 
-**脚本表面 = 白名单 + 语义检查。** `ScriptSurface` 固定引用集(BCL 子集 + `Forge.ScriptRuntime` + `Forge.Plugin.Sdk` + `Forge.Scripting`)与导入,`AllowUnsafe=false`、无元数据/源解析器(普通 `CSharpCompilation`)、文件路径固定 `script.csx`。`using` 指令与限定名前缀里的命名空间名不授予任何访问(访问只能经类型与成员绑定,那些照旧逐个检查),所以 `System.IO` 只放行 `Path` 的纯字符串成员,`File`/`Directory`/`Path.GetFullPath` 仍按禁用 API 拒绝;`System.Diagnostics` 仅放行 `Stopwatch` 的单调计时成员,`Process`/`Debugger`/`StackTrace` 等仍按禁用 API 拒绝。导入表含 `System.IO` 与 `System.Text.Json.Nodes`、引用集含 `System.Private.Uri`,所以 `Path.Combine`/`JsonNode.Parse`/`new Uri(...)` 不用再手写 `using` 或全名:禁的是绑定到的成员,不是命名空间(`File`/`Directory` 照旧拒,`Uri` 只有解析,不发布任何 I/O 成员)。本程序集仍被引用(使其余类型可被点名,从而能被语义遍历拒绝),`Forge.Scripting` 命名空间只允许 `ScriptGlobals`/`ToolsFacade`/`ToolCallException`。诊断与违规都带 `line N, column M`,条数与字符数有界;启用调试信息使运行时栈出现 `script.csx:line N`。这不是进程隔离:内存不限,CPU 空转靠 Host 终止一次性执行器进程收拾。
+**脚本表面 = 白名单 + 语义检查。** `ScriptSurface` 固定引用集(BCL 子集 + `Forge.ScriptRuntime` + `Forge.Plugin.Sdk` + `Forge.Scripting`)与导入,`AllowUnsafe=false`、无元数据/源解析器(普通 `CSharpCompilation`)、文件路径固定 `script.csx`。`using` 指令与限定名前缀里的命名空间名不授予任何访问(访问只能经类型与成员绑定,那些照旧逐个检查),所以 `System.IO` 只放行 `Path` 的纯字符串成员,`File`/`Directory`/`Path.GetFullPath` 仍按禁用 API 拒绝;`System.Diagnostics` 仅放行 `Stopwatch` 的单调计时成员,`Process`/`Debugger`/`StackTrace` 等仍按禁用 API 拒绝。导入表含 `System.IO` 与 `System.Text.Json.Nodes`、引用集含 `System.Private.Uri`,所以 `Path.Combine`/`JsonNode.Parse`/`new Uri(...)` 不用再手写 `using` 或全名:禁的是绑定到的成员,不是命名空间(`File`/`Directory` 照旧拒,`Uri` 只有解析,不发布任何 I/O 成员)。本程序集仍被引用(使其余类型可被点名,从而能被语义遍历拒绝),`Forge.Scripting` 命名空间只允许 `ScriptGlobals`/`ToolsFacade`/`ToolCallException`。诊断与违规都带 `line N, column M`,条数与字符数有界,并在其下附编译实际读到的那行源码与指向该列的 `^`(行内 Tab 按一个空格,所以列号与脱字符在同一坐标上);启用调试信息使运行时栈出现 `script.csx:line N`。这不是进程隔离:内存不限,CPU 空转靠 Host 终止一次性执行器进程收拾。
 
 **按请求重建能力。** 缓存只驻留编译产物与固定编译表面:不缓存工具元数据、facade、审批结果或调用上下文。缓存键 = 编译表面指纹(版本 + 导入 + 引用路径 + 三个自有程序集 MVID)+ 源码 + 全部 `CodeExecutionOptions`,因此换选项不会命中上一次的错误文本;失败编译同样入 LRU。工具元数据不进缓存键(脚本按名调用),每次运行按本次 `Tools` 重建 `ToolsFacade`,上一请求的工具名在下一请求里即未知。每次运行的 globals/log/facade/令牌各自独立。
 
