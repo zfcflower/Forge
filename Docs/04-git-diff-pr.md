@@ -84,7 +84,7 @@
 - 失败（钩子拒绝、冲突中、游离 HEAD）不回滚 done：工具结果与 TODO 行显示失败原因并提供“重试提交”；失败后把 index 复位到 HEAD（mixed reset，不动工作区），被拒改动回到未暂存。
 - 晚取消（提交对象与 ref 已存在、只差慢 `post-commit` 钩子）时重读 HEAD，前进了就把新 sha 记到该步骤并报已提交。
 - 同一 worktree 的提交按路径门串行，不同 worktree 并行。
-- 提交成功后若开了“步骤提交后自动评审”且评审方式是 subagent，把带 `step_id` 的 `request_review` 请求交给该会话（不是第二步提交，用户不会看到第二个回合抢占）。
+- 提交成功后若开了“修完提交后自动重评”，把带 `step_id` 的 `request_review` 请求交给该会话（不是第二步提交，用户不会看到第二个回合抢占）。没有“评审方式”开关：谁发起谁评审。
 - **用户手动开的 Agent 会话提交自己的路径**：它和根共享 worktree，所以提交范围由「会话改动边界」决定——只有它自己 `turn_checkpoints` 里各轮改过的路径，`git commit --only` 语义，别的已暂存内容留在暂存里不进提交；步骤门禁、`request_review` 的变更集与 `git_commit` 工具读同一组路径，别人的改动既不进它的提交也不让它按评审的指纹过期。同一文件也被根改过时，提交带走的是文件现在的字节（一个工作树分不开一个文件）。**模型派生的子 Agent 仍不提交**，改动留在工作树里由根会话的下一次步骤提交带走。Agent 会话没有推送与分支写（`git_sync`/`git_branch`），PR 也只从根会话所在的 Git dock 打开。
 
 ## 4.6 PR:App 的一次性 `gh`,没有 Agent 工具
@@ -122,7 +122,7 @@ Agent 侧的 PR 工作(读 diff、看检查、回评审意见)不走任何 Forge
 - 失败/超时/取消删除**本次调用创建**的目标目录（原本存在的空目录保留但清空），中断的克隆不留半截仓库。
 - 安全：克隆进程带 `GIT_ALLOW_PROTOCOL=https:http:ssh:git:file`，压过用户配置里的 `protocol.*.allow`；`ext::`/`fd::` 一律被 git 拒绝；错误消息、参数与 stderr 经 `RedactCredentials` 去掉每个 `scheme://` 地址的 user-info。
 - 对话框规则：地址只收 `https`/`http`/`ssh`/`git+ssh`/`ssh+git`/`git`/`file`、scp 形式与本地路径；拒绝 `-` 开头、`transport::address`（`ext::` 会执行命令）与控制字符；**带密码的地址**单独提示并拒绝（会出现在命令行与报错里），只带用户名的照常放行。父目录必须是完整绝对路径。
-- 克隆超时（`projects` 分区，0 = 不限）：“0 = 不限”翻成 `Timeout.InfiniteTimeSpan`，传给 git 层的 `null` 是“用它自己的 2 分钟默认值”。
+- 克隆超时（`projects` 分区，10–3600 秒，默认 120）：总有超时，`ProjectCreationService.CloneTimeout` 直接把秒数交给 git；旧文件里的 0（过去的“不限”）按新默认 120 秒读。
 - 三条项目创建分支（已有文件夹 / 克隆仓库 / 新建项目）共用同一个注册尾；已有文件夹不是仓库时问一句 `git init`。
 
 相关文档：[01-sessions-and-workspaces.md](01-sessions-and-workspaces.md)（worktree 生命周期与移除）、[02-agent-runtime.md](02-agent-runtime.md)（步骤完成门禁与 `request_review`）、[07-workbench-ui.md](07-workbench-ui.md)（文件面板与预览列）、[12-storage-and-data.md](12-storage-and-data.md)（`reviews.db`）。
