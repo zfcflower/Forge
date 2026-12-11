@@ -6768,9 +6768,6 @@ Try again once it is idle.</value>
   <data name="resources.agent.child" feature="resourceInspector" xml:space="preserve">
     <value>Sub-agent</value>
   </data>
-  <data name="resources.settings.hint" feature="resourceInspector" xml:space="preserve">
-    <value>The Resources window lists the session's automation agents, MCP servers and the context its tools and prompts take; a running command shows its output tail when expanded in the transcript.</value>
-  </data>
   <data name="resources.settings.tailLines" feature="resourceInspector" xml:space="preserve">
     <value>Output tail lines</value>
   </data>

@@ -6762,9 +6762,6 @@
   <data name="resources.agent.child" feature="resourceInspector" xml:space="preserve">
     <value>子 Agent</value>
   </data>
-  <data name="resources.settings.hint" feature="resourceInspector" xml:space="preserve">
-    <value>“资源”窗口列出当前会话的自动化 Agent、MCP 服务器以及工具和提示词占用的上下文;运行中的命令在转录里展开时显示输出尾部。</value>
-  </data>
   <data name="resources.settings.tailLines" feature="resourceInspector" xml:space="preserve">
     <value>输出尾部行数</value>
   </data>
