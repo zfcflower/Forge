@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
+using Forge.App.Changes.Markdown;
 using Forge.Editor.Lsp;
 using Forge.Editor.Text;
 
@@ -330,11 +331,8 @@ internal static class EditorLspMarkup
 
                 line = StripLinks(line)
                     .Replace("**", string.Empty, StringComparison.Ordinal)
-                    .Replace("`", string.Empty, StringComparison.Ordinal)
-                    .Replace("&nbsp;", " ", StringComparison.Ordinal)
-                    .Replace("&lt;", "<", StringComparison.Ordinal)
-                    .Replace("&gt;", ">", StringComparison.Ordinal)
-                    .Replace("&amp;", "&", StringComparison.Ordinal);
+                    .Replace("`", string.Empty, StringComparison.Ordinal);
+                line = MarkdownEntities.Decode(line);
             }
 
             line = RemoveControls(line);
