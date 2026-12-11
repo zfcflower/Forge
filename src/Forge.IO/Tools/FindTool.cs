@@ -137,6 +137,9 @@ public sealed class FindTool : ToolBase
         var collected = lines.Count;
         var budgetReserve = 200;
         var fit = BoundedOutput.Fit(lines, totalChars.Value, budgetReserve);
+        // A single path longer than the whole budget must still be named: an empty answer with a "showing 0" note tells the
+        // caller nothing, and one oversized line is exactly what the loop's spill handles.
+        fit = collected > 0 ? Math.Max(1, fit) : fit;
         var overBudget = collected - fit;
         if (overBudget > 0)
         {

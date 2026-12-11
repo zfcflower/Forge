@@ -150,6 +150,8 @@ public sealed class ListTool : ToolBase
         // The budget decides how many of the sorted entries are named; the rest are counted in the last line.
         var collected = lines.Count;
         var fit = BoundedOutput.Fit(lines, totalChars.Value, 200);
+        // One entry longer than the whole budget is still named: an empty listing would say less than the one path it holds.
+        fit = collected > 0 ? Math.Max(1, fit) : fit;
         var overBudget = collected - fit;
         if (overBudget > 0)
         {
