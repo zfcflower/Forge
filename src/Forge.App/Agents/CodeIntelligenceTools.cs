@@ -13,17 +13,16 @@ namespace Forge.App.Agents;
 
 /// <summary>
 /// The five tools that put the editor's language servers in front of the model: <c>file_outline</c>, <c>find_symbol</c>,
-/// <c>goto_definition</c>, <c>find_references</c> and <c>diagnostics</c>.
-/// <para>They are the model's half of a capability the product already had for people: <c>Forge.Editor</c> speaks the protocol,
-/// keeps one server per (workspace, language) and stores diagnostics, but until these tools existed nothing on the model side
-/// could ask it anything, so a turn answered "what calls this" with <c>grep</c> (same-name false positives) and "did that
-/// compile" with a whole <c>dotnet build</c>. One verb per tool and the input shape carries the routing
-/// (<see cref="FileOutlineTool"/> takes a file, <see cref="FindSymbolTool"/> a name, the two position tools a place), which is
-/// the same rule the file tools follow.</para>
+/// <c>hover</c>, <c>goto_definition</c> and <c>find_references</c>.
+/// <para>They are the model's half of a capability the product already had for people: <c>Forge.Editor</c> speaks the protocol
+/// and keeps one server per (workspace, language), but until these tools existed nothing on the model side could ask it
+/// anything, so a turn answered "what calls this" with <c>grep</c> (same-name false positives) and "what type is this" by
+/// reading a whole file. One verb per tool and the input shape carries the routing (<see cref="FileOutlineTool"/> takes a
+/// file, <see cref="FindSymbolTool"/> a name, the three position tools a place), which is the same rule the file tools
+/// follow.</para>
 /// <para>Every tool is read-only (no card) and every one of them opens the document it asks about: a server only answers for
-/// documents it has been told about, so the request opens the file, asks, and closes it again unless the editor already had
-/// that very document open — in which case the editor's own instance is reused rather than a second <c>didOpen</c> sent for
-/// the same URI.</para>
+/// documents it has been told about. There is no compile-diagnostics tool: a build is already the authoritative answer and
+/// the model runs one when it wants one.</para>
 /// </summary>
 internal static class CodeIntelligenceTools
 {
@@ -39,9 +38,9 @@ internal static class CodeIntelligenceTools
         [
             new FileOutlineTool(pool, options),
             new FindSymbolTool(pool, options),
+            new HoverTool(pool, options),
             new GotoDefinitionTool(pool, options),
             new FindReferencesTool(pool, options),
-            new DiagnosticsTool(pool, options),
         ];
     }
 
@@ -90,7 +89,8 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
         """
         "path":{"type":"string","description":"File to look in: workspace-relative or absolute."},
         "line":{"type":"integer","description":"1-based line the symbol sits on, as `read` or `grep` prints it.","minimum":1},
-        "symbol":{"type":"string","description":"The identifier as it is written on that line; its column is found for you, so a column number is never needed."}
+        "symbol":{"type":"string","description":"The identifier as it is written on that line; its column is found for you, so a column number is never needed."},
+        "column":{"type":"integer","description":"Optional 1-based column, only when the identifier appears more than once on the line: without it the first occurrence is the one asked about.","minimum":1}
         """;
 
     public ToolDefinition Definition { get; } = new(name, description, schema);
@@ -188,9 +188,15 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
     }
 
     /// <summary>
-    /// Gives a server a document to answer about and hands it to <paramref name="ask"/>: the editor's own document when that
-    /// very file is already open (a second <c>didOpen</c> for one URI confuses a server), otherwise a fresh one that is closed
-    /// again afterwards. A failure to reach a server is a reason string, never an empty answer.
+    /// Gives a server a document to answer about and hands it to <paramref name="ask"/>, always about the file as it is on
+    /// disk. A document for that path that the session already holds — one this family opened earlier, or the editor's own —
+    /// carries the text it was opened with, and the file may have changed since, so its content is compared with the disk
+    /// first: equal is reused as is, different is brought up to date and then reused, which is what pushes the fresh text to
+    /// the server (a <c>didChange</c> the session derives from the edit). A document with unsaved edits is the exception: the
+    /// user's own text is newer than the file by definition, so it is used as it stands rather than overwritten.
+    /// <para>Only when the session holds nothing for the path is a document created, and that one is closed again afterwards,
+    /// so a read-only question never leaves a second copy of a file behind. A failure to reach a server is a reason string,
+    /// never an empty answer.</para>
     /// </summary>
     protected static async Task<(T? Value, string? Reason)> WithDocumentAsync<T>(
         LanguageSessionPool pool,
@@ -206,22 +212,29 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
             return (null, reason);
         }
 
-        TextDocument? existing = null;
-        foreach (var document in session.OpenDocuments)
+        var text = await File.ReadAllTextAsync(path, ct).ConfigureAwait(false);
+        var existing = Find(session, path);
+        if (existing is { } open)
         {
-            if (document.Path is { } openPath && string.Equals(openPath, path, StringComparison.OrdinalIgnoreCase))
+            if (!open.IsDirty && open.Snapshot.GetText() != text)
             {
-                existing = document;
-                break;
+                // The file changed under a document the session still holds — the common case being the editor's own tab
+                // when something outside wrote the file. Refreshing it here is what makes every later question right: the
+                // server's copy is updated now (the session derives a `didChange` from the edit) instead of after some
+                // answer has already been given about text the file no longer contains. MarkSaved keeps the buffer's own
+                // invariant, because what it now holds is exactly what is on disk; leaving the edit as an unsaved change
+                // would turn a read-only question into a dirty tab.
+                open.Replace(0, open.Snapshot.Length, text);
+                open.MarkSaved();
             }
+
+            // A document with unsaved edits is the exception: the user's text is newer than the file by definition, so it is
+            // used as it stands rather than overwritten - that is the text the server has been told about, and the text the
+            // person looking at the screen means by "this symbol".
+            return (await ask(session, open).ConfigureAwait(false), null);
         }
 
-        if (existing is not null)
-        {
-            return (await ask(session, existing).ConfigureAwait(false), null);
-        }
-
-        var created = new TextDocument(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false), path);
+        var created = new TextDocument(text, path);
         try
         {
             await session.OpenAsync(created, ct).ConfigureAwait(false);
@@ -240,6 +253,20 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
                 AppLogs.Editor.ZLogDebug($"code intelligence: closing '{path}' failed: {exception.Message}");
             }
         }
+    }
+
+    /// <summary>The document this session already holds for a path, or null.</summary>
+    private static TextDocument? Find(LanguageSession session, string path)
+    {
+        foreach (var document in session.OpenDocuments)
+        {
+            if (document.Path is { } openPath && string.Equals(openPath, path, StringComparison.OrdinalIgnoreCase))
+            {
+                return document;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>The started server for this file's language, or the sentence that says why there is none.</summary>
@@ -350,9 +377,16 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
     /// The model names the identifier it read, not a column, so the column is found here: <see cref="string.IndexOf(string, StringComparison)"/>
     /// on the line's text (the same text that was sent to the server, so the offset cannot disagree with it). A line without
     /// the identifier is an argument error naming the line — asking the server about some other token would answer a
-    /// question nobody asked.
+    /// question nobody asked. When the identifier appears more than once the caller passes <paramref name="column"/>, which
+    /// selects the occurrence whose text the 1-based column falls in or immediately touches; without it the first one is
+    /// asked about.
     /// </remarks>
-    protected static (int Offset, int Line, int Column) Locate(TextSnapshot snapshot, int line, string symbol, string requested)
+    protected static (int Offset, int Line, int Column) Locate(
+        TextSnapshot snapshot,
+        int line,
+        string symbol,
+        string requested,
+        int? column = null)
     {
         if (line > snapshot.LineCount)
         {
@@ -361,18 +395,36 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
 
         var index = line - 1;
         var text = snapshot.GetLineText(index);
-        var column = text.IndexOf(symbol, StringComparison.Ordinal);
-        if (column < 0)
+        if (text.IndexOf(symbol, StringComparison.Ordinal) < 0)
         {
             var shown = text.Length > 120 ? text[..120] + "…" : text;
             throw new ToolArgumentException($"'{symbol}' is not on line {line} of '{requested}': {shown}");
         }
 
-        return (snapshot.GetLineStart(index) + column, line, column + 1);
+        if (column is { } requestedColumn)
+        {
+            var start = requestedColumn - 1;
+            for (var next = text.IndexOf(symbol, StringComparison.Ordinal);
+                 next >= 0;
+                 next = text.IndexOf(symbol, next + 1, StringComparison.Ordinal))
+            {
+                // The caret may sit anywhere inside the token the caller read (or right after it), so containment is the test.
+                if (start >= next && start <= next + symbol.Length)
+                {
+                    return (snapshot.GetLineStart(index) + next, line, next + 1);
+                }
+            }
+
+            throw new ToolArgumentException(
+                $"'{symbol}' does not occur at column {requestedColumn} on line {line} of '{requested}'.");
+        }
+
+        var first = text.IndexOf(symbol, StringComparison.Ordinal);
+        return (snapshot.GetLineStart(index) + first, line, first + 1);
     }
 
-    /// <summary>The three position arguments, read once for the two tools that take them.</summary>
-    protected static (string Path, int Line, string Symbol) Position(JsonElement arguments, ToolContext context)
+    /// <summary>The four position arguments, read once for the three tools that take them.</summary>
+    protected static (string Path, int Line, string Symbol, int? Column) Position(JsonElement arguments, ToolContext context)
     {
         // The schema makes `line` required, so a missing one is a malformed call: defaulting it to line 1 would answer about
         // a place the model never named.
@@ -383,7 +435,10 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
 
         return (ResolveFile(arguments, context),
                 ToolJson.OptionalInt(arguments, "line", 1, 1, int.MaxValue),
-                ToolJson.RequiredString(arguments, "symbol"));
+                ToolJson.RequiredString(arguments, "symbol"),
+                arguments.TryGetProperty("column", out _)
+                    ? ToolJson.OptionalInt(arguments, "column", 1, 1, int.MaxValue)
+                    : null);
     }
 }
 
@@ -546,7 +601,7 @@ internal sealed class GotoDefinitionTool(LanguageSessionPool pool, Func<ToolOpti
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
     {
         var workspace = Workspace(context);
-        var (path, line, symbol) = Position(arguments, context);
+        var (path, line, symbol, column) = Position(arguments, context);
         var requested = Display(workspace, path);
         var located = (Offset: 0, Line: line, Column: 0);
         var failure = (string?)null;
@@ -559,7 +614,7 @@ internal sealed class GotoDefinitionTool(LanguageSessionPool pool, Func<ToolOpti
             {
                 try
                 {
-                    located = Locate(document.Snapshot, line, symbol, requested);
+                    located = Locate(document.Snapshot, line, symbol, requested, column);
                 }
                 catch (ToolArgumentException exception)
                 {
@@ -613,10 +668,10 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
     {
         var workspace = Workspace(context);
-        var (path, line, symbol) = Position(arguments, context);
+        var (path, line, symbol, column) = Position(arguments, context);
         var requested = Display(workspace, path);
         var failure = (string?)null;
-        var column = 0;
+        var at = 0;
 
         var (references, reason) = await WithDocumentAsync(
             Pool,
@@ -627,9 +682,9 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
                 int offset;
                 try
                 {
-                    var located = Locate(document.Snapshot, line, symbol, requested);
+                    var located = Locate(document.Snapshot, line, symbol, requested, column);
                     offset = located.Offset;
-                    column = located.Column;
+                    at = located.Column;
                 }
                 catch (ToolArgumentException exception)
                 {
@@ -676,134 +731,82 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
         return Lines(
             lines,
             lines.Count,
-            $"no references to '{symbol}' at {requested}:{line}:{column}. A symbol that is only declared has none.");
+            $"no references to '{symbol}' at {requested}:{line}:{at}. A symbol that is only declared has none.");
     }
 }
 
 /// <summary>
-/// <c>diagnostics</c>: the file's compile errors and warnings right now, without a build. This is the half of the loop that
-/// turns "I think that fixed it" into "the server agrees", which used to cost a whole <c>dotnet build</c> per attempt.
+/// <c>hover</c>: what the symbol at a place is — its type, its signature, its documentation — in the words the language
+/// server already has for the editor's tooltip. This is the answer to "what does this parameter take" that used to cost a
+/// whole file read for one line.
 /// </summary>
-internal sealed class DiagnosticsTool(LanguageSessionPool pool, Func<ToolOptions> options)
+internal sealed class HoverTool(LanguageSessionPool pool, Func<ToolOptions> options)
     : CodeTool(
         pool,
         options,
-        "diagnostics",
-        "Report one file's compile errors, warnings and hints — `path:line:col severity message [code]` — asking its language "
-        + "server directly instead of running a build. Call it after editing to check the change compiles, before claiming a "
-        + "fix works. Some servers publish results asynchronously after opening a file, so an empty answer right after a large "
-        + "edit can lag behind the edit; `shell` a build when the answer must be authoritative.",
-        """{"type":"object","properties":{"path":{"type":"string","description":"File to check: workspace-relative or absolute."},"severity":{"type":"string","enum":["error","warning","all"],"description":"Lowest severity to report: `error`, `warning` (errors and warnings, the default) or `all` (hints too)."}},"required":["path"],"additionalProperties":false}""")
+        "hover",
+        "Show what the symbol at a place is: its type or signature and any documentation the server has, as the editor's "
+        + "tooltip shows it. Name the identifier as written on that line (the column is found for you). Use it to learn a "
+        + "parameter's type or a method's contract without reading the declaration; `goto_definition` gives the place itself, "
+        + "`find_symbol` searches by name.",
+        PositionSchema)
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
     {
         var workspace = Workspace(context);
-        var path = ResolveFile(arguments, context);
+        var (path, line, symbol, column) = Position(arguments, context);
         var requested = Display(workspace, path);
-        var threshold = ToolJson.OptionalString(arguments, "severity")?.Trim().ToLowerInvariant() switch
-        {
-            null or "" or "warning" => DiagnosticSeverity.Warning,
-            "error" => DiagnosticSeverity.Error,
-            "all" => DiagnosticSeverity.Hint,
-            var other => throw new ToolArgumentException($"'severity' is '{other}'; it must be error, warning or all."),
-        };
-
+        var located = (Offset: 0, Line: line, Column: 0);
         var failure = (string?)null;
-        var (diagnostics, reason) = await WithDocumentAsync(
+
+        var (hover, reason) = await WithDocumentAsync(
             Pool,
             workspace,
             path,
             async (session, document) =>
             {
-                // Two disjoint records (forge-app-agents/R4). A server that declares `diagnosticProvider` answers pull, and
-                // its answer is the document's complete set - an empty one says "clean", which is precisely the answer this
-                // tool exists to give after an edit. A server without it keeps no such record, so the pushes it sent while
-                // the document was open are all there is. Merging the two would re-report an error the edit already fixed.
-                if (session.Capabilities?.SupportsDiagnosticPull == true)
+                try
                 {
-                    var pulled = await session.RequestDiagnosticsAsync(document, null, ct).ConfigureAwait(false);
-                    if (pulled is null)
-                    {
-                        // Not an empty answer: `null` means the pull did not happen at all (the session crashed, lost its
-                        // lease, or the protocol broke, and `LastError` says which). Reading the push record instead would
-                        // serve a set this tool's own contract forbids serving next to a pull - and it would be exactly the
-                        // error the edit already fixed. The failure is the answer.
-                        failure = $"diagnostics: the language server did not answer for '{requested}'"
-                            + (session.LastError is { Length: > 0 } error ? $": {error}" : ".");
-                        return null;
-                    }
-
-                    return pulled.Items;
+                    located = Locate(document.Snapshot, line, symbol, requested, column);
+                }
+                catch (ToolArgumentException exception)
+                {
+                    failure = exception.Message;
+                    return null;
                 }
 
-                return session.Diagnostics.GetForPath(path)?.Diagnostics ?? [];
+                return await session.RequestHoverAsync(document, located.Offset, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
 
         if (failure is not null)
         {
-            return new ToolResult(failure, IsError: true);
+            return new ToolResult($"hover: {failure}", IsError: true);
         }
 
-        var reported = diagnostics is null
-            ? null
-            : Filter(diagnostics, threshold);
-
-        if (reported is null)
+        if (hover is null && reason is not null)
         {
-            return new ToolResult($"{reason ?? "the language server did not answer."}", IsError: true);
+            return new ToolResult(reason, IsError: true);
         }
 
-        var lines = new List<string>(reported.Count);
-        foreach (var diagnostic in reported)
+        // The server's markup as its own lines: a C# tooltip is a code block with the signature, then documentation, and the
+        // line structure is what makes it readable. The kind it declared is not printed - the model reads markdown and plain
+        // text the same way, and the answer says what the server said.
+        var lines = hover?.Markup.ReplaceLineEndings("\n").Split('\n').Select(static line => line.TrimEnd()).ToList() ?? [];
+        while (lines.Count > 0 && lines[0].Length == 0)
         {
-            var code = string.IsNullOrWhiteSpace(diagnostic.Code) ? string.Empty : $" [{diagnostic.Code}]";
-            var at = $"{requested}:{diagnostic.Range.Start.Line + 1}:{diagnostic.Range.Start.Character + 1}";
-            lines.Add($"{at} {Severity(diagnostic.Severity)} {Flatten(diagnostic.Message)}{code}");
+            lines.RemoveAt(0);
+        }
+
+        while (lines.Count > 0 && lines[^1].Length == 0)
+        {
+            lines.RemoveAt(lines.Count - 1);
         }
 
         return Lines(
             lines,
             lines.Count,
-            $"{requested}: no {threshold switch { DiagnosticSeverity.Error => "errors", DiagnosticSeverity.Warning => "errors or warnings", _ => "diagnostics" }}.");
+            $"no hover information for '{symbol}' at {requested}:{line}:{located.Column}. "
+            + "The server answers only for a symbol it has resolved; `goto_definition` may still find the declaration.");
     }
-
-    /// <summary>The diagnostics at or above <paramref name="threshold"/>, errors first and then by position: what a caller fixes in order.</summary>
-    private static List<LspDiagnostic> Filter(IReadOnlyList<LspDiagnostic> diagnostics, DiagnosticSeverity threshold)
-    {
-        var kept = new List<LspDiagnostic>(diagnostics.Count);
-        foreach (var diagnostic in diagnostics)
-        {
-            if (diagnostic.Severity <= threshold)
-            {
-                kept.Add(diagnostic);
-            }
-        }
-
-        kept.Sort(static (left, right) =>
-        {
-            var bySeverity = left.Severity.CompareTo(right.Severity);
-            if (bySeverity != 0)
-            {
-                return bySeverity;
-            }
-
-            var byLine = left.Range.Start.Line.CompareTo(right.Range.Start.Line);
-            return byLine != 0 ? byLine : left.Range.Start.Character.CompareTo(right.Range.Start.Character);
-        });
-
-        return kept;
-    }
-
-    private static string Severity(DiagnosticSeverity severity) => severity switch
-    {
-        DiagnosticSeverity.Error => "error",
-        DiagnosticSeverity.Warning => "warning",
-        DiagnosticSeverity.Information => "info",
-        _ => "hint",
-    };
-
-    /// <summary>A message on one line: a compiler explanation is often two sentences with a newline between them.</summary>
-    private static string Flatten(string message) =>
-        message.ReplaceLineEndings(" ").Trim() is var flat && flat.Length > 500 ? flat[..500] + "…" : message.ReplaceLineEndings(" ").Trim();
 }

@@ -6,6 +6,7 @@ using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.Editor.Languages;
 using Forge.Editor.Lsp;
+using Forge.Editor.Text;
 using Forge.IO.Tools;
 using Xunit;
 
@@ -159,7 +160,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task The_answer_budget_is_the_inline_budget_the_user_edits()
     {
-        // forge-app-agents/R7: the five tools read ToolOptions.ReadMaxChars - the one number the settings page edits
+        // forge-app-agents/R6: the five tools read ToolOptions.ReadMaxChars - the one number the settings page edits
         // (chatArtifactSpillChars) and the loop spills at - instead of a constant of their own, and a cut answer says how many
         // were left out. A private cap would cut an answer the user had already paid for, and the two numbers would disagree
         // with nothing to notice.
@@ -221,7 +222,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task Find_references_orders_by_line_number_not_by_the_rendered_text()
     {
-        // forge-app-agents/R8: the server returns references in its own order, and a lexical sort of the rendered
+        // forge-app-agents/R7: the server returns references in its own order, and a lexical sort of the rendered
         // "path:line:col" puts line 10 before line 2. References are ordered by path, then by line and column numerically.
         var file = Make("caller.cs", "class C\n{\n    void M() { Use(); Use(); }\n}\n");
         var uri = LspUri.FromPath(file);
@@ -249,105 +250,170 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
-    public async Task Diagnostics_reports_errors_and_warnings_at_the_default_threshold_and_drops_hints()
+    public async Task Hover_prints_the_servers_markup_trimmed_of_blank_lines()
     {
-        Make("broken.cs", "class C\n{\n    void M( { }\n}\n");
+        // forge-app-agents: hover is the one-line answer to "what does this take" that used to cost a whole file read.
+        Make("caller.cs", "class C\n{\n    void M() { Compute(1); }\n}\n");
         using var server = new FakeLspServer
         {
-            Diagnostics = """
-                {"kind":"full","resultId":"r1","items":[
-                  {"range":{"start":{"line":2,"character":4},"end":{"line":2,"character":12}},"severity":2,"code":"CS1003","source":"csharp","message":"Syntax error, ',' expected"},
-                  {"range":{"start":{"line":2,"character":9},"end":{"line":2,"character":10}},"severity":1,"code":"CS1026","source":"csharp","message":") expected"},
-                  {"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":5}},"severity":4,"code":"IDE0005","message":"Using directive is unnecessary."}
-                ]}
-                """,
+            HoverResult = """{"contents":{"kind":"markdown","value":"\n```csharp\nint Compute(int x)\n```\n\nAdds one thing to another.\n\n"},"range":{"start":{"line":1,"character":4},"end":{"line":1,"character":11}}}""",
         };
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var result = await Tool(tools, "diagnostics").InvokeAsync(
-            new ToolCall("call", "diagnostics", """{"path":"broken.cs"}"""),
+        var result = await Tool(tools, "hover").InvokeAsync(
+            new ToolCall("call", "hover", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
         Assert.False(result.IsError, result.Content);
-        // Errors before warnings, each one line with its code, and the hint left out: the default threshold is `warning`.
+        // The markup as the server wrote it, minus the blank lines at either end: markdown structure is what makes it read.
         Assert.Equal(
             [
-                "broken.cs:3:10 error ) expected [CS1026]",
-                "broken.cs:3:5 warning Syntax error, ',' expected [CS1003]",
+                "```csharp",
+                "int Compute(int x)",
+                "```",
+                "",
+                "Adds one thing to another.",
             ],
             result.Content.Split('\n'));
+
+        // The request carried the identifier's own offset, like the other position tools: "    void M() { " is 15 characters,
+        // so Compute starts at character 15 of line 2 (0-based).
+        var asked = Assert.Single(server.Requests, request => request.Method == "textDocument/hover");
+        using var parameters = JsonDocument.Parse(asked.ParamsJson);
+        Assert.Equal(15, parameters.RootElement.GetProperty("position").GetProperty("character").GetInt32());
     }
 
     [Fact]
-    public async Task Diagnostics_with_no_finding_states_the_threshold_it_checked()
+    public async Task Hover_reports_an_empty_answer_as_what_it_is()
     {
-        Make("clean.cs", "class C { }\n");
+        // A null hover is not an empty string: the server resolved the place but has nothing to say, and the model must not
+        // read that as "this symbol is blank".
+        Make("caller.cs", "class C\n{\n    void M() { Compute(1); }\n}\n");
         using var server = new FakeLspServer();
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var result = await Tool(tools, "diagnostics").InvokeAsync(
-            new ToolCall("call", "diagnostics", """{"path":"clean.cs"}"""),
+        var result = await Tool(tools, "hover").InvokeAsync(
+            new ToolCall("call", "hover", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
         Assert.False(result.IsError, result.Content);
-        // "clean" and "checked nothing" must not read the same, so the answer says which severity it looked for.
-        Assert.Equal("clean.cs: no errors or warnings.", result.Content);
+        Assert.Equal(
+            "no hover information for 'Compute' at caller.cs:3:16. The server answers only for a symbol it has resolved; "
+            + "`goto_definition` may still find the declaration.",
+            result.Content);
     }
 
     [Fact]
-    public async Task Diagnostics_answers_a_failed_pull_with_the_failure_rather_than_a_stale_push_record()
+    public async Task An_optional_column_picks_the_second_occurrence_of_a_name_on_one_line()
     {
-        // forge-app-agents/R4: a pull that did not happen is not an empty answer. The server pushes a record when the document
-        // opens and then fails the pull request, which is what a crash or a lost lease looks like; serving that push record
-        // would report an error the edit may already have fixed, and would do it with the confidence of a fresh answer.
-        Make("clean.cs", "class C { }\n");
+        // forge-app-agents/R3: `x = x + 1` is the case the first-occurrence rule cannot answer, and the column is what the
+        // caller adds to say "the second one".
+        Make("caller.cs", "class C\n{\n    void M() { this.Value = Value; }\n}\n");
         using var server = new FakeLspServer
         {
-            DeclaresDiagnosticPull = true,
-            DiagnosticsError = "server crashed",
-            PushOnOpenItems = """[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":5}},"severity":1,"code":"CS9999","message":"fixed an hour ago"}]""",
+            DefinitionResult = _ => "[]",
         };
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var result = await Tool(tools, "diagnostics").InvokeAsync(
-            new ToolCall("call", "diagnostics", """{"path":"clean.cs"}"""),
+        // Without a column: the first Value, which is the field assignment target.
+        await Tool(tools, "goto_definition").InvokeAsync(
+            new ToolCall("call", "goto_definition", """{"path":"caller.cs","line":3,"symbol":"Value"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
-        Assert.True(result.IsError, result.Content);
-        Assert.StartsWith("diagnostics: the language server did not answer for 'clean.cs'", result.Content, StringComparison.Ordinal);
-        Assert.Contains("server crashed", result.Content, StringComparison.Ordinal);
-        Assert.DoesNotContain("fixed an hour ago", result.Content, StringComparison.Ordinal);
+        // With one: the second Value, whose 1-based column on that line is 29.
+        await Tool(tools, "goto_definition").InvokeAsync(
+            new ToolCall("call", "goto_definition", """{"path":"caller.cs","line":3,"symbol":"Value","column":29}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        var asked = server.Requests
+            .Where(request => request.Method == "textDocument/definition")
+            .Select(request => JsonElement.Parse(request.ParamsJson).GetProperty("position").GetProperty("character").GetInt32())
+            .ToArray();
+        Assert.Equal([20, 28], asked);
     }
 
     [Fact]
-    public async Task Diagnostics_reports_a_pull_servers_empty_answer_as_clean_even_with_a_push_record()
+    public async Task A_column_that_holds_no_such_identifier_is_an_argument_error()
     {
-        // The other half of R4: an empty pull answer is the answer ("clean"), so a push record left over from before the edit
-        // must not surface through it. The two records stay disjoint in this direction too.
-        Make("clean.cs", "class C { }\n");
-        using var server = new FakeLspServer
-        {
-            DeclaresDiagnosticPull = true,
-            Diagnostics = """{"kind":"full","items":[]}""",
-            PushOnOpenItems = """[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":5}},"severity":1,"code":"CS9999","message":"fixed an hour ago"}]""",
-        };
+        // The column narrows a line, it does not override it: a typo must not turn into a question about a neighbour token.
+        Make("caller.cs", "class C\n{\n    void M() { Compute(1); }\n}\n");
+        using var server = new FakeLspServer();
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var result = await Tool(tools, "diagnostics").InvokeAsync(
-            new ToolCall("call", "diagnostics", """{"path":"clean.cs"}"""),
+        var result = await Tool(tools, "goto_definition").InvokeAsync(
+            new ToolCall("call", "goto_definition", """{"path":"caller.cs","line":3,"symbol":"Compute","column":5}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
-        Assert.False(result.IsError, result.Content);
-        Assert.Equal("clean.cs: no errors or warnings.", result.Content);
-        Assert.Contains(server.Requests, request => request.Method == "textDocument/diagnostic");
+        Assert.True(result.IsError);
+        Assert.Equal("goto_definition: 'Compute' does not occur at column 5 on line 3 of 'caller.cs'.", result.Content);
+        Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/definition");
+    }
+
+    [Fact]
+    public async Task A_document_left_open_by_an_earlier_call_is_refreshed_when_the_file_changed()
+    {
+        // forge-app-agents/R2: a document the session already holds carries the text it was opened with. Reusing it without
+        // comparing would answer about text the file no longer contains - the staleness this family cuts at the root.
+        // The outline call leaves nothing behind (it closes what it opened), so the second call is given a hand-made document
+        // for the same path: the state an editor tab leaves in the session.
+        var path = Make("shape.cs", "class Before { }\n");
+        using var server = new FakeLspServer();
+        var (tools, _, pool) = await StartAsync(server);
+        await using var _ = pool;
+
+        var (session, reason) = await SessionForTestAsync(pool, workspace, path);
+        Assert.Null(reason);
+        var held = new TextDocument("class Before { }\n", path);
+        await session!.OpenAsync(held, TestContext.Current.CancellationToken);
+
+        // The file changes on disk, and the session's copy is what a stale answer would be computed from.
+        await File.WriteAllTextAsync(path, "class After { }\n", TestContext.Current.CancellationToken);
+
+        await Tool(tools, "file_outline").InvokeAsync(
+            new ToolCall("call", "file_outline", """{"path":"shape.cs"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        // The server was told about the new text, and the session's document is what is on disk afterwards - not a dirty tab.
+        Assert.Equal("class After { }\n", held.Snapshot.GetText());
+        Assert.False(held.IsDirty);
+        Assert.Contains(
+            server.Requests,
+            request => request.Method == "textDocument/didChange" && request.ParamsJson.Contains("class After", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_document_with_unsaved_edits_is_asked_about_as_it_stands()
+    {
+        // The one case where the disk is not the truth: the person editing has text the file does not have yet, and the
+        // server has been told about that text. Overwriting it would answer about a file the user is not looking at.
+        var path = Make("shape.cs", "class Saved { }\n");
+        using var server = new FakeLspServer();
+        var (tools, _, pool) = await StartAsync(server);
+        await using var _ = pool;
+
+        var (session, reason) = await SessionForTestAsync(pool, workspace, path);
+        Assert.Null(reason);
+        var held = new TextDocument("class Saved { }\n", path);
+        await session!.OpenAsync(held, TestContext.Current.CancellationToken);
+        held.Replace(0, held.Snapshot.Length, "class Edited { }\n");
+        Assert.True(held.IsDirty);
+
+        await Tool(tools, "file_outline").InvokeAsync(
+            new ToolCall("call", "file_outline", """{"path":"shape.cs"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal("class Edited { }\n", held.Snapshot.GetText());
     }
 
     [Fact]
@@ -382,34 +448,9 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
-    public async Task Diagnostics_reads_the_push_records_of_a_server_that_declares_no_pull_provider()
-    {
-        // forge-app-agents/R4: the two records are disjoint. A server that never declared `diagnosticProvider` keeps no pull
-        // answer, so the pushes are all there is - and the request must not be sent at all, which is what makes the answer
-        // "clean" honest rather than an empty reply standing in for a real one.
-        Make("clean.cs", "class C { }\n");
-        using var server = new FakeLspServer
-        {
-            DeclaresDiagnosticPull = false,
-            Diagnostics = """{"kind":"full","items":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":5}},"severity":1,"code":"CS0000","message":"from pull"}]}""",
-        };
-        var (tools, _, pool) = await StartAsync(server);
-        await using var _ = pool;
-
-        var result = await Tool(tools, "diagnostics").InvokeAsync(
-            new ToolCall("call", "diagnostics", """{"path":"clean.cs"}"""),
-            Context(workspace),
-            TestContext.Current.CancellationToken);
-
-        Assert.False(result.IsError, result.Content);
-        Assert.Equal("clean.cs: no errors or warnings.", result.Content);
-        Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/diagnostic");
-    }
-
-    [Fact]
     public void Every_built_in_kind_holds_the_five_tools()
     {
-        // forge-app-agents/R5: a kind whose whitelist omits one of them silently loses it, and the loss is invisible - the
+        // forge-app-agents/R4: a kind whose whitelist omits one of them silently loses it, and the loss is invisible - the
         // model simply never sees the tool.
         foreach (var kind in Forge.Core.Prompts.BuiltInAgents.All)
         {
@@ -422,7 +463,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public void The_five_tools_are_switchable_in_the_tools_page()
     {
-        // forge-app-agents/R6: listed in the catalog and not in `Required`, so a stored switch takes effect. A tool the user
+        // forge-app-agents/R5: listed in the catalog and not in `Required`, so a stored switch takes effect. A tool the user
         // cannot switch off is one the settings page shows a toggle for that does nothing.
         Assert.All(CodeToolNames.All, name => Assert.True(ToolCatalog.CanDisable(name), name));
     }
@@ -469,21 +510,39 @@ public sealed class CodeIntelligenceToolTests : IDisposable
             () => ToolOptions.Default);
 
         Assert.Equal(
-            ["file_outline", "find_symbol", "goto_definition", "find_references", "diagnostics"],
+            ["file_outline", "find_symbol", "hover", "goto_definition", "find_references"],
             tools.Select(tool => tool.Definition.Name));
         Assert.All(tools, tool => Assert.Equal(ToolSideEffect.ReadOnly, tool.SideEffect));
 
-        // The two position tools share one schema and it demands all three parts; the other three do not take a position at
+        // The three position tools share one schema and it demands all three parts; the other two do not take a position at
         // all, so filling the wrong one is not expressible.
-        foreach (var name in new[] { "goto_definition", "find_references" })
+        foreach (var name in new[] { "hover", "goto_definition", "find_references" })
         {
             var schema = Tool(tools, name).Definition.InputSchemaJson;
             Assert.Contains("\"required\":[\"path\",\"line\",\"symbol\"]", schema, StringComparison.Ordinal);
+
+            // The column is offered to all three and required by none: it is only needed when one line holds the name twice.
+            Assert.Contains("\"column\"", schema, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"column\"", Tool(tools, "file_outline").Definition.InputSchemaJson, StringComparison.Ordinal);
         }
 
         Assert.DoesNotContain("\"line\"", Tool(tools, "file_outline").Definition.InputSchemaJson, StringComparison.Ordinal);
         Assert.DoesNotContain("\"line\"", Tool(tools, "find_symbol").Definition.InputSchemaJson, StringComparison.Ordinal);
-        Assert.DoesNotContain("\"line\"", Tool(tools, "diagnostics").Definition.InputSchemaJson, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The session a tool would use for <paramref name="path"/>, so a test can put a document into it the way an editor tab
+    /// does and check what the tool does with one it did not open itself.
+    /// </summary>
+    private static async Task<(LanguageSession? Session, string? Reason)> SessionForTestAsync(
+        LanguageSessionPool pool,
+        string workspace,
+        string path)
+    {
+        var registry = await pool.GetRegistryAsync(workspace, TestContext.Current.CancellationToken);
+        var language = registry.DetectByPath(path);
+        Assert.NotNull(language);
+        return (await pool.GetSessionAsync(language, workspace, TestContext.Current.CancellationToken), null);
     }
 
     /// <summary>
@@ -506,29 +565,15 @@ public sealed class CodeIntelligenceToolTests : IDisposable
 
         public Func<string, string>? DefinitionResult { get; init; }
 
+        /// <summary>The <c>textDocument/hover</c> result, as the server would send it; null means "nothing to say here".</summary>
+        public string? HoverResult { get; init; }
+
         public string DocumentSymbols { get; init; } = "[]";
 
         public string WorkspaceSymbols { get; init; } = "[]";
 
         /// <summary>The <c>textDocument/references</c> result, in whatever order the server chose.</summary>
         public string References { get; init; } = "[]";
-
-        public string Diagnostics { get; init; } = """{"kind":"full","items":[]}""";
-
-        /// <summary>
-        /// When set, <c>textDocument/diagnostic</c> is answered with a JSON-RPC error carrying this message instead of a
-        /// result: the same shape a server that crashed or lost its lease produces, which is not an empty answer.
-        /// </summary>
-        public string? DiagnosticsError { get; init; }
-
-        /// <summary>
-        /// A diagnostics payload the server pushes (as a notification) when a document is opened, i.e. the push record a
-        /// pull-capable server leaves in the store. Used to prove that record is never served as a pull answer.
-        /// </summary>
-        public string? PushOnOpenItems { get; init; }
-
-        /// <summary>Whether the initialization result declares <c>diagnosticProvider</c> (LSP 3.17 pull support).</summary>
-        public bool DeclaresDiagnosticPull { get; init; } = true;
 
         public IReadOnlyList<(string Method, string ParamsJson)> Requests => [.. requests];
 
@@ -608,21 +653,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
                         }
                         if (!message.TryGetProperty("id", out var id))
                         {
-                            // A notification: the only one this fake answers is the open, which is when a server publishes
-                            // the push record some tools must not mistake for a pull answer.
-                            if (method == "textDocument/didOpen" && PushOnOpenItems is { Length: > 0 } pushed)
-                            {
-                                using var opened = JsonDocument.Parse(parameters);
-                                var uri = opened.RootElement.GetProperty("textDocument").GetProperty("uri").GetString();
-                                await WriteAsync($$$"""{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":{{{JsonSerializer.Serialize(uri)}}},"diagnostics":{{{pushed}}}}}""");
-                            }
-
-                            continue;
-                        }
-
-                        if (method == "textDocument/diagnostic" && DiagnosticsError is { Length: > 0 } failure)
-                        {
-                            await WriteAsync($$$"""{"jsonrpc":"2.0","id":{{{id.GetRawText()}}},"error":{"code":-32603,"message":{{{JsonSerializer.Serialize(failure)}}}}}""");
+                            // A notification: these tools send opens, changes and closes, and none of them is answered.
                             continue;
                         }
 
@@ -645,14 +676,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
             switch (method)
             {
                 case "initialize":
-                {
-                    // forge-app-agents/R4: the pull capability is declared or not, and the tool branches on it alone.
-                    const string head =
-                        """{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":2,"documentSymbolProvider":true,"definitionProvider":true,"referencesProvider":true,"workspaceSymbolProvider":true""";
-                    return DeclaresDiagnosticPull
-                        ? head + ""","diagnosticProvider":{"interFileDependencies":false,"workspaceDiagnostics":false}}}"""
-                        : head + "}}";
-                }
+                    return """{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":2,"hoverProvider":true,"documentSymbolProvider":true,"definitionProvider":true,"referencesProvider":true,"workspaceSymbolProvider":true}}""";
                 case "textDocument/documentSymbol":
                     return DocumentSymbols;
                 case "workspace/symbol":
@@ -666,8 +690,9 @@ public sealed class CodeIntelligenceToolTests : IDisposable
 
                 case "textDocument/references":
                     return References;
-                case "textDocument/diagnostic":
-                    return Diagnostics;
+                case "textDocument/hover":
+                    // A server with nothing to say answers `null`, which is what HoverResult being unset means.
+                    return HoverResult ?? "null";
                 case "shutdown":
                     return "null";
                 default:

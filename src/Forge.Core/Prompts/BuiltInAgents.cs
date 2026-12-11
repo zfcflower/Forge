@@ -6,7 +6,7 @@ namespace Forge.Core.Prompts;
 public static class BuiltInAgents
 {
     /// <summary>
-    /// The five code-intelligence tools every kind holds (forge-app-agents/R5). They are read-only and each answers one question in
+    /// The five code-intelligence tools every kind holds (forge-app-agents/R4). They are read-only and each answers one question in
     /// one call, so no kind is better off without them: Scout's reconnaissance is where <c>file_outline</c> saves the most, and
     /// Plan and Reviewer read code without editing it. A user switches one off in the <c>tools</c> page; a workspace with no
     /// language server gets none of them, and a whitelist naming an absent tool costs nothing.
