@@ -27,7 +27,6 @@ public sealed record ToolOptions
     public const int MaxEditMaxFileBytes = 32 * 1024 * 1024;
 
     public const int DefaultShellCaptureBytes = 512 * 1024;
-    public const int MinShellCaptureBytes = 16 * 1024;
     public const int MaxShellCaptureBytes = 4 * 1024 * 1024;
     public const int DefaultShellTimeoutSeconds = 120;
     public const int MinShellTimeoutSeconds = 1;

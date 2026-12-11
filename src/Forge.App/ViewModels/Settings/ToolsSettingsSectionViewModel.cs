@@ -268,6 +268,7 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         OnPropertyChanged(nameof(CodeScriptTools));
         OnPropertyChanged(nameof(IgnoredDirectories));
         OnPropertyChanged(nameof(SpillChars));
+        OnPropertyChanged(nameof(MinCodeScriptInnerResultChars));
         OnPropertyChanged(nameof(PreviewChars));
         OnPropertyChanged(nameof(InspectorTailLines));
         OnPropertyChanged(nameof(TerminalFontFamily));

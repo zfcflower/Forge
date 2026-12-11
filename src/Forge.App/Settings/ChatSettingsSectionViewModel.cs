@@ -1,6 +1,5 @@
 using Forge.App.Localization;
 using Forge.App.Preferences;
-using Forge.App.Services;
 using Forge.App.ViewModels;
 
 namespace Forge.App.Settings;
