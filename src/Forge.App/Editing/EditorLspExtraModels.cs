@@ -4,17 +4,15 @@ using Forge.Editor.Text;
 namespace Forge.App.Editing;
 
 /// <summary>
-/// The signature under the caret: <see cref="Label"/> with the active parameter at [<see cref="ActiveStart"/>, <see cref="ActiveEnd"/>)
-/// (equal when the server named none), the signature's documentation, and which of several overloads this is.
+/// The call under the caret: every overload the server named, and which of them the arguments match. Each overload keeps its
+/// own active parameter (equal range when the server named none) so the reader can browse the list without losing which
+/// argument a signature is talking about.
 /// </summary>
-internal sealed record EditorSignatureHelp(
-    int Version,
-    string Label,
-    int ActiveStart,
-    int ActiveEnd,
-    string? Documentation,
-    int Index,
-    int Count);
+internal sealed record EditorSignatureHelp(int Version, IReadOnlyList<EditorSignature> Signatures, int ActiveIndex);
+
+/// <summary>One overload: <see cref="Label"/> with the active parameter at [<see cref="ActiveStart"/>, <see cref="ActiveEnd"/>),
+/// and its documentation when the server sent any.</summary>
+internal sealed record EditorSignature(string Label, int ActiveStart, int ActiveEnd, string? Documentation);
 
 /// <summary>Where else in the document the symbol under the caret occurs, mapped against <see cref="Version"/>.</summary>
 internal sealed record EditorLspHighlights(int Version, IReadOnlyList<(int Start, int End)> Ranges);

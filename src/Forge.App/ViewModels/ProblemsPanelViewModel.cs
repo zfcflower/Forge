@@ -46,7 +46,6 @@ internal sealed class ProblemsPanelViewModel : ObservableObject, IDisposable
     /// <summary>The picked rows, by object identity: they are the objects the last pass handed out.</summary>
     private readonly HashSet<ProblemRowViewModel> picked = [];
     private IReadOnlyList<ProblemRowViewModel> items = [];
-    private ProblemRowViewModel? anchor;
     private ProblemFilter filter = ProblemFilter.All;
     private string? workspace;
     private bool canHandOff;
@@ -205,7 +204,6 @@ internal sealed class ProblemsPanelViewModel : ObservableObject, IDisposable
         canHandOff = hasActiveRoot;
         if (changed)
         {
-            anchor = null;
             Items = [];
             SetPicked([]);
         }
@@ -224,75 +222,26 @@ internal sealed class ProblemsPanelViewModel : ObservableObject, IDisposable
     /// <summary>Starts a refresh without awaiting it; the list updates when the pass publishes.</summary>
     public void StartRefresh() => _ = RefreshAsync(CancellationToken.None);
 
-    /// <summary>Opens the file a row points at, with the caret on the diagnostic.</summary>
-    public void Open(ProblemRowViewModel row)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        open(row.Diagnostic);
-    }
-
     /// <summary>
-    /// A plain click or Enter: the row becomes the anchor of a later Shift+click, it is the pick on its own, and its file is
-    /// opened at the diagnostic — reading a problem and saying "this is the one" are one gesture here.
+    /// A click or Enter opens the row's file at the diagnostic. Opening and picking are two different acts here: the checkbox
+    /// at the row's head is the pick, and a click that reads a problem must not silently add it to the hand-off.
     /// </summary>
     public void Click(ProblemRowViewModel row)
     {
         ArgumentNullException.ThrowIfNull(row);
-        anchor = row;
-        SetPicked([row]);
         open(row.Diagnostic);
     }
 
-    /// <summary>Ctrl/Cmd+click: puts the row in the pick, or takes it out when it is in already.</summary>
-    public void Toggle(ProblemRowViewModel row)
+    /// <summary>The row's checkbox: the only way in or out of the hand-off pick, and the only selection this list has.</summary>
+    public void SetPicked(ProblemRowViewModel row, bool value)
     {
         ArgumentNullException.ThrowIfNull(row);
-        var next = new HashSet<ProblemRowViewModel>(picked);
-        if (!next.Remove(row))
+        var changed = value ? picked.Add(row) : picked.Remove(row);
+        row.IsPicked = value;
+        if (changed)
         {
-            next.Add(row);
+            NotifyPickChanged();
         }
-
-        anchor = row;
-        SetPicked(next);
-    }
-
-    /// <summary>Shift+click: picks every row from the anchor to this one, along the list as it is filtered and sorted.</summary>
-    public void Extend(ProblemRowViewModel row)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        var from = anchor is null ? -1 : IndexOf(anchor);
-        var to = IndexOf(row);
-        if (to < 0)
-        {
-            return;
-        }
-
-        if (from < 0)
-        {
-            from = to;
-        }
-
-        var next = new HashSet<ProblemRowViewModel>();
-        for (var index = Math.Min(from, to); index <= Math.Max(from, to); index++)
-        {
-            next.Add(items[index]);
-        }
-
-        SetPicked(next);
-    }
-
-    private int IndexOf(ProblemRowViewModel row)
-    {
-        for (var index = 0; index < items.Count; index++)
-        {
-            if (ReferenceEquals(items[index], row))
-            {
-                return index;
-            }
-        }
-
-        return -1;
     }
 
     /// <summary>The picked rows' diagnostics, in list order: what the hand-off writes into the Worker's prompt.</summary>
@@ -549,11 +498,6 @@ internal sealed class ProblemsPanelViewModel : ObservableObject, IDisposable
     private void Prune()
     {
         var dropped = picked.RemoveWhere(row => !items.Contains(row));
-        if (anchor is not null && !items.Contains(anchor))
-        {
-            anchor = null;
-        }
-
         RefreshPicked();
         if (dropped > 0)
         {
@@ -677,7 +621,7 @@ internal sealed class ProblemRowViewModel(WorkspaceDiagnostic diagnostic) : Obse
 
     public WorkspaceDiagnostic Diagnostic { get; } = diagnostic;
 
-    /// <summary>Whether this row is in the hand-off pick (Shift/Ctrl+click, or a plain click on its own).</summary>
+    /// <summary>Whether this row is in the hand-off pick: the row's own checkbox, and nothing else.</summary>
     public bool IsPicked
     {
         get => isPicked;

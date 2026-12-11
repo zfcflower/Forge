@@ -280,7 +280,9 @@ public sealed record WorkspaceSymbolInfo(string Name, SymbolKind Kind, string? C
 /// <param name="MalformedItems">Items the server sent with an invalid label, kind, format or edit; they are excluded and must be reported by the caller.</param>
 public sealed record CompletionResult(IReadOnlyList<CompletionItem> Items, bool IsIncomplete, int MalformedItems = 0);
 
-public sealed record HoverInfo(string Markup, LspRange? Range);
+/// <summary>One <c>textDocument/hover</c> answer: the text as the server sent it, the symbol's range when it named one,
+/// and the markup kind (<c>markdown</c> or <c>plaintext</c>) so the caller knows whether to parse it.</summary>
+public sealed record HoverInfo(string Markup, LspRange? Range, string? Kind);
 
 /// <summary>
 /// One <c>textDocument/diagnostic</c> answer: either the document's diagnostics or "unchanged since the result id the

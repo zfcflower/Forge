@@ -40,6 +40,8 @@ internal sealed partial class FileDocumentViewModel
     private long editorDiagnosticsSequence = -1;
     private bool unsupportedHoverReported;
     private EditorLspDiagnosticSet editorDiagnostics = EditorLspDiagnosticSet.Empty;
+    private EditorDiagnosticCounts diagnosticCounts;
+    private ProblemsPanelViewModel? problems;
     private EditorLspDefinitionTarget? pendingReveal;
     private PullLoop? pullLoop;
     private EditorRequestLoop? semanticLoop;
@@ -70,9 +72,23 @@ internal sealed partial class FileDocumentViewModel
     /// <summary>Most hints of one answer that are resolved one by one; past it the label just stays missing.</summary>
     private const int MaxInlayHintResolves = 32;
 
+    /// <summary>A hover's Markdown is cut here: a card is a glance, and a server that sends a whole page must not become one.</summary>
+    private const int MaxHoverMarkupLength = 4000;
+
     internal event EventHandler<EditorLspDiagnosticsEventArgs>? EditorDiagnosticsChanged;
     internal event EventHandler<EditorLspDefinitionTarget>? DefinitionRequested;
     internal event EventHandler? RevealRequested;
+
+    /// <summary>
+    /// The workspace-wide problems list, handed in by the shell when the tab opens: one instance for the whole workspace, so the
+    /// editor's status line and its panel show the same rows the panel always showed. It notifies — the tab and its panel are
+    /// built before the shell attaches the document, so without a change notification the panel kept the null it first bound.
+    /// </summary>
+    internal ProblemsPanelViewModel? Problems
+    {
+        get => problems;
+        set => Set(ref problems, value);
+    }
 
     /// <summary>Raised when the server asks for its code actions to be re-read (<c>workspace/codeAction/refresh</c>).</summary>
     internal event EventHandler? CodeActionsRefreshRequested;
@@ -84,6 +100,15 @@ internal sealed partial class FileDocumentViewModel
     internal event EventHandler<EditorLspInlayHintsEventArgs>? InlayHintsChanged;
 
     internal EditorLspDiagnosticSet EditorDiagnostics => editorDiagnostics;
+
+    /// <summary>Per-severity counts of this file's diagnostics; the status line binds these four.</summary>
+    internal int EditorErrorCount => diagnosticCounts.Errors;
+
+    internal int EditorWarningCount => diagnosticCounts.Warnings;
+
+    internal int EditorInformationCount => diagnosticCounts.Information;
+
+    internal int EditorHintCount => diagnosticCounts.Hints;
 
     /// <summary>The semantic classification in use: per line, stamped with the document version it maps against.</summary>
     internal SemanticLineIndex EditorSemanticTokens => semanticIndex;
@@ -162,6 +187,7 @@ internal sealed partial class FileDocumentViewModel
             lastDiagnosticsSession = null;
             editorDiagnosticsSequence = -1;
             editorDiagnostics = EditorLspDiagnosticSet.Empty;
+            UpdateDiagnosticCounts();
         }
     }
     /// <summary>
@@ -409,10 +435,17 @@ internal sealed partial class FileDocumentViewModel
             return null;
         }
 
-        var text = EditorLspMarkup.ToPlain(info.Markup);
-        if (text is null)
+        var markup = info.Markup;
+        if (string.IsNullOrWhiteSpace(markup))
         {
             return null;
+        }
+
+        // The card renders Markdown, so the raw text is kept — only its size is bounded: a hover is a glance, and a server
+        // that sends a page of documentation must not be allowed to build a page of controls.
+        if (markup.Length > MaxHoverMarkupLength)
+        {
+            markup = string.Concat(markup.AsSpan(0, MaxHoverMarkupLength), "…");
         }
 
         var encoding = request.Session.Client?.PositionEncoding ?? request.Snapshot.PositionEncoding;
@@ -427,7 +460,12 @@ internal sealed partial class FileDocumentViewModel
             end = rangeEnd;
         }
 
-        return new EditorLspHover(request.Snapshot.Version, start, end, text);
+        return new EditorLspHover(
+            request.Snapshot.Version,
+            start,
+            end,
+            markup,
+            !string.Equals(info.Kind, "plaintext", StringComparison.OrdinalIgnoreCase));
     }
 
     internal async Task<EditorLspDefinition?> RequestDefinitionAsync(int offset, CancellationToken ct)
@@ -1963,12 +2001,23 @@ internal sealed partial class FileDocumentViewModel
 
         editorDiagnosticsSequence = sequence;
         editorDiagnostics = set;
+        UpdateDiagnosticCounts();
         if (set.Malformed > 0)
         {
             SetEditorLspStatus(InspectorStrings.FilesEditorLspInvalidDiagnosticsText(TextFormat.Number(set.Malformed)));
         }
 
         EditorDiagnosticsChanged?.Invoke(this, new EditorLspDiagnosticsEventArgs(set));
+    }
+
+    /// <summary>Recomputes the counts and tells the status line; a no-op change still notifies, which is one raise per answer.</summary>
+    private void UpdateDiagnosticCounts()
+    {
+        diagnosticCounts = EditorDiagnosticCounts.From(editorDiagnostics.Items);
+        OnPropertyChanged(nameof(EditorErrorCount));
+        OnPropertyChanged(nameof(EditorWarningCount));
+        OnPropertyChanged(nameof(EditorInformationCount));
+        OnPropertyChanged(nameof(EditorHintCount));
     }
 
     private async Task<EditorLspRequest?> PrepareEditorRequestAsync(int offset, bool silent, CancellationToken ct)

@@ -109,24 +109,34 @@ Cmd/Ctrl+P 三个入口之外没有第四种面板:一个覆盖层、五个来�
 
 **查找引用。** Shift+F12 向服务器要 `textDocument/references`(含声明),结果按「本文件在前,然后路径、行、列」排序并去重;列表以 `Flyout` 贴在光标处(`Views/ReferenceListView`),行显示 文件名 · 目录 · 行:列,Enter 或双击跳转:本文件用 `RevealEditorPosition`,跨文件走与定义跳转同一条「沿源文件工作区打开并定位」的路径。状态行写「没有找到引用」;未声明 `referencesProvider` 时写「不支持查找引用」。请求绑定绑定代次、文档版本与编辑器实例,过期即丢。
 
-**代码操作、重命名与内联提示。** 能力声明、`WorkspaceEdit` 规则与 `prepareRename` 线形在 `forge-editor`「代码操作、重命名与内联提示」;这里只定 App 的请求时机与落地。
-- 声明 `codeActionProvider` 时,光标停下 300ms 后以选区 range(无选区则光标处零宽 range)并携带与该 range 重叠的当前文档 `context.diagnostics` 要 `textDocument/codeAction`,有结果就在行号与正文之间的 margin 画一枚灯泡;灯泡只在有操作时占宽;服务器 `workspace/codeAction/refresh` 经 UI 线程派发。点击灯泡或 Ctrl+. 弹出列表(标题 + kind,`isPreferred` 排前,`disabled` 的项禁用并给原因 tooltip)。
-- 执行时只有 `data` 的动作先 `codeAction/resolve` 再应用;`WorkspaceEdit` 只认文本编辑,当前文件与其他已打开标签页的文件均在各自编辑器文档中合并成一个撤销步应用(并正常触发 `didChange`),未打开的其它文件在线程池里读—按目标文件自身行尾符映射—原子写回,单文件要么全应用要么整份丢弃,丢弃数写进状态行;文件资源操作与只带 `Command` 的动作不执行,只计数。声明 `renameProvider` 时 F2 先 `textDocument/prepareRename`(声明 `prepareProvider` 时)取服务器占位符,输入框预填它(否则预填光标处标识符),Enter 走 `textDocument/rename` 的 `WorkspaceEdit`,与代码操作同一条应用路径;服务器不支持重命名时 F2 不弹框,只在状态行说明。
-- 声明 `inlayHintProvider` 时在视图绑定、编辑防抖(与诊断同一 500ms,后到的编辑重置窗口)、滚动视口变化防抖与 `workspace/inlayHint/refresh` 时按当前可视视口(含上下缓冲行,无视口时取文件末行末列)拉 `textDocument/inlayHint`,空 label 的提示在 `resolveProvider` 下逐条 resolve(每次答案上限 32 条);提示是零文档长度元素,画在对应偏移,不改文本、不进光标与复制,渲染只读可见行的按行索引(`InlayHintLineIndex`),同偏移只留第一条,编辑期间偏移随文档改动同步平移且切换主题时刷新画刷。开关在编辑器菜单「显示」里的「内联提示」,默认开,写穿偏好 `EditorShowInlayHints`(重启保留;编辑器设置分区的模板在冻结的 `App.axaml` 里,分区行待解冻)。
+**悬停卡片。** `textDocument/hover` 的答案用**卡片**呈现,不再走系统 ToolTip。
+- 时机:指针在同一符号上停 200ms 就发请求——用编辑器自己的空闲期,比平台 400ms 的 hover 事件早;平台的 `PointerHover` 仍接着走,两路共用同一份去重(同符号不重复请求)。换符号原地换卡片内容与锚点。
+- 位置:卡片是**编辑器视图内的浮层**(`HoverLayer` 画布,与行评审层同一种做法),不是 Popup 窗口——它按编辑器自己的坐标贴在符号**上方**(盖住正在读的那行之前的文字,而不是之后的代码),夹在视图内,上方放不下时翻到符号下方,滚动即关闭;指针从符号移到卡片有 220ms 宽限,移入卡片取消关闭;固定只免掉"指针离开"这一条关闭路径(`Esc`、在正文里按下鼠标、滚动与重绑定仍会关闭):它的用途是把卡片留在屏幕上,指针移开去读别处代码或去复制签名时不会消失。
+- **不用 Popup**:先是不开 light dismiss 会被全窗口遮罩夺走指针(卡片刚出现就被 220ms 宽限关掉,实测),换成 `PlacementRect` 锚定后仍在真实窗口里不显示——于是改成视图内浮层,渲染与置位都由编辑器自己负责。"点别处"由编辑器的按下处理:`OnEditorLspPointerPressed` 先 `CloseHover`;卡片自己的按钮在浮层里覆盖在正文之上,按它们不会落到编辑器。
+- 内容:该偏移上的诊断(与行尾圆点同源)在前,服务器原文在后。客户端声明 `contentFormat` 为 `markdown` 优先,所以原文按 Markdown 用**回复卡同一套渲染器**(`MarkdownTextView`/`MarkdownRenderer`)画:代码块是真正的代码块(语言标签 + 复制 + TextMate 颜色),而不是剥掉标记的纯文本;服务器明确给 `plaintext` 时按原文显示、不解析 Markdown。单次答案的原文截到 4000 字符。
+- 可点:底部「转到定义」「查找引用」两个动作走与 F12/⇧F12 同一条请求路径,执行前先关卡片;「固定」是卡片自己的状态,只在本次打开期间有效。不使用 Ctrl+点击固定——那个手势已经是跳转定义(见下文交互边界)。
 
-**问题面板。** 右侧工具组的 `问题` 固定标签(`ProblemsPanelView`)列出**当前工作区**(活动会话的工作目录)的诊断,不限于当前打开的文件;切会话即切工作区,没有活动会话时列表为空并写明。数据来自 `WorkspaceDiagnostics`(聚合规则见 `forge-editor`):订阅 `SessionStarted`/`SessionClosed` 与每个会话的 `Diagnostics.Changed`,把变化冒泡成一次通知,面板合并成一次 UI 线程刷新,展平与排序在线程池上做。
+**代码操作、重命名与内联提示。** 能力声明、`WorkspaceEdit` 规则与 `prepareRename` 线形在 `forge-editor`「代码操作、重命名与内联提示」;这里只定 App 的请求时机与落地。
+- 声明 `codeActionProvider` 时,光标停下 300ms 后以选区 range(无选区则光标处零宽 range)并携带与该 range 重叠的当前文档 `context.diagnostics` 要 `textDocument/codeAction`,有结果就在行号与正文之间的 margin 画一枚灯泡;该 18px 边距**恒占宽**,有无操作只改变是否绘制与是否给手型指针(按需伸缩会让正文在光标换行时横向跳动);服务器 `workspace/codeAction/refresh` 经 UI 线程派发。点击灯泡或 Ctrl+. 弹出列表(标题 + kind,`isPreferred` 排前,`disabled` 的项禁用并给原因 tooltip)。
+- 执行时只有 `data` 的动作先 `codeAction/resolve` 再应用;`WorkspaceEdit` 只认文本编辑,当前文件与其他已打开标签页的文件均在各自编辑器文档中合并成一个撤销步应用(并正常触发 `didChange`),未打开的其它文件在线程池里读—按目标文件自身行尾符映射—原子写回,单文件要么全应用要么整份丢弃,丢弃数写进状态行;文件资源操作与只带 `Command` 的动作不执行,只计数。声明 `renameProvider` 时 F2 先 `textDocument/prepareRename`(声明 `prepareProvider` 时)取服务器占位符,输入框预填它(否则预填光标处标识符),Enter 走 `textDocument/rename` 的 `WorkspaceEdit`,与代码操作同一条应用路径;服务器不支持重命名时 F2 不弹框,只在状态行说明。
+- 声明 `inlayHintProvider` 时在视图绑定、编辑防抖(与诊断同一 500ms,后到的编辑重置窗口)、滚动视口变化防抖与 `workspace/inlayHint/refresh` 时按当前可视视口(含上下缓冲行,无视口时取文件末行末列)拉 `textDocument/inlayHint`,空 label 的提示在 `resolveProvider` 下逐条 resolve(每次答案上限 32 条);提示是零文档长度元素,画在对应偏移,不改文本、不进光标与复制,渲染只读可见行的按行索引(`InlayHintLineIndex`),同偏移只留第一条,编辑期间偏移随文档改动同步平移且切换主题时刷新画刷。开关在编辑器菜单「显示」里的「内联提示」,默认关,写穿偏好 `EditorShowInlayHints`(重启保留;编辑器设置分区的模板在冻结的 `App.axaml` 里,分区行待解冻)。
+
+**问题面板。** 右侧工具组**不再有 `问题` 标签**(工具组只有待办、评审、规格树三个固定标签);问题从编辑器自己的入口走:
+- **编辑器状态行**:`FileDocumentView` 底部 24px 一行,只在源代码编辑视图出现(图片/Markdown 预览不出现),显示**当前文件**的错误/警告/信息/提示四个计数(颜色点 + 数字,数字来自同一份 `bridge.Diagnostics`,随每次诊断落地重算)。点击该行任意位置浮起问题面板,再点收起;`Esc` 由编辑器视图自己的隧道处理器关闭,焦点落在面板行里也生效。
+- **浮起面板**:同一份 `ProblemsPanelView`,挂在编辑器底部、**覆盖**正文(高度 320 起,上沿一条 **1px 细线**(`BorderStrongBrush`,不是 `BorderBrush`——后者在浅色主题里几乎看不见),指针落在线周围 5px 内或整个拖动期间都变成 `BrandInteractiveBrush`;细线画在抓取区的**上边缘**,所以线以下是计数行的前导而不是线之上的留白;面板**不投阴影**;最小 160、最多留 120px 给编辑器;`BoxShadow` 标明它是浮层)。它盖在文字上而不是占一行——开关面板不得让读者正在看的那行移动。面板自己的同一行里,左端是严重度筛选带,右端依次是 `修复所选 n 条` 与关闭按钮(关闭用全应用同一枚 `IconClose` 12px 图标,抛 `CloseRequested` 由宿主收起);面板不再有底部按钮条,浮层阴影比 `ShadowCard` 更轻((已删))。外壳在打开每个文件标签时把**同一个** `ProblemsPanelViewModel` 交给文档(`AttachEditorNavigation`),所以状态行、面板、交给 Worker 的所选都是同一份数据。
+- 面板内容(数据源、筛选带、行结构、交给 Worker)不变,列表仍列**当前工作区**(活动会话的工作目录)的诊断,不限于当前打开的文件;切会话即切工作区,没有活动会话时列表为空并写明。数据来自 `WorkspaceDiagnostics`(聚合规则见 `forge-editor`):订阅 `SessionStarted`/`SessionClosed` 与每个会话的 `Diagnostics.Changed`,把变化冒泡成一次通知,面板合并成一次 UI 线程刷新,展平与排序在线程池上做。
 - **筛选带**与文件面板顶部的 `全部 / 已改动` 是同一条带(`Border.band`,28px,见 `forge-app-tokens`「控件形态 › 带行」):`全部 / 错误 / 警告 / 信息 / 提示` 五段**单选**(`Button.tab` + `Border.count-badge`),每段徽标是该**未过滤**总数,切段不改数字;窄于约 340px 时整条带横向滚动。**没有刷新按钮**:发布本身就是刷新信号,"只在被显示时刷新"由附加到可视树/`DataContext` 变化时的首刷承担,语言切换后重建文案。
 - **每行**:整行就是点击靶。行面(`Border.tree-row-content`)占满面板正文的 8px 内框(见「面板内边距」),行内不再叠第二层 padding;行首 3px 严重度竖线(错误/警告/信息各一色,提示取弱色)是行面**内部**的标记,内缩 6px 与树的行首同一条刻度,行内容上下各 3px。第一行是文件名(14px 等宽主色)+ 目录(12px 弱色,相对工作区)+ 右侧位置(12px 次要色)与规则代码(11px 弱色),四段**共用一条基线**(小字号挂在行字号 14px 的 run 上);第二行是消息,**一行**省略号,全文挂 tooltip。行面与已改动树同构(悬停 `SurfaceHoverBrush`、选中 `SurfaceSelectedBrush`)。
-- **选择与打开是同一个手势**:单击(或聚焦后 Enter/Space)打开文件并定位到诊断,同时**只选这一条**并成为锚点;`Shift+单击`从锚点到该行连选,`Ctrl/Cmd+单击`加减单行,两者在按下时决定并把焦点移到该行;`Ctrl/Cmd+Space` / `Shift+Space` 是键盘等价。诊断刷新后消失的行退出选择(按行对象对账,不按下标)。
+- **打开与勾选是两件事**:行首 22px 列放一枚多选框(`ProblemRowViewModel.IsPicked` 是唯一选择源),勾选才会改变「修复所选 n 条」;行本身的 Button 只负责打开文件并定位到诊断,不再选任何东西。`Shift`/`Ctrl` 连选与锚点已删除——同一个手势回答“读这条”和“把这条交给 Worker”两个问题,误点就会把不相干的问题送进草稿。诊断刷新后消失的行退出勾选(按行对象对账,不按下标)。
 - **交给 Worker**:列表下方满宽一枚 `Button.tinted`,"修复所选 n 条";未选或无活动根会话时禁用(45%),原因写 tooltip。点击 = 在**该工作区活动根会话**下新建一个 Worker Agent 会话(与树的「新增 Agent 会话 → Worker」同一条路),并把所选诊断预填进输入框作为草稿(引导句 + 每条 `- [严重度] 路径:行:列 — 代码 消息`,最多 40 条,超出写"另有 n 条已略去");不自动发送,也不弹对话框。
 
 超过 2000 条只列前 2000 条并明说已截断。
 
 **顶部横幅与 Toast。** 随文件长期成立的状态(没有语言服务器、配置的服务器起不来)是编辑器顶部的横幅(`LspBanner`,可关闭,关闭按"种类:语言"在本次运行内记住);一次性事件(改用发现的服务器、`languages.json` 有误)是 Toast(`EditorServices` 订阅 `ServerFellBack` 与 `LoadErrors`)。
 
-**更多语言交互。** 签名提示(光标上方 Popup,当前参数加粗加下划线)、符号高亮(`EditorDocumentHighlightRenderer`)、格式化(Shift+Alt+F 与菜单,有选区且服务器支持时只格式化选区,作为一次编辑应用)、工作区符号搜索(Ctrl+T:向本工作区所有支持的服务器请求,轮流取一行合并,全部失败而至少一台报错时状态行可见)、补全项的 `resolve` 预取与迟到的附加编辑;协议见 `forge-editor`「更多能力」,防抖与上限见 Docs/06。无能力时不发请求,自动发起的(签名提示、高亮)失败静默。
+**更多语言交互。** 签名提示(编辑器视图内的浮层——与悬停卡片同一个 `Canvas` 画布体系,`Popup` 的实现在本机不显示——按光标矩形贴在光标**上方**,夹在视图内,上方放不下才翻到下方;一次列出服务器给的全部重载,激活行用选中底色 + 2px 品牌色左条并展开该行文档,当前参数加粗加下划线;点击行或按 ↑/↓ 只移动高亮与文档,不改文本,`Esc` 关闭;行数超过 260px 才滚动)、符号高亮(`EditorDocumentHighlightRenderer`)、格式化(Shift+Alt+F 与菜单,有选区且服务器支持时只格式化选区,作为一次编辑应用)、工作区符号搜索(Ctrl+T:向本工作区所有支持的服务器请求,轮流取一行合并,全部失败而至少一台报错时状态行可见)、补全项的 `resolve` 预取与迟到的附加编辑;协议见 `forge-editor`「更多能力」,防抖与上限见 Docs/06。无能力时不发请求,自动发起的(签名提示、高亮)失败静默。
 
-语言交互边界:原生补全窗口、诊断波浪线、悬停纯文本、语义叠加、引用列表与 F12/Ctrl(或 Cmd)点击定义跳转。声明不支持 `insert/replace` 之外的 item defaults;异步结果须验证文档、版本、会话与绑定代次,分离视图取消请求;跨文件定义沿源文件的工作区与固定评审会话打开,显式无所属会话不得回退到活动会话。
+语言交互边界:原生补全窗口、诊断波浪线、悬停卡片(Markdown 渲染 + 转到定义/查找引用/固定)、语义叠加、引用列表与 F12/Ctrl(或 Cmd)点击定义跳转。声明不支持 `insert/replace` 之外的 item defaults;异步结果须验证文档、版本、会话与绑定代次,分离视图取消请求;跨文件定义沿源文件的工作区与固定评审会话打开,显式无所属会话不得回退到活动会话。
 
 **语言服务器来源。** 除 `languages.json` 显式配置外,启动时自动检测本机已装的语言服务器(`Forge.Editor.Languages.LanguageServerDiscovery`):PATH 上的已知命令、VS Code / Cursor 的扩展目录(含 C# 扩展里的 Roslyn LSP、`.roslyn` 同名片与 OmniSharp)与安装目录自带的 JSON/CSS/HTML 服务。检测有界且离线,不下载、不安装、不探测;命令表、层叠与"用户配置优先"见 `forge-editor`「自己装的语言服务器」「用户配置优先」。App 侧多这三条:
 - 安装目录按三种布局展开(根、`resources/app`、`<版本>/resources/app`);每个扩展最多看 32 个版本(按版本号取最新),不存在的目录直接跳过。

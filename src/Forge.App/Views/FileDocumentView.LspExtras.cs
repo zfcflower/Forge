@@ -32,8 +32,16 @@ public partial class FileDocumentView
     private CancellationTokenSource? signatureCts;
     private CancellationTokenSource? formatCts;
     private CancellationTokenSource? symbolCts;
-    private Popup? signaturePopup;
-    private TextBlock? signatureText;
+    private EditorSignatureList? signatureList;
+
+    /// <summary>Whether the overload list is on screen.</summary>
+    internal bool IsSignatureOpen => signatureList is { IsVisible: true };
+
+    /// <summary>Raised when the overload list became visible, so a test can wait for it.</summary>
+    internal event EventHandler? SignatureOpened;
+
+    /// <summary>The overload list as an overlay, for a test that reads what it lists.</summary>
+    internal EditorSignatureList? SignatureOverlay => signatureList;
     private Popup? symbolPopup;
     private TextBox? symbolBox;
     private ListBox? symbolList;
@@ -79,7 +87,7 @@ public partial class FileDocumentView
             _ = ShowHighlightsAsync(viewModel);
         }
 
-        if (signaturePopup is { IsOpen: true })
+        if (IsSignatureOpen)
         {
             _ = ShowSignatureAsync(viewModel, null, retrigger: true);
         }
@@ -149,9 +157,9 @@ public partial class FileDocumentView
         }
 
         var isTrigger = triggers.Contains(typed);
-        if (isTrigger || signaturePopup is { IsOpen: true })
+        if (isTrigger || IsSignatureOpen)
         {
-            _ = ShowSignatureAsync(viewModel, isTrigger ? typed : null, retrigger: signaturePopup is { IsOpen: true });
+            _ = ShowSignatureAsync(viewModel, isTrigger ? typed : null, retrigger: IsSignatureOpen);
         }
     }
 
@@ -195,65 +203,48 @@ public partial class FileDocumentView
         }
     }
 
+    /// <summary>
+    /// Shows the overload list above the caret line. The list itself is <see cref="EditorSignatureList"/>: it owns the rows, the
+    /// highlight and the click/↑↓ browsing. The list is an overlay in the editor's own canvas, like the hover card — a popup is
+    /// placed by the platform in screen space and never appeared.
+    /// </summary>
     private void OpenSignature(EditorSignatureHelp help)
     {
-        var text = signatureText ??= new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 560 };
-        var muted = EditorOptionsApplier.Brush(Editor, Editor.ActualThemeVariant, "TextMutedBrush");
-        text.Inlines?.Clear();
-        text.Inlines ??= [];
-        if (help.Count > 1)
+        if (signatureList is null)
         {
-            text.Inlines.Add(new Avalonia.Controls.Documents.Run($"{help.Index + 1}/{help.Count}  ") { Foreground = muted });
+            signatureList = new EditorSignatureList(Editor) { IsVisible = false };
+            SignatureLayer.Children.Add(signatureList);
         }
 
-        text.Inlines.Add(new Avalonia.Controls.Documents.Run(help.Label[..help.ActiveStart]));
-        text.Inlines.Add(new Avalonia.Controls.Documents.Run(help.Label[help.ActiveStart..help.ActiveEnd])
+        var list = signatureList;
+        if (!list.Show(help))
         {
-            FontWeight = FontWeight.Bold,
-            TextDecorations = TextDecorations.Underline,
-        });
-        text.Inlines.Add(new Avalonia.Controls.Documents.Run(help.Label[help.ActiveEnd..]));
-        if (EditorLspMarkup.ToPlain(help.Documentation, 400, 6) is { Length: > 0 } documentation)
-        {
-            text.Inlines.Add(new Avalonia.Controls.Documents.LineBreak());
-            text.Inlines.Add(new Avalonia.Controls.Documents.Run(documentation) { Foreground = muted });
+            CloseSignature();
+            return;
         }
 
-        var popup = signaturePopup;
-        if (popup is null)
-        {
-            var card = new Border
-            {
-                Padding = new Thickness(8, 4),
-                CornerRadius = new CornerRadius(4),
-                BorderThickness = new Thickness(1),
-                IsHitTestVisible = false,
-                Child = text,
-            };
-            if (EditorOptionsApplier.Brush(Editor, Editor.ActualThemeVariant, "CardBackgroundBrush") is { } background)
-            {
-                card.Background = background;
-            }
-
-            if (EditorOptionsApplier.Brush(Editor, Editor.ActualThemeVariant, "BorderBrush") is { } border)
-            {
-                card.BorderBrush = border;
-            }
-
-            popup = signaturePopup = new Popup
-            {
-                PlacementTarget = Editor,
-                Placement = PlacementMode.Top,
-                Child = card,
-                IsLightDismissEnabled = false,
-            };
-        }
-
-        // Above the line, so the call being typed stays in sight.
+        // Above the caret line, 2 px off it: the list grows away from the call, and the completion window goes the other
+        // way, so the two never sit on each other. The measure is forced — a freshly filled list has no size until it is
+        // measured, and placing an unmeasured list put it *at* the caret and grew it downwards.
         var caret = CaretRectInEditor();
-        popup.PlacementRect = new Rect(caret.X, caret.Y, 1, caret.Height);
-        popup.IsOpen = true;
+        var available = SignatureLayer.Bounds;
+        list.IsVisible = true;
+        list.InvalidateMeasure();
+        list.Measure(new Size(Math.Max(240, available.Width - 16), Math.Max(120, available.Height - 16)));
+        var size = list.DesiredSize;
+        var left = Math.Clamp(caret.X, 8, Math.Max(8, available.Width - size.Width - 8));
+        var top = caret.Y - size.Height - 2;
+        if (top < 8)
+        {
+            top = Math.Min(available.Height - size.Height - 8, caret.Bottom + 2);
+        }
+
+        Canvas.SetLeft(list, left);
+        Canvas.SetTop(list, Math.Max(8, top));
+        SignatureOpened?.Invoke(this, EventArgs.Empty);
     }
+
+    private void MoveSignatureSelection(int delta) => signatureList?.Move(delta);
 
     /// <summary>The caret rectangle in the editor's own coordinates: it is measured in document coordinates, which the scroll offset moves.</summary>
     private Rect CaretRectInEditor()
@@ -267,9 +258,9 @@ public partial class FileDocumentView
     private void CloseSignature()
     {
         signatureCts?.Cancel();
-        if (signaturePopup is { IsOpen: true } popup)
+        if (signatureList is { IsVisible: true } list)
         {
-            popup.IsOpen = false;
+            list.IsVisible = false;
         }
     }
 

@@ -19,13 +19,6 @@ internal static class ToolTipPlacement
     /// <summary>The distance between the control and its tip; one step of the 4 px rhythm.</summary>
     internal const double Gap = 6;
 
-    /// <summary>
-    /// Set on a control whose tip must follow the pointer instead (the editor's hover card, which answers about the word under
-    /// the cursor rather than about the editor).
-    /// </summary>
-    private static readonly AttachedProperty<bool> FollowsPointerProperty =
-        AvaloniaProperty.RegisterAttached<Control, bool>("FollowsPointer", typeof(ToolTipPlacement));
-
     private static bool installed;
 
     /// <summary>
@@ -86,16 +79,8 @@ internal static class ToolTipPlacement
         ToolTip.ToolTipOpeningEvent.AddClassHandler<Control>(static (control, _) => Anchor(control));
     }
 
-    /// <summary>Keeps this control's tooltip at the pointer instead of anchoring it to the control.</summary>
-    internal static void FollowPointer(Control control) => control.SetValue(FollowsPointerProperty, true);
-
     private static void Anchor(Control control)
     {
-        if (control.GetValue(FollowsPointerProperty))
-        {
-            return;
-        }
-
         ToolTip.SetPlacement(control, PlacementMode.Custom);
         ToolTip.SetCustomPopupPlacementCallback(control, Place);
     }

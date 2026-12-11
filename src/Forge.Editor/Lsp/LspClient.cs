@@ -2599,8 +2599,12 @@ public sealed class LspClient : IAsyncDisposable
             return null;
         }
 
+        var kind = contents.ValueKind == JsonValueKind.Object &&
+            contents.TryGetProperty("kind", out var kindElement) && kindElement.ValueKind == JsonValueKind.String
+            ? kindElement.GetString()
+            : null;
         LspRange? range = result.TryGetProperty("range", out var rangeElement) ? ParseRange(rangeElement) : null;
-        return new HoverInfo(markup, range);
+        return new HoverInfo(markup, range, kind);
     }
 
     private async Task<IReadOnlyList<LspLocation>> RequestLocationsAsync(

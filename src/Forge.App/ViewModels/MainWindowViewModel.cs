@@ -368,7 +368,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         AddProjectCommand = new AsyncRelayCommand(AddProjectAsync, () => !disposed, OnCommandFailed);
         Home = CreateHome();
         Projects.ProjectFocused = project => Home.Follow(project.Id);
-        Workbench = new WorkbenchLayout(Projects, Files, Artifacts, Todos, Reviews, Specs, GeneralChats, Problems, Home);
+        Workbench = new WorkbenchLayout(Projects, Files, Artifacts, Todos, Reviews, Specs, GeneralChats, Home);
         Workbench.MainTabs.PropertyChanged += OnMainTabsChanged;
         terminals = new TerminalWorkbench(
             Workbench,

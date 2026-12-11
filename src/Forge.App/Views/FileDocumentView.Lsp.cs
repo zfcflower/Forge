@@ -51,6 +51,18 @@ public partial class FileDocumentView
     private int hoverPendingOffset = -1;
     private int hoverStart = -1;
     private int hoverEnd = -1;
+    private EditorHoverCard? hoverCard;
+    private CancellationTokenSource? hoverCloseCts;
+    private bool hoverPinned;
+    private bool hoverCardPointerInside;
+    private CancellationTokenSource? hoverIdleCts;
+
+    /// <summary>How long the pointer must rest on one symbol before the card is asked for.</summary>
+    private const int HoverIdleMilliseconds = 200;
+
+    /// <summary>Grace period for the pointer to cross from the symbol into the card; shorter and a diagonal move flickers.</summary>
+    private const int HoverCloseGraceMilliseconds = 220;
+
 
     /// <summary>Quiet period after the caret moved before the server is asked for the actions at its new position.</summary>
     private const int CodeActionDebounceMilliseconds = 300;
@@ -109,8 +121,9 @@ public partial class FileDocumentView
         textView.ScrollOffsetChanged += OnEditorScrollForInlayHints;
         EditorSettings.Current.PropertyChanged += OnEditorSettingsChangedForInlayHints;
 
-        // The light bulb lives in the left margin, next to the line number and folding margins; it measures zero width
-        // while the server has no actions for the caret, so it cannot take a click when there is nothing to offer.
+        // The light bulb lives in the left margin, next to the line number and folding margins. The strip holds its width
+        // whether or not there is an action — only the bulb's drawing and its hand cursor come and go — because a margin that
+        // re-measured itself moved the whole text sideways whenever the caret crossed a line with actions.
         codeActionMargin = new EditorCodeActionMargin(Editor);
         codeActionMargin.SetCaretLine(Editor.TextArea.Caret.Line);
         codeActionMargin.Requested += OnCodeActionsRequested;
@@ -118,6 +131,7 @@ public partial class FileDocumentView
         Editor.TextArea.Caret.PositionChanged += OnEditorCaretMoved;
         Editor.TextArea.SelectionChanged += OnEditorSelectionChanged;
         Editor.TextArea.TextEntered += OnEditorLspTextEntered;
+        textView.PointerMoved += OnEditorPointerMovedForHover;
         textView.PointerHover += OnEditorHover;
         textView.PointerHoverStopped += OnEditorHoverStopped;
         Editor.PointerExited += OnEditorPointerExited;
@@ -134,6 +148,7 @@ public partial class FileDocumentView
         var textView = Editor.TextArea.TextView;
         textView.ScrollOffsetChanged -= OnEditorScrollForInlayHints;
         Editor.TextArea.TextEntered -= OnEditorLspTextEntered;
+        textView.PointerMoved -= OnEditorPointerMovedForHover;
         textView.PointerHover -= OnEditorHover;
         textView.PointerHoverStopped -= OnEditorHoverStopped;
         Editor.PointerExited -= OnEditorPointerExited;
@@ -312,6 +327,13 @@ public partial class FileDocumentView
         {
             e.Handled = true;
         }
+        else if (IsSignatureOpen && e.Key is Key.Up or Key.Down && e.KeyModifiers == KeyModifiers.None)
+        {
+            // Browsing the overloads: the reader moves the highlight, the text stays untouched. It sits after the completion
+            // list so an open completion window keeps the arrow keys it was opened for.
+            e.Handled = true;
+            MoveSignatureSelection(e.Key == Key.Up ? -1 : 1);
+        }
         else if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None)
         {
             // A list the user did not ask for must not eat the key: Escape then belongs to whatever else is listening.
@@ -428,6 +450,9 @@ public partial class FileDocumentView
 
     private void OnEditorLspPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        // A press in the text is a press outside the card: the card is its own top-level, so any press that reaches the
+        // editor is somewhere the reader wanted to be instead of reading the hover.
+        CloseHover();
         if (lspModel is null)
         {
             return;
@@ -457,6 +482,9 @@ public partial class FileDocumentView
     private static bool IsInsideMargin(Control margin, PointerEventArgs e) =>
         e.GetCurrentPoint(margin).Properties.IsLeftButtonPressed &&
         new Rect(margin.Bounds.Size).Contains(e.GetPosition(margin));
+
+    /// <summary>Whether the pointer is over the editor's text right now; a discard, because the offset itself is irrelevant.</summary>
+    private bool IsPointerOverText(PointerEventArgs e) => TryGetOffsetAt(e, out _);
 
     private bool TryGetOffsetAt(PointerEventArgs e, out int offset)
     {
@@ -633,18 +661,69 @@ public partial class FileDocumentView
 
     private void OnEditorHover(object? sender, PointerEventArgs e)
     {
-        if (lspModel is not { } viewModel || completionWindow is not null || Editor.Document is not { } document)
-        {
-            return;
-        }
-
         if (!TryGetOffsetAt(e, out var offset))
         {
             CloseHover();
             return;
         }
 
-        if ((ToolTip.GetIsOpen(Editor) && offset >= hoverStart && offset <= hoverEnd) ||
+        TryShowHover(offset);
+    }
+
+    /// <summary>
+    /// Starts the hover on our own idle period instead of the platform's 400 ms hover timer: the pointer resting on a symbol
+    /// for <see cref="HoverIdleMilliseconds"/> is the same question, asked sooner. <see cref="OnEditorHover"/> stays wired, and
+    /// the shared dedupe makes the later platform event a no-op.
+    /// </summary>
+    private void OnEditorPointerMovedForHover(object? sender, PointerEventArgs e)
+    {
+        if (!TryGetOffsetAt(e, out var offset))
+        {
+            return;
+        }
+
+        if ((IsHoverCardOpen && offset >= hoverStart && offset <= hoverEnd) || (hoverCts is not null && hoverPendingOffset == offset))
+        {
+            return;
+        }
+
+        var cts = ReplaceCts(ref hoverIdleCts);
+        _ = ShowHoverWhenIdleAsync(cts, offset);
+    }
+
+    private async Task ShowHoverWhenIdleAsync(CancellationTokenSource cts, int offset)
+    {
+        try
+        {
+            await Task.Delay(HoverIdleMilliseconds, cts.Token).ConfigureAwait(true);
+            if (!cts.IsCancellationRequested)
+            {
+                TryShowHover(offset);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(hoverIdleCts, cts))
+            {
+                hoverIdleCts = null;
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    /// <summary>The one place a hover request starts from, shared by the idle timer and the platform's hover event.</summary>
+    private void TryShowHover(int offset)
+    {
+        if (lspModel is not { } viewModel || completionWindow is not null || Editor.Document is not { } document)
+        {
+            return;
+        }
+
+        if ((IsHoverCardOpen && offset >= hoverStart && offset <= hoverEnd) ||
             (hoverCts is not null && hoverPendingOffset == offset))
         {
             return;
@@ -655,15 +734,15 @@ public partial class FileDocumentView
 
     private void OnEditorHoverStopped(object? sender, PointerEventArgs e)
     {
-        if (TryGetOffsetAt(e, out var offset) && ToolTip.GetIsOpen(Editor) && offset >= hoverStart && offset <= hoverEnd)
+        if (TryGetOffsetAt(e, out var offset) && IsHoverCardOpen && offset >= hoverStart && offset <= hoverEnd)
         {
             return;
         }
 
-        CloseHover();
+        ScheduleHoverClose();
     }
 
-    private void OnEditorPointerExited(object? sender, PointerEventArgs e) => CloseHover();
+    private void OnEditorPointerExited(object? sender, PointerEventArgs e) => ScheduleHoverClose();
 
     private async Task ShowHoverAsync(FileDocumentViewModel viewModel, EditorDocument document, int offset)
     {
@@ -673,6 +752,8 @@ public partial class FileDocumentView
         var versionBefore = document.Version;
         try
         {
+            // No quiet period of our own: the editor only raises PointerHover once the pointer has stopped on the text
+            // (the platform's own 400 ms hover timer), so a delay here was pure latency on top of it.
             var hover = await viewModel.RequestHoverAsync(offset, cts.Token).ConfigureAwait(true);
             if (cts.IsCancellationRequested || !IsLspCurrent(viewModel, generation) || !ReferenceEquals(Editor.Document, document) ||
                 document.Version.CompareAge(versionBefore) != 0)
@@ -680,7 +761,7 @@ public partial class FileDocumentView
                 return;
             }
 
-            var parts = new List<string>();
+            var diagnostics = new List<string>();
             var start = hover?.Start ?? offset;
             var end = hover?.End ?? offset;
             if (diagnosticRenderer is { } renderer)
@@ -695,7 +776,7 @@ public partial class FileDocumentView
 
                 foreach (var diagnostic in covering)
                 {
-                    parts.Add(Loc.Instance[SeverityKey(diagnostic.Severity)] + ": " + diagnostic.Message +
+                    diagnostics.Add(Loc.Instance[SeverityKey(diagnostic.Severity)] + ": " + diagnostic.Message +
                         (string.IsNullOrEmpty(diagnostic.Code) ? string.Empty : " [" + diagnostic.Code + "]"));
                     if (hover is null)
                     {
@@ -705,28 +786,17 @@ public partial class FileDocumentView
                 }
             }
 
-            if (hover is not null)
-            {
-                parts.Add(hover.Text);
-            }
-
-            if (parts.Count == 0)
+            if (hover is null && diagnostics.Count == 0)
             {
                 CloseHover();
                 return;
             }
 
-            // One width for every tip in the app (ToolTipText.MaxWidth): the tooltip theme caps itself at 320, so a wider
-            // number here would only read as if the card could grow.
-            var content = ToolTipText.Wrap(string.Join("\n\n", parts));
-            // A hover card answers about the word under the cursor, so it follows the pointer instead of hanging off the
-            // editor's own bottom-right corner (the app's default tooltip anchor).
-            ToolTipPlacement.FollowPointer(Editor);
-            ToolTip.SetPlacement(Editor, PlacementMode.Pointer);
-            ToolTip.SetTip(Editor, content);
-            ToolTip.SetIsOpen(Editor, true);
             hoverStart = start;
             hoverEnd = end;
+            ShowHoverCard(
+                start,
+                new EditorLspHoverContent(diagnostics, hover?.Markup ?? string.Empty, hover?.IsMarkdown ?? true));
         }
         catch (OperationCanceledException)
         {
@@ -755,15 +825,148 @@ public partial class FileDocumentView
         _ => InspectorStrings.Keys.FilesEditorLspSeverityHint,
     };
 
+    /// <summary>
+    /// Opens the card under the symbol at <paramref name="offset"/>, or re-points the one already open: the pointer moving to
+    /// another symbol replaces the content and the anchor instead of tearing a popup down and building another.
+    /// </summary>
+    private void ShowHoverCard(int offset, EditorLspHoverContent content)
+    {
+        var card = hoverCard ??= CreateHoverCard();
+        card.Show(content);
+
+        // An overlay in the editor's own canvas, not a popup window: a popup is placed by the platform in screen space, and
+        // the card never showed up. Here the card is a sibling of the text with the editor's coordinates, so "under the
+        // symbol" is arithmetic — clamped into the view and flipped above the symbol when the bottom has no room.
+        var rect = OffsetRectInEditor(offset);
+        var available = HoverLayer.Bounds;
+        card.IsVisible = true;
+        card.InvalidateMeasure();
+        card.Measure(new Size(Math.Max(240, available.Width - 16), Math.Max(120, available.Height - 16)));
+        var size = card.DesiredSize;
+        var left = Math.Clamp(rect.X, 8, Math.Max(8, available.Width - size.Width - 8));
+        // Above the symbol line, 2 px off it: the card covers the text *before* the line being read, not the code that
+        // follows it, and never covers the line itself. Below only when the top of the view has no room for it.
+        var top = rect.Y - size.Height - 2;
+        if (top < 8)
+        {
+            top = Math.Min(available.Height - size.Height - 8, rect.Bottom + 2);
+        }
+
+        Canvas.SetLeft(card, left);
+        Canvas.SetTop(card, top);
+        HoverCardOpened?.Invoke(this, EventArgs.Empty);
+    }
+
+    private EditorHoverCard CreateHoverCard()
+    {
+        var card = new EditorHoverCard(Editor);
+        card.IsVisible = false;
+        HoverLayer.Children.Add(card);
+        card.DefinitionRequested += (_, _) =>
+        {
+            var offset = hoverStart;
+            CloseHover();
+            _ = GoToDefinitionAsync(offset);
+        };
+        card.ReferencesRequested += (_, _) =>
+        {
+            var offset = hoverStart;
+            CloseHover();
+            _ = ShowReferencesAsync(offset);
+        };
+        card.PinToggled += (_, _) => hoverPinned = card.Pinned;
+        // The pointer has to be able to travel from the symbol into the card: leaving the editor starts the grace period and
+        // entering the card cancels it.
+        card.PointerEntered += (_, _) =>
+        {
+            hoverCardPointerInside = true;
+            CancelHoverClose();
+        };
+        card.PointerExited += (_, e) =>
+        {
+            hoverCardPointerInside = false;
+            // Back over the text the card belongs to: the text's own hover handling decides from there — resting on the
+            // symbol keeps the card, moving to another symbol re-points it, leaving the symbol closes it through
+            // OnEditorHoverStopped. Only a trip out of the editor starts the grace period here; scheduling it on every exit
+            // closed a card the pointer had just returned onto (220 ms later) and re-opened it, an off/on blink mid-read.
+            if (!IsPointerOverText(e))
+            {
+                ScheduleHoverClose();
+            }
+        };
+        return card;
+    }
+
+    /// <summary>The symbol's bottom-left corner in the editor's own coordinates.</summary>
+    private Rect OffsetRectInEditor(int offset)
+    {
+        if (Editor.Document is not { } document)
+        {
+            return default;
+        }
+
+        var textView = Editor.TextArea.TextView;
+        var location = document.GetLocation(Math.Clamp(offset, 0, document.TextLength));
+        var position = textView.GetVisualPosition(new AvaloniaEdit.TextViewPosition(location), VisualYPosition.LineBottom);
+        var origin = textView.TranslatePoint(default, Editor) ?? default;
+        return new Rect(origin.X + position.X - textView.ScrollOffset.X, origin.Y + position.Y - textView.ScrollOffset.Y, 1, 1);
+    }
+
+    private void ScheduleHoverClose()
+    {
+        if (hoverPinned || hoverCardPointerInside || !IsHoverCardOpen)
+        {
+            return;
+        }
+
+        var cts = ReplaceCts(ref hoverCloseCts);
+        _ = CloseHoverWhenIdleAsync(cts);
+    }
+
+    private async Task CloseHoverWhenIdleAsync(CancellationTokenSource cts)
+    {
+        try
+        {
+            await Task.Delay(HoverCloseGraceMilliseconds, cts.Token).ConfigureAwait(true);
+            if (cts.IsCancellationRequested || hoverPinned || hoverCardPointerInside)
+            {
+                return;
+            }
+
+            CloseHover();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(hoverCloseCts, cts))
+            {
+                hoverCloseCts = null;
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private void CancelHoverClose()
+    {
+        var cts = hoverCloseCts;
+        hoverCloseCts = null;
+        cts?.Cancel();
+    }
+
     private void CloseHover()
     {
         hoverCts?.Cancel();
-        if (ToolTip.GetIsOpen(Editor))
+        CancelHoverClose();
+        if (hoverCard is { IsVisible: true } card)
         {
-            ToolTip.SetIsOpen(Editor, false);
+            card.IsVisible = false;
         }
 
-        ToolTip.SetTip(Editor, null);
+        hoverPinned = false;
+        hoverCardPointerInside = false;
         hoverStart = -1;
         hoverEnd = -1;
     }
@@ -907,6 +1110,21 @@ public partial class FileDocumentView
         }
     }
 
+    /// <summary>The hover card, exposed to read what the server said without driving the mouse.</summary>
+    internal EditorHoverCard? HoverCardView => hoverCard;
+
+    /// <summary>Whether the hover card's popup is open.</summary>
+    internal bool IsHoverCardOpen => hoverCard is { IsVisible: true };
+
+    /// <summary>Whether a grace-period close is pending; opening the card must not leave one behind.</summary>
+    internal bool IsHoverCloseScheduled => hoverCloseCts is not null;
+
+    /// <summary>Raised when the card's popup opened, so a test can wait for it instead of sampling.</summary>
+    internal event EventHandler? HoverCardOpened;
+
+    /// <summary>The offsets the open card answers about; -1 when it is closed.</summary>
+    internal (int Start, int End) HoverCardRange => (hoverStart, hoverEnd);
+
     /// <summary>The light bulb, exposed to read what the server offered without driving the mouse.</summary>
     internal EditorCodeActionMargin? CodeActionBulb => codeActionMargin;
 
@@ -945,7 +1163,21 @@ public partial class FileDocumentView
         return (lines[0].FirstDocumentLine.LineNumber - 1, lines[^1].LastDocumentLine.LineNumber - 1);
     }
 
-    private void OnEditorScrollForInlayHints(object? sender, EventArgs e) => lspModel?.NotifyInlayViewportChanged();
+    private void OnEditorScrollForInlayHints(object? sender, EventArgs e)
+    {
+        // Both overlays are pinned to lines in the text's own coordinates: scrolling takes those lines away from them.
+        if (IsHoverCardOpen)
+        {
+            CloseHover();
+        }
+
+        if (IsSignatureOpen)
+        {
+            CloseSignature();
+        }
+
+        lspModel?.NotifyInlayViewportChanged();
+    }
 
     private void OnCodeActionsRefreshRequested(object? sender, EventArgs e)
     {

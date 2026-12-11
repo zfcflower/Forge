@@ -28,7 +28,7 @@ internal sealed class EditorSettings : ObservableObject
     private bool highlightCurrentLine = true;
     private bool hyperlinks = true;
     private bool autoFolding = true;
-    private bool showInlayHints = true;
+    private bool showInlayHints;
     private int indentationSize = AppPreferences.DefaultEditorIndentationSize;
     private bool tabsToSpaces = true;
     private string columnRulers = string.Empty;
@@ -188,9 +188,9 @@ internal sealed class EditorSettings : ObservableObject
     }
 
     /// <summary>
-    /// Whether the editor draws the language server's inline hints. There is no preference for it yet (the editor settings
-    /// section is the frozen <c>App.axaml</c> template), so it starts on for every session and lives with the editor; the App
-    /// spec records the missing preference.
+    /// Whether the editor draws the language server's inline hints. Off by default: a hint inserts text the file does not
+    /// contain, so it is an opt-in reading aid rather than something every file wears on open. The menu toggle writes through
+    /// to <c>EditorShowInlayHints</c>, so a choice survives a restart.
     /// </summary>
     public bool ShowInlayHints
     {

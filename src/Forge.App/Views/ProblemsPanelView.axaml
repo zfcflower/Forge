@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Forge.App.ViewModels"
              xmlns:loc="using:Forge.App.Localization"
+             xmlns:wc="using:Forge.App.Workbench.Controls"
              x:Class="Forge.App.Views.ProblemsPanelView"
              x:DataType="vm:ProblemsPanelViewModel">
   <UserControl.Styles>
@@ -53,82 +54,114 @@
     <Style Selector="ListBoxItem">
       <Setter Property="Padding" Value="0" />
     </Style>
+    <Style Selector="CheckBox.problem-pick">
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="Margin" Value="0,4,0,0" />
+    </Style>
     <Style Selector="ListBoxItem:selected Border.tree-row-content">
       <Setter Property="Background" Value="Transparent" />
     </Style>
   </UserControl.Styles>
 
-  <Grid RowDefinitions="Auto,*,Auto,Auto" Background="Transparent">
+  <Grid RowDefinitions="Auto,*,Auto" Background="Transparent">
     <!-- The severity band: the band row every panel wears (28 px, PanelBandBrush, one bottom hairline) with a tab per
          severity, each carrying its own count, exactly like the files panel's 全部 / 已改动 row. There is no refresh
          button - a publish refreshes this list by itself. -->
     <Border Grid.Row="0" Classes="band">
-      <ScrollViewer x:Name="BandScroll"
-                    HorizontalScrollBarVisibility="Hidden"
-                    VerticalScrollBarVisibility="Disabled">
-        <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-          <Button Classes="tab"
-                  Classes.selected="{Binding IsAllFilter}"
-                  Command="{Binding ShowAllCommand}"
-                  AutomationProperties.AutomationId="problems-all"
-                  AutomationProperties.Name="{Binding [problems.filter.all], Source={x:Static loc:Loc.Instance}}">
-            <StackPanel Orientation="Horizontal" Spacing="5">
-              <TextBlock Text="{Binding [problems.filter.all], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
-              <Border Classes="count-badge">
-                <TextBlock Text="{Binding AllCount}" AutomationProperties.AutomationId="problems-all-count" />
-              </Border>
-            </StackPanel>
-          </Button>
-          <Button Classes="tab"
-                  Classes.selected="{Binding IsErrorFilter}"
-                  Command="{Binding ShowErrorsCommand}"
-                  AutomationProperties.AutomationId="problems-errors"
-                  AutomationProperties.Name="{Binding [problems.filter.errors], Source={x:Static loc:Loc.Instance}}">
-            <StackPanel Orientation="Horizontal" Spacing="5">
-              <TextBlock Text="{Binding [problems.filter.errors], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
-              <Border Classes="count-badge">
-                <TextBlock Text="{Binding ErrorCount}" AutomationProperties.AutomationId="problems-errors-count" />
-              </Border>
-            </StackPanel>
-          </Button>
-          <Button Classes="tab"
-                  Classes.selected="{Binding IsWarningFilter}"
-                  Command="{Binding ShowWarningsCommand}"
-                  AutomationProperties.AutomationId="problems-warnings"
-                  AutomationProperties.Name="{Binding [problems.filter.warnings], Source={x:Static loc:Loc.Instance}}">
-            <StackPanel Orientation="Horizontal" Spacing="5">
-              <TextBlock Text="{Binding [problems.filter.warnings], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
-              <Border Classes="count-badge">
-                <TextBlock Text="{Binding WarningCount}" AutomationProperties.AutomationId="problems-warnings-count" />
-              </Border>
-            </StackPanel>
-          </Button>
-          <Button Classes="tab"
-                  Classes.selected="{Binding IsInformationFilter}"
-                  Command="{Binding ShowInformationCommand}"
-                  AutomationProperties.AutomationId="problems-information"
-                  AutomationProperties.Name="{Binding [problems.filter.information], Source={x:Static loc:Loc.Instance}}">
-            <StackPanel Orientation="Horizontal" Spacing="5">
-              <TextBlock Text="{Binding [problems.filter.information], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
-              <Border Classes="count-badge">
-                <TextBlock Text="{Binding InformationCount}" AutomationProperties.AutomationId="problems-information-count" />
-              </Border>
-            </StackPanel>
-          </Button>
-          <Button Classes="tab"
-                  Classes.selected="{Binding IsHintFilter}"
-                  Command="{Binding ShowHintsCommand}"
-                  AutomationProperties.AutomationId="problems-hints"
-                  AutomationProperties.Name="{Binding [problems.filter.hints], Source={x:Static loc:Loc.Instance}}">
-            <StackPanel Orientation="Horizontal" Spacing="5">
-              <TextBlock Text="{Binding [problems.filter.hints], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
-              <Border Classes="count-badge">
-                <TextBlock Text="{Binding HintCount}" AutomationProperties.AutomationId="problems-hints-count" />
-              </Border>
-            </StackPanel>
+      <Grid ColumnDefinitions="*,Auto">
+        <ScrollViewer x:Name="BandScroll"
+                      HorizontalScrollBarVisibility="Hidden"
+                      VerticalScrollBarVisibility="Disabled">
+          <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+            <Button Classes="tab"
+                    Classes.selected="{Binding IsAllFilter}"
+                    Command="{Binding ShowAllCommand}"
+                    AutomationProperties.AutomationId="problems-all"
+                    AutomationProperties.Name="{Binding [problems.filter.all], Source={x:Static loc:Loc.Instance}}">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="{Binding [problems.filter.all], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
+                <Border Classes="count-badge">
+                  <TextBlock Text="{Binding AllCount}" AutomationProperties.AutomationId="problems-all-count" />
+                </Border>
+              </StackPanel>
+            </Button>
+            <Button Classes="tab"
+                    Classes.selected="{Binding IsErrorFilter}"
+                    Command="{Binding ShowErrorsCommand}"
+                    AutomationProperties.AutomationId="problems-errors"
+                    AutomationProperties.Name="{Binding [problems.filter.errors], Source={x:Static loc:Loc.Instance}}">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="{Binding [problems.filter.errors], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
+                <Border Classes="count-badge">
+                  <TextBlock Text="{Binding ErrorCount}" AutomationProperties.AutomationId="problems-errors-count" />
+                </Border>
+              </StackPanel>
+            </Button>
+            <Button Classes="tab"
+                    Classes.selected="{Binding IsWarningFilter}"
+                    Command="{Binding ShowWarningsCommand}"
+                    AutomationProperties.AutomationId="problems-warnings"
+                    AutomationProperties.Name="{Binding [problems.filter.warnings], Source={x:Static loc:Loc.Instance}}">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="{Binding [problems.filter.warnings], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
+                <Border Classes="count-badge">
+                  <TextBlock Text="{Binding WarningCount}" AutomationProperties.AutomationId="problems-warnings-count" />
+                </Border>
+              </StackPanel>
+            </Button>
+            <Button Classes="tab"
+                    Classes.selected="{Binding IsInformationFilter}"
+                    Command="{Binding ShowInformationCommand}"
+                    AutomationProperties.AutomationId="problems-information"
+                    AutomationProperties.Name="{Binding [problems.filter.information], Source={x:Static loc:Loc.Instance}}">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="{Binding [problems.filter.information], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
+                <Border Classes="count-badge">
+                  <TextBlock Text="{Binding InformationCount}" AutomationProperties.AutomationId="problems-information-count" />
+                </Border>
+              </StackPanel>
+            </Button>
+            <Button Classes="tab"
+                    Classes.selected="{Binding IsHintFilter}"
+                    Command="{Binding ShowHintsCommand}"
+                    AutomationProperties.AutomationId="problems-hints"
+                    AutomationProperties.Name="{Binding [problems.filter.hints], Source={x:Static loc:Loc.Instance}}">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="{Binding [problems.filter.hints], Source={x:Static loc:Loc.Instance}}" VerticalAlignment="Center" />
+                <Border Classes="count-badge">
+                  <TextBlock Text="{Binding HintCount}" AutomationProperties.AutomationId="problems-hints-count" />
+                </Border>
+              </StackPanel>
+            </Button>
+          </StackPanel>
+        </ScrollViewer>
+        <!-- The hand-off sits on the counts row, and the close box to its right: the panel raises over the text, so every
+             control it owns lives on one line and the list keeps the whole body. -->
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="8,0,0,0">
+          <Button Classes="tinted"
+                  Height="22"
+                  MinHeight="22"
+                  Padding="8,0,8,0"
+                  FontSize="{DynamicResource FontSizeXs}"
+                  VerticalAlignment="Center"
+                  Command="{Binding FixCommand}"
+                  Content="{Binding FixLabel}"
+                  ToolTip.Tip="{Binding FixHint}"
+                  AutomationProperties.AutomationId="problems-fix"
+                  AutomationProperties.Name="{Binding FixLabel}" />
+          <!-- The app's close glyph at the size every other close box draws it. -->
+          <Button Classes="ghost icon"
+                  Width="20"
+                  Height="20"
+                  VerticalAlignment="Center"
+                  Click="OnCloseClick"
+                  AutomationProperties.AutomationId="problems-close"
+                  AutomationProperties.Name="{Binding [problems.close], Source={x:Static loc:Loc.Instance}}">
+            <wc:FluentIcon Data="{StaticResource IconClose}" Width="12" Height="12" />
           </Button>
         </StackPanel>
-      </ScrollViewer>
+      </Grid>
     </Border>
 
     <ListBox x:Name="ProblemList"
@@ -148,7 +181,19 @@
                the same gesture: a strip the row's own button did not cover made a click do nothing at all and the Shift+click
                after it extend from a stale anchor (SPEC「问题面板 · 选择与打开是同一个手势」). The painted surface is the tree's
                row content, 1 px inside the button. -->
-          <Button Classes="tree-row-hit"
+          <Grid ColumnDefinitions="22,*">
+            <!-- The pick is a checkbox at the row's head, not a click modifier: reading a problem (the row) and saying "hand
+                 this one to a Worker" (the box) are two different acts, and only the box changes what the footer will send. -->
+            <CheckBox Grid.Column="0"
+                      Classes="problem-pick"
+                      IsChecked="{Binding IsPicked, Mode=OneWay}"
+                      Click="OnRowPicked"
+                      VerticalAlignment="Top"
+                      HorizontalAlignment="Center"
+                      AutomationProperties.AutomationId="problem-pick"
+                      AutomationProperties.Name="{Binding Description}" />
+            <Button Grid.Column="1"
+                  Classes="tree-row-hit"
                   Click="OnRowClick"
                   AutomationProperties.AutomationId="problem-row"
                   AutomationProperties.ItemStatus="{Binding PickedStatus}"
@@ -206,7 +251,8 @@
                 </Grid>
               </Grid>
             </Border>
-          </Button>
+            </Button>
+          </Grid>
         </DataTemplate>
       </ListBox.ItemTemplate>
     </ListBox>
@@ -231,16 +277,5 @@
                IsVisible="{Binding IsTruncated}"
                Text="{Binding TruncatedNotice}" />
 
-    <!-- The hand-off: the list's width of one tinted button, the same shape the files panel's git dock uses. It carries its own
-         scope ("修复所选 3 条") and never shows an explanatory line of its own. -->
-    <Border Grid.Row="3" Padding="8,4,8,8" Background="Transparent">
-      <Button Classes="tinted"
-              HorizontalAlignment="Stretch"
-              Command="{Binding FixCommand}"
-              Content="{Binding FixLabel}"
-              ToolTip.Tip="{Binding FixHint}"
-              AutomationProperties.AutomationId="problems-fix"
-              AutomationProperties.Name="{Binding FixLabel}" />
-    </Border>
   </Grid>
 </UserControl>
