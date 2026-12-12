@@ -61,15 +61,20 @@ public sealed class ShellOutputTests : IDisposable
     }
 
     [Fact]
-    public async Task A_long_run_of_lines_that_differ_only_in_digits_folds_to_one_line_and_a_count()
+    public async Task A_long_run_of_lines_that_differ_only_in_digits_folds_to_one_line_and_a_count_on_the_header()
     {
         var warnings = string.Join('\n', Enumerable.Range(1, 12).Select(retry => $"warning MSB3026: retry {retry} for Forge.IO.dll"));
 
         var (result, _) = await RunAsync("dotnet build Demo.csproj", Result(warnings + "\n"));
 
         var content = result.Content;
-        Assert.Contains("identical lines folded", content);
-        Assert.Contains("warning MSB3026: retry 1 for Forge.IO.dll\n[--- 11 identical lines folded ---]", content);
+
+        // The count is a note about the stream, so it rides the header: a fact standing between the command's own lines is
+        // exactly what the prompt teaches the model to read as that command's output, and to copy back into a file unchanged.
+        Assert.Contains(
+            $"[--- stdout · {warnings.Length + 1} bytes · 11 identical lines folded ---]\nwarning MSB3026: retry 1 for Forge.IO.dll",
+            content);
+        Assert.Single(content.Split('\n'), line => line.Contains("identical lines folded", StringComparison.Ordinal));
         Assert.DoesNotContain("retry 2", content);
     }
 

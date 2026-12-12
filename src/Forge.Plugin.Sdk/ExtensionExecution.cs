@@ -103,7 +103,7 @@ public sealed partial record CodeExecutionOptions
     [Key(2)]
     public int MaxResultChars { get; init; } = 1_000_000;
     /// <summary>What one inner tool call may return into the script. Never below the number the file tools cap
-    /// themselves with (<c>read</c>'s own result, <c>grep</c>'s <c>total_chars</c>): the App raises a smaller configured
+    /// themselves with (<c>read</c>'s own result, <c>grep</c>'s <c>totalChars</c>): the App raises a smaller configured
     /// value to the session's inline budget, because otherwise the same text is cut twice and a script has no artifact to
     /// read the rest back from. The default here bounds a run that has no session settings at all.</summary>
     [Key(3)]

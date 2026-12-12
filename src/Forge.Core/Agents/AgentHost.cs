@@ -220,7 +220,7 @@ public sealed record AgentHostOptions
 
     /// <summary>
     /// The app's side of session-to-session delivery (forge-core "会话间投递"): running a root session's turn, the checkpoint
-    /// numbering of a user session's delivered turn, the change line of a turn, and the receipt's way back into a transcript.
+    /// numbering of a user session's delivered turn, and the receipt's way back into a transcript.
     /// Core cannot do any of those itself, so <c>message_session</c> reaches them through this seam. Read at delivery time
     /// (the window installs it after the host settings are built); null leaves the tool answering that nothing is connected,
     /// which is what a host without an app behind it - a script or a test - looks like.
@@ -367,7 +367,24 @@ public sealed class AgentHost : IDisposable
         scheduler.SubAgentCheckpoint = options.SubAgentCheckpoint;
         scheduler.CanMutateWorkspace = instance => CanMutateWorkspace(instance.Definition, instance.Depth, instance.IsUserSession);
         scheduler.UserSessionRole = definition => RoleWithDelegation(definition, SubAgentScheduler.UserSessionDepth, isUserSession: true);
-        builtIns.Add(new SpawnAgentTool(scheduler, catalog.All, options.SpawnModels));
+
+        // One runner behind every way a review starts: the tool a model calls, the starter the window uses to review a step
+        // without running a turn, and spawn_agent's reviewer kind. The package, the delta base, the ledger rule and the report
+        // text live there once, so no two of them can drift apart. Built here so SpawnAgentTool can hold it: a spawn that names
+        // the reviewer kind must run this pipeline, never a bare read-only child whose text nobody would parse.
+        ReviewRunner? runner = null;
+        if (options.Reviews is { } reviews)
+        {
+            runner = new ReviewRunner(
+                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.StepChanges, options.ReviewFindingWriter, options.ReviewGuideWriter, options.ReviewCompleted);
+
+            // The starter exists either way: the panel reviews a step without the agent's tool, and that review's verdict is
+            // the same ledger row a person's approval writes.
+            reviewStarter = new ReviewStarter(runner, scheduler);
+        }
+
+        // No pipeline, no runner: a spawned reviewer has nothing to run through and is refused rather than started bare.
+        builtIns.Add(new SpawnAgentTool(scheduler, catalog.All, options.SpawnModels, runner));
         builtIns.Add(new SubAgentSteerTool(scheduler.ModelControl));
         builtIns.Add(new SubAgentFollowUpTool(scheduler.ModelControl));
         builtIns.Add(new SubAgentStopTool(scheduler.ModelControl));
@@ -392,20 +409,11 @@ public sealed class AgentHost : IDisposable
         // A user-driven session's leftovers belong to its tab, but only when a tab exists at all.
         scheduler.ExternalHandBack = () => messenger.HasEndpoint;
 
-        if (options.Reviews is { } reviews)
+        // The agent's own review tool, in the place of the fixed segment it has always occupied. Whether the model gets it is
+        // the allow-list's call (AgentReview), separate from whether the pipeline exists at all.
+        if (runner is { } built && agentReview)
         {
-            // One runner behind both ways in: the tool a model calls, and the starter the window uses to review a step without
-            // running a turn. The package, the delta base, the ledger rule and the report text live there once.
-            var runner = new ReviewRunner(
-                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.StepChanges, options.ReviewFindingWriter, options.ReviewGuideWriter, options.ReviewCompleted);
-            if (agentReview)
-            {
-                builtIns.Add(new RequestReviewTool(runner));
-            }
-
-            // The starter exists either way: the panel reviews a step without the agent's tool, and that review's verdict is
-            // the same ledger row a person's approval writes.
-            reviewStarter = new ReviewStarter(runner, scheduler);
+            builtIns.Add(new RequestReviewTool(built));
         }
 
         // Dispatch-only: a turn's receipt exchange is in the model's history, so a call it copies must resolve. The tool is

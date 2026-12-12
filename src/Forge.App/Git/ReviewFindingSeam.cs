@@ -92,7 +92,7 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ISessionStore sessi
 
     /// <summary>
     /// Stores one review's guide (summary and suggested reading order) under the workspace the review read, so the panel and
-    /// the changes view can show it when somebody reopens the review. The step it belongs to is Core's <c>step_id</c>, and a
+    /// the changes view can show it when somebody reopens the review. The step it belongs to is Core's <c>stepId</c>, and a
     /// branch review passes none - the store keys both the same way.
     /// </summary>
     public Task RecordAsync(string sessionId, string? stepId, string workedDirectory, CoreGuide guide, string? headCommit, CancellationToken ct)

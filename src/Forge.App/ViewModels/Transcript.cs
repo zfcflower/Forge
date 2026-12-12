@@ -1751,8 +1751,8 @@ internal sealed class TranscriptViewModel : ObservableObject
     }
 
     /// <summary>
-    /// One session-to-session receipt as its own card (forge-core "reply receipt"): the initiator's transcript shows the three
-    /// lines the receipt carries - header, change line, report - instead of a plain notice, so a reply that arrived while the
+    /// One session-to-session receipt as its own card (forge-core "reply receipt"): the initiator's transcript shows the two
+    /// lines the receipt carries - header, report - instead of a plain notice, so a reply that arrived while the
     /// session was idle reads as a message and not as a system note. It opens a round of its own; it never starts a turn.
     /// </summary>
     public void AddNotice(LocText text, bool isError = false, TimelineNodeKind kind = TimelineNodeKind.Notice)

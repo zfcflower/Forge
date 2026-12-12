@@ -628,7 +628,7 @@ public sealed class StepGate
                 false,
                 $"Step #{step.Id} cannot be marked done yet: {changeText}, and its review is still running.",
                 changedSince
-                    ? "That review was started against content that has changed since, so its verdict will not cover what is here now: wait for its session-reply message, then call request_review again with the same step_id against the current content."
+                    ? "That review was started against content that has changed since, so its verdict will not cover what is here now: wait for its session-reply message, then call request_review again with the same stepId against the current content."
                     : "Wait for that review's session-reply message - it carries the verdict line - then act on what it reports and mark the step done again; do not start a second review of the same content.");
         }
 
@@ -638,7 +638,7 @@ public sealed class StepGate
             return new StepGateDecision(
                 false,
                 $"Step #{step.Id} cannot be marked done yet: {changeText}, and the step has no review verdict.",
-                "Call request_review with {\"step_id\":\"" + step.Id + "\"}, act on its findings, and mark the step done only once its verdict line reads verdict: approve.");
+                "Call request_review with {\"stepId\":\"" + step.Id + "\"}, act on its findings, and mark the step done only once its verdict line reads verdict: approve.");
         }
 
         if (record.Verdict != ReviewVerdict.Approve)
@@ -646,7 +646,7 @@ public sealed class StepGate
             return new StepGateDecision(
                 false,
                 $"Step #{step.Id} cannot be marked done yet: {changeText}, and its last review is not an approval ({DescribeVerdict(record.Verdict)}).",
-                "Fix what that review reported in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings with review_comment_resolve, then call request_review with the same step_id again; only an approve verdict lets the step be done.");
+                "Fix what that review reported in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings with review_comment_resolve, then call request_review with the same stepId again; only an approve verdict lets the step be done.");
         }
 
         if (record.Tree is null || change.Tree is null || !string.Equals(record.Tree, change.Tree, StringComparison.Ordinal))
@@ -655,7 +655,7 @@ public sealed class StepGate
                 false,
                 $"Step #{step.Id} cannot be marked done yet: {changeText}, and the worktree is no longer what its approving review saw"
                 + (record.Tree is null ? " (that review recorded no content fingerprint)." : " (the content changed after the review)."),
-                "Call request_review with the same step_id again so the review covers the current content, act on its findings, and mark the step done only once its verdict line reads verdict: approve.");
+                "Call request_review with the same stepId again so the review covers the current content, act on its findings, and mark the step done only once its verdict line reads verdict: approve.");
         }
 
         if (!IsVerified(verification))

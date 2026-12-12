@@ -8,11 +8,11 @@ depends-on: [forge-plugin-sdk]
 
 # Forge.ScriptRuntime
 
-`run_code` 的脚本执行面、运行回路与产物校验。只依赖 SDK、BCL 与 MessagePack(线格式):不含 Roslyn、不含 Ipc、不含 P/Invoke,因此 Host(JIT)、编译服务与一次性执行器可共同引用它,而执行器部署闭包不会带进编译器。
+`run_code` 的脚本执行面、运行回路与产物校验。只依赖 SDK、BCL、`Forge.Abstractions`(带外标记词汇)与 MessagePack(线格式):不含 Roslyn、不含 Ipc、不含 P/Invoke,因此 Host(JIT)、编译服务与一次性执行器可共同引用它,而执行器部署闭包不会带进编译器。
 
 ## Rules
 
-- **R1** 只依赖 SDK、BCL 与 MessagePack:不含 Roslyn、Ipc 与 P/Invoke,执行器部署闭包因此不带编译器。(manual)
+- **R1** 只依赖 SDK、BCL、`Forge.Abstractions`(标记词汇,BCL-only)与 MessagePack:不含 Roslyn、Ipc 与 P/Invoke,执行器部署闭包因此不带编译器。(manual)
 - **R2** 每次运行重建 facade、log、globals 与令牌,工具名集合只来自本次 `ScriptRunSettings.Tools`。(manual)
 - **R3** 预算结束只结束等待:宽限窗口内自行收尾按普通错误返回,窗口外仍在跑按放弃返回并置 `RequiresTermination`,文案明确“未停止、已被放弃”。(manual)
 - **R4** 产物校验逐项拒绝后不装载:长度、SHA-256、globals MVID、运行时 major.minor、契约版本(逐字相等)与入口名形状任一不符即抛 `ScriptArtifactException`。(manual)
