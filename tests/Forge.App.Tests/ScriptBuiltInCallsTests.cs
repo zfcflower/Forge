@@ -156,6 +156,10 @@ public sealed class ScriptBuiltInCallsTests
         Assert.True(missing.Count == 0, "not in the run_code description: " + string.Join(", ", missing));
         // The hand-written-JSON entry point is the trap that cost a real session 25 compile failures.
         Assert.DoesNotContain("Tools.CallJson", text, StringComparison.Ordinal);
+        // forge-script-runtime/R6: an MCP or plugin schema may use snake_case, so the description must not promise camelCase -
+        // it sends the model to the schema itself, which is the only source that is right for every tool.
+        Assert.DoesNotContain("(camelCase)", text, StringComparison.Ordinal);
+        Assert.Contains("never assume a casing", text, StringComparison.Ordinal);
     }
 
     // forge-script-runtime/R6: one vocabulary, in the same order. Every helper parameter is its tool's schema property name
@@ -196,6 +200,50 @@ public sealed class ScriptBuiltInCallsTests
         Assert.True(gaps.Count == 0, string.Join("; ", gaps));
     }
 
+    // forge-script-runtime/R6: a model that reached for a harness tool inside a script was using the tool it wanted in the
+    // wrong place, not making a typo, and the bare "Unknown tool" cost a real session six turns. Both refusal sites - Call
+    // and Describe - have to name that, so the script re-sent for the right reason is one the model already knows.
+    [Fact]
+    public async Task An_undeclared_name_says_the_harness_tools_are_called_directly()
+    {
+        var result = await RunAsync(
+            """
+            string called;
+            try
+            {
+                await Tools.Call("git_diff", new { });
+                called = "no refusal";
+            }
+            catch (ToolCallException refusal)
+            {
+                called = refusal.Message;
+            }
+
+            string described;
+            try
+            {
+                Tools.Describe("read_session");
+                described = "no refusal";
+            }
+            catch (ToolCallException refusal)
+            {
+                described = refusal.Message;
+            }
+
+            return called + "\n---\n" + described;
+            """,
+            new RecordingHost(),
+            [Declared("echo")]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(
+            "[--- result ---]\n"
+            + "Unknown tool 'git_diff'. Scripts cannot call the harness's own tools (session, agent tree, code mode itself, retrieval, `git_diff`, git write tools, review comments, extension authoring): call those directly instead. Available here: echo.\n"
+            + "---\n"
+            + "Unknown tool 'read_session'. Scripts cannot call the harness's own tools (session, agent tree, code mode itself, retrieval, `git_diff`, git write tools, review comments, extension authoring): call those directly instead. Available here: echo.",
+            result.Content);
+    }
+
     /// <summary>
     /// A script's log is part of its result and is bounded only by the result's own transport bound: a log cut far below it
     /// is text the model can never read back, so it re-runs the same search in smaller pieces - one wasted request per cut.
@@ -215,8 +263,8 @@ public sealed class ScriptBuiltInCallsTests
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal(
-            "[--- result ---]\ndone\n\n[--- log 1 · new string('a', 30_000) ---]\n" + new string('a', 30_000)
-            + "\n\n[--- log 2 · \"tail\" ---]\ntail",
+            "[--- result ---]\ndone\n\n[--- log 1 · expression: new string('a', 30_000) ---]\n" + new string('a', 30_000)
+            + "\n\n[--- log 2 · expression: \"tail\" ---]\ntail",
             result.Content);
     }
 
@@ -228,7 +276,9 @@ public sealed class ScriptBuiltInCallsTests
     [Fact]
     public async Task A_value_and_a_log_share_one_transport_bound()
     {
-        var options = new CodeExecutionOptions { MaxResultChars = 200 };
+        // The budget has to leave room for both log headers (each one now carries a label) plus the truncation note, or the
+        // log alone fills the bound and the case being pinned - the value giving way - never happens.
+        var options = new CodeExecutionOptions { MaxResultChars = 260 };
         var result = await RunWithOptionsAsync(
             new ScriptCodeCompiler(),
             """
@@ -245,7 +295,7 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Contains("result truncated", result.Content, StringComparison.Ordinal);
         Assert.StartsWith("[--- result ---]\n", result.Content, StringComparison.Ordinal);
         Assert.EndsWith(
-            "\n[--- log 1 · \"first line\" ---]\nfirst line\n\n[--- log 2 · \"tail\" ---]\ntail",
+            "\n[--- log 1 · expression: \"first line\" ---]\nfirst line\n\n[--- log 2 · expression: \"tail\" ---]\ntail",
             result.Content,
             StringComparison.Ordinal);
     }
@@ -274,9 +324,9 @@ public sealed class ScriptBuiltInCallsTests
         Assert.False(result.IsError, result.Content);
         Assert.Equal(
             "[--- result ---]\nok\n\n"
-            + "[--- log 1 · #1 read src/a.cs ---]\nanswer 1\n\n"
-            + "[--- log 2 · second + \"!\" ---]\nanswer 2!\n\n"
-            + "[--- log 3 · \"step done\" ---]\nstep done",
+            + "[--- log 1 · call #1: read src/a.cs ---]\nanswer 1\n\n"
+            + "[--- log 2 · expression: second + \"!\" ---]\nanswer 2!\n\n"
+            + "[--- log 3 · expression: \"step done\" ---]\nstep done",
             result.Content);
     }
 
@@ -298,14 +348,14 @@ public sealed class ScriptBuiltInCallsTests
             []);
 
         Assert.False(folded.IsError, folded.Content);
-        Assert.Equal("[--- result ---]\nok\n\n[--- log 1 · \"first\" + \"second\" ---]\nfirstsecond", folded.Content);
+        Assert.Equal("[--- result ---]\nok\n\n[--- log 1 · expression: \"first\" + \"second\" ---]\nfirstsecond", folded.Content);
 
         var literal = new string('a', 130);
         var cut = await RunAsync("Log(\"" + literal + "\");\nreturn \"ok\";", new RecordingHost(), []);
 
         Assert.False(cut.IsError, cut.Content);
         Assert.Equal(
-            "[--- result ---]\nok\n\n[--- log 1 · \"" + new string('a', 119) + "… ---]\n" + literal,
+            "[--- result ---]\nok\n\n[--- log 1 · expression: \"" + new string('a', 119) + "… ---]\n" + literal,
             cut.Content);
     }
 
@@ -351,7 +401,8 @@ public sealed class ScriptBuiltInCallsTests
             host,
             []);
         Assert.False(voidResult.IsError, voidResult.Content);
-        Assert.Equal("[--- result ---]\nnull\n\n[--- log 1 · \"side-effect\" ---]\nside-effect", voidResult.Content);
+        // No `return` means no answer at all: the head and a `null` line under it read as an answer the script gave.
+        Assert.Equal("[--- log 1 · expression: \"side-effect\" ---]\nside-effect", voidResult.Content);
     }
 
     // forge-script-runtime/R6
@@ -405,6 +456,78 @@ public sealed class ScriptBuiltInCallsTests
 
             return new HostToolResult(raw);
         }
+    }
+
+    /// <summary>
+    /// A logged sequence is read only up to the item cap, and an iterator that never ends still answers: the serializer has no
+    /// item limit of its own, so without the cap <c>Log(Ticks())</c> would enumerate until the run's budget killed it, and a
+    /// long projection would be materialized to be then cut to the log's character bound.
+    /// </summary>
+    // forge-script-runtime/R7
+    [Fact]
+    public async Task A_logged_sequence_is_read_up_to_the_item_cap_and_says_so()
+    {
+        var capped = await RunAsync(
+            """
+            var numbers = System.Linq.Enumerable.Range(0, 250).Select(n => n * 2);
+            Log(numbers);
+            return "ok";
+            """,
+            new RecordingHost(),
+            []);
+
+        Assert.False(capped.IsError, capped.Content);
+        Assert.Equal(
+            "[--- result ---]\nok\n\n[--- log 1 · expression: numbers ---]\n[" +
+            string.Join(",", System.Linq.Enumerable.Range(0, 200).Select(n => n * 2)) +
+            "]\n[--- first 200 items · more not read: log a count, or Take(n) for the ones you want ---]",
+            capped.Content);
+
+        var endless = await RunAsync(
+            """
+            System.Collections.Generic.IEnumerable<int> Ticks()
+            {
+                for (var i = 0; ; i++)
+                {
+                    yield return i;
+                }
+            }
+
+            Log(Ticks());
+            return "done";
+            """,
+            new RecordingHost(),
+            []);
+
+        Assert.False(endless.IsError, endless.Content);
+        Assert.Equal(
+            "[--- result ---]\ndone\n\n[--- log 1 · expression: Ticks() ---]\n[" +
+            string.Join(",", System.Linq.Enumerable.Range(0, 200)) +
+            "]\n[--- first 200 items · more not read: log a count, or Take(n) for the ones you want ---]",
+            endless.Content);
+    }
+
+    /// <summary>The cap bounds sequences, not the shapes a sequence-like value must keep: a dictionary stays an object and a
+    /// JSON value keeps its serialized text, because bounding those would change what the block says the value was.</summary>
+    // forge-script-runtime/R7
+    [Fact]
+    public async Task A_logged_dictionary_keeps_its_serialized_shape_under_the_cap()
+    {
+        var result = await RunAsync(
+            """
+            var counts = new System.Collections.Generic.Dictionary<string, int> { ["a"] = 1, ["b"] = 2 };
+            Log(counts);
+            Log(Tools.Json("{\"c\":3}").GetProperty("c"));
+            return "ok";
+            """,
+            new RecordingHost(),
+            []);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(
+            "[--- result ---]\nok\n\n[--- log 1 · expression: counts ---]\n{\"a\":1,\"b\":2}" +
+            "\n\n[--- log 2 · expression: Tools.Json(\"{\\\"c\\\":3}\").GetProperty(\"c\") ---]\n3",
+            result.Content);
     }
 
     private static Task<CodeExecutionResult> RunAsync(string code, IHostFacade host, IReadOnlyList<ToolDeclaration> tools) =>

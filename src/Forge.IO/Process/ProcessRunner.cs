@@ -127,8 +127,8 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
             using var tail = request.OnOutput is { } onOutput
                 ? new ProcessOutputTail(onOutput, request.OutputTailChars, request.OutputInterval)
                 : null;
-            using var fullOut = FullOutputSink.Create(request, "stdout.log");
-            using var fullErr = FullOutputSink.Create(request, "stderr.log");
+            using var fullOut = FullOutputSink.Create(request, "stdout.log", request.MaxStdoutBytes);
+            using var fullErr = FullOutputSink.Create(request, "stderr.log", request.MaxStderrBytes);
             var pumps = Task.WhenAll(
                 PumpAsync(process.StandardOutput.BaseStream, stdout, fullOut, tail, pumpStop.Token),
                 PumpAsync(process.StandardError.BaseStream, stderr, fullErr, tail, pumpStop.Token));
@@ -328,39 +328,48 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
     /// <summary>
     /// One stream's complete output written to <see cref="ProcessRequest.FullOutputDirectory"/> while the child runs, so the
     /// answer's inline cap bounds only the answer: a build log the model may later need is on disk in full, and the tool
-    /// can name it. The file is created on the first byte (a silent run leaves nothing behind), and a write that fails stops
-    /// the file - the run goes on, the capture still answers, and the file reports itself partial instead of pretending to
-    /// be the whole output.
+    /// can name it. Nothing is created until the stream outgrows what the answer already carries: a command whose whole
+    /// output fits inline leaves no file behind, because a path to a copy of the text the reader already has is noise. Past
+    /// that point the file opens and is filled from its first byte (the bytes held while waiting are written first), and a
+    /// write that fails stops the file - the run goes on, the capture still answers, and the file reports itself partial
+    /// instead of pretending to be the whole output.
     /// </summary>
     private sealed class FullOutputSink : IDisposable
     {
         private readonly string directory;
         private readonly string name;
         private readonly int limit;
+        private readonly int inlineBudget;
 
         /// <summary>What the answer reports, replaced on every change; a pump may outlive the run that asked for it.</summary>
         private readonly Lock gate = new();
 
         private FileStream? stream;
         private long written;
+        private long seen;
+        private byte[]? pending;
+        private int pendingCount;
         private bool complete = true;
         private bool failed;
         private bool closed;
 
-        private FullOutputSink(string directory, string name, int limit)
+        private FullOutputSink(string directory, string name, int limit, int inlineBudget)
         {
             this.directory = directory;
             this.name = name;
             this.limit = limit;
+            this.inlineBudget = inlineBudget;
         }
 
-        /// <summary>The sink for one stream, or null when the caller asked for no file.</summary>
-        public static FullOutputSink? Create(ProcessRequest request, string name) =>
+        /// <summary>The sink for one stream, or null when the caller asked for no file. <paramref name="inlineBudget"/> is
+        /// what the answer itself keeps, so a stream that never reaches it needs no file.</summary>
+        public static FullOutputSink? Create(ProcessRequest request, string name, int inlineBudget) =>
             request.FullOutputDirectory is { Length: > 0 } directory
-                ? new FullOutputSink(directory, name, Math.Max(1, request.FullOutputMaxBytes))
+                ? new FullOutputSink(directory, name, Math.Max(1, request.FullOutputMaxBytes), Math.Max(0, inlineBudget))
                 : null;
 
-        /// <summary>Writes what the stream produced, up to the ceiling; past it the file stays a prefix and says so.</summary>
+        /// <summary>Writes what the stream produced, up to the ceiling; past it the file stays a prefix and says so. Below the
+        /// inline budget nothing is written anywhere but a buffer, so a short stream leaves no file at all.</summary>
         public void Append(ReadOnlySpan<byte> chunk)
         {
             lock (gate)
@@ -372,15 +381,35 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
                     return;
                 }
 
+                seen += chunk.Length;
+                if (stream is null)
+                {
+                    if (seen <= Math.Min(inlineBudget, limit))
+                    {
+                        Hold(chunk);
+                        return;
+                    }
+
+                    // The stream outgrew what the answer carries: the file starts here and still starts at byte zero.
+                    if (!TryOpen())
+                    {
+                        return;
+                    }
+
+                    FlushHeld();
+
+                    // A flush that failed closed the file for good: this chunk has nowhere to go, and the run still answers from
+                    // the collector. Falling through would dereference the stream Close() just dropped.
+                    if (failed || closed)
+                    {
+                        return;
+                    }
+                }
+
                 if (written >= limit)
                 {
                     // The ceiling was reached and the child is still writing: the file is a prefix by construction.
                     complete = false;
-                    return;
-                }
-
-                if (stream is null && !TryOpen())
-                {
                     return;
                 }
 
@@ -403,12 +432,62 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
             }
         }
 
+        /// <summary>Keeps the bytes a stream produced before it outgrew the answer, so the file can still begin at its first
+        /// byte. Bounded by the inline budget, which is the answer's own cap: a short stream costs one copy of what the answer
+        /// keeps and nothing else, and while a long one crosses the budget both exist - the price of a file that starts at
+        /// byte zero.</summary>
+        private void Hold(ReadOnlySpan<byte> chunk)
+        {
+            var needed = pendingCount + chunk.Length;
+            if (pending is null || pending.Length < needed)
+            {
+                var target = Math.Min(inlineBudget, Math.Max(needed, (pending?.Length ?? 0) * 2));
+                var grown = new byte[Math.Max(target, needed)];
+                pending?.AsSpan(0, pendingCount).CopyTo(grown);
+                pending = grown;
+            }
+
+            chunk.CopyTo(pending.AsSpan(pendingCount));
+            pendingCount += chunk.Length;
+        }
+
+        /// <summary>Writes what was held, then lets it go: the file replaces the buffer.</summary>
+        private void FlushHeld()
+        {
+            if (pending is null || pendingCount == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                var room = (int)Math.Min(pendingCount, limit - written);
+                stream!.Write(pending.AsSpan(0, room));
+                written += room;
+                if (room < pendingCount)
+                {
+                    complete = false;
+                }
+            }
+            catch (Exception exception) when (exception is IOException or ObjectDisposedException or NotSupportedException)
+            {
+                complete = false;
+                Close();
+                ForgeLog.Info("process.fulloutput", $"stopped writing '{Path.Combine(directory, name)}': {exception.Message}");
+            }
+
+            pending = null;
+            pendingCount = 0;
+        }
+
         /// <summary>The file as the result reports it, or null when nothing was written at all.</summary>
         public FullOutputFile? Capture()
         {
             lock (gate)
             {
                 Close();
+                pending = null;
+                pendingCount = 0;
                 return written > 0 ? new FullOutputFile(Path.Combine(directory, name), written, complete) : null;
             }
         }

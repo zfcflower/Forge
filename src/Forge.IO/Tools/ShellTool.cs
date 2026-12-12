@@ -241,7 +241,11 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         }
 
         var root = Root(context);
-        return new ToolResult(Format(command, mode, lease?.QueuedNote, notes, timeout.Note, result, seconds, FullOutputLines(root, result)));
+        var stdout = OutputFold.Squeeze(result.Stdout);
+        var stderr = OutputFold.Squeeze(result.Stderr);
+        return new ToolResult(Format(
+            command, mode, lease?.QueuedNote, notes, timeout.Note, result, seconds, stdout, stderr,
+            FullOutputLines(root, result, stdout.Lines, stderr.Lines)));
 
         (ProcessRequest Request, string Mode) Script()
         {
@@ -399,6 +403,8 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         string? capNote,
         ProcessResult result,
         int timeoutSeconds,
+        (string Text, int Lines) stdout,
+        (string Text, int Lines) stderr,
         IReadOnlyList<string> fullOutputLines)
     {
         // Every framework line is one fact marker on its own line: the payload the child wrote lives between the stream
@@ -446,8 +452,6 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
             text.Append(HarnessMarkers.FactJoin(exit, duration)).Append('\n');
         }
 
-        var stdout = OutputFold.Squeeze(result.Stdout);
-        var stderr = OutputFold.Squeeze(result.Stderr);
         AppendStream(text, "stdout", stdout.Text, result.StdoutBytes, result.StdoutTruncated, stdout.Lines, result.StdoutIncomplete);
         AppendStream(text, "stderr", stderr.Text, result.StderrBytes, result.StderrTruncated, stderr.Lines, result.StderrIncomplete);
         foreach (var line in fullOutputLines)
@@ -460,18 +464,20 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
 
     /// <summary>
     /// Where the complete streams landed, one line per file: the answer's byte cap bounds what a model reads now, not what it
-    /// may read later, so a cut stream names the file it can `read` or `grep` instead of leaving the rest nowhere.
+    /// may read later, so a cut stream names the file it can `read` or `grep` instead of leaving the rest nowhere. A stream
+    /// that arrived whole is not named: the reader already has every byte of it, so the line would point at a copy of text in
+    /// its own answer.
     /// </summary>
-    private static IReadOnlyList<string> FullOutputLines(string root, ProcessResult result)
+    private static IReadOnlyList<string> FullOutputLines(string root, ProcessResult result, int stdoutFolded, int stderrFolded)
     {
         List<string>? lines = null;
-        Add(result.StdoutFile);
-        Add(result.StderrFile);
+        Add(result.StdoutFile, result.StdoutTruncated, result.StdoutIncomplete, stdoutFolded);
+        Add(result.StderrFile, result.StderrTruncated, result.StderrIncomplete, stderrFolded);
         return lines ?? (IReadOnlyList<string>)[];
 
-        void Add(FullOutputFile? file)
+        void Add(FullOutputFile? file, bool truncated, bool incomplete, int folded)
         {
-            if (file is null)
+            if (file is null || !(truncated || incomplete || folded > 0))
             {
                 return;
             }

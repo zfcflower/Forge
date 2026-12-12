@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -65,6 +66,49 @@ internal static class ScriptOutput
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = false };
 
+    /// <summary>
+    /// How many items one log block shows. A sequence is what a script logs most often and what it can least afford to have
+    /// read in full by accident: the serializer behind <see cref="Format"/> has no item limit of its own, it stops only when
+    /// the sequence ends, so an unbounded iterator (or a four-million-row projection) would be enumerated and materialized
+    /// before the log's character bound ever runs. The answer is still formatted whole - it is the run's result - while a
+    /// log is evidence, and evidence names the slice it shows.
+    /// </summary>
+    internal const int LogItemCap = 200;
+
+    /// <summary>
+    /// Formats one <c>Log</c> body: the same text <see cref="Format"/> gives, except that a sequence is read only up to
+    /// <see cref="LogItemCap"/> items and the block says so. A string, a <see cref="IDictionary"/> and a JSON value keep the
+    /// serialized shape the answer would have (bounding those would turn an object into an array of pairs); every other
+    /// enumerable is a sequence and is bounded.
+    /// </summary>
+    public static string FormatLog(object? value)
+    {
+        if (value is not IEnumerable sequence || value is string or IDictionary || value is JsonElement or JsonNode)
+        {
+            return Format(value);
+        }
+
+        var items = new List<object?>(LogItemCap);
+        var more = false;
+        foreach (var item in sequence)
+        {
+            if (items.Count == LogItemCap)
+            {
+                more = true;
+                break;
+            }
+
+            items.Add(item);
+        }
+
+        var body = Format(items);
+        return more
+            ? body + "\n" + HarnessMarkers.FactJoin(
+                "first " + LogItemCap.ToString(CultureInfo.InvariantCulture) + " items",
+                "more not read: log a count, or Take(n) for the ones you want")
+            : body;
+    }
+
     public static string Format(object? value)
     {
         switch (value)
@@ -83,6 +127,11 @@ internal static class ScriptOutput
                 return flag ? "true" : "false";
             case char character:
                 return character.ToString();
+
+            // An exception is logged at least as often as anything else, and JSON has nothing to say about one: serializing
+            // it yields `{}` and loses the message the block exists to carry.
+            case Exception error:
+                return error.ToString();
         }
 
         try

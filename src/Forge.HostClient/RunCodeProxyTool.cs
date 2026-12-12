@@ -308,7 +308,7 @@ internal static class RunCodeDescription
         ("""await Tools.Call<T>("name", new { arg = 1 })""", "the result deserialized into T"),
         ("await Edit(path, oldString, newString)", "a held tool as one line (`Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`WebFetch`/`WebSearch`), returning the tool's own text as a `string` - no result object, so no `.Content` to read: the tool's own schema argument names, positional and in schema order; the schema is in `Tools.Describe` or on the direct tool"),
         ("Tools.List()", "the names this script may call"),
-        ("""Tools.Describe("name")""", "one tool's side effect, description and schema; snake_case tool name, synchronous"),
+        ("""Tools.Describe("name")""", "one tool's side effect, description and schema, synchronous; the name is the one `Tools.List()` printed and the arguments are that schema's own property names - read them from the schema, never assume a casing"),
         ("Tools.Json<T>(jsonText)", "parse JSON text into T"),
         ("Log(value)", "one output block: a header naming it, then the value"),
         ("Cancellation", "cancelled when the run times out; call ThrowIfCancellationRequested() in long loops"),
@@ -357,6 +357,8 @@ internal static class RunCodeDescription
         text.Append("Parallel: a helper starts its call the moment it is called, so independent calls belong in one round trip - start them, then await them together: ")
             .Append("`var hitsCall = Grep(pattern: \"x\", path: \"src\"); var listCall = Ls(path: \"src\"); await Task.WhenAll(hitsCall, listCall); var (hits, listing) = (await hitsCall, await listCall);`. ")
             .Append("`await` inside a `foreach` is one inner round trip per item, not a batch; `await Task.WhenAll(paths.Select(p => Read(path: p)))` is one round trip and keeps input order, so answer `i` belongs to `paths[i]`. ")
+            .Append("`Task.WhenAll` waits for every task, then throws the first failure; each task keeps its own outcome, so survivors are still readable through `IsCompletedSuccessfully` after the throw: ")
+            .Append("`Task<string>[] reads = [.. paths.Select(p => Read(path: p))]; try { await Task.WhenAll(reads); } catch (ToolCallException) { } var survived = reads.Where(t => t.IsCompletedSuccessfully).Select(t => t.Result).ToArray();`. ")
             .Append("A call that needs another call's answer stays serial - that is a chain, not a fan-out, and parallelizing it is a compile error in spirit and a wrong result in practice. ")
             .Append("The ceiling is the concurrent-inner-call number below: past it calls queue, they do not fail, and `Shell` commands serialize per workspace.\n");
         text.Append("Runtime: C# 15 on .NET 11 - LINQ, collections, `Task.Run`/`Task.WhenAll`, `System.Text.Json` (`JsonSerializer`, `JsonNode`), `Regex`, `Path`/`Uri`. ")
@@ -375,8 +377,12 @@ internal static class RunCodeDescription
             .Append(execution.MaxResultChars.ToString(CultureInfo.InvariantCulture))
             .Append(" chars (head+tail inline, `read_artifact` for the rest).\n");
         text.Append("Output: the result is `[--- result ---]` followed by the returned value, and every `Log(x)` appends one block - a fact line `[--- log N · … ---]` and then the value, N counting Log calls in print order. ")
-            .Append("The header names the call that produced the value (`#3 grep src`, the same number the ledger prints) when x is a tool result, and otherwise echoes your argument as written - so `Log(hits)` shows `hits`, while `Log(await Grep(...))` shows the call: log the call, or name the variable after it, when a reader must tell two similar results apart.\n");
-        text.Append("Errors/ledger: any compile or unhandled runtime error aborts the script; failed or denied inner calls throw `ToolCallException` (catch to continue). ")
+            .Append("`return` is the answer to this step; `Log` is the evidence along the way (the ledger records calls, never their text), so do not both log and return the same call. ")
+            .Append("A script that answers nothing writes no `[--- result ---]` line at all: there is no `null` answer, the logged blocks are the whole result, and a run that also logged nothing answers with an empty result while the ledger still says it ran. ")
+            .Append("The header names the call that produced the value (`call #3: grep src`, the same number the ledger prints) when x is a tool result, and otherwise echoes your argument as written (`expression: hits.Count`) - so `Log(hits)` shows `hits`, while `Log(await Grep(...))` shows the call: log the call, or name the variable after it, when a reader must tell two similar results apart. ")
+            .Append("A logged sequence is read only up to a fixed item cap, and its block then says `first N items · more not read`: an unbounded iterator still answers, and `Log(huge)` is not a way to see all of it - log a count, or `Take(n)`. The returned value is never cut this way.\n");
+        text.Append("Errors/ledger: any compile or unhandled runtime error aborts the script, and every block already logged still arrives with it; failed or denied inner calls throw `ToolCallException` (catch to continue). ")
+            .Append("A batch abandoned by such a throw keeps its own outcomes: `Task.WhenAll` waits for all of them, so read what survived before the exception ends the script. ")
             .Append("A run that calls tools ends with a `[--- calls N total · M failed · D denied · R refused ---]` fact line (the parts that did not happen are omitted) and one `#k name · outcome · subject — detail` line per call (failures always listed, up to 50 lines), then `[--- changed N files ---]` when the working tree changed. Cannot nest inside another script or plugin callback.\n");
         text.Append("Never callable from a script: the harness's own tools (session, agent tree, code mode itself, retrieval), spec tools, `git_diff`, git write tools, review-comment tools and extension authoring tools.\n");
         return text.ToString();

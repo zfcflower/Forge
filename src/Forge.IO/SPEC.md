@@ -18,7 +18,7 @@ parent: forge-architecture
 - **R5** `edit` 只接受唯一匹配(或 `replaceAll`),失败时文件不变;`write`/`edit`/`append` 落盘就是给的字节,BOM 与 UTF-16 按原文件处理。
 - **R6** `write` 覆盖已存在文件前,本 Agent 须有与磁盘一致且**已读全**(分页覆盖到末行)的记录;内容哈希同仍算一致,只读一半拒绝覆盖。
 - **R7** `delete`/`move` 永不作用于工作区根、主目录与 `.git`,获准域外同样。
-- **R8** 进程参数永远是向量;内存只留头尾并把丢弃的字节数写成事实行 `[--- N bytes cut ---]`,有 scratch 时完整流写盘并给路径;超时与取消杀树。
+- **R8** 进程参数永远是向量;内存只留头尾并把丢弃的字节数写成事实行 `[--- N bytes cut ---]`,有 scratch 且流超出答案时完整流写盘并给路径;超时与取消杀树。
 - **R9** 读过的重定向流由调用方释放,不留管道句柄。
 - **R10** 托管 grep 与 rg 后端命中集合相同。
 - **R11** 同工作区非廉价命令串行。
@@ -116,7 +116,7 @@ parent: forge-architecture
 
 - **参数永远是向量。** `ArgumentList`,绝不 `string.Join` 拼命令行。
 - **Direct 优先。** `CommandLine.TryParseSimple` 引用感知切分,只要出现 `| & ; < > ( ) $ ` * ? [ ] { } ~ # !`、换行、前导 `VAR=` 或未闭合引号就走脚本模式;否则直接启动 `argv[0]`(PATH 交给 OS);OS 起不来它(`NotStarted`:shell 内建如 `echo`/`true`/`dir`,或只有 shell 认的垫片如 `npm.cmd`)时改走脚本模式重跑一次——direct 行没有 shell 语法,shell 对它的解读与切分一致,且什么都没运行过。`\` 算转义,否则 Windows 上 `dotnet build src\a.csproj` 会被误判。误判成脚本只是慢一点,误判成 direct 才是错的。
-- **输出按字节有上限,且上限内继续读。** 每流独立上限(默认 512 KiB);达到上限后继续读取并**丢弃**,否则子进程会因管道写满而永久阻塞。结束只解码一次(UTF-8,剥 BOM),截断位与真实字节数一起回报。**完整流同时旁路写盘**:`ProcessRequest.FullOutputDirectory` 非空时每个流写一份 `stdout.log`/`stderr.log`(每流 64 MiB 上限,超限或写失败时文件自称 partial),`shell` 在结果尾部写一条 `[--- full output: <工作区相对路径> ---]` 事实——内存上限因此只决定答案里有多少,不决定这次输出还剩多少。进不写盘由调用方决定:非工作区会话没有 scratch,照旧只在内存里。
+- **输出按字节有上限,且上限内继续读。** 每流独立上限(默认 512 KiB);达到上限后继续读取并**丢弃**,否则子进程会因管道写满而永久阻塞。结束只解码一次(UTF-8,剥 BOM),截断位与真实字节数一起回报。**完整流在超出答案内联上限后才旁路写盘**:`ProcessRequest.FullOutputDirectory` 非空且该流确实长过答案携带量时,才写一份 `stdout.log`/`stderr.log`(每流 64 MiB 上限,超限或写失败时文件自称 partial),`shell` 只为“答案里不完整”的流写一条 `[--- full output: <工作区相对路径> ---]` 事实——一次短命令不留文件、也不指路,因为在答案里已有全部字节时那行只指向自身副本。进不写盘由调用方决定:非工作区会话没有 scratch,照旧只在内存里。
 - **泵读到异常不当作 EOF。** 管道被子进程的孙进程吊住后被杀、句柄被提前关掉时,`ReadAsync` 抛出的 `IOException`/`ObjectDisposedException` 若当成 EOF,半截输出看起来就和完整输出一样。泵因此回报它是怎么结束的(`PumpEnd`):只有 `ReadError` 让 `ProcessResult.StdoutIncomplete`/`StderrIncomplete` 为真,`shell` 在对应的 `[--- stdout … ---]` 头上写 `cut by a read error`。取消导致的结束是 `Stopped`;被放弃的泵(宽限期用尽)不读结论。
 - **输出解码:按证据判段,少数坏字节不推翻整段。** 跨平台工具写 UTF-8,Windows 原生控制台程序写 OEM 代码页(中文系统 936),固定按 UTF-8 解码会乱码。`ProcessTextDecoding` 的判据是**这一段里非 ASCII 字节有多少不是合法 UTF-8**:多数才整段按 OEM,否则按 UTF-8(坏字节是 U+FFFD)。按「有没有非法字节」判会让 4 个坏字节把一份 99% 合法的 UTF-8 日志全变成错字(实测 `dotnet test … | Select-Object -Last 15`)。最终捕获按行判:同一段里 OEM 行与 UTF-8 行各按各的字节解码,一行不决定另一行;实时尾部按到达块判,两者共用同一判定函数。截断造成的半个字符是切点不是损坏(`cutAtTail`/`cutAtStart`)。非 Windows 无备用代码页,非法字节一律 U+FFFD。
 - **`pwsh` 脚本模式按 UTF-8 编解码。** PowerShell 用 `[Console]::OutputEncoding`(控制台的 OEM 代码页)解码原生命令输出、再按同一编码写回,UTF-8 工具的输出因此只在这一对字节恰好构成合法 OEM 字节对时原样存活。`ShellResolver.ArgumentsForScript` 因此在用户命令前注入 `[Console]::OutputEncoding` = UTF-8。**首语句只能在最前面时就不注入、原文照跑**(注入只值在这个前提下):`param` 块(`param` 与 `(` 分行也算)、`using `、`param` 块前的特性列表,以及任何以 `[` 或 `<#` 开头的首语句——块注释后面那句仍必须是首语句,而把真正的特性列表与以类型加速器开头的普通语句分开要写一个解析器,不值得。代价写明:这类命令仍走 PowerShell 的 OEM 往返,UTF-8 输出的零星字节损坏照旧(上面那条规则保证它不再整段乱码)。`ShellResolver` 逐行跳过空行与普通 `#` 注释后判定。代价写明:GBK 原生工具(`ipconfig` 等)在管道里与 cmdlet 混用时其输出由 PowerShell 按 UTF-8 解码,显示为 U+FFFD;不经管道仍原样透传,由上面的解码规则处理。`ShellPolicy`、`ShellReach` 仍按模型给的原文分析,注入不进审批与只读判定,`shell` 回显的 `[--- command: <原文> ---]` 事实也是原文。

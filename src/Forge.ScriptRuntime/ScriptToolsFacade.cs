@@ -94,7 +94,7 @@ public sealed class ToolsFacade : IDisposable
         {
             throw new ToolCallException(
                 toolName,
-                $"Unknown tool '{toolName}'. Available tools: {AvailableNames()}.");
+                $"Unknown tool '{toolName}'. {NotCallable} Available here: {AvailableNames()}.");
         }
 
         var schema = string.IsNullOrWhiteSpace(tool.InputSchemaJson) ? "{}" : tool.InputSchemaJson.Trim();
@@ -171,7 +171,7 @@ public sealed class ToolsFacade : IDisposable
         {
             throw new ToolCallException(
                 toolName,
-                $"Unknown tool '{toolName}'. Available tools: {AvailableNames()}.");
+                $"Unknown tool '{toolName}'. {NotCallable} Available here: {AvailableNames()}.");
         }
     }
 
@@ -226,7 +226,7 @@ public sealed class ToolsFacade : IDisposable
         }
     }
 
-    /// <summary>The call a value came from, as <c>#4 read src/a.cs</c>; null when the value is not one a numbered call
+    /// <summary>The call a value came from, as <c>call #4: read src/a.cs</c>; null when the value is not one a numbered call
     /// returned (a literal, a rewritten string, or a call the caller does not number).</summary>
     internal string? CallLabel(object? value)
     {
@@ -235,9 +235,10 @@ public sealed class ToolsFacade : IDisposable
             return null;
         }
 
+        // Labelled as a call, with a colon: a bare `#4 read src/a.cs` sat next to the log number as two unlabelled numerals.
         return string.IsNullOrEmpty(call.Subject)
-            ? string.Create(CultureInfo.InvariantCulture, $"#{call.Number} {call.Tool}")
-            : string.Create(CultureInfo.InvariantCulture, $"#{call.Number} {call.Tool} {call.Subject}");
+            ? string.Create(CultureInfo.InvariantCulture, $"call #{call.Number}: {call.Tool}")
+            : string.Create(CultureInfo.InvariantCulture, $"call #{call.Number}: {call.Tool} {call.Subject}");
     }
 
     private static async Task<T> DeserializeCallAsync<T>(string toolName, Task<string> callTask)
@@ -289,6 +290,15 @@ public sealed class ToolsFacade : IDisposable
             throw new ToolCallException("json", $"Text is not JSON that fits {typeof(T).Name}: {ex.Message}");
         }
     }
+
+    /// <summary>
+    /// The one sentence an unknown name needs: a script cannot call the harness's own tools, and a model that reached for
+    /// <c>git_diff</c> or <c>read_session</c> inside a script was not making a typo - it was using the tool it wanted in the
+    /// wrong place. Naming that directly costs one line and saves the whole script it would otherwise re-send.
+    /// </summary>
+    private const string NotCallable =
+        "Scripts cannot call the harness's own tools (session, agent tree, code mode itself, retrieval, `git_diff`, git write "
+        + "tools, review comments, extension authoring): call those directly instead.";
 
     private string AvailableNames()
     {
