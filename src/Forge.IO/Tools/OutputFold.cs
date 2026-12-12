@@ -1,16 +1,16 @@
-using System.Globalization;
 using System.Text;
-using Forge.Abstractions;
 
 namespace Forge.IO.Tools;
 
 /// <summary>
 /// Collapses the noise of a captured stream: a run of <see cref="MinRun"/> or more consecutive lines whose text differs
-/// only in digits becomes its first line plus a count. MSBuild's locked-file warning is exactly that shape — one line per
-/// retry, ten retries per file, a hundred in all — and the model pays for every one of them.
+/// only in digits becomes its first line alone, and how many lines that removed is returned to the caller.
+/// MSBuild's locked-file warning is exactly that shape — one line per retry, ten retries per file, a hundred in all — and
+/// the model pays for every one of them.
 /// <para>Nothing else is touched: lines that are not consecutive, runs shorter than five, and every non-numeric difference
-/// stay verbatim. The result's byte count and truncation flag keep describing what the command actually wrote, so the
-/// count of a folded stream is still the real one.</para>
+/// stay verbatim. The count never enters the text: a fact standing between the command's own lines is what the prompt
+/// teaches the model to read as that command's output, so the caller puts it on the stream's header line. The byte count
+/// and truncation flag keep describing what the command actually wrote, so a folded stream still reports the real amount.</para>
 /// </summary>
 internal static class OutputFold
 {
@@ -18,20 +18,20 @@ internal static class OutputFold
     internal const int MinRun = 5;
 
     /// <summary>
-    /// The text with long digit-only runs of lines folded, each fold standing as its own count fact. Returns the input
-    /// instance when nothing was folded, which is every stream that is not a warning storm.
+    /// The stream with long digit-only runs of lines folded, and how many lines that removed. Returns the input instance
+    /// with a zero count when nothing was folded, which is every stream that is not a warning storm.
     /// </summary>
-    public static string Squeeze(string text)
+    public static (string Text, int Lines) Squeeze(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
         if (text.Length == 0 || text.AsSpan().Count('\n') < MinRun - 1)
         {
-            return text;
+            return (text, 0);
         }
 
         var lines = text.Split('\n');
         var builder = new StringBuilder(text.Length);
-        var folded = false;
+        var folded = 0;
         var first = true;
         var index = 0;
         while (index < lines.Length)
@@ -52,9 +52,7 @@ internal static class OutputFold
             builder.Append(lines[index]);
             if (run >= MinRun)
             {
-                builder.Append('\n').Append(HarnessMarkers.Fact(
-                    (run - 1).ToString(CultureInfo.InvariantCulture) + " identical lines folded"));
-                folded = true;
+                folded += run - 1;
             }
             else
             {
@@ -67,7 +65,7 @@ internal static class OutputFold
             index += run;
         }
 
-        return folded ? builder.ToString() : text;
+        return folded > 0 ? (builder.ToString(), folded) : (text, 0);
     }
 
     /// <summary>The line with every run of digits replaced by one <c>#</c>: two retry lines share a shape.</summary>

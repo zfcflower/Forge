@@ -169,7 +169,7 @@ internal sealed record AgentRuntimeServices(
 
     /// <summary>
     /// The window's side of session-to-session delivery (forge-core "session messaging"): running a root turn, the checkpoint numbering
-    /// of a delivered user-session turn, a turn's change line and the receipt's way into a transcript. Handed to
+    /// of a delivered user-session turn and the receipt's way into a transcript. Handed to
     /// <see cref="AgentHostOptions.SessionMessages"/> as a lookup because the window is created after this record is built;
     /// null leaves the host without the app behind it (scripts, tests).
     /// </summary>

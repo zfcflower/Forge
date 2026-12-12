@@ -24,9 +24,6 @@ public sealed class ReceiptTurnTests : IDisposable
             status: SessionReplyStatus.Completed,
             reason: null,
             promptSeq: 0,
-            changedFiles: 2,
-            addedLines: 18,
-            removedLines: 4,
             report: "已补上，构建通过。");
 
     /// <summary>A tool that does nothing, named so the registry's own filter is what the test observes.</summary>

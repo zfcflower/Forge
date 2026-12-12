@@ -448,8 +448,8 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
 
         var stdout = OutputFold.Squeeze(result.Stdout);
         var stderr = OutputFold.Squeeze(result.Stderr);
-        AppendStream(text, "stdout", stdout, result.StdoutBytes, result.StdoutTruncated, result.StdoutIncomplete);
-        AppendStream(text, "stderr", stderr, result.StderrBytes, result.StderrTruncated, result.StderrIncomplete);
+        AppendStream(text, "stdout", stdout.Text, result.StdoutBytes, result.StdoutTruncated, stdout.Lines, result.StdoutIncomplete);
+        AppendStream(text, "stderr", stderr.Text, result.StderrBytes, result.StderrTruncated, stderr.Lines, result.StderrIncomplete);
         foreach (var line in fullOutputLines)
         {
             text.Append(HarnessMarkers.Fact(line)).Append('\n');
@@ -486,12 +486,17 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
 
     /// <summary>
     /// One stream under its own fact header: <c>[--- stdout · 412 bytes · truncated ---]</c> and then the child's bytes.
-    /// Every note about the stream rides the header, so nothing is appended to a line the command wrote (forge-io R14).
+    /// Every note about the stream rides the header, so nothing is appended to a line the command wrote.
     /// </summary>
-    private static void AppendStream(StringBuilder text, string name, string content, long bytes, bool truncated, bool incomplete)
+    private static void AppendStream(StringBuilder text, string name, string content, long bytes, bool truncated, int folded, bool incomplete)
     {
         var header = new StringBuilder(name.Length + 48);
         header.Append(name).Append(" · ").Append(bytes.ToString(CultureInfo.InvariantCulture)).Append(" bytes");
+        if (folded > 0)
+        {
+            header.Append(" · ").Append(folded.ToString(CultureInfo.InvariantCulture)).Append(" identical lines folded");
+        }
+
         if (truncated)
         {
             header.Append(" · truncated");

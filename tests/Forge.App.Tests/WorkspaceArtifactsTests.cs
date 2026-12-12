@@ -270,7 +270,7 @@ public sealed class WorkspaceArtifactsTests : IDisposable
         try
         {
             var result = await new EditTool().InvokeAsync(
-                new ToolCall("call", "edit", JsonSerializer.Serialize(new { path = target, old_string = "old", new_string = "new" })),
+                new ToolCall("call", "edit", JsonSerializer.Serialize(new { path = target, oldString = "old", newString = "new" })),
                 ContextOf(workspace, outside: true),
                 TestContext.Current.CancellationToken);
 

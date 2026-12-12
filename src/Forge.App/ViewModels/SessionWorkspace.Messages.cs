@@ -61,9 +61,7 @@ internal sealed partial class SessionWorkspaceViewModel
             // the initiator reads is "stopped", never a silent success.
             _ => (SessionReplyStatus.Stopped, result.Reason),
         };
-        // The turn number is only this delivery's when a turn really ran: a rejected turn opened no card, and pointing the
-        // receipt's change line at a number somebody else's work was recorded under would be worse than no change line at all.
-        return new SessionTurnOutcome(report, status, reason, ran ? turnNumber : 0);
+        return new SessionTurnOutcome(report, status, reason);
     }
 
     /// <summary>The last prose block of one turn card: what the target's report line carries.</summary>

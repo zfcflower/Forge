@@ -8,7 +8,6 @@ using Forge.App.Localization;
 using Forge.App.Logging;
 using Forge.App.Notifications;
 using Forge.Core.Agents;
-using Forge.Workspace;
 using ZLogger;
 
 namespace Forge.App.ViewModels;
@@ -16,7 +15,7 @@ namespace Forge.App.ViewModels;
 /// <summary>
 /// The window's half of session-to-session delivery (forge-core "session messaging"/"reply receipt"): it
 /// runs the turn a <c>message_session</c> delivery asks for inside the session's own tab when that tab is open, numbers and
-/// closes the checkpoint of a turn Core has to drive itself, reads a turn's change line out of <c>turn_checkpoints</c>, and
+/// closes the checkpoint of a turn Core has to drive itself, and
 /// hands the receipt back to the session that asked.
 /// <para>This is the seam Core cannot fill on its own: the root's turns are started here (never by Core), and the transcript,
 /// the stop button and the turn numbering belong to the view models. Every member may arrive on a worker thread and
@@ -99,7 +98,7 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
         {
             if (disposed || closing)
             {
-                return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Stopped, "the window is closing", 0);
+                return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Stopped, "the window is closing");
             }
 
             var step = await DispatcherUiThread.Instance
@@ -124,11 +123,11 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Stopped, "cancelled", 0);
+                return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Stopped, "cancelled");
             }
         }
 
-        return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Stopped, "cancelled", 0);
+        return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Stopped, "cancelled");
     }
 
     /// <summary>
@@ -215,7 +214,7 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
 
     /// <summary>
     /// Opens the checkpoint of a turn Core drives itself (a user session with no tab): the same numbering and the same store
-    /// the session's own tab uses, so the receipt's change line is the child's own turn. The instance reading the turn's
+    /// the session's own tab uses, so the checkpoint is the child's own turn. The instance reading the turn's
     /// metrics row will be measured against is taken here, before the run starts (<see cref="RecordDeliveryTurnMetricsAsync"/>),
     /// together with the session's own stream position - read off the store, because the delivery may run on an instance this
     /// process has not built yet, and "no instance" is not "no messages".
@@ -359,61 +358,6 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
         {
             AppLogs.Usage.ZLogWarning($"delivered turn counters of '{sessionId}' not read: {exception.GetType().Name}: {exception.Message}");
             return (RootCounters.None, null, null);
-        }
-    }
-
-    /// <summary>
-    /// One turn's change line, from the tree hashes <c>turn_checkpoints</c> recorded around it: how many files changed and how
-    /// many lines went in and out. Null when the session has no checkpoint for that turn (a directory that is not a
-    /// repository, or a write that failed) - the receipt then says "0 files", which is what the store actually holds.
-    /// </summary>
-    public async Task<SessionTurnChanges?> ReadChangesAsync(string sessionId, int turn, CancellationToken ct)
-    {
-        IReadOnlyList<TurnCheckpoint> checkpoints;
-        try
-        {
-            checkpoints = await composition.TurnCheckpoints.ListAsync(sessionId, ct).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
-        {
-            AppLogs.Session.ZLogWarning($"delivered message: checkpoints of '{sessionId}' not read: {exception.Message}");
-            return null;
-        }
-
-        TurnCheckpoint? checkpoint = null;
-        foreach (var stored in checkpoints)
-        {
-            if (stored.Turn == turn)
-            {
-                checkpoint = stored;
-                break;
-            }
-        }
-
-        if (checkpoint is not { TreeAfter: { Length: > 0 } after })
-        {
-            return null;
-        }
-
-        try
-        {
-            var files = await composition.Git
-                .GetTreeDiffAsync(checkpoint.WorktreePath, checkpoint.TreeBefore, after, ct)
-                .ConfigureAwait(false);
-            var added = 0L;
-            var removed = 0L;
-            foreach (var file in files)
-            {
-                added += file.AddedLineCount;
-                removed += file.RemovedLineCount;
-            }
-
-            return new SessionTurnChanges(files.Count, added, removed);
-        }
-        catch (Exception exception) when (exception is GitException or IOException or InvalidOperationException)
-        {
-            AppLogs.Session.ZLogWarning($"delivered message: turn diff of '{sessionId}' not read: {exception.Message}");
-            return null;
         }
     }
 

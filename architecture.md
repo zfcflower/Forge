@@ -28,7 +28,7 @@ depends-on: [forge-goal]
 | `Forge.Editor` | 文本缓冲、LSP 客户端(含语义 token)、TextMate 着色、补全、Diff 模型;不含 UI |
 | `Forge.Workflows` | 声明式工作流引擎(L0):JSON 步骤、`after` 依赖、并行、JSON 路径映射;工具调用经 `IHostFacade`,不持注册表、不审批、不落盘 |
 | `Forge.Scripting`(JIT) | Roslyn 编译/源码哈希缓存/版本化产物/可卸载 AssemblyLoadContext,以及 `run_code` 常驻编译服务;不执行脚本 |
-| `Forge.ScriptRuntime` | 脚本执行面、运行回路与产物校验;只依赖 SDK 与 BCL,不含 Roslyn,供 Host、编译服务与一次性执行器共同引用 |
+| `Forge.ScriptRuntime` | 脚本执行面、运行回路与产物校验;只依赖 SDK、BCL 与 `Abstractions`(标记词汇),不含 Roslyn,供 Host、编译服务与一次性执行器共同引用 |
 | `Forge.ScriptExecutor`(JIT) | `run_code` 的一次性执行器:每次调用一个全新进程,装载一个已验证产物、运行一次,随后被 Host 杀掉并等待整棵进程树 |
 | `Forge.ExtensionHost`(JIT) | 常驻进程:插件发现与注册、生命周期、审批把关、编译服务、声明式工作流执行、Worker 与执行器管理、进程归属、交互终端 PTY |
 | `Forge.PluginWorker`(JIT) | 独立进程:加载并执行一个动态 C# 插件,可被整体终止 |
@@ -36,7 +36,7 @@ depends-on: [forge-goal]
 | `Forge.App` | Avalonia 桌面 UI 与组合根;唯一知道所有主程序项目的层 |
 | `Forge.Localization.Generator` | 构建期分析器:把 `Localization/*.resx` 编成文案稠密表;`ReferenceOutputAssembly=false`,不进任何产物 |
 
-主程序侧(Native AOT)依赖闭包:`Abstractions`、`IO`、`Ipc`、`Ipc.Protocol`、`Plugin.Sdk`、`Approval` ← `Core`、`Workspace`、`Mcp`、`Editor`、`HostClient` ← `App`。JIT 侧:`Plugin.Sdk`、`Ipc`、`Ipc.Protocol`、`ScriptRuntime` ← `Scripting` ← `ExtensionHost`(另引用 `Workflows`、`Approval`);`PluginWorker` 引用 `Scripting`;`ScriptExecutor` 引用 `ScriptRuntime`(不引用 `Scripting`,部署闭包不含 Roslyn)。**四个入口进程(App / ExtensionHost / PluginWorker / ScriptExecutor)都引用 `Abstractions`**,唯一理由是日志;`Abstractions` 因此带上那两个包,它们本来就在两侧闭包里,不新增第三方。主程序不引用 Roslyn;`ExtensionHost` 不引用 `Core`。主程序对这三个 JIT 侧入口进程的引用只管构建顺序,因此 `Forge.App.csproj` 关掉了 `ValidateExecutableReferencesMatchSelfContained`(NETSDK1150),真正的闭包不变量由契约测试 `The_app_closure_carries_no_jit_side_executable` 机械把守。
+主程序侧(Native AOT)依赖闭包:`Abstractions`、`IO`、`Ipc`、`Ipc.Protocol`、`Plugin.Sdk`、`Approval` ← `Core`、`Workspace`、`Mcp`、`Editor`、`HostClient` ← `App`。JIT 侧:`Plugin.Sdk`、`Ipc`、`Ipc.Protocol`、`ScriptRuntime` ← `Scripting` ← `ExtensionHost`(另引用 `Workflows`、`Approval`);`PluginWorker` 引用 `Scripting`;`ScriptExecutor` 引用 `ScriptRuntime`(不引用 `Scripting`,部署闭包不含 Roslyn)。**四个入口进程(App / ExtensionHost / PluginWorker / ScriptExecutor)都引用 `Abstractions`**,唯一理由是日志与带外标记词汇(`HarnessMarkers`,BCL-only);`Abstractions` 因此带上那两个包,它们本来就在两侧闭包里,不新增第三方。主程序不引用 Roslyn;`ExtensionHost` 不引用 `Core`。主程序对这三个 JIT 侧入口进程的引用只管构建顺序,因此 `Forge.App.csproj` 关掉了 `ValidateExecutableReferencesMatchSelfContained`(NETSDK1150),真正的闭包不变量由契约测试 `The_app_closure_carries_no_jit_side_executable` 机械把守。
 
 ## 诊断与吞异常
 

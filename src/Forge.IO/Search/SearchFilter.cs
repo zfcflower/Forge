@@ -7,7 +7,7 @@ namespace Forge.IO;
 /// <para>The rule used to be "a named path is searched as it is", which made a search of <c>src</c> walk every
 /// <c>bin</c>/<c>obj</c> below it (61% of the files in this repository). The name list is a preference, not a constant,
 /// because the conventional output directory differs by toolchain.</para>
-/// <para>A caller that asks for <c>include_ignored</c> gets a filter with both rules switched off for that one call: "also
+/// <para>A caller that asks for <c>includeIgnored</c> gets a filter with both rules switched off for that one call: "also
 /// search what the project ignores" has no other expression, and narrowing it to one directory would still leave the
 /// rules of the directories below. The VCS directory stays skipped — it is not an ignore rule but the repository's own
 /// bookkeeping — and so does a symbolic link, which is the walker's decision rather than this type's.</para>
@@ -53,7 +53,7 @@ public sealed class SearchFilter : IPathFilter
     /// deeper <c>.gitignore</c> rules strictly below it still apply.
     /// </summary>
     /// <param name="includeIgnored">
-    /// Switches off both rules for this call (<c>find</c>/<c>grep</c>'s <c>include_ignored</c>): a project's build output and
+    /// Switches off both rules for this call (<c>find</c>/<c>grep</c>'s <c>includeIgnored</c>): a project's build output and
     /// its ignored files are what the caller asked to see. <c>.git</c> is still skipped.
     /// </param>
     public static SearchFilter? ForSearch(
