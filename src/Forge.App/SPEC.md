@@ -51,6 +51,7 @@ Forge 的 Native AOT 桌面主程序(Avalonia 12.2.x,仅桌面)。承载组合�
 - 分叉与合并:降级路径只给推送,不给“开 PR”。worktree 行的分叉项按刷新时读到的 HEAD 种类禁用(读数可能落后至多一个刷新周期,点击后流程仍读实时 HEAD)。无活动会话的工作区只能空白分叉。
 - 树菜单:刷新时每个已链接工作区三次 git 调用,与根检出 HEAD 读取并行,靠 15 秒缓存与并发上限压住;缓存过期的那次刷新仍要等这些读数才发布,工作区很多时会变慢,先发布树、读数回来再补标未做。改名分支后,已打开标签持有的会话信息(`Info.Branch`)不会即时更新,重开后才是新名字。
 - `TurnCheckpointService` 是否上移到 `forge-workspace`(目前只做编排)未定。
+- **跨会话改动归属**:同一 worktree 里并发跑的两个会话,一轮窗口内对方写下的文件会算进本会话的改动边界,于是被本会话的步骤提交带走(边界见 forge-core-sessions「会话改动边界」)。归属精度止于轮,分不到写者——`turn_checkpoints` 是整棵树的前后快照差,而轮次改动面板、门禁指纹、评审变更集与步骤提交读的是同一份并集,所以按写者归属要么四处一起改,要么不改。可选方向:每会话各自快照(每轮不再整树取差),或改用 harness 文件工具自报的写入账本;两者都要改边界的定义与 `forge-workspace` 的快照写入方,未做。
 - Worker 资源限制做不做、做到哪一档,受威胁模型决策门控。
 - `ReviewStore`(Forge.Workspace)不可释放:`reviews.db` 的池化句柄靠 `SqliteSessionStore` 拆除时进程级 `ClearAllPools` 才释放,拆除顺序或那次清池一变就会回退;给 `ReviewStore` 加 `IDisposable` 属于 forge-workspace,未做。
 - 会话/工作区生命周期推迟:只读并行会话(`shell` 无法区分读写,要么禁 `shell` 要么每次审批);一个会话切换多个工作区目录(`turn_checkpoints` 主键要扩成 `(session, worktree, turn)`,步骤提交/索引都要按当前目录取);恢复到某轮(届时被接手会话的检查点只读);子 Agent 跨工作区派发。旧会话忙时“排队结束后自动接手”。
