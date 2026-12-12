@@ -17,6 +17,12 @@ public enum RateLimitDecision
 
     /// <summary>The bucket is empty and adds nothing back (a window with no reset time). Waiting would never end.</summary>
     NeverRefills,
+
+    /// <summary>
+    /// The budget meters tokens and was given no cost for this request, so it cannot price it. Nothing was charged and no
+    /// request slot was taken: estimate the prompt and ask again.
+    /// </summary>
+    Estimate,
 }
 
 /// <summary>
@@ -107,6 +113,15 @@ public sealed class ProviderRateLimiter
         // The ceilings are the ones this provider reported: a dimension it never reported is not metered at all.
         var requestsPerMinute = Volatile.Read(ref entry.ReportedRequests);
         var tokensPerMinute = Volatile.Read(ref entry.ReportedTokens);
+
+        // A budget that meters tokens cannot price a request it was handed no cost for, and authorizing it would be the one
+        // way a request leaves without the account being charged for the prompt it sends. Asked before the request slot, so
+        // the question itself consumes nothing.
+        if (tokensPerMinute > 0 && requestTokens <= 0)
+        {
+            return RateLimitDecision.Estimate;
+        }
+
         if (requestsPerMinute > 0)
         {
             var request = entry.Requests.Take(1, out retryAfter);
@@ -116,7 +131,8 @@ public sealed class ProviderRateLimiter
             }
         }
 
-        if (tokensPerMinute <= 0 || requestTokens <= 0)
+        // Unmetered: the provider reported no token ceiling, so this dimension was never charged and no figure is needed.
+        if (tokensPerMinute <= 0)
         {
             return RateLimitDecision.Authorized;
         }

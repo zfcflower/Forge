@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Forge.Abstractions;
 using Forge.Core.Agents;
 using Forge.Core.Providers;
@@ -45,6 +46,86 @@ internal static class RateLimitScenarios
         yield return Contended();
         yield return Fairness();
         yield return RequestOverhead();
+        yield return RequestUnmetered();
+    }
+
+    /// <summary>
+    /// One full model request through <see cref="RetryingChatProvider"/> at a 100k-token prompt, against the same request with no
+    /// budget wired at all. The delta is what the provider layer adds for a number nobody reads: a budget that reported no token
+    /// ceiling (Gemini, the subscriptions) never meters tokens, so the prompt must not be walked to estimate them
+    /// (forge-core-providers/R9: 没人读的数字不白数一遍). Report only - the regression check lives in the unit test that
+    /// counts the walks.
+    /// </summary>
+    private static BenchScenario RequestUnmetered()
+    {
+        return new BenchScenario(
+            "ratelimit.request.unmetered",
+            "ratelimit",
+            Heavy: false,
+            PrepareAsync: _ =>
+            {
+                var history = new List<ChatMessage>(HistoryMessages);
+                var text = new string('x', MessageChars);
+                for (var index = 0; index < HistoryMessages; index++)
+                {
+                    history.Add(index % 2 == 0 ? ChatMessage.User(text) : ChatMessage.Assistant(text));
+                }
+
+                var request = new ChatRequest("sys", [], history, new ModelSettings("gemini-3-pro"));
+                var limiter = Limiter(requestsPerMinute: 6_000_000, tokensPerMinute: 0);
+                var unmetered = new RetryingChatProvider(new AnsweringProvider(), limiter);
+                var noBudget = new RetryingChatProvider(new AnsweringProvider(), rateLimiter: null);
+
+                // Built once, like every other row here: the result object and its text are scaffolding, and building them inside
+                // the timed call would report the bench's own allocation as the request's.
+                var result = Task.FromResult(new OpResult(
+                    Items: 1,
+                    Signature: history.Count,
+                    Observation: $"{HistoryMessages} messages x {MessageChars} chars = {HistoryMessages * (MessageChars / 4)} tokens"));
+
+                async Task<OpResult> Drain(IChatProvider provider, CancellationToken cancellationToken)
+                {
+                    await foreach (var _ in provider.StreamAsync(request, cancellationToken).ConfigureAwait(false))
+                    {
+                    }
+
+                    return await result.ConfigureAwait(false);
+                }
+
+                return Task.FromResult(new BenchCase
+                {
+                    Run = cancellationToken => Drain(unmetered, cancellationToken),
+                    Baseline = cancellationToken => Drain(noBudget, cancellationToken),
+                    BaselineName = "the same request with no budget wired",
+                    ProcessWideAllocation = true,
+                    Iterations = 20,
+                    Note = $"one request through RetryingChatProvider; the budget reported a request limit but no token ceiling ({HistoryMessages * (MessageChars / 4)} tokens of history)",
+                });
+            });
+    }
+
+    /// <summary>Messages of the reference prompt: 40 × 10 000 characters is the ~100k-token request the estimate is measured on.</summary>
+    private const int HistoryMessages = 40;
+
+    /// <summary>Characters per message on the Latin path: four characters per token.</summary>
+    private const int MessageChars = 10_000;
+
+    /// <summary>Answers every request with the shortest complete stream; the request body is never written.</summary>
+    private sealed class AnsweringProvider : IChatProvider
+    {
+        private static readonly ChatMessage Answer = new(MessageRole.Assistant, [new TextBlock("ok")]);
+
+        // The same id the limiter was configured for: a different one would look up an empty budget and skip the estimate for
+        // a reason other than the one the row measures.
+        public string Id => Provider;
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            yield return new MessageCompleted(Answer, TokenUsage.Empty, StopReason.EndTurn);
+        }
     }
 
     /// <summary>
@@ -133,13 +214,13 @@ internal static class RateLimitScenarios
                 var limiter = Limiter(requestsPerMinute: 60, tokensPerMinute: 60_000);
                 for (var index = 0; index < 60; index++)
                 {
-                    limiter.Acquire(Provider, requestTokens: 0, out var wait);
+                    limiter.Acquire(Provider, requestTokens: 1, out var wait);
                 }
 
                 var locked = new LockedLimiter(requestsPerMinute: 60, tokensPerMinute: 60_000);
                 for (var index = 0; index < 60; index++)
                 {
-                    locked.Acquire(Provider, tokens: 0);
+                    locked.Acquire(Provider, tokens: 1);
                 }
 
                 var result = Task.FromResult(new OpResult(Items: Batch, Signature: Batch, Observation: "all waiting"));
@@ -151,7 +232,7 @@ internal static class RateLimitScenarios
                         for (var index = 0; index < Batch; index++)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            if (limiter.Acquire(Provider, requestTokens: 0, out var wait) == RateLimitDecision.Wait)
+                            if (limiter.Acquire(Provider, requestTokens: 1, out var wait) == RateLimitDecision.Wait)
                             {
                                 waits++;
                             }
@@ -165,7 +246,7 @@ internal static class RateLimitScenarios
                         for (var index = 0; index < Batch; index++)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            if (!locked.Acquire(Provider, tokens: 0))
+                            if (!locked.Acquire(Provider, tokens: 1))
                             {
                                 waits++;
                             }

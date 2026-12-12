@@ -662,7 +662,9 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         int elisions,
         int? measuredContext)
     {
-        var messages = new List<ChatMessage>(instance.Messages.Count + 2);
+        // The legend, the context carrier and the turn note are added on top of the history: one message, then two pairs,
+        // so the capacity covers every shape a request can take and no request grows the list behind its back.
+        var messages = new List<ChatMessage>(instance.Messages.Count + 5);
         // The legend leads every request a ledger host sends - including a session's very first one, where the view has no
         // entry to put it in front of. See ManagedContext.Legend for why it cannot live inside the view.
         var lead = services.TurnLedger is null ? 0 : 1;
@@ -1654,8 +1656,6 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
         return (int)Math.Min(int.MaxValue, total);
     }
-
-    private int OwnTokens(AgentInstance instance) => Estimate(instance.Messages, 0);
 
     private int Estimate(List<AgentMessage> messages, int from)
     {

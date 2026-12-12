@@ -19,6 +19,7 @@ parent: forge-core
 - **R6** Gemini API 与 Vertex AI 是同一线协议,地址只由 `GoogleWire` 的 project/location 派生;缺一或 location 不是区域标识符即不可重试地失败,不发往猜出来的主机。
 - **R7** 工具 schema 只发在 `FunctionDeclaration.parametersJsonSchema`,原样不改写;原生 `parameters` 是收窄子集,不收 `additionalProperties` 这类 JSON Schema 关键字。
 - **R8** 等响应头超时是唯一不重试的传输失败:空闲窗口(`IdleTimeout`,默认 120 秒)是一个请求对静默的总额度,不是每次尝试各自一份。
+- **R9** 预算自己说要估算才估算(`Acquire` 答 `Estimate` 当且仅当上报过 token 上限却没收到花费);同一请求至多估算一次,被拒尝试首次报出上限后重试必须计费。
 
 ## 关键决策
 
@@ -58,7 +59,7 @@ parent: forge-core
 - **等响应头超时不重试(R8)。** 它是唯一一个"什么都没答"的失败:没有状态码、没有字节,只有静默,而静默已经被空闲窗口限过一次。按每次尝试各给一份窗口,等于用三倍的等待换同一个零结果——真实现场是一次 xhigh 推理评审:两轮正常后第三轮请求连响应头都没在 120 秒内回来,`RetryingChatProvider` 把它当 `RetryReason.Transport` 换请求重来,转录里只剩一行 `request timed out.`,总耗时 8 分钟。所以 `HttpChatProvider` 在这一条失败上置 `ProviderException.HeaderTimeout`,重试层见到它就当终态抛出;连接被断开、流读到一半失败、5xx 这些"答了点什么"的失败照旧走阶梯。代价是单次慢启动的端点在第一次超时后不再给第二次机会——正确性优先于"再等等看",且用户看到的是真实原因而不是被重试掩盖后的同一句话。
 - **自动化恢复的间隔也派生。** `ProviderRateLimiter.ReserveAutomationSlot`:该提供商上报过分钟请求上限时,间隔 = 一个请求的量(`clamp(60 / 上限, 1s, 60s)`);从没报过则走 30 → 20 → 10 秒阶梯(第三次之后恒 10 秒)。上报过的数字不会被清掉,所以一家提供商一旦报过上限就再也不会回到阶梯。它按"预留下一个时刻"实现:同一瞬间预留三次得到 0、gap、2×gap,而不是三次都答"从此刻起 gap",否则一批同时在等的运行会一起醒来。
 - **生效上限取"响应头所报"这一个来源**:手填数字已不存在,所以没有"取较小"这一步;所报数字存进桶旁(`ProviderBuckets.Reported*`)供下一请求复用。
-- **获取点在 `RetryingChatProvider`**:最外层中间件,看得见每一次尝试,所以重试也计费。估算用 `ITokenCounter`(系统提示 + 消息 + 工具定义),应答回来后 `Settle` 用 `InputTokens + OutputTokens` 校正;`Acquire` 经 `out chargedTokens` 报告实际收取的数,`Settle` 只校正收取过的部分。限速关闭已不存在(没有开关),但估算仍只在有 token 上限时才被读取:没人读的数字不白数一遍。
+- **获取点在 `RetryingChatProvider`**:最外层中间件,看得见每一次尝试,所以重试也计费。估算用 `ITokenCounter`(系统提示 + 消息 + 工具定义),应答回来后 `Settle` 用 `InputTokens + OutputTokens` 校正;`Acquire` 经 `out chargedTokens` 报告实际收取的数,`Settle` 只校正收取过的部分。估算何时算由预算给出的判定决定,不由调用方猜:`Acquire` 在「上报过 token 上限、却没收到这次请求的花费」时答 `Estimate`(不扣请求槽、不扣 token),调用方算出估值后重新取一次;上报过上限之外的任何情况都不会问,所以没人读的数字不白数一遍,而一个会上报上限的账号也从没有一条不计费的请求能溜出去——判定与扣费在同一个方法里,不存在「先问再扣」之间的窗口。
 - **等待可见**:预计等待 ≥3 秒时先 yield 一条 `BudgetWait`(`AgentBudgetWait`),外壳画成运行中轮次的一行非错误提示;重试的每次退避也一样(`RetryWait`)。`RetryMiddleware` 缺省(`null`)= 不接预算,`ProviderCatalog` 显式传 `Shared`。
 - **hold 有出口**:单次 hold 上限 1 小时;任何一次新的 `Observe` 里"有余额"(sawRemaining)会释放它;读到剩余为 0 且有重置时间就 hold 到那一刻。畸形的头不能把提供商永久锁死。
 

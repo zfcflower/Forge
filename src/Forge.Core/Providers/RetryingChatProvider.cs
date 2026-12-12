@@ -113,10 +113,17 @@ public sealed class RetryingChatProvider : IChatProvider
         ArgumentNullException.ThrowIfNull(request);
 
         // The estimate is charged before each attempt and reconciled with the usage the answer reports, so a retry pays for
-        // itself instead of hiding behind a reservation made once. With no limiter nobody reads the number, so the walk over
-        // the messages (an enumerator per message) is not paid at all; the bucket itself decides whether the provider has
-        // reported a token ceiling to charge against.
-        var reserved = _rateLimiter is null ? 0 : EstimateTokens(request);
+        // itself instead of hiding behind a reservation made once. Nobody reads the number unless the budget meters tokens:
+        // no limiter at all, or one whose provider never reported a token ceiling (Gemini, the subscriptions), never asks for
+        // it - it is an enumerator per message on the largest structure a turn holds, and a budget with no token ceiling does
+        // not price that dimension.
+        // It is computed at most once per request and kept: a refused attempt's headers can report the ceiling for the first
+        // time, and every attempt after it must pay the estimate this request already has instead of walking the prompt again.
+        // Zero is "no figure yet", which is exactly what the budget asks about, so the once-only rule is the control flow
+        // itself - the question is only ever put while the answer is still zero.
+        // The budget, not this class, decides when the figure is needed: <see cref="RateLimitDecision.Estimate"/> is the
+        // question "the tokens are metered and I have no cost", so nothing here has to know which providers meter tokens.
+        var estimated = 0;
         var charged = 0;
         var slept = TimeSpan.Zero;
 
@@ -124,11 +131,11 @@ public sealed class RetryingChatProvider : IChatProvider
         {
             ct.ThrowIfCancellationRequested();
 
-            // Waits until the provider's budget has room for one request of `reserved` tokens; inlined rather than a
+            // Waits until the provider's budget has room for one request of `estimated` tokens; inlined rather than a
             // helper because the wait must be yielded from this iterator as a <see cref="BudgetWait"/> event *before* the
-            // sleep it describes, and a helper cannot yield. The semantics are the old ones: Authorized (charged),
-            // Disabled (nothing charged), ExceedsCapacity and NeverRefills all mean "send it" — the first two are
-            // permission, and the last two are shapes in which waiting helps nobody; a wait longer than
+            // sleep it describes, and a helper cannot yield. Authorized (charged), ExceedsCapacity and NeverRefills all mean
+            // "send it" — the first is permission, and the last two are shapes in which waiting helps nobody; Estimate never
+            // leaves this loop (it is the prompt asking for a figure). A wait longer than
             // <see cref="_maxRetryAfter"/> — or waits that would add up to more than that — is not slept through but
             // reported as a retryable 429 carrying the delay, which is the shape the quota flow already understands (a
             // provider asking for tens of minutes is a spent window, not jitter); bounding the total also makes this loop
@@ -136,14 +143,32 @@ public sealed class RetryingChatProvider : IChatProvider
             // advances would otherwise spin here forever. `charged` ends up holding what the budget actually took for this
             // attempt, which is what <see cref="Settle"/> reconciles; zero when nothing was.
             charged = 0;
-            if (_rateLimiter is not null)
+            if (_rateLimiter is { } limiter)
             {
                 var waited = TimeSpan.Zero;
                 var reported = false;
                 while (true)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var decision = _rateLimiter.Acquire(_inner.Id, reserved, out var retryAfter, out charged);
+
+                    // The budget says whether it needs the figure, and it asks per acquire rather than once per attempt: a
+                    // refused attempt carries the first report of a token ceiling, and another request's answer can report it
+                    // while this one waits right here. A decision remembered from before either moment would reserve zero and
+                    // hand out a request the account never paid for. The walk itself stays at one per request - the question
+                    // only comes back while `estimated` is still zero; what repeats is a budget query on the wait path.
+                    var decision = limiter.Acquire(_inner.Id, estimated, out var retryAfter, out charged);
+                    if (decision == RateLimitDecision.Estimate)
+                    {
+                        estimated = EstimateTokens(request);
+                        if (estimated > 0)
+                        {
+                            continue;
+                        }
+
+                        // A prompt the counter prices at nothing has nothing to charge, and asking again would ask forever.
+                        break;
+                    }
+
                     if (decision != RateLimitDecision.Wait)
                     {
                         break;
