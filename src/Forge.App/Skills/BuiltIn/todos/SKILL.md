@@ -15,9 +15,9 @@ The checklist is shared live with the user (they can reorder, add loose items, a
 1. **Read before acting**: call `todo {"operation": "list"}` before picking a step, after mid-work user messages, and before finishing. Trust the stored list, not memory.
 2. **Groups vs. loose queue**:
    - Group titles name an outcome ("Skill source badge in settings"), not a process ("step 2").
-   - **A step is a unit of review and commit, not a unit of activity.** Split where a reviewer could approve one part and reject another, and where the commit would stand on its own. Do not split by file, by layer, or by mechanical action ("add the field", "wire it up", "update the docs"): a slice that cannot fail, be reviewed, or be committed alone belongs to the step around it. A plan written after the code already exists is one step — never mark a step done with "carried by step N". Use `after_id` to insert out of order.
+   - **A step is a unit of review and commit, not a unit of activity.** Split where a reviewer could approve one part and reject another, and where the commit would stand on its own. Do not split by file, by layer, or by mechanical action ("add the field", "wire it up", "update the docs"): a slice that cannot fail, be reviewed, or be committed alone belongs to the step around it. A plan written after the code already exists is one step — never mark a step done with "carried by step N". Use `afterId` to insert out of order.
    - To take on a loose user item, `promote` it into a group first, then `add` steps under that group. Never execute a loose item directly, and leave unrelated loose items untouched.
-   - The **first `add` into a group** on a session with no plan summary **requires `plan_summary`** (`## Summary` / `## Changes` / `## Testing`) in the same call.
+   - The **first `add` into a group** on a session with no plan summary **requires `planSummary`** (`## Summary` / `## Changes` / `## Testing`) in the same call.
 3. **One step `in_progress` at a time**: marking a step `in_progress` returns any previous `in_progress` step to `pending`. `in_progress` and `paused` (waiting on external input/review/dependency) never commit. Finish one step before starting the next.
 4. **Parallelize inside the step**: when the `in_progress` step splits into pieces that touch disjoint files and do not depend on each other (or needs independent read-only investigations first), spawn one `Worker` (or `Scout` for read-only research) per piece in the same response (`spawn_agent`) instead of doing them serially. Have concurrent Workers sharing one worktree skip shared full builds/tests. Each sub-agent wakes you with its own report as it finishes — wait until every spawned id has reported, then integrate and run the combined verification before marking the step `done` (`done` commits this session's owned changes, including its Workers' edits, so finishing early commits incomplete work).
 
@@ -26,8 +26,8 @@ The checklist is shared live with the user (they can reorder, add loose items, a
 | Operation | Purpose |
 |---|---|
 | `list` | Read groups, steps, ids, loose queue, and plan-approval status (if enabled). |
-| `add` | Add a step (`title` + `group`; `plan_summary` required on first grouped add without a summary) or loose item (omit `group`). Optional `note`, `after_id`. |
-| `update` | Update a step by `id` (`title`, `status`, `note`, `summary`, `verification`, `commit_subject`, `plan_summary`), or omit `id` with `plan_summary` to rewrite only the plan summary. |
+| `add` | Add a step (`title` + `group`; `planSummary` required on first grouped add without a summary) or loose item (omit `group`). Optional `note`, `afterId`. |
+| `update` | Update a step by `id` (`title`, `status`, `note`, `summary`, `verification`, `commitSubject`, `planSummary`), or omit `id` with `planSummary` to rewrite only the plan summary. |
 | `promote` | Turn a loose item (`id`) into a group (optional `title` override). |
 | `remove` | Delete a mistaken item by `id` — **never** delete `done` steps (they generate the PR's `## Plan`). |
 | `plan_summary_get` | Read the current plan summary. |
@@ -38,7 +38,7 @@ Marking a step `done` **commits this session's uncommitted changes** (its own tu
 
 - `summary`: what changed and why (key decisions the diff cannot show) — becomes the commit body and PR plan entry.
 - `verification`: concrete `check → result` entries (command + outcome; Markdown list for multiple checks; never `"tests pass"`). Write `not verified` honestly if nothing was run. Kept on the step/PR, excluded from commit message.
-- `commit_subject`: one imperative line matching repo style (check recent commits via `git_log` with `limit: 20` — inside `run_code` via `await Tools.Call("git_log", new { limit = 20 })` when `run_code` is active); defaults to step title.
+- `commitSubject`: one imperative line matching repo style (check recent commits via `git_log` with `limit: 20` — inside `run_code` via `await Tools.Call("git_log", new { limit = 20 })` when `run_code` is active); defaults to step title.
 
 If the commit fails, the step remains `done`; fix the cause and call `update` with `status: "done"` again.
 
@@ -46,14 +46,14 @@ If the commit fails, the step remains `done`; fix the cause and call `update` wi
 
 When `request_review` is available (`preferences.reviewToolEnabled`) and step review is enabled (`preferences.stepReviewRequired`, on by default), a step that changed code (dirty worktree, its own commit, or tree differing from baseline) passes `done` **only when all three hold**:
 
-1. **Approving review on current content**: `request_review {"step_id": "<id>"}` (without `paths` — path-filtered reviews do not bind to the worktree fingerprint) returned `verdict: approve` matching the current worktree state. Reviews run in the background and arrive as a session-reply message — wait for it rather than starting a second review.
+1. **Approving review on current content**: `request_review {"stepId": "<id>"}` (without `paths` — path-filtered reviews do not bind to the worktree fingerprint) returned `verdict: approve` matching the current worktree state. Reviews run in the background and arrive as a session-reply message — wait for it rather than starting a second review.
 2. **Real verification**: `verification` is non-empty and not `not verified`.
 3. **No open `blocking` or `major` review findings**: an approving verdict alone does not close findings — resolve fixed findings via `review_comment_resolve` (`verdict: "apply"`), or wait for the user to dismiss them (`push_back` leaves them open and blocking).
 
 Steps with no code changes pass without review.
 
 On `verdict: request changes`: follow the review report's **Next step** instruction:
-- When auto-fix is enabled and under the round limit: fix all findings together in the working tree (do **not** manually commit — `done` commits the step), resolve fixed findings via `review_comment_resolve`, and call `request_review {"step_id": "<id>"}` again.
+- When auto-fix is enabled and under the round limit: fix all findings together in the working tree (do **not** manually commit — `done` commits the step), resolve fixed findings via `review_comment_resolve`, and call `request_review {"stepId": "<id>"}` again.
 - When auto-fix is disabled or the round limit is reached: report the findings to the user and wait for their decision.
 
 ## Reopening for fixes
@@ -65,11 +65,11 @@ For review findings, failing tests, or corrections to a finished step, reopen **
 When `preferences.planApprovalRequired` is on:
 - `todo list` opens with a `plan approval is required …` status line.
 - Starting or reopening a grouped step before approval is refused **once per step** (a retry goes through); loose items are never refused; opening the pull request from the app **always** refuses until approved.
-- Write the summary (`plan_summary`) with the first grouped `add`, add all steps, then tell the user the plan awaits approval in the plan panel and end your turn (never use `ask_user` for plan approval).
-- Adding, removing, or renaming grouped steps, or rewriting `plan_summary`, withdraws approval (status/note/summary/verification updates do not; an in-progress step may finish).
+- Write the summary (`planSummary`) with the first grouped `add`, add all steps, then tell the user the plan awaits approval in the plan panel and end your turn (never use `ask_user` for plan approval).
+- Adding, removing, or renaming grouped steps, or rewriting `planSummary`, withdraws approval (status/note/summary/verification updates do not; an in-progress step may finish).
 
 ## Final plan summary
 
-After the last step is `done`, rewrite the cumulative summary (`update` without `id`, `plan_summary` with exactly `## Summary`, `## Changes`, `## Testing` citing real commands and results). Keep it updated if later fixes change what was tested. If plan approval is required, tell the user the final PR description awaits approval and end the turn before opening the pull request from the app.
+After the last step is `done`, rewrite the cumulative summary (`update` without `id`, `planSummary` with exactly `## Summary`, `## Changes`, `## Testing` citing real commands and results). Keep it updated if later fixes change what was tested. If plan approval is required, tell the user the final PR description awaits approval and end the turn before opening the pull request from the app.
 
 Next: load `skill {"name": "shipping-a-pr"}` to deliver the pull request.

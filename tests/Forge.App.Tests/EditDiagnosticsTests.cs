@@ -28,8 +28,8 @@ public sealed class EditDiagnosticsTests : IDisposable
         var json = JsonSerializer.Serialize(new Dictionary<string, object>
         {
             ["path"] = "a.txt",
-            ["old_string"] = oldString,
-            ["new_string"] = newString,
+            ["oldString"] = oldString,
+            ["newString"] = newString,
         });
         return await new EditTool().InvokeAsync(
             new ToolCall("call", "edit", json),
@@ -46,8 +46,8 @@ public sealed class EditDiagnosticsTests : IDisposable
 
         Assert.True(result.IsError);
         Assert.Equal(
-            "edit: no match for old_string in 'a.txt' (3 lines); nothing changed.\n"
-            + "line 2 matches an old_string line on its own; the surrounding lines are what differ.",
+            "edit: no match for oldString in 'a.txt' (3 lines); nothing changed.\n"
+            + "line 2 matches an oldString line on its own; the surrounding lines are what differ.",
             result.Content);
     }
 
@@ -62,8 +62,8 @@ public sealed class EditDiagnosticsTests : IDisposable
 
         Assert.True(result.IsError);
         Assert.Equal(
-            "edit: no match for old_string in 'a.txt' (4 lines); nothing changed.\n"
-            + "line 1 has the same text but different indentation (file: 1 tab(s), old_string: 4 space(s)); "
+            "edit: no match for oldString in 'a.txt' (4 lines); nothing changed.\n"
+            + "line 1 has the same text but different indentation (file: 1 tab(s), oldString: 4 space(s)); "
             + "copy the file's own leading whitespace.",
             result.Content);
     }
@@ -77,7 +77,7 @@ public sealed class EditDiagnosticsTests : IDisposable
         var result = await EditAsync("beta lime");
 
         Assert.Equal(
-            "edit: no match for old_string in 'a.txt' (3 lines); nothing changed.\n"
+            "edit: no match for oldString in 'a.txt' (3 lines); nothing changed.\n"
             + "closest line 2 differs at character 8: \"beta lime\" vs \"beta line\".",
             result.Content);
     }
@@ -90,7 +90,7 @@ public sealed class EditDiagnosticsTests : IDisposable
         var result = await EditAsync("beta\ndelta");
 
         Assert.Equal(
-            "edit: no match for old_string in 'a.txt' (3 lines); nothing changed.\n"
+            "edit: no match for oldString in 'a.txt' (3 lines); nothing changed.\n"
             + "closest line 2: your line ends at character 4; the file continues \" line\".",
             result.Content);
     }
@@ -103,8 +103,8 @@ public sealed class EditDiagnosticsTests : IDisposable
         var result = await EditAsync(@"one\r\ntwo");
 
         Assert.Equal(
-            "edit: no match for old_string in 'a.txt' (2 lines); nothing changed.\n"
-            + @"old_string contains '\' followed by 'r' or 'n': those are two literal characters, not a line break; matching runs on LF text, so no \r is needed.",
+            "edit: no match for oldString in 'a.txt' (2 lines); nothing changed.\n"
+            + @"oldString contains '\' followed by 'r' or 'n': those are two literal characters, not a line break; matching runs on LF text, so no \r is needed.",
             result.Content);
     }
 
@@ -115,7 +115,7 @@ public sealed class EditDiagnosticsTests : IDisposable
 
         var result = await EditAsync("zulu zulu");
 
-        Assert.Equal("edit: no match for old_string in 'a.txt' (3 lines); nothing changed.", result.Content);
+        Assert.Equal("edit: no match for oldString in 'a.txt' (3 lines); nothing changed.", result.Content);
     }
 
     [Fact]
@@ -131,8 +131,8 @@ public sealed class EditDiagnosticsTests : IDisposable
         var result = await EditAsync("zulu zulu", ledger: ledger);
 
         Assert.Equal(
-            "edit: no match for old_string in 'a.txt' (3 lines); nothing changed.\n"
-            + "the file changed after your read (1 → 17 bytes); read it again and edit against what is there now.",
+            "edit: no match for oldString in 'a.txt' (3 lines); nothing changed.\n"
+            + "<system-reminder>the file changed after your read (1 → 17 bytes) · read it again and edit against what is there now</system-reminder>",
             result.Content);
     }
 
@@ -155,7 +155,7 @@ public sealed class EditDiagnosticsTests : IDisposable
 
         var result = await EditAsync("zulu zulu", ledger: ledger);
 
-        Assert.Equal("edit: no match for old_string in 'a.txt' (3 lines); nothing changed.", result.Content);
+        Assert.Equal("edit: no match for oldString in 'a.txt' (3 lines); nothing changed.", result.Content);
     }
 
     /// <summary>The one thing <c>edit</c> asks of a ledger: what this agent last saw of the path.</summary>

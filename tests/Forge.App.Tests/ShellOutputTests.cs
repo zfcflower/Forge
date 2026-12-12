@@ -68,8 +68,8 @@ public sealed class ShellOutputTests : IDisposable
         var (result, _) = await RunAsync("dotnet build Demo.csproj", Result(warnings + "\n"));
 
         var content = result.Content;
-        Assert.Contains("repeated lines folded", content);
-        Assert.Contains("warning MSB3026: retry 1 for Forge.IO.dll  [×11 more lines, same message]", content);
+        Assert.Contains("identical lines folded", content);
+        Assert.Contains("warning MSB3026: retry 1 for Forge.IO.dll\n[--- 11 identical lines folded ---]", content);
         Assert.DoesNotContain("retry 2", content);
     }
 
@@ -81,10 +81,10 @@ public sealed class ShellOutputTests : IDisposable
         var (result, _) = await RunAsync("dotnet build Demo.csproj", Result(text));
 
         Assert.Contains(
-            $"--- stdout ({text.Length} bytes) ---\n"
+            $"[--- stdout · {text.Length} bytes ---]\n"
             + "warning MSB3026: retry 1\nwarning MSB3026: retry 1\nwarning MSB3026: retry 1\nwarning MSB3026: retry 1\nbuild failed\n",
             result.Content);
-        Assert.DoesNotContain("more lines", result.Content);
+        Assert.DoesNotContain("folded", result.Content);
     }
 
     [Fact]
@@ -95,7 +95,7 @@ public sealed class ShellOutputTests : IDisposable
         var (result, _) = await RunAsync("cat build.log", Result("first line\n") with { StdoutIncomplete = true });
 
         Assert.False(result.IsError, result.Content);
-        Assert.Contains("--- stdout (11 bytes, cut by a read error) ---\nfirst line\n", result.Content, StringComparison.Ordinal);
+        Assert.Contains("[--- stdout · 11 bytes · cut by a read error ---]\nfirst line\n", result.Content, StringComparison.Ordinal);
         Assert.DoesNotContain("truncated", result.Content);
     }
 
@@ -151,7 +151,7 @@ public sealed class ShellOutputTests : IDisposable
         Assert.Equal("true", runner.Requests[0].FileName);
         Assert.Equal(shell.FileName, runner.Requests[1].FileName);
         Assert.Equal(shell.ArgumentsForScript("true"), runner.Requests[1].Arguments);
-        Assert.Contains($"mode: script ({shell.DialectName})\n", result.Content);
+        Assert.Contains($"[--- mode: script ({shell.DialectName}) ---]\n", result.Content);
     }
 
     [Fact]
@@ -165,7 +165,7 @@ public sealed class ShellOutputTests : IDisposable
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal(shell.FileName, Assert.Single(runner.Requests).FileName);
-        Assert.Contains($"mode: script ({shell.DialectName})", result.Content);
+        Assert.Contains($"[--- mode: script ({shell.DialectName}) ---]", result.Content);
     }
 
     [Fact]
@@ -187,7 +187,7 @@ public sealed class ShellOutputTests : IDisposable
         var json = JsonSerializer.Serialize(new Dictionary<string, object>
         {
             ["command"] = "dotnet tool run migrate",
-            ["timeout_seconds"] = 9_999,
+            ["timeoutSeconds"] = 9_999,
         });
         var runner = new RecordingRunner([Result("ok\n")]);
         var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
@@ -199,12 +199,12 @@ public sealed class ShellOutputTests : IDisposable
 
         Assert.False(result.IsError, result.Content);
         var lines = result.Content.Split('\n');
-        Assert.Equal("$ dotnet tool run migrate", lines[0]);
-        Assert.Equal("mode: direct", lines[1]);
+        Assert.Equal("[--- command: dotnet tool run migrate ---]", lines[0]);
+        Assert.Equal("[--- mode: direct ---]", lines[1]);
 
         // The command got the longest allowed run, not the one it asked for; the line sits next to `mode:` because it is the
         // other half of how this run was set up.
-        Assert.Equal("timeout_seconds 9999 requested, capped at 600", lines[2]);
+        Assert.Equal("[--- timeoutSeconds 9999 requested · capped at 600 ---]", lines[2]);
     }
 
     [Fact]
@@ -213,7 +213,7 @@ public sealed class ShellOutputTests : IDisposable
         var json = JsonSerializer.Serialize(new Dictionary<string, object>
         {
             ["command"] = "dotnet tool run migrate",
-            ["timeout_seconds"] = 0,
+            ["timeoutSeconds"] = 0,
         });
         var runner = new RecordingRunner([Result("ok\n")]);
         var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
@@ -225,7 +225,7 @@ public sealed class ShellOutputTests : IDisposable
 
         // Zero seconds is not a shorter run, it is no command at all, so it is refused instead of being raised to one second.
         Assert.True(result.IsError);
-        Assert.Equal("shell: 'timeout_seconds' is 0; it must be at least 1.", result.Content);
+        Assert.Equal("shell: 'timeoutSeconds' is 0; it must be at least 1.", result.Content);
         Assert.Empty(runner.Requests);
     }
     [Fact]
@@ -244,7 +244,7 @@ public sealed class ShellOutputTests : IDisposable
         Assert.Equal(160, captured.TotalBytes);
         Assert.True(captured.Truncated);
         Assert.Equal(
-            new string('A', 50) + "\n[… output cut: 60 bytes …]\n" + new string('C', 50),
+            new string('A', 50) + "\n[--- 60 bytes cut ---]\n" + new string('C', 50),
             captured.Text);
     }
 
@@ -261,8 +261,8 @@ public sealed class ShellOutputTests : IDisposable
         var result = await shell.InvokeAsync(Call("dotnet build"), context, CancellationToken.None);
 
         var lines = result.Content.Split('\n');
-        Assert.StartsWith("full output: .forge/context/_work/session/shell/", lines[^2]);
-        Assert.EndsWith("/stdout.log", lines[^2]);
+        Assert.StartsWith("[--- full output: .forge/context/_work/session/shell/", lines[^2]);
+        Assert.EndsWith("/stdout.log ---]", lines[^2]);
         Assert.StartsWith(
             Path.Combine(workspace, ".forge", "context", "_work", "session", "shell"),
             runner.Request!.FullOutputDirectory,
@@ -282,7 +282,8 @@ public sealed class ShellOutputTests : IDisposable
         var result = await shell.InvokeAsync(Call("dotnet build"), context, CancellationToken.None);
 
         var lines = result.Content.Split('\n');
-        Assert.StartsWith("full output (partial, 4096 bytes kept): .forge/context/_work/session/shell/", lines[^2]);
-        Assert.EndsWith("/stdout.log", lines[^2]);
+        Assert.StartsWith("[--- full output: .forge/context/_work/session/shell/", lines[^2]);
+        Assert.Contains("/stdout.log", lines[^2]);
+        Assert.EndsWith(" · partial · 4096 bytes kept ---]", lines[^2]);
     }
 }

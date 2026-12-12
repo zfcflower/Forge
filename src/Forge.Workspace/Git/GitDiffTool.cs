@@ -11,11 +11,11 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int> 
     GitTools.DiffName,
     "Show the changes of this branch: git diff <base>...HEAD followed by the uncommitted working-tree diff, with " +
     "untracked files included. base defaults to the repository's default branch. One read carries as much diff as this " +
-    "session's answer budget holds and names every file it left out; read those with paths. Pass stat_only for just the file " +
+    "session's answer budget holds and names every file it left out; read those with paths. Pass statOnly for just the file " +
     "list. PR creation requires that every changed file was shown at the current HEAD (reads with paths count), " +
     "starting from one read without paths.",
     """
-    {"type":"object","properties":{"base":{"type":"string","description":"Commit or ref to compare against, e.g. origin/main; default the repository's default branch."},"paths":{"type":"array","items":{"type":"string"},"description":"Limit the diff to these paths."},"stat_only":{"type":"boolean","description":"Return per-file line counts instead of the diff text; default false."}},"additionalProperties":false}
+    {"type":"object","properties":{"base":{"type":"string","description":"Commit or ref to compare against, e.g. origin/main; default the repository's default branch."},"paths":{"type":"array","items":{"type":"string"},"description":"Limit the diff to these paths."},"statOnly":{"type":"boolean","description":"Return per-file line counts instead of the diff text; default false."}},"additionalProperties":false}
     """,
     ToolSideEffect.ReadOnly)
 {
@@ -32,11 +32,11 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int> 
         ToolContext context,
         CancellationToken ct)
     {
-        GitToolJson.EnsureObject(arguments, "base", "paths", "stat_only");
+        GitToolJson.EnsureObject(arguments, "base", "paths", "statOnly");
 
         var directory = context.WorkingDirectory;
         var paths = GitToolJson.Strings(arguments, "paths");
-        var statOnly = GitToolJson.Boolean(arguments, "stat_only", false);
+        var statOnly = GitToolJson.Boolean(arguments, "statOnly", false);
         var requested = GitToolJson.String(arguments, "base");
         var usedDefaultBase = string.IsNullOrWhiteSpace(requested);
         var baseName = usedDefaultBase
@@ -93,7 +93,7 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int> 
         {
             return new ToolResult(
                 $"The diff against {baseName ?? "the working tree"} is larger than git's capture limit; narrow it with " +
-                "paths, or read stat_only first.",
+                "paths, or read statOnly first.",
                 IsError: true);
         }
 
@@ -212,9 +212,11 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int> 
             if (blocks[i].Length > budget)
             {
                 oversized = units[i].Path;
-                text.Append("# ").Append(oversized).Append(": this diff is longer than ")
-                    .Append(budget.ToString(CultureInfo.InvariantCulture))
-                    .Append(" characters, so it may arrive as a preview with an artifact id; read the whole artifact with read_artifact. It is not tracked as covered by the pull-request gate.\n");
+                text.Append(HarnessMarkers.Fact(
+                    oversized
+                    + ": this diff is longer than "
+                    + budget.ToString(CultureInfo.InvariantCulture)
+                    + " characters · it may arrive as a preview with an artifact id · read the whole artifact with read_artifact · it is not tracked as covered by the pull-request gate")).Append('\n');
             }
             else
             {
@@ -256,17 +258,17 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int> 
             text.Append('\n');
         }
 
-        text.Append("\n# ").Append(shownCount.ToString(CultureInfo.InvariantCulture)).Append(" of ")
-            .Append(totalCount.ToString(CultureInfo.InvariantCulture))
-            .Append(" files shown; this read is capped at about ").Append(budget.ToString(CultureInfo.InvariantCulture))
-            .Append(" characters. Not shown yet (read them with git_diff and paths; a file is covered once its diff was shown):\n");
+        text.Append('\n').Append(HarnessMarkers.FactJoin(
+            shownCount.ToString(CultureInfo.InvariantCulture) + " of " + totalCount.ToString(CultureInfo.InvariantCulture) + " files shown",
+            "this read is capped at about " + budget.ToString(CultureInfo.InvariantCulture) + " characters",
+            "not shown yet: read them with git_diff and paths (a file is covered once its diff was shown)")).Append('\n');
         var listed = 0;
         foreach (var unit in left)
         {
             if (listed == MaxListed)
             {
                 text.Append("  ... and ").Append((left.Count - listed).ToString(CultureInfo.InvariantCulture))
-                    .Append(" more; use stat_only for the whole list.\n");
+                    .Append(" more; use statOnly for the whole list.\n");
                 break;
             }
 

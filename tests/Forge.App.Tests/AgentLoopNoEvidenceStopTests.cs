@@ -109,9 +109,9 @@ public sealed class AgentLoopNoEvidenceStopTests : IDisposable
         // The third empty batch carries the note inside its own result - the model reads it on the next request; the earlier
         // results stay as the tool wrote them.
         Assert.Equal(
-            "no matches\nscanned 1 file(s)\n[harness: the last 3 steps brought nothing new - searches that matched nothing, or calls "
+            "no matches\nscanned 1 file(s)\n<system-reminder>the last 3 steps brought nothing new - searches that matched nothing, or calls "
             + "repeating earlier ones with the same results. Change the approach, or answer with what you have: one more step like "
-            + "these ends the turn.]",
+            + "these ends the turn.</system-reminder>",
             LastToolResult(provider.Requests[3]));
         Assert.Equal("no matches\nscanned 1 file(s)", LastToolResult(provider.Requests[2]));
         Assert.Single(events.OfType<AgentTurnCompleted>());
@@ -146,8 +146,8 @@ public sealed class AgentLoopNoEvidenceStopTests : IDisposable
 
         Assert.DoesNotContain("single-turn session", LastToolResult(provider.Requests[1]), StringComparison.Ordinal);
         Assert.Equal(
-            "src/a.cs:1: x\n[harness: you have been working in this single-turn session for over 10 minutes. Stay on the task's "
-            + "main line; do not drift into unrelated work.]",
+            "src/a.cs:1: x\n<system-reminder>you have been working in this single-turn session for over 10 minutes. Stay on the task's "
+            + "main line; do not drift into unrelated work</system-reminder>",
             LastToolResult(provider.Requests[2]));
         Assert.Empty(events.OfType<AgentFailed>());
     }

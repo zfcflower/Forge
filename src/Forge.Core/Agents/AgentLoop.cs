@@ -63,7 +63,7 @@ public sealed record FirstRequestCacheReport(
 /// </summary>
 public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 {
-    private const string SkippedResult = "skipped: the agent was redirected";
+    private static readonly string SkippedResult = HarnessMarkers.Reminder("skipped: the agent was redirected");
 
     /// <summary>
     /// The pool would deadlock the root agent at zero permits, so a caller that hands over a smaller number still gets one.
@@ -72,7 +72,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     private const int SubAgentLimitsHardFloor = 1;
 
     /// <summary>What a call that the user stopped on its own returns to the model: an error result, and the turn goes on.</summary>
-    internal const string CancelledByUserResult = "Cancelled by the user: this tool call was stopped before it finished.";
+    internal static readonly string CancelledByUserResult =
+        HarnessMarkers.Reminder("Cancelled by the user: this tool call was stopped before it finished.");
 
     /// <summary>Approvals pass through one at a time, so two cards of one tree are never in front of the user at once.</summary>
     private readonly SemaphoreSlim approvalGate = new(1, 1);
@@ -357,12 +358,12 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 // The reply's flat text is computed once and reused everywhere it is needed - the committed instance text,
                 // the ledger's settle and the run's own result - so a host with a ledger never pays for it twice.
                 var answerText = Text(assistant);
+                var calls = ToolCalls(assistant);
                 instance.CommitText(answerText);
                 var lastSeq = await PersistAsync(instance, assistant, usage, ct).ConfigureAwait(false);
                 ReportContext(instance, sink, ContextTokens(instance, tools.DefinitionTokens(instance.Compaction, services.TokenCounter)));
                 await TouchAsync(instance, ct).ConfigureAwait(false);
 
-                var calls = ToolCalls(assistant);
                 if (calls.Length == 0)
                 {
                     if (await ContinueWithControlAsync(instance, control, sink, ct).ConfigureAwait(false))
@@ -377,6 +378,19 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     if (await DeliverInterjectionsAsync(instance, sink).ConfigureAwait(false))
                     {
                         continue;
+                    }
+
+                    // A completion that says nothing and calls nothing is the provider failing, not the model finishing: the run
+                    // would report "completed" with an empty answer, which reads to the caller exactly like a finished turn (one
+                    // real run spent 18,905 output tokens on an assistant message whose content array was empty). Retryable like
+                    // Truncated() - the same layer defect - so it fails loudly here instead of being resent over output the
+                    // caller already saw. Checked at the point the turn really ends: an empty reply that still had an inbox to
+                    // read is the model being asked again, which is not an empty answer.
+                    if (string.IsNullOrWhiteSpace(answerText))
+                    {
+                        throw new ProviderException(
+                            $"Provider '{provider.Id}' completed the turn with no text and no tool call, so nothing was produced.",
+                            retryable: true);
                     }
 
                     // The reply the model ended on is what the ledger keeps, exactly as the user saw it.
@@ -1004,8 +1018,10 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             elapsed = TimeSpan.Zero;
         }
 
+        // The content is assembled and then handed to the one renderer: writing the marker's own brackets here would skip the
+        // single-line guard, and a fact that grew a second line is indistinguishable from payload.
         var builder = new StringBuilder(96);
-        builder.Append("[meter: ctx ");
+        builder.Append("meter: ctx ");
         if (budget is { } active)
         {
             var percent = Math.Clamp((int)Math.Round(100.0 * context / active.Usable), 0, 999);
@@ -1014,7 +1030,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             if (policy.Enabled)
             {
                 var shrinkPercent = (int)Math.Round(policy.EmergencyRatio * 100);
-                builder.Append(" · shrink at ").Append(shrinkPercent.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('%');
+                builder.Append(HarnessMarkers.FactSeparator).Append("shrink at ")
+                    .Append(shrinkPercent.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('%');
             }
 
             builder.Append(')');
@@ -1024,14 +1041,16 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             builder.Append(FormatMeterTokens(context));
         }
 
-        builder.Append(" · step ").Append(step.ToString(System.Globalization.CultureInfo.InvariantCulture))
-            .Append(" · elapsed ").Append(FormatMeterElapsed(elapsed));
+        builder.Append(HarnessMarkers.FactSeparator).Append("step ")
+            .Append(step.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .Append(HarnessMarkers.FactSeparator).Append("elapsed ").Append(FormatMeterElapsed(elapsed));
         if (elisions > 0)
         {
-            builder.Append(" · elisions ").Append(elisions.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            builder.Append(HarnessMarkers.FactSeparator).Append("elisions ")
+                .Append(elisions.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
-        return builder.Append(']').ToString();
+        return HarnessMarkers.Fact(builder.ToString());
     }
 
     private static string FormatMeterTokens(int tokens) =>
@@ -1430,7 +1449,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         instance.ReplaceHistory(view);
     }
 
-    /// <summary>The highest <c>to_seq</c> of a turn that ended, however it ended; zero when none has.</summary>
+    /// <summary>The highest <c>toSeq</c> of a turn that ended, however it ended; zero when none has.</summary>
     private static long EndedSeq(IReadOnlyList<TurnLedgerEntry> rows)
     {
         long ended = 0;
@@ -1916,7 +1935,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     private static readonly string SameCallAgain = string.Concat(
         Environment.NewLine,
         Environment.NewLine,
-        "（同一轮里重复的同一条调用：没有再次执行，编号与结果仍是上面这次。）");
+        HarnessMarkers.Fact("同一轮里重复的同一条调用：没有再次执行，编号与结果仍是上面这次"));
 
     /// <summary>
     /// The command's result with the files it changed appended as a <c>[changed]</c> footer: the model learns what a build or a
@@ -1932,8 +1951,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
         var listed = Math.Min(changed.Count, MaxChangedListed);
         var text = new System.Text.StringBuilder(32 + (listed * 32));
-        text.Append("[changed ").Append(changed.Count.ToString(System.Globalization.CultureInfo.InvariantCulture))
-            .Append(changed.Count == 1 ? " file]" : " files]").Append('\n');
+        text.Append(HarnessMarkers.Fact("changed " + changed.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + (changed.Count == 1 ? " file" : " files"))).Append('\n');
         for (var index = 0; index < listed; index++)
         {
             text.Append("- ").Append(changed[index]).Append('\n');
@@ -1941,7 +1960,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
         if (changed.Count > listed)
         {
-            text.Append("… ").Append((changed.Count - listed).ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(" more\n");
+            text.Append(HarnessMarkers.Fact((changed.Count - listed).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " more not listed")).Append('\n');
         }
 
         var block = text.ToString().TrimEnd('\n');
@@ -2068,8 +2088,9 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
     /// <summary>What a no-progress stop returns: everything the run produced, and one line saying why it ended early.</summary>
     private static string NoEvidenceNudge(int turns) =>
-        $"[harness: the last {turns} steps brought nothing new - searches that matched nothing, or calls repeating earlier ones "
-        + "with the same results. Change the approach, or answer with what you have: one more step like these ends the turn.]";
+        HarnessMarkers.Reminder(
+            $"the last {turns} steps brought nothing new - searches that matched nothing, or calls repeating earlier ones "
+            + "with the same results. Change the approach, or answer with what you have: one more step like these ends the turn.");
 
     /// <summary>
     /// How long one turn may run before the harness reminds the model of the task. It is a reminder, not a stop: every agent kind
@@ -2079,14 +2100,17 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     internal const int ElapsedReminderMinutes = 10;
 
     private static string ElapsedReminder(int minutes) =>
-        $"[harness: you have been working in this single-turn session for over {minutes} minutes. Stay on the task's main line; "
-        + "do not drift into unrelated work.]";
+        HarnessMarkers.Reminder(
+            $"you have been working in this single-turn session for over {minutes} minutes. Stay on the task's main line; "
+            + "do not drift into unrelated work");
 
     private static string NoEvidenceText(AgentInstance instance, int turns)
     {
         var partial = instance.PartialText;
         var reason = $"stopped: {turns} consecutive steps brought no new evidence (searches that matched nothing, or calls repeating earlier ones with the same results).";
-        return partial.Length == 0 ? $"[{reason} No result was produced.]" : $"{partial}\n\n[{reason} Partial result above.]";
+        return partial.Length == 0
+            ? HarnessMarkers.Reminder(reason + " No result was produced.")
+            : partial + "\n\n" + HarnessMarkers.Reminder(reason + " Partial result above.");
     }
 
     private static string ModelKey(ModelSettings model) => string.Concat(model.ProviderId, "\u001f", model.Model);
@@ -2327,7 +2351,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         {
             // Denied: the denied event is this call's terminal one (a denied call is never invoked), so no finished follows it.
             sink.Emit(new AgentApprovalDenied(instance.Id, call));
-            return new ToolResultBlock(call.Id, "The user denied this tool call.", IsError: true);
+            return new ToolResultBlock(call.Id, HarnessMarkers.Reminder("The user denied this tool call."), IsError: true);
         }
 
         // The call's own token, linked to the turn's: a turn cancel still reaches every call, and CancelToolCall reaches this
@@ -2359,6 +2383,12 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             // tree before and after it is the only record of what it touched.
             var before = RunsCommands(call) ? await SnapshotAsync(instance.WorkingDirectory, callSource.Token).ConfigureAwait(false) : null;
             result = await tool.InvokeAsync(call, callContext, callSource.Token).ConfigureAwait(false);
+
+            // The one place untrusted text enters the context: a file's own bytes, a command's output, a web page, an MCP
+            // result. Anything in it that spells the reminder tag is escaped here, before the harness adds reminders of its
+            // own - so a payload cannot forge the shape the model is told to obey, and the harness's own markers stay intact.
+            result = Defused(result);
+
             if (before is not null && await SnapshotAsync(instance.WorkingDirectory, callSource.Token).ConfigureAwait(false) is { } after)
             {
                 var changed = WorkingTreeDiff.Changed(before, after);
@@ -2534,6 +2564,35 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         return AppendFooter(spilled, footer);
     }
 
+    /// <summary>
+    /// The result with every text block's reminder tags neutralized (<see cref="HarnessMarkers.Defuse"/>). Applied once, where
+    /// a tool's answer enters the loop, so the harness's own reminders - added afterwards as a footer or an amendment - are
+    /// never escaped along with the payload and no caller has to remember to defuse on its own.
+    /// </summary>
+    private static ToolResult Defused(ToolResult result)
+    {
+        var blocks = result.Blocks;
+        List<ContentBlock>? copy = null;
+        for (var index = 0; index < blocks.Count; index++)
+        {
+            if (blocks[index] is not TextBlock text)
+            {
+                continue;
+            }
+
+            var defused = HarnessMarkers.Defuse(text.Text);
+            if (ReferenceEquals(defused, text.Text) || string.Equals(defused, text.Text, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            copy ??= [.. blocks];
+            copy[index] = new TextBlock(defused);
+        }
+
+        return copy is null ? result : result with { Blocks = copy };
+    }
+
     /// <summary>The footer after the tool's own text (and after a spill receipt), separated by a blank line so it reads as the
     /// harness's own block rather than the tail of the tool's output.</summary>
     private static ToolResult AppendFooter(ToolResult result, string footer)
@@ -2623,7 +2682,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         builder.Append(text, 0, head);
         if (tailStart > head)
         {
-            builder.Append("\n[… cut …]\n").Append(text, tailStart, text.Length - tailStart);
+            builder.Append('\n').Append(HarnessMarkers.Fact("cut")).Append('\n').Append(text, tailStart, text.Length - tailStart);
         }
 
         builder.Append("\n\n").Append(SpillNote.Render(

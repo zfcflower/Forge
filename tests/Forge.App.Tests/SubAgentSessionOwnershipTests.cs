@@ -138,7 +138,7 @@ public sealed class SubAgentSessionOwnershipTests : IDisposable
 
     /// <summary>
     /// The pool a spawn looks through is the caller's own tree. Both doors are covered: the task-scored automatic reuse and an
-    /// explicit <c>resume_id</c>, in both directions, while the agent session itself keeps continuing its own child.
+    /// explicit <c>resumeId</c>, in both directions, while the agent session itself keeps continuing its own child.
     /// </summary>
     [Fact]
     public async Task A_root_only_reuses_and_continues_the_children_it_spawned()
@@ -426,7 +426,7 @@ public sealed class SubAgentSessionOwnershipTests : IDisposable
     /// tools have to keep reaching the tree the root derived under either name. (forge-core-sessions/R5)
     /// </summary>
     [Fact]
-    public async Task A_root_with_its_own_agent_id_still_reaches_the_children_it_spawned()
+    public async Task A_root_with_its_own_agentId_still_reaches_the_children_it_spawned()
     {
         var scheduler = new SubAgentScheduler(
             new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ["read"])]),

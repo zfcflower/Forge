@@ -11,17 +11,17 @@
 | `edit` | 文件 | W | * | 唯一匹配替换，否则报错给行号 |
 | `copy` | 文件 | W | * | 路径/glob/数组复制；默认不覆盖，不复制链接与 `.git` |
 | `move` | 文件 | W | * | 路径/glob/数组移动；默认不覆盖，不替换目录 |
-| `delete` | 文件 | W | * | 路径/glob/数组删除；非空目录须 `recursive`；glob 默认遵守忽略规则（`include_ignored` 关掉） |
-| `ls` | 文件 | R | * | 单层列目录，最多 10000 条 |
-| `find` | 文件 | R | * | 遍历 + glob，默认 200 条、深度 16（硬上限 10000 条 / 64） |
-| `grep` | 文件 | R | * | 托管/ripgrep，1000 命中，单文件 8 MiB |
+| `delete` | 文件 | W | * | 路径/glob/数组删除；非空目录须 `recursive`；glob 默认遵守忽略规则（`includeIgnored` 关掉） |
+| `ls` | 文件 | R | * | 单层列目录，列出多少由 `totalChars` 决定（10000 条只是内存护栏） |
+| `find` | 文件 | R | * | 遍历 + glob，`depth` 默认 16（上限 64），列出多少由 `totalChars` 决定（10000 条只是内存护栏） |
+| `grep` | 文件 | R | * | 托管/ripgrep，`limit` 默认 100 行命中（上限 10000），回答由 `totalChars` 收口，单文件 8 MiB |
 | `shell` | 文件 | X | * | Direct 优先进程，每流 512 KiB，默认 120 s |
 | `todo` | 会话 | R/W | * | 7 种操作：清单、分组、计划摘要 |
 | `set_title` | 会话 | W | * | 命名本会话（只写 `sessions.title_source`，只在第一轮生效、名字截成 24 字符标签，用户改名永久优先，不动分支与目录） |
 | `ask_user` | 会话 | R | * | 问题卡（关于/选项/自由文本/选项补充/多选） |
 | `message_session` | 会话 | W | — | 根与用户驱动的会话之间的纯异步投递（无授权表，见 02 §2.3） |
 | `skill` | 会话 | R | — | 按名取技能全文（没有私有截断，超预算转 artifact） |
-| `spawn_agent` | Agent | R | * | 派生 Scout/Worker/Plan/Reviewer 或用户 Agent；可带这一次的模型与档位 |
+| `spawn_agent` | Agent | R | * | 派生 Scout/Worker/Plan 或用户 Agent；可带这一次的模型与档位。`kind: "Reviewer"` 转进评审管线（见 `request_review`），不是裸派只读子 Agent |
 | `models` | Agent | R | * | 列已连接模型与接受档位，隐藏模型不列，内置子 Agent 不持有 |
 | `subagent_steer` | Agent | R | — | 批次边界转向 |
 | `subagent_followup` | Agent | R | — | 结束时追加后续指令 |
@@ -34,7 +34,7 @@
 | `web_search` | Web | R | * | Exa（无密钥走公共 MCP，默认）/ Tavily / DeepSeek（可复用模型提供商密钥）/ Brave / SearXNG，无可用后端不注册 |
 | `git_status` | Git | R | * | 状态 |
 | `git_log` | Git | R | * | 提交历史 |
-| `git_diff` | Git | R | * | diff（`base`/`paths`/`stat_only`） |
+| `git_diff` | Git | R | * | diff（`base`/`paths`/`statOnly`） |
 | `git_fetch` | Git | R | * | 抓取 |
 | `git_branch` | Git | W | * | 分支操作 |
 | `git_sync` | Git | W | * | 拉取/推送（只 `--force-with-lease`） |

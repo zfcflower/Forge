@@ -59,6 +59,15 @@ depends-on: [forge-goal]
 
 `Directory.Build.props` 同时开 `TreatWarningsAsErrors` 与 `AnalysisMode=Recommended`:整个解决方案对 Recommended 规则集零警告是入仓门槛,静态分析例行执行、不留给 CI 兜底。例外全部集中在 `.editorconfig` 并写明理由:CA1716(VB 关键字不得为方法名:`Stop`/`Resume`/`call`/`step`/`error` 是域词汇)与 CA1707(测试方法名刻意用下划线句子式命名)按规则关闭;CA1859 只降为 suggestion,它是纯性能提示,遵守它会翻转大量公共签名而无行为收益;App 视图模型层的 CA1822 在 50 个指定文件内降为 suggestion,因为 Avalonia 的 `{Binding}` 只能绑定实例属性,改成 static 会静默清空 UI 而构建不报错。与契约词汇冲突的个别命名(CA1711 的 `NetworkStack`/`INetworkStack`、CA1720 的 LSP `SymbolKind.String`)与 CA5351(Anthropic 会话 uuid 用 MD5 派生标识,非安全原语)在各自站点用带理由的 `[SuppressMessage]` 压制。
 
+## 带外标记
+
+**工具输出与请求尾部里的 harness 元数据只有两种形状**(`Forge.Abstractions.HarnessMarkers`,唯一渲染点):
+
+- **事实** `[--- <内容> ---]`:轻量、边界性、只描述结果本身——截断与省略、分页与落盘引导、批次与流的分块头、执行账本。独占一行,内容不再换行,前后各有一个换行;省略信息写进内容(`12 more not listed`),裸 `…` 不留在标记外。`Fact(content)` 与 `FactJoin(parts…)`(以 ` · ` 连接)是全部构造入口。
+- **提醒** `<system-reminder><内容></system-reminder>`:高优先级指令或状态——行为约束、拦截与拒绝、文件被外部改动、异步子 Agent 回执。只放这些;普通截断与普通退出码塞进提醒会稀释唯一需要服从的形状。
+
+正文(文件原文、命令 stdout/stderr、脚本返回值、MCP 文本)逐字节不变,唯一例外是不可信文本里的 `<system-reminder>` 被 `Defuse` 转义成 `&lt;…&gt;`:工具结果的转义发生在一个入口(`AgentLoop` 收到工具结果时),harness 自己的提醒在其后追加,因此不会被自己转义;回执不是工具结果、不过这个入口,所以 `SessionReplies` 自己对目标写的正文(报告的每个字、停止/失败原因、目标用 `set_title` 设的名字)做同一次转义,再拼 harness 的头行。工具自身句子里的括注(`replaced 1 occurrence (line 5)`)是工具正文,不是标记。系统提示词向模型声明这两种形状的含义;各模块 SPEC 只引用本节,不复制形状。**退出码是事实不是判词**:一次命令以非零码结束仍是成功的工具调用,`exit <code>` 写在事实里,`failed` 只留给工具自身失败。
+
 ## 关键决策
 
 **性能第一。** 与 `forge-goal` 一致的最高约束,冲突时优先:UI 线程只做渲染与输入,LSP、着色、Git、文件扫描一律后台线程,结果经不可变快照回到 UI;列表(会话、文件树、消息、Diff)使用 Avalonia 虚拟化,Diff 与编辑器增量渲染;Agent 流式输出按渲染帧批量合并,每帧最多更新一次 UI(已确认)。

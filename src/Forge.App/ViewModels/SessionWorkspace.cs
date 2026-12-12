@@ -3902,12 +3902,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             if (Scope(call.ArgumentsJson) == "turns")
             {
                 Interlocked.Increment(ref turnContextReads);
-                NoteReadRange("t", call.ArgumentsJson, "from_turn", "to_turn");
+                NoteReadRange("t", call.ArgumentsJson, "fromTurn", "toTurn");
             }
             else
             {
                 Interlocked.Increment(ref turnHistoryReads);
-                NoteReadRange("s", call.ArgumentsJson, "from_seq", "to_seq");
+                NoteReadRange("s", call.ArgumentsJson, "fromSeq", "toSeq");
             }
         }
         else if (string.Equals(call.Name, Core.Agents.SearchSessionTool.Name, StringComparison.Ordinal))
@@ -3996,7 +3996,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     /// <summary>
     /// One range as the turn line spells it: <c>t:1-6</c> for <c>read_session</c>'s <c>turns</c> scope
-    /// (<c>from_turn</c>-<c>to_turn</c>) and <c>s:41-41</c> for its <c>messages</c> scope (<c>from_seq</c>-<c>to_seq</c>), with a missing upper bound written <c>*</c>
+    /// (<c>fromTurn</c>-<c>toTurn</c>) and <c>s:41-41</c> for its <c>messages</c> scope (<c>fromSeq</c>-<c>toSeq</c>), with a missing upper bound written <c>*</c>
     /// (the tool then reads to the newest turn or message). Arguments that do not parse, or that name no lower bound, become
     /// <c>t:?</c>/<c>s:?</c>: the call happened either way, and a broken range must never make the turn's log line throw.
     /// </summary>

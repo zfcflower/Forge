@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using Forge.Plugin.Sdk;
+using HarnessMarkers = Forge.Abstractions.HarnessMarkers;
 
 namespace Forge.Scripting;
 
@@ -282,8 +283,8 @@ public static class ScriptHarness
     /// it is what the script chose to say - so the value is what gives way, and the note that says it was cut fits in the same
     /// bound. Without this, "value + log" was twice the transport bound and the proxy's guard cut the log off the tail, which
     /// left the reader with neither the answer nor what the script said about it.
-    /// <para>The value sits under a <c>[result]</c> line and every logged block arrives with its own header, so a reader can
-    /// always tell the script's answer from what it printed along the way.</para>
+    /// <para>The value sits under a <c>[--- result ---]</c> fact line and every logged block arrives with its own header, so
+    /// a reader can always tell the script's answer from what it printed along the way.</para>
     /// </summary>
     private static string Compose(string text, ScriptLog log, int limit)
     {
@@ -310,8 +311,8 @@ public static class ScriptHarness
         return ResultHead + (text.Length <= valueRoom ? text : TextBounds.Truncate(text, valueRoom, "result")) + block;
     }
 
-    /// <summary>The line the script's answer sits under; the log blocks that follow carry their own headers.</summary>
-    private const string ResultHead = "[result]\n";
+    /// <summary>The fact line the script's answer sits under; the log blocks that follow carry their own headers.</summary>
+    private static readonly string ResultHead = HarnessMarkers.Fact("result") + "\n";
 
     /// <summary>Room kept for the note <see cref="TextBounds.Truncate"/> appends, so the composed text stays inside the bound.</summary>
     private const int NoteAllowance = 96;

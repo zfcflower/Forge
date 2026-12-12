@@ -245,7 +245,7 @@ public sealed class FileOperationToolsTests : IDisposable
         Assert.False(File.Exists(Path.Combine(workspace, "ignored", "x.txt")));
 
         // And the rule has its own way out, for the call that really means the build output.
-        var everything = await RunAsync(new DeleteTool(), ("path", "obj/*"), ("include_ignored", true));
+        var everything = await RunAsync(new DeleteTool(), ("path", "obj/*"), ("includeIgnored", true));
         Assert.False(everything.IsError, everything.Content);
         Assert.False(File.Exists(Path.Combine(workspace, "obj", "project.assets.json")));
     }
@@ -275,15 +275,15 @@ public sealed class FileOperationToolsTests : IDisposable
         Directory.Delete(outside, recursive: true);
     }
 
-    // forge-io/R14 — a listing that stopped at its ceiling must not tell the model to raise that ceiling.
+    // forge-io/R14 — the closing line of a truncated listing never points at a `limit` the tool does not have.
     [Fact]
-    public void A_truncated_listing_names_the_ceiling_only_when_the_limit_is_already_there()
+    public void A_truncated_listing_says_what_it_showed_and_the_one_way_to_narrow()
     {
         Assert.Equal(
-            "… (truncated: showing 5 of 8 entries; raise limit or narrow path)",
-            FileOps.TruncatedEntries(5, 3, 10, "narrow path"));
+            "[--- truncated · showing 5 of 8 entries · narrow path ---]",
+            FileOps.TruncatedEntries(5, 3, "narrow path"));
         Assert.Equal(
-            "… (truncated: showing 10 of 13 entries; narrow glob; the limit is already at its ceiling)",
-            FileOps.TruncatedEntries(10, 3, 10, "narrow glob"));
+            "[--- truncated · showing 10 of 13 entries · narrow glob ---]",
+            FileOps.TruncatedEntries(10, 3, "narrow glob"));
     }
 }

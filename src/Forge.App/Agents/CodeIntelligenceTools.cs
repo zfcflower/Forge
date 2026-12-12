@@ -332,7 +332,7 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
             {
                 // Everything from here on is left out, and the count says how much: a cut the model cannot size reads as
                 // "that was all of it". The advice stays neutral because not every one of these tools takes a limit.
-                builder.Append('\n').Append($"… ({found - index} more not shown; narrow the question)");
+                builder.Append('\n').Append(HarnessMarkers.Fact($"{found - index} more not shown · narrow the question"));
                 return new ToolResult(builder.ToString());
             }
 

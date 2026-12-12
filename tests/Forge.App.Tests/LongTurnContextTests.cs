@@ -50,7 +50,7 @@ public sealed class LongTurnContextTests : IDisposable
         var req2 = provider.Requests[1].Messages;
         Assert.Equal(AgentLoop.ContextCarrier, Flat(req2[^2]));
         Assert.Equal(
-            "<forge-context>\n[pinned for this turn]\n- contract: keep wire v2\n</forge-context>",
+            "<forge-context>\n[--- pinned for this turn ---]\n- contract: keep wire v2\n</forge-context>",
             Flat(req2[^1]));
 
         // Oversized pin returned an error and did not overwrite the valid pin.
@@ -63,15 +63,15 @@ public sealed class LongTurnContextTests : IDisposable
         // Step 4 reflects the in-place replacement of 'contract'.
         var req4 = provider.Requests[3].Messages;
         Assert.Equal(
-            "<forge-context>\n[pinned for this turn]\n- contract: keep wire v2 + strict auth\n</forge-context>",
+            "<forge-context>\n[--- pinned for this turn ---]\n- contract: keep wire v2 + strict auth\n</forge-context>",
             Flat(req4[^1]));
 
         // Next turn starts completely clean: no pinned notes carried over and none persisted to the store.
         var turn2Req = provider.Requests[4].Messages;
-        Assert.DoesNotContain(turn2Req, static m => Flat(m).Contains("[pinned for this turn]", StringComparison.Ordinal));
+        Assert.DoesNotContain(turn2Req, static m => Flat(m).Contains("[--- pinned for this turn ---]", StringComparison.Ordinal));
         Assert.DoesNotContain(
             store.All.Select(static entry => Flat(entry.Message)),
-            static text => text.Contains("[pinned for this turn]", StringComparison.Ordinal));
+            static text => text.Contains("[--- pinned for this turn ---]", StringComparison.Ordinal));
     }
 
     // forge-core-loop/R9
@@ -83,7 +83,7 @@ public sealed class LongTurnContextTests : IDisposable
         var provider = new ScriptedProvider(step => step switch
         {
             1 => Call("call_1", "dump", """{"tag":"critical-table"}"""),
-            2 => Call("pin_1", PinContextTool.Name, """{"call_id":"call_1"}"""),
+            2 => Call("pin_1", PinContextTool.Name, """{"callId":"call_1"}"""),
             3 => Call("call_2", "dump", """{"tag":"noise-2"}"""),
             4 => Call("call_3", "dump", """{"tag":"noise-3"}"""),
             5 => Call("call_4", "dump", """{"tag":"noise-4"}"""),
@@ -118,7 +118,7 @@ public sealed class LongTurnContextTests : IDisposable
         // Earlier unpinned exchanges were collapsed.
         Assert.Contains(
             beforeOverflow.Select(Flat),
-            static text => text.StartsWith("[earlier part of this turn moved out of context · ", StringComparison.Ordinal));
+            static text => text.StartsWith("[--- earlier part of this turn moved out of context · ", StringComparison.Ordinal));
 
         // On the hard-overflow resend (index 8), pin exemption yielded so the resend could shrink down to the newest batch.
         var afterOverflow = provider.Requests[8].Messages;
@@ -138,7 +138,7 @@ public sealed class LongTurnContextTests : IDisposable
         {
             1 => Call("c1", PinContextTool.Name, """{"seq":1.5}"""),
             2 => Call("c2", PinContextTool.Name, """{"key":"k","content":"v","seq":"102"}"""),
-            3 => Call("c3", PinContextTool.Name, """{"key":"partial","content":"must not persist","call_id":"missing_call"}"""),
+            3 => Call("c3", PinContextTool.Name, """{"key":"partial","content":"must not persist","callId":"missing_call"}"""),
             4 => Call("c4", PinContextTool.Name, """{"key":"live","content":"cleared on throw"}"""),
             5 => throw new InvalidOperationException("provider down"),
             _ => Says("recovered next turn"),
@@ -165,7 +165,7 @@ public sealed class LongTurnContextTests : IDisposable
         Assert.True(results["c2"].IsError);
         Assert.Contains("must be an integer", results["c2"].Content, StringComparison.Ordinal);
         Assert.True(results["c3"].IsError);
-        Assert.Contains("No tool result with call_id 'missing_call'", results["c3"].Content, StringComparison.Ordinal);
+        Assert.Contains("No tool result with callId 'missing_call'", results["c3"].Content, StringComparison.Ordinal);
 
         // c3 failed -> "partial" must NOT have been committed to the dynamic tail.
         Assert.DoesNotContain(provider.Requests[3].Messages, static m => Flat(m).Contains("must not persist", StringComparison.Ordinal));
@@ -197,7 +197,7 @@ public sealed class LongTurnContextTests : IDisposable
 
         Assert.All(provider.Requests, static req =>
         {
-            Assert.DoesNotContain(req.Messages, static m => Flat(m).Contains("[meter:", StringComparison.Ordinal));
+            Assert.DoesNotContain(req.Messages, static m => Flat(m).Contains("[--- meter:", StringComparison.Ordinal));
             Assert.DoesNotContain(req.Messages, static m => Flat(m) == AgentLoop.ContextCarrier);
         });
     }
@@ -235,14 +235,14 @@ public sealed class LongTurnContextTests : IDisposable
         // ContextWindow 100k reserves 20% for output (CompactionPolicy.MaxReserveShare), so usable budget is 80k -> 60k/80k = 75%.
         var secondReq = provider.Requests[1].Messages;
         Assert.Equal(AgentLoop.ContextCarrier, Flat(secondReq[^2]));
-        Assert.Contains("[meter: ctx 75% (60k/80k · shrink at 85%) · step 2 · elapsed 45s]", Flat(secondReq[^1]), StringComparison.Ordinal);
-        Assert.DoesNotContain(root.History.Select(Flat), static text => text.Contains("[meter:", StringComparison.Ordinal));
+        Assert.Contains("[--- meter: ctx 75% (60k/80k · shrink at 85%) · step 2 · elapsed 45s ---]", Flat(secondReq[^1]), StringComparison.Ordinal);
+        Assert.DoesNotContain(root.History.Select(Flat), static text => text.Contains("[--- meter:", StringComparison.Ordinal));
 
         // When automatic compaction is disabled, the meter omits "shrink at ...".
         host.SetCompactionPolicy(new CompactionPolicy { Enabled = false, ContextWindow = _ => 100_000 });
         await RunTurnAsync(host, root, "second heavy check");
         var disabledTail = Flat(provider.Requests[^1].Messages[^1]);
-        Assert.Contains("[meter: ctx 75% (60k/80k) · step 1 · elapsed 0s]", disabledTail, StringComparison.Ordinal);
+        Assert.Contains("[--- meter: ctx 75% (60k/80k) · step 1 · elapsed 0s ---]", disabledTail, StringComparison.Ordinal);
         Assert.DoesNotContain("shrink at", disabledTail, StringComparison.Ordinal);
     }
 
@@ -268,8 +268,8 @@ public sealed class LongTurnContextTests : IDisposable
 
         await RunTurnAsync(host, host.CreateRoot("s-long", workspace), "long run");
 
-        Assert.DoesNotContain(provider.Requests[8].Messages, static m => Flat(m).Contains("[meter:", StringComparison.Ordinal));
-        Assert.Contains("[meter: ctx 4k · step 10 · elapsed 2m15s]", Flat(provider.Requests[9].Messages[^1]), StringComparison.Ordinal);
+        Assert.DoesNotContain(provider.Requests[8].Messages, static m => Flat(m).Contains("[--- meter:", StringComparison.Ordinal));
+        Assert.Contains("[--- meter: ctx 4k · step 10 · elapsed 2m15s ---]", Flat(provider.Requests[9].Messages[^1]), StringComparison.Ordinal);
     }
 
     // forge-core-loop/R11
@@ -280,16 +280,16 @@ public sealed class LongTurnContextTests : IDisposable
         var staleReadText = "src/Stale.cs: 400 lines\n" + new string('a', 12_000);
         var freshReadText = "src/Fresh.cs: 400 lines\n" + new string('b', 12_000);
         var failedBashText =
-            "$ dotnet test tests/Core.Tests\n"
-            + "mode: direct\n"
-            + "exit: 1  duration: 1840ms\n"
-            + "--- stdout (12000 bytes) ---\n"
+            "[--- command: dotnet test tests/Core.Tests ---]\n"
+            + "[--- mode: direct ---]\n"
+            + "[--- exit: 1 · duration: 1840ms ---]\n"
+            + "[--- stdout · 12000 bytes ---]\n"
             + new string('x', 11_800) + "\n"
             + "Failed! - Failed: 2, Passed: 10\n"
-            + "--- stderr (0 bytes) ---\n"
-            + "[changed 1 file]\n"
+            + "[--- stderr · 0 bytes ---]\n"
+            + "[--- changed 1 file ---]\n"
             + "- src/Generated.cs\n";
-        var passedBashText = "$ dotnet test tests/Core.Tests\nmode: direct\nexit: 0  duration: 900ms\n--- stdout (10 bytes) ---\nPassed!\n";
+        var passedBashText = "[--- command: dotnet test tests/Core.Tests ---]\n[--- mode: direct ---]\n[--- exit: 0 · duration: 900ms ---]\n[--- stdout · 10 bytes ---]\nPassed!\n";
 
         var tools = new ITool[]
         {
@@ -304,7 +304,7 @@ public sealed class LongTurnContextTests : IDisposable
             1 => Call("c1", "read", """{"path":"src/Stale.cs"}"""),
             2 => Call("c2", "read", """{"path":"src/Fresh.cs"}"""),
             3 => Call("c3", "shell", """{"command":"dotnet test tests/Core.Tests"}"""),
-            4 => Call("c4", "edit", """{"path":"src/Stale.cs","old_string":"a","new_string":"c"}"""),
+            4 => Call("c4", "edit", """{"path":"src/Stale.cs","oldString":"a","newString":"c"}"""),
             5 => Call("c5", "shell", """{"command":"dotnet test tests/Core.Tests"}"""),
             6 => Call("c6", "noop", """{"n":6}"""),
             7 => Call("c7", "noop", """{"push":true}"""),
@@ -340,21 +340,21 @@ public sealed class LongTurnContextTests : IDisposable
             .ToDictionary(static r => r.CallId, StringComparer.Ordinal);
 
         // Stale read (c1) was elided.
-        Assert.StartsWith("src/Stale.cs\n[result moved out of context · ", results["c1"].Content, StringComparison.Ordinal);
+        Assert.StartsWith("src/Stale.cs\n[--- result moved out of context · ", results["c1"].Content, StringComparison.Ordinal);
 
         // Fresh read (c2) stayed completely verbatim because stale-first elision already brought context under the line!
         Assert.Equal(freshReadText, results["c2"].Content);
 
         // Superseded failed shell (c3) was elided with command, exit line, and last diagnostic line (not the [changed] path).
         var bashNote = results["c3"].Content;
-        Assert.Contains("$ dotnet test tests/Core.Tests", bashNote, StringComparison.Ordinal);
-        Assert.Contains("exit: 1  duration: 1840ms", bashNote, StringComparison.Ordinal);
+        Assert.Contains("[--- command: dotnet test tests/Core.Tests ---]", bashNote, StringComparison.Ordinal);
+        Assert.Contains("[--- exit: 1 · duration: 1840ms ---]", bashNote, StringComparison.Ordinal);
         Assert.Contains("Failed! - Failed: 2, Passed: 10", bashNote, StringComparison.Ordinal);
         Assert.DoesNotContain("src/Generated.cs", bashNote, StringComparison.Ordinal);
-        Assert.Contains("[result moved out of context · ", bashNote, StringComparison.Ordinal);
+        Assert.Contains("[--- result moved out of context · ", bashNote, StringComparison.Ordinal);
 
         // Meter reports both stale-first elision passes (first for superseded c1, then for superseded c3).
-        Assert.Contains("· elisions 2]", Flat(finalReq[^1]), StringComparison.Ordinal);
+        Assert.Contains("· elisions 2 ---]", Flat(finalReq[^1]), StringComparison.Ordinal);
     }
 
     // forge-core-loop/R11
@@ -363,7 +363,7 @@ public sealed class LongTurnContextTests : IDisposable
     {
         var lines = Enumerable.Range(1, 150)
             .Select(static i => $"src/File{i}.cs:{i}: TurnResultElision.Apply(...) // padding {new string('z', 20)}")
-            .Append("… (truncated: showing 150 of 420 matching lines; raise limit or narrow with glob)");
+            .Append("[--- truncated · showing 150 of 420 matching lines · raise limit or narrow with glob ---]");
         var grepText = string.Join('\n', lines);
 
         var history = new List<AgentMessage>
@@ -380,8 +380,8 @@ public sealed class LongTurnContextTests : IDisposable
         Assert.NotNull(elided);
         var note = Assert.IsType<ToolResultBlock>(Assert.Single(elided[2].Message.Content)).Content;
         Assert.StartsWith("src/File1.cs:1: TurnResultElision.Apply", note, StringComparison.Ordinal);
-        Assert.Contains("grep \"TurnResultElision\" · 151 lines · … (truncated: showing 150 of 420 matching lines", note, StringComparison.Ordinal);
-        Assert.Contains("read_session {\"from_seq\":3,\"to_seq\":3}", note, StringComparison.Ordinal);
+        Assert.Contains("grep \"TurnResultElision\" · 151 lines · truncated · showing 150 of 420 matching lines", note, StringComparison.Ordinal);
+        Assert.Contains("read_session {\"fromSeq\":3,\"toSeq\":3}", note, StringComparison.Ordinal);
     }
 
     // forge-core-loop/R11
@@ -390,9 +390,9 @@ public sealed class LongTurnContextTests : IDisposable
     {
         var readA = "src/A.cs: 200 lines\n" + new string('a', 5_000);
         var readBigTail = "src/Big.cs: 500-700\n" + new string('b', 5_000);
-        var truncatedReadBig = new string('t', 5_000) + "\n\n… [next: read {\"path\":\"src/Big.cs\",\"offset\":1}]\n";
-        var failedBashA = "$ npm test\nmode: direct\nexit: 1  duration: 200ms\n--- stdout (5000 bytes) ---\n" + new string('e', 5_000);
-        var passedBashB = "$ npm test\nmode: direct\nexit: 0  duration: 150ms\n--- stdout (10 bytes) ---\nPassed";
+        var truncatedReadBig = new string('t', 5_000) + "\n\n[--- next: read {\"path\":\"src/Big.cs\",\"offset\":1} ---]\n";
+        var failedBashA = "[--- command: npm test ---]\n[--- mode: direct ---]\n[--- exit: 1 · duration: 200ms ---]\n[--- stdout · 5000 bytes ---]\n" + new string('e', 5_000);
+        var passedBashB = "[--- command: npm test ---]\n[--- mode: direct ---]\n[--- exit: 0 · duration: 150ms ---]\n[--- stdout · 10 bytes ---]\nPassed";
 
         var history = new List<AgentMessage>
         {
@@ -404,8 +404,8 @@ public sealed class LongTurnContextTests : IDisposable
             new(Call("b1", "shell", """{"command":"npm test","workdir":"packages/a"}"""), 6),
             new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("b1", failedBashA)]), 7),
             // Failed edit of src/A.cs must NOT supersede r1.
-            new(Call("e1", "edit", """{"path":"src/A.cs","old_string":"missing","new_string":"x"}"""), 8),
-            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("e1", "no match for old_string", IsError: true)]), 9),
+            new(Call("e1", "edit", """{"path":"src/A.cs","oldString":"missing","newString":"x"}"""), 8),
+            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("e1", "no match for oldString", IsError: true)]), 9),
             // Truncated read of src/Big.cs must NOT supersede r2 (lines 500-700).
             new(Call("r3", "read", """{"path":"src/Big.cs"}"""), 10),
             new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("r3", truncatedReadBig)]), 11),
@@ -425,13 +425,13 @@ public sealed class LongTurnContextTests : IDisposable
         var multilineCommand = string.Join('\n', Enumerable.Range(1, 12).Select(static i => $"echo step {i}"));
         var spilledBash =
             "$ " + multilineCommand + "\n"
-            + "mode: shell\n"
-            + "exit: 2  duration: 3100ms\n"
-            + "--- stdout (20000 bytes) ---\n"
+            + "[--- mode: shell ---]\n"
+            + "[--- exit: 2 · duration: 3100ms ---]\n"
+            + "[--- stdout · 20000 bytes ---]\n"
             + new string('o', 4_500) + "\n"
             + "fatal: database migration failed on step 12\n"
-            + "--- stderr (0 bytes) ---\n\n"
-            + "[truncated: kept 2,000 + 2,000 of 20,000 characters · 400 lines · full text: artifact 'art-1' · next: read_artifact {\"artifact_id\":\"art-1\",\"offset\":-400}]";
+            + "[--- stderr · 0 bytes ---]\n\n"
+            + "[--- truncated · kept 2,000 + 2,000 of 20,000 characters · 400 lines · full text: artifact 'art-1' · next: read_artifact {\"artifactId\":\"art-1\",\"offset\":-400} ---]";
 
         var history = new List<AgentMessage>
         {
@@ -446,9 +446,9 @@ public sealed class LongTurnContextTests : IDisposable
 
         Assert.NotNull(elided);
         var note = Assert.IsType<ToolResultBlock>(Assert.Single(elided[2].Message.Content)).Content;
-        Assert.Contains("exit: 2  duration: 3100ms", note, StringComparison.Ordinal);
+        Assert.Contains("[--- exit: 2 · duration: 3100ms ---]", note, StringComparison.Ordinal);
         Assert.Contains("fatal: database migration failed on step 12", note, StringComparison.Ordinal);
-        Assert.DoesNotContain("[truncated: kept", note, StringComparison.Ordinal);
+        Assert.DoesNotContain("truncated", note, StringComparison.Ordinal);
     }
 
     private static ChatMessage Says(string text) => new(MessageRole.Assistant, [new TextBlock(text)]);

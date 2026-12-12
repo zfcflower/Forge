@@ -4,7 +4,7 @@ using Forge.HostClient;
 
 namespace Forge.App.ViewModels;
 
-/// <summary>One tool call a script made, as its <c>[calls …]</c> ledger line or its live event tells it.</summary>
+/// <summary>One tool call a script made, as its ledger line (<c>#N name · outcome · subject — detail</c>) or its live event tells it.</summary>
 internal sealed record ScriptCallRow(string Name, string Outcome, string Summary)
 {
     public static ScriptCallRow From(InnerToolCall call) =>
@@ -55,7 +55,7 @@ internal sealed record ScriptCallGroup(string Tool, int Count, IReadOnlyList<Scr
 }
 
 /// <summary>
-/// A tool result split into what the tool said and the two blocks the harness appends to it: a script's <c>[calls …]</c>
+/// A tool result split into what the tool said and the two blocks the harness appends to it: a script's calls ledger
 /// ledger (<c>#N name · outcome · subject — detail</c> lines) and the <c>[changed N files]</c> paths a command left in the working
 /// tree. Parsed from the stored text, so a reopened session shows the same rows; text that does not have the exact shape stays body.
 /// </summary>
@@ -168,27 +168,20 @@ internal sealed record ScriptReport(
     }
 
     /// <summary>
-    /// The <c>[calls]</c> header the ledger writes: the total, then the non-zero outcome counts, then the numbers of the calls
-    /// that did not succeed (<c>[calls 4 total, 1 failed (#2)]</c>).
+    /// The calls ledger's header fact (<c>[--- calls 4 total · 1 failed · 1 denied ---]</c>): the total first, then one count per
+    /// outcome that happened, which is how the ledger writes it.
     /// </summary>
     private static (int Index, int Total, int NotOk)? CallsHeader(string[] lines, int from, int to)
     {
-        const string Prefix = "[calls ";
         const string TotalWord = " total";
         for (var index = to - 1; index >= from; index--)
         {
-            if (!lines[index].StartsWith(Prefix, StringComparison.Ordinal))
+            if (Fact(lines[index]) is not { } content || !content.StartsWith("calls ", StringComparison.Ordinal))
             {
                 continue;
             }
 
-            var rest = lines[index].AsSpan(Prefix.Length);
-            // The header's own bracket closes it; what is left is the counts and then the numbers.
-            if (rest.EndsWith("]"))
-            {
-                rest = rest[..^1];
-            }
-
+            var rest = content.AsSpan("calls ".Length);
             var (total, afterTotal) = LeadingCount(rest);
             if (total <= 0 || afterTotal == 0 || !rest[afterTotal..].StartsWith(TotalWord, StringComparison.Ordinal))
             {
@@ -198,25 +191,20 @@ internal sealed record ScriptReport(
             var notOk = 0;
             var readable = true;
             var counts = rest[(afterTotal + TotalWord.Length)..];
-            // The counts end where the numbers of the failed calls begin: `, 1 failed, 1 denied (#2, #3)`.
-            var numbers = counts.IndexOf(" (", StringComparison.Ordinal);
-            if (numbers >= 0)
-            {
-                counts = counts[..numbers];
-            }
-
             if (counts.Length > 0)
             {
-                if (!counts.StartsWith(", ", StringComparison.Ordinal))
+                if (!counts.StartsWith(HarnessMarkers.FactSeparator, StringComparison.Ordinal))
                 {
                     readable = false;
                 }
                 else
                 {
-                    foreach (var part in counts[2..].ToString().Split(", "))
+                    // Every remaining part is `<count> <outcome>`; the outcome word itself says nothing the row does not.
+                    foreach (var part in counts[HarnessMarkers.FactSeparator.Length..].ToString()
+                                 .Split(HarnessMarkers.FactSeparator, StringSplitOptions.None))
                     {
                         var (count, length) = LeadingCount(part);
-                        if (length == 0)
+                        if (length == 0 || length >= part.Length || part[length] != ' ')
                         {
                             readable = false;
                             break;
@@ -236,6 +224,21 @@ internal sealed record ScriptReport(
         return null;
     }
 
+    /// <summary>What a one-line fact marker holds, or null when the line is not one.</summary>
+    private static string? Fact(string line)
+    {
+        var start = HarnessMarkers.FactStart.Length;
+        var end = HarnessMarkers.FactEnd.Length;
+        if (line.Length < start + end
+            || !line.StartsWith(HarnessMarkers.FactStart, StringComparison.Ordinal)
+            || !line.EndsWith(HarnessMarkers.FactEnd, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return line[start..^end];
+    }
+
     /// <summary>The count at the start of <paramref name="text"/> and how many characters it took; zero when there is none.</summary>
     private static (int Value, int Length) LeadingCount(ReadOnlySpan<char> text)
     {
@@ -250,21 +253,20 @@ internal sealed record ScriptReport(
             : (value, digits);
     }
 
-    /// <summary>The <c>[changed N files]</c> header.</summary>
+    /// <summary>The changed-files header fact (<c>[--- changed 3 files ---]</c>).</summary>
     private static (int Index, int Count)? ChangedHeader(string[] lines, int from, int to)
     {
-        const string Prefix = "[changed ";
         for (var index = to - 1; index >= from; index--)
         {
-            if (!lines[index].StartsWith(Prefix, StringComparison.Ordinal))
+            if (Fact(lines[index]) is not { } content || !content.StartsWith("changed ", StringComparison.Ordinal))
             {
                 continue;
             }
 
-            var rest = lines[index].AsSpan(Prefix.Length);
+            var rest = content.AsSpan("changed ".Length);
             var (count, length) = LeadingCount(rest);
             if (count > 0 && length > 0
-                && (rest[length..].SequenceEqual(" file]") || rest[length..].SequenceEqual(" files]")))
+                && (rest[length..].SequenceEqual(" file") || rest[length..].SequenceEqual(" files")))
             {
                 return (index, count);
             }
@@ -273,19 +275,21 @@ internal sealed record ScriptReport(
         return null;
     }
 
-    /// <summary>One path of the <c>[changed]</c> block (<c>- path</c>).</summary>
+    /// <summary>One path of the changed-files block (<c>- path</c>).</summary>
     private static string? ChangedPath(string line) =>
         line.StartsWith("- ", StringComparison.Ordinal) && line.Length > 2 ? line[2..] : null;
 
-    /// <summary>Every line in [from, to) parsed, the last one allowed to be <c>... N more</c>; null when any line does not fit.</summary>
+    /// <summary>
+    /// Every line in [from, to) parsed, the last one allowed to be the fact that says how many were left out
+    /// (<c>[--- 12 more not listed ---]</c>); null when any line does not fit.
+    /// </summary>
     private static List<T>? Block<T>(string[] lines, int from, int to, Func<string, T?> parse)
         where T : class
     {
         var items = new List<T>(to - from);
         for (var index = from; index < to; index++)
         {
-            if (index == to - 1 && (lines[index].StartsWith("… ", StringComparison.Ordinal) || lines[index].StartsWith("... ", StringComparison.Ordinal))
-                && lines[index].EndsWith(" more", StringComparison.Ordinal))
+            if (index == to - 1 && Fact(lines[index]) is { } tail && tail.EndsWith(" more not listed", StringComparison.Ordinal))
             {
                 return items;
             }

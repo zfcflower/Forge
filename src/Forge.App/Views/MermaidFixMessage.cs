@@ -25,7 +25,7 @@ internal static class MermaidFixMessage
     private static readonly System.Text.CompositeFormat RequestFormat = System.Text.CompositeFormat.Parse(Request);
 
     /// <summary>Appended when the source had to be cut to fit the message. Fixed English - model-directed text.</summary>
-    private const string Truncated = "… (the source was truncated)";
+    private const string Truncated = "[--- the source was truncated ---]";
 
     /// <summary>
     /// Builds the hand-off message in fixed English. The source is fenced with more backticks than it contains, so a diagram

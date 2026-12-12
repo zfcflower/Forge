@@ -7,11 +7,11 @@ namespace Forge.Workspace;
 internal sealed class GitBranchTool(GitCli git) : GitToolBase(
     git,
     GitTools.BranchName,
-    "Create, switch, set upstream of, or delete a branch. `create` creates without switching (`name`, optional `start_point`); " +
+    "Create, switch, set upstream of, or delete a branch. `create` creates without switching (`name`, optional `startPoint`); " +
     "`switch` refuses dirty tracked files and creates a tracking branch from `origin/<name>` if only the remote exists; " +
     "`set_upstream` sets `upstream` (e.g. `origin/main`) on `name` or current branch; `delete` refuses the current branch, any worktree branch, and unmerged commits unless `force: true`.",
     """
-    {"type":"object","properties":{"operation":{"type":"string","enum":["create","switch","set_upstream","delete"],"description":"What to do."},"name":{"type":"string","description":"Branch name; required for create, switch and delete, optional (current branch) for set_upstream."},"start_point":{"type":"string","description":"Where to create the branch; default HEAD."},"upstream":{"type":"string","description":"Upstream ref for set_upstream, e.g. origin/main."},"force":{"type":"boolean","description":"Delete even when the branch is not fully merged; default false."}},"required":["operation"],"additionalProperties":false}
+    {"type":"object","properties":{"operation":{"type":"string","enum":["create","switch","set_upstream","delete"],"description":"What to do."},"name":{"type":"string","description":"Branch name; required for create, switch and delete, optional (current branch) for set_upstream."},"startPoint":{"type":"string","description":"Where to create the branch; default HEAD."},"upstream":{"type":"string","description":"Upstream ref for set_upstream, e.g. origin/main."},"force":{"type":"boolean","description":"Delete even when the branch is not fully merged; default false."}},"required":["operation"],"additionalProperties":false}
     """,
     ToolSideEffect.Write)
 {
@@ -20,7 +20,7 @@ internal sealed class GitBranchTool(GitCli git) : GitToolBase(
         ToolContext context,
         CancellationToken ct)
     {
-        GitToolJson.EnsureObject(arguments, "operation", "name", "start_point", "upstream", "force");
+        GitToolJson.EnsureObject(arguments, "operation", "name", "startPoint", "upstream", "force");
 
         var operation = GitToolJson.RequiredString(arguments, "operation");
         var directory = context.WorkingDirectory;
@@ -31,7 +31,7 @@ internal sealed class GitBranchTool(GitCli git) : GitToolBase(
                 var result = await Git.CreateBranchAsync(
                     directory,
                     GitToolJson.RequiredString(arguments, "name"),
-                    GitToolJson.String(arguments, "start_point"),
+                    GitToolJson.String(arguments, "startPoint"),
                     switchTo: false,
                     ct).ConfigureAwait(false);
                 return Report(result);

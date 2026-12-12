@@ -1,4 +1,5 @@
 using System.Text;
+using Forge.Abstractions;
 
 namespace Forge.App.Agents;
 
@@ -89,11 +90,12 @@ internal static class WorktreeActivity
         }
 
         others.Sort(StringComparer.Ordinal);
+        // One renderer, one separator: the titles are already flattened to a line by Enter, and the marker's own brackets and
+        // separators are never written by hand here.
         var text = new StringBuilder(96);
-        text.Append("[workspace: ");
         if (others.Count == 1)
         {
-            text.Append("another session ('").Append(others[0]).Append("') is");
+            text.Append("another session ('").Append(others[0]).Append("')");
         }
         else
         {
@@ -102,7 +104,7 @@ internal static class WorktreeActivity
             {
                 if (index > 0)
                 {
-                    text.Append(", ");
+                    text.Append(HarnessMarkers.FactSeparator);
                 }
 
                 text.Append('\'').Append(others[index]).Append('\'');
@@ -110,14 +112,16 @@ internal static class WorktreeActivity
 
             if (others.Count > 3)
             {
-                text.Append(", …");
+                text.Append(HarnessMarkers.FactSeparator).Append(others.Count - 3).Append(" more not listed");
             }
 
-            text.Append(") are");
+            text.Append(')');
         }
 
-        return text.Append(" active in this worktree - re-read a file before rewriting it, and do not commit or discard its work.]")
-            .ToString();
+        return HarnessMarkers.FactJoin(
+            "workspace: " + text.ToString(),
+            "is active in this worktree",
+            "re-read a file before rewriting it, and do not commit or discard its work");
     }
 
     private static string OneLine(string title)

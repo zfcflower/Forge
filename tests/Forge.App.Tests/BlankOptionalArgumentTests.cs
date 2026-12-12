@@ -10,7 +10,7 @@ namespace Forge.App.Tests;
 /// <summary>
 /// A blank optional string argument means "not given", so the schema's own default applies — the reading every tool here
 /// promises and the one a model makes when it fills an unused optional field with <c>""</c> instead of omitting it. These
-/// pin the sites that used to answer with an empty name instead: <c>todo add</c> refused a blank <c>after_id</c> as an
+/// pin the sites that used to answer with an empty name instead: <c>todo add</c> refused a blank <c>afterId</c> as an
 /// unknown anchor, <c>todo update</c> handed a blank <c>title</c> to the store's guard, and <c>spec_graph</c> called a
 /// blank <c>direction</c>/<c>edge</c> unknown.
 /// </summary>
@@ -35,13 +35,13 @@ public sealed class BlankOptionalArgumentTests : IDisposable
     }
 
     [Fact]
-    public async Task Todo_add_with_a_blank_after_id_appends_to_the_end_of_the_queue()
+    public async Task Todo_add_with_a_blank_afterId_appends_to_the_end_of_the_queue()
     {
         await using var store = new SqliteTodoStore(Path.Combine(root, "todos"));
         var tool = new TodoTool(store);
 
         var first = IdOf(await CallAsync(tool, """{"operation":"add","title":"first"}"""));
-        var second = IdOf(await CallAsync(tool, """{"operation":"add","title":"second","after_id":""}"""));
+        var second = IdOf(await CallAsync(tool, """{"operation":"add","title":"second","afterId":""}"""));
 
         var listing = await CallAsync(tool, """{"operation":"list"}""");
         Assert.False(listing.IsError, listing.Content);
@@ -49,8 +49,8 @@ public sealed class BlankOptionalArgumentTests : IDisposable
             [
                 "0 groups, 2 items:",
                 "Loose (the queue you may promote):",
-                $"  1. [pending] {first} first",
-                $"  2. [pending] {second} second",
+                $"  1. {first} first · pending",
+                $"  2. {second} second · pending",
             ],
             listing.Content.Split('\n'));
     }
@@ -65,7 +65,7 @@ public sealed class BlankOptionalArgumentTests : IDisposable
         var updated = await CallAsync(tool, $$"""{"operation":"update","id":"{{id}}","title":"","note":"changed"}""");
 
         Assert.False(updated.IsError, updated.Content);
-        Assert.Equal($"Updated #{id}: [ ] #{id} third — changed", updated.Content);
+        Assert.Equal($"Updated #{id}: third · pending — changed", updated.Content);
         Assert.Equal("third", (await store.ListAsync(Session, CancellationToken.None)).Single().Title);
     }
 

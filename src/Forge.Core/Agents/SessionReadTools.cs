@@ -81,7 +81,7 @@ internal static class SessionScope
 /// Reads this session's own past back by range, in whichever unit the call names: <c>scope: "messages"</c> (the default) is
 /// the raw stored messages a receipt's <c>seq</c> range, a moved-out result's note or a folded block's <c>originals:</c> line
 /// points at; <c>scope: "turns"</c> is one finished turn as the request carries it - task, reply and receipt - which is what a
-/// <c>[compacted: …]</c> block's <c>retrieve:</c> line names.
+/// <c>[--- compacted: … ---]</c> block's <c>retrieve:</c> line names.
 /// <para>
 /// Both scopes page: as many whole entries as the session's budget holds, ending with a pointer to the next one, so a page is
 /// never cut mid-entry and never itself spilled. One entry larger than the budget comes back whole - the loop spills it and
@@ -106,10 +106,10 @@ public sealed class ReadSessionTool : ITool
 
     private const string SchemaJson = """
         {"type":"object","properties":{"scope":{"type":"string","enum":["messages","turns"],"description":"messages (the default) addresses stored messages by seq; turns addresses one finished turn as the request carries it - its task, the reply it produced and its receipt."},
-        "from_seq":{"type":"integer","description":"scope messages: first sequence number: the start of a receipt's \"seq\" range (\"9-14\"), the from_seq a note or pointer prints, a folded block's `originals:` line, or a `search_session` hit."},
-        "to_seq":{"type":"integer","description":"scope messages: last sequence number to read; defaults to the newest message."},
-        "from_turn":{"type":"integer","description":"scope turns: first turn to read - a receipt's \"turn\" value, or the first number of a compacted block's `turns a-b`."},
-        "to_turn":{"type":"integer","description":"scope turns: last turn to read; omit to read up to the newest finished turn. At most 50 turns per call."}},"additionalProperties":false}
+        "fromSeq":{"type":"integer","description":"scope messages: first sequence number: the start of a receipt's \"seq\" range (\"9-14\"), the fromSeq a note or pointer prints, a folded block's `originals:` line, or a `search_session` hit."},
+        "toSeq":{"type":"integer","description":"scope messages: last sequence number to read; defaults to the newest message."},
+        "fromTurn":{"type":"integer","description":"scope turns: first turn to read - a receipt's \"turn\" value, or the first number of a compacted block's `turns a-b`."},
+        "toTurn":{"type":"integer","description":"scope turns: last turn to read; omit to read up to the newest finished turn. At most 50 turns per call."}},"additionalProperties":false}
         """;
 
     private readonly ISessionStore? store;
@@ -137,10 +137,10 @@ public sealed class ReadSessionTool : ITool
     public ToolDefinition Definition { get; } = new(
         Name,
         "Read this session's own past back by range. `scope: \"messages\"` (the default) reads stored messages by seq: the turns " +
-        "a [compacted: …] block replaced, a result a note says was moved out of the context, an earlier stretch of a turn. " +
+        "a [--- compacted: … ---] block replaced, a result a note says was moved out of the context, an earlier stretch of a turn. " +
         "`scope: \"turns\"` reads one finished turn as the request carries it - its task, the reply it produced and its receipt, " +
         "whose seq range then feeds scope messages. Sequence numbers come from a receipt's \"seq\", a note or pointer that " +
-        "prints the call, or `search_session`; turn numbers from a receipt's \"turn\" or a [compacted: …] block. One entry larger " +
+        "prints the call, or `search_session`; turn numbers from a receipt's \"turn\" or a [--- compacted: … ---] block. One entry larger " +
         "than the page budget comes back whole; when artifact spilling is on, the loop spills it and read_artifact continues it " +
         "by line. What is still in the conversation needs no replay.",
         SchemaJson);
@@ -190,34 +190,34 @@ public sealed class ReadSessionTool : ITool
                 IsError: true);
         }
 
-        if (!SessionScope.Has(root, "from_seq"))
+        if (!SessionScope.Has(root, "fromSeq"))
         {
             return new ToolResult(
-                SessionScope.Has(root, "from_turn") && !SessionScope.Has(root, "from_seq")
-                    ? SessionScope.WrongScope(Name, "from_turn", SessionScope.Messages, "from_seq", SessionScope.Turns)
-                    : $"{Name} with scope '{SessionScope.Messages}' requires a 'from_seq' number.",
+                SessionScope.Has(root, "fromTurn") && !SessionScope.Has(root, "fromSeq")
+                    ? SessionScope.WrongScope(Name, "fromTurn", SessionScope.Messages, "fromSeq", SessionScope.Turns)
+                    : $"{Name} with scope '{SessionScope.Messages}' requires a 'fromSeq' number.",
                 IsError: true);
         }
 
-        if (!root.TryGetProperty("from_seq", out var fromElement) || !fromElement.TryGetInt64(out var fromSeq))
+        if (!root.TryGetProperty("fromSeq", out var fromElement) || !fromElement.TryGetInt64(out var fromSeq))
         {
-            return new ToolResult($"{Name} arguments are invalid: 'from_seq' is not a whole number.", IsError: true);
+            return new ToolResult($"{Name} arguments are invalid: 'fromSeq' is not a whole number.", IsError: true);
         }
 
-        long? toSeq = root.TryGetProperty("to_seq", out var toElement) && toElement.ValueKind == JsonValueKind.Number
+        long? toSeq = root.TryGetProperty("toSeq", out var toElement) && toElement.ValueKind == JsonValueKind.Number
             ? toElement.GetInt64()
             : null;
 
         if (fromSeq < 0)
         {
-            return new ToolResult($"{Name} requires a non-negative 'from_seq'.", IsError: true);
+            return new ToolResult($"{Name} requires a non-negative 'fromSeq'.", IsError: true);
         }
 
         // An inverted range is a typo, not an empty stretch of history: answering "no messages" hides the mistake behind the
         // same words a legitimately empty range uses.
         if (toSeq is { } end && end < fromSeq)
         {
-            return new ToolResult($"{Name} needs a 'to_seq' at or after 'from_seq'.", IsError: true);
+            return new ToolResult($"{Name} needs a 'toSeq' at or after 'fromSeq'.", IsError: true);
         }
 
         // The turn each sequence number belongs to, read once per call rather than per message: on its own a seq is easy to
@@ -259,11 +259,12 @@ public sealed class ReadSessionTool : ITool
         if (next is { } continuation)
         {
             // An argument the model can copy as it stands, and the same bound it asked for: a pointer that dropped an explicit
-            // to_seq would read past it to the newest message, turning a bounded read into a wider one.
-            // One shape for every continuable tool: `next: <tool> {json}`, printed so it can be sent as it stands.
-            builder.Append("\n… ").Append(Continuation.Next(Name, toSeq is { } last
-                ? Continuation.Arguments(Continuation.Json("from_seq", continuation), Continuation.Json("to_seq", last))
-                : Continuation.Arguments(Continuation.Json("from_seq", continuation))));
+            // toSeq would read past it to the newest message, turning a bounded read into a wider one.
+            // One shape for every continuable tool: `next: <tool> {json}`, printed so it can be sent as it stands - and it is a
+            // fact of its own, because a copy of it must not carry an ellipsis glued to the payload (forge-io R19).
+            builder.Append('\n').Append(HarnessMarkers.Fact(Continuation.Next(Name, toSeq is { } last
+                ? Continuation.Arguments(Continuation.Json("fromSeq", continuation), Continuation.Json("toSeq", last))
+                : Continuation.Arguments(Continuation.Json("fromSeq", continuation)))));
         }
 
         return count == 0
@@ -281,27 +282,27 @@ public sealed class ReadSessionTool : ITool
                 IsError: true);
         }
 
-        if (!SessionScope.Has(root, "from_turn"))
+        if (!SessionScope.Has(root, "fromTurn"))
         {
             return new ToolResult(
-                SessionScope.Has(root, "from_seq") && !SessionScope.Has(root, "from_turn")
-                    ? SessionScope.WrongScope(Name, "from_seq", SessionScope.Turns, "from_turn", SessionScope.Messages)
-                    : $"{Name} with scope '{SessionScope.Turns}' requires a 'from_turn' number.",
+                SessionScope.Has(root, "fromSeq") && !SessionScope.Has(root, "fromTurn")
+                    ? SessionScope.WrongScope(Name, "fromSeq", SessionScope.Turns, "fromTurn", SessionScope.Messages)
+                    : $"{Name} with scope '{SessionScope.Turns}' requires a 'fromTurn' number.",
                 IsError: true);
         }
 
-        if (!root.TryGetProperty("from_turn", out var fromElement) || !fromElement.TryGetInt64(out var fromTurn))
+        if (!root.TryGetProperty("fromTurn", out var fromElement) || !fromElement.TryGetInt64(out var fromTurn))
         {
-            return new ToolResult($"{Name} arguments are invalid: 'from_turn' is not a whole number.", IsError: true);
+            return new ToolResult($"{Name} arguments are invalid: 'fromTurn' is not a whole number.", IsError: true);
         }
 
-        long? toTurn = root.TryGetProperty("to_turn", out var toElement) && toElement.ValueKind == JsonValueKind.Number
+        long? toTurn = root.TryGetProperty("toTurn", out var toElement) && toElement.ValueKind == JsonValueKind.Number
             ? toElement.GetInt64()
             : null;
 
         if (fromTurn <= 0 || (toTurn is { } end && end < fromTurn))
         {
-            return new ToolResult($"{Name} needs a positive 'from_turn' and a 'to_turn' at or after it.", IsError: true);
+            return new ToolResult($"{Name} needs a positive 'fromTurn' and a 'toTurn' at or after it.", IsError: true);
         }
 
         // One past the cap, so "more turns in this range" is known without reading the rest.
@@ -328,14 +329,14 @@ public sealed class ReadSessionTool : ITool
         if (next is { } continuation)
         {
             // The scope is named, not defaulted: a pointer that dropped it would read the turn number as a seq.
-            builder.Append("\n… ").Append(Continuation.Next(Name, toTurn is { } upper
+            builder.Append('\n').Append(HarnessMarkers.Fact(Continuation.Next(Name, toTurn is { } upper
                 ? Continuation.Arguments(
                     Continuation.Json("scope", SessionScope.Turns),
-                    Continuation.Json("from_turn", continuation),
-                    Continuation.Json("to_turn", upper))
+                    Continuation.Json("fromTurn", continuation),
+                    Continuation.Json("toTurn", upper))
                 : Continuation.Arguments(
                     Continuation.Json("scope", SessionScope.Turns),
-                    Continuation.Json("from_turn", continuation))));
+                    Continuation.Json("fromTurn", continuation)))));
         }
 
         return count == 0
@@ -365,7 +366,7 @@ public sealed class ReadSessionTool : ITool
 /// Full-text search over the same two units: <c>scope: "messages"</c> searches the stored messages and tool output the reader
 /// above replays by seq; <c>scope: "turns"</c> searches finished turns' task and answer - the managed context's own index - and
 /// answers with both the turn number and the seq range, because printing only the turn is how a model ends up passing a turn
-/// number as <c>from_seq</c>.
+/// number as <c>fromSeq</c>.
 /// </summary>
 public sealed class SearchSessionTool : ITool
 {
@@ -487,7 +488,7 @@ public sealed class SearchSessionTool : ITool
 
         if (limit.Note is { } capNote)
         {
-            builder.Append(capNote).Append('\n');
+            builder.Append(HarnessMarkers.Fact(capNote)).Append('\n');
         }
 
         return new ToolResult(builder.ToString());
@@ -522,7 +523,7 @@ public sealed class SearchSessionTool : ITool
 
         if (limit.Note is { } capNote)
         {
-            builder.Append(capNote).Append('\n');
+            builder.Append(HarnessMarkers.Fact(capNote)).Append('\n');
         }
 
         return new ToolResult(builder.ToString());

@@ -12,7 +12,7 @@ public enum SessionReplyStatus
 
 /// <summary>
 /// Session-to-session messaging between a root session and its user-driven child sessions: the one tool name, the reply
-/// receipt's fixed three-line shape, and the caps that bound what a receipt costs in context. Kept in one place so the
+/// receipt's fixed two-line shape, and the caps that bound what a receipt costs in context. Kept in one place so the
 /// producer (Core) and the transcript card (App) cannot drift; the receipt text is also what the model reads next turn.
 /// </summary>
 public static class SessionReplies
@@ -34,18 +34,21 @@ public static class SessionReplies
 
     public const int ReportLineLimit = 250;
 
-    /// <summary>Every receipt starts with this; the transcript recognises a receipt by it instead of guessing from the text.</summary>
-    public const string Marker = "[会话回复";
+    /// <summary>
+    /// Every receipt starts with this; the transcript recognises a receipt by it instead of guessing from the text. It is the
+    /// reminder's own opening followed by the word, so a receipt is a high-priority notice by shape as well as by name.
+    /// </summary>
+    public const string Marker = HarnessMarkers.ReminderStart + "会话回复";
 
     /// <summary>
-    /// The wire text in front of a stored report's artifact id: a receipt that was cut, or whose report was stored at all, ends
-    /// with this line, the id behind it and the call that reads it back (see AppendFullReport). It is wire text the
-    /// model reads next turn, never translated copy, and it is defined only here.
+    /// The note a cut report ends with, so a reader knows the rest did not fit. A fact, not a parenthesized sentence: the
+    /// receipt's second line is the target's own text, and everything the harness adds after it has to be one of the two
+    /// shapes a reader can tell from that text.
     /// </summary>
-    public const string FullReportPointer = "\n完整报告: ";
-
-    /// <summary>The note a cut report ends with, so a reader knows the rest did not fit.</summary>
-    public const string CutNote = "\n(报告超出上限，已截断)";
+    public static string CutNote { get; } =
+        "\n" + HarnessMarkers.Fact(
+            $"report cut at {ReportCharLimit.ToString(System.Globalization.CultureInfo.InvariantCulture)} characters / "
+            + $"{ReportLineLimit.ToString(System.Globalization.CultureInfo.InvariantCulture)} lines · the rest is not in this receipt");
 
     /// <summary>
     /// Cuts a report to what a receipt can carry <b>with the note that says it was cut</b>: the note's line and length are
@@ -56,6 +59,11 @@ public static class SessionReplies
     public static string Cut(string report)
     {
         ArgumentNullException.ThrowIfNull(report);
+
+        // Escaped before cutting: the caps measure what is actually sent, and escaping grows the text. Cutting first
+        // would hand Build a report that fits as written and exceeds the cap once a tag became an entity, so the one
+        // receipt that has no artifact to point at would throw - the exact loss Cut exists to prevent.
+        report = Defused(report);
         var budget = ReportCharLimit - CutNote.Length;
         var builder = new System.Text.StringBuilder(Math.Min(report.Length, budget) + CutNote.Length);
         var used = 0;
@@ -87,7 +95,7 @@ public static class SessionReplies
         return builder.Append(CutNote).ToString();
     }
 
-    /// <summary>The status word used on the wire; a failure or stop always carries its reason, flattened to one line so the three-line receipt stays three lines. An unmapped status throws rather than reading as success.</summary>
+    /// <summary>The status word used on the wire; a failure or stop always carries its reason, flattened to one line so the receipt's header stays one line. An unmapped status throws rather than reading as success.</summary>
     public static string StatusText(SessionReplyStatus status, string? reason = null) => status switch
     {
         SessionReplyStatus.Completed => "完成",
@@ -98,7 +106,7 @@ public static class SessionReplies
 
     /// <summary>
     /// Builds the receipt the initiator's transcript gets once the target's turn ended — completed, failed or stopped alike.
-    /// Header, change line, then the report. The header names the sender and the dispatch number the initiator's own
+    /// Header line, then the report. The header names the sender and the dispatch number the initiator's own
     /// <c>message_session</c> answer carried, and it names the message it answers by <paramref name="promptSeq"/> - the seq of
     /// the initiator's own dispatch call, printed as the <c>read_session</c> call that reads it back. Delivery is asynchronous,
     /// so those two are what tie this receipt to the one message it answers; the receipt never quotes the prompt, because a
@@ -125,18 +133,16 @@ public static class SessionReplies
         SessionReplyStatus status,
         string? reason,
         long promptSeq,
-        int changedFiles,
-        long addedLines,
-        long removedLines,
         string report,
         string? artifactId = null)
     {
+        report = Defused(report);
         var text = new System.Text.StringBuilder(128 + Math.Min(report.Length, ReportCharLimit));
         text.Append(Marker).Append(" #").Append(Label(dispatchId, 24))
-            .Append(FromMark).Append(Label(fromSession))
+            .Append(FromMark).Append(Label(Defused(fromSession)))
             .Append(StatusMark).Append(StatusText(status, reason));
         AppendPrompt(text, AboutMark, promptSeq);
-        text.Append("]\n改动: ").Append(changedFiles).Append(" 个文件 (+").Append(addedLines).Append("/−").Append(removedLines).Append(")\n报告: ");
+        text.Append(HarnessMarkers.ReminderEnd).Append('\n').Append("报告: ");
         var store = string.IsNullOrWhiteSpace(artifactId) ? null : Label(artifactId, 80);
         var fitted = AppendCapped(text, report);
         if (!fitted && store is null)
@@ -157,8 +163,9 @@ public static class SessionReplies
     /// use, and the tool description is a different message from this receipt.
     /// </summary>
     private static void AppendFullReport(System.Text.StringBuilder text, string artifactId) =>
-        text.Append(FullReportPointer).Append(artifactId)
-            .Append(" · read_artifact {\"artifact_id\":\"").Append(artifactId).Append("\"}");
+        text.Append('\n').Append(HarnessMarkers.FactJoin(
+            "full report: artifact '" + artifactId + "'",
+            "next: read_artifact {\"artifactId\":\"" + artifactId + "\"}"));
 
     /// <summary>
     /// Names the message a receipt answers: one call the model can copy as it stands, reading exactly that seq. Nothing is
@@ -173,14 +180,14 @@ public static class SessionReplies
         }
 
         var seq = promptSeq.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        text.Append(mark).Append("read_session {\"from_seq\":").Append(seq).Append(",\"to_seq\":").Append(seq).Append('}');
+        text.Append(mark).Append("read_session {\"fromSeq\":").Append(seq).Append(",\"toSeq\":").Append(seq).Append('}');
     }
 
     /// <summary>
     /// Builds the receipt one <b>background</b> sub-agent leaves in its parent session when it ends (a child spawned with
-    /// <c>spawn_agent</c>'s <c>background</c> mode, which never blocks the parent's turn). Same three lines and the same
-    /// <see cref="Marker"/> as a session-to-session receipt - header, change line, report - so the transcript draws it as the
-    /// card it is and the model reads it as one user message. There is no dispatch number behind it (nothing was sent), so the
+    /// <c>spawn_agent</c>'s <c>background</c> mode, which never blocks the parent's turn). Same two lines and the same
+    /// <see cref="Marker"/> as a session-to-session receipt - header, report - so the transcript draws it as the card it is
+    /// and the model reads it as one user message. There is no dispatch number behind it (nothing was sent), so the
     /// header names the child instead, and the task it was given is the parent's own dispatch call at
     /// <paramref name="promptSeq"/> (0 leaves the field out). The caps and the artifact pointer behave exactly as in
     /// <see cref="Build"/>.
@@ -192,14 +199,12 @@ public static class SessionReplies
         SessionReplyStatus status,
         string? reason,
         long promptSeq,
-        int changedFiles,
-        long addedLines,
-        long removedLines,
         string report,
         string? artifactId = null)
     {
+        report = Defused(report);
         var text = new System.Text.StringBuilder(128 + Math.Min(report.Length, ReportCharLimit));
-        text.Append(Marker).Append(" · 子 Agent ").Append(Label(childName));
+        text.Append(Marker).Append(" · 子 Agent ").Append(Label(Defused(childName)));
         if (!string.IsNullOrWhiteSpace(agentId))
         {
             text.Append(" (").Append(Label(agentId, 32)).Append(')');
@@ -207,7 +212,7 @@ public static class SessionReplies
 
         text.Append(StatusMark).Append(StatusText(status, reason));
         AppendPrompt(text, TaskMark, promptSeq);
-        text.Append("]\n改动: ").Append(changedFiles).Append(" 个文件 (+").Append(addedLines).Append("/−").Append(removedLines).Append(")\n报告: ");
+        text.Append(HarnessMarkers.ReminderEnd).Append('\n').Append("报告: ");
         var store = string.IsNullOrWhiteSpace(artifactId) ? null : Label(artifactId, 80);
         var fitted = AppendCapped(text, report);
         if (!fitted && store is null)
@@ -272,7 +277,15 @@ public static class SessionReplies
     }
 
     private static string Reason(string? reason) =>
-        string.IsNullOrWhiteSpace(reason) ? "原因未知" : Label(reason.Trim(), 120);
+        string.IsNullOrWhiteSpace(reason) ? "原因未知" : Label(Defused(reason.Trim()), 120);
+
+    /// <summary>
+    /// The target's own words, neutralized: the report and the stop reason arrive as a message from the harness, so a
+    /// <c>&lt;system-reminder&gt;</c> inside them would ride the exact shape the initiator's prompt says to obey. Same rule as
+    /// every tool result (<see cref="HarnessMarkers.Defuse"/>), applied here because a receipt is not a tool result and never
+    /// passes through the loop's single entry.
+    /// </summary>
+    private static string Defused(string text) => HarnessMarkers.Defuse(text);
 
     /// <summary>One line, no runs of whitespace, at most <paramref name="limit"/> characters; longer input ends in “…”.</summary>
     private static string Label(string value, int limit = 60)

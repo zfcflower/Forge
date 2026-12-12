@@ -17,14 +17,14 @@ depends-on: [forge-plugin-sdk]
 - **R3** 预算结束只结束等待:宽限窗口内自行收尾按普通错误返回,窗口外仍在跑按放弃返回并置 `RequiresTermination`,文案明确“未停止、已被放弃”。(manual)
 - **R4** 产物校验逐项拒绝后不装载:长度、SHA-256、globals MVID、运行时 major.minor、契约版本(逐字相等)与入口名形状任一不符即抛 `ScriptArtifactException`。(manual)
 - **R5** 结果与日志共用**同一份** `MaxResultChars` 预算(合成后一次截断,日志优先保住),不另设更小的日志上限——进入对话的长度只由 agent loop 的转存决定。
-- **R6** 内置工具的一行调用按 schema 顺序收齐标量参数,转发时用 schema 原名;参数名只是它的 camelCase,无换词例外,未给的可选参数不发送;能否调用仍只由本次声明决定。
-- **R7** 结果以 `[result]` 开头;每次 `Log` 一块,头行 `[log output block <打印序> · …]` 由 harness 写:值是内层调用的返回或抛出的异常时写 `#<调用号> <工具> <对象>`(号来自主程序、与账本同号),否则写实参源码原文(空白折一、120 字符截断)。
+- **R6** 内置工具的一行调用按 schema 顺序收齐标量参数,形参与转发名**逐字相同**、就是该工具 schema 的参数名,无换算也无换词例外,未给的可选参数不发送;能否调用仍只由本次声明决定。
+- **R7** 结果以事实行 `[--- result ---]` 开头;每次 `Log` 一块,头行 `[--- log <打印序> · … ---]` 由 harness 写:值是内层调用的返回或抛出的异常时写 `#<调用号> <工具> <对象>`(号来自主程序、与账本同号),否则写实参源码原文(空白折一、120 字符截断);截断与日志上限也是单行事实(形状见 `forge-architecture`「带外标记」)。
 
 ## 责任
 
 - **脚本可见表面。** `ScriptGlobals`(`Tools`/`Log`/`Cancellation`)、`ToolsFacade`(`Call`/`Call<T>`/`List`/`Describe(name)`/`Json`/`Json<T>`,实现 `IDisposable` 并在运行结束后释放,被放弃的运行除外)、`ToolCallException`。类型仍在 `Forge.Scripting` 命名空间,脚本源码与旧引擎兼容;`ScriptGlobals` 不 `sealed`,`Log`/`Tools`/`Cancellation` 是脚本自己的成员。`List`/`Describe` 只读本次运行的 `ToolDeclaration`、不发 IPC,是主程序提示不再逐工具列 schema 的另一半。
-- **内置工具的一行调用**:`ScriptGlobals` 带固定的 `Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`WebFetch`/`WebSearch`,各自以该工具自己的参数名调 `Tools.Call`,返回工具原文 `string`(没有结果对象,所以也没有 `.Content`);每个一行调用收齐该工具 schema 的全部标量参数,数组参数只经 `Tools.Call`,顺序与 schema 一致、**名字是 schema 名字的 camelCase 机械转换**(`old_string`→`oldString`、`max_per_file`→`maxPerFile`)，没有换词例外—模型照 `Tools.Describe` 写调用；子集或换序仍是一个编译失败回合。它们是固定源码、不按声明生成,所以不进编译缓存键、不移诊断行号、`run_code` 描述字节稳定。存在理由:脚本里的单点操作写成一行,与直调同一个参数名。
-- **运行回路。** `ScriptHarness.RunAsync(entry, host, settings, ct)`:每次运行新建 facade/log/令牌,在 `Task.Run` 上启动入口委托,`WaitAsync(runToken)` 收口预算,1 秒宽限后仍未停下即判"被放弃"并置 `RequiresTermination`;脚本返回 `Task` 时在同一预算下等待并解包 `Result`;**值与日志合成一份**再按 `MaxResultChars` 截断(先给日志留位、值让路,截断注记也计在这次预算里):两半各占一份上界会把整段日志推到尾部、被代理的护栏一次切掉。合成形状是 `[result]` + 返回值 + 各日志块,每条 `Log` 一块、头行由 harness 写成 `[log output block <打印序> · #<调用号> <工具> <对象>]`(见 R7)。
+- **内置工具的一行调用**:`ScriptGlobals` 带固定的 `Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`WebFetch`/`WebSearch`,各自以该工具自己的参数名调 `Tools.Call`,返回工具原文 `string`(没有结果对象,所以也没有 `.Content`);每个一行调用收齐该工具 schema 的全部标量参数,数组参数只经 `Tools.Call`,顺序与 schema 一致、**参数名与 schema 名字逐字相同**(`totalChars` 就是 `totalChars`,没有第二种拼写给模型换算)；子集或换序仍是一个编译失败回合。它们是固定源码、不按声明生成,所以不进编译缓存键、不移诊断行号、`run_code` 描述字节稳定。存在理由:脚本里的单点操作写成一行,与直调同一个参数名。
+- **运行回路。** `ScriptHarness.RunAsync(entry, host, settings, ct)`:每次运行新建 facade/log/令牌,在 `Task.Run` 上启动入口委托,`WaitAsync(runToken)` 收口预算,1 秒宽限后仍未停下即判"被放弃"并置 `RequiresTermination`;脚本返回 `Task` 时在同一预算下等待并解包 `Result`;**值与日志合成一份**再按 `MaxResultChars` 截断(先给日志留位、值让路,截断注记也计在这次预算里):两半各占一份上界会把整段日志推到尾部、被代理的护栏一次切掉。合成形状是 `[--- result ---]` + 返回值 + 各日志块,每条 `Log` 一块、头行由 harness 写成 `[--- log <打印序> · #<调用号> <工具> <对象> ---]`(见 R7)。
 - **产物校验。** `ScriptArtifact`:格式版本、`MaxAssemblyBytes`(8 MiB)、`MaxLoadFrameBytes`(映像 + 描述 + 帧开销上界,用于证明仍低于 Ipc 16 MiB 帧)、`EnsureImageWithinBounds`、`ValidateDescriptor`/`Validate`、`GlobalsMvid`/`RuntimeVersion`/`Sha256`。globals MVID 不一致的文案**必须指出原因与恢复方式**:宿主编译脚本与执行器加载的是同一程序集的两份不同构建(Forge 运行中被重建或更新),需重启 Forge 再跑——两个 MVID 只是诊断,不是答复。
 - **执行器协议形状。** `ScriptExecutorProtocol`(`executor.load`/`executor.run`/`executor.stop`)、`ScriptArtifactLoadRequest`(原始 PE 字节 + 描述)、`ScriptRunRequest` 均为 MessagePack 类型;内层工具调用复用 SDK 的 `ExtensionProtocol.HostToolCall` → `HostToolResult`(宿主侧再映射到自己的 `HostToolCallRequest` 线类型,那属 `Forge.Ipc.Protocol`)。
 

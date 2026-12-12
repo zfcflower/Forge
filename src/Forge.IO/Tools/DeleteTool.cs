@@ -13,7 +13,7 @@ namespace Forge.IO.Tools;
 public sealed class DeleteTool : ToolBase, IToolCallRefusal, IToolCallScope
 {
     private const string Schema =
-        """{"type":"object","properties":{"path":{"description":"What to delete: a path, a glob pattern (* ? [a-z] ** {a,b}) or an array of them; workspace-relative, absolute, or `~/…`.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"recursive":{"type":"boolean","description":"Delete non-empty directories with everything below them; default false."},"include_ignored":{"type":"boolean","description":"Let a pattern match what the project ignores: .gitignore rules and the build-output directory list stand down for this call. `.git` is never matched and links are never followed, whatever this says; default false. A plain path is never filtered."}},"required":["path"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"description":"What to delete: a path, a glob pattern (* ? [a-z] ** {a,b}) or an array of them; workspace-relative, absolute, or `~/…`.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"recursive":{"type":"boolean","description":"Delete non-empty directories with everything below them; default false."},"includeIgnored":{"type":"boolean","description":"Let a pattern match what the project ignores: .gitignore rules and the build-output directory list stand down for this call. `.git` is never matched and links are never followed, whatever this says; default false. A plain path is never filtered."}},"required":["path"],"additionalProperties":false}""";
 
     private const string Description =
         "Delete files and directories (rm -r). 'path' takes paths, glob patterns or an array. Paths inside the workspace are deleted " +
@@ -75,7 +75,7 @@ public sealed class DeleteTool : ToolBase, IToolCallRefusal, IToolCallScope
         // A pattern is what a model writes when it means "everything here" - and a build output directory or a git-ignored
         // file is not part of the project, so deleting through it is the accident this rule exists for. A plain path stays
         // literal (naming `obj/x.dll` is how that build output is removed on purpose).
-        var includeIgnored = ToolJson.OptionalBool(arguments, "include_ignored", false);
+        var includeIgnored = ToolJson.OptionalBool(arguments, "includeIgnored", false);
         var ignoredDirectories = options().IgnoredDirectories;
         var paths = PathPatterns.Expand(
             root,

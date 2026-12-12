@@ -52,7 +52,7 @@ internal static class ExtensionDraftReader
             }
 
             var isUpdate = ReadMode(root, errors);
-            var id = RequiredSegment(root, "extension_id", errors);
+            var id = RequiredSegment(root, "extensionId", errors);
             var version = RequiredSegment(root, "version", errors);
             var kind = ReadKind(root, errors);
             var files = ReadFiles(root, errors);
@@ -65,7 +65,7 @@ internal static class ExtensionDraftReader
                 if (!toolPresent)
                 {
                     errors.Add(
-                        "'tool' is required for a workflow: the name, description and input_schema of the single tool the workflow exposes");
+                        "'tool' is required for a workflow: the name, description and inputSchema of the single tool the workflow exposes");
                 }
 
                 if (!HasWorkflowFile(files))
@@ -98,7 +98,7 @@ internal static class ExtensionDraftReader
         }
     }
 
-    /// <summary>Reads the <c>extension_id</c> and <c>version</c> of <c>extension_manage</c>.</summary>
+    /// <summary>Reads the <c>extensionId</c> and <c>version</c> of <c>extension_manage</c>.</summary>
     public static bool TryReadIdAndVersion(string argumentsJson, out string id, out string version, out string error)
     {
         id = string.Empty;
@@ -124,7 +124,7 @@ internal static class ExtensionDraftReader
             }
 
             var errors = new List<string>();
-            var readId = RequiredSegment(root, "extension_id", errors);
+            var readId = RequiredSegment(root, "extensionId", errors);
             var readVersion = RequiredSegment(root, "version", errors);
             if (errors.Count > 0)
             {
@@ -442,7 +442,7 @@ internal static class ExtensionDraftReader
         present = true;
         if (element.ValueKind != JsonValueKind.Object)
         {
-            errors.Add("'tool' must be an object with 'name', 'description' and 'input_schema'");
+            errors.Add("'tool' must be an object with 'name', 'description' and 'inputSchema'");
             return null;
         }
 
@@ -457,9 +457,9 @@ internal static class ExtensionDraftReader
         }
 
         string? inputSchema = null;
-        if (!element.TryGetProperty("input_schema", out var schemaElement) || schemaElement.ValueKind != JsonValueKind.Object)
+        if (!element.TryGetProperty("inputSchema", out var schemaElement) || schemaElement.ValueKind != JsonValueKind.Object)
         {
-            errors.Add("tool 'input_schema' is required and must be a JSON Schema object for the tool's arguments");
+            errors.Add("tool 'inputSchema' is required and must be a JSON Schema object for the tool's arguments");
         }
         else
         {

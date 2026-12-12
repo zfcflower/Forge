@@ -121,7 +121,7 @@ public sealed class RepoMapToolTests : IDisposable
 
         Assert.False(result.IsError, result.Content);
         // A budget is clamped and printed (ToolNumber), and the deepest level is the ceiling rather than the number asked for.
-        Assert.Contains("depth 9 requested, capped at 4", result.Content);
+        Assert.Contains("[--- depth 9 requested · capped at 4 ---]", result.Content);
         Assert.Contains("a/", result.Content);
         Assert.Contains("c/", result.Content);
         Assert.Contains("d/", result.Content);
@@ -140,7 +140,7 @@ public sealed class RepoMapToolTests : IDisposable
 
         var lines = await MapAsync("""{"depth":4}""");
 
-        Assert.Contains("… (20 more directories this map does not name; narrow path instead)", lines);
+        Assert.Contains("[--- 20 more directories this map does not name · narrow path instead ---]", lines);
         Assert.DoesNotContain(lines, line => line.Contains("raise depth", StringComparison.Ordinal));
     }
 
@@ -152,7 +152,7 @@ public sealed class RepoMapToolTests : IDisposable
 
         var lines = await MapAsync();
 
-        Assert.Contains("… (1 more directory below this depth; raise depth to see them)", lines);
+        Assert.Contains("[--- 1 more directory below this depth · raise depth to see them ---]", lines);
         Assert.DoesNotContain(lines, line => line.Contains("narrow path", StringComparison.Ordinal));
     }
 

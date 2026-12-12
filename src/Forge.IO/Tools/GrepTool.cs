@@ -17,7 +17,7 @@ public sealed class GrepTool : ToolBase
     private const int MaxContextLines = ToolOptions.MaxGrepContextLines;
 
     private const string Schema =
-        """{"type":"object","properties":{"pattern":{"type":"string","description":"Text to find, or a .NET regular expression when `regex` is true."},"path":{"type":"string","description":"Directory or file to search: workspace-relative, absolute (inside or outside the workspace), or `~/…`; default the root."},"glob":{"type":"string","description":"Only search files whose path matches this glob (relative to the workspace root, or to the searched directory when `path` lies outside it): `*` inside one segment, `**` across segments, `?`, `[...]`, `{a,b}` either alternative. A glob without `/` matches a name at any depth."},"regex":{"type":"boolean","description":"Treat `pattern` as a .NET regular expression; default false."},"case_sensitive":{"type":"boolean","description":"Case-sensitive matching; default true."},"context":{"type":"integer","description":"Context lines before and after each match; default 0, at most 5 (a larger value is capped, and the result says so)."},"limit":{"type":"integer","description":"Maximum matching lines; the default is 100, at most 10000 (a larger value is capped, and the result says so). Past it the output says how many lines matched in all.","minimum":1},"files_only":{"type":"boolean","description":"Return only matching files, one `path: N matching line(s)` line each, without line text; default false."},"max_per_file":{"type":"integer","description":"Keep at most this many matching lines per file, so one dense file cannot fill the answer; 0 (the default) means unlimited, and a value above 10000 is capped."},"total_chars":{"type":"integer","description":"Character budget for the whole answer; the default and the ceiling are this session's inline answer budget, and a larger value is capped.","minimum":1000},"include_ignored":{"type":"boolean","description":"Also search what the project ignores: .gitignore rules and the build-output directory list stand down for this call. `.git` is never entered and links are never followed, whatever this says; default false."}},"required":["pattern"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"pattern":{"type":"string","description":"Text to find, or a .NET regular expression when `regex` is true."},"path":{"type":"string","description":"Directory or file to search: workspace-relative, absolute (inside or outside the workspace), or `~/…`; default the root."},"glob":{"type":"string","description":"Only search files whose path matches this glob (relative to the workspace root, or to the searched directory when `path` lies outside it): `*` inside one segment, `**` across segments, `?`, `[...]`, `{a,b}` either alternative. A glob without `/` matches a name at any depth."},"regex":{"type":"boolean","description":"Treat `pattern` as a .NET regular expression; default false."},"caseSensitive":{"type":"boolean","description":"Case-sensitive matching; default true."},"context":{"type":"integer","description":"Context lines before and after each match; default 0, at most 5 (a larger value is capped, and the result says so)."},"limit":{"type":"integer","description":"Maximum matching lines; the default is 100, at most 10000 (a larger value is capped, and the result says so). Past it the output says how many lines matched in all.","minimum":1},"filesOnly":{"type":"boolean","description":"Return only matching files, one `path: N matching line(s)` line each, without line text; default false."},"totalChars":{"type":"integer","description":"Character budget for the whole answer; the default and the ceiling are this session's inline answer budget, and a larger value is capped. Past it the densest file loses lines first and the answer says how many."},"includeIgnored":{"type":"boolean","description":"Also search what the project ignores: .gitignore rules and the build-output directory list stand down for this call. `.git` is never entered and links are never followed, whatever this says; default false."}},"required":["pattern"],"additionalProperties":false}""";
 
     private readonly Func<ToolOptions> options;
     private readonly IProcessRunner? runner;
@@ -36,8 +36,8 @@ public sealed class GrepTool : ToolBase
         : base(
             "grep",
             "Search files for a literal string (default) or regex (`regex: true`); outputs `path:line:text` (context: `path-line-text`), sorted by path. "
-            + "Applies .gitignore and ignored-dir rules below `path` (never to `path` itself), skips binary/oversized files with counts, and supports paths outside the workspace (absolute paths, no approval). `include_ignored` searches those ignored directories too. "
-            + "Zero hits is not an error and reports scanned file count. Shape large outputs in one call with `files_only`, `max_per_file`, or `total_chars` (shared across files, trimmed from densest files first, reporting omitted counts).",
+            + "Applies .gitignore and ignored-dir rules below `path` (never to `path` itself), skips binary/oversized files with counts, and supports paths outside the workspace (absolute paths, no approval). `includeIgnored` searches those ignored directories too. "
+            + "Zero hits is not an error and reports scanned file count. Shape large outputs in one call with `filesOnly` or `totalChars` (shared across files, trimmed from the densest file first, reporting omitted counts).",
             Schema,
             ToolSideEffect.ReadOnly)
     {
@@ -55,9 +55,9 @@ public sealed class GrepTool : ToolBase
         var pattern = ToolJson.RequiredString(arguments, "pattern");
         var requested = ToolJson.OptionalPath(arguments, "path");
         var glob = NormalizeGlob(ToolJson.OptionalString(arguments, "glob"));
-        var includeIgnored = ToolJson.OptionalBool(arguments, "include_ignored", false);
+        var includeIgnored = ToolJson.OptionalBool(arguments, "includeIgnored", false);
         var regex = ToolJson.OptionalBool(arguments, "regex", false);
-        var caseSensitive = ToolJson.OptionalBool(arguments, "case_sensitive", true);
+        var caseSensitive = ToolJson.OptionalBool(arguments, "caseSensitive", true);
         var (contextLines, contextNote) = ContextLines(arguments);
         // The three budgets below are clamped and reported; only a value under its floor is a malformed call. See ToolNumber
         // for why the answer cannot simply say "raise it" when it is already at the ceiling.
@@ -70,28 +70,24 @@ public sealed class GrepTool : ToolBase
                 1,
                 int.MaxValue),
             ToolOptions.MaxGrepMaxResults);
-        var maxPerFile = ToolNumber.Capped(
-            "max_per_file",
-            ToolJson.OptionalInt(arguments, "max_per_file", 0, 0, int.MaxValue),
-            ToolOptions.MaxGrepMaxResults);
         // The answer budget of one grep is the session's inline budget: grep pages itself (it never spills), so a number of
-        // its own would put a result in the context that is larger than the loop's own limit.
-        var answerBudget = Math.Clamp(bounds.ReadMaxChars, 1_000, ToolOptions.MaxReadMaxChars);
-        var totalChars = ToolNumber.Capped(
-            "total_chars",
-            ToolJson.OptionalInt(arguments, "total_chars", answerBudget, 1_000, int.MaxValue),
+        // its own would put a result in the context that is larger than the loop's own limit. A value under the floor is
+        // raised to it and reported rather than refused - the tool can lift the number itself.
+        var answerBudget = Math.Clamp(bounds.ReadMaxChars, ToolOptions.MinAnswerChars, ToolOptions.MaxReadMaxChars);
+        var totalChars = ToolNumber.Bounded(
+            "totalChars",
+            ToolJson.OptionalInt(arguments, "totalChars", answerBudget, int.MinValue, int.MaxValue),
+            ToolOptions.MinAnswerChars,
             answerBudget);
+        // Which files lose lines when the budget is reached is decided by FitBudget alone (densest file first): a second,
+        // per-file knob was the same rule by hand and the two could contradict each other.
         var shaping = new Shaping(
-            FilesOnly: ToolJson.OptionalBool(arguments, "files_only", false),
-            MaxPerFile: maxPerFile.Value,
+            FilesOnly: ToolJson.OptionalBool(arguments, "filesOnly", false),
             TotalChars: totalChars.Value);
-        var capNotes = new List<string>(3);
-        foreach (var capped in (ReadOnlySpan<ToolNumber>)[maxPerFile, totalChars])
+        var capNotes = new List<string>(2);
+        if (totalChars.Note is { } totalCharsNote)
         {
-            if (capped.Note is { } cappedNote)
-            {
-                capNotes.Add(cappedNote);
-            }
+            capNotes.Add(totalCharsNote);
         }
 
         if (contextNote is not null)
@@ -124,7 +120,7 @@ public sealed class GrepTool : ToolBase
             MaxFileBytes = Math.Max(1, bounds.GrepMaxFileBytes),
             Concurrency = bounds.SearchConcurrency,
             // A path the caller named is searched as it is (only its contents are pruned): both backends build the same
-            // filter, so they return the same hits. `include_ignored` drops the prune for this call; `.git` and links stay out.
+            // filter, so they return the same hits. `includeIgnored` drops the prune for this call; `.git` and links stay out.
             IgnoredDirectories = bounds.IgnoredDirectories,
             IncludeIgnored = includeIgnored,
         };
@@ -168,6 +164,9 @@ public sealed class GrepTool : ToolBase
         return (Math.Clamp(lines.Value, 0, MaxContextLines), lines.Note);
     }
 
+    /// <summary>What the caller asked the answer to look like: a file list, and a total character budget.</summary>
+    private readonly record struct Shaping(bool FilesOnly, int TotalChars);
+
     /// <summary>
     /// The result: one line per match, and for a query with no hit the facts that make it actionable — how many files were
     /// read, whether anything was searched at all, and whether the pattern could ever have matched as written. The hit path
@@ -176,9 +175,6 @@ public sealed class GrepTool : ToolBase
     /// answer over a hundred files arrived as a shuffle, and a model that could not see which file held what simply called
     /// grep again. Sorting costs one pass over at most <c>limit</c> lines.</para>
     /// </summary>
-    /// <summary>What the caller asked the answer to look like: a file list, a per-file cap, a total budget.</summary>
-    private readonly record struct Shaping(bool FilesOnly, int MaxPerFile, int TotalChars);
-
     private static string Format(
         GrepResult result,
         GrepRequest request,
@@ -204,7 +200,7 @@ public sealed class GrepTool : ToolBase
 
             if (request.CaseSensitive && HasUpper(request.Pattern))
             {
-                lines.Add("`case_sensitive` is true (pass `case_sensitive: false` to ignore case)");
+                lines.Add("`caseSensitive` is true (pass `caseSensitive: false` to ignore case)");
             }
         }
 
@@ -218,44 +214,53 @@ public sealed class GrepTool : ToolBase
         }
 
         var hits = lines.Count;
-        lines.AddRange(shapingNotes);
+        foreach (var note in shapingNotes)
+        {
+            lines.Add(HarnessMarkers.Fact(note));
+        }
 
         if (result.Truncated)
         {
             // The count alone said how much was left out, not what to do about it: raising `limit` or narrowing with a glob is
             // the next step, and saying it costs a few characters. A limit already at its ceiling is not something to raise,
             // so that line reports the cap instead of pointing at a value the caller already exceeded.
-            var next = limit.Note is null ? "raise limit or narrow with glob)" : limit.Note + "; narrow with glob)";
-            lines.Add(result.TotalMatches is { } total
-                ? $"… (truncated: showing {request.Limit} of {total} matching lines; {next}"
-                : $"… (truncated: showing {request.Limit} of at least {request.Limit + 1} matching lines; {next}");
+            var next = limit.Note is null ? "raise limit or narrow with glob" : limit.Note + " · narrow with glob";
+            lines.Add(HarnessMarkers.FactJoin(
+                "truncated",
+                result.TotalMatches is { } total
+                    ? $"showing {request.Limit} of {total} matching lines"
+                    : $"showing {request.Limit} of at least {request.Limit + 1} matching lines",
+                next));
         }
         else if (limit.Note is { } limitNote)
         {
-            lines.Add(limitNote);
+            lines.Add(HarnessMarkers.Fact(limitNote));
         }
 
-        lines.AddRange(notes);
+        foreach (var note in notes)
+        {
+            lines.Add(HarnessMarkers.Fact(note));
+        }
 
 
         if (result.FilesSkippedTooLarge > 0)
         {
-            lines.Add($"{result.FilesSkippedTooLarge} file(s) skipped: larger than {request.MaxFileBytes} bytes");
+            lines.Add(HarnessMarkers.Fact($"{result.FilesSkippedTooLarge} file(s) skipped: larger than {request.MaxFileBytes} bytes"));
         }
 
         if (result.FilesSkippedBinary > 0)
         {
-            lines.Add($"{result.FilesSkippedBinary} file(s) skipped: binary");
+            lines.Add(HarnessMarkers.Fact($"{result.FilesSkippedBinary} file(s) skipped: binary"));
         }
 
         foreach (var file in result.RegexTimeoutFiles)
         {
-            lines.Add($"regex match timeout: {(absoluteRoot is null ? file : Shown(absoluteRoot, file))}");
+            lines.Add(HarnessMarkers.Fact($"regex match timeout: {(absoluteRoot is null ? file : Shown(absoluteRoot, file))}"));
         }
 
         if (fallback is not null)
         {
-            lines.Add($"ripgrep not used: {fallback}");
+            lines.Add(HarnessMarkers.Fact($"ripgrep not used: {fallback}"));
         }
 
         return BoundedOutput.Join(lines, "Narrow with `path`, `glob` or a more specific `pattern`.", shaping.TotalChars, lines.Count - hits);
@@ -283,12 +288,6 @@ public sealed class GrepTool : ToolBase
             groups[^1].Lines.Add(line);
         }
 
-        var overCap = new int[groups.Count];
-        if (shaping.MaxPerFile > 0)
-        {
-            CapPerFile(groups, shaping.MaxPerFile, overCap);
-        }
-
         var rendered = new List<List<string>>(groups.Count);
         string? cutPointer = null;
         foreach (var group in groups)
@@ -304,78 +303,21 @@ public sealed class GrepTool : ToolBase
             lines.AddRange(file);
         }
 
-        var capped = overCap.Sum();
-        if (capped > 0)
-        {
-            notes.Add($"… (max_per_file={shaping.MaxPerFile}: {capped} matching line(s) left out)");
-        }
-
         if (cutPointer is not null)
         {
             // The count alone would leave the model with a prefix and no address to the rest of the line: the one thing a
             // minified file needs is where to continue, and `read` already takes that column.
-            notes.Add($"… ({cutPointer})");
+            notes.Add(cutPointer);
         }
 
         var trimmed = overBudget.Sum();
         if (trimmed > 0)
         {
             notes.Add(
-                $"… (total_chars={shaping.TotalChars}: {trimmed} more line(s) left out; raise total_chars or narrow with glob)");
+                $"totalChars={shaping.TotalChars} · {trimmed} more line(s) left out · raise totalChars or narrow with glob");
         }
     }
 
-    /// <summary>
-    /// Keeps at most <paramref name="cap"/> matching lines per file, dropping the context lines that belong to a dropped
-    /// match and keeping the ones that belong to a kept one. Context lines that arrive before their match are held until the
-    /// match is accepted, so a dropped match cannot leave an orphaned excerpt behind.
-    /// </summary>
-    private static void CapPerFile(List<(string Path, List<GrepLine> Lines)> groups, int cap, int[] dropped)
-    {
-        for (var index = 0; index < groups.Count; index++)
-        {
-            var source = groups[index].Lines;
-            var kept = new List<GrepLine>(source.Count);
-            var pending = new List<GrepLine>();
-            var matches = 0;
-            var skipping = false;
-            var accepted = false;
-            foreach (var line in source)
-            {
-                if (line.IsMatch)
-                {
-                    if (matches >= cap)
-                    {
-                        skipping = true;
-                        pending.Clear();
-                        dropped[index]++;
-                        continue;
-                    }
-
-                    matches++;
-                    accepted = true;
-                    skipping = false;
-                    kept.AddRange(pending);
-                    pending.Clear();
-                    kept.Add(line);
-                }
-                else if (skipping)
-                {
-                    // Context of a match that is not shown: showing it would be an excerpt of something the answer omitted.
-                }
-                else if (accepted)
-                {
-                    kept.Add(line);
-                }
-                else
-                {
-                    pending.Add(line);
-                }
-            }
-
-            groups[index] = (groups[index].Path, kept);
-        }
-    }
 
     /// <summary>One file's lines as the model reads them: <c>path:line:text</c>, <c>path-line-text</c> for context.</summary>
     private static List<string> Render(string path, List<GrepLine> source, string? absoluteRoot, ref string? cutPointer)
@@ -389,18 +331,17 @@ public sealed class GrepTool : ToolBase
             {
                 // One line, cut once, with the address of the rest: a 2 MB minified bundle used to fit no line at all and the
                 // answer showed nothing. The first cut is the one the pointer names; later ones are visible in the marker.
-                cutPointer ??= string.Concat(
-                    "line ", shown, ":", line.LineNumber.ToString(CultureInfo.InvariantCulture),
-                    " cut at ", cut.PrefixRunes.ToString(CultureInfo.InvariantCulture), " chars; ",
+                cutPointer ??= string.Join(
+                    HarnessMarkers.FactSeparator,
+                    string.Concat(
+                        "line ", shown, ":", line.LineNumber.ToString(CultureInfo.InvariantCulture),
+                        " cut at ", cut.PrefixRunes.ToString(CultureInfo.InvariantCulture), " chars"),
+                    cut.OmittedRunes.ToString(CultureInfo.InvariantCulture) + " more chars not shown",
                     Continuation.Next("read", Continuation.Arguments(
                         Continuation.Json("path", shown),
                         Continuation.Json("offset", line.LineNumber),
                         Continuation.Json("column", cut.PrefixRunes))));
-                text = string.Concat(
-                    cut.Prefix,
-                    "… (+",
-                    cut.OmittedRunes.ToString(CultureInfo.InvariantCulture),
-                    " chars)");
+                text = cut.Prefix;
             }
 
             var separator = line.IsMatch ? ':' : '-';
@@ -463,7 +404,7 @@ public sealed class GrepTool : ToolBase
 
     /// <summary>
     /// The file list alone: what a caller wants when the next step is "read these", and the answer that costs a few hundred
-    /// characters instead of the matching lines' text. It honours <c>total_chars</c> as well, so the list can never grow
+    /// characters instead of the matching lines' text. It honours <c>totalChars</c> as well, so the list can never grow
     /// past the budget either.
     /// </summary>
     private static void AppendFilesOnly(
@@ -514,7 +455,7 @@ public sealed class GrepTool : ToolBase
         if (listed < order.Count)
         {
             notes.Add(
-                $"… (total_chars={shaping.TotalChars}: {order.Count - listed} more file(s) not listed; raise total_chars or narrow with glob)");
+                $"totalChars={shaping.TotalChars} · {order.Count - listed} more file(s) not listed · raise totalChars or narrow with glob");
         }
     }
 
@@ -617,4 +558,4 @@ public sealed class GrepTool : ToolBase
     }
 
     private static Func<ToolOptions> Fixed(ToolOptions options) => () => options;
-}
+}

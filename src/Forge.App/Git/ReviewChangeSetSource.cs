@@ -257,7 +257,7 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
         catch (GitOutputTruncatedException)
         {
             return ReviewChangeSetResult.Failed(
-                "The diff is larger than git's capture limit; narrow it with paths or read git_diff stat_only first.",
+                "The diff is larger than git's capture limit; narrow it with paths or read git_diff statOnly first.",
                 canFallbackToFull: false);
         }
         catch (GitException exception)

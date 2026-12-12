@@ -72,7 +72,7 @@ internal sealed class GitLogTool(GitCli git) : GitToolBase(
 
         if (limit.Note is { } capNote)
         {
-            text.Append(capNote).Append('\n');
+            text.Append(HarnessMarkers.Fact(capNote)).Append('\n');
         }
 
         return new ToolResult(text.ToString(0, text.Length - 1));

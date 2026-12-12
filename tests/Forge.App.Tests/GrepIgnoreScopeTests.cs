@@ -213,29 +213,35 @@ public sealed class GrepIgnoreScopeTests : IDisposable
         Assert.Equal(["src/obj/keep.cs"], obj.Content.Split('\n'));
     }
     [Fact]
-    public async Task Ls_lists_an_ignored_directory_and_walks_into_it_only_when_asked()
+    public async Task Ls_lists_an_ignored_directory_and_marks_it_as_ignored()
     {
-        MakeIgnoredSecret();
-        Make("keep.txt");
-        // An ignored *file* one level deeper is still part of "what is here": not descending into an ignored directory must
-        // not turn into hiding every ignored file below the first level.
+        // One write per path: rewriting a file a walker just read trips the sharing violation a concurrent indexer or
+        // scanner causes on Windows, and that is not what this case is about.
         Make(".gitignore", "secret/\n*.log\n");
+        Make("secret/needle.txt", "needle\n");
+        Make("keep.txt");
         Make("src/app.log", "log");
 
-        // Depth one answers "what is here": the ignored directory is part of that, and says so.
+        // One level answers "what is here": the ignored directory and the ignored file are both part of that, and the last
+        // line names them.
         Assert.Equal(
-            ["f .gitignore", "f keep.txt", "d secret/ (ignored)", "d src/"],
+            ["f .gitignore", "f keep.txt", "d secret/", "d src/", "[--- 1 ignored entry: secret/ ---]"],
             (await RunAsync(new ListTool(), ("path", "."))).Content.Split((char)10));
 
-        // A deeper listing does not walk into it - the whole point of the marker - but it does list what else is down there,
-        // an ignored file included.
+        // Descending is `find`'s job: it walks into the named directory, prunes what the ignore rules hide below it, and
+        // shows it again when `includeIgnored` is set.
         Assert.Equal(
-            ["f .gitignore", "f keep.txt", "d secret/ (ignored)", "d src/", "f src/app.log (ignored)"],
-            (await RunAsync(new ListTool(), ("path", "."), ("depth", 3))).Content.Split((char)10));
-
+            "no entry matched '*.log' (walked 3 entries)",
+            (await RunAsync(new FindTool(), ("glob", "*.log"), ("path", "."))).Content);
         Assert.Equal(
-            ["f .gitignore", "f keep.txt", "d secret/", "f secret/needle.txt", "d src/", "f src/app.log"],
-            (await RunAsync(new ListTool(), ("path", "."), ("depth", 3), ("include_ignored", true))).Content.Split((char)10));
+            ["src/app.log"],
+            (await RunAsync(new FindTool(), ("glob", "*.log"), ("path", "."), ("includeIgnored", true))).Content.Split((char)10));
+        Assert.Equal(
+            ["secret/needle.txt"],
+            (await RunAsync(new FindTool(), ("glob", "needle.txt"), ("path", "."), ("includeIgnored", true))).Content.Split((char)10));
+        Assert.Equal(
+            "no entry matched 'needle.txt' (walked 3 entries)",
+            (await RunAsync(new FindTool(), ("glob", "needle.txt"), ("path", "."))).Content);
     }
 
 }

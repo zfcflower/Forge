@@ -25,12 +25,12 @@ public sealed class WorktreeActivityTests
 
         WorktreeActivity.Enter(key, "child", "子 Agent 修复");
         Assert.Equal(
-            "[workspace: another session ('子 Agent 修复') is active in this worktree - re-read a file before rewriting it, "
-            + "and do not commit or discard its work.]",
+            "[--- workspace: another session ('子 Agent 修复') · is active in this worktree · re-read a file before rewriting "
+            + "it, and do not commit or discard its work ---]",
             WorktreeActivity.Notice(key, "root"));
         Assert.Equal(
-            "[workspace: another session ('main session') is active in this worktree - re-read a file before rewriting it, "
-            + "and do not commit or discard its work.]",
+            "[--- workspace: another session ('main session') · is active in this worktree · re-read a file before rewriting "
+            + "it, and do not commit or discard its work ---]",
             WorktreeActivity.Notice(key, "child"));
 
         WorktreeActivity.Leave(key, "child");
@@ -92,9 +92,11 @@ public sealed class WorktreeActivityTests
         {
             var notice = WorktreeActivity.Notice(key, "a");
             Assert.NotNull(notice);
-            // Ordinal order: the 200-char title sorts first and is cut to 60 characters on one line.
+            // Ordinal order: the 200-char title sorts first and is cut to 60 characters on one line. Titles are parts of one
+            // fact, so the fact separator stands between them rather than a comma of their own.
             Assert.StartsWith(
-                "[workspace: 4 other sessions ('" + new string('A', 59) + "…', 'first', 'last', …) are active in this worktree",
+                "[--- workspace: 4 other sessions ('" + new string('A', 59) + "…' · 'first' · 'last' · 1 more not listed) "
+                + "· is active in this worktree",
                 notice,
                 StringComparison.Ordinal);
             // Never a raw newline: the line rides one trailing user message of the request.

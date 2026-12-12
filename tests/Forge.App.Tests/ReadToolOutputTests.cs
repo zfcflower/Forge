@@ -66,7 +66,7 @@ public sealed class ReadToolOutputTests : IDisposable
         Make("a.txt", "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n");
 
         Assert.Equal(
-            "l4\nl5\nl6\n\n… [next: read {\"path\":\"a.txt\",\"offset\":7}]",
+            "l4\nl5\nl6\n\n[--- next: read {\"path\":\"a.txt\",\"offset\":7} ---]",
             await ReadAsync(("path", "a.txt"), ("offset", 4), ("limit", 3)));
     }
 
@@ -75,7 +75,7 @@ public sealed class ReadToolOutputTests : IDisposable
     {
         Make("a.txt", "one\ntwo\nthree\n");
 
-        Assert.Equal("… [the file ends before line 99]", await ReadAsync(("path", "a.txt"), ("offset", 99)));
+        Assert.Equal("[--- the file ends before line 99 ---]", await ReadAsync(("path", "a.txt"), ("offset", 99)));
     }
 
     [Fact]
@@ -88,7 +88,7 @@ public sealed class ReadToolOutputTests : IDisposable
         var content = await ReadAsync(("path", "long.txt"));
 
         Assert.Equal(
-            new string('x', 31_744) + "\n\n… [next: read {\"path\":\"long.txt\",\"offset\":1,\"column\":31744}; line 1 truncated at col 31744]",
+            new string('x', 31_744) + "\n\n[--- next: read {\"path\":\"long.txt\",\"offset\":1,\"column\":31744} · line 1 truncated at col 31744 ---]",
             content);
     }
 
@@ -112,7 +112,7 @@ public sealed class ReadToolOutputTests : IDisposable
         // The answer keeps room for its own pointer, so the page and the pointer together stay inside the 4,000 the setting
         // asks for - a page that filled it exactly came back as an artifact instead of a read.
         Assert.Equal(
-            new string('y', 3_744) + "\n\n… [next: read {\"path\":\"a.txt\",\"offset\":1,\"column\":3744}; line 1 truncated at col 3744]",
+            new string('y', 3_744) + "\n\n[--- next: read {\"path\":\"a.txt\",\"offset\":1,\"column\":3744} · line 1 truncated at col 3744 ---]",
             result.Content);
     }
 
@@ -162,7 +162,7 @@ public sealed class ReadToolOutputTests : IDisposable
         // pointer that closes it says which limit actually applied - a silently reduced limit would make the model read the
         // cut as "the file ends here".
         Assert.EndsWith(
-            "\n\n… [limit 30000 requested, capped at 20000; next: read {\"path\":\"big.txt\",\"offset\":20001}]",
+            "\n\n[--- limit 30000 requested · capped at 20000 · next: read {\"path\":\"big.txt\",\"offset\":20001} ---]",
             result.Content,
             StringComparison.Ordinal);
     }
@@ -177,7 +177,7 @@ public sealed class ReadToolOutputTests : IDisposable
         var head = await ReadAsync(("path", "min.js"));
 
         Assert.EndsWith(
-            "… [next: read {\"path\":\"min.js\",\"offset\":1,\"column\":31744}; line 1 truncated at col 31744]",
+            "[--- next: read {\"path\":\"min.js\",\"offset\":1,\"column\":31744} · line 1 truncated at col 31744 ---]",
             head,
             StringComparison.Ordinal);
 

@@ -24,14 +24,14 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
     private const int ListErrorLimit = 200;
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"operation":{"type":"string","enum":["list","add","update","remove","promote","plan_summary_get"],"description":"list reads the checklist; add, update, remove and promote change it; plan_summary_get reads the session's plan summary, which is written with the 'plan_summary' of add or update."},"id":{"type":"string","description":"Item id from a previous list; required by remove and promote, optional for update (an update without id only rewrites the plan summary)."},"title":{"type":"string","description":"Item title for add, or the new title for update; for promote the group title when it should differ from the item title."},"status":{"type":"string","enum":["pending","in_progress","paused","done"],"description":"New status for update."},"note":{"type":"string","description":"Short note for add or update."},"group":{"type":"string","description":"Title of the plan group an added step belongs to: an existing group with that title is reused, a missing one is created. Without group the item joins the loose queue."},"commit_subject":{"type":"string","description":"Commit subject line, in the repo's commit style; the item title when absent. Update only; an empty string clears it."},"summary":{"type":"string","description":"What the step changed. Update only; an empty string clears it."},"verification":{"type":"string","description":"How the step was verified (tests run, checks made); required for a step that changed code. Update only; an empty string clears it."},"plan_summary":{"type":"string","description":"The plan summary, with Summary, Changes and Testing sections; it becomes the PR description. add: required when this session has no summary yet and the item goes into a group. update: rewrites the summary, with or without id."},"after_id":{"type":"string","description":"Insert a new item right after this item of the same layer (the same group, or the loose queue); default appends."}},"required":["operation"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"operation":{"type":"string","enum":["list","add","update","remove","promote","plan_summary_get"],"description":"list reads the checklist; add, update, remove and promote change it; plan_summary_get reads the session's plan summary, which is written with the 'planSummary' of add or update."},"id":{"type":"string","description":"Item id from a previous list; required by remove and promote, optional for update (an update without id only rewrites the plan summary)."},"title":{"type":"string","description":"Item title for add, or the new title for update; for promote the group title when it should differ from the item title."},"status":{"type":"string","enum":["pending","in_progress","paused","done"],"description":"New status for update."},"note":{"type":"string","description":"Short note for add or update."},"group":{"type":"string","description":"Title of the plan group an added step belongs to: an existing group with that title is reused, a missing one is created. Without group the item joins the loose queue."},"commitSubject":{"type":"string","description":"Commit subject line, in the repo's commit style; the item title when absent. Update only; an empty string clears it."},"summary":{"type":"string","description":"What the step changed. Update only; an empty string clears it."},"verification":{"type":"string","description":"How the step was verified (tests run, checks made); required for a step that changed code. Update only; an empty string clears it."},"planSummary":{"type":"string","description":"The plan summary, with Summary, Changes and Testing sections; it becomes the PR description. add: required when this session has no summary yet and the item goes into a group. update: rewrites the summary, with or without id."},"afterId":{"type":"string","description":"Insert a new item right after this item of the same layer (the same group, or the loose queue); default appends."}},"required":["operation"],"additionalProperties":false}""";
 
     private const string Description =
         "Read and update this session's shared checklist (plan groups + loose user queue) and plan summary. Operations: `list`, `add`, `update`, `remove`, `promote`, `plan_summary_get`. "
-        + "`add` with `group` adds a step to that group (creating it if missing) and REQUIRES `plan_summary` (plan summary: `## Summary`, `## Changes`, `## Testing`) on the session's first grouped `add` when no summary exists yet; without `group` adds to the loose queue. `promote` turns a loose item into a group before adding its steps. "
+        + "`add` with `group` adds a step to that group (creating it if missing) and REQUIRES `planSummary` (plan summary: `## Summary`, `## Changes`, `## Testing`) on the session's first grouped `add` when no summary exists yet; without `group` adds to the loose queue. `promote` turns a loose item into a group before adding its steps. "
         + "At most one step is `in_progress` (starting one returns any previous one to `pending`). `in_progress` and `paused` never commit. "
-        + "Setting `done` commits this session's uncommitted changes as that step (`commit_subject` in repo style from `git_log`, `summary` as commit body and PR plan text, `verification` stored on step/PR only); if the commit fails, the step stays `done` — fix and set `done` again. "
-        + "When step review is enabled, marking a code-changing step `done` requires: (1) an approving `request_review` (`step_id`, without `paths`) matching current worktree content, (2) non-empty real `verification`, and (3) zero open `blocking`/`major` review findings (`review_comment_resolve`). Reopening a `done` step clears its approval. "
+        + "Setting `done` commits this session's uncommitted changes as that step (`commitSubject` in repo style from `git_log`, `summary` as commit body and PR plan text, `verification` stored on step/PR only); if the commit fails, the step stays `done` — fix and set `done` again. "
+        + "When step review is enabled, marking a code-changing step `done` requires: (1) an approving `request_review` (`stepId`, without `paths`) matching current worktree content, (2) non-empty real `verification`, and (3) zero open `blocking`/`major` review findings (`review_comment_resolve`). Reopening a `done` step clears its approval. "
         + "When plan approval is enabled, starting or reopening a grouped step before approval is refused once per step (retry goes through; opening the pull request from the app always enforces approval); write the summary + steps, tell the user the plan awaits approval in the plan panel, and end the turn (do not use `ask_user`).";
 
     private readonly ITodoStore store;
@@ -112,12 +112,12 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             title = JsonArguments.OptionalText(root, "title");
             status = JsonArguments.OptionalString(root, "status");
             note = JsonArguments.OptionalString(root, "note");
-            afterId = JsonArguments.OptionalText(root, "after_id");
+            afterId = JsonArguments.OptionalText(root, "afterId");
             group = JsonArguments.OptionalString(root, "group");
-            commitSubject = JsonArguments.OptionalString(root, "commit_subject");
+            commitSubject = JsonArguments.OptionalString(root, "commitSubject");
             summary = JsonArguments.OptionalString(root, "summary");
             verification = JsonArguments.OptionalString(root, "verification");
-            text = JsonArguments.OptionalString(root, "plan_summary");
+            text = JsonArguments.OptionalString(root, "planSummary");
         }
         catch (JsonException exception)
         {
@@ -293,7 +293,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             && await store.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false) is null)
         {
             return new ToolResult(
-                $"{Name} add into a group requires 'plan_summary' while this session has no plan summary (Summary, Changes and Testing sections): the summary and the first step are written together.",
+                $"{Name} add into a group requires 'planSummary' while this session has no plan summary (Summary, Changes and Testing sections): the summary and the first step are written together.",
                 IsError: true);
         }
 
@@ -303,7 +303,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             : null;
 
         // Summary first, item second: an add that then fails leaves "a summary and no step", which is harmless and lets the
-        // retry go without 'plan_summary'.
+        // retry go without 'planSummary'.
         var summaryNote = string.Empty;
         if (!string.IsNullOrWhiteSpace(text))
         {
@@ -311,7 +311,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             summaryNote = $"\nPlan summary saved ({summary.Text.Length} characters).";
         }
 
-        // The store owns the layer rules (the group belongs to the session, after_id sits in the same layer); a mismatch
+        // The store owns the layer rules (the group belongs to the session, afterId sits in the same layer); a mismatch
         // surfaces as an ArgumentException and comes back as the tool's "failed" result.
         var item = await store.AddAsync(new TodoAddRequest(sessionId, title, note, afterId, target?.Id, TodoOrigin.Agent), ct)
             .ConfigureAwait(false);
@@ -375,7 +375,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             }
 
             return string.IsNullOrWhiteSpace(text)
-                ? new ToolResult($"{Name} update requires the 'id' of an item, or a non-empty 'plan_summary' for the plan summary.", IsError: true)
+                ? new ToolResult($"{Name} update requires the 'id' of an item, or a non-empty 'planSummary' for the plan summary.", IsError: true)
                 : await PlanSummarySetAsync(sessionId, text, ct).ConfigureAwait(false);
         }
 
@@ -383,7 +383,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             && string.IsNullOrWhiteSpace(text))
         {
             return new ToolResult(
-                $"{Name} update requires 'title', 'status', 'note', 'commit_subject', 'summary', 'verification' or 'plan_summary'.",
+                $"{Name} update requires 'title', 'status', 'note', 'commitSubject', 'summary', 'verification' or 'planSummary'.",
                 IsError: true);
         }
 
@@ -663,7 +663,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
     {
         if (string.IsNullOrWhiteSpace(text))
         {
-            return new ToolResult($"{Name} requires a non-empty 'plan_summary' for the plan summary.", IsError: true);
+            return new ToolResult($"{Name} requires a non-empty 'planSummary' for the plan summary.", IsError: true);
         }
 
         var summary = await store.SetPlanSummaryAsync(sessionId, text, ct).ConfigureAwait(false);
@@ -687,40 +687,32 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
     private static ToolResult NotInSession(string id) =>
         new($"No todo item '{id}' in this session.", IsError: true);
 
-    /// <summary>One list line: <c>  2. [in_progress] t_bbb title [commit abcdef0]</c>, its note and step fields below.</summary>
+    /// <summary>One list line: <c>  2. t_bbb title · in_progress · commit abcdef0</c>, its note and step fields below.</summary>
     private static void AppendStep(StringBuilder builder, int position, TodoItem item)
     {
-        builder.Append("  ").Append(position).Append(". [").Append(StatusName(item.Status)).Append("] ")
-            .Append(item.Id).Append(' ').Append(item.Title);
+        builder.Append("  ").Append(position).Append(". ").Append(item.Id).Append(' ').Append(item.Title)
+            .Append(" · ").Append(StatusName(item.Status));
         if (!string.IsNullOrWhiteSpace(item.CommitId))
         {
-            builder.Append(" [commit ").Append(item.CommitId.AsSpan(0, Math.Min(ShortCommitLength, item.CommitId.Length))).Append(']');
+            builder.Append(" · commit ").Append(item.CommitId.AsSpan(0, Math.Min(ShortCommitLength, item.CommitId.Length)));
         }
         else if (!string.IsNullOrWhiteSpace(item.CommitError))
         {
-            builder.Append(" [commit failed: ");
+            builder.Append(" · commit failed: ");
             AppendCompact(builder, item.CommitError, ListErrorLimit);
-            builder.Append(']');
         }
 
         AppendField(builder, "note", item.Note);
-        AppendField(builder, "commit_subject", item.CommitSubject);
+        AppendField(builder, "commitSubject", item.CommitSubject);
         AppendField(builder, "summary", item.Summary);
         AppendField(builder, "verification", item.Verification);
         builder.Append('\n');
     }
 
-    /// <summary>The one-line echo of an update: <c>[x] #id title — note</c>, with neither step fields nor commit details.</summary>
+    /// <summary>The one-line echo of an update: <c>title · status — note</c>, with neither step fields nor commit details.</summary>
     private static void AppendItemLine(StringBuilder builder, TodoItem item)
     {
-        builder.Append(item.Status switch
-        {
-            TodoStatus.Done => "[x] ",
-            TodoStatus.InProgress => "[~] ",
-            TodoStatus.Paused => "[-] ",
-            _ => "[ ] ",
-        });
-        builder.Append('#').Append(item.Id).Append(' ').Append(item.Title);
+        builder.Append(item.Title).Append(" · ").Append(StatusName(item.Status));
         if (!string.IsNullOrWhiteSpace(item.Note))
         {
             builder.Append(" — ").Append(item.Note);

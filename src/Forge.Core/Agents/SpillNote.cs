@@ -1,4 +1,5 @@
 using System.Globalization;
+using Forge.Abstractions;
 using System.Text;
 
 namespace Forge.Core.Agents;
@@ -13,7 +14,10 @@ namespace Forge.Core.Agents;
 /// </summary>
 public static class SpillNote
 {
-    private const string Prefix = "[truncated: kept ";
+    /// <summary>The fact marker's own opening, so render and parse cannot drift: <c>[--- truncated · kept </c>. It is this
+    /// pair of first parts, not the bare word <c>truncated</c>, that names a spill receipt: a nested answer's own cut note
+    /// inside a command's output opens with the same word, and only this full prefix tells the two apart.</summary>
+    internal const string Prefix = HarnessMarkers.FactStart + "truncated" + HarnessMarkers.FactSeparator + "kept ";
     private const string ArtifactMarker = "full text: artifact '";
     private const string OfMarker = " of ";
 
@@ -24,18 +28,19 @@ public static class SpillNote
     public static string Render(string artifactId, int keptHead, int keptTail, int totalChars, int totalLines, int nextOffset)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(artifactId);
-        var text = new StringBuilder(192);
-        text.Append(Prefix).Append(Number(keptHead)).Append(" + ").Append(Number(keptTail))
-            .Append(OfMarker).Append(Number(totalChars)).Append(" characters · ")
-            .Append(Number(totalLines)).Append(" lines · ")
-            .Append(ArtifactMarker).Append(artifactId).Append("' · next: ")
-            .Append(NextCall(artifactId, nextOffset)).Append(']');
-        return text.ToString();
+        // The five parts go through the one renderer rather than being concatenated here: the marker's own brackets and
+        // separators have a single spelling, and the content is folded to one line like any other fact's.
+        return HarnessMarkers.FactJoin(
+            "truncated",
+            "kept " + Number(keptHead) + " + " + Number(keptTail) + OfMarker + Number(totalChars) + " characters",
+            Number(totalLines) + " lines",
+            ArtifactMarker + artifactId + "'",
+            "next: " + NextCall(artifactId, nextOffset));
     }
 
     /// <summary>The call the note tells the model to send; printed verbatim so it can be copied instead of reasoned out.</summary>
     private static string NextCall(string artifactId, int offset) => string.Concat(
-        "read_artifact {\"artifact_id\":\"",
+        "read_artifact {\"artifactId\":\"",
         artifactId,
         "\",\"offset\":",
         offset.ToString(CultureInfo.InvariantCulture),

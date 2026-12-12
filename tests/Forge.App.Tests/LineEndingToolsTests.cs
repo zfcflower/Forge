@@ -51,8 +51,8 @@ public sealed class LineEndingToolsTests : IDisposable
             new EditTool(),
             Context(),
             ("path", "crlf.cs"),
-            ("old_string", "alpha\nbeta"),
-            ("new_string", "ALPHA\nBETA"));
+            ("oldString", "alpha\nbeta"),
+            ("newString", "ALPHA\nBETA"));
 
         Assert.False(result.IsError, result.Content);
         Assert.Contains("replaced 1 occurrence", result.Content);
@@ -71,8 +71,8 @@ public sealed class LineEndingToolsTests : IDisposable
             new EditTool(),
             Context(),
             ("path", "crlf.cs"),
-            ("old_string", "beta\n"),
-            ("new_string", "BETA\n"));
+            ("oldString", "beta\n"),
+            ("newString", "BETA\n"));
 
         Assert.False(result.IsError, result.Content);
         // The LF view folds `\r\n` into one newline, so the match covers the CR and the LF: replacing it leaves no stray
@@ -90,8 +90,8 @@ public sealed class LineEndingToolsTests : IDisposable
             new EditTool(),
             Context(),
             ("path", "classic-mac.txt"),
-            ("old_string", "one\ntwo"),
-            ("new_string", "ONE\nTWO"));
+            ("oldString", "one\ntwo"),
+            ("newString", "ONE\nTWO"));
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal(Utf8.GetBytes("ONE\nTWO\rthree\r"), File.ReadAllBytes(path));
@@ -107,11 +107,11 @@ public sealed class LineEndingToolsTests : IDisposable
             new EditTool(),
             Context(),
             ("path", "crlf.cs"),
-            ("old_string", "alpha\nBETA"),
-            ("new_string", "x"));
+            ("oldString", "alpha\nBETA"),
+            ("newString", "x"));
 
         Assert.True(result.IsError);
-        Assert.Contains("no match for old_string", result.Content);
+        Assert.Contains("no match for oldString", result.Content);
         Assert.Equal(original, File.ReadAllText(path));
     }
 
@@ -125,8 +125,8 @@ public sealed class LineEndingToolsTests : IDisposable
             new EditTool(),
             Context(),
             ("path", "repeat.txt"),
-            ("old_string", "a\nb"),
-            ("new_string", "x"));
+            ("oldString", "a\nb"),
+            ("newString", "x"));
 
         Assert.True(result.IsError);
         Assert.Contains("occurs 2 times", result.Content);
@@ -135,7 +135,7 @@ public sealed class LineEndingToolsTests : IDisposable
     }
 
     [Fact]
-    public async Task An_old_string_of_a_bare_carriage_return_matches_the_file_and_leaves_its_other_bytes()
+    public async Task An_oldString_of_a_bare_carriage_return_matches_the_file_and_leaves_its_other_bytes()
     {
         const string original = "alpha\r\nbeta\r\n";
         var path = Make("crlf.cs", original);
@@ -144,12 +144,12 @@ public sealed class LineEndingToolsTests : IDisposable
             new EditTool(),
             Context(),
             ("path", "crlf.cs"),
-            ("old_string", "\r"),
-            ("new_string", string.Empty),
-            ("replace_all", true));
+            ("oldString", "\r"),
+            ("newString", string.Empty),
+            ("replaceAll", true));
 
         // No longer refused for being ambiguous: the payload is read in the LF view, where a carriage return is a line break,
-        // so it matches both breaks and takes the whole of each with it - exactly what `old_string: "\n"` does to an LF file.
+        // so it matches both breaks and takes the whole of each with it - exactly what `oldString: "\n"` does to an LF file.
         Assert.False(result.IsError, result.Content);
         Assert.Equal("alphabeta", File.ReadAllText(path));
     }
@@ -200,8 +200,8 @@ public sealed class LineEndingToolsTests : IDisposable
             new EditTool(),
             Context(),
             ("path", "bom-crlf.cs"),
-            ("old_string", "var x = 1;"),
-            ("new_string", "var x = 2;"));
+            ("oldString", "var x = 1;"),
+            ("newString", "var x = 2;"));
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal([.. bom, .. Utf8.GetBytes("// 中文注释\r\nvar x = 2;\r\n")], File.ReadAllBytes(path));
@@ -219,8 +219,8 @@ public sealed class LineEndingToolsTests : IDisposable
             new EditTool(),
             Context(),
             ("path", "bom-lf.cs"),
-            ("old_string", "var x = 1;"),
-            ("new_string", "var x = 2;"));
+            ("oldString", "var x = 1;"),
+            ("newString", "var x = 2;"));
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal([.. bom, .. Utf8.GetBytes("// 中文注释\nvar x = 2;\n")], File.ReadAllBytes(path));
@@ -252,8 +252,8 @@ public sealed class LineEndingToolsTests : IDisposable
             new EditTool(),
             Context(),
             ("path", "no-bom.cs"),
-            ("old_string", "var x = 1;"),
-            ("new_string", "var x = 2;"));
+            ("oldString", "var x = 1;"),
+            ("newString", "var x = 2;"));
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal(Utf8.GetBytes("var x = 2;\n"), File.ReadAllBytes(path));
@@ -270,8 +270,8 @@ public sealed class LineEndingToolsTests : IDisposable
             new EditTool(),
             Context(),
             ("path", "empty-after-edit.txt"),
-            ("old_string", "only line"),
-            ("new_string", string.Empty));
+            ("oldString", "only line"),
+            ("newString", string.Empty));
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal(bom, File.ReadAllBytes(path));

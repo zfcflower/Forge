@@ -84,7 +84,7 @@ public static class PlanApproval
     {
         PlanApprovalState.NoSummary =>
             "The plan has no summary yet, so there is nothing for the user to approve.\n"
-            + "Write it with the 'plan_summary' of the first todo add into a group (Summary, Changes and Testing sections), put every step of the plan into that group, then tell the user the plan waits for approval in the plan panel and end your turn. Do not use ask_user to ask for it; the user's approval or rejection reaches you as their next message.",
+            + "Write it with the 'planSummary' of the first todo add into a group (Summary, Changes and Testing sections), put every step of the plan into that group, then tell the user the plan waits for approval in the plan panel and end your turn. Do not use ask_user to ask for it; the user's approval or rejection reaches you as their next message.",
         PlanApprovalState.Pending =>
             "The plan is waiting for the user's approval: the plan summary or its steps changed since the last approval, or it was never approved.\n"
             + "Tell the user the plan is waiting for approval in the plan panel and end your turn. Do not use ask_user to ask for it; the user's approval or rejection reaches you as their next message.",
@@ -102,7 +102,7 @@ public static class PlanApproval
     public static string Status(PlanApprovalState state) => state switch
     {
         PlanApprovalState.NoSummary =>
-            "plan approval is required and there is no summary yet: no step can start - write it with the 'plan_summary' of an add into a group, then tell the user the plan waits for approval in the plan panel and end your turn (do not use ask_user for it).",
+            "plan approval is required and there is no summary yet: no step can start - write it with the 'planSummary' of an add into a group, then tell the user the plan waits for approval in the plan panel and end your turn (do not use ask_user for it).",
         PlanApprovalState.Pending =>
             "plan approval is required and the plan is not approved: no step can start - tell the user the plan waits for approval in the plan panel and end your turn (do not use ask_user for it).",
         PlanApprovalState.Approved =>

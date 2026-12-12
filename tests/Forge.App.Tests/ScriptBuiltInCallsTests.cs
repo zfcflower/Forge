@@ -71,7 +71,7 @@ public sealed class ScriptBuiltInCallsTests
             new CodeExecutionOptions());
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("[result]\ncut at 32000", result.Content);
+        Assert.Equal("[--- result ---]\ncut at 32000", result.Content);
     }
 
     // forge-script-runtime/R6: the facade's JSON helpers are reached as `Tools.Json<T>(...)`, i.e. through an *instance*
@@ -90,7 +90,7 @@ public sealed class ScriptBuiltInCallsTests
             []);
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("[result]\n1|2|3", result.Content);
+        Assert.Equal("[--- result ---]\n1|2|3", result.Content);
     }
 
     // forge-script-runtime/R6
@@ -106,34 +106,34 @@ public sealed class ScriptBuiltInCallsTests
             var found = await Grep("retryPolicy", path: "src", regex: true, totalChars: 4000);
             var positional = await Grep("Retry", "src", "*.cs", true, false, 2);
             var around = await Read("src/a.cs", offset: 3, limit: 40);
-            var files = await Find("*.cs", "src", 3, 50);
+            var files = await Find("*.cs", "src", 3, 4000);
             var built = await Shell("dotnet build", workdir: "src");
             var page = await WebFetch("https://example.com/docs", maxChars: 5000);
             var results = await WebSearch("script tool surface", limit: 7);
-            var entries = await Ls("src", 1);
+            var entries = await Ls("src", 2000);
             return edited + "|" + listed;
             """,
             host,
             [Declared("edit"), Declared("shell"), Declared("grep"), Declared("read"), Declared("find"), Declared("web_fetch"), Declared("web_search"), Declared("ls")]);
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("[result]\nedit ok|shell ok", result.Content);
+        Assert.Equal("[--- result ---]\nedit ok|shell ok", result.Content);
         Assert.Equal(
             [
-                ("edit", """{"path":"src/a.cs","old_string":"maxAttempts: 3","new_string":"maxAttempts: 5"}"""),
-                ("edit", """{"path":"src/b.cs","old_string":"x","new_string":"y","replace_all":true}"""),
-                ("shell", """{"command":"dotnet test","timeout_seconds":120}"""),
-                ("grep", """{"pattern":"retryPolicy","path":"src","regex":true,"total_chars":4000}"""),
-                // Positions follow the grep schema (pattern, path, glob, regex, case_sensitive, context, ...).
-                ("grep", """{"pattern":"Retry","path":"src","glob":"*.cs","regex":true,"case_sensitive":false,"context":2}"""),
+                ("edit", """{"path":"src/a.cs","oldString":"maxAttempts: 3","newString":"maxAttempts: 5"}"""),
+                ("edit", """{"path":"src/b.cs","oldString":"x","newString":"y","replaceAll":true}"""),
+                ("shell", """{"command":"dotnet test","timeoutSeconds":120}"""),
+                ("grep", """{"pattern":"retryPolicy","path":"src","regex":true,"totalChars":4000}"""),
+                // Positions follow the grep schema (pattern, path, glob, regex, caseSensitive, context, ...).
+                ("grep", """{"pattern":"Retry","path":"src","glob":"*.cs","regex":true,"caseSensitive":false,"context":2}"""),
                 ("read", """{"path":"src/a.cs","offset":3,"limit":40}"""),
                 // The appended calls prove the new parameters travel under the tool's own names, and that the optionals
-                // the script did not give (shell timeout_seconds here) are absent from the JSON.
-                ("find", """{"glob":"*.cs","path":"src","depth":3,"limit":50}"""),
+                // the script did not give (shell timeoutSeconds here) are absent from the JSON.
+                ("find", """{"glob":"*.cs","path":"src","depth":3,"totalChars":4000}"""),
                 ("shell", """{"command":"dotnet build","workdir":"src"}"""),
-                ("web_fetch", """{"url":"https://example.com/docs","max_chars":5000}"""),
+                ("web_fetch", """{"url":"https://example.com/docs","maxChars":5000}"""),
                 ("web_search", """{"query":"script tool surface","limit":7}"""),
-                ("ls", """{"path":"src","depth":1}"""),
+                ("ls", """{"path":"src","totalChars":2000}"""),
             ],
             host.Calls);
     }
@@ -158,8 +158,8 @@ public sealed class ScriptBuiltInCallsTests
         Assert.DoesNotContain("Tools.CallJson", text, StringComparison.Ordinal);
     }
 
-    // forge-script-runtime/R6: one vocabulary, in the same order. Every helper parameter is the camelCase form of its
-    // tool's schema property at the same position; a renamed parameter (the old `oldText`) or a swapped pair turns this red.
+    // forge-script-runtime/R6: one vocabulary, in the same order. Every helper parameter is its tool's schema property name
+    // verbatim at the same position; a renamed parameter or a swapped pair turns this red.
     [Fact]
     public void Every_one_line_call_takes_the_schema_names_of_its_tool()
     {
@@ -183,7 +183,7 @@ public sealed class ScriptBuiltInCallsTests
                 .Select(static property => property.Name)
                 .ToArray();
             var parameters = method.GetParameters()
-                .Select(static parameter => Snake(parameter.Name!))
+                .Select(static parameter => parameter.Name!)
                 .ToArray();
 
             if (!parameters.SequenceEqual(properties, StringComparer.Ordinal))
@@ -194,24 +194,6 @@ public sealed class ScriptBuiltInCallsTests
         }
 
         Assert.True(gaps.Count == 0, string.Join("; ", gaps));
-
-        // The one naming rule the helpers follow: the schema's name in camelCase (`old_string` -> `oldString`, `max-per` is
-        // not a shape). Written here so a helper renamed to a different word fails the comparison above.
-        static string Snake(string name)
-        {
-            var text = new System.Text.StringBuilder(name.Length + 4);
-            foreach (var character in name)
-            {
-                if (char.IsUpper(character) && text.Length > 0)
-                {
-                    text.Append('_');
-                }
-
-                text.Append(char.ToLowerInvariant(character));
-            }
-
-            return text.ToString();
-        }
     }
 
     /// <summary>
@@ -233,8 +215,8 @@ public sealed class ScriptBuiltInCallsTests
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal(
-            "[result]\ndone\n\n[log output block 1 · new string('a', 30_000)]\n" + new string('a', 30_000)
-            + "\n\n[log output block 2 · \"tail\"]\ntail",
+            "[--- result ---]\ndone\n\n[--- log 1 · new string('a', 30_000) ---]\n" + new string('a', 30_000)
+            + "\n\n[--- log 2 · \"tail\" ---]\ntail",
             result.Content);
     }
 
@@ -261,9 +243,9 @@ public sealed class ScriptBuiltInCallsTests
         Assert.False(result.IsError, result.Content);
         Assert.True(result.Content.Length <= options.MaxResultChars, result.Content.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
         Assert.Contains("result truncated", result.Content, StringComparison.Ordinal);
-        Assert.StartsWith("[result]\n", result.Content, StringComparison.Ordinal);
+        Assert.StartsWith("[--- result ---]\n", result.Content, StringComparison.Ordinal);
         Assert.EndsWith(
-            "\n[log output block 1 · \"first line\"]\nfirst line\n\n[log output block 2 · \"tail\"]\ntail",
+            "\n[--- log 1 · \"first line\" ---]\nfirst line\n\n[--- log 2 · \"tail\" ---]\ntail",
             result.Content,
             StringComparison.Ordinal);
     }
@@ -291,10 +273,10 @@ public sealed class ScriptBuiltInCallsTests
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal(
-            "[result]\nok\n\n"
-            + "[log output block 1 · #1 read src/a.cs]\nanswer 1\n\n"
-            + "[log output block 2 · second + \"!\"]\nanswer 2!\n\n"
-            + "[log output block 3 · \"step done\"]\nstep done",
+            "[--- result ---]\nok\n\n"
+            + "[--- log 1 · #1 read src/a.cs ---]\nanswer 1\n\n"
+            + "[--- log 2 · second + \"!\" ---]\nanswer 2!\n\n"
+            + "[--- log 3 · \"step done\" ---]\nstep done",
             result.Content);
     }
 
@@ -316,14 +298,14 @@ public sealed class ScriptBuiltInCallsTests
             []);
 
         Assert.False(folded.IsError, folded.Content);
-        Assert.Equal("[result]\nok\n\n[log output block 1 · \"first\" + \"second\"]\nfirstsecond", folded.Content);
+        Assert.Equal("[--- result ---]\nok\n\n[--- log 1 · \"first\" + \"second\" ---]\nfirstsecond", folded.Content);
 
         var literal = new string('a', 130);
         var cut = await RunAsync("Log(\"" + literal + "\");\nreturn \"ok\";", new RecordingHost(), []);
 
         Assert.False(cut.IsError, cut.Content);
         Assert.Equal(
-            "[result]\nok\n\n[log output block 1 · \"" + new string('a', 119) + "…]\n" + literal,
+            "[--- result ---]\nok\n\n[--- log 1 · \"" + new string('a', 119) + "… ---]\n" + literal,
             cut.Content);
     }
 
@@ -360,7 +342,7 @@ public sealed class ScriptBuiltInCallsTests
             host,
             [Declared("echo")]);
         Assert.False(valueResult.IsError, valueResult.Content);
-        Assert.Equal("[result]\necho ok", valueResult.Content);
+        Assert.Equal("[--- result ---]\necho ok", valueResult.Content);
         Assert.Equal([("echo", """{"x":7}""")], host.Calls);
 
         var voidResult = await RunWithCompilerAsync(
@@ -369,7 +351,7 @@ public sealed class ScriptBuiltInCallsTests
             host,
             []);
         Assert.False(voidResult.IsError, voidResult.Content);
-        Assert.Equal("[result]\nnull\n\n[log output block 1 · \"side-effect\"]\nside-effect", voidResult.Content);
+        Assert.Equal("[--- result ---]\nnull\n\n[--- log 1 · \"side-effect\" ---]\nside-effect", voidResult.Content);
     }
 
     // forge-script-runtime/R6
@@ -405,7 +387,7 @@ public sealed class ScriptBuiltInCallsTests
             });
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("[result]\n{\"tag\":\"first\"}|{\"tag\":\"queued\"}", result.Content);
+        Assert.Equal("[--- result ---]\n{\"tag\":\"first\"}|{\"tag\":\"queued\"}", result.Content);
     }
 
     private sealed class GatedHost(TaskCompletionSource firstEntered, TaskCompletionSource releaseFirst) : IHostFacade

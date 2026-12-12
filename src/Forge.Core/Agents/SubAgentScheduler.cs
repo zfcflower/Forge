@@ -146,7 +146,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
     /// <summary>
     /// Children a <c>reuse: false</c> spawn created - an automation's child. Its run is not the parent conversation's work,
-    /// so the scheduler never hands it a later <c>spawn_agent</c> task on its own; an explicit <c>resume_id</c> still can.
+    /// so the scheduler never hands it a later <c>spawn_agent</c> task on its own; an explicit <c>resumeId</c> still can.
     /// </summary>
     private readonly HashSet<string> notReusable = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> counters = new(StringComparer.Ordinal);
@@ -693,6 +693,13 @@ public sealed class SubAgentScheduler : ISubAgentControl
         "This session stopped while the background sub-agent was starting, so it was not run.",
         IsError: true);
 
+    /// <summary>The receipt's reason line for a child that ended without any text of its own.</summary>
+    private const string EndedWithoutTextReason = "the sub-agent ended without any text";
+
+    /// <summary>What a run that finished with a blank answer reads as: an error the receipt names, never a completed run with an empty report.</summary>
+    private static string EndedWithoutText(string id) =>
+        $"Sub-agent '{id}' ended without any text: it produced nothing to report. Start it again, or give it a narrower task.";
+
     /// <summary>
     /// The run itself, once an instance has been acquired: drive it, hand any leftover interjections to the store, and free the
     /// instance for the next turn. Shared by the tool's spawn (which never waits) and by the caller that waits for its result - a
@@ -710,6 +717,16 @@ public sealed class SubAgentScheduler : ISubAgentControl
         try
         {
             var outcome = await DriveAsync(instance, ChatMessage.User(task), task, sink, parentId, watch, ct, captureCheckpoint: true).ConfigureAwait(false);
+            // A run that finished with no text of its own is a failure the receipt names: the run's own finished event already went
+            // out as Completed (the drive itself was ordinary), so the error lives in the outcome the caller reads, not in a
+            // re-classified event.
+            if (!outcome.Stopped && !outcome.IsError && string.IsNullOrWhiteSpace(outcome.Text))
+            {
+                var reason = EndedWithoutText(instance.Id);
+                sink.Emit(new AgentFailed(instance.Id, EndedWithoutTextReason));
+                return new SubAgentOutcome(instance.Id, reason, IsError: true) { Reason = EndedWithoutTextReason };
+            }
+
             return reused ? outcome with { Resumed = true } : outcome;
         }
         catch (OperationCanceledException)

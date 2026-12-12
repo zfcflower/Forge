@@ -258,7 +258,7 @@ internal sealed class TurnPins
             }
 
             var builder = new StringBuilder(totalNoteChars + (notes.Count * 24) + 32);
-            builder.Append("[pinned for this turn]");
+            builder.Append(HarnessMarkers.Fact("pinned for this turn"));
             for (var index = 0; index < notes.Count; index++)
             {
                 var note = notes[index];
@@ -344,7 +344,7 @@ internal sealed class TurnPins
 
 /// <summary>
 /// Pins critical working context for the duration of the current turn: concise working notes carried in the transient
-/// dynamic tail (always at the recency edge, zero prefix-cache impact), or in-turn tool results (by <c>call_id</c> or
+/// dynamic tail (always at the recency edge, zero prefix-cache impact), or in-turn tool results (by <c>callId</c> or
 /// <c>seq</c>) exempted from <see cref="TurnResultElision"/>. Turn-scoped only: everything clears when the turn ends.
 /// </summary>
 public sealed class PinContextTool : ITool
@@ -352,13 +352,13 @@ public sealed class PinContextTool : ITool
     public const string Name = "pin_context";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"operation":{"type":"string","enum":["pin","unpin","clear","list"],"description":"Operation: pin (default), unpin, clear (remove all pins of this turn), or list."},"key":{"type":"string","description":"Short label for a working note pinned in the live tail for this turn (or to unpin). Updating an existing key replaces it."},"content":{"type":"string","description":"Concise text to keep pinned in view for this turn (at most 8 notes, 8,000 characters total across all notes)."},"seq":{"type":"integer","description":"Stored message sequence number from this turn to exempt from in-turn elision/collapse (or to unpin)."},"call_id":{"type":"string","description":"Tool call id from this turn whose tool result message should be exempted from in-turn elision/collapse (or unpinned)."}},"additionalProperties":false}""";
+        """{"type":"object","properties":{"operation":{"type":"string","enum":["pin","unpin","clear","list"],"description":"Operation: pin (default), unpin, clear (remove all pins of this turn), or list."},"key":{"type":"string","description":"Short label for a working note pinned in the live tail for this turn (or to unpin). Updating an existing key replaces it."},"content":{"type":"string","description":"Concise text to keep pinned in view for this turn (at most 8 notes, 8,000 characters total across all notes)."},"seq":{"type":"integer","description":"Stored message sequence number from this turn to exempt from in-turn elision/collapse (or to unpin)."},"callId":{"type":"string","description":"Tool call id from this turn whose tool result message should be exempted from in-turn elision/collapse (or unpinned)."}},"additionalProperties":false}""";
 
     public ToolDefinition Definition { get; } = new(
         Name,
         "Pin critical working context for the current turn only (cleared when the turn ends, never persisted). " +
         "Use `key` + `content` to keep a concise fact, constraint or table pinned in view at the end of every request in this turn " +
-        "(up to 8 notes, 8,000 chars total), or pass `call_id` / `seq` from this turn to exempt a key tool result from in-turn " +
+        "(up to 8 notes, 8,000 chars total), or pass `callId` / `seq` from this turn to exempt a key tool result from in-turn " +
         "elision and collapse (up to 8 seqs, 24,000 chars protected; hard window overflow still wins if needed).",
         SchemaJson);
 
@@ -401,7 +401,7 @@ public sealed class PinContextTool : ITool
                 seq = parsedSeq;
             }
 
-            callId = JsonArguments.OptionalText(root, "call_id");
+            callId = JsonArguments.OptionalText(root, "callId");
         }
         catch (Exception exception) when (exception is JsonException or OverflowException or FormatException or InvalidOperationException)
         {
@@ -428,7 +428,7 @@ public sealed class PinContextTool : ITool
     {
         if (key is null && seq is null && callId is null)
         {
-            return new ToolResult("pin_context unpin requires 'key', 'seq', or 'call_id'.", IsError: true);
+            return new ToolResult("pin_context unpin requires 'key', 'seq', or 'callId'.", IsError: true);
         }
 
         var pins = instance.TryTurnPins;
@@ -444,7 +444,7 @@ public sealed class PinContextTool : ITool
             var found = instance.FindToolResultSeq(callId);
             if (found is null)
             {
-                callIdOutcome = $"No tool result with call_id '{callId}' exists in this turn.";
+                callIdOutcome = $"No tool result with callId '{callId}' exists in this turn.";
             }
             else if (found.Value <= 0)
             {
@@ -453,7 +453,7 @@ public sealed class PinContextTool : ITool
             else if (resolvedSeq is { } explicitSeq && explicitSeq != found.Value)
             {
                 return new ToolResult(
-                    string.Create(CultureInfo.InvariantCulture, $"Conflicting targets: call_id '{callId}' has seq {found.Value}, not {explicitSeq}."),
+                    string.Create(CultureInfo.InvariantCulture, $"Conflicting targets: callId '{callId}' has seq {found.Value}, not {explicitSeq}."),
                     IsError: true);
             }
             else
@@ -493,7 +493,7 @@ public sealed class PinContextTool : ITool
 
         if (!hasNote && seq is null && callId is null)
         {
-            return new ToolResult("pin_context requires either 'key' + 'content', or 'seq' / 'call_id'.", IsError: true);
+            return new ToolResult("pin_context requires either 'key' + 'content', or 'seq' / 'callId'.", IsError: true);
         }
 
         long? targetSeq = seq;
@@ -502,7 +502,7 @@ public sealed class PinContextTool : ITool
             var found = instance.FindToolResultSeq(callId);
             if (found is null)
             {
-                return new ToolResult($"No tool result with call_id '{callId}' exists in this turn.", IsError: true);
+                return new ToolResult($"No tool result with callId '{callId}' exists in this turn.", IsError: true);
             }
 
             if (found.Value <= 0)
@@ -515,7 +515,7 @@ public sealed class PinContextTool : ITool
             if (targetSeq is { } explicitSeq && explicitSeq != found.Value)
             {
                 return new ToolResult(
-                    string.Create(CultureInfo.InvariantCulture, $"Conflicting targets: call_id '{callId}' has seq {found.Value}, not {explicitSeq}."),
+                    string.Create(CultureInfo.InvariantCulture, $"Conflicting targets: callId '{callId}' has seq {found.Value}, not {explicitSeq}."),
                     IsError: true);
             }
 

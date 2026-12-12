@@ -82,6 +82,13 @@ public sealed class ReviewRunner
 {
     internal const string ReviewerKind = "Reviewer";
 
+    /// <summary>
+    /// The refusal a tool answers when the reviewer itself asks for another review: nesting would spend tokens reviewing
+    /// reviews until the depth limit ends it. Both ways a model starts a review answer with this one sentence.
+    /// </summary>
+    public const string NestedReviewRefusal =
+        "A review cannot ask for another review: the Reviewer is read-only and reports findings to the agent that asked. Report what you found instead.";
+
     private const string ResultSeparator = "\n\n---\n\n";
 
     private readonly SubAgentScheduler scheduler;
@@ -136,6 +143,94 @@ public sealed class ReviewRunner
 
     /// <summary>Whether a finished step review's findings are stored as review comments at all (the tool's start line says so).</summary>
     public bool RecordsFindings => findingWriter is not null;
+
+    /// <summary>
+    /// The request a review of the session's current work runs with: the branch plus the uncommitted tree, no step, so no
+    /// ledger entry and no gate to answer. It is the one construction path both model-facing ways of starting such a
+    /// review share - <c>request_review</c> without <c>stepId</c> and a <c>spawn_agent</c> that names the reviewer kind -
+    /// so the two cannot drift into reading different change sets or recording different conclusions.
+    /// </summary>
+    /// <param name="context">The session asking for the review; the change set is read in its working directory.</param>
+    /// <param name="parentAgentId">The agent the reviewer is spawned under, which is what its report names as the parent.</param>
+    /// <param name="sink">Fallback destination of the reviewer's events; the host's session seam takes them first when it has one.</param>
+    /// <param name="intent">What the change is supposed to do: the tool's <c>intent</c> argument, or the task text a spawn handed over.</param>
+    /// <param name="focus">What the caller wants concentrated on; null leaves the reviewer undirected.</param>
+    /// <param name="againstBase">Commit or ref to review against; null means the repository's default branch.</param>
+    /// <param name="paths">Limits the change set to these paths; null or empty means the whole change set.</param>
+    public static ReviewRunRequest BranchReview(
+        ToolContext context,
+        string parentAgentId,
+        IAgentEventSink sink,
+        string intent,
+        string? focus = null,
+        string? againstBase = null,
+        IReadOnlyList<string>? paths = null)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentException.ThrowIfNullOrWhiteSpace(parentAgentId);
+        ArgumentNullException.ThrowIfNull(sink);
+        ArgumentException.ThrowIfNullOrWhiteSpace(intent);
+        return new ReviewRunRequest
+        {
+            Brief = new ReviewBrief(intent, Focus: focus),
+            ChangeSet = new ReviewChangeSetRequest
+            {
+                WorkingDirectory = context.WorkingDirectory,
+                SessionId = context.SessionId,
+                Base = againstBase,
+                Paths = paths ?? [],
+            },
+            Step = null,
+            // A review without a step binds nothing: there is no gate to answer, so the worktree fingerprint the step
+            // path takes would be a probe nobody reads. This is the binding rule of request_review's no-step path.
+            BindToTree = false,
+            Context = context,
+            ParentAgentId = parentAgentId,
+            Sink = sink,
+        };
+    }
+
+    /// <summary>
+    /// The line a model reads while a review it started runs: which reviewer is reading what, that the verdict arrives
+    /// later as a session-reply message, and how to stop it. One text for both ways a model starts a review, so neither
+    /// caller's wording can drift from the other's; the step's own two lines stay with the caller that knows the step.
+    /// </summary>
+    public string StartText(ReviewRunResult started, TodoItem? step)
+    {
+        ArgumentNullException.ThrowIfNull(started);
+        var changeSet = started.ChangeSet!;
+        var builder = new StringBuilder(320);
+        builder.Append("Review started: Reviewer '").Append(started.AgentId).Append("' (session ").Append(started.ChildSessionId)
+            .Append(") is reading ");
+        if (string.IsNullOrWhiteSpace(changeSet.HeadCommit))
+        {
+            builder.Append("the change set (HEAD is unknown)");
+        }
+        else
+        {
+            builder.Append(changeSet.Files.Count == 1 ? "1 file" : changeSet.Files.Count + " files")
+                .Append(" at ").Append(ReviewPackageText.ShortSha(changeSet.HeadCommit));
+            if (!string.IsNullOrWhiteSpace(changeSet.Base))
+            {
+                builder.Append(" against ").Append(ReviewPackageText.ShortSha(changeSet.Base));
+            }
+        }
+
+        builder.Append(". It runs in the background, so there is no verdict yet: its findings and the verdict line arrive later as a ")
+            .Append("session-reply message in this conversation, and you can keep working meanwhile (subagent_stop '")
+            .Append(started.AgentId).Append("' ends it).");
+        if (step is not null)
+        {
+            builder.Append("\nStep #").Append(step.Id)
+                .Append(" cannot be marked done before that report is here: the completion gate reads the verdict from it.");
+            if (RecordsFindings)
+            {
+                builder.Append("\nIts findings land as review comments of this session (the review panel, review_comments), so each one can be resolved or pushed back like any other.");
+            }
+        }
+
+        return builder.ToString();
+    }
 
     /// <summary>
     /// Runs one review to the point where it either has a reviewer reading in the background or has already answered. The
@@ -479,19 +574,12 @@ public sealed class ReviewRunner
                     .Append("The review was stopped before it finished, so it has no verdict and is not an approval: ask for another review before relying on it.")
                     .Append(ResultSeparator)
                     .Append(RequestReviewVerdict.Clamp(outcome.Text))
-                    .Append(outcome.AgentId.Length > 0 ? "\n\n[agent_id: " + outcome.AgentId + "]" : string.Empty)
+                    .Append(outcome.AgentId.Length > 0 ? "\n" + HarnessMarkers.Fact("agentId: " + outcome.AgentId) : string.Empty)
                     .ToString();
             }
 
-            if (string.IsNullOrWhiteSpace(outcome.Text))
-            {
-                const string empty = "The reviewer returned no text; nothing was reviewed.";
-                await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, empty)
-                    .ConfigureAwait(false);
-                ended();
-                NotifyCompleted(context, step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, empty);
-                return empty;
-            }
+            // A reviewer that ends with no text now arrives as an error outcome from the scheduler, which fails the run
+            // ("ended without any text") instead of completing it; the error branch above is where that lands.
 
             var verdict = RequestReviewVerdict.Parse(outcome.Text);
 
@@ -543,7 +631,7 @@ public sealed class ReviewRunner
 
             if (package.DiffCut)
             {
-                builder.Append("\nnote: the diff was cut and the reviewer was told how to read the rest with git_diff.");
+                builder.Append('\n').Append(HarnessMarkers.Fact("diff cut · the reviewer was told how to read the rest with git_diff"));
             }
 
             var round = step is not null && ledger is not null ? ledger.Rounds(context.SessionId, step.Id) : 0;
@@ -552,7 +640,7 @@ public sealed class ReviewRunner
                 .Append(RequestReviewVerdict.Clamp(outcome.Text));
             if (outcome.AgentId.Length > 0)
             {
-                builder.Append("\n\n[agent_id: ").Append(outcome.AgentId).Append(']');
+                builder.Append('\n').Append(HarnessMarkers.Fact("agentId: " + outcome.AgentId));
             }
 
             if (findingsNote is { } note)

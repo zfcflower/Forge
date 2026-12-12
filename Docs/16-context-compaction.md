@@ -14,11 +14,11 @@
 
 [稳定前缀]  # System → # Artifacts → # 全局/项目 Agent → # Role
 [工具定义]  固定段 → 条件段 → 外部段（字节稳定）
-[图例]      [managed context] …turn: <n> is the ledger turn number…   ← 每请求一次，请求的第一条（不在视图里）
+[图例]      <system-reminder>managed context: …</system-reminder>   ← 每请求一次，请求的第一条（不在视图里）
 [历史区]    ← 每回合开头由 turn_ledger 重建；下面这些块字节稳定
-    [compacted: turns 1–30 · seq 1–18640 · 30 turns · body not in context]  ← 折叠块（若有）：正文不在上下文里
-    retrieve: read_session {"scope":"turns","from_turn":1,"to_turn":30}
-    originals: read_session {"from_seq":1,"to_seq":18640}
+    [--- compacted: turns 1–30 · seq 1–18640 · 30 turns · body not in context ---]  ← 折叠块（若有）：正文不在上下文里
+    [--- retrieve: read_session {"scope":"turns","fromTurn":1,"toTurn":30} ---]
+    [--- originals: read_session {"fromSeq":1,"toSeq":18640} ---]
 
     user:      修复登录跳转                                ← 一轮 = 三条消息：任务（user）
     assistant: 修好了：401 现在会回跳到原页面。      ← 就是模型那一轮的回复，原样，不改写、不加标题、不裁剪
@@ -59,7 +59,7 @@
 
 | 你要什么 | 用什么 | 参数从哪来 |
 |---|---|---|
-| 某几轮的 **entry 原文**（托管上下文本身） | `read_session`（`scope: turns`） | 折叠块的 `retrieve:` 行直接给出 `from_turn`/`to_turn`；一次最多 50 轮，装不下就按条目边界分页并在末尾给 `next` 指针 |
+| 某几轮的 **entry 原文**（托管上下文本身） | `read_session`（`scope: turns`） | 折叠块的 `retrieve:` 行直接给出 `fromTurn`/`toTurn`；一次最多 50 轮，装不下就按条目边界分页并在末尾给 `next` 指针 |
 | 某轮的**原始消息与工具输出** | `read_session`（`scope: messages`，默认） | entry 收据里的 `seq` 字段、或折叠块的 `originals:` 行；头行回显轮号，按条目边界分页（budget 与转存阈值同值，默认 32,000 字符）并给 `next` 指针，一次回答硬上限 200,000 字符 |
 | 按关键词找哪一轮说过什么 | `search_session`（`scope: turns`） | 查 `turn_ledger` 的 FTS 索引（task + 回复）；命中行是 `turn 3 · seq 7-9 · 0.83: 片段`，拿到轮号与 seq 就能接上面两个入口 |
 | 按关键词找哪条原始消息 | `search_session`（`scope: messages`，默认） | 命中行给 seq、score 与片段，拿 seq 就能用 `read_session` 取回整条 |
@@ -68,14 +68,14 @@
 链子连起来是这样：
 
 ```
-折叠块  --retrieve-->  read_session {"scope":"turns","from_turn":…,"to_turn":…}  -->  那几轮的 entry 原文
-entry   --seq-->       read_session {"from_seq":…,"to_seq":…}     -->  原始消息（user/assistant/tool）
+折叠块  --retrieve-->  read_session {"scope":"turns","fromTurn":…,"toTurn":…}  -->  那几轮的 entry 原文
+entry   --seq-->       read_session {"fromSeq":…,"toSeq":…}     -->  原始消息（user/assistant/tool）
 工具结果 --artifact id--> read_artifact(id, offset 行, limit 行, column) -->  超长输出的全文（负数 offset 从末尾数；单行超窗时用 column 续读）
 ```
 
 **为什么可以放心折**：折叠不删任何东西，只改变"这一次请求带多少历史"。折叠块里两样东西保证不失忆——轮区间（模型按轮思考，`retrieve:` 按它取回 entry）与 seq 区间（不可变指针，`originals:` 按它取回原始消息）。
 
-**分页与取回的边界**：读工具按**条目边界**分页——一次装不下 budget 就在边界停下，末尾附一条可直接照抄的 `next` 指针（`next read_session {"scope":"turns","from_turn":N}` / `next read_session {"from_seq":N}`），绝不静默截断，也绝不把一条 entry 切成两半。单条条目自身就超过 budget 时**整体返回该条并停下**，随后由循环转存成 artifact——所以任何内容都有路可取回，不存在"拒绝后取不回"的形态。
+**分页与取回的边界**：读工具按**条目边界**分页——一次装不下 budget 就在边界停下，末尾附一条可直接照抄的 `next` 指针（`next read_session {"scope":"turns","fromTurn":N}` / `next read_session {"fromSeq":N}`），绝不静默截断，也绝不把一条 entry 切成两半。单条条目自身就超过 budget 时**整体返回该条并停下**，随后由循环转存成 artifact——所以任何内容都有路可取回，不存在"拒绝后取不回"的形态。
 
 **三个量，同一种单位（字符）**：转存阈值是用户可配的 4,000–256,000（默认 32,000，设置页可调），也是 `read`/`grep` 分页与 `read_artifact` 窗口共用的 budget（`OutputBudget`）；`read_session` 另有一次回答 200,000 字符的硬上限。数字不可互换。
 
@@ -98,7 +98,7 @@ entry   --seq-->       read_session {"from_seq":…,"to_seq":…}     -->  原�
 
 - **一轮一个问题**：现在模型读历史是按轮的 entry，不是逐条消息。需要过程细节时必须显式 `read_session`（`messages` scope）——这是设计意图（先看结论再决定要不要回原文），但意味着"随手翻旧消息"要两次调用。
 - **长回答在请求视图里也是完整的**：回复不再被裁剪——剪短的 assistant 消息是模型**没写过的过去**，它分不出哪条残缺，只会按首尾把中间补完并当真。篇幅由生成侧管（结论先行、文档型产出落 `reports/`、正文不再粘一遍），历史预算由折叠管（按轮折、折叠块只留指针），`read_session`（`turns` scope）仍是折掉那一轮的取回入口。代价：一条超长回复会在它未折叠的每一轮里实打实地占着它的字节（不再有“每轮省几百字符”那笔账）。
-- **长回合靠轮内收缩、钉选与 Meter 留在窗口里**：一轮没有请求数上限，折叠又够不着正在进行的这一轮。过回合内线（或提供商判超长）时，先优先收回**确定已过期**的旧大结果（已被改写/重读的 `read`、同命令重跑前的失败 `shell`），仍在线上再把其余旧大结果与大调用参数换成「指针」（`shell`/`grep` 注记保留命令、退出码、尾行或模式/行数摘要），最后才把最早的若干步整体换成一条 `read_session` 区间注记；最新的批次（先保 4 批，4 批本身放不下再降到 2、1）与存储里的原文都不动，零模型调用。模型可用 `pin_context` 在本轮内钉选关键便签（入动态尾，总计 ≤ 8,000 字符）或按 `seq`/`call_id` 豁免指定结果免于收缩（≤ 24,000 字符，硬溢出时可突破以保窗），轮末自动清空不落库；步数 ≥ 10、上下文达可用预算 50% 或已发生收缩时，动态尾还会附一行轻量 Meter 反馈水位、步数与耗时。提供商拒绝时若写明了窗口，这个 Agent 实例此后按它算预算，不再撞同一堵墙（只在内存里，重开会话后重新从目录窗口开始）。规则见 forge-core-loop「轮内收缩」「轮内钉选」「轮内轻量 Meter」「轮内溢出」。
+- **长回合靠轮内收缩、钉选与 Meter 留在窗口里**：一轮没有请求数上限，折叠又够不着正在进行的这一轮。过回合内线（或提供商判超长）时，先优先收回**确定已过期**的旧大结果（已被改写/重读的 `read`、同命令重跑前的失败 `shell`），仍在线上再把其余旧大结果与大调用参数换成「指针」（`shell`/`grep` 注记保留命令、退出码、尾行或模式/行数摘要），最后才把最早的若干步整体换成一条 `read_session` 区间注记；最新的批次（先保 4 批，4 批本身放不下再降到 2、1）与存储里的原文都不动，零模型调用。模型可用 `pin_context` 在本轮内钉选关键便签（入动态尾，总计 ≤ 8,000 字符）或按 `seq`/`callId` 豁免指定结果免于收缩（≤ 24,000 字符，硬溢出时可突破以保窗），轮末自动清空不落库；步数 ≥ 10、上下文达可用预算 50% 或已发生收缩时，动态尾还会附一行轻量 Meter 反馈水位、步数与耗时。提供商拒绝时若写明了窗口，这个 Agent 实例此后按它算预算，不再撞同一堵墙（只在内存里，重开会话后重新从目录窗口开始）。规则见 forge-core-loop「轮内收缩」「轮内钉选」「轮内轻量 Meter」「轮内溢出」。
 - **撞窗口时折得更狠**：回合内被 provider 判超长时，折叠降到**只留最新 1 轮**（普通折叠仍按设置的 N 轮），折完重发一次；折不动才以原错误失败。
 - **每轮一次重建**：回合开始时一次 `turn_ledger.ListLiveAsync` + 渲染（已折叠的行不读文本列；`Forge.Bench` 的 `turnledger.reload`，500 轮、490 轮已折叠：改前 p50 25.6 ms、3.79 MB/次，改后 5.7 ms、0.52 MB/次，同一台机器同一次会话内先后测；`agentloop.dynamic` 只覆盖请求构造路径）。换来的是"同进程与重开标签看到同一份历史"。
 - **旧会话**：功能上线前的库没有 ledger 行，继续走 `summaries` 摘要视图 + 原始尾部；新会话不再写摘要。

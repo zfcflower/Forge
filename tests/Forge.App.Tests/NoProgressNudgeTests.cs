@@ -25,8 +25,8 @@ public sealed class NoProgressNudgeTests
         var rows = ToolRows(session.Tab);
         Assert.Equal(5, rows.Count);
         Assert.EndsWith(
-            "\n[harness: the last 3 steps brought nothing new - searches that matched nothing, or calls repeating earlier ones "
-            + "with the same results. Change the approach, or answer with what you have: one more step like these ends the turn.]",
+            "\n<system-reminder>the last 3 steps brought nothing new - searches that matched nothing, or calls repeating earlier ones "
+            + "with the same results. Change the approach, or answer with what you have: one more step like these ends the turn.</system-reminder>",
             rows[3].Result,
             StringComparison.Ordinal);
         Assert.DoesNotContain("[harness:", rows[2].Result, StringComparison.Ordinal);
@@ -66,7 +66,7 @@ public sealed class NoProgressNudgeTests
             if (call <= 20)
             {
                 yield return new MessageCompleted(
-                    new ChatMessage(MessageRole.Assistant, [new ToolCallBlock($"c{call}", "read_session", """{"from_seq":1,"to_seq":1}""")]),
+                    new ChatMessage(MessageRole.Assistant, [new ToolCallBlock($"c{call}", "read_session", """{"fromSeq":1,"toSeq":1}""")]),
                     TokenUsage.Empty,
                     StopReason.ToolUse);
                 yield break;

@@ -117,7 +117,7 @@ public static class HandoverSummary
             var text = MessageJson.ExtractFullText(message);
             if (text.Length > MaxMessageChars)
             {
-                text = string.Concat(text.AsSpan(0, MaxMessageChars), "…");
+                text = text[..MaxMessageChars];
             }
 
             var line = string.Concat(MessageJson.RoleName(message.Role), ": ", text);
@@ -136,7 +136,7 @@ public static class HandoverSummary
         builder.Append("# Conversation\n\n");
         if (omitted)
         {
-            builder.Append("[earlier messages omitted for length]\n");
+            builder.Append(HarnessMarkers.Fact("earlier messages omitted for length")).Append('\n');
         }
 
         foreach (var line in lines)

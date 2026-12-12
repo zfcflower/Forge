@@ -36,33 +36,24 @@ public sealed class FindToolOutputTests : IDisposable
     }
 
     [Fact]
-    public async Task Ls_stops_at_its_own_limit_and_says_how_to_see_the_rest()
+    public async Task Ls_stops_at_its_entry_guard_and_says_how_to_see_the_rest()
     {
         for (var index = 1; index <= 5; index++)
         {
             Make($"f{index}.txt");
         }
 
+        // The entry guard is memory, not an argument: with no `limit` to send, the listing still stops at the guard and says
+        // what it left out, and the only way to the rest is narrowing.
         var result = await new ListTool(new ToolOptions { ListMaxEntries = 4 }).InvokeAsync(
-            new ToolCall("call", "ls", """{"limit":2}"""),
+            new ToolCall("call", "ls", """{"path":"."}"""),
             new ToolContext("session", workspace),
             CancellationToken.None);
 
         Assert.False(result.IsError, result.Content);
-        // Two entries named, three left, and the way to see them - the sentence forge-io promises for ls.
         Assert.Equal(
-            ["f f1.txt", "f f2.txt", "… (truncated: showing 2 of 5 entries; raise limit or narrow path)"],
+            ["f f1.txt", "f f2.txt", "f f3.txt", "f f4.txt", "[--- truncated · showing 4 of 5 entries · narrow path ---]"],
             result.Content.Split('\n'));
-
-        // Above the session's cap the clamp is printed, and the truncation line stops pointing at a value it already exceeded.
-        var capped = await new ListTool(new ToolOptions { ListMaxEntries = 4 }).InvokeAsync(
-            new ToolCall("call", "ls", """{"limit":999}"""),
-            new ToolContext("session", workspace),
-            CancellationToken.None);
-
-        Assert.False(capped.IsError, capped.Content);
-        Assert.Contains("… (truncated: showing 4 of 5 entries; narrow path; the limit is already at its ceiling)", capped.Content);
-        Assert.Contains("limit 999 requested, capped at 4", capped.Content);
     }
 
 
@@ -94,14 +85,22 @@ public sealed class FindToolOutputTests : IDisposable
         Make("b.md");
         Make("c.md");
 
-        var lines = (await FindAsync(("glob", "*.md"), ("limit", 2))).Split('\n');
+        // The entry guard is memory, not an argument: no `limit` is left to send, so the listing stops at the guard and the
+        // only way to the rest is narrowing the glob.
+        var result = await new FindTool(new ToolOptions { FindMaxResults = 2 }).InvokeAsync(
+            new ToolCall("call", "find", """{"glob":"*.md"}"""),
+            new ToolContext("session", workspace),
+            CancellationToken.None);
+
+        Assert.False(result.IsError, result.Content);
+        var lines = result.Content.Split('\n');
 
         // Which two of the three come first is the file system's walk order, not the tool's promise (its description says
         // "in walk order"): the truncated listing showing two of them, naming the total and telling how to see the rest is.
         Assert.Equal(3, lines.Length);
         Assert.Equal(2, lines[..2].Distinct(StringComparer.Ordinal).Count());
         Assert.All(lines[..2], line => Assert.Contains(line, SearchedFileNames));
-        Assert.Equal("… (truncated: showing 2 of 3 entries; raise limit or narrow glob)", lines[2]);
+        Assert.Equal("[--- truncated · showing 2 of 3 entries · narrow glob ---]", lines[2]);
     }
 
     [Fact]
@@ -114,11 +113,11 @@ public sealed class FindToolOutputTests : IDisposable
             Make(new string('p', 37) + index.ToString("00", System.Globalization.CultureInfo.InvariantCulture) + ".txt");
         }
 
-        var lines = (await FindAsync(("glob", "*.txt"), ("total_chars", 1_000))).Split('\n');
+        var lines = (await FindAsync(("glob", "*.txt"), ("totalChars", 1_000))).Split('\n');
 
         Assert.Equal(19, lines.Length);
         Assert.Equal(
-            "… (truncated: showing 18 of 25 entries; total_chars=1000 reached — raise total_chars or narrow glob)",
+            "[--- truncated · showing 18 of 25 entries · totalChars=1000 reached · raise totalChars or narrow glob ---]",
             lines[^1]);
     }
 
@@ -130,7 +129,7 @@ public sealed class FindToolOutputTests : IDisposable
             Make(new string('q', 30) + index.ToString("000", System.Globalization.CultureInfo.InvariantCulture));
         }
 
-        // No total_chars: the default is the session's inline budget, so 120 × 35 characters still fits and nothing is left out.
+        // No totalChars: the default is the session's inline budget, so 120 × 35 characters still fits and nothing is left out.
         var content = await FindAsync(("glob", "q*"));
 
         Assert.DoesNotContain("truncated", content);
@@ -147,7 +146,7 @@ public sealed class FindToolOutputTests : IDisposable
         }
 
         var result = await new ListTool().InvokeAsync(
-            new ToolCall("call", "ls", """{"total_chars":1000}"""),
+            new ToolCall("call", "ls", """{"totalChars":1000}"""),
             new ToolContext("session", workspace),
             CancellationToken.None);
 
@@ -156,7 +155,7 @@ public sealed class FindToolOutputTests : IDisposable
         // Each ls line is `f ` + the 43-character path = 45 characters, so 17 fit (17 × 46 = 782) where find fits 18.
         Assert.Equal(18, lines.Length);
         Assert.Equal(
-            "… (truncated: showing 17 of 25 entries; total_chars=1000 reached — raise total_chars or narrow path)",
+            "[--- truncated · showing 17 of 25 entries · totalChars=1000 reached · raise totalChars or narrow path ---]",
             lines[^1]);
     }
 
@@ -169,6 +168,6 @@ public sealed class FindToolOutputTests : IDisposable
 
         // A walk stops at the ceiling, and nothing in the listing can tell the reader that the tree went deeper: the ceiling
         // itself is the fact to report.
-        Assert.Equal(["a.md", "depth 100 requested, capped at 64"], lines);
+        Assert.Equal(["a.md", "[--- depth 100 requested · capped at 64 ---]"], lines);
     }
 }

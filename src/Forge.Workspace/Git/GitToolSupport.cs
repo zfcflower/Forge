@@ -335,15 +335,16 @@ internal static class UnifiedDiffText
             var next = Continuation.Next("read", Continuation.Arguments(
                 Continuation.Json("path", path),
                 Continuation.Json("offset", diff.Hunks.Sum(static hunk => hunk.Lines.Count) + 1)));
-            text.Append("… [truncated: ").Append(path)
-                .Append(" is larger than the untracked-file read limit; only the first part is shown · ")
-                .Append(next).Append("]\n");
+            text.Append(HarnessMarkers.FactJoin(
+                "truncated",
+                path + " is larger than the untracked-file read limit · only the first part is shown",
+                next)).Append('\n');
         }
 
         return text.ToString();
     }
 
-    /// <summary>One <c>--stat</c>-style line per file plus a count line, for the compact <c>stat_only</c> read.</summary>
+    /// <summary>One <c>--stat</c>-style line per file plus a count line, for the compact <c>statOnly</c> read.</summary>
     public static void AppendStat(StringBuilder text, IReadOnlyList<FileDiff> files)
     {
         ArgumentNullException.ThrowIfNull(text);

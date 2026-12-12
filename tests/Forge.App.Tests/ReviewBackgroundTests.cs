@@ -242,7 +242,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         Assert.NotNull(permit);
         using var scope = AgentScope.Enter(new Sink(), "main", permit!);
         var started = await tool.InvokeAsync(
-            new ToolCall("r1", RequestReviewTool.Name, """{"step_id":null,"intent":"Check change","base":null,"paths":null,"focus":null}"""),
+            new ToolCall("r1", RequestReviewTool.Name, """{"stepId":null,"intent":"Check change","base":null,"paths":null,"focus":null}"""),
             new ToolContext(Session, dir) { AgentId = "main" },
             ct);
 
@@ -261,7 +261,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         using var scope = AgentScope.Enter(new Sink(), "main", permit!);
         var context = new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" };
         return await tool.InvokeAsync(
-            new ToolCall("review", RequestReviewTool.Name, $$"""{"step_id":"{{stepId}}"}"""),
+            new ToolCall("review", RequestReviewTool.Name, $$"""{"stepId":"{{stepId}}"}"""),
             context,
             ct);
     }

@@ -213,6 +213,15 @@ public sealed class ProviderException(string message, bool retryable, int? statu
     public int? StatusCode { get; } = statusCode;
 
     /// <summary>
+    /// The request was sent and no response header arrived before the idle window ran out. Set by <c>HttpChatProvider</c> for this
+    /// failure only — never for a refused status, a dropped stream or a body read — because silence is the one outcome that says
+    /// nothing: the idle window is the whole request's allowance for it, not each attempt's, so the retry layer does not pay for
+    /// the same silence three times (that used to mean three full windows and a turn that still produced nothing). Every other
+    /// failure answered something, so it keeps its normal ladder.
+    /// </summary>
+    public bool HeaderTimeout { get; init; }
+
+    /// <summary>
     /// The usage windows the failed response reported, when it reported any. An exhausted quota is usually a 429 whose only
     /// machine-readable evidence is this reading, so the failure path keeps it.
     /// </summary>

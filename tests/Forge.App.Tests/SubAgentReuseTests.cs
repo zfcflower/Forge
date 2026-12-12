@@ -265,7 +265,7 @@ public sealed class SubAgentReuseTests
         Assert.True(scheduler.TryGetInstance(automation.AgentId, out _));
         Assert.True(scheduler.TryGetInstance(second.AgentId, out _));
 
-        // Explicit resume_id on an expired reusable child deterministically fails once its window has closed.
+        // Explicit resumeId on an expired reusable child deterministically fails once its window has closed.
         var resumeExpired = await Spawn(scheduler, "Worker", "Try to resume expired child.", resumeId: first.AgentId);
         Assert.True(resumeExpired.IsError);
 

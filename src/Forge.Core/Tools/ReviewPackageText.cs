@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Forge.Abstractions;
 
 namespace Forge.Core.Tools;
 
@@ -124,18 +125,14 @@ public static class ReviewPackageText
                 builder.Append('\n');
             }
 
-            if (cut)
+            if (cut || changeSet.DiffTruncated)
             {
-                builder.Append("[the diff was cut at ").Append(shown).Append(" of ").Append(diff.Length)
-                    .Append(" characters, so it is incomplete: read the rest with ");
-                AppendGitDiffHint(builder, changeSet, statOnly: false);
-                builder.Append("]\n");
-            }
-            else if (changeSet.DiffTruncated)
-            {
-                builder.Append("[the diff is incomplete: it was truncated before this package was built; read the rest with ");
-                AppendGitDiffHint(builder, changeSet, statOnly: false);
-                builder.Append("]\n");
+                var hint = new StringBuilder(160);
+                AppendGitDiffHint(hint, changeSet, statOnly: false);
+                builder.Append(HarnessMarkers.Fact(cut
+                        ? $"diff cut at {shown} of {diff.Length} characters · the rest is not in this package · next: {hint.ToString()}"
+                        : $"diff incomplete before this package was built · next: {hint.ToString()}"))
+                    .Append('\n');
             }
         }
 
@@ -224,9 +221,9 @@ public static class ReviewPackageText
 
         if (written < files.Count)
         {
-            builder.Append("... and ").Append(files.Count - written).Append(" more files (list them with ");
-            AppendGitDiffHint(builder, changeSet, statOnly: true);
-            builder.Append(")\n");
+            var hint = new StringBuilder(96);
+            AppendGitDiffHint(hint, changeSet, statOnly: true);
+            builder.Append(HarnessMarkers.Fact($"truncated · {files.Count - written} more files not listed · next: {hint.ToString()}")).Append('\n');
         }
     }
 
@@ -264,13 +261,13 @@ public static class ReviewPackageText
 
         if (statOnly)
         {
-            builder.Append("\"stat_only\": true");
+            builder.Append("\"statOnly\": true");
         }
 
         builder.Append('}');
         if (!statOnly)
         {
-            builder.Append(", adding paths to narrow it or \"stat_only\": true for the file list alone");
+            builder.Append(", adding paths to narrow it or \"statOnly\": true for the file list alone");
         }
 
         if (changeSet.SingleCommit)

@@ -80,13 +80,13 @@ public sealed class GrepToolOutputTests : IDisposable
 
         var cased = await RunAsync(("pattern", "Alpha"));
         Assert.Equal(
-            ["no matches", "scanned 1 file(s)", "`case_sensitive` is true (pass `case_sensitive: false` to ignore case)"],
+            ["no matches", "scanned 1 file(s)", "`caseSensitive` is true (pass `caseSensitive: false` to ignore case)"],
             cased.Content.Split('\n'));
 
         var lower = await RunAsync(("pattern", "beta"));
         Assert.Equal(["no matches", "scanned 1 file(s)"], lower.Content.Split('\n'));
 
-        var insensitive = await RunAsync(("pattern", "Alpha"), ("case_sensitive", false));
+        var insensitive = await RunAsync(("pattern", "Alpha"), ("caseSensitive", false));
         Assert.Equal(["a.txt:1:alpha"], insensitive.Content.Split('\n'));
     }
 
@@ -133,7 +133,7 @@ public sealed class GrepToolOutputTests : IDisposable
         Assert.Equal("a.txt-8-line8", lines2[0]);
         Assert.Equal("a.txt:13:needle", lines2[5]);
         Assert.Equal("a.txt-18-line18", lines2[10]);
-        Assert.Equal("context 10 requested, capped at 5", lines2[11]);
+        Assert.Equal("[--- context 10 requested · capped at 5 ---]", lines2[11]);
     }
 
     [Fact]
@@ -144,7 +144,7 @@ public sealed class GrepToolOutputTests : IDisposable
         var result = await RunAsync(("pattern", "needle"), ("limit", 1));
 
         Assert.Equal(
-            ["a.txt:1:needle", "… (truncated: showing 1 of 3 matching lines; raise limit or narrow with glob)"],
+            ["a.txt:1:needle", "[--- truncated · showing 1 of 3 matching lines · raise limit or narrow with glob ---]"],
             result.Content.Split('\n'));
     }
 
@@ -163,8 +163,8 @@ public sealed class GrepToolOutputTests : IDisposable
             [
                 "no matches",
                 "scanned 2 file(s)",
-                "1 file(s) skipped: larger than 8 bytes",
-                "1 file(s) skipped: binary",
+                "[--- 1 file(s) skipped: larger than 8 bytes ---]",
+                "[--- 1 file(s) skipped: binary ---]",
             ],
             Lines(result));
     }
@@ -176,29 +176,10 @@ public sealed class GrepToolOutputTests : IDisposable
         Make("b.txt", "hit three\n");
         Make("c.txt", "nothing");
 
-        var result = await RunAsync(("pattern", "hit"), ("files_only", true));
+        var result = await RunAsync(("pattern", "hit"), ("filesOnly", true));
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal(["a.txt: 2 matching lines", "b.txt: 1 matching line"], Lines(result));
-    }
-
-    [Fact]
-    public async Task Max_per_file_keeps_the_first_lines_of_each_file_and_says_what_it_left_out()
-    {
-        Make("a.txt", "hit 1\nhit 2\nhit 3\nhit 4\n");
-        Make("b.txt", "hit 5\n");
-
-        var result = await RunAsync(("pattern", "hit"), ("max_per_file", 2));
-
-        Assert.False(result.IsError, result.Content);
-        Assert.Equal(
-            [
-                "a.txt:1:hit 1",
-                "a.txt:2:hit 2",
-                "b.txt:1:hit 5",
-                "… (max_per_file=2: 2 matching line(s) left out)",
-            ],
-            Lines(result));
     }
 
     [Fact]
@@ -207,14 +188,14 @@ public sealed class GrepToolOutputTests : IDisposable
         Make("a.txt", string.Join('\n', Enumerable.Range(1, 5).Select(index => $"hit {index} {new string('x', 300)}")) + "\n");
         Make("b.txt", "hit last\n");
 
-        var result = await RunAsync(("pattern", "hit"), ("total_chars", 1000));
+        var result = await RunAsync(("pattern", "hit"), ("totalChars", 1000));
 
         var lines = Lines(result);
         Assert.False(result.IsError, result.Content);
         Assert.Contains("b.txt:1:hit last", lines);
         Assert.StartsWith("a.txt:1:hit 1 ", lines[0], StringComparison.Ordinal);
         Assert.DoesNotContain(lines, line => line.StartsWith("a.txt:5:", StringComparison.Ordinal));
-        Assert.EndsWith("more line(s) left out; raise total_chars or narrow with glob)", lines[^1], StringComparison.Ordinal);
+        Assert.EndsWith("more line(s) left out · raise totalChars or narrow with glob ---]", lines[^1], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -225,19 +206,33 @@ public sealed class GrepToolOutputTests : IDisposable
         var lines = Lines(await RunAsync(
             ("pattern", "needle"),
             ("limit", 50_000),
-            ("max_per_file", 50_000),
-            ("total_chars", 100_000),
+            ("totalChars", 100_000),
             ("context", 10)));
 
-        // Four capped budgets in one call: the answer still comes back, and every line says which value actually applied.
+        // Three capped budgets in one call: the answer still comes back, and every line says which value actually applied.
         // Refusing instead cost a turn each, which is what these lines replace.
         Assert.Equal(
             [
                 "a.txt:1:needle",
-                "limit 50000 requested, capped at 10000",
-                "max_per_file 50000 requested, capped at 10000",
-                "total_chars 100000 requested, capped at 32000",
-                "context 10 requested, capped at 5",
+                "[--- limit 50000 requested · capped at 10000 ---]",
+                "[--- totalChars 100000 requested · capped at 32000 ---]",
+                "[--- context 10 requested · capped at 5 ---]",
+            ],
+            lines);
+    }
+
+    [Fact]
+    public async Task A_total_budget_under_the_floor_is_raised_and_the_answer_says_so()
+    {
+        Make("a.txt", "needle\n");
+
+        // The tool can lift the number itself, so refusing it would only spend one of the model's turns.
+        var lines = Lines(await RunAsync(("pattern", "needle"), ("totalChars", 500)));
+
+        Assert.Equal(
+            [
+                "a.txt:1:needle",
+                "[--- totalChars 500 requested · raised to 1000 ---]",
             ],
             lines);
     }
@@ -254,8 +249,8 @@ public sealed class GrepToolOutputTests : IDisposable
 
         Assert.Equal(
             [
-                "a.js:1:" + new string('a', 500) + "… (+6 chars)",
-                "… (line a.js:1 cut at 500 chars; next: read {\"path\":\"a.js\",\"offset\":1,\"column\":500})",
+                "a.js:1:" + new string('a', 500),
+                "[--- line a.js:1 cut at 500 chars · 6 more chars not shown · next: read {\"path\":\"a.js\",\"offset\":1,\"column\":500} ---]",
             ],
             lines);
     }
@@ -284,8 +279,8 @@ public sealed class GrepToolOutputTests : IDisposable
 
         Assert.Equal(
             [
-                "a.js:1:" + string.Concat(Enumerable.Repeat("\U0001F600", 500)) + "… (+106 chars)",
-                "… (line a.js:1 cut at 500 chars; next: read {\"path\":\"a.js\",\"offset\":1,\"column\":500})",
+                "a.js:1:" + string.Concat(Enumerable.Repeat("\U0001F600", 500)),
+                "[--- line a.js:1 cut at 500 chars · 106 more chars not shown · next: read {\"path\":\"a.js\",\"offset\":1,\"column\":500} ---]",
             ],
             lines);
     }

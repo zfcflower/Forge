@@ -100,7 +100,9 @@ public sealed class WriteTool() : ToolBase("write", Description, Schema, ToolSid
                     // calls that read them.
                     return new ToolResult(
                         $"{Definition.Name}: '{display}' was read only in part. Use `edit` to change what you read, or read "
-                        + "the rest first: " + FileVersionCheck.Unread(context, display, path) + ".",
+                        + "the rest first: " + FileVersionCheck.Unread(context, display, path) + "."
+                        + "\n" + HarnessMarkers.Reminder(
+                            $"'{display}' was read only in part · read the rest, or change what you read with `edit` · do not overwrite it wholesale"),
                         IsError: true);
                 }
             }

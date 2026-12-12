@@ -136,7 +136,7 @@ public sealed class BackgroundSpawnTests : IDisposable
                 // back exactly the message, and the task the child was given is in it.
                 var spawn = await SpawnCallAsync(store, root.Id);
                 Assert.Contains(
-                    "任务: read_session {\"from_seq\":" + spawn.Seq + ",\"to_seq\":" + spawn.Seq + "}",
+                    "任务: read_session {\"fromSeq\":" + spawn.Seq + ",\"toSeq\":" + spawn.Seq + "}",
                     receipt.Text,
                     StringComparison.Ordinal);
                 Assert.Contains(
@@ -193,9 +193,6 @@ public sealed class BackgroundSpawnTests : IDisposable
             SessionReplyStatus.Completed,
             reason: null,
             promptSeq: 0,
-            changedFiles: 0,
-            addedLines: 0,
-            removedLines: 0,
             report: cut);
         Assert.StartsWith(SessionReplies.Marker, receipt, StringComparison.Ordinal);
         Assert.EndsWith(SessionReplies.CutNote, receipt, StringComparison.Ordinal);
@@ -447,9 +444,6 @@ public sealed class BackgroundSpawnTests : IDisposable
 
         public Task EndSessionTurnAsync(string sessionId, int turn, SessionReplyStatus status, string? reason, string workingDirectory, long lastSeq, CancellationToken ct) =>
             Task.CompletedTask;
-
-        public Task<SessionTurnChanges?> ReadChangesAsync(string sessionId, int turn, CancellationToken ct) =>
-            Task.FromResult<SessionTurnChanges?>(null);
 
         public Task<bool> DeliverReceiptAsync(string initiatorSessionId, string text, string? fromSessionId)
         {

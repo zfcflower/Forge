@@ -538,7 +538,7 @@ public sealed class WebSearchTool : ITool
             return Error("request failed: " + exception.Message);
         }
 
-        return new ToolResult(count.Note is { } capNote ? Format(results) + "\n" + capNote : Format(results));
+        return new ToolResult(count.Note is { } capNote ? Format(results) + "\n" + HarnessMarkers.Fact(capNote) : Format(results));
     }
 
     /// <summary>The numbered list: <c>1. title — url</c> then the snippet on an indented line.</summary>

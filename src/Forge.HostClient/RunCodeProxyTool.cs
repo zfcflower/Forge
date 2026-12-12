@@ -18,7 +18,7 @@ internal sealed class RunCodeProxyTool : ITool
     internal const string Name = "run_code";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"code":{"type":"string","description":"C# script body. Top-level await/var/return are allowed and the final expression is the result."},"timeout_seconds":{"type":"integer","minimum":1,"description":"Whole seconds of wall-clock budget for the whole script; a larger value is clamped to the maximum, and a run that hits it says so."}},"required":["code"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"code":{"type":"string","description":"C# script body. Top-level await/var/return are allowed and the final expression is the result."},"timeoutSeconds":{"type":"integer","minimum":1,"description":"Whole seconds of wall-clock budget for the whole script; a larger value is clamped to the maximum, and a run that hits it says so."}},"required":["code"],"additionalProperties":false}""";
 
     private readonly ExtensionHostClient client;
     private readonly IToolRegistry registry;
@@ -151,7 +151,7 @@ internal sealed class RunCodeProxyTool : ITool
                 return false;
             }
 
-            if (root.TryGetProperty("timeout_seconds", out var timeoutElement) &&
+            if (root.TryGetProperty("timeoutSeconds", out var timeoutElement) &&
                 timeoutElement.ValueKind != JsonValueKind.Null)
             {
                 if (timeoutElement.ValueKind != JsonValueKind.Number ||
@@ -159,7 +159,7 @@ internal sealed class RunCodeProxyTool : ITool
                     !double.IsFinite(seconds) ||
                     seconds <= 0)
                 {
-                    error = "'timeout_seconds' must be a positive number.";
+                    error = "'timeoutSeconds' must be a positive number.";
                     return false;
                 }
 
@@ -306,7 +306,7 @@ internal static class RunCodeDescription
     [
         ("""await Tools.Call("name", new { arg = 1 })""", "the tool's own text back; throws ToolCallException when the call fails or is denied"),
         ("""await Tools.Call<T>("name", new { arg = 1 })""", "the result deserialized into T"),
-        ("await Edit(path, oldString, newString)", "a held tool as one line (`Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`WebFetch`/`WebSearch`), returning the tool's own text as a `string` - no result object, so no `.Content` to read: the tool's own schema argument names in camelCase (`old_string` → `oldString`), positional and in schema order; the schema is in `Tools.Describe` or on the direct tool"),
+        ("await Edit(path, oldString, newString)", "a held tool as one line (`Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`WebFetch`/`WebSearch`), returning the tool's own text as a `string` - no result object, so no `.Content` to read: the tool's own schema argument names, positional and in schema order; the schema is in `Tools.Describe` or on the direct tool"),
         ("Tools.List()", "the names this script may call"),
         ("""Tools.Describe("name")""", "one tool's side effect, description and schema; snake_case tool name, synchronous"),
         ("Tools.Json<T>(jsonText)", "parse JSON text into T"),
@@ -348,12 +348,17 @@ internal static class RunCodeDescription
             text.Append("  ").Append(form.PadRight(SurfaceWidth)).Append(meaning).Append('\n');
         }
 
-        text.Append("  The last expression or a top-level `return` is the result; top-level `await`/`var` work; `Task.WhenAll(...)` runs calls in parallel. ")
+        text.Append("  The last expression or a top-level `return` is the result; top-level `await`/`var` work. ")
             .Append("A one-line helper exists for each held file and shell tool and for `WebFetch`/`WebSearch`, and every helper returns the tool's own text as a ")
             .Append("`string`: `var hits = await Grep(pattern: \"x\", path: \"src\");` leaves the text in `hits` - never an object, so there is no `.Content` to read. ")
-            .Append("Its arguments are the tool's own schema names in camelCase (`old_string` → `oldString`, `files_only` → `filesOnly`), positional and in schema order, optional ones omitted. ")
+            .Append("Its arguments are the tool's own schema argument names verbatim, positional and in schema order, optional ones omitted. ")
             .Append("Every other tool takes `Tools.Call` with the schema from `Tools.Describe` - `git_fetch`, `git_status`/`git_log` inside a chain (isolated, they are direct calls), MCP and plugin tools; ")
             .Append("array arguments (`copy`/`move`/`delete` multi-source) go through `Tools.Call` the same way.\n\n");
+        text.Append("Parallel: a helper starts its call the moment it is called, so independent calls belong in one round trip - start them, then await them together: ")
+            .Append("`var hitsCall = Grep(pattern: \"x\", path: \"src\"); var listCall = Ls(path: \"src\"); await Task.WhenAll(hitsCall, listCall); var (hits, listing) = (await hitsCall, await listCall);`. ")
+            .Append("`await` inside a `foreach` is one inner round trip per item, not a batch; `await Task.WhenAll(paths.Select(p => Read(path: p)))` is one round trip and keeps input order, so answer `i` belongs to `paths[i]`. ")
+            .Append("A call that needs another call's answer stays serial - that is a chain, not a fan-out, and parallelizing it is a compile error in spirit and a wrong result in practice. ")
+            .Append("The ceiling is the concurrent-inner-call number below: past it calls queue, they do not fail, and `Shell` commands serialize per workspace.\n");
         text.Append("Runtime: C# 15 on .NET 11 - LINQ, collections, `Task.Run`/`Task.WhenAll`, `System.Text.Json` (`JsonSerializer`, `JsonNode`), `Regex`, `Path`/`Uri`. ")
             .Append("No type declarations (`record`/`class`/`struct`): use tuples, dictionaries and anonymous types. ")
             .Append("Blocked at compile time: file/network/process APIs, reflection, `Environment`/`AppContext`/`AppDomain`, assembly loading, `Console`, ")
@@ -362,17 +367,17 @@ internal static class RunCodeDescription
             .Append(Seconds(options.DefaultTimeout))
             .Append(" s / max ")
             .Append(Seconds(options.MaxTimeout))
-            .Append(" s (`timeout_seconds`); max ")
+            .Append(" s (`timeoutSeconds`); max ")
             .Append(execution.MaxConcurrentToolCalls.ToString(CultureInfo.InvariantCulture))
             .Append(" concurrent inner calls; inner results cut at ")
             .Append(execution.MaxInnerResultChars.ToString(CultureInfo.InvariantCulture))
             .Append(" chars (a direct `Read`/`Grep` answers inside the session's own budget instead); long outputs (including `Log`) spill whole to an artifact up to ")
             .Append(execution.MaxResultChars.ToString(CultureInfo.InvariantCulture))
             .Append(" chars (head+tail inline, `read_artifact` for the rest).\n");
-        text.Append("Output: the result is `[result]` followed by the returned value, and every `Log(x)` appends one block - a header `[log output block N · …]` and then the value, N counting Log calls in print order. ")
+        text.Append("Output: the result is `[--- result ---]` followed by the returned value, and every `Log(x)` appends one block - a fact line `[--- log N · … ---]` and then the value, N counting Log calls in print order. ")
             .Append("The header names the call that produced the value (`#3 grep src`, the same number the ledger prints) when x is a tool result, and otherwise echoes your argument as written - so `Log(hits)` shows `hits`, while `Log(await Grep(...))` shows the call: log the call, or name the variable after it, when a reader must tell two similar results apart.\n");
         text.Append("Errors/ledger: any compile or unhandled runtime error aborts the script; failed or denied inner calls throw `ToolCallException` (catch to continue). ")
-            .Append("A run that calls tools ends with `[calls N total, M failed (#k)]` and one `#k name · outcome · subject — detail` line per call (failures always listed, up to 50 lines), then `[changed N files]` when the working tree changed. Cannot nest inside another script or plugin callback.\n");
+            .Append("A run that calls tools ends with a `[--- calls N total · M failed · D denied · R refused ---]` fact line (the parts that did not happen are omitted) and one `#k name · outcome · subject — detail` line per call (failures always listed, up to 50 lines), then `[--- changed N files ---]` when the working tree changed. Cannot nest inside another script or plugin callback.\n");
         text.Append("Never callable from a script: the harness's own tools (session, agent tree, code mode itself, retrieval), spec tools, `git_diff`, git write tools, review-comment tools and extension authoring tools.\n");
         return text.ToString();
     }
@@ -472,13 +477,10 @@ internal static class TextBounds
 
         return new StringBuilder(maxChars + 96)
             .Append(text, 0, maxChars)
-            .Append("\n[... ")
-            .Append(what)
-            .Append(" truncated: kept ")
-            .Append(maxChars)
-            .Append(" of ")
-            .Append(text.Length)
-            .Append(" chars]")
+            .Append('\n')
+            .Append(HarnessMarkers.FactJoin(
+                what + " truncated",
+                "kept " + maxChars + " of " + text.Length + " chars"))
             .ToString();
     }
 }

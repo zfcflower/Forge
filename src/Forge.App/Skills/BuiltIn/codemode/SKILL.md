@@ -38,12 +38,12 @@ Never callable inside `run_code` (always call directly if held):
 See `run_code`'s tool description for live limits and the one-line helpers. Every helper takes the tool's own schema argument names — `await Edit(path, oldString, newString)`, `await Shell(command, timeoutSeconds: 120)` — and returns the tool's own text as a `string` (assign it; there is no `.Content`), so `Tools.Describe("name")` is the one source for a call that is not obvious. Quick notes:
 - `var hits = await Grep(pattern: "ITool", path: "src")` puts the tool's text in `hits`; the same holds for `Read`, `Shell`, `WebFetch` and the rest — no result object, no `.Content`, no property to unwrap.
 - Use `Tools.Describe("tool_name")` (sync, no `await`) for schema/description; `await Tools.Call("name", new { ... })` for array arguments or non-helper tools; `Tools.Json<T>(text)` to parse JSON.
-- `Log(x)` appends one output block: a header naming it (`[log output block 3 · #2 grep src]` — the number the call ledger prints) and then x. The header names the call only when x is a tool result; otherwise it echoes the argument as written — `Log(hits)` shows `hits`, `Log(await Grep(...))` shows the call. Log the call (or a variable named after it) when two similar results must stay apart.
-- Any run that invokes tools ends with a `[calls N total, M failed (#k)]` ledger and one `#k name · outcome · subject — detail` line per call: the calls that did not succeed come first (`failed`/`denied`/`refused`), then the successful ones, up to 50 lines, and the header names the numbers that did not succeed. A call cut off by the run ending is listed too - it may have half-run.
+- `Log(x)` appends one output block: a header fact naming it (`[--- log 3 · #2 grep src ---]` — the number the call ledger prints) and then x. The header names the call only when x is a tool result; otherwise it echoes the argument as written — `Log(hits)` shows `hits`, `Log(await Grep(...))` shows the call. Log the call (or a variable named after it) when two similar results must stay apart.
+- Any run that invokes tools ends with a `[--- calls N total · M failed ---]` ledger and one `#k name · outcome · subject — detail` line per call: the calls that did not succeed come first (`failed`/`denied`/`refused`), then the successful ones, up to 50 lines, and the header gives the numbers that did not succeed. A call cut off by the run ending is listed too - it may have half-run.
 
 ## Landmines
 
-- `Read` returns the file's own text — no line numbers, no tool-written file-info line; a cut answer ends with `… [next: read {"path":"…","offset":N}]` and, when a line itself was cut, `line N truncated at col K`.
+- `Read` returns the file's own text — no line numbers, no tool-written file-info line; a cut answer ends with a `[--- next: read {"path":"…","offset":N} ---]` fact and, when a line itself was cut, `line N truncated at col K` in the same fact.
 - Whole-file `Write` over an existing file requires a prior `Read` (in this script or earlier); prefer `Edit`.
 - Failed/denied inner calls throw `ToolCallException` — catch it if the script should continue.
 - Non-trivial `Shell` commands serialize per workspace (`Task.WhenAll` queues them).
@@ -53,20 +53,28 @@ See `run_code`'s tool description for live limits and the one-line helpers. Ever
 
 ## Recipes
 
-**Inventory with `path:line`:**
+**Parallel by default** — independent calls go out together; `await` inside a `foreach` is one round trip per item:
+```csharp
+// Start every call, then await them as one batch. Answer i belongs to input i.
+var paths = new[] { "src/Forge.IO/SPEC.md", "src/Forge.Core/SPEC.md", "src/Forge.App/SPEC.md" };
+var texts = await Task.WhenAll(paths.Select(p => Read(path: p)));
+return string.Join('\n', texts.Select((t, i) => $"{paths[i]}: {t.AsSpan().Count('\n')} lines"));
+```
+
+**Inventory with `path:line`** — sort what has to be ordered, fan out only what is independent, parse spans not strings:
 ```csharp
 var hits = await Grep(": ITool", path: "src", glob: "*.cs");
 var at = Regex.Matches(hits, @"^([^\r\n:]+):(\d+):", RegexOptions.Multiline)
-    .Select(m => (Path: m.Groups[1].Value, Line: int.Parse(m.Groups[2].Value)))
-    .DistinctBy(x => (x.Path, x.Line));
-var rows = new List<string>();
-foreach (var (path, line) in at)
+    .Select(m => (Path: m.Groups[1].Value, Line: int.Parse(m.Groups[2].Value.AsSpan())))
+    .DistinctBy(x => (x.Path, x.Line))
+    .OrderBy(x => x.Path, StringComparer.Ordinal).ThenBy(x => x.Line)
+    .ToArray();
+var slices = await Task.WhenAll(at.Select(x => Read(x.Path, offset: x.Line, limit: 60)));
+return string.Join('\n', at.Select((x, i) =>
 {
-    var slice = await Read(path, offset: line, limit: 60);
-    var side = Regex.Match(slice, @"ToolSideEffect\.(\w+)");
-    rows.Add($"{path}:{line} {(side.Success ? side.Groups[1].Value : "?")}");
-}
-return string.Join('\n', rows.OrderBy(r => r, StringComparer.Ordinal));
+    var side = Regex.Match(slices[i], @"ToolSideEffect\.(\w+)");
+    return $"{x.Path}:{x.Line} {(side.Success ? side.Groups[1].Value : "?")}";
+}));
 ```
 
 **Edit then verify:**
@@ -77,12 +85,14 @@ var build = await Shell("dotnet build src/Retry");
 return build.Contains("0 Error", StringComparison.Ordinal) ? "built" : build;
 ```
 
-**Computed-offset fan-out:**
+**Computed-offset fan-out** — the offsets come from one call, the reads are independent, so they go out as one batch:
 ```csharp
 var hits = await Grep("ApprovalRequest", path: "src", glob: "*.cs");
 var per = Regex.Matches(hits, @"^([^\r\n:]+):(\d+):", RegexOptions.Multiline)
-    .GroupBy(m => m.Groups[1].Value).Take(8)
-    .Select(g => (Path: g.Key, Offset: Math.Max(1, int.Parse(g.First().Groups[2].Value) - 4)));
+    .GroupBy(m => m.Groups[1].Value)
+    .Take(8)
+    .Select(g => (Path: g.Key, Offset: Math.Max(1, int.Parse(g.First().Groups[2].Value.AsSpan()) - 4)))
+    .ToArray();
 var excerpts = await Task.WhenAll(per.Select(x => Read(x.Path, offset: x.Offset, limit: 20)));
 return string.Join("\n---\n", excerpts);
 ```

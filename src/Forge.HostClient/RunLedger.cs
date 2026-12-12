@@ -9,9 +9,10 @@ namespace Forge.HostClient;
 /// The inner calls of one <c>run_code</c> run, in the order they ended, kept on the main-program side so the record survives
 /// whatever happens to the executor (a throw, a timeout, a killed process). Appended to every result the run returns as a
 /// footer, so the model always knows which edits already landed - a script has partial effects even when it fails.
-/// <para>The header carries the totals of every outcome and names the calls that did not succeed; the lines carry every call
-/// that did not succeed and, in the room left, the successful ones. A failure is the line a reader needs, so it is never the
-/// line that got dropped: a script that makes thousands of calls keeps its failures named and loses only successful noise.</para>
+/// <para>The header fact line carries the totals of every outcome, omitting the ones that did not happen; the lines carry
+/// every call that did not succeed and, in the room left, the successful ones. A failure is the line a reader needs, so it is
+/// never the line that got dropped: a script that makes thousands of calls keeps its failures named and loses only successful
+/// noise.</para>
 /// <para>Numbers are assigned here, once per call, and travel back to the executor in the call's result, so a script's log
 /// header and this ledger name the same call by the same number.</para>
 /// </summary>
@@ -19,9 +20,6 @@ internal sealed class RunLedger
 {
     /// <summary>Lines kept in the appended ledger; the rest are counted in the header, not listed.</summary>
     internal const int MaxLines = 50;
-
-    /// <summary>Numbers named in the header before it stops listing them; the counts stay exact.</summary>
-    internal const int MaxHeaderNumbers = 12;
 
     private readonly object gate = new();
     private readonly List<Entry> notOk = [];
@@ -31,13 +29,34 @@ internal sealed class RunLedger
     private int denied;
     private int refused;
 
+    /// <summary>
+    /// Takes the next number in this run, counting from 1, at the moment the call arrives - before it waits for the run's
+    /// gate or for an approval card. A call that finished first but started second must not take the lower number
+    /// (forge-host-client R8), and every call carries its number to its own reply.
+    /// </summary>
+    internal int Reserve()
+    {
+        lock (gate)
+        {
+            return ++total;
+        }
+    }
+
     /// <summary>Records one call and answers the number it was given within this run, counting from 1.</summary>
     internal int Add(InnerToolCall call)
     {
+        var number = Reserve();
+        Record(number, call);
+        return number;
+    }
+
+    /// <summary>Records a call under the number <see cref="Reserve"/> already gave it, when it ends.</summary>
+    internal void Record(int number, InnerToolCall call)
+    {
         ArgumentNullException.ThrowIfNull(call);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(number, 0);
         lock (gate)
         {
-            var number = ++total;
             switch (call.Outcome)
             {
                 case InnerCallOutcome.Failed:
@@ -58,8 +77,6 @@ internal sealed class RunLedger
             {
                 kept.Add(new Entry(number, call));
             }
-
-            return number;
         }
     }
 
@@ -91,13 +108,13 @@ internal sealed class RunLedger
         var listedOk = Math.Min(successes.Length, MaxLines - listedFailures);
         var listed = listedFailures + listedOk;
 
-        var text = new StringBuilder(48 + (listed * 64));
-        text.Append("[calls ").Append(count.ToString(CultureInfo.InvariantCulture)).Append(" total");
-        AppendCount(text, fails, "failed");
-        AppendCount(text, denials, "denied");
-        AppendCount(text, refusals, "refused");
-        AppendNumbers(text, failures);
-        text.Append("]\n");
+        var text = new StringBuilder(64 + (listed * 64));
+        text.Append(HarnessMarkers.FactJoin(
+                "calls " + count.ToString(CultureInfo.InvariantCulture) + " total",
+                fails != 0 ? fails.ToString(CultureInfo.InvariantCulture) + " failed" : string.Empty,
+                denials != 0 ? denials.ToString(CultureInfo.InvariantCulture) + " denied" : string.Empty,
+                refusals != 0 ? refusals.ToString(CultureInfo.InvariantCulture) + " refused" : string.Empty))
+            .Append('\n');
         for (var index = 0; index < listed; index++)
         {
             var entry = index < listedFailures ? failures[index] : successes[index - listedFailures];
@@ -106,54 +123,19 @@ internal sealed class RunLedger
 
         if (count > listed)
         {
-            text.Append("… ").Append((count - listed).ToString(CultureInfo.InvariantCulture)).Append(" more\n");
+            text.Append(HarnessMarkers.Fact((count - listed).ToString(CultureInfo.InvariantCulture) + " more not listed"))
+                .Append('\n');
         }
 
         return text.ToString().TrimEnd('\n');
-    }
-
-    /// <summary>One non-zero outcome count, or nothing when it did not happen; see <see cref="InnerCallText.Word"/>.</summary>
-    private static void AppendCount(StringBuilder text, int value, string word)
-    {
-        if (value != 0)
-        {
-            text.Append(", ").Append(value.ToString(CultureInfo.InvariantCulture)).Append(' ').Append(word);
-        }
-    }
-
-    /// <summary>The numbers of the calls that did not succeed, bounded; the counts above stay exact either way.</summary>
-    private static void AppendNumbers(StringBuilder text, Entry[] failures)
-    {
-        if (failures.Length == 0)
-        {
-            return;
-        }
-
-        text.Append(" (");
-        for (var index = 0; index < failures.Length && index < MaxHeaderNumbers; index++)
-        {
-            if (index > 0)
-            {
-                text.Append(", ");
-            }
-
-            text.Append('#').Append(failures[index].Number.ToString(CultureInfo.InvariantCulture));
-        }
-
-        if (failures.Length > MaxHeaderNumbers)
-        {
-            text.Append(", …");
-        }
-
-        text.Append(')');
     }
 
     private readonly record struct Entry(int Number, InnerToolCall Call);
 }
 
 /// <summary>
-/// How one inner call is written in a <c>[calls]</c> ledger line (<c>#N name · outcome · subject — detail</c>), shared by the
-/// ledger and by the transcript's live list so the two always read the same.
+/// How one inner call is written in a <c>[--- calls … ---]</c> ledger line (<c>#N name · outcome · subject — detail</c>),
+/// shared by the ledger and by the transcript's live list so the two always read the same.
 /// </summary>
 public static class InnerCallText
 {

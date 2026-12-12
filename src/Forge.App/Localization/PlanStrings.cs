@@ -39,7 +39,7 @@ internal static partial class PlanStrings
     /// <summary>What the agent reads when the user sends the plan back: the reason is the user's own words.</summary>
     public static string RejectedPrompt(string reason) =>
         $"The user sent the plan back and removed its approval. Their reason: {reason}\n"
-        + "Revise the plan summary and steps accordingly (todo update with plan_summary, add and remove), then tell the user the plan awaits approval and end your turn.";
+        + "Revise the plan summary and steps accordingly (todo update with planSummary, add and remove), then tell the user the plan awaits approval and end your turn.";
 
     /// <summary>
     /// "Review: approved" or "Review: changes requested · 2 rounds of changes so far" for a step row, plus how many blocking

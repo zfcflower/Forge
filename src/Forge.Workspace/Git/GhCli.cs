@@ -2,6 +2,7 @@ using System.Buffers;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
+using Forge.Abstractions;
 
 namespace Forge.Workspace;
 
@@ -420,11 +421,11 @@ public sealed class GhCli
         {
             if (keepTail)
             {
-                capture.Insert(0, $"[… output truncated; showing the last {capture.Length} characters]\n");
+                capture.Insert(0, HarnessMarkers.Fact($"output truncated · showing the last {capture.Length} characters") + "\n");
             }
             else
             {
-                capture.Append("\n… [output truncated]");
+                capture.Append('\n').Append(HarnessMarkers.Fact("output truncated"));
             }
         }
 

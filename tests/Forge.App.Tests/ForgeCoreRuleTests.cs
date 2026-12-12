@@ -105,7 +105,7 @@ public sealed class ForgeCoreRuleTests : IDisposable
         var result = Assert.IsType<ToolResultBlock>(Assert.Single(toolMessage.Content));
         Assert.Equal("c1", result.CallId);
         Assert.True(result.IsError);
-        Assert.Equal("The user denied this tool call.", result.Content);
+        Assert.Equal("<system-reminder>The user denied this tool call.</system-reminder>", result.Content);
     }
 
     /// <summary>

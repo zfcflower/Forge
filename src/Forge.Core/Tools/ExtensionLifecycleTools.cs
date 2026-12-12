@@ -19,7 +19,7 @@ public sealed class ExtensionManageTool : ITool, IToolCallConfirmation
     public const string DeleteOperation = "delete";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"operation":{"type":"string","enum":["disable","delete"],"description":"disable (the default) switches the version off and keeps the approval, so the user can enable it again; delete removes it for good and asks the user first."},"extension_id":{"type":"string","description":"Extension id from extension_list."},"version":{"type":"string","description":"Installed version from extension_list."}},"required":["extension_id","version"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"operation":{"type":"string","enum":["disable","delete"],"description":"disable (the default) switches the version off and keeps the approval, so the user can enable it again; delete removes it for good and asks the user first."},"extensionId":{"type":"string","description":"Extension id from extension_list."},"version":{"type":"string","description":"Installed version from extension_list."}},"required":["extensionId","version"],"additionalProperties":false}""";
 
     private const string Description =
         "Manage one installed extension version. `operation: \"disable\"` (the default) unregisters its tools until the user enables "

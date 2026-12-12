@@ -191,7 +191,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
 
         Assert.False(cut.IsError, cut.Content);
         Assert.False(whole.IsError, whole.Content);
-        Assert.Matches(@"… \(\d+ more not shown; narrow the question\)$", cut.Content.ReplaceLineEndings("\n"));
+        Assert.Matches(@"\[--- \d+ more not shown · narrow the question ---\]$", cut.Content.ReplaceLineEndings("\n"));
         Assert.DoesNotContain("more not shown", whole.Content, StringComparison.Ordinal);
         Assert.False(server.Requests.Count == 0);
     }
