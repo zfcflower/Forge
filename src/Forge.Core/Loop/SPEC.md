@@ -83,6 +83,8 @@ Agent 循环与工具面、托管上下文、轮末收尾与工具交互。
 
 **审批:策略只求值,边界由调用方算。** 判定顺序见 forge-core R2,`DefaultApprovalPolicy` 实现它;档位是 `Func<ToolPermissionMode>`(每次求值现读,改设置不用重启)。`Scope` 不是策略算的:调用方(`AgentLoop`、`ExtensionHostClient` 的 `host.tool_call`)用 `ToolScopes.Of` 写好——工具可实现 `IToolCallScope` 给出精确答案,否则退回参数扫描;`ApprovalRequest.Scope` 是必填参数(无默认值),漏算一处编译不过,而不是静默按域内放行。路径比较按 OS 大小写规则、不探测文件系统(macOS 大小写不敏感的写法会被判域外 → fail-closed 到 `Ask`)。被允许的域外调用由调用方在 `ToolContext.OutOfWorkspaceAllowed` 上标记,工具层才可越过工作区。
 
+**审批门按 `AgentLoop` 串行化 `Ask`。** 进门与否由 forge-core R2 的判定顺序决定:规则表先于只读放行,所以被规则表配成 `Ask` 的只读工具同样进门(随附规则里没有这类条目,但不变量不依赖这一点)。一个循环发起的 `Ask` 经 `AgentLoop.approvalGate` 逐张放行:一张卡 `await` 期间,同一循环里另一条 `Ask` 在 `IsApprovedAsync` 里排队(免审批的调用不受影响,照常并发)。同批次的写/执行调用本来就依序执行(见「循环」),所以门管的是**并发 run 之间**的叠卡,不是同一批次的并行度。门的作用域就是一个循环,**包括它驱动的用户驱动子会话**(`SubAgentScheduler.Runner` 即 `AgentLoop.RunAsync`),因此子会话的 `Ask` 会排在根会话那张卡的后面——这是有意的取舍:同一循环里绝不同时摆出两张卡。它与卡片层的能力不矛盾但也不是同一件事:审批队列是非模态叠加层,**可以同时显示多张卡**,插件与工作流的 `host.tool_call` 经 `SessionToolCallRouter` 直达 `SessionApprovalHandler`、**不经此门**,每张卡各占一份等待并各自标注来源会话;forge-app 的「不阻塞其它会话」说的是这一层。
+
 ### 托管上下文与确定性折叠
 
 **模型的历史区就是托管上下文。** 请求里的历史部分是每轮一条 entry 的累加，**一条 entry 是三条消息**：任务文本发 `user`（`ManagedContext.RenderTask`，原样不截断），回复发 `assistant`（`ManagedContext.RenderReply`，原样、前面不加任何标题或粗体标签），收据发 `tool`——一个 synthetic 的 `evidence_receipt` 调用（参数只有 `turn`）加它的结果（`ManagedContext.RenderReceipt` 的 JSON）。
