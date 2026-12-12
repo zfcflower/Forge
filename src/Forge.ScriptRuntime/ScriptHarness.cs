@@ -148,7 +148,12 @@ public static class ScriptHarness
 
         if (outcome.Error is null)
         {
-            return new CodeExecutionResult(Compose(ScriptOutput.Format(outcome.Value), log, options.MaxResultChars));
+            // A null answer carries no value at all, so it is told apart from "the script returned the word null": the head and
+            // its `null` line are what an answer looks like, and a script that has none must not spell one.
+            return new CodeExecutionResult(Compose(
+                outcome.Value is null ? null : ScriptOutput.Format(outcome.Value),
+                log,
+                options.MaxResultChars));
         }
 
         var stopped = runToken.IsCancellationRequested
@@ -284,11 +289,23 @@ public static class ScriptHarness
     /// bound. Without this, "value + log" was twice the transport bound and the proxy's guard cut the log off the tail, which
     /// left the reader with neither the answer nor what the script said about it.
     /// <para>The value sits under a <c>[--- result ---]</c> fact line and every logged block arrives with its own header, so
-    /// a reader can always tell the script's answer from what it printed along the way.</para>
+    /// a reader can always tell the script's answer from what it printed along the way. A script that answers nothing
+    /// (<paramref name="text"/> is null: no <c>return</c>, a null last expression) gets no head and no <c>null</c> line - a bare
+    /// <c>null</c> under that head reads as an answer the script gave, and the logged blocks below it already are what it
+    /// said.</para>
     /// </summary>
-    private static string Compose(string text, ScriptLog log, int limit)
+    private static string Compose(string? text, ScriptLog log, int limit)
     {
         var captured = log.Snapshot();
+
+        // No answer at all: the logged blocks are the whole result. A run that also logged nothing has nothing to say, which
+        // is exactly what an empty result means - the ledger line still arrives, so the reader is never left guessing whether
+        // the tool ran.
+        if (text is null)
+        {
+            return captured.Length == 0 ? string.Empty : TextBounds.Truncate(captured, limit, "log");
+        }
+
         var room = limit - ResultHead.Length;
         if (room <= 0)
         {

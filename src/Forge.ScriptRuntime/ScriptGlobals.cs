@@ -38,10 +38,13 @@ public class ScriptGlobals
     public CancellationToken Cancellation { get; }
 
     /// <summary>
-    /// Appends one output block to the result: a fact line naming the block (<c>[--- log N · label ---]</c>, its number in
-    /// print order, and the call it holds when the value is one a tool call returned) followed by the value's own text. The
-    /// header is what lets a reader tell two similar results apart, so it names the call rather than the expression when both
-    /// are known.
+    /// Appends one output block to the result: a fact line naming the block (<c>[--- log N · call #M: grep src ---]</c> or
+    /// <c>[--- log N · expression: hits.Count ---]</c>, its number in print order, and the call it holds when the value is one a
+    /// tool call returned) followed by the value formatted by <see cref="ScriptOutput.FormatLog"/>: the same text the answer
+    /// would carry, except that a sequence is read only up to <see cref="ScriptOutput.LogItemCap"/> items and says so - a log is
+    /// evidence, and evidence that has to enumerate an unbounded iterator to exist is not evidence the run can afford. The header
+    /// is what lets a reader tell two similar results apart, so it names the call rather than the expression when both are known;
+    /// the two numbers are labelled differently because one line cannot carry two bare numerals.
     /// </summary>
     /// <param name="value">The value to print.</param>
     /// <param name="expression">The argument as the script wrote it, filled in by the compiler.</param>
@@ -52,12 +55,15 @@ public class ScriptGlobals
                 "log " + number.ToString(CultureInfo.InvariantCulture),
                 Label(value, expression)) +
             "\n" +
-            (value?.ToString() ?? "null"));
+            ScriptOutput.FormatLog(value));
     }
 
-    /// <summary>The call a value came from (<c>#4 read src/a.cs</c>), else the argument's own source text; see
-    /// <see cref="ToolsFacade.CallLabel"/>. Both are written as one bounded line, the same rule the call ledger follows.</summary>
-    private string Label(object? value, string? expression) => Tools.CallLabel(value) ?? Expression(expression);
+    /// <summary>The call a value came from (<c>call #4: read src/a.cs</c>), else the argument's own source text
+    /// (<c>expression: hits.Count</c>); see <see cref="ToolsFacade.CallLabel"/>. The two are labelled differently on purpose:
+    /// the header carries a log number and a call number, and two bare numbers side by side read as one. Both are written as
+    /// one bounded line, the same rule the call ledger follows.</summary>
+    private string Label(object? value, string? expression) =>
+        Tools.CallLabel(value) ?? "expression: " + Expression(expression);
 
     private static string Expression(string? expression) => string.IsNullOrWhiteSpace(expression)
         ? "(no expression)"

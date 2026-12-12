@@ -48,7 +48,7 @@ public sealed class ShellOutputTests : IDisposable
     }
 
     /// <summary>A runner that answers from the request: the full-output file it reports is the one the tool asked for.</summary>
-    private sealed class FullOutputRunner(long bytes, bool complete) : IProcessRunner
+    private sealed class FullOutputRunner(long bytes, bool complete, bool truncated = true) : IProcessRunner
     {
         public ProcessRequest? Request { get; private set; }
 
@@ -56,7 +56,11 @@ public sealed class ShellOutputTests : IDisposable
         {
             Request = request;
             var path = Path.Combine(request.FullOutputDirectory!, "stdout.log");
-            return Task.FromResult(Result("hello") with { StdoutFile = new FullOutputFile(path, bytes, complete) });
+            return Task.FromResult(Result("hello") with
+            {
+                StdoutFile = new FullOutputFile(path, bytes, complete),
+                StdoutTruncated = truncated,
+            });
         }
     }
 
@@ -254,7 +258,7 @@ public sealed class ShellOutputTests : IDisposable
     }
 
     [Fact]
-    public async Task A_run_that_keeps_its_complete_output_names_the_file_holding_it()
+    public async Task A_cut_stream_names_the_file_that_still_holds_all_of_it()
     {
         var runner = new FullOutputRunner(123_456, complete: true);
         var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
@@ -272,6 +276,23 @@ public sealed class ShellOutputTests : IDisposable
             Path.Combine(workspace, ".forge", "context", "_work", "session", "shell"),
             runner.Request!.FullOutputDirectory,
             StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stream_that_arrived_whole_names_no_file_for_a_copy_of_itself()
+    {
+        // The answer already carries every byte, so a path to a second copy is noise the reader has to skip past.
+        var runner = new FullOutputRunner(6, complete: true, truncated: false);
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var context = new ToolContext("session", workspace)
+        {
+            ScratchDirectory = Path.Combine(workspace, ".forge", "context", "_work", "session"),
+        };
+
+        var result = await shell.InvokeAsync(Call("echo hello"), context, CancellationToken.None);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.DoesNotContain("full output", result.Content);
     }
 
     [Fact]

@@ -324,6 +324,51 @@ public sealed class ProcessRunnerTests : IDisposable
         Assert.Null(result.StderrFile);
     }
 
+    // forge-io/R8: a stream the answer already carries whole leaves no file behind, so the tool has no path to name.
+    [Fact]
+    public async Task A_stream_that_fits_the_answer_writes_no_file_at_all()
+    {
+        var request = new ProcessRequest
+        {
+            FileName = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/echo",
+            Arguments = OperatingSystem.IsWindows() ? ["/c", "echo hello"] : ["hello"],
+            WorkingDirectory = workspace,
+            Timeout = TimeSpan.FromSeconds(30),
+            MaxStdoutBytes = 4096,
+            FullOutputDirectory = Path.Combine(workspace, "full"),
+        };
+
+        var result = await RunAsync(request);
+
+        Assert.Equal("hello", result.Stdout.Trim());
+        Assert.False(result.StdoutTruncated);
+        Assert.Null(result.StdoutFile);
+        Assert.False(Directory.Exists(Path.Combine(workspace, "full")));
+    }
+
+    // forge-io/R8: the file opens only once the stream outgrows the answer, and it still begins at the stream's first byte.
+    [Fact]
+    public async Task The_file_starts_at_the_first_byte_even_though_it_opens_late()
+    {
+        var big = Path.Combine(workspace, "head.txt");
+        File.WriteAllText(big, "HEAD" + new string('x', 200_000) + "TAIL");
+        var request = (OperatingSystem.IsWindows()
+            ? Command("cmd.exe", "/c", "type", big)
+            : Command("/bin/cat", big)) with
+        {
+            MaxStdoutBytes = 1024,
+            FullOutputDirectory = Path.Combine(workspace, "full"),
+        };
+
+        var result = await RunAsync(request);
+
+        Assert.NotNull(result.StdoutFile);
+        var written = File.ReadAllText(result.StdoutFile!.Path);
+        Assert.StartsWith("HEAD", written, StringComparison.Ordinal);
+        Assert.EndsWith("TAIL", written, StringComparison.Ordinal);
+        Assert.Equal(new FileInfo(big).Length, result.StdoutFile.Bytes);
+    }
+
     [Fact]
     public async Task The_disk_ceiling_stops_the_file_and_the_result_calls_it_partial()
     {

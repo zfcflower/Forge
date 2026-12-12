@@ -33,9 +33,10 @@ public sealed record ProcessRequest
 
     public int MaxStderrBytes { get; init; } = 512 * 1024;
 
-    /// <summary>Where the complete streams are written, one <c>stdout.log</c>/<c>stderr.log</c> per stream: the caps above bound
-    /// what the answer carries, this bound. Null keeps both streams in memory only, which is what a caller without a session
-    /// folder gets.</summary>
+    /// <summary>Where a stream that outgrows the answer is written, one <c>stdout.log</c>/<c>stderr.log</c> per stream: the caps
+    /// above bound what the answer carries, this bound. The directory is only touched once a stream passes its
+    /// <see cref="MaxStdoutBytes"/>/<see cref="MaxStderrBytes"/> budget, so a command whose whole output fits the answer leaves no
+    /// file behind. Null keeps both streams in memory only, which is what a caller without a session folder gets.</summary>
     public string? FullOutputDirectory { get; init; }
 
     /// <summary>How much of each stream may reach <see cref="FullOutputDirectory"/>; past it the file stops and says it is

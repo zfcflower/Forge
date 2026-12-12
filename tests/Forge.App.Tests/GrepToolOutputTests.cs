@@ -100,7 +100,7 @@ public sealed class GrepToolOutputTests : IDisposable
             [
                 "no matches",
                 "scanned 1 file(s)",
-                "the pattern contains regular-expression syntax but `regex` was false, so it was searched literally; retry with `regex: true`",
+                "no literal match: call again with `regex: true` for the same pattern",
             ],
             Lines(literal));
 

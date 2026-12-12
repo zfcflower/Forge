@@ -308,7 +308,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
 
             Assert.False(result.IsError, result.Content);
             Assert.Equal(
-                "[--- result ---]\ndone\n\n[--- log 1 · #1 echo src/a.cs ---]\necho:{\"path\":\"src/a.cs\"}",
+                "[--- result ---]\ndone\n\n[--- log 1 · call #1: echo src/a.cs ---]\necho:{\"path\":\"src/a.cs\"}",
                 result.Content);
             Assert.Equal("[--- calls 1 total ---]\n#1 echo · ok · src/a.cs", result.Footer);
         }

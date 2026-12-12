@@ -195,7 +195,9 @@ public sealed class GrepTool : ToolBase
                 : $"scanned {result.FilesScanned} file(s)");
             if (!request.Regex && LooksLikeRegex(request.Pattern))
             {
-                lines.Add("the pattern contains regular-expression syntax but `regex` was false, so it was searched literally; retry with `regex: true`");
+                // Written as the call to make, not as a description of what happened: the reader's next act is to send this
+                // exact call, and an explanation of the failure made it re-derive one (six lost turns in one session).
+                lines.Add("no literal match: call again with `regex: true` for the same pattern");
             }
 
             if (request.CaseSensitive && HasUpper(request.Pattern))
