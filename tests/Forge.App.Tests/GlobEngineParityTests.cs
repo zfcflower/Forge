@@ -63,7 +63,7 @@ public sealed class GlobEngineParityTests : IDisposable
         var found = await FindAsync(("glob", Pattern));
         Assert.Equal(["src/a.cs", "src/c.ts", "src/deep/e.cs", "src/deep/f.ts"], found.Order(StringComparer.Ordinal));
 
-        var grepped = await RunAsync(new GrepTool(new ToolOptions { RipgrepPath = null }), ("pattern", "needle"), ("glob", Pattern), ("files_only", true));
+        var grepped = await RunAsync(new GrepTool(new ToolOptions { RipgrepPath = null }), ("pattern", "needle"), ("glob", Pattern), ("filesOnly", true));
         Assert.False(grepped.IsError, grepped.Content);
         Assert.Equal(
             ["src/a.cs: 1 matching line", "src/c.ts: 1 matching line", "src/deep/e.cs: 1 matching line", "src/deep/f.ts: 1 matching line"],
@@ -155,12 +155,12 @@ public sealed class GlobEngineParityTests : IDisposable
         var pruned = await FindAsync(("glob", "**/needle.txt"));
         Assert.Equal(["src/needle.txt"], pruned);
 
-        var everything = (await FindAsync(("glob", "**/needle.txt"), ("include_ignored", true))).Order(StringComparer.Ordinal).ToArray();
+        var everything = (await FindAsync(("glob", "**/needle.txt"), ("includeIgnored", true))).Order(StringComparer.Ordinal).ToArray();
         Assert.Equal(["obj/needle.txt", "secret/needle.txt", "src/needle.txt"], everything);
 
         var grepped = await RunAsync(
             new GrepTool(new ToolOptions { RipgrepPath = null }),
-            ("pattern", "needle"), ("include_ignored", true));
+            ("pattern", "needle"), ("includeIgnored", true));
         Assert.Equal(
             ["obj/needle.txt:1:needle", "secret/needle.txt:1:needle", "src/needle.txt:1:needle"],
             grepped.Content.Split('\n').Where(static line => line.Contains(":1:needle", StringComparison.Ordinal)).Order(StringComparer.Ordinal));

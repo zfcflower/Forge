@@ -149,6 +149,54 @@ public sealed class SpecContractTests
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
     }
 
+    // forge-io/R19
+    [Fact]
+    public void Out_of_band_metadata_is_spelled_by_the_one_renderer()
+    {
+        // The marker shapes `HarnessMarkers` replaced, as a caller would have written them by hand. A tool that goes back to
+        // any of these - a bare `[truncated: …]`, a `--- stdout (…) ---` header, an inline `[×N more lines]` - produces text
+        // the model cannot tell from payload, which is the whole regression this rule exists to prevent.
+        string[] retired =
+        [
+            "[truncated: kept ", "[calls ", "[changed ", "[result]", "[log output block ", "[meter: ",
+            "[compacted: turns ", "[pinned for this turn]", "[harness: ", "--- stdout (", "--- stderr (",
+            "[… output cut", "[… cut …]",
+            // The capture pumps' own cut note and the trailing notes of a review or a spawn: each was a third spelling that
+            // reached the model beside a Fact, so a reader keying on `[--- ` missed them.
+            "[… output truncated", "\n… [output truncated]", "[agentId: ", "[model: ",
+            "[the diff was cut at ", "[the diff is incomplete", "note: the diff was cut",
+        ];
+
+        var hits = new List<string>();
+        var ct = TestContext.Current.CancellationToken;
+        foreach (var (relative, full) in SourceFiles("src", ["*.cs"]))
+        {
+            // The renderer owns the shapes; its own file names them on purpose.
+            if (relative == "src/Forge.Abstractions/HarnessMarkers.cs")
+            {
+                continue;
+            }
+
+            foreach (var token in CSharpSyntaxTree.ParseText(File.ReadAllText(full), cancellationToken: ct).GetRoot(ct).DescendantTokens())
+            {
+                if (!LiteralKinds.Contains(token.Kind()) || token.ValueText is not { Length: > 0 } text)
+                {
+                    continue;
+                }
+
+                foreach (var shape in retired)
+                {
+                    if (text.Contains(shape, StringComparison.Ordinal))
+                    {
+                        hits.Add($"{relative}:{token.GetLocation().GetLineSpan().StartLinePosition.Line + 1}: {shape}");
+                    }
+                }
+            }
+        }
+
+        Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
+    }
+
     /// <summary>
     /// AGENTS.md 「规则与架构」: a spec a task reads end to end stays within the line limit, and a larger one is split into
     /// submodule specs.

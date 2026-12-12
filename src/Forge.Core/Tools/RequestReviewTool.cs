@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
 using Forge.Core.Agents;
@@ -24,12 +23,12 @@ public sealed class RequestReviewTool : ITool
     private const string ReviewerKind = ReviewRunner.ReviewerKind;
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"step_id":{"type":"string","description":"Checklist step id from `todo`. Reviews that step's commit if already committed, otherwise the branch plus uncommitted working tree (or delta since the last review of that step)."},"intent":{"type":"string","description":"What the change is supposed to do; required when `step_id` is absent."},"base":{"type":"string","description":"Commit or ref to review against (default: repository's default branch). Cannot be combined with `step_id`."},"paths":{"type":"array","items":{"type":"string"},"description":"Limit the review to these paths. Warning: passing `paths` with `step_id` does not bind to the worktree fingerprint and will not satisfy the step completion gate."},"focus":{"type":"string","description":"Specific areas for the reviewer to concentrate on."}},"additionalProperties":false}""";
+        """{"type":"object","properties":{"stepId":{"type":"string","description":"Checklist step id from `todo`. Reviews that step's commit if already committed, otherwise the branch plus uncommitted working tree (or delta since the last review of that step)."},"intent":{"type":"string","description":"What the change is supposed to do; required when `stepId` is absent."},"base":{"type":"string","description":"Commit or ref to review against (default: repository's default branch). Cannot be combined with `stepId`."},"paths":{"type":"array","items":{"type":"string"},"description":"Limit the review to these paths. Warning: passing `paths` with `stepId` does not bind to the worktree fingerprint and will not satisfy the step completion gate."},"focus":{"type":"string","description":"Specific areas for the reviewer to concentrate on."}},"additionalProperties":false}""";
 
     private const string Description =
         "Start a background read-only Reviewer sub-agent over a change set. Returns immediately; findings, verdict line, and next step arrive later as a session-reply message. "
-        + "With `step_id`, reviews that step's own commit (if already committed) or the branch + uncommitted tree (the normal case before `todo done`), and on re-review covers the delta since the prior review. Without `step_id`, `intent` is required and reviews `base` (default: repo default branch) + uncommitted tree. "
-        + "Step gate: a code-changing step needs an `approve` verdict from `request_review` with `step_id` (and NO `paths` filter) matching the current worktree, plus zero open `blocking`/`major` findings. On `request changes`, fix findings in the working tree (do not commit manually — `todo done` commits), resolve fixed findings via `review_comment_resolve`, and call `request_review` again. Does not replace reading the diff before opening a pull request.";
+        + "With `stepId`, reviews that step's own commit (if already committed) or the branch + uncommitted tree (the normal case before `todo done`), and on re-review covers the delta since the prior review. Without `stepId`, `intent` is required and reviews `base` (default: repo default branch) + uncommitted tree. "
+        + "Step gate: a code-changing step needs an `approve` verdict from `request_review` with `stepId` (and NO `paths` filter) matching the current worktree, plus zero open `blocking`/`major` findings. On `request changes`, fix findings in the working tree (do not commit manually — `todo done` commits), resolve fixed findings via `review_comment_resolve`, and call `request_review` again. Does not replace reading the diff before opening a pull request.";
 
     private readonly ReviewRunner runner;
 
@@ -78,9 +77,7 @@ public sealed class RequestReviewTool : ITool
         // a review that can ask for a review would nest until the depth limit, spending tokens to review itself.
         if (string.Equals(context.AgentName, ReviewerKind, StringComparison.OrdinalIgnoreCase))
         {
-            return new ToolResult(
-                "A review cannot ask for another review: the Reviewer is read-only and reports findings to the agent that asked. Report what you found instead.",
-                IsError: true);
+            return new ToolResult(ReviewRunner.NestedReviewRefusal, IsError: true);
         }
 
         ReviewRequestArguments arguments;
@@ -107,14 +104,14 @@ public sealed class RequestReviewTool : ITool
         if (arguments.StepId is null && arguments.Intent is null)
         {
             return new ToolResult(
-                $"{Name} requires 'step_id' (review a checklist step's own commit) or 'intent' (say what the change is supposed to do).",
+                $"{Name} requires 'stepId' (review a checklist step's own commit) or 'intent' (say what the change is supposed to do).",
                 IsError: true);
         }
 
         if (arguments.StepId is not null && arguments.Base is not null)
         {
             return new ToolResult(
-                "step_id and base cannot be combined: a step review compares the step's own commit with its parent.",
+                "stepId and base cannot be combined: a step review compares the step's own commit with its parent.",
                 IsError: true);
         }
 
@@ -123,88 +120,46 @@ public sealed class RequestReviewTool : ITool
         {
             return !runner.HasChecklist
                 ? new ToolResult(
-                    "This session has no checklist, so step_id cannot be resolved; pass 'intent' instead and review the branch against base.",
+                    "This session has no checklist, so stepId cannot be resolved; pass 'intent' instead and review the branch against base.",
                     IsError: true)
                 : new ToolResult(
-                    $"No checklist step '{arguments.StepId}' in this session; step_id must be the id of one of this session's steps as the todo tool lists them.",
+                    $"No checklist step '{arguments.StepId}' in this session; stepId must be the id of one of this session's steps as the todo tool lists them.",
                     IsError: true);
         }
 
-        var brief = step is null
-            ? new ReviewBrief(arguments.Intent!, Focus: arguments.Focus)
-            : ReviewRunner.StepBrief(step, arguments.Focus, arguments.Intent);
-
-        var request = new ReviewChangeSetRequest
-        {
-            WorkingDirectory = context.WorkingDirectory,
-            SessionId = context.SessionId,
-            Base = step is null ? arguments.Base : null,
-            Commit = step?.CommitId,
-            Paths = arguments.Paths,
-        };
-
+        // The one construction path for a review of the branch: the same request a `spawn_agent` of the reviewer kind
+        // builds, so the two ways a model starts such a review read the same change set and record the same conclusion.
         var result = await runner
             .RunAsync(
-                new ReviewRunRequest
-                {
-                    Brief = brief,
-                    ChangeSet = request,
-                    Step = step,
-                    // A review narrowed with paths saw only part of the worktree, so it carries no fingerprint and the step gate
-                    // never accepts it; a review without a step has no gate to answer either.
-                    BindToTree = arguments.StepId is not null && arguments.Paths.Count == 0,
-                    Context = context,
-                    ParentAgentId = scope.AgentId,
-                    Sink = scope.Sink,
-                },
+                step is null
+                    ? ReviewRunner.BranchReview(context, scope.AgentId, scope.Sink, arguments.Intent!, arguments.Focus, arguments.Base, arguments.Paths)
+                    : new ReviewRunRequest
+                    {
+                        Brief = ReviewRunner.StepBrief(step, arguments.Focus, arguments.Intent),
+                        ChangeSet = new ReviewChangeSetRequest
+                        {
+                            WorkingDirectory = context.WorkingDirectory,
+                            SessionId = context.SessionId,
+                            Commit = step.CommitId,
+                            Paths = arguments.Paths,
+                        },
+                        Step = step,
+                        // A review narrowed with paths saw only part of the worktree, so it carries no fingerprint and the step
+                        // gate never accepts it.
+                        BindToTree = arguments.Paths.Count == 0,
+                        Context = context,
+                        ParentAgentId = scope.AgentId,
+                        Sink = scope.Sink,
+                    },
                 ct)
             .ConfigureAwait(false);
 
         return result.Status switch
         {
-            ReviewRunStatus.Started => new ToolResult(StartedText(result, step, result.ChangeSet!)),
+            ReviewRunStatus.Started => new ToolResult(runner.StartText(result, step)),
             ReviewRunStatus.NothingToReview => new ToolResult(result.Text),
             _ => new ToolResult(result.Text, IsError: true),
         };
-    }
-
-    /// <summary>
-    /// What the caller reads while the reviewer runs: it is started, nothing has been judged yet, and a step review holds the
-    /// step's completion back until the report lands.
-    /// </summary>
-    private string StartedText(ReviewRunResult started, TodoItem? step, ReviewChangeSet changeSet)
-    {
-        var builder = new StringBuilder(320);
-        builder.Append("Review started: Reviewer '").Append(started.AgentId).Append("' (session ").Append(started.ChildSessionId)
-            .Append(") is reading ");
-        if (string.IsNullOrWhiteSpace(changeSet.HeadCommit))
-        {
-            builder.Append("the change set (HEAD is unknown)");
-        }
-        else
-        {
-            builder.Append(changeSet.Files.Count == 1 ? "1 file" : changeSet.Files.Count + " files")
-                .Append(" at ").Append(ReviewPackageText.ShortSha(changeSet.HeadCommit));
-            if (!string.IsNullOrWhiteSpace(changeSet.Base))
-            {
-                builder.Append(" against ").Append(ReviewPackageText.ShortSha(changeSet.Base));
-            }
-        }
-
-        builder.Append(". It runs in the background, so there is no verdict yet: its findings and the verdict line arrive later as a ")
-            .Append("session-reply message in this conversation, and you can keep working meanwhile (subagent_stop '")
-            .Append(started.AgentId).Append("' ends it).");
-        if (step is not null)
-        {
-            builder.Append("\nStep #").Append(step.Id)
-                .Append(" cannot be marked done before that report is here: the completion gate reads the verdict from it.");
-            if (runner.RecordsFindings)
-            {
-                builder.Append("\nIts findings land as review comments of this session (the review panel, review_comments), so each one can be resolved or pushed back like any other.");
-            }
-        }
-
-        return builder.ToString();
     }
 
     /// <summary>
@@ -224,11 +179,11 @@ public sealed class RequestReviewTool : ITool
         {
             if (!IsKnown(property.Name))
             {
-                error = $"{Name} got an unknown property '{property.Name}'; it takes base, focus, intent, paths and step_id.";
+                error = $"{Name} got an unknown property '{property.Name}'; it takes base, focus, intent, paths and stepId.";
                 return null;
             }
 
-            // A value of the wrong JSON type is an error, never a silent default: {"step_id": 5} must not turn into a
+            // A value of the wrong JSON type is an error, never a silent default: {"stepId": 5} must not turn into a
             // branch review that looks like the step review the caller asked for. Explicit JSON null counts as omitted.
             if (!string.Equals(property.Name, "paths", StringComparison.Ordinal)
                 && property.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
@@ -267,7 +222,7 @@ public sealed class RequestReviewTool : ITool
         }
 
         return new ReviewRequestArguments(
-            Present(JsonArguments.OptionalString(root, "step_id")),
+            Present(JsonArguments.OptionalString(root, "stepId")),
             Present(JsonArguments.OptionalString(root, "intent")),
             Present(JsonArguments.OptionalString(root, "base")),
             Present(JsonArguments.OptionalString(root, "focus")),
@@ -275,7 +230,7 @@ public sealed class RequestReviewTool : ITool
     }
 
     private static bool IsKnown(string name) =>
-        string.Equals(name, "step_id", StringComparison.Ordinal)
+        string.Equals(name, "stepId", StringComparison.Ordinal)
         || string.Equals(name, "intent", StringComparison.Ordinal)
         || string.Equals(name, "base", StringComparison.Ordinal)
         || string.Equals(name, "paths", StringComparison.Ordinal)

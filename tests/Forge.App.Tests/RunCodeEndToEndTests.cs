@@ -37,7 +37,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
 
             Assert.False(result.IsError);
             Assert.Equal("done", result.Content);
-            Assert.Equal("[calls 1 total]\n#1 echo · ok", result.Footer);
+            Assert.Equal("[--- calls 1 total ---]\n#1 echo · ok", result.Footer);
             Assert.Equal("""echo:{"text":"hi"}""", seen);
             Assert.Equal(["""{"text":"hi"}"""], echo.Calls);
         }
@@ -94,7 +94,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
             // The header counts what did not succeed and names its numbers, and the lines lead with those calls: a reader sees
             // the failure before the successes, and no failure is left to a "… N more" that cannot name it.
             Assert.Equal(
-                "[calls 3 total, 1 denied, 1 refused (#2, #3)]\n"
+                "[--- calls 3 total · 1 denied · 1 refused ---]\n"
                 + "#2 write · denied · secret.txt — The main program denied 'write'.\n"
                 + "#3 shell · refused · ls — Unknown tool 'shell'.\n"
                 + "#1 write · ok · a.txt",
@@ -164,7 +164,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
 
             // The call was inside the tool when the budget fired: it may have half-run, so the ledger names it and says why.
             Assert.True(result.IsError);
-            Assert.Contains("[calls 1 total, 1 failed (#1)]", result.Footer, StringComparison.Ordinal);
+            Assert.Contains("[--- calls 1 total · 1 failed ---]", result.Footer, StringComparison.Ordinal);
             Assert.Contains("#1 probe · failed — the run ended while this call was running", result.Footer, StringComparison.Ordinal);
         }
     }
@@ -308,9 +308,9 @@ public sealed class RunCodeEndToEndTests : IDisposable
 
             Assert.False(result.IsError, result.Content);
             Assert.Equal(
-                "[result]\ndone\n\n[log output block 1 · #1 echo src/a.cs]\necho:{\"path\":\"src/a.cs\"}",
+                "[--- result ---]\ndone\n\n[--- log 1 · #1 echo src/a.cs ---]\necho:{\"path\":\"src/a.cs\"}",
                 result.Content);
-            Assert.Equal("[calls 1 total]\n#1 echo · ok · src/a.cs", result.Footer);
+            Assert.Equal("[--- calls 1 total ---]\n#1 echo · ok · src/a.cs", result.Footer);
         }
         finally
         {
@@ -338,8 +338,8 @@ public sealed class RunCodeEndToEndTests : IDisposable
                 context,
                 ct);
             Assert.False(first.IsError, first.Content);
-            Assert.Equal("[result]\necho:{\"step\":1}", first.Content);
-            Assert.Equal("[calls 1 total]\n#1 echo · ok", first.Footer);
+            Assert.Equal("[--- result ---]\necho:{\"step\":1}", first.Content);
+            Assert.Equal("[--- calls 1 total ---]\n#1 echo · ok", first.Footer);
 
             var second = await runCode.InvokeAsync(
                 new ToolCall(
@@ -349,8 +349,8 @@ public sealed class RunCodeEndToEndTests : IDisposable
                 context,
                 ct);
             Assert.False(second.IsError, second.Content);
-            Assert.Equal("[result]\necho:{}|echo:{\"step\":2}|echo:{}", second.Content);
-            Assert.Equal("[calls 3 total]\n#1 echo · ok\n#2 echo · ok\n#3 echo · ok", second.Footer);
+            Assert.Equal("[--- result ---]\necho:{}|echo:{\"step\":2}|echo:{}", second.Content);
+            Assert.Equal("[--- calls 3 total ---]\n#1 echo · ok\n#2 echo · ok\n#3 echo · ok", second.Footer);
 
             var invalidArgs = await runCode.InvokeAsync(
                 new ToolCall("c3", "run_code", """{"code":"await Tools.Call(\"echo\", 42)"}"""),
@@ -418,8 +418,8 @@ public sealed class RunCodeEndToEndTests : IDisposable
             for (var index = 0; index < results.Length; index++)
             {
                 Assert.False(results[index].IsError, results[index].Content);
-                Assert.Equal($"[result]\necho:{{\"n\":{index + 1}}}", results[index].Content);
-                Assert.Equal("[calls 1 total]\n#1 echo · ok", results[index].Footer);
+                Assert.Equal($"[--- result ---]\necho:{{\"n\":{index + 1}}}", results[index].Content);
+                Assert.Equal("[--- calls 1 total ---]\n#1 echo · ok", results[index].Footer);
             }
 
             await client.StopAsync(ct);

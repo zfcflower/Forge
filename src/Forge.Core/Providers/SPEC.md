@@ -18,6 +18,7 @@ parent: forge-core
 - **R5** 工具调用的厂商签名原样回传给签发它的端点;缺签名时写占位串;其他端点一个字节都不写;参数被改写即丢签名。
 - **R6** Gemini API 与 Vertex AI 是同一线协议,地址只由 `GoogleWire` 的 project/location 派生;缺一或 location 不是区域标识符即不可重试地失败,不发往猜出来的主机。
 - **R7** 工具 schema 只发在 `FunctionDeclaration.parametersJsonSchema`,原样不改写;原生 `parameters` 是收窄子集,不收 `additionalProperties` 这类 JSON Schema 关键字。
+- **R8** 等响应头超时是唯一不重试的传输失败:空闲窗口(`IdleTimeout`,默认 120 秒)是一个请求对静默的总额度,不是每次尝试各自一份。
 
 ## 关键决策
 
@@ -54,6 +55,7 @@ parent: forge-core
 - **没报就不限。** 桶的初始容量与补充都是 0(=不限),只有收到过头才会被配置。Gemini、Copilot、ChatGPT 订阅这类从不发这些头的提供商因此在本地完全不过闸;它们的保护只有服务器的 429 与重试层(见下一条)。这是有意的:凭空造一个数字等于给服务器没要求的流量上枷锁,而错误的速率限制比没有更难查。
 - **一个提供商一份预算。** 两家是两个账号、两个窗口;桶按 `IChatProvider.Id` 分开,序数比较。
 - **重试阶梯按原因分。** 传输层失败与 5xx 保留短阶梯(3 次尝试,0.5s 起倍增、封顶 30s);429 走过载阶梯(1s/3s/8s/20s,共 5 次),因为网关掉负载的恢复以十秒计;抖动一律 full jitter;单请求累计等待上限 60 秒,到顶不睡、带服务端原值抛出。`x-should-retry` 两个方向都优先于状态码,`ProviderQuota` 判成耗尽的请求不重试。每次退避前先报一行 `RetryWait`。
+- **等响应头超时不重试(R8)。** 它是唯一一个"什么都没答"的失败:没有状态码、没有字节,只有静默,而静默已经被空闲窗口限过一次。按每次尝试各给一份窗口,等于用三倍的等待换同一个零结果——真实现场是一次 xhigh 推理评审:两轮正常后第三轮请求连响应头都没在 120 秒内回来,`RetryingChatProvider` 把它当 `RetryReason.Transport` 换请求重来,转录里只剩一行 `request timed out.`,总耗时 8 分钟。所以 `HttpChatProvider` 在这一条失败上置 `ProviderException.HeaderTimeout`,重试层见到它就当终态抛出;连接被断开、流读到一半失败、5xx 这些"答了点什么"的失败照旧走阶梯。代价是单次慢启动的端点在第一次超时后不再给第二次机会——正确性优先于"再等等看",且用户看到的是真实原因而不是被重试掩盖后的同一句话。
 - **自动化恢复的间隔也派生。** `ProviderRateLimiter.ReserveAutomationSlot`:该提供商上报过分钟请求上限时,间隔 = 一个请求的量(`clamp(60 / 上限, 1s, 60s)`);从没报过则走 30 → 20 → 10 秒阶梯(第三次之后恒 10 秒)。上报过的数字不会被清掉,所以一家提供商一旦报过上限就再也不会回到阶梯。它按"预留下一个时刻"实现:同一瞬间预留三次得到 0、gap、2×gap,而不是三次都答"从此刻起 gap",否则一批同时在等的运行会一起醒来。
 - **生效上限取"响应头所报"这一个来源**:手填数字已不存在,所以没有"取较小"这一步;所报数字存进桶旁(`ProviderBuckets.Reported*`)供下一请求复用。
 - **获取点在 `RetryingChatProvider`**:最外层中间件,看得见每一次尝试,所以重试也计费。估算用 `ITokenCounter`(系统提示 + 消息 + 工具定义),应答回来后 `Settle` 用 `InputTokens + OutputTokens` 校正;`Acquire` 经 `out chargedTokens` 报告实际收取的数,`Settle` 只校正收取过的部分。限速关闭已不存在(没有开关),但估算仍只在有 token 上限时才被读取:没人读的数字不白数一遍。

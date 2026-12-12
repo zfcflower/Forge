@@ -34,7 +34,7 @@ public sealed class TempRefusalPreflightTests : IDisposable
         (ITool Tool, string Json)[] calls =
         [
             (new WriteTool(), $$"""{"path":{{path}},"content":"x"}"""),
-            (new EditTool(), $$"""{"path":{{path}},"old_string":"a","new_string":"b"}"""),
+            (new EditTool(), $$"""{"path":{{path}},"oldString":"a","newString":"b"}"""),
             (new CopyTool(), $$"""{"from":"a.txt","to":{{path}}}"""),
             (new MoveTool(), $$"""{"from":"a.txt","to":{{path}}}"""),
             (new DeleteTool(), $$"""{"path":{{path}}}"""),

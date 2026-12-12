@@ -49,7 +49,7 @@ public sealed class PlanApprovalGateTests : IDisposable
             tool,
             text is null
                 ? $$"""{"operation":"add","title":{{Json(title)}},"group":"Plan"}"""
-                : $$"""{"operation":"add","title":{{Json(title)}},"group":"Plan","plan_summary":{{Json(text)}}}""");
+                : $$"""{"operation":"add","title":{{Json(title)}},"group":"Plan","planSummary":{{Json(text)}}}""");
         Assert.False(added.IsError, added.Content);
         return added.Content.Split('#')[1].Split(' ')[0];
     }
@@ -65,7 +65,7 @@ public sealed class PlanApprovalGateTests : IDisposable
     }
 
     private const string NoSummaryLine =
-        "plan approval is required and there is no summary yet: no step can start - write it with the 'plan_summary' of an add into "
+        "plan approval is required and there is no summary yet: no step can start - write it with the 'planSummary' of an add into "
         + "a group, then tell the user the plan waits for approval in the plan panel and end your turn (do not use ask_user for it).";
 
     private const string PendingLine =
@@ -86,7 +86,7 @@ public sealed class PlanApprovalGateTests : IDisposable
         var listed = (await CallAsync(tool, """{"operation":"list"}""")).Content;
         Assert.StartsWith(NoSummaryLine + "\n1 group, 1 item:\nGroup ", listed, StringComparison.Ordinal);
 
-        await CallAsync(tool, """{"operation":"add","title":"second","group":"Plan","plan_summary":"v1"}""");
+        await CallAsync(tool, """{"operation":"add","title":"second","group":"Plan","planSummary":"v1"}""");
         Assert.StartsWith(PendingLine + "\n1 group, 2 items:\n", (await CallAsync(tool, """{"operation":"list"}""")).Content, StringComparison.Ordinal);
 
         await ApproveAsync(store);
@@ -128,13 +128,13 @@ public sealed class PlanApprovalGateTests : IDisposable
         var refused = await CallAsync(tool, """{"operation":"add","title":"first","group":"Plan"}""");
         Assert.True(refused.IsError);
         Assert.Equal(
-            "todo add into a group requires 'plan_summary' while this session has no plan summary (Summary, Changes and Testing sections): the summary and the first step are written together.",
+            "todo add into a group requires 'planSummary' while this session has no plan summary (Summary, Changes and Testing sections): the summary and the first step are written together.",
             refused.Content);
         Assert.Null(await store.GetPlanSummaryAsync(Session, CancellationToken.None));
         Assert.Empty(await store.ListAsync(Session, CancellationToken.None));
         Assert.Empty(await store.ListGroupsAsync(Session, CancellationToken.None));
 
-        var added = await CallAsync(tool, """{"operation":"add","title":"first","group":"Plan","plan_summary":"## Summary\nDo it"}""");
+        var added = await CallAsync(tool, """{"operation":"add","title":"first","group":"Plan","planSummary":"## Summary\nDo it"}""");
         Assert.False(added.IsError, added.Content);
         Assert.EndsWith("\nPlan summary saved (16 characters).", added.Content, StringComparison.Ordinal);
         Assert.Equal("## Summary\nDo it", (await store.GetPlanSummaryAsync(Session, CancellationToken.None))!.Text);
@@ -183,7 +183,7 @@ public sealed class PlanApprovalGateTests : IDisposable
         var reminded = await CallAsync(tool, $$"""{"operation":"update","id":"{{step.Id}}","status":"in_progress"}""");
         Assert.True(reminded.IsError);
         Assert.Equal(PlanApproval.Refusal(PlanApprovalState.NoSummary), reminded.Content);
-        Assert.Contains("the 'plan_summary' of the first todo add into a group", reminded.Content, StringComparison.Ordinal);
+        Assert.Contains("the 'planSummary' of the first todo add into a group", reminded.Content, StringComparison.Ordinal);
 
         Assert.False((await CallAsync(tool, $$"""{"operation":"update","id":"{{step.Id}}","status":"in_progress"}""")).IsError);
     }
@@ -199,7 +199,7 @@ public sealed class PlanApprovalGateTests : IDisposable
         Assert.True((await CallAsync(tool, $$"""{"operation":"update","id":"{{first}}","status":"in_progress"}""")).IsError);
 
         // Revising the plan withdraws the approval again, but a step already told once is not interrupted a second time.
-        Assert.False((await CallAsync(tool, """{"operation":"update","plan_summary":"v2"}""")).IsError);
+        Assert.False((await CallAsync(tool, """{"operation":"update","planSummary":"v2"}""")).IsError);
         Assert.False((await CallAsync(tool, $$"""{"operation":"update","id":"{{first}}","status":"in_progress"}""")).IsError);
 
         // The step that was never reminded still gets exactly one.
@@ -208,13 +208,13 @@ public sealed class PlanApprovalGateTests : IDisposable
     }
 
     [Fact]
-    public async Task An_update_without_an_id_only_rewrites_the_plan_summary()
+    public async Task An_update_without_an_id_only_rewrites_the_planSummary()
     {
         var store = TempDirectories.Todos(dir);
         var tool = ToolFor(store, required: true);
         var step = await AddStepAsync(tool, "first", text: "v1");
 
-        var rewritten = await CallAsync(tool, """{"operation":"update","plan_summary":"## Summary\nDone\n\n## Changes\nx\n\n## Testing\ny"}""");
+        var rewritten = await CallAsync(tool, """{"operation":"update","planSummary":"## Summary\nDone\n\n## Changes\nx\n\n## Testing\ny"}""");
 
         Assert.False(rewritten.IsError, rewritten.Content);
         Assert.Equal("## Summary\nDone\n\n## Changes\nx\n\n## Testing\ny", (await store.GetPlanSummaryAsync(Session, CancellationToken.None))!.Text);
@@ -225,7 +225,7 @@ public sealed class PlanApprovalGateTests : IDisposable
             "todo update without 'id' only rewrites the plan summary; give the 'id' of an item to change it.",
             (await CallAsync(tool, """{"operation":"update","status":"done"}""")).Content);
         Assert.Equal(
-            "todo update requires the 'id' of an item, or a non-empty 'plan_summary' for the plan summary.",
+            "todo update requires the 'id' of an item, or a non-empty 'planSummary' for the plan summary.",
             (await CallAsync(tool, """{"operation":"update"}""")).Content);
     }
 
@@ -312,7 +312,7 @@ public sealed class PlanApprovalGateTests : IDisposable
         var seenSteps = PlanApproval.StepsFingerprint(items);
 
         // The agent rewrites the summary after the user read it and before the click lands.
-        await CallAsync(tool, """{"operation":"update","plan_summary":"what the agent wrote since"}""");
+        await CallAsync(tool, """{"operation":"update","planSummary":"what the agent wrote since"}""");
         Assert.False(await store.SetPlanApprovalAsync(Session, seenText, seenSteps, CancellationToken.None));
         Assert.Null((await store.GetPlanSummaryAsync(Session, CancellationToken.None))!.ApprovedAt);
 
@@ -337,7 +337,7 @@ public sealed class PlanApprovalGateTests : IDisposable
         var step = await AddStepAsync(tool, "first", text: "v1");
 
         // The item check runs before the summary write, so an id that is not this session's cannot leave a half-applied update.
-        var refused = await CallAsync(tool, """{"operation":"update","id":"not-an-item","plan_summary":"v2"}""");
+        var refused = await CallAsync(tool, """{"operation":"update","id":"not-an-item","planSummary":"v2"}""");
 
         Assert.Equal("No todo item 'not-an-item' in this session.", refused.Content);
         Assert.Equal("v1", (await store.GetPlanSummaryAsync(Session, CancellationToken.None))!.Text);
@@ -351,7 +351,7 @@ public sealed class PlanApprovalGateTests : IDisposable
 
         Assert.Equal(
             "todo operation must be one of list, add, update, remove, promote, plan_summary_get.",
-            (await CallAsync(tool, """{"operation":"plan_summary_set","plan_summary":"x"}""")).Content);
+            (await CallAsync(tool, """{"operation":"plan_summary_set","planSummary":"x"}""")).Content);
     }
 }
 
@@ -590,4 +590,4 @@ public sealed class PlanPanelApprovalTests : IDisposable
         Assert.True(withNote.HasNote);
         Assert.True(withNote.HasResults);
     });
-}
+}

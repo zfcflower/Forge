@@ -54,10 +54,50 @@
           "Microsoft.CodeAnalysis.Common": "[5.12.0]"
         }
       },
+      "Microsoft.Extensions.DependencyInjection": {
+        "type": "Transitive",
+        "resolved": "11.0.1",
+        "contentHash": "jP60yZEsYAVbGHSGHF8oi/QBdDo+X1D0iH21/19Wv5BcUxhCILwjNS3qMAn+IDLiAceN9wXCvBx1VWUaT6Z4YQ=="
+      },
+      "Microsoft.Extensions.Logging": {
+        "type": "Transitive",
+        "resolved": "11.0.1",
+        "contentHash": "nhyQtnOfPUumnAzPRRHLUFh9IbKMdjpFnJNVxwTA3k8Z8jgMMb7eUGPNyQgwDwMop+UQUPyuo1D7au4hZYqrPQ==",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection": "11.0.1"
+        }
+      },
       "SerializerFoundation": {
         "type": "Transitive",
         "resolved": "1.4.2",
         "contentHash": "EA0K1OxHMO04Av1UTkuSEOkS2ZEAThACSZKz6HTY5tzCAUOBMAB+mBFLdEhz8VU6FRZ5CSqarsLl04HWBgTmjA=="
+      },
+      "System.IO.Hashing": {
+        "type": "Transitive",
+        "resolved": "8.0.0",
+        "contentHash": "ne1843evDugl0md7Fjzy6QjJrzsjh46ZKbhf8GwBXb5f/gw97J4bxMs0NQKifDuThh/f0bZ0e62NPl1jzTuRqA=="
+      },
+      "Utf8StringInterpolation": {
+        "type": "Transitive",
+        "resolved": "1.3.1",
+        "contentHash": "VIo1LtpoFvp5LlCDkTiQsKrjX+GMA7N37OEJoqHMhCOdIeNoi8uFocnwi8h3TklSySB3U4Y1+gThB00fJTnfGA=="
+      },
+      "ZLogger": {
+        "type": "Transitive",
+        "resolved": "2.6.2",
+        "contentHash": "+uXd24Z3h3z6yRoPyz+m9Ww48xUE7vlKL/f0MTia/Wfkvqh/4BwayIIWYMEsYZFFoOkr9hlE8MB6o9R04gDviQ==",
+        "dependencies": {
+          "Microsoft.Extensions.Logging": "8.0.0",
+          "System.IO.Hashing": "8.0.0",
+          "Utf8StringInterpolation": "1.3.1"
+        }
+      },
+      "forge.abstractions": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.Logging": "[11.*, )",
+          "ZLogger": "[2.6.2, )"
+        }
       },
       "forge.plugin.sdk": {
         "type": "Project",
@@ -68,6 +108,7 @@
       "forge.scriptruntime": {
         "type": "Project",
         "dependencies": {
+          "Forge.Abstractions": "[0.0.2, )",
           "Forge.Plugin.Sdk": "[3.0.0, )",
           "MessagePack": "[4.0.0, )"
         }

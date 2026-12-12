@@ -202,14 +202,16 @@ public sealed class RepoMapTool : ToolBase
         // number does help... until the ceiling, where it cannot.
         if (cutByCap > 0)
         {
-            lines.Add($"… ({Count(cutByCap, "more directory", "more directories")} this map does not name; narrow path instead)");
+            lines.Add(HarnessMarkers.FactJoin(
+                $"{Count(cutByCap, "more directory", "more directories")} this map does not name",
+                "narrow path instead"));
         }
 
         if (belowDepth > 0)
         {
-            lines.Add(depth.Value >= MaxDepth
-                ? $"… ({Count(belowDepth, "more directory", "more directories")} below this depth; depth is already at its ceiling, narrow path instead)"
-                : $"… ({Count(belowDepth, "more directory", "more directories")} below this depth; raise depth to see them)");
+            lines.Add(HarnessMarkers.FactJoin(
+                $"{Count(belowDepth, "more directory", "more directories")} below this depth",
+                depth.Value >= MaxDepth ? "depth is already at its ceiling · narrow path instead" : "raise depth to see them"));
         }
 
         if (shown == 0)
@@ -233,7 +235,7 @@ public sealed class RepoMapTool : ToolBase
 
             if (builds.Count > MaxBuildEntries)
             {
-                lines.Add($"  … and {builds.Count - MaxBuildEntries} more project or manifest files");
+                lines.Add(HarnessMarkers.Fact($"{builds.Count - MaxBuildEntries} more project or manifest files not listed"));
             }
         }
 
@@ -267,7 +269,7 @@ public sealed class RepoMapTool : ToolBase
 
             if (ordered.Count > MaxExtensions)
             {
-                lines.Add($"  … and {ordered.Count - MaxExtensions} more extensions");
+                lines.Add(HarnessMarkers.Fact($"{ordered.Count - MaxExtensions} more extensions not listed"));
             }
         }
 
@@ -275,12 +277,12 @@ public sealed class RepoMapTool : ToolBase
 
         if (walkCapped)
         {
-            lines.Add($"walk stopped at {MaxWalkedEntries} entries: the counts above cover part of the tree");
+            lines.Add(HarnessMarkers.Fact($"walk stopped at {MaxWalkedEntries} entries · the counts above cover part of the tree"));
         }
 
         if (depth.Note is { } depthNote)
         {
-            lines.Add(depthNote);
+            lines.Add(HarnessMarkers.Fact(depthNote));
         }
 
         return new ValueTask<ToolResult>(new ToolResult(string.Join('\n', lines)));

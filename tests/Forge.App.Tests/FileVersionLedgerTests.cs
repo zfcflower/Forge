@@ -384,7 +384,7 @@ public sealed class FileVersionLedgerTests : IDisposable
 
         var edited = await InvokeAsync(
             new EditTool(), context,
-            ("path", "existing.txt"), ("old_string", "needle"), ("new_string", "edited"));
+            ("path", "existing.txt"), ("oldString", "needle"), ("newString", "edited"));
         Assert.False(edited.IsError, edited.Content);
         Assert.Equal("external version with edited", File.ReadAllText(path));
 
@@ -404,7 +404,7 @@ public sealed class FileVersionLedgerTests : IDisposable
 
         var edited = await InvokeAsync(
             new EditTool(), context,
-            ("path", "existing.txt"), ("old_string", "before"), ("new_string", "after edit"));
+            ("path", "existing.txt"), ("oldString", "before"), ("newString", "after edit"));
         Assert.False(edited.IsError, edited.Content);
         Assert.Equal("after edit", File.ReadAllText(path));
 

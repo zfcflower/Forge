@@ -1,4 +1,5 @@
 using System.Text;
+using Forge.Abstractions;
 
 namespace Forge.IO.Tools;
 
@@ -39,7 +40,10 @@ internal static class BoundedOutput
             text.Append(lines[index]).Append('\n');
         }
 
-        text.Append("… (output cut after ").Append(shown).Append(" lines; ").Append(lines.Count - shown).Append(" more not shown) ").Append(narrowingHint);
+        text.Append(HarnessMarkers.FactJoin(
+            "output cut after " + shown.ToString(System.Globalization.CultureInfo.InvariantCulture) + " lines",
+            (lines.Count - shown).ToString(System.Globalization.CultureInfo.InvariantCulture) + " more not shown",
+            narrowingHint));
         for (var index = lines.Count - body; index < lines.Count; index++)
         {
             text.Append('\n').Append(lines[index]);
@@ -86,7 +90,7 @@ internal static class BoundedOutput
     /// How many leading lines fit in <paramref name="budget"/> characters, leaving <paramref name="reservedTail"/> characters
     /// for the note that follows them. A list is trimmed by its characters rather than by its entry count, because one entry
     /// here can be three times as long as another: a count that fits one tree overflows the next, and a count small enough for
-    /// the long one wastes most of the budget on the short one. This is the same choice <c>grep</c>'s <c>total_chars</c> makes.
+    /// the long one wastes most of the budget on the short one. This is the same choice <c>grep</c>'s <c>totalChars</c> makes.
     /// </summary>
     public static int Fit(IReadOnlyList<string> lines, int budget, int reservedTail = 0)
     {
@@ -102,4 +106,4 @@ internal static class BoundedOutput
 
         return fit;
     }
-}
+}

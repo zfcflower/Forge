@@ -95,7 +95,7 @@ public sealed class McpToolSearchTool : ITool
         builder.Append("Call them by the names above; they stay available while this conversation keeps using them.");
         if (limit.Note is { } capNote)
         {
-            builder.Append('\n').Append(capNote);
+            builder.Append('\n').Append(HarnessMarkers.Fact(capNote));
         }
         return new ValueTask<ToolResult>(new ToolResult(builder.ToString()));
     }

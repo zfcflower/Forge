@@ -53,8 +53,8 @@ public sealed class AgentSpawnModelTests
         }
     }
 
-    private static AgentDefinition Reviewer { get; } = new(
-        "Reviewer",
+    private static AgentDefinition Worker { get; } = new(
+        "Worker",
         "reviews a change",
         "prompt",
         new ModelSettings("default-model", ThinkingEffort.Low),
@@ -66,7 +66,7 @@ public sealed class AgentSpawnModelTests
             Providers = _ => provider,
             Tools = [],
             Layers = new PromptLayers("sys", null, null),
-            Agents = [Reviewer],
+            Agents = [Worker],
             Options = new AgentOptions { DefaultModel = new ModelSettings("root-model") },
             SpawnModels = spawnModels,
         });
@@ -88,7 +88,7 @@ public sealed class AgentSpawnModelTests
         var provider = new ScriptedProvider(
             new Reply(
                 ToolName: "spawn_agent",
-                Arguments: """{"kind":"Reviewer","task":"review this","model":"kimi-k2","thinking":"high"}"""),
+                Arguments: """{"kind":"Worker","task":"review this","model":"kimi-k2","thinking":"high"}"""),
             new Reply(Text: "review ok"),
             new Reply(Text: "done"));
         var requests = new List<SpawnModelRequest>();
@@ -117,9 +117,9 @@ public sealed class AgentSpawnModelTests
 
         var result = Assert.Single(events.OfType<AgentToolFinished>()).Result;
         Assert.False(result.IsError);
-        Assert.Contains("Started Reviewer", result.Text);
+        Assert.Contains("Started Worker", result.Text);
         Assert.Contains("still running, so there is no report yet", result.Text);
-        Assert.Contains("[model: kimi-k2 on probe @ high; this spawn only; clamped to high]", result.Text);
+        Assert.Contains("[--- model: kimi-k2 on probe @ high · this spawn only · clamped to high ---]", result.Text);
     }
 
     [Fact]
@@ -128,7 +128,7 @@ public sealed class AgentSpawnModelTests
         var provider = new ScriptedProvider(
             new Reply(
                 ToolName: "spawn_agent",
-                Arguments: """{"kind":"Reviewer","task":"review this","model":"gpt-9"}"""),
+                Arguments: """{"kind":"Worker","task":"review this","model":"gpt-9"}"""),
             new Reply(Text: "done"));
         var host = Host(provider, _ => SpawnModelChoice.Refused("unknown model 'gpt-9'; call models."));
         var root = host.CreateRoot("session-spawn-refused", Directory.GetCurrentDirectory());
@@ -149,7 +149,7 @@ public sealed class AgentSpawnModelTests
         var provider = new ScriptedProvider(
             new Reply(
                 ToolName: "spawn_agent",
-                Arguments: """{"kind":"Reviewer","task":"continue","resume_id":"reviewer-1","model":"kimi-k2"}"""),
+                Arguments: """{"kind":"Worker","task":"continue","resumeId":"worker-1","model":"kimi-k2"}"""),
             new Reply(Text: "done"));
         var calls = 0;
         var host = Host(provider, _ =>
@@ -193,7 +193,7 @@ public sealed class AgentSpawnModelTests
         var result = Assert.Single(events.OfType<AgentToolFinished>()).Result;
         Assert.True(result.IsError);
         Assert.Contains("no usable `tools` list", result.Text);
-        Assert.DoesNotContain("[model:", result.Text);
+        Assert.DoesNotContain("[--- model:", result.Text);
         Assert.Empty(events.OfType<AgentSubAgentStarted>());
         Assert.Equal(2, provider.Requests.Count);
     }

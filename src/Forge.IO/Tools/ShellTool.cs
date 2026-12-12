@@ -16,7 +16,7 @@ namespace Forge.IO.Tools;
 public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolver
 {
     private const string Schema = """
-        {"type":"object","properties":{"command":{"type":"string","description":"The command line to run."},"timeout_seconds":{"type":"integer","description":"Kill the command and its children after this many seconds (1-600; the default is the configured tool timeout, 120 s unless changed; a larger value is capped, and the result says so).","minimum":1},"workdir":{"type":"string","description":"Directory to run in; defaults to the workspace root. A workdir outside the workspace asks the user for that call; `~/…` is your home directory."}},"required":["command"],"additionalProperties":false}
+        {"type":"object","properties":{"command":{"type":"string","description":"The command line to run."},"timeoutSeconds":{"type":"integer","description":"Kill the command and its children after this many seconds (1-600; the default is the configured tool timeout, 120 s unless changed; a larger value is capped, and the result says so).","minimum":1},"workdir":{"type":"string","description":"Directory to run in; defaults to the workspace root. A workdir outside the workspace asks the user for that call; `~/…` is your home directory."}},"required":["command"],"additionalProperties":false}
         """;
 
     /// <summary>
@@ -69,7 +69,7 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
             "Use for builds, tests, package managers, and CLIs not covered by built-in tools. Prefer built-in tools (`read`/`write`/`edit`/`ls`/`find`/`grep`/`copy`/`move`/`delete`/`git_*`/`web_fetch`) for bounded, harness-recorded calls; git branch/sync writes require `git_branch`/`git_sync`, other repository writes require a write git tool (`git_commit` where you hold it), pull-request and CI changes are refused for every caller, and git aliases/add-ons are refused. " +
             $"Approval: pure read-only `|` pipelines (no redirection/`~`; no globs on `find`) run anywhere without prompting; other commands prompt only when naming paths outside the workspace (network is open), and non-read-only commands naming the OS temp folder (`/tmp`, `/var/tmp`, `AppData/Local/Temp`) are refused (use `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/` instead; the child's `TMPDIR`/`TMP`/`TEMP` already point at this session's folder there, so `mktemp` and the tools that follow it stay inside the workspace). " +
             "Throwaway programs are C# (never python/node/long shell scripts): compute over files in `run_code`, or run a one-file C# app via `dotnet run --file` (skill `csharp-file-apps`, stating its side effects first). " +
-            "Non-trivial commands serialize per workspace (queue wait does not count toward `timeout_seconds`).",
+            "Non-trivial commands serialize per workspace (queue wait does not count toward `timeoutSeconds`).",
             Schema,
             ToolSideEffect.Execute)
     {
@@ -138,10 +138,10 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         // and the result declares the value that actually applied; below the floor it is a malformed call, because a run of
         // zero seconds is not a shorter run, it is no command at all.
         var timeout = ToolNumber.Capped(
-            "timeout_seconds",
+            "timeoutSeconds",
             ToolJson.OptionalInt(
                 arguments,
-                "timeout_seconds",
+                "timeoutSeconds",
                 bounds.ShellTimeoutSeconds,
                 ToolOptions.MinShellTimeoutSeconds,
                 int.MaxValue),
@@ -229,11 +229,19 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
             return new ToolResult(result.Stderr.Length > 0 ? result.Stderr : $"{Definition.Name}: '{request.FileName}' did not start.", IsError: true);
         }
 
-        var note = ShellPolicy.ScriptingHint(commands, command) is { } scripting
-            ? preferred is null ? scripting : preferred + "\nnote: " + scripting
-            : preferred;
+        var notes = new List<string>(2);
+        if (preferred is { } preferredNote)
+        {
+            notes.Add(preferredNote);
+        }
+
+        if (ShellPolicy.ScriptingHint(commands, command) is { } scripting)
+        {
+            notes.Add(scripting);
+        }
+
         var root = Root(context);
-        return new ToolResult(Format(command, mode, lease?.QueuedNote, note, timeout.Note, result, seconds, FullOutputLines(root, result)));
+        return new ToolResult(Format(command, mode, lease?.QueuedNote, notes, timeout.Note, result, seconds, FullOutputLines(root, result)));
 
         (ProcessRequest Request, string Mode) Script()
         {
@@ -387,57 +395,64 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         string command,
         string mode,
         string? queuedNote,
-        string? note,
+        IReadOnlyList<string> notes,
         string? capNote,
         ProcessResult result,
         int timeoutSeconds,
         IReadOnlyList<string> fullOutputLines)
     {
-        var text = new StringBuilder(command.Length + result.Stdout.Length + result.Stderr.Length + 128);
-        text.Append("$ ").Append(command).Append('\n');
-        text.Append("mode: ").Append(mode).Append('\n');
+        // Every framework line is one fact marker on its own line: the payload the child wrote lives between the stream
+        // headers and nowhere else, so the model can tell a command's own `$ ` line from the harness's echo of the command
+        // it was given (forge-io R14).
+        var text = new StringBuilder(command.Length + result.Stdout.Length + result.Stderr.Length + 256);
+        text.Append(HarnessMarkers.Fact("command: " + command)).Append('\n');
+        text.Append(HarnessMarkers.Fact("mode: " + mode)).Append('\n');
         if (queuedNote is not null)
         {
-            text.Append(queuedNote).Append('\n');
+            text.Append(HarnessMarkers.Fact(queuedNote)).Append('\n');
         }
 
         if (capNote is not null)
         {
             // The cap is declared next to the mode because it is the other half of how this run was set up.
-            text.Append(capNote).Append('\n');
+            text.Append(HarnessMarkers.Fact(capNote)).Append('\n');
         }
 
-        if (note is not null)
+        foreach (var note in notes)
         {
-            text.Append("note: ").Append(note).Append('\n');
+            text.Append(HarnessMarkers.Fact("note: " + note)).Append('\n');
         }
 
-
+        // The exit code is a fact about the run, not a verdict on the call: a tool that ran and returned 1 still succeeded
+        // as a tool, so `exit` never becomes the word `failed` here.
         var milliseconds = (long)Math.Round(result.Duration.TotalMilliseconds);
+        var duration = "duration: " + milliseconds.ToString(CultureInfo.InvariantCulture) + "ms";
         if (result.EndReason == ProcessEndReason.TimedOut)
         {
-            text.Append("exit: timed out after ").Append(timeoutSeconds).Append("s  duration: ").Append(milliseconds).Append("ms\n");
+            text.Append(HarnessMarkers.FactJoin(
+                "exit: timed out after " + timeoutSeconds.ToString(CultureInfo.InvariantCulture) + "s",
+                duration)).Append('\n');
         }
         else
         {
-            text.Append("exit: ").Append(result.ExitCode);
+            var exit = "exit: " + result.ExitCode.ToString(CultureInfo.InvariantCulture);
             if (result.Signal is { } signal)
             {
                 // A signal death and an ordinary exit code look alike otherwise (SIGKILL surfaces as 137); naming the
                 // signal is what tells the model whether the process was killed or chose that code.
-                text.Append(" (").Append(signal).Append(')');
+                exit += " (" + signal + ")";
             }
 
-            text.Append("  duration: ").Append(milliseconds).Append("ms\n");
+            text.Append(HarnessMarkers.FactJoin(exit, duration)).Append('\n');
         }
 
-        var (stdout, stdoutFolded) = OutputFold.Squeeze(result.Stdout);
-        var (stderr, stderrFolded) = OutputFold.Squeeze(result.Stderr);
-        AppendStream(text, "stdout", stdout, result.StdoutBytes, result.StdoutTruncated, result.StdoutIncomplete, stdoutFolded);
-        AppendStream(text, "stderr", stderr, result.StderrBytes, result.StderrTruncated, result.StderrIncomplete, stderrFolded);
+        var stdout = OutputFold.Squeeze(result.Stdout);
+        var stderr = OutputFold.Squeeze(result.Stderr);
+        AppendStream(text, "stdout", stdout, result.StdoutBytes, result.StdoutTruncated, result.StdoutIncomplete);
+        AppendStream(text, "stderr", stderr, result.StderrBytes, result.StderrTruncated, result.StderrIncomplete);
         foreach (var line in fullOutputLines)
         {
-            text.Append(line).Append('\n');
+            text.Append(HarnessMarkers.Fact(line)).Append('\n');
         }
 
         return text.ToString();
@@ -465,22 +480,31 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
             var display = FileOps.Display(root, file.Path);
             lines.Add(file.Complete
                 ? $"full output: {display}"
-                : $"full output (partial, {file.Bytes.ToString(CultureInfo.InvariantCulture)} bytes kept): {display}");
+                : $"full output: {display} · partial · {file.Bytes.ToString(CultureInfo.InvariantCulture)} bytes kept");
         }
     }
 
-    private static void AppendStream(StringBuilder text, string name, string content, long bytes, bool truncated, bool incomplete, bool folded)
+    /// <summary>
+    /// One stream under its own fact header: <c>[--- stdout · 412 bytes · truncated ---]</c> and then the child's bytes.
+    /// Every note about the stream rides the header, so nothing is appended to a line the command wrote (forge-io R14).
+    /// </summary>
+    private static void AppendStream(StringBuilder text, string name, string content, long bytes, bool truncated, bool incomplete)
     {
-        text.Append("--- ").Append(name).Append(" (").Append(bytes.ToString(CultureInfo.InvariantCulture));
-        text.Append(truncated ? " bytes, truncated" : " bytes");
+        var header = new StringBuilder(name.Length + 48);
+        header.Append(name).Append(" · ").Append(bytes.ToString(CultureInfo.InvariantCulture)).Append(" bytes");
+        if (truncated)
+        {
+            header.Append(" · truncated");
+        }
+
         if (incomplete)
         {
             // A read error is not the cap: it means the stream stopped short of what the child may have written, and the byte
             // count above is all this run will ever have.
-            text.Append(", cut by a read error");
+            header.Append(" · cut by a read error");
         }
 
-        text.Append(folded ? ", repeated lines folded) ---\n" : ") ---\n");
+        text.Append(HarnessMarkers.Fact(header.ToString())).Append('\n');
         if (content.Length == 0)
         {
             return;

@@ -27,10 +27,10 @@ internal static class ShapingScenarios
         File.WriteAllText(path, content);
     }
 
-    /// <summary>One <c>grep</c> capped per file and in total against the same query uncapped.</summary>
+    /// <summary>One <c>grep</c> held to a character budget against the same query uncapped.</summary>
     private static BenchScenario GrepShaped(Fixtures fixtures) =>
         new(
-            "shaping.grep.maxPerFile",
+            "shaping.grep.totalChars",
             "grep",
             Heavy: false,
             PrepareAsync: _ =>
@@ -52,7 +52,7 @@ internal static class ShapingScenarios
                 var tool = new GrepTool(new ToolOptions { RipgrepPath = null });
                 const string plain = """{"pattern":"ApprovalRequest","path":"shaping/grep"}""";
                 const string shaped =
-                    """{"pattern":"ApprovalRequest","path":"shaping/grep","max_per_file":3,"total_chars":4000}""";
+                    """{"pattern":"ApprovalRequest","path":"shaping/grep","totalChars":4000}""";
 
                 return Task.FromResult(new BenchCase
                 {
@@ -73,8 +73,8 @@ internal static class ShapingScenarios
                     BaselineName = "uncapped grep",
                     ProcessWideAllocation = true,
                     Check = comparison => comparison.Implementation.Signature <= 4_600
-                        ? new Verdict("shaped grep stays inside total_chars", $"{comparison.Implementation.Signature} chars", true)
-                        : new Verdict("shaped grep stays inside total_chars", $"{comparison.Implementation.Signature} chars", false),
+                        ? new Verdict("shaped grep stays inside totalChars", $"{comparison.Implementation.Signature} chars", true)
+                        : new Verdict("shaped grep stays inside totalChars", $"{comparison.Implementation.Signature} chars", false),
                 });
             });
 }

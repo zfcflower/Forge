@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Forge.Abstractions;
 
 namespace Forge.Workspace;
 
@@ -1245,11 +1246,11 @@ public sealed partial class GitCli
         {
             if (keepTail)
             {
-                capture.Insert(0, $"[… output truncated; showing the last {capture.Length.ToString(CultureInfo.InvariantCulture)} characters]\n");
+                capture.Insert(0, HarnessMarkers.Fact($"output truncated · showing the last {capture.Length.ToString(CultureInfo.InvariantCulture)} characters") + "\n");
             }
             else
             {
-                capture.Append("\n… [output truncated]");
+                capture.Append('\n').Append(HarnessMarkers.Fact("output truncated"));
             }
         }
 

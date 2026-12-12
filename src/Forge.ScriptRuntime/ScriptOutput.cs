@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using HarnessMarkers = Forge.Abstractions.HarnessMarkers;
 
 namespace Forge.Scripting;
 
@@ -49,7 +50,8 @@ internal sealed class ScriptLog(int limit)
             }
 
             return truncated
-                ? buffer.ToString().TrimEnd('\n') + "\n[log truncated at " + limit.ToString(CultureInfo.InvariantCulture) + " chars]"
+                ? buffer.ToString().TrimEnd('\n') + "\n" + HarnessMarkers.Fact(
+                    "log truncated at " + limit.ToString(CultureInfo.InvariantCulture) + " chars")
                 : buffer.ToString().TrimEnd('\n');
         }
     }
@@ -172,13 +174,11 @@ public static class TextBounds
 
         return new StringBuilder(maxChars + 96)
             .Append(text, 0, maxChars)
-            .Append("\n[... ")
-            .Append(what)
-            .Append(" truncated: kept ")
-            .Append(maxChars.ToString(CultureInfo.InvariantCulture))
-            .Append(" of ")
-            .Append(text.Length.ToString(CultureInfo.InvariantCulture))
-            .Append(" chars]")
+            .Append('\n')
+            .Append(HarnessMarkers.FactJoin(
+                what + " truncated",
+                "kept " + maxChars.ToString(CultureInfo.InvariantCulture) +
+                    " of " + text.Length.ToString(CultureInfo.InvariantCulture) + " chars"))
             .ToString();
     }
 }

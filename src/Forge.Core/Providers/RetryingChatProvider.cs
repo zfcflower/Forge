@@ -224,7 +224,18 @@ public sealed class RetryingChatProvider : IChatProvider
             }
 
             var attempts = Attempts(failure);
-            if (failure is null || yielded || attempt >= attempts || !IsRetryable(failure, ct) || IsQuota(failure))
+
+            // The header phase is the one wait that answers nothing: no status, no stream, only silence. It is therefore the one
+            // failure this layer does not pay for twice. The provider's idle window is the whole request's allowance for silence,
+            // not each attempt's, so an endpoint that thinks past it costs that window once and the turn says so at once - instead
+            // of three attempts buying three windows and ending with a turn that learnt nothing. Every other failure answered
+            // something - a refused status, a dropped stream - and keeps its normal ladder.
+            if (failure is null
+                || yielded
+                || attempt >= attempts
+                || !IsRetryable(failure, ct)
+                || IsQuota(failure)
+                || failure is ProviderException { HeaderTimeout: true })
             {
                 throw Rethrow(failure ?? new ProviderException($"{_inner.Id}: stream ended unexpectedly.", retryable: true));
             }

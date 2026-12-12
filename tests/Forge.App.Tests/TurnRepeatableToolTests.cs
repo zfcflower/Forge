@@ -198,6 +198,6 @@ public sealed class TurnRepeatableToolTests
         Assert.Equal(2, finished.Length);
         Assert.Equal("已投递 #7（未完成，你现在没有结果）", finished[0].Result.Content);
         Assert.StartsWith("已投递 #7（未完成，你现在没有结果）", finished[1].Result.Content, StringComparison.Ordinal);
-        Assert.Contains("没有再次执行", finished[1].Result.Content, StringComparison.Ordinal);
+        Assert.Contains("[--- 同一轮里重复的同一条调用：没有再次执行", finished[1].Result.Content, StringComparison.Ordinal);
     }
 }

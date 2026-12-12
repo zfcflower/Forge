@@ -196,7 +196,7 @@ public sealed class ShellPolicyTests : IDisposable
 
         Assert.False(result.IsError, result.Content);
         Assert.Single(runner.Requests);
-        Assert.Contains("\nnote: a throwaway program is C# here: ", result.Content, StringComparison.Ordinal);
+        Assert.Contains("\n[--- note: a throwaway program is C# here: ", result.Content, StringComparison.Ordinal);
         Assert.Contains("(skill csharp-file-apps)", result.Content, StringComparison.Ordinal);
     }
 
@@ -211,7 +211,7 @@ public sealed class ShellPolicyTests : IDisposable
 
         Assert.False(result.IsError, result.Content);
         Assert.Single(runner.Requests);
-        Assert.Equal(noted, result.Content.Contains("note: a throwaway program is C# here: ", StringComparison.Ordinal));
+        Assert.Equal(noted, result.Content.Contains("[--- note: a throwaway program is C# here: ", StringComparison.Ordinal));
     }
 
     [Theory]

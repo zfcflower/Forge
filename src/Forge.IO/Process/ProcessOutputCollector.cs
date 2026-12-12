@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Globalization;
 using System.Text;
+using Forge.Abstractions;
 
 namespace Forge.IO;
 
@@ -179,7 +180,7 @@ internal sealed class ProcessOutputCollector
             var dropped = total - written - tailCount;
             var tailText = DecodeTail();
             var marker = truncated && dropped > 0
-                ? "\n[… output cut: " + dropped.ToString(CultureInfo.InvariantCulture) + " bytes …]\n"
+                ? "\n" + HarnessMarkers.Fact(dropped.ToString(CultureInfo.InvariantCulture) + " bytes cut") + "\n"
                 : string.Empty;
 
             return new CapturedStream(head + marker + tailText, total, truncated);

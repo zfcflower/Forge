@@ -9,19 +9,19 @@ namespace Forge.IO.Tools;
 /// Replaces an exact string in a workspace text file. The read, the replacement and the atomic write back run under one
 /// <see cref="PathGate"/> lease, so a concurrent write of the same path cannot be lost in between. Matching runs in the LF
 /// space read hands out (<see cref="LineEndings"/>). A match count other
-/// than one is reported instead of guessed, unless <c>replace_all</c> asks for every occurrence. The call is not subject
+/// than one is reported instead of guessed, unless <c>replaceAll</c> asks for every occurrence. The call is not subject
 /// to the overwrite check - an exact match is its own optimistic check - but it moves the agent's read record forward only
 /// when the file still matched that record (see <see cref="IFileVersionLedger"/>).
 /// </summary>
 public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
 {
     private const string Schema =
-        """{"type":"object","properties":{"path":{"type":"string","description":"File to edit: workspace-relative, absolute, or `~/…` for your home directory."},"old_string":{"type":"string","description":"Exact text to replace; must occur once unless replace_all is true."},"new_string":{"type":"string","description":"Replacement text; an empty string deletes the match."},"replace_all":{"type":"boolean","description":"Replace every occurrence instead of requiring a unique one; default false."}},"required":["path","old_string","new_string"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"type":"string","description":"File to edit: workspace-relative, absolute, or `~/…` for your home directory."},"oldString":{"type":"string","description":"Exact text to replace; must occur once unless replaceAll is true."},"newString":{"type":"string","description":"Replacement text; an empty string deletes the match."},"replaceAll":{"type":"boolean","description":"Replace every occurrence instead of requiring a unique one; default false."}},"required":["path","oldString","newString"],"additionalProperties":false}""";
 
     private const string Description =
         "Replace an exact string in a text file and write it back atomically. A path inside the workspace is edited straight " +
-        "away; a path outside it asks the user for that call. Fails without touching the file when old_string is missing or " +
-        "occurs more than once; replace_all replaces every occurrence.";
+        "away; a path outside it asks the user for that call. Fails without touching the file when oldString is missing or " +
+        "occurs more than once; replaceAll replaces every occurrence.";
 
     private readonly Func<ToolOptions> options;
 
@@ -60,19 +60,19 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
         CancellationToken ct)
     {
         var requested = ToolJson.RequiredString(arguments, "path");
-        if (ToolJson.OptionalString(arguments, "old_string") is not { Length: > 0 } oldText)
+        if (ToolJson.OptionalString(arguments, "oldString") is not { Length: > 0 } oldText)
         {
-            throw new ToolArgumentException("'old_string' must be a non-empty string.");
+            throw new ToolArgumentException("'oldString' must be a non-empty string.");
         }
 
-        if (ToolJson.OptionalString(arguments, "new_string") is not { } newString)
+        if (ToolJson.OptionalString(arguments, "newString") is not { } newString)
         {
-            throw new ToolArgumentException("'new_string' is required.");
+            throw new ToolArgumentException("'newString' is required.");
         }
 
         var oldString = LineEndings.Normalize(oldText);
 
-        var replaceAll = ToolJson.OptionalBool(arguments, "replace_all", false);
+        var replaceAll = ToolJson.OptionalBool(arguments, "replaceAll", false);
         var limit = Math.Clamp(options().EditMaxFileBytes, 1, ToolOptions.MaxEditMaxFileBytes);
         var root = Root(context);
         var path = WorkspacePath.Resolve(root, requested, rootIsReal: false, context.OutOfWorkspaceAllowed);
@@ -121,7 +121,7 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
             }
 
             // Matching runs in the LF view (a payload may use either spelling), but the file is edited in its own space: the
-            // bytes before and after the match stay byte-identical and new_string lands exactly as given. FORGE's own LF rule is
+            // bytes before and after the match stay byte-identical and newString lands exactly as given. FORGE's own LF rule is
             // a rule for this repository, not something the tools may impose on the project they are pointed at.
             var text = LineEndings.Normalize(content.Text);
             var origin = LineEndings.MapToOriginal(content.Text, text);
@@ -136,14 +136,18 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
                     && versions.TryGet(path, out var read)
                     && !read.SameFileAs(before))
                 {
-                    changed = $"\nthe file changed after your read ({read.Length} → {before.Length} bytes); "
-                        + "read it again and edit against what is there now.";
+                    // Somebody else wrote the file between the read and this call: that is a state notice the model must
+                    // act on, so it is a reminder at the end of the result - never a sentence spliced into the tool's
+                    // own answer, where it would read as part of the failure description (forge-io R15).
+                    changed = "\n" + HarnessMarkers.Reminder(
+                        $"the file changed after your read ({read.Length} → {before.Length} bytes) · "
+                        + "read it again and edit against what is there now");
                 }
 
                 return new ToolResult(
-                    $"{Definition.Name}: no match for old_string in '{display}' ({CountLines(text)} lines); nothing changed."
-                    + changed
-                    + Diagnose(text, oldString),
+                    $"{Definition.Name}: no match for oldString in '{display}' ({CountLines(text)} lines); nothing changed."
+                    + Diagnose(text, oldString)
+                    + changed,
                     IsError: true);
             }
 
@@ -151,8 +155,8 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
             {
                 var lines = $"{LineOf(text, first)}, {LineOf(text, second)}";
                 return new ToolResult(
-                    $"{Definition.Name}: old_string occurs {occurrences} times in '{display}' (first at lines {lines}); " +
-                    "make it unique or pass replace_all=true.",
+                    $"{Definition.Name}: oldString occurs {occurrences} times in '{display}' (first at lines {lines}); " +
+                    "make it unique or pass replaceAll=true.",
                     IsError: true);
             }
 
@@ -185,7 +189,7 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
         var hints = new List<string>(2);
         if (HasLiteralEscape(oldString))
         {
-            hints.Add("old_string contains '\\' followed by 'r' or 'n': those are two literal characters, not a line break; matching runs on LF text, so no \\r is needed.");
+            hints.Add("oldString contains '\\' followed by 'r' or 'n': those are two literal characters, not a line break; matching runs on LF text, so no \\r is needed.");
         }
 
         if (NearestLine(text, oldString) is { } nearest)
@@ -260,10 +264,10 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
                     if (!string.Equals(indent, fileIndent, StringComparison.Ordinal))
                     {
                         return $"line {number} has the same text but different indentation (file: {DescribeIndent(fileIndent)}, "
-                            + $"old_string: {DescribeIndent(indent)}); copy the file's own leading whitespace.";
+                            + $"oldString: {DescribeIndent(indent)}); copy the file's own leading whitespace.";
                     }
 
-                    return $"line {number} matches an old_string line on its own; the surrounding lines are what differ.";
+                    return $"line {number} matches an oldString line on its own; the surrounding lines are what differ.";
                 }
 
                 // Four shared characters is enough to recognize a line; the best one alone becomes the hint.

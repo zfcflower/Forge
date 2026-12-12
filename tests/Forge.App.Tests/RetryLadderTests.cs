@@ -87,6 +87,24 @@ public sealed class RetryLadderTests
         Assert.All(harness.Waits, static wait => Assert.Equal(RetryReason.Transport, wait.Reason));
     }
 
+    // forge-core-providers/R8
+    [Fact]
+    public async Task A_silent_header_phase_is_not_paid_for_twice()
+    {
+        // The one failure that answers nothing: the provider's idle window already bounded the whole request's silence, so a
+        // retry would only buy a second full window for the same nothing. It ends the request on the first attempt - the
+        // dropped connection above, which answers something, keeps its ladder.
+        var inner = new SilentProvider();
+        var harness = new Harness(inner);
+
+        var failure = await Assert.ThrowsAsync<ProviderException>(() => harness.DrainAsync());
+
+        Assert.True(failure.HeaderTimeout);
+        Assert.Equal(1, inner.Calls);
+        Assert.Empty(harness.Delays);
+        Assert.Empty(harness.Waits);
+    }
+
     [Fact]
     public async Task A_retry_after_longer_than_one_request_may_sleep_is_not_slept_through()
     {
@@ -243,6 +261,29 @@ public sealed class RetryLadderTests
         }
 
         private static ChatStreamEvent Drop() => throw new HttpRequestException("The connection was reset by the peer.");
+    }
+
+    /// <summary>
+    /// An endpoint that never sends a byte back: the provider reports that as a header-phase timeout, the one failure the retry
+    /// layer must not buy again with another full window.
+    /// </summary>
+    private sealed class SilentProvider : IChatProvider
+    {
+        public int Calls { get; private set; }
+
+        public string Id => "gw";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.Yield();
+            Calls++;
+            yield return Silence();
+        }
+
+        private static ChatStreamEvent Silence() =>
+            throw new ProviderException("gw: request timed out.", retryable: true) { HeaderTimeout = true };
     }
 
     /// <summary>An endpoint that rejects every attempt before it produces anything: the only shape the retry layer owns.</summary>

@@ -1704,14 +1704,27 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
             return;
         }
 
+        // The number is taken here, when the call arrives, and not when its answer is ready: a call that waited on the gate
+        // or on an approval card must keep the number its arrival earned, or a script's log header and the ledger's line
+        // name the same call by two different numbers (forge-host-client R8).
+        var number = run.Ledger?.Reserve() ?? 0;
+
         if (!string.Equals(run.PluginId, call.PluginId, StringComparison.Ordinal))
         {
             problem =
                 $"'{call.Name}' was not run: the call claims plugin '{call.PluginId}' but the run belongs to '{run.PluginId}'.";
             Diagnose("host.tool_call refused: " + problem);
-            await AnswerInnerCallAsync(active, request.Id, run, call, problem, InnerCallOutcome.Refused).ConfigureAwait(false);
+            await AnswerInnerCallAsync(active, request.Id, run, call, problem, InnerCallOutcome.Refused, number)
+                .ConfigureAwait(false);
             return;
         }
+
+        // Every answer of this call carries the number its arrival earned, whichever way it ends.
+        Task Answer(string content, InnerCallOutcome outcome) =>
+            AnswerInnerCallAsync(active, request.Id, run, call, content, outcome, number);
+
+        Task Ended(string content, InnerCallOutcome outcome) =>
+            RecordEndedCallAsync(active, request.Id, run, call, content, outcome, number);
 
         // The session comes from the run record the Host-validated context registered, never from the worker's message.
         var sessionId = run.Context.SessionId;
@@ -1725,8 +1738,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 : toolResolver?.Invoke(call.Name);
         if (tool is null)
         {
-            await AnswerInnerCallAsync(active, request.Id, run, call, $"Unknown tool '{call.Name}'.", InnerCallOutcome.Refused)
-                .ConfigureAwait(false);
+            await Answer($"Unknown tool '{call.Name}'.", InnerCallOutcome.Refused).ConfigureAwait(false);
             return;
         }
 
@@ -1740,8 +1752,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         var approval = ApprovalPathFor(sessionId);
         if (approval is null)
         {
-            await AnswerInnerCallAsync(
-                    active, request.Id, run, call,
+            await Answer(
                     $"'{call.Name}' was not run: the main program has no approval path for plugin tool calls.",
                     InnerCallOutcome.Refused)
                 .ConfigureAwait(false);
@@ -1751,7 +1762,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
         if (!run.TryLease())
         {
             Diagnose("host.tool_call refused: " + EndedRunRefusal);
-            await AnswerInnerCallAsync(active, request.Id, run, call, EndedRunRefusal, InnerCallOutcome.Refused).ConfigureAwait(false);
+            await Answer(EndedRunRefusal, InnerCallOutcome.Refused).ConfigureAwait(false);
             return;
         }
 
@@ -1765,9 +1776,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
             }
             catch (OperationCanceledException)
             {
-                await RecordEndedCallAsync(
-                        active, request.Id, run, call, "the run ended before this call started", InnerCallOutcome.Refused)
-                    .ConfigureAwait(false);
+                await Ended("the run ended before this call started", InnerCallOutcome.Refused).ConfigureAwait(false);
                 return;
             }
 
@@ -1776,8 +1785,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 if (!run.IsActive)
                 {
                     Diagnose("host.tool_call refused: " + EndedRunRefusal);
-                    await AnswerInnerCallAsync(active, request.Id, run, call, EndedRunRefusal, InnerCallOutcome.Refused)
-                        .ConfigureAwait(false);
+                    await Answer(EndedRunRefusal, InnerCallOutcome.Refused).ConfigureAwait(false);
                     return;
                 }
 
@@ -1799,16 +1807,14 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 {
                     // The run ended while the card was up: the call never started, and the ledger says so - a script that
                     // lost its approval to a timeout would otherwise read as if it had made one call fewer.
-                    await RecordEndedCallAsync(
-                            active, request.Id, run, call, "the run ended while this call waited for approval", InnerCallOutcome.Refused)
+                    await Ended("the run ended while this call waited for approval", InnerCallOutcome.Refused)
                         .ConfigureAwait(false);
                     return;
                 }
                 catch (Exception ex)
                 {
-                    await AnswerInnerCallAsync(
-                            active, request.Id, run, call, $"'{call.Name}' was not run: the approval path failed: {ex.Message}",
-                            InnerCallOutcome.Refused)
+                    await Answer(
+                            $"'{call.Name}' was not run: the approval path failed: {ex.Message}", InnerCallOutcome.Refused)
                         .ConfigureAwait(false);
                     return;
                 }
@@ -1820,9 +1826,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
 
                 if (decision != ApprovalDecision.Allow)
                 {
-                    await AnswerInnerCallAsync(
-                            active, request.Id, run, call, $"The main program denied '{call.Name}'.", InnerCallOutcome.Denied)
-                        .ConfigureAwait(false);
+                    await Answer($"The main program denied '{call.Name}'.", InnerCallOutcome.Denied).ConfigureAwait(false);
                     return;
                 }
 
@@ -1830,8 +1834,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 if (!run.IsActive)
                 {
                     Diagnose("host.tool_call refused: " + EndedRunRefusal);
-                    await AnswerInnerCallAsync(active, request.Id, run, call, EndedRunRefusal, InnerCallOutcome.Refused)
-                        .ConfigureAwait(false);
+                    await Answer(EndedRunRefusal, InnerCallOutcome.Refused).ConfigureAwait(false);
                     return;
                 }
 
@@ -1870,16 +1873,12 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 {
                     // It may have changed the workspace before the run ended, so it cannot be left out of the ledger: failed,
                     // with the reason, is the honest record of a call whose effects are unknown.
-                    await RecordEndedCallAsync(
-                            active, request.Id, run, call, "the run ended while this call was running", InnerCallOutcome.Failed)
-                        .ConfigureAwait(false);
+                    await Ended("the run ended while this call was running", InnerCallOutcome.Failed).ConfigureAwait(false);
                     return;
                 }
                 catch (Exception ex)
                 {
-                    await AnswerInnerCallAsync(
-                            active, request.Id, run, call, $"{ex.GetType().Name}: {ex.Message}", InnerCallOutcome.Failed)
-                        .ConfigureAwait(false);
+                    await Answer($"{ex.GetType().Name}: {ex.Message}", InnerCallOutcome.Failed).ConfigureAwait(false);
                     return;
                 }
                 finally
@@ -1889,9 +1888,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
 
                 var content = TextBounds.Truncate(
                     result.Content ?? string.Empty, run.MaxInnerResultChars, "tool result");
-                await AnswerInnerCallAsync(
-                        active, request.Id, run, call, content, result.IsError ? InnerCallOutcome.Failed : InnerCallOutcome.Ok)
-                    .ConfigureAwait(false);
+                await Answer(content, result.IsError ? InnerCallOutcome.Failed : InnerCallOutcome.Ok).ConfigureAwait(false);
             }
             finally
             {
@@ -1907,11 +1904,11 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
     /// <summary>A call the run's end cut off: recorded like any other, with the reply best effort - the connection may be
     /// the very thing that ended.</summary>
     private async Task RecordEndedCallAsync(
-        IpcPeer active, long requestId, ExtensionRun run, BoundToolCall call, string content, InnerCallOutcome outcome)
+        IpcPeer active, long requestId, ExtensionRun run, BoundToolCall call, string content, InnerCallOutcome outcome, int number)
     {
         try
         {
-            await AnswerInnerCallAsync(active, requestId, run, call, content, outcome).ConfigureAwait(false);
+            await AnswerInnerCallAsync(active, requestId, run, call, content, outcome, number).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IpcConnectionClosedException or IOException or ObjectDisposedException)
         {
@@ -1923,16 +1920,22 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
     /// <summary>
     /// Answers one inner call of a known run, recording it first when the run is a script: the ledger and the calling
     /// loop learn how the call ended before the script does, so a script that returns right after its last call never
-    /// returns ahead of its own record.
+    /// returns ahead of its own record. <paramref name="number"/> is the one the call reserved when it arrived - 0 for a
+    /// run with no ledger - so the ledger's line and the script's log header name the same call.
     /// </summary>
     private static Task AnswerInnerCallAsync(
-        IpcPeer active, long requestId, ExtensionRun run, BoundToolCall call, string content, InnerCallOutcome outcome)
+        IpcPeer active,
+        long requestId,
+        ExtensionRun run,
+        BoundToolCall call,
+        string content,
+        InnerCallOutcome outcome,
+        int number)
     {
-        var number = 0;
         if (run.Ledger is { } ledger)
         {
             var inner = new InnerToolCall(call.Name, call.ArgumentsJson, outcome, content);
-            number = ledger.Add(inner);
+            ledger.Record(number, inner);
             run.Context.InnerCalls?.Invoke(inner);
         }
 
@@ -2272,8 +2275,8 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
     private static string CodeTimeoutText(TimeSpan budget, TimeSpan waited) =>
         waited > TimeSpan.Zero
             ? $"The script was stopped after {Seconds(budget)} s of running ({Seconds(waited)} s of it waiting for approval; "
-              + $"at most {Seconds(RunBudget.ApprovalWaitCap)} s per run is forgiven). Narrow the work, raise timeout_seconds, or split it into several calls."
-            : $"The script was stopped after {Seconds(budget)} s (run_code timeout). Narrow the work, raise timeout_seconds, or split it into several calls.";
+              + $"at most {Seconds(RunBudget.ApprovalWaitCap)} s per run is forgiven). Narrow the work, raise timeoutSeconds, or split it into several calls."
+            : $"The script was stopped after {Seconds(budget)} s (run_code timeout). Narrow the work, raise timeoutSeconds, or split it into several calls.";
 
     private static Task RespondToolOutputAsync(IpcPeer active, long requestId, string content, bool isError) =>
         RespondToolOutputAsync(active, requestId, content, isError, index: 0);

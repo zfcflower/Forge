@@ -26,12 +26,12 @@
 |---|---|---|---|
 | 文件/搜索/shell | `read` | 只读 | 纯文本窗口读：返回文件原文（无行号、无工具写入的文件信息行），`offset`/`limit` 按行分页，默认 2000 行；单次内联上限默认 32,000 字符（4,000–256,000，与转存阈值同一个设置），超限用 `next: read {"path":…,"offset":N}` 续读，单行超限时附 `line N truncated at col K`；BOM 嗅探 + 严格 UTF-8 前 8 KiB；二进制即报错 |
 | | `write` | 写 | 整写走原子替换（临时文件 + fsync + 改名）；整文件覆盖要求本 Agent 已读全该文件，只读了一部分时用 `edit` 或先把剩下读完；`append` 为普通追加 |
-| | `edit` | 写 | 要求唯一匹配；0 次或多于 1 次且未 `replace_all` 即报错并给行号；同路径串行 |
+| | `edit` | 写 | 要求唯一匹配；0 次或多于 1 次且未 `replaceAll` 即报错并给行号；同路径串行 |
 | | `copy` / `move` | 写 | `from` 收路径/glob（`* ? [..] ** {a,b}`）/数组，单个普通路径时 `to` 是确切新路径，多源或含 glob 时 `to` 就是目标目录（尾 `/` 可不写，各源保留自己的名字）；`copy` 的源可在工作区外（读不问），只有目标在工作区外才出卡；全部校验后再执行；目标已存在默认报错，`overwrite` 才替换文件/合并目录；目录树 ≥64 文件时并行复制；不复制链接与 `.git` |
 | | `delete` | 写 | `path` 收路径/glob/数组；非空目录须 `recursive`；删链接不碰目标；工作区根、用户主目录本身与 `.git` 不可删；≥64 文件时并行删 |
-| | `ls` | 只读 | 默认列一层、`depth` 最大 5；列出多少由字符预算 `total_chars` 决定（默认 = 会话内联预算，条数硬上限 10000），显式目录不套忽略规则，链接以 `l` 标记 |
-| | `find` | 只读 | 遍历 + glob（`* ? [..] ** {a,b}`，与 `copy`/`grep` 同一套引擎；匹配基准是工作区根，域外起点用它自己的目录），列出多少由字符预算 `total_chars` 决定（默认 = 会话内联预算，条数硬上限 10000），`depth` 默认 16、上限 64，遵循完整 gitignore 语义；`include_ignored` 这一次不套忽略规则（`.git` 与链接照旧跳过） |
-| | `grep` | 只读 | 托管引擎（可选 ripgrep 加速），`glob` 收同一套模式（含 `{a,b}`），`include_ignored` 同 `find`，默认 100 条命中（工具常量，每次调用可用 `limit` 抬高，上限 10000），单文件 8 MiB，并发 `min(核数,8)`，正则 2 秒超时 |
+| | `ls` | 只读 | 只列一层（更深用 `find`）；列出多少由字符预算 `totalChars` 决定（默认 = 会话内联预算，低于 1000 抬到 1000 并声明；10000 条只是内存护栏），显式目录不套忽略规则，链接以 `l` 标记，被忽略的条目在末行点名 |
+| | `find` | 只读 | 遍历 + glob（`* ? [..] ** {a,b}`，与 `copy`/`grep` 同一套引擎；匹配基准是工作区根，域外起点用它自己的目录），列出多少由字符预算 `totalChars` 决定（默认 = 会话内联预算，低于 1000 抬到 1000 并声明），`depth` 默认 16、上限 64，遵循完整 gitignore 语义；`includeIgnored` 这一次不套忽略规则（`.git` 与链接照旧跳过） |
+| | `grep` | 只读 | 托管引擎（可选 ripgrep 加速），`glob` 收同一套模式（含 `{a,b}`），`includeIgnored` 同 `find`，默认 100 条命中（工具常量，每次调用可用 `limit` 抬高，上限 10000），单文件 8 MiB，并发 `min(核数,8)`，正则 2 秒超时 |
 | | `shell` | 执行 | 先 Direct（参数向量、不经 shell），出现 shell 语法才走解释器；命令串的解析器是**平台的那个 shell**（Windows 上 `pwsh`，缺它时 `cmd.exe`；Unix 上 `bash`/`sh`），与工具名无关，多行或嵌套引号的命令应先写成文件；每流 512 KiB、默认超时 120 s（1–600）、全局并发 8；超时/取消杀整棵树；与内置工具重叠的命令照常运行并在结果里提示该用的工具，读（文件、git、网络）从不拒绝，写只在不持有 `write`/`edit` 时拒绝；只由只读命令和 `|` 组成的行（`cat`/`ls`/`grep`/`find`/`wc`/`diff`、PowerShell 的 `Get-ChildItem`/`Get-Content`/`Select-String` 等，可带通配符，但无重定向；`git`/`dotnet` 不算）按只读审批，工作区外也不出卡；网络命令（`curl`/`wget`/`ssh`/`scp` 等）收发都不出卡；git 只认自带子命令（别名与扩展拒绝）；读 git 与读 `gh`/`glab` 的 PR/检查/MR 命令对所有调用者开放，`gh pr|run|workflow|api` 与 `glab mr|issue|ci|api` 的写操作一律拒绝（出货是 App 的动作、合并是人的决定，shell 不是绕过去的路），git 写要求持有 `git_*` 工具，切分支与拉推仍归 `git_branch`/`git_sync`;只过滤管道输入的 `grep/head/tail` 放行；非廉价命令按工作区串行（等锁不计超时）；子进程的 `TMPDIR`/`TMP`/`TEMP` 指向本会话的 `.forge/context/_work/<sessionId>`，系统临时目录本身仍拒绝点名 |
 | | `repo_map` | 只读 | 目录骨架（每层标直属文件数，ignore 感知、有界）、构建入口（`*.slnx`/`*.sln`/`*.csproj`/`package.json` 等，只给路径不猜命令）、按扩展名的文件计数;被目录数上限或深度裁掉时分两种说法:前者说 narrow path——调大 `depth` 只会被同一个上限再丢一次 |
 | 代码智能 | `file_outline` | 只读 | 一个文件声明了什么:名字、种类、行号，按语言服务器的嵌套缩进;比整篇 `read` 便宜 |
@@ -39,22 +39,22 @@
 | | `hover` | 只读 | 这个位置上的符号是什么:类型、签名与服务器带的文档;编辑器里悬停一次就有的答案 |
 | | `goto_definition` | 只读 | 这个位置上的符号定义在哪 |
 | | `find_references` | 只读 | 谁在用它、改动的影响面，按路径与行号数值排序（协议不标哪条是声明，答案不声称) |
-| 会话 | `todo` | 读/写按参数 | 6 种操作：`list`/`add`/`update`/`remove`/`promote`/`plan_summary_get`；写操作先确认条目属于本会话；计划摘要随 `add`/`update` 的 `plan_summary` 写入 |
+| 会话 | `todo` | 读/写按参数 | 6 种操作：`list`/`add`/`update`/`remove`/`promote`/`plan_summary_get`；写操作先确认条目属于本会话；计划摘要随 `add`/`update` 的 `planSummary` 写入 |
 | | `set_title` | 写 | 仅在会话首轮可命名；用户改名永久优先，只写 `sessions.title_source`，不动分支与目录 |
 | | `ask_user` | 只读 | 仅在宿主提供问题处理器时注册；问题卡（关于/选项/自由文本/选项补充）；支持多选 min/max |
 | | `skill` | 只读 | 按名返回 `SKILL.md` 全文（没有私有截断；超内联预算由循环转存 artifact）；名字只在本会话发现的四个技能根里解析 |
-| Agent | `spawn_agent` | 只读 | 派生内置 Scout/Worker/Plan/Reviewer 或用户 Agent；`<kind>-<n>` 登记；深度上限 2；没有 `tools` 列表的用户 Agent 会被拒绝派生（返回错误并引导模型问用户选角色）；不能关闭子 Agent 时用它停；可选 `model`/`provider`/`thinking` 只作用于这一次派生（`models` 给确切 id，多命中列候选绝不猜），不写设置，与 `resume_id` 互斥；**一律立即返回「已启动、尚无报告」并让子 Agent 在后台继续跑**，父回合不再被堵住（同一个回合里可以继续 spawn 或干别的，回合结束后用户也能给它新任务），子 Agent 结束时以回执消息回到父会话（父在跑回合就折进那一轮：下一批工具边界读到，或回合收尾前补的一轮里读到；父空闲就把回执当成下一轮的任务立刻跑起来——代码与 SPEC 都是这条；模型派生的子 Agent 没有标签，回报直接进它自己的实例；没有 App 接缝时父实例内存与 store 照写）；后台子 run 不链在发起它的那次调用/回合上，只能由 `subagent_stop` 或父会话的停止（按调度器的登记表停，不看可能还没刷新的子 Agent 行）结束，状态行带真实停止原因 |
+| Agent | `spawn_agent` | 只读 | 派生内置 Scout/Worker/Plan/Reviewer 或用户 Agent；`<kind>-<n>` 登记；深度上限 2；没有 `tools` 列表的用户 Agent 会被拒绝派生（返回错误并引导模型问用户选角色）；不能关闭子 Agent 时用它停；可选 `model`/`provider`/`thinking` 只作用于这一次派生（`models` 给确切 id，多命中列候选绝不猜），不写设置，与 `resumeId` 互斥；**一律立即返回「已启动、尚无报告」并让子 Agent 在后台继续跑**，父回合不再被堵住（同一个回合里可以继续 spawn 或干别的，回合结束后用户也能给它新任务），子 Agent 结束时以回执消息回到父会话（父在跑回合就折进那一轮：下一批工具边界读到，或回合收尾前补的一轮里读到；父空闲就把回执当成下一轮的任务立刻跑起来——代码与 SPEC 都是这条；模型派生的子 Agent 没有标签，回报直接进它自己的实例；没有 App 接缝时父实例内存与 store 照写）；后台子 run 不链在发起它的那次调用/回合上，只能由 `subagent_stop` 或父会话的停止（按调度器的登记表停，不看可能还没刷新的子 Agent 行）结束，状态行带真实停止原因；传 `kind: "Reviewer"` 不裸派只读子 Agent，而是走 `request_review` 同一条评审管线（无 `stepId`、任务文本作意图），宿主没有评审管线时该调用以解释性错误拒绝（契约见 `forge-core-sessions` R8） |
 | | `subagent_steer` | 只读 | 在工具批次边界重定向子 Agent（已发调用跑完，未开始的补 `skipped`） |
 | | `subagent_followup` | 只读 | 子 Agent 本应结束时注入后续指令并继续 |
 | | `subagent_stop` | 只读 | 只取消该子 Agent，待决工具补 `Cancelled.`，父收到非错误结果 |
-| | `request_review` | 只读 | 派生 Reviewer 评审变更集，**后台跑、立即返回**；结论行、`reviewed:` 行与 Reviewer 原文以回执消息回来；带 `step_id` 时报告到达前步骤门禁拒标 done；结论落 `reviews.db`（见 2.7） |
+| | `request_review` | 只读 | 派生 Reviewer 评审变更集，**后台跑、立即返回**；结论行、`reviewed:` 行与 Reviewer 原文以回执消息回来；带 `stepId` 时报告到达前步骤门禁拒标 done；结论落 `reviews.db`（见 2.7） |
 | | `models` | 只读 | 列已连接提供商的模型与各自接受的思考档位（隐藏模型不列，`provider` 可收窄，单次上限 400 行） |
 | 检索 | `read_session` | 只读 | 按区间取回本会话自己的过去，`scope` 选单位：`turns`（按轮区间取回**托管上下文的 entry 原文**——任务 + 回复 + 收据，折叠块的 `retrieve:` 行即用法，一次最多 50 轮）或 `messages`（默认，按 seq 区间取回**原始消息**——收据的 `seq` 字段、折叠块的 `originals:` 行或轮内收回注记即用法，头行回显轮号）。两个 scope 都按条目边界分页（budget 与转存阈值同值）并给可直接照抄的 `next` 指针，一次回答硬上限 200,000 字符，单条超 budget 转 Artifact 分片读 |
 | | `search_session` | 只读 | 全文检索本会话：`scope: turns` 查历史轮的原文（任务与回复，命中给轮号、seq 范围与片段），`scope: messages`（默认）查历史消息（FTS5，命中给 seq、score 与匹配片段） |
 | | `read_artifact` | 只读 | 读回超长输出转存的 Artifact（不可关闭）：`offset` 是 1-based 行号（负数从末尾数），一次最多 `OutputBudget.ReadWindowChars` 个字符，单行超窗时用 `column` 续读；只能读本会话的 artifact |
 | Web | `web_fetch` | 只读 | 只取 http/https；默认拒绝回环/私网/链路本地；手动跟随最多 5 跳、每跳重查；正文上限 5 MB、30 秒超时；HTML 转纯文本 |
 | | `web_search` | 只读 | 后端 Exa（无密钥走公共 MCP，默认）/ Tavily / DeepSeek（可用模型提供商的密钥）/ Brave / SearXNG；无可用后端时工具不注册；后端工厂每次调用现取 |
-| Git | `git_status` `git_log` `git_diff` `git_fetch` | 只读 | 仅仓库项目的会话提供（General 常规会话不提供：其目录在共享的 General 仓库内，git 工具会看到所有常规会话的改动）；远程失败以结构化结果返回而非抛异常；`git_diff` 支持 `base`、`paths`、`stat_only` |
+| Git | `git_status` `git_log` `git_diff` `git_fetch` | 只读 | 仅仓库项目的会话提供（General 常规会话不提供：其目录在共享的 General 仓库内，git 工具会看到所有常规会话的改动）；远程失败以结构化结果返回而非抛异常；`git_diff` 支持 `base`、`paths`、`statOnly` |
 | | `git_branch` `git_sync` | 写 | 按工具名固定划分；推送只允许 `--force-with-lease`；拉取策略来自用户设置；只有根会话拿到 |
 | | `git_commit` | 写 | 只给用户手动开的 Agent 会话：提交它自己轮次改过的路径（`git commit --only` 语义），根会话用步骤提交与 Git dock，模型派生的子 Agent 不给 |
 | 评审意见 | `review_comments` | 只读 | 只用本会话的本地评审意见（面板里的用户意见与 reviewer 发现），与 git 工具同一条件、且需要会话有评审库；见 04 |
@@ -80,14 +80,14 @@
 ## 2.3 子 Agent
 
 - 内置四种：**Scout**（只读侦察，read/grep/find/ls + `web_search`/`web_fetch`）、**Worker**（实现一个任务，加 edit/write/copy/move/delete/shell + 两个 web 工具）、**Plan**（只读产出有序计划，同样带两个 web 工具）、**Reviewer**（只读评审，多一个只读 `git_diff`，**不带** web 工具——抓来的网页是不可信输入，不进结论）。模型与思考强度可分别设置。
-- 生成：`spawn_agent` 按 `<kind>-<n>` 登记实例，同类型共享稳定提示词前缀以命中缓存；同类型实例可按 id 续跑（当前未在运行）。可选 `model`/`provider`/`thinking` 只作用于这一次派生：`models` 给出确切 id 与接受档位，解析器绝不猜（多命中一律列候选），thinking 夹到模型接受档并在回执注明，覆盖不写设置、与 `resume_id` 互斥。
+- 生成：`spawn_agent` 按 `<kind>-<n>` 登记实例，同类型共享稳定提示词前缀以命中缓存；同类型实例可按 id 续跑（当前未在运行）。可选 `model`/`provider`/`thinking` 只作用于这一次派生：`models` 给出确切 id 与接受档位，解析器绝不猜（多命中一律列候选），thinking 夹到模型接受档并在回执注明，覆盖不写设置、与 `resumeId` 互斥。
 - 并发与深度：嵌套深度上限 2；整棵树的活跃 Agent 数默认 4，可在 `agents` 分区调到 1–16（扩容立即唤醒排队中的 Agent，缩容不打断已在跑的一轮）；父 Agent 等子结果时交还名额，避免嵌套死锁。
 - 生命周期事件：`Started`（父发出）→ 仅在确实等名额时 `Queued` → `Running` → 每个 run 恰一次 `Finished`（含异常与父取消；父取消记 `Stopped "parent cancelled"`）。用量是本 run 增量，耗时从 spawn 起算（含排队）。
 - 控制语义：转向只在工具批次边界生效（批次内多条转向合并成一条消息、一个事件）；后续指令在子 Agent 本应结束时注入；停止只取消该子 Agent。
 - 树上的子 Agent 行有两个来源：存储里按 `parent_session_id` 推出的历史行（重启后也在），与会话加载后的实时名单（带运行状态）；状态从最后几条存储消息推断，推不出显示“已结束”，不把未知当完成。
 - 结束的子 Agent 收进底部组“SubAgents 历史 (n)”，可只读重放；没有运行/排队/已结束条目时整块从布局中移除。
 - **Agent 会话**：用户在活动根会话下手动增加的子会话（种类在项目树的「新建 Agent 会话」二级菜单里选定，之后固定），跑在**根会话的 `AgentHost`** 里（共用工具面、审批处理、取消表、树内并发名额与限速）；存储形态与模型派生的子 Agent 相同（`parent_session_id` = 根、深度 1、初始上下文空白），区别只在**由用户驱动**。两条隔离是机械的：用户所有的实例不进模型可见名单，`spawn_agent` 续跑与 `subagent_steer`/`subagent_followup`/`subagent_stop` 对它一律按未知 id 处理；深度同为 1，可再派生一层（深度 2 的不能再派生）。在根标签按停止**连带停**它名下的回合与已投递未开跑的消息，子会话标签的停止只停自己。
-- **`message_session`**：根与它的 Agent 会话之间唯一的通道。**没有授权表**：目标只要在同一棵树里、仍是活动会话、名字能唯一解析就能收（从输入框 `@` 弹层点选只决定本轮要不要给模型一段投递注记，不产生任何许可）。调用是**纯异步投递**：立刻返回“已投递 #n / 已排队 #n”并明说“未完成，你现在没有结果”。回执是发起方的**下一个任务**：空闲立刻起一轮；正在跑回合就折进那一轮（工具批次边界读到，或收尾前补的一轮里读到）——那一轮照常带投递工具，但不能回给刚回复的那个会话（起于回执的那一轮整轮拒投），所以 A 投→B 回→A 再投递不会变成无人看管的循环。**回程回执**（定稿）：对方一轮结束——完成、失败、被停止都算——向发起方写一条结构化消息：头行（回复编号、来自谁、状态、指回发起方那条派发的 `read_session` 指针）、改动行（`N 个文件 (+a/−b)`，取该轮检查点）、报告行（对方最终回复原文，**上限 4000 字符/250 行**，超出转 artifact 并附 `完整报告: <id> · read_artifact {"artifact_id":"<id>"}`，复用 `read_artifact`），**不带工具调用清单**。状态必填：失败/停止也发回执，否则发起方只能把“没有消息”当成功。送达时机：发起方空闲就作为它自己的新回合开始，正在跑回合就折进那一轮；窗口不能跑它时写库，重开按回执回放。投递本身不弹审批卡，对方回合内的工具调用照常审批；目标只读时直接报错。**双向都能发起**：根可以投给它的 Agent 会话，Agent 会话也可以投给它的根，不需要事先点名。
+- **`message_session`**：根与它的 Agent 会话之间唯一的通道。**没有授权表**：目标只要在同一棵树里、仍是活动会话、名字能唯一解析就能收（从输入框 `@` 弹层点选只决定本轮要不要给模型一段投递注记，不产生任何许可）。调用是**纯异步投递**：立刻返回“已投递 #n / 已排队 #n”并明说“未完成，你现在没有结果”。回执是发起方的**下一个任务**：空闲立刻起一轮；正在跑回合就折进那一轮（工具批次边界读到，或收尾前补的一轮里读到）——那一轮照常带投递工具，但不能回给刚回复的那个会话（起于回执的那一轮整轮拒投），所以 A 投→B 回→A 再投递不会变成无人看管的循环。**回程回执**（定稿）：对方一轮结束——完成、失败、被停止都算——向发起方写一条结构化消息：头行（回复编号、来自谁、状态、指回发起方那条派发的 `read_session` 指针）、报告行（对方最终回复原文，**上限 4000 字符/250 行**，超出转 artifact 并在报告后附一行事实 `[--- full report: artifact '<id>' · next: read_artifact {"artifactId":"<id>"} ---]`，复用 `read_artifact`），**不带工具调用清单**。状态必填：失败/停止也发回执，否则发起方只能把“没有消息”当成功。送达时机：发起方空闲就作为它自己的新回合开始，正在跑回合就折进那一轮；窗口不能跑它时写库，重开按回执回放。投递本身不弹审批卡，对方回合内的工具调用照常审批；目标只读时直接报错。**双向都能发起**：根可以投给它的 Agent 会话，Agent 会话也可以投给它的根，不需要事先点名。
 - **`write` 覆盖检查**：每个 Agent 实例一份内存读取记录（`路径 → (长度, mtime)`，由 `read` 记录），`write` 覆盖已存在文件时在路径门内比对，没读过或已被改则报错不写；`edit`/`append` 不检查，但只在“编辑前磁盘状态与本 Agent 记录一致”时才更新记录；记录不设上限、不落盘，实例重建即清空。完整规则见 `src/Forge.IO/SPEC.md`「`write` 覆盖检查」，热路径须给基准数据。
 
 ## 2.4 插话、排队、转弯、停止
@@ -106,7 +106,7 @@
 - 缓存:兼容/Responses 协议的请求默认带 `prompt_cache_key`(lineage 根)与 `prompt_cache_retention`;拒绝这两个字段的端点由适配器一次性降级记住,之后不再发。
 - 预算 `U = W − R`（窗口减输出预留）：回合首请求用触发线，回合内用回合内线（默认都是 85%，过线时的轮内收缩见 forge-core「轮内收缩」）。**没有目标线**——折一次就折到底。
 - 过线时把除最新 N 轮以外的**已结算**轮全部折进指针块（N 默认 3，设置里可调 1–10）。折叠不花模型调用，一次折到底与折一半代价相同，而折得越深下一次折叠越晚——所以不设“折到百分之几”。折叠 = 一次单调 `folded` 标记 + 一次重渲染，**零模型调用、零摘要**。
-- 指针块固定三行：`[compacted: turns a–b · seq x–y · n turns · body not in context]` / `retrieve: read_session {"scope":"turns","from_turn":…,"to_turn":…}` / `originals: read_session {"from_seq":…,"to_seq":…}`。`body not in context` 说明这些轮的正文已不在上下文里，两个 lookup 就是取回入口。它**不聚合任何内容**——聚合“做完了什么”会变成变相摘要，而它过去聚合的 `unresolved` 已随状态节一起删除；entry 也不承载“每轮记忆字段”，持久信息由回复本身与仓库（SPEC / TODO / `reports/`）承担。
+- 指针块固定三行：`[--- compacted: turns a–b · seq x–y · n turns · body not in context ---]` / `[--- retrieve: read_session {"scope":"turns","fromTurn":…,"toTurn":…} ---]` / `[--- originals: read_session {"fromSeq":…,"toSeq":…} ---]`。`body not in context` 说明这些轮的正文已不在上下文里，两个 lookup 就是取回入口。它**不聚合任何内容**——聚合“做完了什么”会变成变相摘要，而它过去聚合的 `unresolved` 已随状态节一起删除；entry 也不承载“每轮记忆字段”，持久信息由回复本身与仓库（SPEC / TODO / `reports/`）承担。
 - 回合内撞窗口：折到只留最新 1 轮后重发一遍（普通折叠仍按配置的 N 轮）；仍不够（本回合自身超窗口）按原错误失败。没有第二级压缩。
 - 手动 `/compact`：折叠到只剩最新 N 轮，忽略阈值与开关，不再接受“关注点”（折叠是确定性的，没有可steer的余地）；命令词必须整词匹配，`/compact` 后跟任何文本（含 `/compactfoo`）都不算命令，按普通消息发出。
 - 找回：entry 收据里的 `seq` 与折叠块的 `originals:` 指向 `read_session`（`messages` scope）；超过内联上限的工具输出仍在 artifact 里，用 `read_artifact`。折叠轮的 entry 用 `read_session` 的 `turns` scope 取回，`turn_ledger` 的全文索引用 `search_session` 的 `turns` scope 查。
@@ -118,8 +118,8 @@
 - 清单按**分组**组织：`todo add` 带 `group`（按标题找，没有就新建）把条目收进该组步骤；不带 `group` 进**待排散项队列**。`promote` 把一条散项升成以它命名的新分组，继承其 id 与标题。
 - 同一时刻只有一步 `in_progress`（存储层保证：写 `in_progress` 会把同会话其它 `in_progress` 退回 `pending`）；`paused` 表示等外部输入或依赖，永不触发步骤提交。
 - 序号层内致密：`(session_id, group_id)` 是一层（`group_id` 为 NULL 即待排区），插入/删除/移动只重排本层；分组顺序只增不减（没有分组删除入口）。
-- `update` 接受 `commit_subject` / `summary` / `verification`；状态变 `done` 先过**步骤完成门禁**（2.7），通过后才提交这一步，提交结果（短 sha 或失败原因）写进工具结果；提交失败不回滚 done。
-- 计划摘要随写入带上：会话还没有摘要时，把步骤加进组的那次 `add` 必须带 `plan_summary`；`update` 不带 `id`、只带 `plan_summary` 重写整份摘要。三段（**Summary / Changes / Testing**）成为 PR 正文的来源。
+- `update` 接受 `commitSubject` / `summary` / `verification`；状态变 `done` 先过**步骤完成门禁**（2.7），通过后才提交这一步，提交结果（短 sha 或失败原因）写进工具结果；提交失败不回滚 done。
+- 计划摘要随写入带上：会话还没有摘要时，把步骤加进组的那次 `add` 必须带 `planSummary`；`update` 不带 `id`、只带 `planSummary` 重写整份摘要。三段（**Summary / Changes / Testing**）成为 PR 正文的来源。
 - 面板：置顶输入行（计划入口 + 输入框 + `＋` 按钮）→ 未完成分组（组行 + 步骤，未完成组始终展开）→ 待排散项 → 完成区（已完成分组收成一行、可展开）→ 历史压底。面板**只读**：没有勾选框、不能改状态，只支持新建、删除**用户自己加的条目**、同层拖拽调序、失败步骤重试提交；计划里的条目由 agent 收口。新条目落库时若会话空闲且队列为空，面板会把它交给 agent 开工；删掉正在做的那一条会停下当前回合（契约见 forge-app 「TODO 与计划面板」）。
 
 ## 2.7 步骤完成门禁与评审
@@ -136,14 +136,14 @@
 
 ### `request_review`
 
-- **后台派生，与 `spawn_agent` 同一条路**：调用立即返回“评审已启动”+ Reviewer 的 `agent_id`/子会话；Reviewer 继续跑，结论与发现稍后以回执消息回到父会话（回执的报告段就是下面那串结论行、`reviewed:` 行、下一步与原文）。启动它的那次工具调用不再等到结论。
-- **带 `step_id` 时在启动前记一条“评审中”**：报告到达前步骤门禁拒绝标 done，说的是“它的评审还在跑，等回执”，而不是“还没有评审结论”（后者会让模型对同一份内容再发起一次评审）。启动失败或被停都会清掉这条标记；步骤在评审期间被 Forget（离开 done / 重开 / 删除）时它也随之失效，那次报告即使写完了也不再记账——旧评审不能冒充重开后的评审。
-- 两种目标：带 `step_id` 评该步骤自己的提交（`commit^..commit`，根提交对空树）；不带 `step_id` 评 `base`（默认仓库默认分支的 merge-base）+ 未提交与未跟踪的树，`intent` 必填。两者同时给是错误；已知参数的 JSON 类型不对也是错误。
+- **后台派生，与 `spawn_agent` 同一条路**（反过来也成立：`spawn_agent` 的 Reviewer 种类转进这条管线，两条入口共用一个 `ReviewRunner`，见 `forge-core-sessions` R8）：调用立即返回“评审已启动”+ Reviewer 的 `agentId`/子会话；Reviewer 继续跑，结论与发现稍后以回执消息回到父会话（回执的报告段就是下面那串结论行、`reviewed:` 行、下一步与原文）。启动它的那次工具调用不再等到结论。
+- **带 `stepId` 时在启动前记一条“评审中”**：报告到达前步骤门禁拒绝标 done，说的是“它的评审还在跑，等回执”，而不是“还没有评审结论”（后者会让模型对同一份内容再发起一次评审）。启动失败或被停都会清掉这条标记；步骤在评审期间被 Forget（离开 done / 重开 / 删除）时它也随之失效，那次报告即使写完了也不再记账——旧评审不能冒充重开后的评审。
+- 两种目标：带 `stepId` 评该步骤自己的提交（`commit^..commit`，根提交对空树）；不带 `stepId` 评 `base`（默认仓库默认分支的 merge-base）+ 未提交与未跟踪的树，`intent` 必填。两者同时给是错误；已知参数的 JSON 类型不对也是错误。
 - 评审包一次渲染：意图、步骤记录、分支/HEAD/基准/计数/提交清单/文件清单、diff、焦点、最后一句指针。上限默认 diff 48000 字符、提交清单 50 行、文件清单 200 行、每个文本字段 2000 字符，可在 `git` 分区调（1000–500000 / 5–500 / 20–2000 / 200–20000）；截断时提示按 `git_diff {"base": …}` 读其余，收窄过的变更集自述“只看这些路径”。
 - 结论只认 Reviewer 文本里最后一条 `verdict:` 行（大小写不敏感，容忍 `_`、Markdown 强调、列表/标题标记与行尾标点）；没有结论行就是 `Unstructured`，绝不从缺失推断通过。
 - 变更集为空时不启动 Reviewer，返回“没有可评审的内容”；评审被停止或启动失败时回执写明没有结论，且**不解析**结论行。
 - 结论到达时写入台账；App 经 `StepReviewLedgerStore` 持久化到 `reviews.db.step_review_verdicts`（见 2.7）。
-- 结论落 `reviews.db` 的 `review_conclusions`：session、工作目录、`step_id` 或 `base`、HEAD、结论态、Reviewer 原文（截 8000 字符）。结论态五值固定：`0 Unstructured / 1 Approve / 2 RequestChanges / 3 Stopped / 4 Failed`，`Stopped` 与 `Failed` 都不是通过。
+- 结论落 `reviews.db` 的 `review_conclusions`：session、工作目录、`stepId` 或 `base`、HEAD、结论态、Reviewer 原文（截 8000 字符）。结论态五值固定：`0 Unstructured / 1 Approve / 2 RequestChanges / 3 Stopped / 4 Failed`，`Stopped` 与 `Failed` 都不是通过。
 - 评审没有“方式”开关：Agent 发起的评审走独立的 Reviewer 会话，人也可以在评审面板里评审并批准；自动重评由一个开关（`reviewAutoRereview`）决定。
 - 评审与作者自评互不影响：Reviewer 的 `git_diff` 记在它自己的子会话上（`GitReviewLedger` 按 session + worktree 分键），所以一次评审既不会替作者满足任何门禁，也不会被当成作者自评。
 - 评审者与其他子 Agent 同规则复用：同一会话里上一次评审已结束（1 小时内）、类型相同且任务文本与它读过的变更集足够相似时，`request_review` 续跑同一个 Reviewer 而不是新开一个。它自己的提示词要求按本次 package 判断，所以上一次的 `verdict:` 行不是这一次的结论；不变量只剩“结论只认它本次最后一条 `verdict:` 行”。
@@ -154,7 +154,7 @@
 - **只有根会话与用户驱动的 Agent 会话拿得到它**；模型派生的子 Agent 即使种类声明了也拿不到——没有人在场回答，它的阻塞以报告回给调用方（系统提示词的提问条这么说）。
 - 每题 = 短标题（≤24 字符）+ 问题正文 + 必填的「关于」一句（这题在问什么、为什么问）；关于与选项描述不设长度上限，界面整段换行、不截断，只由工具说明要求 Agent 写得简洁准确。
 - 用户可给选中的任一选项加一条补充；结果里该题答案行之后，每个带补充的选项各占一行 `  note <选项标签>: <文本>`，转录卡按同一前缀把补充放回对应选项。
-- 多选题可带 `min_select`/`max_select`（整数，1 ≤ min ≤ max ≤ 选项数；允许自由输入时再加 1，因自由文本算一次选择）；单选题带这两个参数会报错。
+- 多选题可带 `minSelect`/`maxSelect`（整数，1 ≤ min ≤ max ≤ 选项数；允许自由输入时再加 1，因自由文本算一次选择）；单选题带这两个参数会报错。
 - 每题有“跳过本题”开关；全部跳过时提交禁用，改用“忽略”（Declined）。当前 UI 已删除逐题“跳过本题”，只保留底部“忽略”；`UserQuestionAnswer.Skipped` 仍作为公共契约保留。
 - 同一会话（含子 Agent，共用会话 id）同时多个提问时，审批队列每会话只把一张卡放进列表，其余 FIFO 暂存；当前卡解决后下一张出现，可见卡显示“还有 N 个问题等待”。不同会话互不阻塞，问题不阻塞审批卡。
 
@@ -215,12 +215,12 @@
 
 - **没有契约节**：模型回复是自由格式，稳定前缀里只有 `# System` → 全局/项目 Agent → `# Role`，账本不再往前缀里追加任何模板。
 - **答案不被改写**：回复原样交付（只 `Trim()`），不回退重生成；`TurnLedgerStatus` 只说明这一轮怎么结束（`settled`/`cancelled`/`failed`/`limit`/`stalled`），没有“模板校验状态”这一层。
-- **证据由 harness 生成**：每轮结束的收据是 `tool` 角色里的一条 JSON——`{"turn":3,"seq":"9-14","reads":[…],"writes":[…],"specs":[…],"messages":[…],"end":…}`。`turn` 是 `read_session`（`turns` scope）的 `from_turn`，`seq` 是它（`messages` scope）的 `from_seq`/`to_seq`（模型看不到也写不了 seq，整条由代码生成）；`reads`/`writes` 是读过与改过的文件（`writes` 含命令的工作树差异，口径见 [16](16-context-compaction.md) 与 forge-core「收据的键」）；`messages` 是轮内其它 user 消息的预览，`end` 只在这轮不是自己结束时出现。
+- **证据由 harness 生成**：每轮结束的收据是 `tool` 角色里的一条 JSON——`{"turn":3,"seq":"9-14","reads":[…],"writes":[…],"specs":[…],"messages":[…],"end":…}`。`turn` 是 `read_session`（`turns` scope）的 `fromTurn`，`seq` 是它（`messages` scope）的 `fromSeq`/`toSeq`（模型看不到也写不了 seq，整条由代码生成）；`reads`/`writes` 是读过与改过的文件（`writes` 含命令的工作树差异，口径见 [16](16-context-compaction.md) 与 forge-core「收据的键」）；`messages` 是轮内其它 user 消息的预览，`end` 只在这轮不是自己结束时出现。
 - **账本不存判定**：进度状态的权威源是 TODO 面板的 `todos` 表；账本的状态只有"轮在跑/轮已结束"，再存一份进度或一个自评词只会与面板分叉。
 - **一轮一行**：轮开始写 `pending`，轮末原地 settle；`(session_id, turn_sequence)` 是主键。异常轮（取消、失败、无进展收尾）由 harness 按轮结局写终态，不要求模型配合。
 - **台账即上下文**：ledger 不再是旁路记录——模型的历史区就是它的渲染结果（见 2.5）。异常轮（取消/失败/limit/stalled）照旧交付答案，但它们的 entry 仍进上下文，那是模型那一轮实际说过的话。
 - **动态尾**：`<forge-context>` 每请求临时（不落库、不入历史），今天只载会话命名提示；它前面永远压一条固定的 assistant 承载消息让它独占一块——否则它会和开场提问并成同一块，下一次请求就在第一块断开、整段提示词重读。
 - **一个观察窗**：输入区上条“资源”菜单里的“托管会话记录”弹出整个会话的 ledger 时间线——每轮一个节点「第 N 轮 — 用户输入」+ 一张与回复卡同款的卡片（结论、证据），分页异步读（见 [07-workbench-ui.md](07-workbench-ui.md)）；转录区的回复卡不再挂轮级 entry。
-- **子 Agent 回执**：回执的“报告”行取该子 Agent 的「结论」节，头行、改动行、状态行形状不变。
+- **子 Agent 回执**：回执的“报告”行取该子 Agent 的「结论」节，头行、状态行形状不变。
 
 相关文档：[07-workbench-ui.md](07-workbench-ui.md)（观察窗）、[12-storage-and-data.md](12-storage-and-data.md)（`turn_ledger` 表与索引）、[16-context-compaction.md](16-context-compaction.md)（压缩，本期未改）。

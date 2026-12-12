@@ -705,6 +705,7 @@
       "forge.scriptruntime": {
         "type": "Project",
         "dependencies": {
+          "Forge.Abstractions": "[0.0.2, )",
           "Forge.Plugin.Sdk": "[3.0.0, )",
           "MessagePack": "[4.0.0, )"
         }

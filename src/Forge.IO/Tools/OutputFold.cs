@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Forge.Abstractions;
 
 namespace Forge.IO.Tools;
 
@@ -17,15 +18,15 @@ internal static class OutputFold
     internal const int MinRun = 5;
 
     /// <summary>
-    /// The text with long digit-only runs of lines folded, and whether anything was folded. Returns the input instance
-    /// when nothing was, which is every stream that is not a warning storm.
+    /// The text with long digit-only runs of lines folded, each fold standing as its own count fact. Returns the input
+    /// instance when nothing was folded, which is every stream that is not a warning storm.
     /// </summary>
-    public static (string Text, bool Folded) Squeeze(string text)
+    public static string Squeeze(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
         if (text.Length == 0 || text.AsSpan().Count('\n') < MinRun - 1)
         {
-            return (text, false);
+            return text;
         }
 
         var lines = text.Split('\n');
@@ -51,7 +52,8 @@ internal static class OutputFold
             builder.Append(lines[index]);
             if (run >= MinRun)
             {
-                builder.Append("  [×").Append((run - 1).ToString(CultureInfo.InvariantCulture)).Append(" more lines, same message]");
+                builder.Append('\n').Append(HarnessMarkers.Fact(
+                    (run - 1).ToString(CultureInfo.InvariantCulture) + " identical lines folded"));
                 folded = true;
             }
             else
@@ -65,7 +67,7 @@ internal static class OutputFold
             index += run;
         }
 
-        return folded ? (builder.ToString(), true) : (text, false);
+        return folded ? builder.ToString() : text;
     }
 
     /// <summary>The line with every run of digits replaced by one <c>#</c>: two retry lines share a shape.</summary>

@@ -665,20 +665,20 @@ internal static class TurnResultElision
 
     private static bool IsFailedShellOutput(string text)
     {
-        var exitLine = FindExitLine(text);
-        if (exitLine.Length == 0)
+        // The exit line is now a fact marker; its content, not the marker, holds the code.
+        if (FactContent(FindExitLine(text)) is not { } content)
         {
             return false;
         }
 
-        var rest = exitLine.AsSpan("exit: ".Length);
+        var rest = content.AsSpan("exit: ".Length);
         if (rest.Length == 0)
         {
             return false;
         }
 
-        // "exit: 0" or "exit: 0  duration: ..." means exit code 0; anything else (non-zero or "timed out") failed.
-        return !(rest[0] == '0' && (rest.Length == 1 || rest[1] == ' '));
+        // "exit: 0" or "exit: 0 · duration: …" means exit code 0; anything else (non-zero or "timed out") failed.
+        return !(rest[0] == '0' && (rest.Length == 1 || rest[1] is ' ' or '\u00B7'));
     }
 
     /// <summary>The history without the messages <paramref name="moves"/> picks, and the one note standing where the first was.</summary>
@@ -798,11 +798,13 @@ internal static class TurnResultElision
     private static string ResultNote(string text, long seq, ToolCallBlock? call)
     {
         var head = SummaryHead(text, call);
-        return new StringBuilder(head.Length + 160)
+        return new StringBuilder(head.Length + 176)
             .Append(head.Length == 0 ? "(no text)" : head)
-            .Append("\n[result moved out of context · ")
-            .Append(text.Length.ToString("N0", CultureInfo.InvariantCulture))
-            .Append(" characters · ").Append(ReadBack(seq, seq)).Append(']')
+            .Append('\n')
+            .Append(HarnessMarkers.FactJoin(
+                "result moved out of context",
+                text.Length.ToString("N0", CultureInfo.InvariantCulture) + " characters",
+                ReadBack(seq, seq)))
             .ToString();
     }
 
@@ -882,11 +884,12 @@ internal static class TurnResultElision
             summary.Append(" \"").Append(Clamp(pattern.Trim().AsSpan(), 80)).Append('"');
         }
 
-        summary.Append(" · ").Append(lines.ToString("N0", CultureInfo.InvariantCulture)).Append(" lines");
+        summary.Append(HarnessMarkers.FactSeparator).Append(lines.ToString("N0", CultureInfo.InvariantCulture)).Append(" lines");
         var tail = LastNonEmptyLine(text);
-        if (tail.StartsWith("… (truncated:", StringComparison.Ordinal))
+        // The answer's own cut note is now a fact marker, so it is recognized as one rather than by an old literal prefix.
+        if (FactContent(tail) is { } truncated && truncated.StartsWith("truncated", StringComparison.Ordinal))
         {
-            summary.Append(" · ").Append(Clamp(tail.AsSpan(), MaxHeadChars));
+            summary.Append(HarnessMarkers.FactSeparator).Append(Clamp(truncated.AsSpan(), MaxHeadChars));
         }
 
         return first.Length == 0 ? summary.ToString() : string.Concat(first, "\n", summary.ToString());
@@ -899,42 +902,72 @@ internal static class TurnResultElision
         for (var lineIndex = 0; lineIndex < 64 && pos < span.Length; lineIndex++)
         {
             var nl = span[pos..].IndexOf('\n');
-            var line = (nl < 0 ? span[pos..] : span[pos..(pos + nl)]).Trim();
+            var line = nl < 0 ? span[pos..] : span[pos..(pos + nl)];
             pos = nl < 0 ? span.Length : pos + nl + 1;
-            if (line.StartsWith("--- stdout (", StringComparison.Ordinal)
-                || line.StartsWith("--- stderr (", StringComparison.Ordinal))
+            if (FactContent(line.Trim()) is not { } fact)
+            {
+                continue;
+            }
+
+            if (fact.StartsWith("stdout", StringComparison.Ordinal)
+                || fact.StartsWith("stderr", StringComparison.Ordinal))
             {
                 break;
             }
 
-            if (line.StartsWith("exit: ", StringComparison.Ordinal))
+            if (fact.StartsWith("exit: ", StringComparison.Ordinal))
             {
-                return Clamp(line, MaxHeadChars);
+                // The whole marker line, not just its content: a kept summary says the exit code is metadata, the same way
+                // the original result did - a bare `exit: 1 · duration: …` reads like the command's own output.
+                return Clamp(line.Trim(), MaxHeadChars);
             }
         }
 
         return string.Empty;
     }
 
+    /// <summary>
+    /// What a one-line fact marker holds, or null when the line is not one: the one place that knows the marker's own shape,
+    /// so every reader here that has to tell harness metadata from a command's output asks the same question.
+    /// </summary>
+    private static string? FactContent(ReadOnlySpan<char> line)
+    {
+        var start = HarnessMarkers.FactStart.Length;
+        var end = HarnessMarkers.FactEnd.Length;
+        if (line.Length < start + end
+            || !line.StartsWith(HarnessMarkers.FactStart, StringComparison.Ordinal)
+            || !line.EndsWith(HarnessMarkers.FactEnd, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return line[start..^end].ToString();
+    }
+
     private static string FindShellTailLine(string text, string first, string exitLine)
     {
         var span = text.AsSpan();
-        // Exclude trailing harness footers (spill receipt and [changed] file list) so the diagnostic line comes from
-        // the command's own output rather than harness metadata.
-        var spillAt = span.LastIndexOf("\n\n[truncated: ", StringComparison.Ordinal);
+        // Exclude trailing harness footers (spill receipt and changed-file list) so the diagnostic line comes from the
+        // command's own output rather than harness metadata. Every footer is a fact marker, so the marker itself is the
+        // boundary - but the spill receipt is located by its own whole opening (`[--- truncated · kept `), not by the bare
+        // word `truncated`: a nested answer inside the command's output carries cut notes of its own, and one of those
+        // would otherwise win the last-match search and hand back the wrong tail.
+        var spillAt = span.LastIndexOf(SpillNote.Prefix.AsSpan(), StringComparison.Ordinal);
         if (spillAt >= 0)
         {
-            span = span[..spillAt];
+            var lineStart = span[..spillAt].LastIndexOf('\n');
+            span = span[..(lineStart < 0 ? spillAt : lineStart)];
         }
 
-        var changedAt = span.LastIndexOf("\n[changed ", StringComparison.Ordinal);
-        var callsAt = span.LastIndexOf("\n[calls ", StringComparison.Ordinal);
+        var changedAt = span.LastIndexOf((HarnessMarkers.FactStart + "changed ").AsSpan(), StringComparison.Ordinal);
+        var callsAt = span.LastIndexOf((HarnessMarkers.FactStart + "calls ").AsSpan(), StringComparison.Ordinal);
         // Both harness footers sit at the tail, in whichever order the layers added them; the first of the two is where the
         // command's own output ends.
         var footerAt = changedAt < 0 ? callsAt : callsAt < 0 ? changedAt : Math.Min(changedAt, callsAt);
         if (footerAt >= 0)
         {
-            span = span[..footerAt];
+            var lineStart = span[..footerAt].LastIndexOf('\n');
+            span = span[..(lineStart < 0 ? footerAt : lineStart)];
         }
 
         var end = span.Length;
@@ -949,12 +982,9 @@ internal static class TurnResultElision
                 continue;
             }
 
-            if (line.StartsWith("--- stdout (", StringComparison.Ordinal)
-                || line.StartsWith("--- stderr (", StringComparison.Ordinal)
-                || line.StartsWith("mode: ", StringComparison.Ordinal)
-                || line.StartsWith("queued: ", StringComparison.Ordinal)
-                || line.StartsWith("note: ", StringComparison.Ordinal)
-                || line.SequenceEqual("[… cut …]"))
+            // Every framework line of a shell result is a fact marker, so one test covers the stream headers, the mode, the
+            // queue note, the cap and the cut marker alike: none of them is the command's own diagnostic line.
+            if (FactContent(line) is not null)
             {
                 continue;
             }
@@ -992,18 +1022,16 @@ internal static class TurnResultElision
     }
 
     private static string CollapseNote(int messages, long from, long to) =>
-        string.Concat(
-            "[earlier part of this turn moved out of context · ",
-            messages.ToString(CultureInfo.InvariantCulture),
-            " tool-call and result messages · ",
-            ReadBack(from, to),
-            "]");
+        HarnessMarkers.FactJoin(
+            "earlier part of this turn moved out of context",
+            messages.ToString(CultureInfo.InvariantCulture) + " tool-call and result messages",
+            ReadBack(from, to));
 
     private static string ReadBack(long from, long to) =>
         string.Concat(
-            "read_session {\"from_seq\":",
+            "read_session {\"fromSeq\":",
             from.ToString(CultureInfo.InvariantCulture),
-            ",\"to_seq\":",
+            ",\"toSeq\":",
             to.ToString(CultureInfo.InvariantCulture),
             "}");
 
@@ -1026,12 +1054,14 @@ internal static class TurnResultElision
             return span.ToString();
         }
 
+        // No trailing ellipsis: the note this excerpt feeds already says how many characters the original had, and an
+        // ellipsis outside a marker is the one shape a reader cannot tell from the payload's own punctuation.
         var cut = maxChars;
         if (char.IsHighSurrogate(span[cut - 1]))
         {
             cut--;
         }
 
-        return string.Concat(span[..cut], "…");
+        return span[..cut].ToString();
     }
 }

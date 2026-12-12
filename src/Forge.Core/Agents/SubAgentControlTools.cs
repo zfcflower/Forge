@@ -16,7 +16,7 @@ public sealed class SubAgentSteerTool : ITool
     public const string Name = "subagent_steer";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"agent_id":{"type":"string","description":"Id of the sub-agent, as reported by spawn_agent."},"instruction":{"type":"string","description":"The new instruction. It replaces the plan the sub-agent was following."}},"required":["agent_id","instruction"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"agentId":{"type":"string","description":"Id of the sub-agent, as reported by spawn_agent."},"instruction":{"type":"string","description":"The new instruction. It replaces the plan the sub-agent was following."}},"required":["agentId","instruction"],"additionalProperties":false}""";
 
     private readonly ISubAgentControl control;
 
@@ -47,7 +47,7 @@ public sealed class SubAgentFollowUpTool : ITool
     public const string Name = "subagent_followup";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"agent_id":{"type":"string","description":"Id of the sub-agent, as reported by spawn_agent."},"instruction":{"type":"string","description":"The follow-up instruction, delivered as a new user message."}},"required":["agent_id","instruction"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"agentId":{"type":"string","description":"Id of the sub-agent, as reported by spawn_agent."},"instruction":{"type":"string","description":"The follow-up instruction, delivered as a new user message."}},"required":["agentId","instruction"],"additionalProperties":false}""";
 
     private readonly ISubAgentControl control;
 
@@ -78,7 +78,7 @@ public sealed class SubAgentStopTool : ITool
     public const string Name = "subagent_stop";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"agent_id":{"type":"string","description":"Id of the sub-agent, as reported by spawn_agent."},"reason":{"type":"string","description":"Why it is stopped; reported with the partial output."}},"required":["agent_id"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"agentId":{"type":"string","description":"Id of the sub-agent, as reported by spawn_agent."},"reason":{"type":"string","description":"Why it is stopped; reported with the partial output."}},"required":["agentId"],"additionalProperties":false}""";
 
     private readonly ISubAgentControl control;
 
@@ -110,9 +110,9 @@ public sealed class SubAgentStopTool : ITool
         {
             using var document = JsonDocument.Parse(call.ArgumentsJson);
             var root = document.RootElement;
-            if (!root.TryGetProperty("agent_id", out var idElement) || idElement.ValueKind != JsonValueKind.String)
+            if (!root.TryGetProperty("agentId", out var idElement) || idElement.ValueKind != JsonValueKind.String)
             {
-                return new ValueTask<ToolResult>(new ToolResult($"{Name} requires an 'agent_id' string.", IsError: true));
+                return new ValueTask<ToolResult>(new ToolResult($"{Name} requires an 'agentId' string.", IsError: true));
             }
 
             id = idElement.GetString()!;
@@ -125,7 +125,7 @@ public sealed class SubAgentStopTool : ITool
 
         if (string.IsNullOrWhiteSpace(id))
         {
-            return new ValueTask<ToolResult>(new ToolResult($"{Name} requires a non-empty 'agent_id'.", IsError: true));
+            return new ValueTask<ToolResult>(new ToolResult($"{Name} requires a non-empty 'agentId'.", IsError: true));
         }
 
         return new ValueTask<ToolResult>(SubAgentToolArguments.Report(control.Stop(id, reason), id, Name, "it stops and its partial output is returned to you"));
@@ -153,9 +153,9 @@ internal static class SubAgentToolArguments
         {
             using var document = JsonDocument.Parse(call.ArgumentsJson);
             var root = document.RootElement;
-            if (!root.TryGetProperty("agent_id", out var idElement) || idElement.ValueKind != JsonValueKind.String)
+            if (!root.TryGetProperty("agentId", out var idElement) || idElement.ValueKind != JsonValueKind.String)
             {
-                return new ValueTask<ToolResult>(new ToolResult($"{toolName} requires an 'agent_id' string.", IsError: true));
+                return new ValueTask<ToolResult>(new ToolResult($"{toolName} requires an 'agentId' string.", IsError: true));
             }
 
             id = idElement.GetString()!;
@@ -168,7 +168,7 @@ internal static class SubAgentToolArguments
 
         if (string.IsNullOrWhiteSpace(id))
         {
-            return new ValueTask<ToolResult>(new ToolResult($"{toolName} requires a non-empty 'agent_id'.", IsError: true));
+            return new ValueTask<ToolResult>(new ToolResult($"{toolName} requires a non-empty 'agentId'.", IsError: true));
         }
 
         if (string.IsNullOrWhiteSpace(instruction))

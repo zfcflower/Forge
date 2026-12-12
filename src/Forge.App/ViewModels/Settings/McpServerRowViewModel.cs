@@ -864,7 +864,7 @@ internal sealed class McpServerRowViewModel : NotifyingObject, IDisposable
             return text;
         }
 
-        return string.Concat(text.AsSpan(0, max), "\n…[truncated]");
+        return string.Concat(text.AsSpan(0, max), "\n", HarnessMarkers.Fact("truncated"));
     }
 
     private void ToggleExpand() => IsExpanded = !expanded;

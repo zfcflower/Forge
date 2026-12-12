@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Forge.Plugin.Sdk;
+using HarnessMarkers = Forge.Abstractions.HarnessMarkers;
 
 namespace Forge.Scripting;
 
@@ -37,18 +38,21 @@ public class ScriptGlobals
     public CancellationToken Cancellation { get; }
 
     /// <summary>
-    /// Appends one output block to the result: a header naming the block (its number in print order, and the call it holds
-    /// when the value is one a tool call returned) followed by the value's own text. The header is what lets a reader tell two
-    /// similar results apart, so it names the call rather than the expression when both are known.
+    /// Appends one output block to the result: a fact line naming the block (<c>[--- log N · label ---]</c>, its number in
+    /// print order, and the call it holds when the value is one a tool call returned) followed by the value's own text. The
+    /// header is what lets a reader tell two similar results apart, so it names the call rather than the expression when both
+    /// are known.
     /// </summary>
     /// <param name="value">The value to print.</param>
     /// <param name="expression">The argument as the script wrote it, filled in by the compiler.</param>
     public void Log(object? value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string? expression = null)
     {
         var number = Interlocked.Increment(ref blocks);
-        log(string.Create(
-            CultureInfo.InvariantCulture,
-            $"[log output block {number} · {Label(value, expression)}]\n{value?.ToString() ?? "null"}"));
+        log(HarnessMarkers.FactJoin(
+                "log " + number.ToString(CultureInfo.InvariantCulture),
+                Label(value, expression)) +
+            "\n" +
+            (value?.ToString() ?? "null"));
     }
 
     /// <summary>The call a value came from (<c>#4 read src/a.cs</c>), else the argument's own source text; see
@@ -61,16 +65,15 @@ public class ScriptGlobals
 
     // The built-in tools as one-line calls, so a single edit in a script is no longer than the direct call it replaces:
     // `await Edit("a.cs", "3", "5")`. Fixed text (no per-run generation), so the run_code description and the compile cache
-    // never vary with them; every parameter is the schema's own name in camelCase (`old_string` -> `oldString`), a purely
-    // mechanical conversion with no word-level exceptions - the model reads the schema and writes the same word. Every call
-    // takes every scalar argument of its tool's schema, in the schema's order; the array arguments (read's paths, the several
-    // sources of copy/move/delete) stay on Tools.Call. A subset or a reordering was a compile error per turn.
+    // never vary with them; every parameter is the tool's schema argument name verbatim (forge-script-runtime R6). Every
+    // call takes every scalar argument of its tool's schema, in the schema's order; the array arguments (read's paths, the
+    // several sources of copy/move/delete) stay on Tools.Call. A subset or a reordering was a compile error per turn.
 
     public Task<string> Read(string path, int? offset = null, int? limit = null, int? column = null) =>
         Call("read", ("path", path), ("offset", offset), ("limit", limit), ("column", column));
 
     public Task<string> Edit(string path, string oldString, string newString, bool replaceAll = false) =>
-        Call("edit", ("path", path), ("old_string", oldString), ("new_string", newString), ("replace_all", replaceAll ? true : null));
+        Call("edit", ("path", path), ("oldString", oldString), ("newString", newString), ("replaceAll", replaceAll ? true : null));
 
     public Task<string> Write(string path, string content, bool append = false) =>
         Call("write", ("path", path), ("content", content), ("append", append ? true : null));
@@ -82,22 +85,19 @@ public class ScriptGlobals
         Call("move", ("from", from), ("to", to), ("overwrite", overwrite ? true : null));
 
     public Task<string> Delete(string path, bool recursive = false, bool includeIgnored = false) =>
-        Call("delete", ("path", path), ("recursive", recursive ? true : null), ("include_ignored", includeIgnored ? true : null));
+        Call("delete", ("path", path), ("recursive", recursive ? true : null), ("includeIgnored", includeIgnored ? true : null));
 
-    public Task<string> Ls(string? path = null, int? depth = null, int? limit = null, int? totalChars = null, bool includeIgnored = false) =>
+    public Task<string> Ls(string? path = null, int? totalChars = null, bool includeIgnored = false) =>
         Call(
             "ls",
             ("path", path),
-            ("depth", depth),
-            ("limit", limit),
-            ("total_chars", totalChars),
-            ("include_ignored", includeIgnored ? true : null));
+            ("totalChars", totalChars),
+            ("includeIgnored", includeIgnored ? true : null));
 
     public Task<string> Find(
         string glob,
         string? path = null,
         int? depth = null,
-        int? limit = null,
         int? totalChars = null,
         bool includeIgnored = false) =>
         Call(
@@ -105,9 +105,8 @@ public class ScriptGlobals
             ("glob", glob),
             ("path", path),
             ("depth", depth),
-            ("limit", limit),
-            ("total_chars", totalChars),
-            ("include_ignored", includeIgnored ? true : null));
+            ("totalChars", totalChars),
+            ("includeIgnored", includeIgnored ? true : null));
 
     public Task<string> Grep(
         string pattern,
@@ -118,7 +117,6 @@ public class ScriptGlobals
         int? context = null,
         int? limit = null,
         bool filesOnly = false,
-        int? maxPerFile = null,
         int? totalChars = null,
         bool includeIgnored = false) =>
         Call(
@@ -127,19 +125,17 @@ public class ScriptGlobals
             ("path", path),
             ("glob", glob),
             ("regex", regex ? true : null),
-            ("case_sensitive", caseSensitive),
+            ("caseSensitive", caseSensitive),
             ("context", context),
             ("limit", limit),
-            ("files_only", filesOnly ? true : null),
-            ("max_per_file", maxPerFile),
-            ("total_chars", totalChars),
-            ("include_ignored", includeIgnored ? true : null));
+            ("filesOnly", filesOnly ? true : null),
+            ("totalChars", totalChars),
+            ("includeIgnored", includeIgnored ? true : null));
 
     public Task<string> Shell(string command, int? timeoutSeconds = null, string? workdir = null) =>
-        Call("shell", ("command", command), ("timeout_seconds", timeoutSeconds), ("workdir", workdir));
+        Call("shell", ("command", command), ("timeoutSeconds", timeoutSeconds), ("workdir", workdir));
 
-    // The helper's parameter is the schema key in camelCase (`max_chars` -> `maxChars`); the wire name stays the schema's.
-    public Task<string> WebFetch(string url, int? maxChars = null) => Call("web_fetch", ("url", url), ("max_chars", maxChars));
+    public Task<string> WebFetch(string url, int? maxChars = null) => Call("web_fetch", ("url", url), ("maxChars", maxChars));
 
     public Task<string> WebSearch(string query, int? limit = null) => Call("web_search", ("query", query), ("limit", limit));
 

@@ -6,7 +6,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// <c>web_fetch</c>'s `max_chars` follows the numeric rule: 0 or omitted means the whole page (the schema's floor), a negative
+/// <c>web_fetch</c>'s `maxChars` follows the numeric rule: 0 or omitted means the whole page (the schema's floor), a negative
 /// value is a malformed call rather than a second spelling of "no limit", and it is rejected before any request leaves.
 /// </summary>
 public sealed class WebFetchToolTests : IDisposable
@@ -33,14 +33,14 @@ public sealed class WebFetchToolTests : IDisposable
         new(http, static (_, _) => Task.FromResult<IPAddress[]>([IPAddress.Parse("93.184.216.34")]));
 
     [Fact]
-    public async Task A_negative_max_chars_is_an_argument_error_and_sends_nothing()
+    public async Task A_negative_maxChars_is_an_argument_error_and_sends_nothing()
     {
         var handler = new CountingHandler();
         using var http = new HttpClient(handler);
         var tool = Tool(http);
 
         var result = await tool.InvokeAsync(
-            new ToolCall("call", "web_fetch", """{"url":"https://example.com/","max_chars":-1}"""),
+            new ToolCall("call", "web_fetch", """{"url":"https://example.com/","maxChars":-1}"""),
             new ToolContext("session", root),
             TestContext.Current.CancellationToken);
 
@@ -50,14 +50,14 @@ public sealed class WebFetchToolTests : IDisposable
     }
 
     [Fact]
-    public async Task Zero_max_chars_still_fetches_the_whole_page()
+    public async Task Zero_maxChars_still_fetches_the_whole_page()
     {
         var handler = new CountingHandler();
         using var http = new HttpClient(handler);
         var tool = Tool(http);
 
         var result = await tool.InvokeAsync(
-            new ToolCall("call", "web_fetch", """{"url":"https://example.com/","max_chars":0}"""),
+            new ToolCall("call", "web_fetch", """{"url":"https://example.com/","maxChars":0}"""),
             new ToolContext("session", root),
             TestContext.Current.CancellationToken);
 

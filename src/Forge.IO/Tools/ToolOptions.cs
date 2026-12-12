@@ -22,6 +22,13 @@ public sealed record ToolOptions
     public const int MinReadMaxChars = 4_000;
     public const int MaxReadMaxChars = 256_000;
 
+    /// <summary>
+    /// The smallest <c>totalChars</c> an answer budget may be. A request under it is raised to it and reported, never refused:
+    /// the tool can lift the number itself, so failing the call would only spend one of the model's turns (see
+    /// <c>ToolNumber.Bounded</c>).
+    /// </summary>
+    public const int MinAnswerChars = 1_000;
+
     /// <summary>An <c>edit</c> reads and rewrites the whole file; past this size it refuses instead of doubling memory.</summary>
     public const int DefaultEditMaxFileBytes = 8 * 1024 * 1024;
     public const int MaxEditMaxFileBytes = 32 * 1024 * 1024;
@@ -55,15 +62,11 @@ public sealed record ToolOptions
     public const int DefaultSearchConcurrency = 8;
 
     /// <summary>
-    /// Directory names a search never descends into: the conventional build outputs of the common toolchains (.NET, JS,
-    /// Rust, Gradle, Python, Dart). A preference carries the live value, so a project whose output directory is named
-    /// otherwise can add it. Applied to every directory below the search start and never to the start itself, so naming
-    /// <c>obj</c> still searches it.
-    /// </summary>
-    /// <summary>
     /// The directory names a walk never descends into, on top of the workspace's own <c>.gitignore</c> (see
     /// <see cref="SearchFilter"/>). Build output, editor state, and the product's own folders: <c>.forge</c> holds the
-    /// agent's deliverables and <c>.forge-worktrees</c> the worktrees when they are not siblings of the repository.
+    /// agent's deliverables and <c>.forge-worktrees</c> the worktrees when they are not siblings of the repository. Applied
+    /// to every directory below the search start and never to the start itself, so naming <c>obj</c> still searches it; a
+    /// preference carries the live value, so a project whose output directory is named otherwise can add it.
     /// </summary>
     public const string DefaultIgnoredDirectoryText =
         "bin, obj, .vs, node_modules, target, .gradle, .venv, venv, __pycache__, .pytest_cache, .mypy_cache, .ruff_cache, "
@@ -71,7 +74,7 @@ public sealed record ToolOptions
 
     /// <summary>
     /// The hard ceiling on entries one <c>find</c> may name, and also its default: how many are shown is decided by the
-    /// answer's character budget (<c>total_chars</c>), because one entry here can be three times as long as another - a fixed
+    /// answer's character budget (<c>totalChars</c>), because one entry here can be three times as long as another - a fixed
     /// count of 200 used 21% of the budget on short paths and 42% on long ones, while 700 overflowed the long ones.
     /// </summary>
     public const int DefaultFindMaxResults = 10000;

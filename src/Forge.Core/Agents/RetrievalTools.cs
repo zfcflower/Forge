@@ -41,7 +41,7 @@ public sealed class ReadArtifactTool : ITool
     private const int MaxWindowBytes = 4 << 20;
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"artifact_id":{"type":"string","description":"Artifact id from a truncated tool result's note, or from a session receipt's \"完整报告:\" line."},"offset":{"type":"integer","description":"First line to return, 1-based; negative counts from the end (-400 = the last 400 lines). Default 1."},"limit":{"type":"integer","description":"Lines to return; default 2000, at most 4000 (a larger value is capped, and the answer says so). The window is one answer budget in characters and stops at a line boundary; a single line longer than that is cut inside the line - continue it with `column`.","minimum":1},"column":{"type":"integer","description":"Character (code point) inside the first line to start at, 0-based; only needed to continue a line the answer reported as cut. Default 0."}},"required":["artifact_id"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"artifactId":{"type":"string","description":"Artifact id from a truncated tool result's note, or from the `full report: artifact '…'` fact of a session receipt."},"offset":{"type":"integer","description":"First line to return, 1-based; negative counts from the end (-400 = the last 400 lines). Default 1."},"limit":{"type":"integer","description":"Lines to return; default 2000, at most 4000 (a larger value is capped, and the answer says so). The window is one answer budget in characters and stops at a line boundary; a single line longer than that is cut inside the line - continue it with `column`.","minimum":1},"column":{"type":"integer","description":"Character (code point) inside the first line to start at, 0-based; only needed to continue a line the answer reported as cut. Default 0."}},"required":["artifactId"],"additionalProperties":false}""";
 
     private readonly IArtifactStore artifacts;
 
@@ -56,7 +56,7 @@ public sealed class ReadArtifactTool : ITool
     public ToolDefinition Definition { get; } = new(
         Name,
         "Read part or all of a stored artifact by line range: the whole text a truncated tool result points at, or the " +
-        "full report a session receipt's 完整报告 line names. `offset` is " +
+        "full report a session receipt's `[--- full report: artifact '…' ---]` fact names. `offset` is " +
         "a 1-based line; a negative offset counts from the end (-400 = the last 400 lines). `limit` is lines, default 2000. " +
         "The answer names the lines it shows and where to continue them; a single line longer than the window is continued " +
         "with `offset` (that line) plus `column`, in characters; a negative `offset` cannot be combined with `column`.",
@@ -76,9 +76,9 @@ public sealed class ReadArtifactTool : ITool
         {
             using var document = JsonDocument.Parse(call.ArgumentsJson);
             var root = document.RootElement;
-            if (!root.TryGetProperty("artifact_id", out var idElement) || idElement.ValueKind != JsonValueKind.String)
+            if (!root.TryGetProperty("artifactId", out var idElement) || idElement.ValueKind != JsonValueKind.String)
             {
-                return new ToolResult("read_artifact requires an 'artifact_id' string.", IsError: true);
+                return new ToolResult("read_artifact requires an 'artifactId' string.", IsError: true);
             }
 
             id = idElement.GetString()!;
@@ -231,13 +231,21 @@ public sealed class ReadArtifactTool : ITool
             var span = (int)Math.Min(windowBytes, End(last) - firstByte);
             var bytes = await artifacts.ReadAsync(id, firstByte, span, ct).ConfigureAwait(false);
             var builder = new StringBuilder(bytes.Length + 160);
-            builder.Append("artifact '").Append(id).Append("' · ")
-                .Append(total.ToString("N0", CultureInfo.InvariantCulture)).Append(" lines · ")
-                .Append(info.SizeBytes.ToString("N0", CultureInfo.InvariantCulture)).Append(" bytes\n\n");
+            // The window's own description is harness metadata, so it is one fact line like every other: the artifact's
+            // text then starts on the line after it, and nothing of the harness is mixed into a line of the artifact.
+            builder.Append(HarnessMarkers.FactJoin(
+                    "artifact '" + id + "'",
+                    total.ToString("N0", CultureInfo.InvariantCulture) + " lines",
+                    info.SizeBytes.ToString("N0", CultureInfo.InvariantCulture) + " bytes",
+                    column > 0
+                        ? "window starts at character " + column.ToString("N0", CultureInfo.InvariantCulture)
+                            + " of line " + first.ToString("N0", CultureInfo.InvariantCulture)
+                        : string.Empty))
+                .Append("\n\n");
             // The window is counted in characters, so which lines fit is decided on the decoded text: one answer budget, the
             // same number the loop spills at, whatever the script of the artifact (32,000 bytes was a third of a Chinese
             // artifact per call).
-            var printed = AppendLines(builder, bytes.Span, (int)first, suffix: column > 0, windowChars);
+            var printed = AppendLines(builder, bytes.Span, (int)first, windowChars);
             last = (int)first + printed.Lines - 1;
 
             // The last line continues inside itself when either the byte span ended in the middle of one long line or the line
@@ -250,33 +258,39 @@ public sealed class ReadArtifactTool : ITool
             {
                 var nextColumn = (column > 0 && printed.Lines == 1 ? column : 0) + printed.RunesOnLast;
                 var next = Continuation.Next(ReadArtifactTool.Name, Continuation.Arguments(
-                    Continuation.Json("artifact_id", id),
+                    Continuation.Json("artifactId", id),
                     Continuation.Json("offset", last),
                     Continuation.Json("column", nextColumn)));
-                builder.Append("\n… (truncated) Line ").Append(Number(last)).Append(" continues at character ")
-                    .Append(nextColumn.ToString(CultureInfo.InvariantCulture)).Append("; ").Append(next).Append('.');
+                builder.Append('\n').Append(HarnessMarkers.FactJoin(
+                    "truncated",
+                    "line " + Number(last) + " continues at character " + nextColumn.ToString(CultureInfo.InvariantCulture),
+                    next));
             }
             else if (last < total)
             {
                 // The call printed here is copy-pasteable as JSON: a thousands separator would make `{"offset":2,001}`
                 // unparseable. Human-facing counts in the same line keep their grouping.
                 var next = Continuation.Next(ReadArtifactTool.Name, Continuation.Arguments(
-                    Continuation.Json("artifact_id", id),
+                    Continuation.Json("artifactId", id),
                     Continuation.Json("offset", last + 1)));
-                builder.Append("\n… (truncated) Shown lines ").Append(Number(first)).Append('–').Append(Number(last))
-                    .Append(" of ").Append(total.ToString("N0", CultureInfo.InvariantCulture))
-                    .Append(". ").Append(next).Append(';').Append(Previous(id, first, last)).Append('.');
+                builder.Append('\n').Append(HarnessMarkers.FactJoin(
+                    "truncated",
+                    "shown lines " + Number(first) + "–" + Number(last) + " of " + total.ToString("N0", CultureInfo.InvariantCulture),
+                    next,
+                    Previous(id, first, last)));
             }
             else if (first > 1)
             {
-                builder.Append("\n… (truncated) Shown lines ").Append(Number(first)).Append('–').Append(Number(last))
-                    .Append(" of ").Append(total.ToString("N0", CultureInfo.InvariantCulture))
-                    .Append("; the artifact ends here;").Append(Previous(id, first, last)).Append('.');
+                builder.Append('\n').Append(HarnessMarkers.FactJoin(
+                    "truncated",
+                    "shown lines " + Number(first) + "–" + Number(last) + " of " + total.ToString("N0", CultureInfo.InvariantCulture),
+                    "the artifact ends here",
+                    Previous(id, first, last)));
             }
 
             if (lines.Note is { } capNote)
             {
-                builder.Append("\n… ").Append(capNote);
+                builder.Append('\n').Append(HarnessMarkers.Fact(capNote));
             }
 
             return new ToolResult(builder.ToString());
@@ -293,9 +307,9 @@ public sealed class ReadArtifactTool : ITool
     /// limit: the character window usually stops short of it, and stepping by the request would skip a page.
     /// </summary>
     private static string Previous(string id, long first, long last) => string.Concat(
-        " previous: ", ReadArtifactTool.Name, " ",
+        "previous: ", ReadArtifactTool.Name, " ",
         Continuation.Arguments(
-            Continuation.Json("artifact_id", id),
+            Continuation.Json("artifactId", id),
             Continuation.Json("offset", Math.Max(1, first - (last - first + 1)))));
 
     /// <summary>
@@ -346,7 +360,6 @@ public sealed class ReadArtifactTool : ITool
         StringBuilder builder,
         ReadOnlySpan<byte> bytes,
         int firstLine,
-        bool suffix,
         int maxChars)
     {
         // Two fresh decoders, not one reused: the byte window can end inside a multi-byte character, and flush:false leaves
@@ -379,10 +392,10 @@ public sealed class ReadArtifactTool : ITool
             var cut = printed == 0 && runes > maxChars;
             var shown = cut ? TruncateRunes(line, maxChars) : line;
             runesOnLast = cut ? maxChars : runes;
-            // A window that starts inside a line prints that line's suffix, and says so: the number alone would read as the
-            // whole line.
-            builder.Append(' ', width - number.Length).Append(number).Append('→')
-                .Append(suffix && index == 0 ? "…" : string.Empty).Append(shown).Append('\n');
+            // A window that starts inside a line prints that line's suffix; the header fact above says so, so no ellipsis is
+            // glued in front of the artifact's own text (forge-io R19). The line number slot stays: it is this tool's
+            // documented format, not metadata about the window.
+            builder.Append(' ', width - number.Length).Append(number).Append('→').Append(shown).Append('\n');
             used += runesOnLast;
             printed++;
             if (cut)

@@ -16,7 +16,7 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
     "Refuses drafts (never sent), other sessions' comments, and `disputed` comments; on an already resolved or dismissed comment `apply` is a no-op while `push_back`/`clarify` is refused. " +
     "The verdict and note are stored with the comment and shown in the review panel; a later answer replaces an earlier one.",
     """
-    {"type":"object","properties":{"comment_id":{"type":"integer","description":"Comment id from review_comments."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"What you concluded about the comment."},"note":{"type":"string","description":"What you changed, why you disagree, or your question; required for push_back and clarify."}},"required":["comment_id","verdict"],"additionalProperties":false}
+    {"type":"object","properties":{"commentId":{"type":"integer","description":"Comment id from review_comments."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"What you concluded about the comment."},"note":{"type":"string","description":"What you changed, why you disagree, or your question; required for push_back and clarify."}},"required":["commentId","verdict"],"additionalProperties":false}
     """,
     ToolSideEffect.Write)
 {
@@ -28,7 +28,7 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
         ToolContext context,
         CancellationToken ct)
     {
-        GitToolJson.EnsureObject(arguments, "comment_id", "verdict", "note");
+        GitToolJson.EnsureObject(arguments, "commentId", "verdict", "note");
 
         var id = ReadId(arguments);
         var verdictText = GitToolJson.RequiredString(arguments, "verdict");
@@ -171,12 +171,12 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
 
     private static long ReadId(JsonElement arguments)
     {
-        if (!arguments.TryGetProperty("comment_id", out var value)
+        if (!arguments.TryGetProperty("commentId", out var value)
             || value.ValueKind != JsonValueKind.Number
             || !value.TryGetInt64(out var id)
             || id <= 0)
         {
-            throw new ArgumentException("'comment_id' must be a positive integer (the id from review_comments).");
+            throw new ArgumentException("'commentId' must be a positive integer (the id from review_comments).");
         }
 
         return id;

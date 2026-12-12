@@ -40,8 +40,8 @@ public sealed class ReadTool : ToolBase
     private const string Description =
         "Read a text file (workspace-relative, absolute, or `~/…`) and return its own text, with no line numbers and no "
         + "tool-written file-info line, so the content is what a later write would store. Use `offset` (1-based line) and "
-        + "`limit` to page through a large file; the answer stops at the configured inline limit and ends with "
-        + "`… [next: read {\"path\":…,\"offset\":N}]`, adding `line N truncated at col K` when a line itself was cut.";
+        + "`limit` to page through a large file; the answer stops at the configured inline limit and ends with one "
+        + "`[--- ... ---]` line naming `next: read {\"path\":…,\"offset\":N}`, and `line N truncated at col K` when a line itself was cut.";
 
     private readonly Func<ToolOptions> options;
 
@@ -164,7 +164,7 @@ public sealed class ReadTool : ToolBase
         if (lines.Length == 0)
         {
             return firstLine > 1
-                ? $"… [the file ends before line {firstLine.ToString(CultureInfo.InvariantCulture)}]"
+                ? HarnessMarkers.Fact($"the file ends before line {firstLine.ToString(CultureInfo.InvariantCulture)}")
                 : string.Empty;
         }
 
@@ -204,24 +204,22 @@ public sealed class ReadTool : ToolBase
         // be added to it (forge-io R14). A capped limit the file never reached cut nothing, and then there is nothing to say.
         if (cutLine > 0)
         {
-            text.Append("\n\n… [");
-            AppendCap(text, capNote);
-            text.Append(Continuation.Next("read", Continuation.Arguments(
+            text.Append('\n').Append('\n').Append(HarnessMarkers.FactJoin(
+                Cap(capNote),
+                Continuation.Next("read", Continuation.Arguments(
                     Continuation.Json("path", display),
                     Continuation.Json("offset", firstLine),
-                    Continuation.Json("column", cutColumn))))
-                .Append("; line ").Append(cutLine.ToString(CultureInfo.InvariantCulture))
-                .Append(" truncated at col ").Append(cutColumn.ToString(CultureInfo.InvariantCulture))
-                .Append(']');
+                    Continuation.Json("column", cutColumn))),
+                "line " + cutLine.ToString(CultureInfo.InvariantCulture)
+                    + " truncated at col " + cutColumn.ToString(CultureInfo.InvariantCulture)));
         }
         else if (more)
         {
-            text.Append("\n\n… [");
-            AppendCap(text, capNote);
-            text.Append(Continuation.Next("read", Continuation.Arguments(
+            text.Append('\n').Append('\n').Append(HarnessMarkers.FactJoin(
+                Cap(capNote),
+                Continuation.Next("read", Continuation.Arguments(
                     Continuation.Json("path", display),
-                    Continuation.Json("offset", firstLine + shown))))
-                .Append(']');
+                    Continuation.Json("offset", firstLine + shown)))));
         }
 
         return text.ToString();
@@ -241,13 +239,8 @@ public sealed class ReadTool : ToolBase
         return skipped < column ? string.Empty : line[index..];
     }
 
-    private static void AppendCap(StringBuilder text, string? capNote)
-    {
-        if (capNote is not null)
-        {
-            text.Append(capNote).Append("; ");
-        }
-    }
+    /// <summary>The cap that applied, ready to be one part of the answer's fact line; empty when nothing was capped.</summary>
+    private static string Cap(string? capNote) => capNote ?? string.Empty;
 
     /// <summary>The byte window the reader scans: enough for <paramref name="maxChars"/> UTF-8 characters, bounded for memory.</summary>
     private static int WindowBytes(int maxChars)

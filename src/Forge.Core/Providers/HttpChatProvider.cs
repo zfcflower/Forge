@@ -328,7 +328,9 @@ public abstract class HttpChatProvider : IChatProvider
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new ProviderException($"{Id}: request timed out.", retryable: true);
+            // Marked as the silent phase: the window is the request's whole allowance for it, so the retry layer must not spend a
+            // fresh one on another attempt.
+            throw new ProviderException($"{Id}: request timed out.", retryable: true) { HeaderTimeout = true };
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException)
         {

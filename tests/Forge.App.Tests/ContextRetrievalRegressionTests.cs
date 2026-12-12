@@ -33,7 +33,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         await SeedTurnAsync(ledger, session.Id, 1, "first task", "first answer", 7, 9);
         await SeedTurnAsync(ledger, session.Id, 2, "second task", "second answer", 10, 12);
         var provider = new ScriptedProvider(index => index == 1
-            ? Calls("read-context", ReadSessionTool.Name, """{"scope":"turns","from_turn":1,"to_turn":2}""")
+            ? Calls("read-context", ReadSessionTool.Name, """{"scope":"turns","fromTurn":1,"toTurn":2}""")
             : Says("done"));
         using var host = new AgentHost(new AgentHostOptions
         {
@@ -68,7 +68,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         await ledger.MarkFoldedAsync(session.Id, 1, TestContext.Current.CancellationToken);
 
         var provider = new ScriptedProvider(index => index == 1
-            ? Calls("fold-read", ReadSessionTool.Name, """{"scope":"turns","from_turn":1,"to_turn":1}""")
+            ? Calls("fold-read", ReadSessionTool.Name, """{"scope":"turns","fromTurn":1,"toTurn":1}""")
             : Says("done"));
         using var host = new AgentHost(new AgentHostOptions
         {
@@ -86,7 +86,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         // The first request carries the block that stands in for turn 1, and says its body is gone: the pointer is the only way
         // back, so a model that follows it has to reach the entry itself, not a second receipt.
         var first = provider.Requests[0].Messages;
-        Assert.Contains(first, message => FlatText(message).Contains("[compacted: turns 1–1", StringComparison.Ordinal));
+        Assert.Contains(first, message => FlatText(message).Contains("[--- compacted: turns 1–1", StringComparison.Ordinal));
         Assert.Contains(first, message => FlatText(message).Contains("body not in context", StringComparison.Ordinal));
         var result = ToolResultFor(provider.Requests[1], "fold-read");
         Assert.Equal("folded task\n\nfolded answer\n\n{\"turn\":1,\"seq\":\"7-9\"}\n\n", result.Content);
@@ -107,11 +107,11 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         await SeedTurnAsync(ledger, session.Id, 3, "late-context-task", new string('c', 1_200), thirdSeq, thirdSeq);
 
         var context = await new ReadSessionTool(null, ledger, budgetChars: 800).InvokeAsync(
-            new ToolCall("context-page", ReadSessionTool.Name, """{"scope":"turns","from_turn":1,"to_turn":3}"""),
+            new ToolCall("context-page", ReadSessionTool.Name, """{"scope":"turns","fromTurn":1,"toTurn":3}"""),
             new ToolContext(session.Id, directory),
             TestContext.Current.CancellationToken);
         var history = await new ReadSessionTool(sessions, ledger, budgetChars: 800).InvokeAsync(
-            new ToolCall("history-page", ReadSessionTool.Name, """{"from_seq":1,"to_seq":3}"""),
+            new ToolCall("history-page", ReadSessionTool.Name, """{"fromSeq":1,"toSeq":3}"""),
             new ToolContext(session.Id, directory),
             TestContext.Current.CancellationToken);
 
@@ -119,7 +119,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         Assert.Equal(
             "task one\n\nanswer one\n\n{\"turn\":1,\"seq\":\"1-1\"}\n\n"
             + "task two\n\nanswer two\n\n{\"turn\":2,\"seq\":\"2-2\"}\n\n"
-            + "\n… next: read_session {\"scope\":\"turns\",\"from_turn\":3,\"to_turn\":3}",
+            + "\n[--- next: read_session {\"scope\":\"turns\",\"fromTurn\":3,\"toTurn\":3} ---]",
             context.Content);
         Assert.DoesNotContain("late-context-task", context.Content, StringComparison.Ordinal);
 
@@ -127,7 +127,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         Assert.Equal(
             "#1 turn 1 user: first history message\n\n"
             + "#2 turn 2 assistant: second history message\n\n"
-            + "\n… next: read_session {\"from_seq\":3,\"to_seq\":3}",
+            + "\n[--- next: read_session {\"fromSeq\":3,\"toSeq\":3} ---]",
             history.Content);
         Assert.DoesNotContain("late-history-", history.Content, StringComparison.Ordinal);
     }
@@ -143,15 +143,15 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         var context = new ToolContext(session.Id, directory);
 
         var inverted = await tool.InvokeAsync(
-            new ToolCall("inverted", ReadSessionTool.Name, """{"from_seq":2,"to_seq":1}"""),
+            new ToolCall("inverted", ReadSessionTool.Name, """{"fromSeq":2,"toSeq":1}"""),
             context,
             TestContext.Current.CancellationToken);
         Assert.True(inverted.IsError);
-        Assert.Equal("read_session needs a 'to_seq' at or after 'from_seq'.", inverted.Content);
+        Assert.Equal("read_session needs a 'toSeq' at or after 'fromSeq'.", inverted.Content);
 
-        // A negative to_seq is the same mistake, and it must not reach the store as an empty range either.
+        // A negative toSeq is the same mistake, and it must not reach the store as an empty range either.
         var negative = await tool.InvokeAsync(
-            new ToolCall("negative", ReadSessionTool.Name, """{"from_seq":2,"to_seq":-1}"""),
+            new ToolCall("negative", ReadSessionTool.Name, """{"fromSeq":2,"toSeq":-1}"""),
             context,
             TestContext.Current.CancellationToken);
         Assert.Equal(inverted.Content, negative.Content);
@@ -169,7 +169,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         await SeedTurnAsync(ledger, session.Id, 7, "stored task", "stored answer", seq, seq);
         var fullHistoryResult = $"#1 turn 7 user: {body}\n\n";
         var provider = new ScriptedProvider(index => index == 1
-            ? Calls("history-call", ReadSessionTool.Name, """{"from_seq":1,"to_seq":1}""")
+            ? Calls("history-call", ReadSessionTool.Name, """{"fromSeq":1,"toSeq":1}""")
             : Says("done"));
         using var host = new AgentHost(new AgentHostOptions
         {
@@ -188,17 +188,17 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         Assert.True(SpillNote.TryParse(spill.Content, out var artifactId, out var storedChars));
         Assert.Equal(fullHistoryResult.Length, storedChars);
         Assert.EndsWith(
-            $"next: read_artifact {{\"artifact_id\":\"{artifactId}\",\"offset\":1}}]",
+            $"next: read_artifact {{\"artifactId\":\"{artifactId}\",\"offset\":1}} ---]",
             spill.Content,
             StringComparison.Ordinal);
 
         var readback = await new ReadArtifactTool(artifacts, OutputBudget.DefaultInlineChars).InvokeAsync(
-            new ToolCall("artifact-call", ReadArtifactTool.Name, $$"""{"artifact_id":"{{artifactId}}"}"""),
+            new ToolCall("artifact-call", ReadArtifactTool.Name, $$"""{"artifactId":"{{artifactId}}"}"""),
             new ToolContext(session.Id, directory),
             TestContext.Current.CancellationToken);
         Assert.False(readback.IsError);
         Assert.Equal(
-            $"artifact '{artifactId}' · 2 lines · {Encoding.UTF8.GetByteCount(fullHistoryResult).ToString("N0", CultureInfo.InvariantCulture)} bytes\n\n"
+            $"[--- artifact '{artifactId}' · 2 lines · {Encoding.UTF8.GetByteCount(fullHistoryResult).ToString("N0", CultureInfo.InvariantCulture)} bytes ---]\n\n"
             + $"1→{fullHistoryResult.TrimEnd('\n')}\n2→\n",
             readback.Content);
     }
@@ -213,7 +213,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         var answer = "whole-entry-" + new string('y', 210_000);
         await SeedTurnAsync(ledger, session.Id, 1, "task", answer, 1, 1);
         var provider = new ScriptedProvider(index => index == 1
-            ? Calls("context-call", ReadSessionTool.Name, """{"scope":"turns","from_turn":1,"to_turn":1}""")
+            ? Calls("context-call", ReadSessionTool.Name, """{"scope":"turns","fromTurn":1,"toTurn":1}""")
             : Says("done"));
         using var host = new AgentHost(new AgentHostOptions
         {
@@ -245,7 +245,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         var answer = "whole-entry-" + new string('z', 210_000);
         await SeedTurnAsync(ledger, session.Id, 1, "task", answer, 1, 1);
         var provider = new ScriptedProvider(index => index == 1
-            ? Calls("context-call", ReadSessionTool.Name, """{"scope":"turns","from_turn":1,"to_turn":1}""")
+            ? Calls("context-call", ReadSessionTool.Name, """{"scope":"turns","fromTurn":1,"toTurn":1}""")
             : Says("done"));
         using var host = new AgentHost(new AgentHostOptions
         {
@@ -280,7 +280,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
             TestContext.Current.CancellationToken);
 
         var result = await new ReadArtifactTool(artifacts, OutputBudget.DefaultInlineChars).InvokeAsync(
-            new ToolCall("foreign-artifact", ReadArtifactTool.Name, $$"""{"artifact_id":"{{written.Id}}"}"""),
+            new ToolCall("foreign-artifact", ReadArtifactTool.Name, $$"""{"artifactId":"{{written.Id}}"}"""),
             new ToolContext("session-b", directory),
             TestContext.Current.CancellationToken);
 
@@ -311,23 +311,23 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         var tool = new ReadSessionTool(sessions, ledger, budgetChars: 16_000);
 
         // A model that kept the other half's argument name is told which scope owns the number it passed, instead of
-        // "requires a 'from_seq'" against an argument it did see in the schema.
+        // "requires a 'fromSeq'" against an argument it did see in the schema.
         var asMessages = await tool.InvokeAsync(
-            new ToolCall("messages", ReadSessionTool.Name, """{"from_turn":1}"""),
+            new ToolCall("messages", ReadSessionTool.Name, """{"fromTurn":1}"""),
             new ToolContext("scope-hint", directory),
             TestContext.Current.CancellationToken);
         Assert.True(asMessages.IsError);
         Assert.Equal(
-            "read_session with scope 'messages' takes 'from_seq'; 'from_turn' is the turns scope's lower bound - pass `scope: \"turns\"` for that one.",
+            "read_session with scope 'messages' takes 'fromSeq'; 'fromTurn' is the turns scope's lower bound - pass `scope: \"turns\"` for that one.",
             asMessages.Content);
 
         var asTurns = await tool.InvokeAsync(
-            new ToolCall("turns", ReadSessionTool.Name, """{"scope":"turns","from_seq":1}"""),
+            new ToolCall("turns", ReadSessionTool.Name, """{"scope":"turns","fromSeq":1}"""),
             new ToolContext("scope-hint", directory),
             TestContext.Current.CancellationToken);
         Assert.True(asTurns.IsError);
         Assert.Equal(
-            "read_session with scope 'turns' takes 'from_turn'; 'from_seq' is the messages scope's lower bound - pass `scope: \"messages\"` for that one.",
+            "read_session with scope 'turns' takes 'fromTurn'; 'fromSeq' is the messages scope's lower bound - pass `scope: \"messages\"` for that one.",
             asTurns.Content);
     }
 
@@ -342,11 +342,11 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         await SeedTurnAsync(ledger, session.Id, 42, "task", "answer", seq, seq);
 
         var withLedger = await new ReadSessionTool(sessions, ledger, budgetChars: 16_000).InvokeAsync(
-            new ToolCall("with-ledger", ReadSessionTool.Name, $$"""{"from_seq":{{seq}},"to_seq":{{seq}}}"""),
+            new ToolCall("with-ledger", ReadSessionTool.Name, $$"""{"fromSeq":{{seq}},"toSeq":{{seq}}}"""),
             new ToolContext(session.Id, directory),
             TestContext.Current.CancellationToken);
         var withoutLedger = await new ReadSessionTool(sessions, null, budgetChars: 16_000).InvokeAsync(
-            new ToolCall("without-ledger", ReadSessionTool.Name, $$"""{"from_seq":{{seq}},"to_seq":{{seq}}}"""),
+            new ToolCall("without-ledger", ReadSessionTool.Name, $$"""{"fromSeq":{{seq}},"toSeq":{{seq}}}"""),
             new ToolContext(session.Id, directory),
             TestContext.Current.CancellationToken);
 
@@ -418,24 +418,24 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         var reader = new ReadArtifactTool(artifacts, OutputBudget.DefaultInlineChars);
 
         var tail = await reader.InvokeAsync(
-            new ToolCall("call", ReadArtifactTool.Name, $$"""{"artifact_id":"{{info.Id}}","offset":-10}"""),
+            new ToolCall("call", ReadArtifactTool.Name, $$"""{"artifactId":"{{info.Id}}","offset":-10}"""),
             new ToolContext("session", directory),
             TestContext.Current.CancellationToken);
 
         Assert.False(tail.IsError, tail.Content);
         Assert.EndsWith(
-            $"; the artifact ends here; previous: read_artifact {{\"artifact_id\":\"{info.Id}\",\"offset\":11}}.",
+            $" · the artifact ends here · previous: read_artifact {{\"artifactId\":\"{info.Id}\",\"offset\":11}} ---]",
             tail.Content,
             StringComparison.Ordinal);
 
         var middle = await reader.InvokeAsync(
-            new ToolCall("call", ReadArtifactTool.Name, $$"""{"artifact_id":"{{info.Id}}","offset":21,"limit":5}"""),
+            new ToolCall("call", ReadArtifactTool.Name, $$"""{"artifactId":"{{info.Id}}","offset":21,"limit":5}"""),
             new ToolContext("session", directory),
             TestContext.Current.CancellationToken);
 
         Assert.False(middle.IsError, middle.Content);
         Assert.EndsWith(
-            $"Shown lines 21–25 of 30. next: read_artifact {{\"artifact_id\":\"{info.Id}\",\"offset\":26}}; previous: read_artifact {{\"artifact_id\":\"{info.Id}\",\"offset\":16}}.",
+            $"[--- truncated · shown lines 21–25 of 30 · next: read_artifact {{\"artifactId\":\"{info.Id}\",\"offset\":26}} · previous: read_artifact {{\"artifactId\":\"{info.Id}\",\"offset\":16}} ---]",
             middle.Content,
             StringComparison.Ordinal);
     }
@@ -519,4 +519,4 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
             yield return new MessageCompleted(message, TokenUsage.Empty, stop);
         }
     }
-}
+}

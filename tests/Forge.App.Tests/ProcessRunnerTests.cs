@@ -294,7 +294,7 @@ public sealed class ProcessRunnerTests : IDisposable
         // The tail begins inside a character, so a decode that only forgives a cut at the end would hand the whole end of
         // the stream to the OEM code page; the two texts around the marker pin exactly what came back.
         var newline = (char)10;
-        Assert.Equal("正" + newline + "[… output cut: 43 bytes …]" + newline + newline, cut.Stdout);
+        Assert.Equal("正" + newline + "[--- 43 bytes cut ---]" + newline + newline, cut.Stdout);
     }
 
     // forge-io/R8: the answer's byte cap bounds the answer, not what the run left behind.

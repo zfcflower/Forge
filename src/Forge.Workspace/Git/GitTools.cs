@@ -245,12 +245,12 @@ public sealed class GitTools
     public ITool Log { get; }
 
     /// <summary>
-    /// <c>{"base"?: string, "paths"?: string[], "stat_only"?: bool}</c> → <c>git diff &lt;base&gt;...HEAD</c> followed by the
+    /// <c>{"base"?: string, "paths"?: string[], "statOnly"?: bool}</c> → <c>git diff &lt;base&gt;...HEAD</c> followed by the
     /// uncommitted working-tree diff (untracked files included). <c>base</c> defaults to the repository's default branch.
     /// The tool caps its own text (<see cref="GitDiffTool"/>): whole-file diffs are shown while they fit and the files left
     /// out are named, so nothing is spilled to an artifact and the model knows what it has not seen. A non-stat read
     /// against the default base records the files it showed in the <see cref="GitReviewLedger"/> (an unfiltered one also the
-    /// full file list); <c>stat_only</c> and a non-default base never do.
+    /// full file list); <c>statOnly</c> and a non-default base never do.
     /// </summary>
     public ITool Diff { get; }
 
@@ -258,7 +258,7 @@ public sealed class GitTools
     public ITool Fetch { get; }
 
     /// <summary>
-    /// <c>{"operation": "create"|"switch"|"set_upstream"|"delete", "name"?: string, "start_point"?: string,
+    /// <c>{"operation": "create"|"switch"|"set_upstream"|"delete", "name"?: string, "startPoint"?: string,
     /// "upstream"?: string, "force"?: bool}</c>. Delete refuses the current branch and a branch checked out in any
     /// worktree.
     /// </summary>
@@ -266,7 +266,7 @@ public sealed class GitTools
 
     /// <summary>
     /// <c>{"operation": "pull"|"push"|"rebase"|"merge"|"continue"|"abort", "onto"?: string, "remote"?: string,
-    /// "set_upstream"?: bool, "force_with_lease"?: bool}</c>. Pull only fast-forwards when the strategy is ff-only,
+    /// "setUpstream"?: bool, "forceWithLease"?: bool}</c>. Pull only fast-forwards when the strategy is ff-only,
     /// rebase or merge otherwise, per <see cref="GitToolSettings.PullStrategy"/>; the strategy is never taken from this
     /// call's arguments – the user owns it in settings. Push always re-reads the remote tip with ls-remote immediately
     /// before pushing and uses it as the lease; <c>set_upstream</c> defaults to true when the branch has no upstream.

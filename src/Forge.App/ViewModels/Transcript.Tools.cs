@@ -460,7 +460,7 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
         }
     }
 
-    /// <summary>The result split into the tool's own text and the harness's <c>[calls …]</c> / <c>[changed N files]</c> blocks.</summary>
+    /// <summary>The result split into the tool's own text and the harness's calls-ledger and changed-files fact blocks.</summary>
     private ScriptReport Report => report ??= ScriptReport.Parse(ResultDisplay ?? string.Empty);
 
     /// <summary>A finished script whose result carries the harness's blocks: its card shows their counts instead of a line of code.</summary>

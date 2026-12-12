@@ -140,13 +140,13 @@ public sealed class GitDiffCoverageTests : IDisposable
     }
 
     [Fact]
-    public async Task A_paths_read_alone_does_not_establish_the_full_list_and_stat_only_records_nothing()
+    public async Task A_paths_read_alone_does_not_establish_the_full_list_and_statOnly_records_nothing()
     {
         Commit("a.txt", 5);
         Commit("b.txt", 5);
 
         await Diff("""{"paths":["a.txt"]}""");
-        await Diff("""{"stat_only":true}""");
+        await Diff("""{"statOnly":true}""");
 
         Assert.Null(ledger.LastReviewed(Session, repo));
         Assert.Null(ledger.Unread(Session, repo, Head()));
@@ -193,4 +193,4 @@ public sealed class GitDiffCoverageTests : IDisposable
         Assert.Empty(ledger.Unread(Session, repo, "H2")!);
         Assert.Null(ledger.Unread(Session, repo, "H1"));
     }
-}
+}
