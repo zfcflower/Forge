@@ -1734,6 +1734,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             agent.Tick();
         }
 
+        // The root transcript's own clock: its meta line's steps, stages and wall clock, and the running stage's numbers, move
+        // on the same beat as everything else in the tab.
+        Transcript.TickTurnClock();
         TickLiveTools();
     }
 

@@ -734,25 +734,12 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     /// <summary>How many steps the turn ran, thinking and tools alike.</summary>
     internal int StepCount => steps.Count;
 
-    /// <summary>The time the steps took, summed: the duration the first bar's meta line prints.</summary>
-    internal TimeSpan StepElapsed
-    {
-        get
-        {
-            var total = TimeSpan.Zero;
-            foreach (var bar in bars)
-            {
-                total += bar.Elapsed;
-            }
-
-            return total;
-        }
-    }
-
-    /// <summary>`43 步 · 3 段执行 · 23.8s`: the line above the turn's first bar.</summary>
+    /// <summary>`43 步 · 3 段执行 · 1m 05s`: the line above the turn's first bar. The time is the round's own wall clock, not
+    /// the sum of its steps: a round also spends time queueing, waiting for approvals and streaming between steps, and the
+    /// reader asking how long the round took is answered by the clock the round itself ran on.</summary>
     internal string BarMetaText => TurnBarText.Steps(StepCount)
         + " · " + TurnBarText.Stages(BarCount)
-        + " · " + TextFormat.Duration(StepElapsed);
+        + " · " + (TurnClock is { } clock ? TextFormat.Duration(clock) : TextFormat.None);
 
     /// <summary>The provider and model that ran the turn: the composer's choice stamped when the turn began, or what the
     /// metrics table recorded for a replayed one. Null when neither source knew.</summary>
@@ -1546,13 +1533,19 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         }
     }
 
-    /// <summary>The one-second clock of a running round's model line: a finished round stops re-reading its frozen time.</summary>
+    /// <summary>The one-second clock of a running round: a finished round stops re-reading its frozen numbers.</summary>
     internal void TickTurnClock()
     {
-        if (isRunning)
+        if (!isRunning)
         {
-            Owner?.RoundHeaderChanged();
+            return;
         }
+
+        // Every live number of the round moves on this beat: the meta line's steps, stages and wall clock, and the last bar's
+        // own clock (its steps and its time). Each drops the notification when its printed text did not change.
+        metaRow?.Refresh();
+        LastBar?.RaiseHeader();
+        Owner?.RoundHeaderChanged();
     }
 
     public override void RefreshText()

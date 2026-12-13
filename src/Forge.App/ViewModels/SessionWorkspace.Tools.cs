@@ -223,16 +223,6 @@ internal sealed partial class SessionWorkspaceViewModel : IResourceInspectorSour
     /// </summary>
     private void TickLiveTools()
     {
-        // The stage header's live status belongs to the same clock: without this it freezes at the moment the step started
-        // while the segment beside it keeps growing.
-        foreach (var round in Transcript.Rounds)
-        {
-            if (round.Card is { IsRunning: true } running)
-            {
-                running.LastBar?.RefreshText();
-            }
-        }
-
         if (liveTools.IsEmpty)
         {
             return;
