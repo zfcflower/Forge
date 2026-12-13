@@ -52,6 +52,30 @@ public sealed class TurnDividerTests
             StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The meta line counts the round's steps and stages and times it with the round's own wall clock. It must not print the
+    /// sum of the steps: a round also spends time queueing, waiting for approvals and between steps, so the two numbers differ in
+    /// exactly the rounds a reader cares about. The clock is also the number the session's one-second tick re-raises.
+    /// </summary>
+    // forge-app-sessions/R22
+    [Fact]
+    public void The_meta_line_counts_the_round_and_times_it_with_its_wall_clock()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("hi", At0);
+        var card = transcript.BeginTurn(At0);
+        var call = new ToolCall("t1", "read", """{"path":"a.cs"}""");
+        card.AddTool(call, At0);
+        card.CompleteTool(call, new ToolResult([new TextBlock("ok")]), At0.AddSeconds(2));
+        transcript.EndTurn(TimeSpan.FromSeconds(95), null);
+
+        var meta = Assert.IsType<TurnMetaViewModel>(transcript.Rounds[0].Rows[1]);
+        Assert.EndsWith(
+            TurnBarText.Steps(1) + " · " + TurnBarText.Stages(1) + " · " + TextFormat.Duration(TimeSpan.FromSeconds(95)),
+            meta.Text,
+            StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_sub_agent_transcript_shows_no_turn_row_and_folds_from_the_round_end_row()
     {

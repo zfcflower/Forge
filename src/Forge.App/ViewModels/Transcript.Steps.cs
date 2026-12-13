@@ -724,8 +724,6 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         OnPropertyChanged(nameof(StepCount));
         OnPropertyChanged(nameof(Elapsed));
         OnPropertyChanged(nameof(StageName));
-        OnPropertyChanged(nameof(LiveText));
-        OnPropertyChanged(nameof(HasLiveText));
         OnPropertyChanged(nameof(Active));
         OnPropertyChanged(nameof(IsRunning));
 
@@ -737,12 +735,26 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
             header = now;
             OnPropertyChanged(nameof(HeaderText));
         }
+
+        // The state line follows the same clock through a guard of its own: the running step's tail, and the waiting line when
+        // no tail is there, both move on this beat.
+        var live = LiveText;
+        if (!string.Equals(live, renderedLive, StringComparison.Ordinal))
+        {
+            renderedLive = live;
+            OnPropertyChanged(nameof(LiveText));
+            OnPropertyChanged(nameof(HasLiveText));
+        }
     }
+
+    /// <summary>What <see cref="LiveText"/> last read, for the same reason <see cref="header"/> exists.</summary>
+    private string? renderedLive;
 
     public override void RefreshText()
     {
         // A language switch rewrites the line even when nothing about it moved.
         header = default;
+        renderedLive = null;
         RaiseHeader();
         foreach (var step in steps)
         {
