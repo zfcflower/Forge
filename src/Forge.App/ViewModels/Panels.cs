@@ -1626,7 +1626,10 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
     public void Attach(PanelContext panelContext)
     {
         var changed = !string.Equals(context.SessionId, panelContext.SessionId, StringComparison.Ordinal);
-        var moved = !string.Equals(context.WorkingDirectory, panelContext.WorkingDirectory, StringComparison.Ordinal);
+        var moved = !string.Equals(
+            context.WorkingDirectory,
+            panelContext.WorkingDirectory,
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
         context = panelContext;
         OnPropertyChanged(nameof(Context));
         if (changed)
