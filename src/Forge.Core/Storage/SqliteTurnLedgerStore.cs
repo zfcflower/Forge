@@ -18,7 +18,7 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
     private const string Columns =
         "session_id, turn_sequence, status, task_text, conclusion_text, " +
         "read_files_text, changed_files_text, specs_text, messages_text, from_seq, to_seq, answer_seq, provider, model, agent_kind, "
-        + "agent_depth, folded, created_at, updated_at";
+        + "agent_depth, folded, created_at, updated_at, failed_calls, ctx_pct";
 
     /// <summary>
     /// <see cref="Columns"/> with the text of a folded row left unread: the live view renders a fold as a range, so a long
@@ -29,7 +29,7 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
         + "CASE WHEN folded = 1 THEN '' ELSE conclusion_text END, "
         + "CASE WHEN folded = 1 THEN '' ELSE read_files_text END, CASE WHEN folded = 1 THEN '' ELSE changed_files_text END, "
         + "CASE WHEN folded = 1 THEN '' ELSE specs_text END, CASE WHEN folded = 1 THEN '' ELSE messages_text END, "
-        + "from_seq, to_seq, answer_seq, provider, model, agent_kind, agent_depth, folded, created_at, updated_at";
+        + "from_seq, to_seq, answer_seq, provider, model, agent_kind, agent_depth, folded, created_at, updated_at, failed_calls, ctx_pct";
 
     private readonly SqliteWriter _writer;
     private readonly string _databasePath;
@@ -142,7 +142,7 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
                     """
                     UPDATE turn_ledger SET status = $status, conclusion_text = $conclusion,
                         read_files_text = $reads, changed_files_text = $changes, specs_text = $specs, messages_text = $messages, to_seq = $to,
-                        answer_seq = $answerSeq, updated_at = $at
+                        answer_seq = $answerSeq, failed_calls = $failedCalls, ctx_pct = $ctxPct, updated_at = $at
                     WHERE session_id = $session AND turn_sequence = $turn
                     """,
                     ct,
@@ -154,6 +154,8 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
                     ("$messages", messages),
                     ("$to", completion.Evidence.ToSeq),
                     ("$answerSeq", completion.AnswerSeq),
+                    ("$failedCalls", completion.Evidence.FailedCalls),
+                    ("$ctxPct", completion.ContextPercent is { } pct ? pct : DBNull.Value),
                     ("$at", StorageDb.FormatTimestamp(completion.EndedAt)),
                     ("$session", completion.SessionId),
                     ("$turn", turn)).ConfigureAwait(false);
@@ -169,9 +171,9 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
                         """
                         INSERT INTO turn_ledger (session_id, turn_sequence, status, task_text,
                             conclusion_text, read_files_text, changed_files_text, specs_text, messages_text, from_seq, to_seq,
-                            answer_seq, provider, model, agent_kind, agent_depth, created_at, updated_at)
+                            answer_seq, provider, model, agent_kind, agent_depth, failed_calls, ctx_pct, created_at, updated_at)
                         VALUES ($session, $turn, $status, $task, $conclusion, $reads, $changes,
-                            $specs, $messages, $from, $to, $answerSeq, $provider, $model, $kind, $depth, $at, $at)
+                            $specs, $messages, $from, $to, $answerSeq, $provider, $model, $kind, $depth, $failedCalls, $ctxPct, $at, $at)
                         """,
                         ct,
                         ("$session", completion.SessionId),
@@ -190,6 +192,8 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
                         ("$model", opened?.Model ?? (object)DBNull.Value),
                         ("$kind", opened?.AgentKind ?? (object)DBNull.Value),
                         ("$depth", opened?.AgentDepth ?? 0),
+                        ("$failedCalls", completion.Evidence.FailedCalls),
+                        ("$ctxPct", completion.ContextPercent is { } insertPct ? insertPct : DBNull.Value),
                         ("$at", StorageDb.FormatTimestamp(completion.EndedAt))).ConfigureAwait(false);
                 }
 
@@ -543,7 +547,9 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
                 StorageDb.ReadText(reader, 18, "updated_at", _databasePath, row),
                 "updated_at",
                 _databasePath,
-                row));
+                row),
+            (int)ReadLong(reader, 19),
+            reader.IsDBNull(20) ? null : (int)ReadLong(reader, 20));
     }
 
     private static long ReadLong(SqliteDataReader reader, int ordinal) => reader.GetInt64(ordinal);

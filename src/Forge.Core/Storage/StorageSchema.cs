@@ -12,7 +12,7 @@ namespace Forge.Core.Storage;
 internal static class StorageSchema
 {
     /// <summary>Schema version this build writes and reads.</summary>
-    public const int Version = 21;
+    public const int Version = 22;
 
     public const string StatusActive = "Active";
     public const string StatusArchived = "Archived";
@@ -474,6 +474,9 @@ internal static class StorageSchema
                 // last_seq - the metrics store's shape probe bypasses the feature on a database from before it, and a
                 // rebuilt database has the column from the start.
                 break;
+            case 21:
+                await MigrateToV22Async(connection, transaction, ct).ConfigureAwait(false);
+                break;
             default:
                 throw new InvalidOperationException($"No migration from schema {current.ToString(CultureInfo.InvariantCulture)}.");
         }
@@ -832,6 +835,8 @@ internal static class StorageSchema
             agent_kind        TEXT NULL,
             agent_depth       INTEGER NOT NULL,
             folded            INTEGER NOT NULL DEFAULT 0,
+            failed_calls      INTEGER NOT NULL DEFAULT 0,
+            ctx_pct           INTEGER NULL,
             created_at        TEXT NOT NULL,
             updated_at        TEXT NOT NULL,
             PRIMARY KEY (session_id, turn_sequence)
@@ -847,6 +852,25 @@ internal static class StorageSchema
         // The new timestamp columns are registered in TimestampColumns, so the guards go on with the step that creates
         // the table - the same re-install the v4 step performs for todo_groups.
         await InstallTimestampGuardsAsync(connection, transaction, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The v22 step: adds <c>failed_calls</c> and <c>ctx_pct</c> to <c>turn_ledger</c> when the table already exists
+    /// (databases created from v16–v21), keeping existing rows at 0 / NULL.
+    /// </summary>
+    private static async Task MigrateToV22Async(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        CancellationToken ct)
+    {
+        var tables = await ExistingColumnsAsync(connection, transaction, ct).ConfigureAwait(false);
+        if (tables.ContainsKey("turn_ledger"))
+        {
+            await AddColumnIfMissingAsync(connection, transaction, "turn_ledger", "failed_calls", "INTEGER NOT NULL DEFAULT 0", ct)
+                .ConfigureAwait(false);
+            await AddColumnIfMissingAsync(connection, transaction, "turn_ledger", "ctx_pct", "INTEGER NULL", ct)
+                .ConfigureAwait(false);
+        }
     }
 
     private const string V10SchemaSql = """

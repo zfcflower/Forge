@@ -127,7 +127,7 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         Assert.Equal(
             "#1 turn 1 user: first history message\n\n"
             + "#2 turn 2 assistant: second history message\n\n"
-            + "\n[--- next: read_session {\"fromSeq\":3,\"toSeq\":3} ---]",
+            + "\n[--- next: read_session {\"scope\":\"messages\",\"fromSeq\":3,\"toSeq\":3} ---]",
             history.Content);
         Assert.DoesNotContain("late-history-", history.Content, StringComparison.Ordinal);
     }
@@ -451,6 +451,244 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
 
     private static Task<long> AppendAsync(SqliteSessionStore store, string sessionId, MessageRole role, string text) =>
         store.AppendAsync(sessionId, new ChatMessage(role, [new TextBlock(text)]), null, TestContext.Current.CancellationToken);
+
+    [Fact]
+    public async Task All_generated_retrieval_pointers_match_tool_schemas_and_execute_cleanly()
+    {
+        var sessions = TempDirectories.Sessions(directory);
+        var session = await CreateSessionAsync(sessions, "pointer schema consistency");
+        var ledger = TempDirectories.Own(directory, new SqliteTurnLedgerStore(directory));
+        await using var artifacts = NewArtifacts();
+
+        // Seed 5 turns with messages seq 1..10 so every generated turn and seq pointer resolves real data.
+        for (var turn = 1; turn <= 5; turn++)
+        {
+            var u = await AppendAsync(sessions, session.Id, MessageRole.User, $"task {turn} " + new string('a', 120));
+            var a = await AppendAsync(sessions, session.Id, MessageRole.Assistant, $"answer {turn} " + new string('b', 120));
+            await SeedTurnAsync(ledger, session.Id, turn, $"task {turn}", $"answer {turn}", u, a);
+        }
+
+        var artifactContent = string.Join('\n', Enumerable.Range(1, 500).Select(static i => $"line {i}: sample artifact text"));
+        var savedArtifact = await artifacts.PutAsync(
+            session.Id,
+            "big-tool",
+            System.Text.Encoding.UTF8.GetBytes(artifactContent),
+            TestContext.Current.CancellationToken);
+
+        var readSessionTool = new ReadSessionTool(sessions, ledger, budgetChars: 280);
+        var readArtifactTool = new ReadArtifactTool(artifacts, windowChars: 4_000);
+        var context = new ToolContext(session.Id, directory);
+
+        // Collect every generated pointer text across all emission sites.
+        var entries = await ledger.ListRangeAsync(session.Id, 1, 2, 10, TestContext.Current.CancellationToken);
+        var foldText = ManagedContext.RenderFold(entries);
+
+        var bigToolResult = new string('x', 5_000);
+        var bigToolArgs = $$"""{"payload":"{{new string('y', 5_000)}}"}""";
+        var elisionHistory = new List<AgentMessage>
+        {
+            new(ChatMessage.User("open"), 1),
+            new(new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "dump", bigToolArgs)]), 2),
+            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", bigToolResult)]), 3),
+            new(new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c2", "dump", "{}")]), 4),
+            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c2", "kept")]), 5),
+        };
+        var elidedResultHistory = TurnResultElision.Apply(elisionHistory, firstInFlight: 0, keep: 1, out _)!;
+        var collapsedHistory = TurnResultElision.Collapse(elisionHistory, firstInFlight: 0, keep: 1, null, out _, out _)!;
+
+        var spillText = SpillNote.Render(savedArtifact.Id, 200, 200, artifactContent.Length, 500, -400);
+        var turnsPage = await readSessionTool.InvokeAsync(
+            new ToolCall("p1", ReadSessionTool.Name, """{"scope":"turns","fromTurn":1,"toTurn":5}"""),
+            context,
+            TestContext.Current.CancellationToken);
+        var messagesPage = await readSessionTool.InvokeAsync(
+            new ToolCall("p2", ReadSessionTool.Name, """{"scope":"messages","fromSeq":1,"toSeq":10}"""),
+            context,
+            TestContext.Current.CancellationToken);
+        var childReport = SessionReplies.BuildChildReport(
+            "Worker",
+            "Worker-1",
+            SessionReplyStatus.Completed,
+            reason: null,
+            report: new string('r', 5_000),
+            promptSeq: 2,
+            artifactId: savedArtifact.Id);
+
+        using var inputNoteDoc = System.Text.Json.JsonDocument.Parse(Assert.IsType<ToolCallBlock>(elidedResultHistory[1].Message.Content[0]).ArgumentsJson);
+        var inputNoteText = inputNoteDoc.RootElement.GetProperty("moved_out_of_context").GetString()!;
+        var sources = new (string Name, string Text, bool RequireExplicitScope)[]
+        {
+            ("Legend", ManagedContext.Legend, true),
+            ("RenderFold", foldText, true),
+            ("Elision.ResultNote", Assert.IsType<ToolResultBlock>(elidedResultHistory[2].Message.Content[0]).Content, true),
+            ("Elision.InputNote", inputNoteText, true),
+            ("Elision.Collapse", FlatText(collapsedHistory[1].Message), true),
+            ("SpillNote", spillText, true),
+            ("ReadSession.TurnsNext", turnsPage.Content, true),
+            ("ReadSession.MessagesNext", messagesPage.Content, true),
+            ("SessionReplies.ChildReport", childReport, true),
+        };
+
+        using var sessionSchema = System.Text.Json.JsonDocument.Parse(readSessionTool.Definition.InputSchemaJson);
+        using var artifactSchema = System.Text.Json.JsonDocument.Parse(readArtifactTool.Definition.InputSchemaJson);
+
+        var totalChecked = 0;
+        foreach (var (sourceName, text, requireScope) in sources)
+        {
+            var calls = ExtractToolCalls(text);
+            Assert.NotEmpty(calls);
+            foreach (var (toolName, argsJson) in calls)
+            {
+                totalChecked++;
+                using var parsed = System.Text.Json.JsonDocument.Parse(argsJson);
+                if (toolName == ReadSessionTool.Name)
+                {
+                    ValidateAgainstSchema(sourceName, toolName, parsed.RootElement, sessionSchema.RootElement);
+                    if (requireScope)
+                    {
+                        Assert.True(
+                            parsed.RootElement.TryGetProperty("scope", out var scopeProp) && scopeProp.ValueKind == System.Text.Json.JsonValueKind.String,
+                            $"{sourceName}: missing explicit 'scope' in {argsJson}");
+                    }
+
+                    var result = await readSessionTool.InvokeAsync(
+                        new ToolCall("exec-" + totalChecked, ReadSessionTool.Name, argsJson),
+                        context,
+                        TestContext.Current.CancellationToken);
+                    Assert.False(result.IsError, $"{sourceName} failed to execute {argsJson}: {result.Content}");
+                }
+                else
+                {
+                    Assert.Equal(ReadArtifactTool.Name, toolName);
+                    ValidateAgainstSchema(sourceName, toolName, parsed.RootElement, artifactSchema.RootElement);
+                    var result = await readArtifactTool.InvokeAsync(
+                        new ToolCall("exec-" + totalChecked, ReadArtifactTool.Name, argsJson),
+                        context,
+                        TestContext.Current.CancellationToken);
+                    Assert.False(result.IsError, $"{sourceName} failed to execute {argsJson}: {result.Content}");
+                }
+            }
+        }
+
+        Assert.True(totalChecked >= 10, $"Expected at least 10 pointers across all sources, got {totalChecked}.");
+    }
+
+    private static List<(string Tool, string ArgsJson)> ExtractToolCalls(string text)
+    {
+        var found = new List<(string Tool, string ArgsJson)>();
+        ReadOnlySpan<string> toolNames = [ReadSessionTool.Name, ReadArtifactTool.Name];
+        foreach (var tool in toolNames)
+        {
+            var prefix = tool + " {";
+            var index = 0;
+            while ((index = text.IndexOf(prefix, index, StringComparison.Ordinal)) >= 0)
+            {
+                var start = index + tool.Length + 1;
+                var depth = 0;
+                var inString = false;
+                var escaped = false;
+                var end = -1;
+                for (var pos = start; pos < text.Length; pos++)
+                {
+                    var ch = text[pos];
+                    if (inString)
+                    {
+                        if (escaped)
+                        {
+                            escaped = false;
+                        }
+                        else if (ch == '\\')
+                        {
+                            escaped = true;
+                        }
+                        else if (ch == '"')
+                        {
+                            inString = false;
+                        }
+
+                        continue;
+                    }
+
+                    if (ch == '"')
+                    {
+                        inString = true;
+                    }
+                    else if (ch == '{')
+                    {
+                        depth++;
+                    }
+                    else if (ch == '}')
+                    {
+                        depth--;
+                        if (depth == 0)
+                        {
+                            end = pos;
+                            break;
+                        }
+                    }
+                }
+
+                Assert.True(end > start, $"Unclosed JSON in {tool} pointer: {text[index..]}");
+                found.Add((tool, text[start..(end + 1)]));
+                index = end + 1;
+            }
+        }
+
+        return found;
+    }
+
+    private static void ValidateAgainstSchema(
+        string sourceName,
+        string toolName,
+        System.Text.Json.JsonElement args,
+        System.Text.Json.JsonElement schema)
+    {
+        Assert.Equal(System.Text.Json.JsonValueKind.Object, args.ValueKind);
+        var props = schema.GetProperty("properties");
+        var forbidExtra = schema.TryGetProperty("additionalProperties", out var addProps)
+            && addProps.ValueKind == System.Text.Json.JsonValueKind.False;
+
+        if (schema.TryGetProperty("required", out var reqArray))
+        {
+            foreach (var req in reqArray.EnumerateArray())
+            {
+                var reqName = req.GetString()!;
+                Assert.True(args.TryGetProperty(reqName, out _), $"{sourceName} ({toolName}): missing required '{reqName}' in {args}");
+            }
+        }
+
+        foreach (var prop in args.EnumerateObject())
+        {
+            if (!props.TryGetProperty(prop.Name, out var propSchema))
+            {
+                Assert.False(forbidExtra, $"{sourceName} ({toolName}): unknown property '{prop.Name}' in {args}");
+                continue;
+            }
+
+            var expectedType = propSchema.GetProperty("type").GetString();
+            switch (expectedType)
+            {
+                case "string":
+                    Assert.Equal(System.Text.Json.JsonValueKind.String, prop.Value.ValueKind);
+                    if (propSchema.TryGetProperty("enum", out var enumArray))
+                    {
+                        var actual = prop.Value.GetString();
+                        Assert.Contains(enumArray.EnumerateArray().Select(static e => e.GetString()), v => v == actual);
+                    }
+
+                    break;
+                case "integer":
+                    Assert.Equal(System.Text.Json.JsonValueKind.Number, prop.Value.ValueKind);
+                    Assert.True(prop.Value.TryGetInt64(out var intVal), $"{sourceName} ({toolName}): '{prop.Name}' is not an integer");
+                    if (propSchema.TryGetProperty("minimum", out var minProp))
+                    {
+                        Assert.True(intVal >= minProp.GetInt64(), $"{sourceName} ({toolName}): '{prop.Name}' ({intVal}) < minimum");
+                    }
+
+                    break;
+            }
+        }
+    }
 
     private static async Task SeedTurnAsync(
         ITurnLedgerStore ledger,

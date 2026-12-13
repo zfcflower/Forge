@@ -3916,7 +3916,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 turnModel.Thinking,
                 TurnMetricsRowFactory.TurnLastSeq(end.LastSeq, start.LastSeq, same),
                 Transcript.Current?.StepsJson));
-            LogTurnToolUsage(turn);
+            LogTurnToolUsage(
+                turn,
+                same ? end.ReplyChars : 0,
+                same && end.HasFolded,
+                same ? end.ElidedCount : 0);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -3934,14 +3938,15 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <c>search_reads</c> and the three <c>read_ranges</c>) is the other half of the spill numbers: <c>artifact_reads</c> says
     /// how often a cut result was fetched back, these say how often the model had to go find context at all.
     /// </summary>
-    private void LogTurnToolUsage(int turn) =>
+    private void LogTurnToolUsage(int turn, int replyChars, bool hasFolded, int elidedCount) =>
         AppLogs.Usage.ZLogInformation(
             $"turn tools session={SessionId} turn={turn} calls={turnToolCalls} "
             + $"scripts={Volatile.Read(ref turnScriptCalls)} inner_calls={Volatile.Read(ref turnInnerCalls)} result_chars={Interlocked.Read(ref turnResultChars)} "
             + $"spills={Volatile.Read(ref turnSpillCalls)} spilled_chars={Interlocked.Read(ref turnSpilledChars)} "
             + $"artifact_reads={Volatile.Read(ref turnArtifactReads)} context_reads={Volatile.Read(ref turnContextReads)} "
             + $"history_reads={Volatile.Read(ref turnHistoryReads)} search_reads={Volatile.Read(ref turnSearchReads)} "
-            + $"read_ranges={FormatReadRanges()}");
+            + $"read_ranges={FormatReadRanges()} "
+            + $"reply_chars={replyChars} has_folded={(hasFolded ? "true" : "false")} elided_count={elidedCount}");
 
     /// <summary>
     /// Counts one retrieval call of the root agent and keeps the range the two range readers asked for. Counted on the event

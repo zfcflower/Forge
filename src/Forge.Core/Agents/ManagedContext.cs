@@ -80,6 +80,16 @@ internal static class ManagedContext
         AppendList(text, "writes", entry.ChangedFiles);
         AppendList(text, "specs", entry.Specs);
         AppendMessages(text, entry.Messages);
+        if (entry.FailedCalls > 0)
+        {
+            text.Append(",\"failed_calls\":").Append(entry.FailedCalls.ToString(CultureInfo.InvariantCulture));
+        }
+
+        if (entry.ContextPercent is { } ctx)
+        {
+            text.Append(",\"ctx\":\"").Append(Math.Clamp(ctx, 0, 100).ToString(CultureInfo.InvariantCulture)).Append("%\"");
+        }
+
         return text.Append('}').ToString();
     }
 
@@ -207,21 +217,28 @@ internal static class ManagedContext
                 + last.ToSeq.ToString(CultureInfo.InvariantCulture),
             folded.Count.ToString(CultureInfo.InvariantCulture) + " turns",
             "body not in context") + "\n";
-        var tail = HarnessMarkers.Fact(
-                "retrieve: read_session {\"scope\":\"turns\",\"fromTurn\":"
-                + first.TurnSequence.ToString(CultureInfo.InvariantCulture)
-                + ",\"toTurn\":"
-                + last.TurnSequence.ToString(CultureInfo.InvariantCulture)
-                + "}")
+        var tail = HarnessMarkers.Fact("retrieve: " + ReadSessionTool.TurnsCall(first.TurnSequence, last.TurnSequence))
             + "\n"
-            + HarnessMarkers.Fact(
-                "originals: read_session {\"fromSeq\":"
-                + first.FromSeq.ToString(CultureInfo.InvariantCulture)
-                + ",\"toSeq\":"
-                + last.ToSeq.ToString(CultureInfo.InvariantCulture)
-                + "}");
+            + HarnessMarkers.Fact("originals: " + ReadSessionTool.MessagesCall(first.FromSeq, last.ToSeq));
 
         return string.Concat(header, tail);
+    }
+
+    /// <summary>True when <paramref name="rows"/> has at least one closed folded turn that <see cref="Build"/> renders as a folded block.</summary>
+    public static bool HasFolded(IReadOnlyList<TurnLedgerEntry> rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        var closed = ClosedCount(rows);
+        for (var index = 0; index < closed; index++)
+        {
+            var row = rows[index];
+            if (row.Folded && row.Status != TurnLedgerStatus.Pending)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -335,15 +352,35 @@ internal static class ManagedContext
     /// </summary>
     public const string Legend =
         HarnessMarkers.ReminderStart + "managed context: a finished turn is three messages: the user message that asked, the assistant message that "
-        + "answered, and a harness tool result carrying its receipt. That receipt is data, not text to write: turn feeds "
-        + "fromTurn is read_session's turns scope, seq feeds its messages scope, end (only when present) says the turn did not "
-        + "finish on its own - cancelled, failed, limit or stalled - so its answer is only what was said before it was cut off, "
-        + "reads are the files opened (readsMore: how many more), writes the files changed through the file tools or by a "
-        + "command whose run the harness watched (read-and-changed counts as changed; a command's files come from the working "
-        + "tree and are best effort), specs the specs looked up, messages other user messages inside that turn "
-        + "(a delivered report, a steer) as cut previews to read whole with read_session at their seq, more how many were left out. "
-        + "A [--- compacted: ... ---] block replaces older turns: their body is no longer in the context, and the two lookups it names "
-        + "are the way back to it." + HarnessMarkers.ReminderEnd;
+        + "answered, and a harness tool result carrying its receipt. That receipt is data, not text to write: `turn` feeds "
+        + "read_session's `turns` scope (e.g. `read_session {\"scope\":\"turns\",\"fromTurn\":1,\"toTurn\":3}`), `seq` feeds "
+        + "its `messages` scope (e.g. `read_session {\"scope\":\"messages\",\"fromSeq\":10,\"toSeq\":20}`), `end` (only when "
+        + "present) says the turn did not finish on its own - cancelled, failed, limit or stalled - so its answer is only what "
+        + "was said before it was cut off, `reads` are the files opened (`readsMore`: how many more), `writes` the files "
+        + "changed through the file tools or by a command whose run the harness watched (read-and-changed counts as changed; a "
+        + "command's files come from the working tree and are best effort), `specs` the specs looked up, `messages` other user "
+        + "messages inside that turn (a delivered report, a steer) as cut previews to read whole with `read_session` at their "
+        + "seq (`more`: how many were left out), `failed_calls` (only when > 0) how many tool calls errored or exited "
+        + "non-zero during that turn, and `ctx` (when present) the settled context percentage of usable budget after that turn "
+        + "(older turns fold near the compaction threshold). A `[--- compacted: ... ---]` block replaces older turns: their "
+        + "body is no longer in the context, and the two lookups it names are the way back to it.\n\n"
+        + "## Session Timeline & Memory Contract\n"
+        + "After each turn settles, all intermediate tool calls and raw outputs are removed from future context. Only your "
+        + "final reply and the harness `evidence_receipt` (which already records `reads`, `writes`, `specs`, `failed_calls`, "
+        + "`ctx`, and `seq` ranges) remain on the timeline. Older turns may later fold into `[--- compacted: ... ---]` blocks "
+        + "with their bodies removed.\n\n"
+        + "Write your final reply for both the user and your future self (keep it concise plain prose; do not emit boilerplate "
+        + "headings for items that do not apply):\n"
+        + "- Do not repeat file lists already captured in `evidence_receipt`, and do not paste large code blocks or full logs "
+        + "(raw outputs stay retrievable via `read_session` / `read_artifact`).\n"
+        + "- Include what applies and the receipt cannot capture:\n"
+        + "  1. Verified outcomes: build/test pass or fail status, and key error lines if failed.\n"
+        + "  2. Dead ends: approaches tried and ruled out (and why), so later turns do not repeat them.\n"
+        + "  3. Anchors & decisions: key symbols/line ranges modified and the rationale behind non-obvious choices.\n"
+        + "  4. Open state: unresolved constraints, unverified assumptions, or exact next steps.\n"
+        + "- Never guess missing details from brief replies, elided notes, or `compacted` blocks. When exact code, logs, or "
+        + "prior reasoning are needed, call `read_session`, `search_session`, or `read_artifact` using the `turn`, `seq`, or "
+        + "`artifactId` pointers provided." + HarnessMarkers.ReminderEnd;
 
     /// <summary>
     /// The managed history as the request carries it: the legend, the folded block (when anything is folded), then one entry per
