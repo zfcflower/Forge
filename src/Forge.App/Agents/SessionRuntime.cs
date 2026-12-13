@@ -451,10 +451,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     private ExtensionHostClient? listenedClient;
 
     /// <summary>
-    /// The decorated kind definitions the current host was built from: the base a settings-page model refresh edits, so the
-    /// rules that produced a model (a template's explicit choice, or the inherited settings default) survive the edit.
+    /// The decorated kind definitions the current host runs, with the refresh that applies a settings-page model change to them
+    /// (the base it compares against is what the host actually received, so a value changed twice is applied twice).
     /// </summary>
-    private IReadOnlyList<AgentDefinition>? builtAgentDefinitions;
+    private AgentModelRefresh? builtAgentModelRefresh;
 
     /// <summary>
     /// The kinds whose model comes from the settings page (`ModelSettings("default", …)` in their template), with the template
@@ -2119,50 +2119,30 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// Re-applies the settings page's agent models and thinking steps to this runtime's live host, so the next spawn or review
     /// uses them without a host rebuild. A child already running keeps the definition it started with, and the tool surface - bytes
     /// of the cached prefix - is not touched; a runtime whose host was not built yet needs nothing, since its build reads the
-    /// current values. Values that did not move keep their definition instance, so a save that changes one kind costs one kind.
+    /// current values. The refresh keeps the list it last handed the host, so a value changed and changed back is applied both
+    /// times, and a save that moved nothing allocates nothing.
     /// </summary>
     internal void RefreshAgentModels()
     {
-        AgentHost? live;
-        IReadOnlyList<AgentDefinition>? definitions;
-        IReadOnlyDictionary<string, AgentModelDefault>? rules;
-        lock (gate)
-        {
-            live = disposed ? null : builtHost;
-            definitions = builtAgentDefinitions;
-            rules = builtAgentModelRules;
-        }
-
-        if (live is null || definitions is null || rules is null || services.AgentDefaults is not { } resolve)
+        if (services.AgentDefaults is not { } resolve)
         {
             return;
         }
 
-        var refreshed = new AgentDefinition[definitions.Count];
-        var changed = false;
-        for (var index = 0; index < definitions.Count; index++)
+        // Under the gate: the baseline the refresh compares against and the host it is handed to must be the same pair, or a
+        // rebuild racing this save could leave a new host with a stale snapshot. Both steps are cheap and user-driven.
+        lock (gate)
         {
-            var definition = definitions[index];
-            refreshed[index] = definition;
-            if (!rules.TryGetValue(definition.Name, out var rule) || resolve(rule.TemplateId) is not { } configured)
+            if (disposed || builtHost is not { } live || builtAgentModelRefresh is not { } refresh || builtAgentModelRules is not { } rules)
             {
-                continue;
+                return;
             }
 
-            // A template that pinned its thinking keeps that step; the settings default then only picks model and provider.
-            var model = rule.ExplicitThinking ? configured with { Thinking = definition.Model.Thinking } : configured;
-            if (model.Equals(definition.Model))
+            var refreshed = refresh.Apply(rules, resolve, out var changed);
+            if (changed)
             {
-                continue;
+                live.SetAgentDefinitions(refreshed);
             }
-
-            refreshed[index] = definition with { Model = model };
-            changed = true;
-        }
-
-        if (changed)
-        {
-            live.SetAgentDefinitions(refreshed);
         }
     }
 
@@ -2626,7 +2606,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
         // From here on a plugin or workflow run of this session can call tools through this session's tool set and handler.
         builtHost = built;
-        builtAgentDefinitions = agentDefinitions;
+        builtAgentModelRefresh = new AgentModelRefresh(agentDefinitions);
         builtAgentModelRules = AgentModelDefaults(templates);
         services.ToolRouter?.Register(SessionId, this);
         return built;
