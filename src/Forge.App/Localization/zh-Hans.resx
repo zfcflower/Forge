@@ -3006,6 +3006,9 @@
   <data name="files.archive.confirm" feature="inspector" xml:space="preserve">
     <value>仍然归档</value>
   </data>
+  <data name="changes.tab.scoped" feature="inspector" xml:space="preserve">
+    <value>{0} · {1}</value>
+  </data>
   <data name="changes.all" feature="inspector" xml:space="preserve">
     <value>全部改动</value>
   </data>

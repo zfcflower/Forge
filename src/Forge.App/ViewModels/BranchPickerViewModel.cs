@@ -81,6 +81,7 @@ internal sealed class BranchPickerViewModel : ObservableObject
     private string? defaultBranch;
     private string workingDirectory = string.Empty;
     private bool skipCurrentBranch;
+    private string? pendingRef;
     private int loadGeneration;
     private AsyncRelayCommand? reloadCommand;
 
@@ -183,7 +184,6 @@ internal sealed class BranchPickerViewModel : ObservableObject
         this.workingDirectory = workingDirectory;
         this.skipCurrentBranch = skipCurrentBranch;
         var generation = Interlocked.Increment(ref loadGeneration);
-        var previousRef = selectedBranch?.RefName;
         var snapshot = await Task.Run(
                 async () =>
                 {
@@ -207,6 +207,10 @@ internal sealed class BranchPickerViewModel : ObservableObject
             return;
         }
 
+        // A base restored from the saved state may have arrived while this read was in flight: it is the selection to restore,
+        // and reading it here (rather than before the await) is what lets a restart find the base the reader left behind even
+        // when the state read loses the race with this one.
+        var previousRef = selectedBranch?.RefName ?? pendingRef;
         defaultBranch = snapshot.DefaultBranch;
         OnPropertyChanged(nameof(DefaultBranch));
         LocalBranches.Clear();
@@ -231,6 +235,31 @@ internal sealed class BranchPickerViewModel : ObservableObject
 
         RaiseBranchGroupProperties();
         SetSelectedBranch(RestoreSelection(choices, previousRef, snapshot.DefaultBranch), notify: false);
+        pendingRef = null;
+    }
+
+    /// <summary>
+    /// Remembers a base to select as soon as a list contains it, for the state a worktree's changes panel was last left in. It is
+    /// applied by the next <see cref="LoadAsync"/> rather than now, because the branch it names usually is not read yet.
+    /// </summary>
+    public void Preselect(string? refName)
+    {
+        pendingRef = refName is { Length: > 0 } ? refName : null;
+        if (pendingRef is null)
+        {
+            return;
+        }
+
+        // The lists may already be there (the state read lost the race with the picker's own read): apply it now.
+        foreach (var choice in LocalBranches.Concat(RemoteBranches))
+        {
+            if (string.Equals(choice.RefName, pendingRef, StringComparison.Ordinal))
+            {
+                pendingRef = null;
+                SetSelectedBranch(choice, notify: false);
+                return;
+            }
+        }
     }
 
     /// <summary>

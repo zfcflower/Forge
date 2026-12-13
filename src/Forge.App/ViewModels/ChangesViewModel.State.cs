@@ -1,0 +1,117 @@
+using Forge.App.Workbench;
+using Forge.Workspace;
+
+namespace Forge.App.ViewModels;
+
+/// <summary>
+/// The half of the changes document that outlives the window (<c>forge-app-ui/R11</c>): which comparison base and which range it
+/// was showing in a worktree, kept in <c>ui_state</c> per worktree.
+/// <para>Why the range is part of it: the panel is one surface showing different comparisons, and a reader who was reviewing one
+/// commit against another base finds the working tree again on every restart otherwise. Why the state names what it needs to
+/// rebuild the scope rather than an index into a list: the commit list is only read when the picker opens, and a turn number
+/// only means something to the session that recorded it.</para>
+/// </summary>
+internal sealed partial class ChangesViewModel
+{
+    private ChangesStateStore? states;
+    private int stateGeneration;
+
+    /// <summary>
+    /// Reads what this worktree was left showing and applies it. A state naming a commit or a turn that no longer exists is not
+    /// an error here: the commit scope goes through the ordinary load, which answers a vanished commit the same way it answers one
+    /// that was rebased away while the panel was open (<c>forge-app-ui/R6</c>).
+    /// </summary>
+    private void RestoreState(string workDirectory)
+    {
+        if (states is null || workDirectory.Length == 0)
+        {
+            return;
+        }
+
+        var generation = Interlocked.Increment(ref stateGeneration);
+        _ = RestoreStateAsync(workDirectory, generation);
+    }
+
+    private async Task RestoreStateAsync(string workDirectory, int generation)
+    {
+        var state = await states!.ReadAsync(workDirectory, CancellationToken.None).ConfigureAwait(true);
+        if (state is null || generation != Volatile.Read(ref stateGeneration))
+        {
+            return;
+        }
+
+        picker.Preselect(state.BaseRef);
+
+        // The base has to exist before a scope is applied: a scope load does not read the branch list, and cancelling the load
+        // that would have read it (the one an attach starts) leaves the comparison with no base at all.
+        await picker.LoadAsync(workDirectory, skipCurrentBranch: true, CancellationToken.None).ConfigureAwait(true);
+        if (generation != Volatile.Read(ref stateGeneration))
+        {
+            return;
+        }
+
+        switch (state.Scope)
+        {
+            case ChangesState.ScopeCommit when state.Commit is { } commit:
+                SelectCommit(new CommitChoiceViewModel(
+                    new GitCommitInfo(commit.Sha, commit.Sha[..Math.Min(7, commit.Sha.Length)], commit.Subject, DateTimeOffset.MinValue, commit.ParentSha is { } parent ? [parent] : []),
+                    SelectCommit));
+                break;
+            case ChangesState.ScopeTurn when state.TurnSession is { Length: > 0 } session
+                && string.Equals(session, context.SessionId, StringComparison.Ordinal):
+                // The turn list is read by the load itself, so the row to select exists only after one.
+                await LoadAsync(CancellationToken.None).ConfigureAwait(true);
+                if (generation != Volatile.Read(ref stateGeneration))
+                {
+                    return;
+                }
+
+                if (Turns.FirstOrDefault(turn => turn.Turn == state.Turn) is { } restored)
+                {
+                    SelectTurn(restored);
+                }
+
+                break;
+            case ChangesState.ScopeAll:
+                SetScope(ChangeScope.All);
+                break;
+        }
+    }
+
+    /// <summary>Writes what the document is showing now, for the worktree it is showing it in.</summary>
+    private void SaveState()
+    {
+        if (states is null || context.WorkingDirectory.Length == 0)
+        {
+            return;
+        }
+
+        _ = states.WriteAsync(context.WorkingDirectory, CurrentState(), CancellationToken.None);
+    }
+
+    /// <summary>The state a restart would come back to: the base, and the range with whatever it needs to be rebuilt.</summary>
+    private ChangesState CurrentState()
+    {
+        var state = new ChangesState { BaseRef = picker.SelectedBranch?.RefName };
+        switch (scope)
+        {
+            case ChangeScope.All:
+                state.Scope = ChangesState.ScopeAll;
+                break;
+            case ChangeScope.Commit when Volatile.Read(ref selectedCommit) is { } commit:
+                state.Scope = ChangesState.ScopeCommit;
+                state.Commit = new ChangesState.StoredCommit(commit.Sha, commit.Subject, commit.ParentSha);
+                break;
+            case ChangeScope.ByTurn when selectedTurn is { } turn:
+                state.Scope = ChangesState.ScopeTurn;
+                state.TurnSession = context.SessionId;
+                state.Turn = turn.Turn;
+                break;
+            default:
+                state.Scope = ChangesState.ScopeUncommitted;
+                break;
+        }
+
+        return state;
+    }
+}

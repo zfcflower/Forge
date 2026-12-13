@@ -73,6 +73,13 @@ internal sealed partial class ChangesViewModel
         _ => InspectorStrings.ChangesUncommitted,
     };
 
+    /// <summary>
+    /// The fixed changes tab's name, with the range it lists (<c>forge-app-ui/R10</c>): 「改动 · 未提交」, 「改动 · 全部改动」,
+    /// 「改动 · 上一轮」 or the commit's own subject. The tab is one tab showing different comparisons, so its name is the only
+    /// place outside the panel that says which one.
+    /// </summary>
+    public string TabTitle => InspectorStrings.ChangesTabScoped(ShellStrings.WorkbenchChanges, ScopeLabel);
+
     public string CompareBranchLabel => picker.CompareBranchLabel;
 
     public BranchChoiceViewModel? SelectedBranch
@@ -105,6 +112,7 @@ internal sealed partial class ChangesViewModel
             RefreshPickerChecks();
         }
 
+        SaveState();
         _ = LoadAsync(reloadChoices: false, ct: CancellationToken.None);
     }
 
@@ -175,6 +183,8 @@ internal sealed partial class ChangesViewModel
     /// </summary>
     private void OnBranchPicked()
     {
+        // The base belongs to the worktree, not to the scope: remembering it is worth doing whichever range is showing.
+        SaveState();
         if (IsAllChanges)
         {
             _ = LoadAsync(reloadChoices: false, ct: CancellationToken.None);
