@@ -60,15 +60,23 @@ public partial class TurnBarDrawer : UserControl
 
     private void Hook()
     {
-        if (bar is not null)
+        var model = DataContext as TurnBarViewModel;
+        if (!ReferenceEquals(model, bar))
         {
-            bar.PropertyChanged -= OnBarChanged;
-        }
+            if (bar is not null)
+            {
+                bar.PropertyChanged -= OnBarChanged;
+            }
 
-        bar = DataContext as TurnBarViewModel;
-        if (bar is not null)
-        {
-            bar.PropertyChanged += OnBarChanged;
+            bar = model;
+            if (bar is not null)
+            {
+                bar.PropertyChanged += OnBarChanged;
+            }
+
+            // Another bar (a recycled row, another turn): the panel opens at its default ceiling, never at the height the
+            // previous one was dragged to - the reader's drag belongs to the panel they dragged.
+            DrawerBody.MaxHeight = double.PositiveInfinity;
         }
 
         Watch(FindTranscript());
