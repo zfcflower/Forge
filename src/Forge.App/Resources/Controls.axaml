@@ -97,6 +97,38 @@
   <!-- Buttons. The base look is scoped to Forge's own button classes so the workbench chrome keeps the geometry its
        ControlThemes give it. -->
 
+  <!-- The copy affordance of a content block: a small badge in the block's bottom-right corner whose right and bottom
+       borders ARE the block's own. Its host puts it in the last row of the block and pulls it out by the host's padding plus
+       its 1px border (a negative margin), so the badge's outline lands on the block's outline; the host paints the badge's
+       fill by binding Background to its own surface. -->
+  <Style Selector="Button.corner-copy">
+    <Setter Property="Width" Value="26" />
+    <Setter Property="Height" Value="20" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Button.corner-copy:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+  </Style>
+
+  <Style Selector="Button.corner-copy:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource BrandTintStrongBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+  </Style>
+
   <Style Selector="Button.link">
     <Setter Property="MinHeight" Value="28" />
     <Setter Property="Padding" Value="{StaticResource PaddingControl}" />

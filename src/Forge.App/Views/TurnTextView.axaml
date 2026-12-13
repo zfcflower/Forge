@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+﻿<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Forge.App.ViewModels"
              xmlns:views="using:Forge.App.Views"
@@ -8,29 +8,26 @@
              x:DataType="vm:TurnTextViewModel">
   <!-- The reply text of a turn, rendered as Markdown (wave W4b), plus the placeholder of a reply that never arrived and the
        copy button of the whole text. The Markdown tree itself lives in ChatMarkdownView. -->
-  <StackPanel>
-    <views:SelectableCard Classes="assistant-card">
+  <views:SelectableCard Classes="assistant-card">
+    <!-- The copy badge is the card's last row and its own right/bottom outline is pulled onto the card's: 10,8 padding plus
+         the 1px border is what the negative margin cancels, so the two outlines read as one. -->
+    <Grid RowDefinitions="Auto,Auto" HorizontalAlignment="Stretch">
       <StackPanel>
         <views:ChatMarkdownView />
         <TextBlock Classes="caption"
                    Text="{Binding PlaceholderText}"
                    IsVisible="{Binding HasPlaceholder}" />
       </StackPanel>
-    </views:SelectableCard>
-    <!-- The row under the reply: the copy button of the whole text. -->
-    <StackPanel Orientation="Horizontal" Spacing="6">
-      <views:CopyTextButton Classes="ghost icon"
-                            MinWidth="0"
-                            MinHeight="0"
-                            Width="26"
-                            Height="22"
-                            HorizontalAlignment="Left"
+      <views:CopyTextButton Grid.Row="1"
+                            Classes="corner-copy"
+                            Margin="0,4,-11,-9"
+                            Background="{DynamicResource AssistantCardBrush}"
                             IsVisible="{Binding !IsStreaming}"
                             ToolTip.Tip="{Binding [turn.copyMessage], Source={x:Static loc:Loc.Instance}}"
                             AutomationProperties.AutomationId="message-copy"
                             AutomationProperties.Name="{Binding [turn.copyMessage], Source={x:Static loc:Loc.Instance}}">
-        <wc:FluentIcon Data="{StaticResource IconCopy}" Width="13" Height="13" />
+        <wc:FluentIcon Data="{StaticResource IconCopy}" Width="12" Height="12" />
       </views:CopyTextButton>
-    </StackPanel>
-  </StackPanel>
+    </Grid>
+  </views:SelectableCard>
 </UserControl>

@@ -14,7 +14,8 @@ parent: forge-app
 - **R1** 颜色与尺寸令牌只在 `Resources/Tokens.axaml` 定义,Light/Dark 键集相同。(manual)
 - **R2** 视图、样式与 `.cs` 不写颜色字面量;`Brushes.X` 这类框架兜底不算。(manual)
 - **R3** 每个令牌都有消费者,`Tokens.axaml` 里不留没有视图读的键。(manual)
-- **R4** 分段时长条按类型取族色(思考、脚本、直出工具各有底/边/墨三枚),失败只把描边换成 `SegmentErrorEdgeBrush`;完成态 85% 不透明,执行中与悬停/选中 100%。
+- **R4** 分段时长条按类型取族色(思考、脚本、直出工具各有底/边/墨三枚),失败只把描边换成 `SegmentErrorEdgeBrush`;完成态 85% 不透明,执行中与悬停/选中 100%。(manual)
+- **R5** 内容块的复制角标是块最后一行的右端按钮:右/下外边距 = 块内距 + 1px,它的右、下描边与块自己的描边重合。
 
 ## 风格与配色
 
@@ -192,6 +193,11 @@ parent: forge-app
 | 有边框、有底色(主题色) | `ForgePrimaryButton` / `primary` | `BrandFillBrush` | 1px `BrandFillEdgeBrush`(同色更深一档,浅 `#002448` / 深 `#16445C`) | `TextOnBrandFillBrush`(四态不变) | `BrandFillHoverBrush` | `BrandFillPressedBrush` |
 | 危险 | `ForgeDangerButton` / 视图类 | `ErrorBubbleBrush` | 1px `StatusErrorBrush` | `StatusErrorBrush` | 实心 `StatusErrorBrush` + `TextOnBrandBrush` | 同悬停 |
 | 开关 | `ForgeToggleButton` / `ToggleButton.outline` | 关 = 描边小档;开 = `BrandTintBrush` 底 + `BrandInteractiveBrush` 边 | 同左 | 关 = `TextPrimaryBrush`;开 = `BrandActionBrush` | 关 = 描边档的灰;开 = `BrandTintHoverBrush` | 关 = `BorderPressedBrush`;开 = 边 `BrandActionBrush` |
+
+**内容块的复制角标(`Button.corner-copy`)不属这四档。** 它是块的属性而不是一档动作:26×20、四个圆角 `ButtonCornerRadius`、
+1px `BrandActionBrush` 描边,底色由宿主内联成块自己的表面(气泡 `BrandTintBrush`、回复卡 `AssistantCardBrush`、代码块与输出块
+`SurfaceSubtleBrush`),悬停 `BrandTintBrush`、按下 `BrandTintStrongBrush`。它住在块的最后一行的右端,外边距 = -(块内距 + 1px
+边框),于是它的右、下边框与块自己的边框重合,块看起来多了一个角。沿用它的地方见 forge-app-sessions「轮内形态」。
 
 *规则*
 

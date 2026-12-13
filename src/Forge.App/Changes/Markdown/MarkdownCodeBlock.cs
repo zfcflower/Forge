@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Forge.App.ViewModels;
@@ -36,7 +36,18 @@ internal sealed class MarkdownCodeBlock : Border, ICopyableText
         var stack = new StackPanel { Spacing = 4 };
         stack.Children.Add(header);
         stack.Children.Add(body);
-        Child = stack;
+
+        // The copy badge is the block's last row: the negative margin cancels the block's 10,8 padding plus its 1px border,
+        // so the badge's right and bottom outline lands on the block's own.
+        Grid.SetRow(header.Copy, 1);
+        var copy = header.Copy;
+        copy.Margin = new Thickness(0, 4, -11, -9);
+        copy.Bind(BackgroundProperty, copy.GetResourceObservable("SurfaceSubtleBrush"));
+
+        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto") };
+        root.Children.Add(stack);
+        root.Children.Add(copy);
+        Child = root;
 
         ApplyName(info);
     }
