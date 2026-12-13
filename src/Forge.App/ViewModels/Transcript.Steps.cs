@@ -36,23 +36,6 @@ internal static class TurnBarText
 
     public static string ExpandAll => Loc.Instance[TurnStrings.Keys.TurnExpandAll];
 
-    /// <summary>
-    /// A step's length as the bar's own label prints it: <c>42ms</c>, <c>1.40s</c>, <c>12.3s</c> - the prototype's three tiers,
-    /// so two segment labels never have to be decoded as one number.
-    /// </summary>
-    public static string Duration(TimeSpan value)
-    {
-        var milliseconds = value.TotalMilliseconds;
-        if (milliseconds >= 10_000)
-        {
-            return (milliseconds / 1000).ToString("0.0", CultureInfo.InvariantCulture) + "s";
-        }
-
-        return milliseconds >= 1000
-            ? (milliseconds / 1000).ToString("0.00", CultureInfo.InvariantCulture) + "s"
-            : Math.Round(milliseconds).ToString("0", CultureInfo.InvariantCulture) + "ms";
-    }
-
     public static string CollapseAll => Loc.Instance[TurnStrings.Keys.TurnCollapseAll];
 
     public static string Narration => Loc.Instance[TurnStrings.Keys.TurnNarration];
@@ -152,7 +135,7 @@ internal sealed class TurnStepViewModel : ObservableObject
         }
     }
 
-    public string DurationText => TurnBarText.Duration(Duration);
+    public string DurationText => TextFormat.Duration(Duration);
 
     /// <summary>The label the segment, the tooltip and the drawer use: the tool's name, or the word for reasoning.</summary>
     public string Label => Kind == TurnStepKind.Tool ? Name : TurnBarText.Thinking;
@@ -444,7 +427,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     public string HeaderText => TurnBarText.Stage(Stage)
         + " · " + StageName
         + " · " + TurnBarText.Steps(steps.Count)
-        + " · " + TurnBarText.Duration(Elapsed);
+        + " · " + TextFormat.Duration(Elapsed);
 
     /// <summary>
     /// The bar's top-right state: `运行中 · bash 2.4s` while one of its steps runs, `思考中…` when the turn waits on the model and
@@ -457,7 +440,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         {
             if (Active is { } active)
             {
-                return TurnBarText.Running(active.Label, TurnBarText.Duration(active.Duration));
+                return TurnBarText.Running(active.Label, TextFormat.Duration(active.Duration));
             }
 
             return Card.IsWorking && ReferenceEquals(Card.LastBar, this)
@@ -572,7 +555,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
             }
 
             return TurnBarText.ClusterRange(slotCount, slotFirst + 1, slotFirst + slotCount)
-                + " · " + TurnBarText.TotalDuration(TurnBarText.Duration(total));
+                + " · " + TurnBarText.TotalDuration(TextFormat.Duration(total));
         }
     }
 
