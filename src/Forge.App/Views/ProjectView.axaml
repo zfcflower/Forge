@@ -219,7 +219,9 @@
                                    Grid.Column="1"
                                    HorizontalAlignment="Center" />
                     <!-- A sub-agent's state is a mark, not a caption: a coloured dot while it is queued, running or ended
-                         badly, a green check once it finished fine. The words stay in the tooltip. -->
+                         badly, a green check once it finished fine - and the running dot also covers a finished agent whose own
+                         children still run, so a folded tree never hides work that is going on below a row. The words stay in
+                         the tooltip. -->
                     <!-- The mark sits in the same 22 px right-hand slot a sibling row's trailing button occupies, so the
                          right rail of the tree is one straight column from the project row down to the last sub-agent. -->
                     <Panel Grid.Column="2"
@@ -228,7 +230,7 @@
                            IsVisible="{Binding HasStatusGlyph}"
                            ToolTip.Tip="{Binding StatusText}">
                       <Ellipse Classes="status-dot"
-                               Classes.agent-running="{Binding IsAgentRunning}"
+                               Classes.agent-running="{Binding ShowsRunningDot}"
                                Classes.agent-queued="{Binding IsAgentQueued}"
                                Classes.agent-failed="{Binding IsAgentFailed}"
                                Classes.agent-stopped="{Binding IsAgentStopped}"
