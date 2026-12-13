@@ -1,4 +1,4 @@
-<Styles xmlns="https://github.com/avaloniaui"
+﻿<Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
   <!--
@@ -59,8 +59,11 @@
     <Setter Property="Margin" Value="0,6" />
     <Setter Property="Background" Value="{DynamicResource BorderBrush}" />
   </Style>
+  <!-- The block carries its own 1px outline so the copy badge in its bottom-right corner has an outline to merge with. -->
   <Style Selector="Border.md-code">
     <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{DynamicResource RadiusSm}" />
     <Setter Property="Padding" Value="10,8" />
   </Style>

@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -158,7 +158,17 @@ internal sealed class MermaidBlockView : Border, ICopyableText
         var stack = new StackPanel { Spacing = 4 };
         stack.Children.Add(header);
         stack.Children.Add(body);
-        Child = stack;
+
+        // Same corner badge as an ordinary code block: its right and bottom outline lands on this block's own.
+        Grid.SetRow(header.Copy, 1);
+        var copy = header.Copy;
+        copy.Margin = new Thickness(0, 4, -11, -9);
+        copy.Bind(BackgroundProperty, copy.GetResourceObservable("SurfaceSubtleBrush"));
+
+        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto") };
+        root.Children.Add(stack);
+        root.Children.Add(copy);
+        Child = root;
 
         ApplyName();
         ApplyState();

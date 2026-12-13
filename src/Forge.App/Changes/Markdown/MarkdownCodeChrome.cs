@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -32,19 +32,21 @@ internal sealed class MarkdownCodeHeader : Grid
     protected override Type StyleKeyOverride => typeof(Grid);
 
     /// <param name="target">What the copy button reads when pressed.</param>
-    /// <param name="action">An extra button placed between the label and copy; null for a plain code block.</param>
+    /// <param name="action">An extra button placed right of the label; null for a plain code block.</param>
     internal MarkdownCodeHeader(ICopyableText target, Control? action = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         Classes.Add("md-code-head");
-        ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto");
+        ColumnDefinitions = new ColumnDefinitions("*,Auto");
 
         label = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
         label.Classes.Add("md-code-lang");
 
-        copy = new CopyTextButton { DataContext = target, Width = 26, Height = 22 };
-        copy.Classes.Add("ghost");
-        copy.Classes.Add("icon");
+        // The copy badge belongs to the block, not to this header: the block puts it in its own bottom-right corner, where
+        // its outline lands on the block's outline. The header owns the text and the language subscription, so the button is
+        // handed out already localized.
+        copy = new CopyTextButton { DataContext = target };
+        copy.Classes.Add("corner-copy");
         AutomationProperties.SetAutomationId(copy, "md-code-copy");
 
         var icon = new FluentIcon { Width = 12, Height = 12 };
@@ -58,10 +60,11 @@ internal sealed class MarkdownCodeHeader : Grid
             Children.Add(action);
         }
 
-        Grid.SetColumn(copy, 2);
-        Children.Add(copy);
         LocalizeCopy();
     }
+
+    /// <summary>The block's copy badge, positioned by the block that hosts it.</summary>
+    internal CopyTextButton Copy => copy;
 
     /// <summary>The fence info string; an empty one hides the label, which is what an unlabeled block shows.</summary>
     internal void SetLabel(string info)
