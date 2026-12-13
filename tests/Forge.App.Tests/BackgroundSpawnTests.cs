@@ -396,28 +396,33 @@ public sealed class BackgroundSpawnTests : IDisposable
             store.Dispose();
         });
 
-    /// <summary>Waits for the tab's first turn to close, pumping the dispatcher meanwhile.</summary>
-    /// <summary>The last user message a request carries: what tells the parent's requests from the child's in these scripts.</summary>
-    private static string LastUserText(ChatRequest request)
+    /// <summary>
+    /// Whether a request carries the child's task anywhere in its user messages. A child's run now appends its own dynamic line
+    /// (the naming nudge and the clock) as a trailing user message, so the task is no longer the last one - reading only that
+    /// would hand the child's request to the parent's script and end the child before it ever runs.
+    /// </summary>
+    private static bool CarriesChildTask(ChatRequest request)
     {
-        for (var index = request.Messages.Count - 1; index >= 0; index--)
+        foreach (var message in request.Messages)
         {
-            if (request.Messages[index].Role != MessageRole.User)
+            if (message.Role != MessageRole.User)
             {
                 continue;
             }
 
-            foreach (var block in request.Messages[index].Content)
+            foreach (var block in message.Content)
             {
-                if (block is TextBlock text)
+                if (block is TextBlock text && text.Text.Contains("CHILD TASK", StringComparison.Ordinal))
                 {
-                    return text.Text;
+                    return true;
                 }
             }
         }
 
-        return string.Empty;
+        return false;
     }
+
+    /// <summary>Waits for the tab's first turn to close, pumping the dispatcher meanwhile.</summary>
 
     private static async Task<TurnCardViewModel> WaitForTurnEndAsync(SessionWorkspaceViewModel tab, TaskCompletionSource done)
     {
@@ -479,7 +484,7 @@ public sealed class BackgroundSpawnTests : IDisposable
             ChatRequest request,
             [EnumeratorCancellation] CancellationToken ct)
         {
-            if (LastUserText(request).Contains("CHILD TASK", StringComparison.Ordinal))
+            if (CarriesChildTask(request))
             {
                 await release.Task.WaitAsync(ct);
                 yield return new TextDelta("child report: the analysis is done");
