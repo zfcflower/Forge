@@ -387,6 +387,37 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
         set => SetAndNotify(ref isRunning, value, nameof(RunningText));
     }
 
+    /// <summary>
+    /// The row's trailing running dot: this row's own run, or the run of anything under it. A session whose turn already ended
+    /// still holds agents that run on, and a parent agent holds the children it delegated to - the tree is folded most of the
+    /// time, so only a mark that travels up the whole ancestor chain tells a reader that something down there is still going.
+    /// </summary>
+    public bool ShowsRunningDot { get; private set; }
+
+    /// <summary>
+    /// Re-reads <see cref="ShowsRunningDot"/> from this row and its whole subtree (bottom-up), and answers whether anything here
+    /// runs. Called by the panel after a rebuild, an agent-tree refresh or a session turning - the three moments the answer moves.
+    /// </summary>
+    internal bool RefreshRunState()
+    {
+        var runs = IsRunning;
+        foreach (var child in Children)
+        {
+            runs |= child.RefreshRunState();
+        }
+
+        if (ShowsRunningDot != runs)
+        {
+            ShowsRunningDot = runs;
+            // An agent row's glyph is derived from this one: the dot takes over from the check while a child runs.
+            OnPropertyChanged(nameof(ShowsRunningDot));
+            OnPropertyChanged(nameof(ShowsStatusDot));
+            OnPropertyChanged(nameof(ShowsStatusCheck));
+        }
+
+        return runs;
+    }
+
     public bool IsActiveSession
     {
         get => isActiveSession;
@@ -455,9 +486,13 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     /// </summary>
     public bool HasStatusGlyph => IsAgent && HasStatusText;
 
-    public bool ShowsStatusDot => HasStatusGlyph && agentState != AgentState.Completed;
+    /// <summary>
+    /// The dot wears the row's fate - or its subtree's run, which wins over every fate: a finished agent whose own child still
+    /// works is not a finished row, and a green check over it would say the opposite of what the tree knows.
+    /// </summary>
+    public bool ShowsStatusDot => HasStatusGlyph && (agentState != AgentState.Completed || ShowsRunningDot);
 
-    public bool ShowsStatusCheck => HasStatusGlyph && agentState == AgentState.Completed;
+    public bool ShowsStatusCheck => HasStatusGlyph && agentState == AgentState.Completed && !ShowsRunningDot;
 
     /// <summary>The classified state of an agent row, derived from <see cref="StatusText"/>; neutral for other rows.</summary>
     public AgentState AgentState
@@ -1127,6 +1162,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         }
 
         RebuildRows();
+        RefreshRunStates();
     }
 
     public void MarkRunning(string sessionId, bool isRunning)
@@ -1139,6 +1175,8 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                 node.IsRunning = isRunning;
             }
         }
+
+        RefreshRunStates();
     }
 
     /// <summary>
@@ -1344,6 +1382,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             storedChildren = planned.StoredChildren;
             Merge(Sections, plans);
             RebuildRows();
+            RefreshRunStates();
             GeneralSection = Sections.FirstOrDefault(static node => node.Kind == TreeNodeKind.General);
             SetStatus(scope != TreeScope.General && all.Count <= 1 ? ProjectStrings.ProjectEmptyText() : default);
             OnPropertyChanged(nameof(SectionCount));
@@ -2220,6 +2259,18 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
     /// <summary>Re-applies the flat row list to the merged tree, keeping the rows that are still there.</summary>
     private void RebuildRows() => CollectionSync.Sync(Rows, FlatTree<TreeNodeViewModel>.Flatten(Sections));
+
+    /// <summary>
+    /// Re-reads every row's running dot bottom-up, so a row shows that something under it runs. Called after the rows were
+    /// rebuilt or replanned and after a session started or ended its turn; nothing else can move the answer.
+    /// </summary>
+    private void RefreshRunStates()
+    {
+        foreach (var section in Sections)
+        {
+            section.RefreshRunState();
+        }
+    }
 
     private void OnNodeExpansionChanged(TreeNodeViewModel node) => tree.ExpansionChanged(node);
 
