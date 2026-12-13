@@ -16,6 +16,8 @@ internal sealed class ExtensionRun
     private int leases = 1;
     private bool cancelling;
     private bool disposed;
+    private ToolContext? readInsideContext;
+    private ToolContext? writeInsideContext;
 
     internal ExtensionRun(
         string runId,
@@ -111,6 +113,28 @@ internal sealed class ExtensionRun
         Budget = attached;
         return attached;
     }
+
+    internal ToolContext ChildContextFor(ToolSideEffect toolSideEffect, ToolCallScope scope)
+    {
+        var writes = toolSideEffect != ToolSideEffect.ReadOnly;
+        if (scope != ToolCallScope.OutsideWorkspace)
+        {
+            return writes
+                ? writeInsideContext ??= BuildChildContext(writes: true, outOfWorkspace: false)
+                : readInsideContext ??= BuildChildContext(writes: false, outOfWorkspace: false);
+        }
+
+        return BuildChildContext(writes, outOfWorkspace: true);
+    }
+
+    private ToolContext BuildChildContext(bool writes, bool outOfWorkspace) => Context with
+    {
+        AgentDepth = Depth + 1,
+        Progress = IsCode ? Context.Progress : null,
+        InnerCalls = null,
+        OutOfWorkspaceAllowed = outOfWorkspace,
+        FileVersions = FileVersions?.For(writes ? ToolSideEffect.Write : ToolSideEffect.ReadOnly),
+    };
 
     /// <summary>
     /// Takes one in-flight lease for a callback of this run. While any lease is held the token source and

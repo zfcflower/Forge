@@ -239,7 +239,7 @@ public sealed class ScriptCodeCompiler
             tree = rewrittenTree;
         }
 
-        using var image = new MemoryStream(capacity: 64 * 1024);
+        using var image = new MemoryStream(capacity: 16 * 1024);
         var emit = compilation.Emit(image, options: EmitOptions, cancellationToken: ct);
 
         var errors = new List<ScriptDiagnostic>(4);

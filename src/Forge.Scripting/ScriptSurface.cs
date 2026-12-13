@@ -17,7 +17,7 @@ namespace Forge.Scripting;
 internal static class ScriptSurface
 {
     /// <summary>Bump when the whitelist, the imports or the compiler settings change in a way that alters compiled output.</summary>
-    private const string SurfaceVersion = "forge-scripting-script/v4";
+    private const string SurfaceVersion = "forge-scripting-script/v5";
 
     public const string FilePath = "script.csx";
 
@@ -42,6 +42,7 @@ internal static class ScriptSurface
     private static readonly string[] DefaultImports =
     [
         "System",
+        "System.Collections.Concurrent",
         "System.Collections.Generic",
         "System.Globalization",
         "System.Linq",
@@ -53,6 +54,7 @@ internal static class ScriptSurface
         "System.Threading",
         "System.Threading.Tasks",
         "Forge.Scripting",
+        "Forge.Scripting.Tools",
         "Forge.Plugin.Sdk",
     ];
 

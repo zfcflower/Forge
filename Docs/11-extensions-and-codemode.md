@@ -82,10 +82,10 @@ FORGE 的扩展执行全部在进程外：主程序保持 Native AOT、不可变
 - 模型写一段 C# 脚本，脚本可 `await`、可并行（`Task.WhenAll`）调用已注册工具，只把最终结果一次返回模型。
 - 编译服务常驻 Host（`ScriptCodeCompiler`，唯一缓存所有者），按“编译表面指纹 + 源码 + 全部选项”缓存编译产物与错误；同一缓存键的并发编译共享一次，取消隔离；失败编译也入 LRU。
 - 产物是 PE 映像（`CSharpCompilation` + `Emit`，Embedded PDB、确定性），不是 CSharpScript 提交；`ScriptArtifact` 携带长度、SHA-256、globals MVID、运行时大版本、契约版本、入口名。
-- 脚本白名单与语义检查：固定引用集与命名空间，`AllowUnsafe=false`，`#r`/`#load`/`unsafe`/`typeof`/指针在编译前拒绝，禁用命名空间与受限类型（`Environment`、`AppContext`、`Thread`、`TaskFactory` 等）由语义遍历拒绝；`using` 指令与限定名前缀不拒（命名空间名不授予访问），`System.IO` 仅放行 `Path` 的纯字符串成员，`File`/`Directory`/`Path.GetFullPath` 仍拒；诊断带行列、条数与字符数有界。这不是进程隔离（内存不限，CPU 空转靠杀进程）。
-- 脚本可见表面（`Forge.ScriptRuntime`）：`ScriptGlobals`（`Tools`/`Log`/`Cancellation`）、`ToolsFacade`（`Call`/`Call<T>`/`Json`/`Json<T>`/`List()`/`Describe(name)`）、`ToolCallException`；类型仍在 `Forge.Scripting` 命名空间，源码与旧引擎兼容。
+- 脚本白名单与语义检查：固定引用集与命名空间（SurfaceVersion v5，含 `System.Collections.Concurrent` 与 `Forge.Scripting.Tools`），`AllowUnsafe=false`，`#r`/`#load`/`unsafe`/`typeof`/指针在编译前拒绝，禁用命名空间与受限类型（`Environment`、`AppContext`、`Thread`、`TaskFactory` 等）由语义遍历拒绝；`using` 指令与限定名前缀不拒（命名空间名不授予访问），`System.IO` 仅放行 `Path` 的纯字符串成员，`File`/`Directory`/`Path.GetFullPath` 仍拒；支持顶层类型/委托声明（`record`/`class`/`struct`/`interface`/`enum`/`delegate`，按原 `#line` 提升进 `ForgeScriptEntry`）；诊断带行列、条数与字符数有界。这不是进程隔离（内存不限，CPU 空转靠杀进程）。
+- 脚本可见表面（`Forge.ScriptRuntime`）：`ScriptGlobals`（`Tools`/`Log`/`Cancellation`）、`ToolsFacade`（强类型非抛错 `Call<TRequest>(in request)`/`TryCall`/`WhenAll`、动态 `Call`/`Call<T>`、`List()`/`Describe(name)`/`Json`/`Json<T>`）、`ToolCallException` 及 `Forge.Scripting.Tools` 下的 `ToolResult<T>`、`StringOrArray`、24 个 `*Request` 结构体。
 - `Tools.List()`/`Describe(name)` 只读本次运行的元数据、不发 IPC；这是主程序提示里不再逐工具列 schema 的另一半——模型要细节时脚本自己问一句。
-- **内置工具的一行调用**：`Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`WebFetch`/`WebSearch` 是固定的强类型包装，参数名**就是**该工具 schema 里的参数名、逐字相同（`await Edit(path, oldString, newString)`，`await Grep(pattern, path, totalChars: 6000)`），没有第二种拼写要换算，单点操作在脚本里写成一行；`Read` 返回文件原文（无行号、无头行）。被移进脚本面的内置工具，它们的行为指引写在 `run_code` 的描述里；MCP 与插件工具用 `Tools.Call`。
+- **内置工具的一行调用与强类型请求**：24 个可调内置工具（文件与 shell 10 个、`repo_map`、web 2 个、只读 git 3 个、LSP 代码智能 5 个、`spec_*` 3 个）均有固定的一行调用（`Read`..`SpecValidate`，`Copy`/`Move`/`Delete` 用 `StringOrArray` 兼容单路径与数组）与对应的 `readonly record struct *Request`（参数名、顺序与 schema 逐字相同，零分配 `Validate()` + 64 位位掩码 + 线程本地 `Utf8JsonWriter` 直写 UTF-8）；MCP 与插件工具用 `Tools.Call` 或 `Tools.TryCall`。
 
 ### 执行层：单文件应用
 
@@ -99,10 +99,10 @@ FORGE 的扩展执行全部在进程外：主程序保持 Native AOT、不可变
 - 执行器只依赖 Ipc/Protocol/SDK/ScriptRuntime，不引用 Roslyn；发布闭包里没有 `Microsoft.CodeAnalysis*`。
 - 运行回路 `ScriptHarness`：在 `Task.Run` 上跑，预算由 `WaitAsync` 收口；超时/取消先给 1 秒宽限，停下即普通错误结果，否则判为“被放弃、必须终止承载进程”；脚本返回 `Task` 时在同一预算下等待并解包；结果与日志有界后附在结果后。
 - 内层工具调用经 `host.tool_call` 回 Host → 主程序审批、限流、截断；未知工具与 `run_code` 自身永久拒绝（不递归）。审批与直接调用同一份策略，副作用按这一次调用取（`shell` 的只读行在脚本里同样不出卡）。
-- **调用账本**：每个内层调用的结局（成功、失败、被拒、被拦）先记入主程序侧的账本再回答脚本；`run_code` 的每一种结局都在结果末尾附 `[--- calls N total · M failed ---]`：头行是总数与非成功结局的计数，逐行是「`#k` 工具 · 结局 · 对象 — 细节」，未成功的调用先列、不超过 50 行，被预算或连接中断切掉的调用也在里面——脚本中途失败也知道哪些副作用已经落地。内层的读与改计入回合证据（一个脚本读超过 10 个文件视为扫描，读取不计），内层 `shell` 的实时输出接到 `run_code` 的行上。
+- **调用账本**：每个内层调用的结局（成功、失败、被拒、被拦）先记入主程序侧的账本再回答脚本；`run_code` 的每一种结局都在结果末尾附 `[--- calls N total · M failed · D denied · R refused ---]`：头行逐项计数、为零的那项省略，逐行是「`#k` 工具 · 结局 · 对象 — 细节」，未成功的调用先列、不超过 50 行，被预算或连接中断切掉的调用也在里面——脚本中途失败也知道哪些副作用已经落地。内层的读与改计入回合证据（一个脚本读超过 10 个文件视为扫描，读取不计），内层 `shell` 的实时输出接到 `run_code` 的行上。
 - **命令改动入账**：`shell` 与含 `Shell(` 的脚本前后各取一次工作树快照（git status + 长度/写入时间，实测 p50 34 ms），改到的文件计入回合证据并以 `[--- changed N files ---]` 附在结果末尾——构建产物、单文件应用写的文件，模型当场就知道。
 - 预算与上限（`tools` 分区可改）：内部调用并发上限 1–32（默认 8）、单次内部结果上限 500–400000（默认 32000）、可见工具名单（逗号/分号/空白分隔，末尾 `*` 前缀通配，空白 = 全部候选）；`run_code` 的 `timeoutSeconds` 默认 60、上限 600；`--script-workers` 默认 4 是并发槽位，不是池。
-- **脚本面**：插件工具 + 全部文件与 shell 工具 + web + 只读 git（`git_diff` 除外）+ 全部 MCP；git 写工具、扩展编写工具不进；同名遮蔽：插件工具先注册者生效，并剔除与内置/会话策略/文件/git/web 工具同名的插件工具；用户关掉的工具同样从脚本面去掉。宿主就绪时持有 `run_code` 的 Agent 直出十件文件/shell 工具与三件终止性读取（`web_fetch`/`git_status`/`git_log`），其余只经脚本调用，宿主不在则全部直出——判据见 forge-app SPEC「会话运行」的「直出判据」。
+- **脚本面**：插件工具 + 全部文件与 shell 工具 + `repo_map` + 5 个代码智能工具 + 3 个 `spec_*` 工具 + web + 只读 git（`git_diff` 除外）+ 全部 MCP；git 写工具、扩展编写工具不进；同名遮蔽：插件工具先注册者生效，并剔除与内置/会话策略/文件/代码智能/`spec_*`/git/web 工具同名的插件工具；用户关掉的工具同样从脚本面去掉。宿主就绪时持有 `run_code` 的 Agent 直出十件文件/shell 工具、三件终止性读取（`web_fetch`/`git_status`/`git_log`）、`repo_map`、代码智能与 `spec_*` 工具，其余只经脚本调用，宿主不在则全部直出——判据见 forge-app SPEC「会话运行」的「直出判据」。
 - 嵌套规则：`run_code` 只能在顶层执行；脚本或插件回调里再调 `run_code` 一律拒绝；`$run_code` 是保留身份，插件不得以它注册或执行。
 - 实测（正式路径，Release，真实 Host + 真实执行器）：预热池命中时暖调用 p50 37–63 ms、新 Host 的第一次调用 0.84–1.35 s（冷 Roslyn + 冷执行器 + 杀树）；池里默认 1 个空白执行器（每个 ≈36.5 MB，空闲 3 分钟回收），不够时按需 spawn 并在后台预热。
 
