@@ -290,6 +290,20 @@
       <!-- Warm emphasis, kept apart from StatusWarning so "已停止" never reads as "警告". At 4.99:1 it needs no
            decorative-placement exemption any more: it is readable as an icon too. -->
       <SolidColorBrush x:Key="AccentWarmBrush" Color="#9E6208" />
+      <!-- The transcript's duration bar. A segment's colour says what kind of step it was, never how it went: a finished
+           segment is drawn at 85% opacity, and only a running, hovered or selected one comes up to 100%. Failure changes one
+           thing - the 1px edge. The reasoning and script colours are fixed in both themes; the direct-tool family follows the
+           brand fill so it carries white type in both, its edge being one step lighter than the fill. -->
+      <SolidColorBrush x:Key="SegmentThinkingBrush" Color="#8957E5" />
+      <SolidColorBrush x:Key="SegmentThinkingEdgeBrush" Color="#6E40C9" />
+      <SolidColorBrush x:Key="SegmentThinkingInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentScriptBrush" Color="#161B22" />
+      <SolidColorBrush x:Key="SegmentScriptEdgeBrush" Color="#30363D" />
+      <SolidColorBrush x:Key="SegmentScriptInkBrush" Color="#E6EDF3" />
+      <StaticResource x:Key="SegmentToolBrush" ResourceKey="BrandFillBrush" />
+      <SolidColorBrush x:Key="SegmentToolEdgeBrush" Color="#3D8FDB" />
+      <StaticResource x:Key="SegmentToolInkBrush" ResourceKey="TextOnBrandFillBrush" />
+      <SolidColorBrush x:Key="SegmentErrorEdgeBrush" Color="#E5484D" />
 
       <SolidColorBrush x:Key="FocusRingBrush" Color="#0069CC" />
       <SolidColorBrush x:Key="SelectionBackgroundBrush" Color="#3D0069CC" />
@@ -519,6 +533,18 @@
       <SolidColorBrush x:Key="StatusInfoBrush" Color="#5FB3D9" />
       <SolidColorBrush x:Key="StatusUnreadBrush" Color="#C4A0FF" />
       <SolidColorBrush x:Key="AccentWarmBrush" Color="#D9A65A" />
+      <!-- See the light theme's note: the families are the same; only the direct-tool edge steps up from this theme's
+           darker brand fill, and the failure red has to be read against the dark transcript. -->
+      <SolidColorBrush x:Key="SegmentThinkingBrush" Color="#8957E5" />
+      <SolidColorBrush x:Key="SegmentThinkingEdgeBrush" Color="#6E40C9" />
+      <SolidColorBrush x:Key="SegmentThinkingInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentScriptBrush" Color="#161B22" />
+      <SolidColorBrush x:Key="SegmentScriptEdgeBrush" Color="#30363D" />
+      <SolidColorBrush x:Key="SegmentScriptInkBrush" Color="#E6EDF3" />
+      <StaticResource x:Key="SegmentToolBrush" ResourceKey="BrandFillBrush" />
+      <SolidColorBrush x:Key="SegmentToolEdgeBrush" Color="#4E9BC0" />
+      <StaticResource x:Key="SegmentToolInkBrush" ResourceKey="TextOnBrandFillBrush" />
+      <SolidColorBrush x:Key="SegmentErrorEdgeBrush" Color="#FF6B6B" />
 
       <SolidColorBrush x:Key="FocusRingBrush" Color="#6FBCDF" />
       <SolidColorBrush x:Key="SelectionBackgroundBrush" Color="#4D3994BC" />

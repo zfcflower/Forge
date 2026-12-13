@@ -179,8 +179,16 @@ internal sealed class TurnStepViewModel : ObservableObject
 
     public bool IsThinking => Kind == TurnStepKind.Thinking;
 
-    /// <summary>A tool that answered cleanly: the cluster row's green dot and bar.</summary>
-    public bool IsSuccessful => Kind == TurnStepKind.Tool && !IsError;
+    /// <summary>
+    /// The cluster row's dot: the same three families the bar draws, so a step's kind reads the same in both places. Success
+    /// is not one of them - a step that went through wears its own family, and only a failure changes its colour.
+    /// </summary>
+    public bool IsScriptStep => Kind == TurnStepKind.Tool && !IsError && IsScript;
+
+    public bool IsDirectToolStep => Kind == TurnStepKind.Tool && !IsError && !IsScript;
+
+    /// <summary>A tool call that runs a script rather than answering directly; the bar gives it its own family.</summary>
+    public bool IsScript => Tool is { IsScript: true };
 
     /// <summary>The mini bar under a cluster row, in pixels of its 62px track; set when the cluster is filled.</summary>
     public double ShareWidth { get; private set; }

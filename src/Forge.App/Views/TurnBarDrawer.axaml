@@ -42,15 +42,15 @@
                     Background="{DynamicResource SurfaceSubtleBrush}"
                     BorderThickness="1"
                     BorderBrush="{DynamicResource BorderBrush}">
-              <TextBlock FontSize="10.5" Foreground="{DynamicResource StatusSuccessBrush}" Text="{Binding DrawerStatus}" />
+              <TextBlock FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" Text="{Binding DrawerStatus}" />
             </Border>
             <Border CornerRadius="999"
                     Padding="7,0"
                     IsVisible="{Binding IsFailedStep}"
                     Background="{DynamicResource SurfaceSubtleBrush}"
                     BorderThickness="1"
-                    BorderBrush="{DynamicResource BorderBrush}">
-              <TextBlock FontSize="10.5" Foreground="{DynamicResource StatusErrorBrush}" Text="{Binding DrawerStatus}" />
+                    BorderBrush="{DynamicResource SegmentErrorEdgeBrush}">
+              <TextBlock FontSize="10.5" Foreground="{DynamicResource SegmentErrorEdgeBrush}" Text="{Binding DrawerStatus}" />
             </Border>
             <TextBlock FontFamily="{DynamicResource FontMono}"
                        FontSize="11"
@@ -321,9 +321,10 @@
                                Text="{Binding IndexText}" />
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                       <Panel Width="7" Height="7" VerticalAlignment="Center">
-                        <Border CornerRadius="999" Background="{DynamicResource TextMutedBrush}" IsVisible="{Binding IsThinking}" />
-                        <Border CornerRadius="999" Background="{DynamicResource StatusSuccessBrush}" IsVisible="{Binding IsSuccessful}" />
-                        <Border CornerRadius="999" Background="{DynamicResource StatusErrorBrush}" IsVisible="{Binding IsError}" />
+                        <Border CornerRadius="999" Background="{DynamicResource SegmentThinkingBrush}" IsVisible="{Binding IsThinking}" />
+                        <Border CornerRadius="999" Background="{DynamicResource SegmentScriptBrush}" IsVisible="{Binding IsScriptStep}" />
+                        <Border CornerRadius="999" Background="{DynamicResource SegmentToolBrush}" IsVisible="{Binding IsDirectToolStep}" />
+                        <Border CornerRadius="999" Background="{DynamicResource SegmentErrorEdgeBrush}" IsVisible="{Binding IsError}" />
                       </Panel>
                       <TextBlock FontFamily="{DynamicResource FontMono}"
                                  FontSize="11.5"
@@ -338,7 +339,7 @@
                       <Border HorizontalAlignment="Left"
                               Width="{Binding ShareWidth}"
                               CornerRadius="3"
-                              Background="{DynamicResource StatusSuccessBrush}" />
+                              Background="{DynamicResource TextSecondaryBrush}" />
                     </Border>
                     <TextBlock Grid.Column="3"
                                FontFamily="{DynamicResource FontMono}"

@@ -1,4 +1,4 @@
----
+﻿---
 id: forge-app-tokens
 type: submodule-design
 title: Forge.App 配色与令牌
@@ -14,6 +14,7 @@ parent: forge-app
 - **R1** 颜色与尺寸令牌只在 `Resources/Tokens.axaml` 定义,Light/Dark 键集相同。(manual)
 - **R2** 视图、样式与 `.cs` 不写颜色字面量;`Brushes.X` 这类框架兜底不算。(manual)
 - **R3** 每个令牌都有消费者,`Tokens.axaml` 里不留没有视图读的键。(manual)
+- **R4** 分段时长条按类型取族色(思考、脚本、直出工具各有底/边/墨三枚),失败只把描边换成 `SegmentErrorEdgeBrush`;完成态 85% 不透明,执行中与悬停/选中 100%。
 
 ## 风格与配色
 
@@ -99,6 +100,18 @@ parent: forge-app
 | `StatusInfoBrush` | `#0F5FA8` | `#5FB3D9` | 提示、information 级诊断 |
 | `AccentWarmBrush` | `#9E6208` | `#D9A65A` | 暖色强调:自动化入口的闪电图标 |
 | `StatusUnreadBrush` | `#7A3FD4` | `#C4A0FF` | 未读:会话整轮结束时用户不在看它,树行名称前的圆点 |
+| `SegmentThinkingBrush` | `#8957E5` | `#8957E5` | 分段:一次思考的底 |
+| `SegmentThinkingEdgeBrush` | `#6E40C9` | `#6E40C9` | 思考段的 1px 描边 |
+| `SegmentThinkingInkBrush` | `#FFFFFF` | `#FFFFFF` | 思考段上的字与流光 |
+| `SegmentScriptBrush` | `#161B22` | `#161B22` | 分段:`run_code` 的底 |
+| `SegmentScriptEdgeBrush` | `#30363D` | `#30363D` | `run_code` 段的 1px 描边 |
+| `SegmentScriptInkBrush` | `#E6EDF3` | `#E6EDF3` | `run_code` 段上的字 |
+| `SegmentToolBrush` | = `BrandFillBrush` | = `BrandFillBrush` | 分段:直出工具的底(两主题都承白字) |
+| `SegmentToolEdgeBrush` | `#3D8FDB` | `#4E9BC0` | 直出工具段的 1px 描边,比底浅一档 |
+| `SegmentToolInkBrush` | = `TextOnBrandFillBrush` | = `TextOnBrandFillBrush` | 直出工具段上的字 |
+| `SegmentErrorEdgeBrush` | `#E5484D` | `#FF6B6B` | 失败段的 1px 描边(填充仍是该族的底) |
+
+分段族色**不表达状态**。思考与 `run_code` 两族在两主题同值(它们是固定语义色,不是主题色阶),直出工具族跟 `BrandFillBrush` 走并沿用它的白字;失败不在族色之外另起一套红底,只换那 1px 描边。完成态的 85% 由 `TurnDurationBar` 施加在填充与描边上,不是新令牌。
 
 四种状态色彼此独立,不借品牌色表达状态。`StatusUnreadBrush` 是第五种颜色、只属于「未读」这一件事:它既不表示这一轮的结局,也不借品牌色——未读不是运行状态。“已停止”这类中性偏负面的状态用 `StatusWarningBrush`(白底 6.24:1),不用 `AccentWarmBrush`。`StatusInfoBrush` 取与品牌同色系的 `#0F5FA8`,不引第二套蓝。
 
