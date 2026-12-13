@@ -8,6 +8,7 @@ using Forge.Abstractions;
 using Forge.App.Git;
 using Forge.App.Localization;
 using Forge.App.Logging;
+using Forge.App.Notifications;
 using Forge.App.Review;
 using Forge.App.Services;
 using Forge.Core.Tools;
@@ -490,6 +491,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
     private readonly Func<string, CancellationToken, Task>? trash;
     private readonly Git.GitSyncViewModel? gitSync;
     private readonly FileClipboard clipboard;
+    private readonly INotifications? notifications;
     private LocText error;
     private bool isLoading;
     private int selectedTab;
@@ -521,7 +523,8 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         Git.GitSyncViewModel? gitSync = null,
         Func<string, Task>? reveal = null,
         Func<string, CancellationToken, Task>? trash = null,
-        FileClipboard? clipboard = null)
+        FileClipboard? clipboard = null,
+        INotifications? notifications = null)
     {
         this.git = git;
         this.gitSync = gitSync;
@@ -533,6 +536,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         this.openChanges = openChanges;
         this.lineCountsFactory = lineCountsFactory;
         this.changeReview = changeReview;
+        this.notifications = notifications;
         changedTree = new ChangedFileTree(OpenChanged);
         changedTree.FoldingChanged += OnChangedFoldingChanged;
         ToggleChangedFoldingCommand = new RelayCommand(() => changedTree.SetAllExpanded(changedTree.IsAllCollapsed));
@@ -626,6 +630,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
                 OnPropertyChanged(nameof(ShowSharedChanges));
                 OnPropertyChanged(nameof(ShowFallbackChanges));
                 OnPropertyChanged(nameof(ShowFoldingButton));
+                RaisePanelState();
             }
         }
     }
@@ -641,8 +646,29 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
     public bool IsLoading
     {
         get => isLoading;
-        private set => Set(ref isLoading, value);
+        private set
+        {
+            if (Set(ref isLoading, value))
+            {
+                RaisePanelState();
+            }
+        }
     }
+
+    /// <summary>
+    /// Whether the active tab has any row. The panel's state layer only speaks when it does not: a list the reader can see is
+    /// never replaced by a spinner or an error, and a failure that happens beside one goes to a notification instead.
+    /// </summary>
+    private bool ActiveTabHasRows => IsAllTab ? AllCount > 0 : ChangedCount > 0;
+
+    /// <summary>Nothing to show yet and a read in flight: a spinner rather than an empty list that reads as "no changes".</summary>
+    public bool ShowsLoadingState => IsLoading && error.IsEmpty && !ActiveTabHasRows;
+
+    /// <summary>Nothing to show and the read failed: the only place the reason and the retry reach the user.</summary>
+    public bool ShowsReadFailure => !error.IsEmpty && !ActiveTabHasRows;
+
+    /// <summary>The reason behind <see cref="ShowsReadFailure"/>, for the hint on the retry line.</summary>
+    public string ReadFailureText => error.Resolve();
 
     /// <summary>
     /// The "全部" tab's badge: every file the index holds. The tree is lazy, so this is the index's count rather than the
@@ -661,13 +687,22 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
 
     public string ChangedTabName => InspectorStrings.FilesChangedCountName(ChangedCount);
 
-    /// <summary>Re-raises everything the toolbar reads off the two counts: the badges and the accessible names.</summary>
+    /// <summary>Re-raises everything the toolbar reads off the two counts: the badges, the accessible names and the state layer.</summary>
     private void RaiseCounts()
     {
         OnPropertyChanged(nameof(AllCount));
         OnPropertyChanged(nameof(ChangedCount));
         OnPropertyChanged(nameof(AllTabName));
         OnPropertyChanged(nameof(ChangedTabName));
+        RaisePanelState();
+    }
+
+    /// <summary>Re-raises what the state layer reads: its two branches and the reason behind the failing one.</summary>
+    private void RaisePanelState()
+    {
+        OnPropertyChanged(nameof(ShowsLoadingState));
+        OnPropertyChanged(nameof(ShowsReadFailure));
+        OnPropertyChanged(nameof(ReadFailureText));
     }
 
     private void OnChangeReviewFilesChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
@@ -829,11 +864,23 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         catch (Exception exception) when (exception is IOException or InvalidOperationException or GitException or UnauthorizedAccessException)
         {
             error = LocText.Literal(exception.Message);
+            RaisePanelState();
 
             // The tree failed, not the change: the dock reads the status for itself.
             if (!dockTold)
             {
                 gitSync?.NotifyWorkingTreeChanged();
+            }
+
+            // A list still on screen is not taken away for a failed read of its replacement; the failure says so beside it,
+            // once per worktree rather than once per watcher tick.
+            if (ActiveTabHasRows)
+            {
+                notifications.Notify(
+                    NotificationLevel.Warning,
+                    new LocText(InspectorStrings.Keys.FilesReadFailed),
+                    error,
+                    "files-read:" + context.WorkingDirectory);
             }
         }
         finally

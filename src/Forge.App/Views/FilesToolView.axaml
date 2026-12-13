@@ -456,6 +456,37 @@
       </ListBox.ItemTemplate>
     </ListBox>
 
+    <!-- The panel's state layer: what stands where the list is while it has nothing to show. It never covers a list that
+         has rows - a failed refresh of one is a notification, because taking away what the reader is looking at would lose
+         their place over a read that is usually the next watcher tick's to fix. -->
+    <StackPanel Grid.Row="3"
+                IsVisible="{Binding ShowsLoadingState}"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Spacing="8"
+                AutomationProperties.AutomationId="files-loading">
+      <views:WaitingGlyph Data="{StaticResource IconRefresh}"
+                          Width="18"
+                          Height="18"
+                          HorizontalAlignment="Center"
+                          Foreground="{DynamicResource TextMutedBrush}" />
+      <TextBlock Classes="caption"
+                 Text="{Binding [files.loading], Source={x:Static loc:Loc.Instance}}" />
+    </StackPanel>
+
+    <Button Grid.Row="3"
+            Classes="link"
+            Margin="12,6"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Foreground="{DynamicResource StatusErrorBrush}"
+            IsVisible="{Binding ShowsReadFailure}"
+            Command="{Binding ChangedCommand}"
+            ToolTip.Tip="{Binding ReadFailureText}"
+            Content="{Binding [files.readFailedRetry], Source={x:Static loc:Loc.Instance}}"
+            AutomationProperties.AutomationId="files-read-failed"
+            AutomationProperties.Name="{Binding [files.readFailedRetry], Source={x:Static loc:Loc.Instance}}" />
+
 
     <!-- The dock, directly under the list it acts on: ONE split button as wide as the list's content, in the tinted tier (a
          theme-colour fill and border). Its verb follows the branch (commit, push, open the pull request, merge it); clicking
