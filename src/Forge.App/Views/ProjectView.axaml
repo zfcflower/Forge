@@ -150,7 +150,7 @@
                     <Panel Grid.Column="5"
                            Width="22"
                            VerticalAlignment="Stretch"
-                           IsVisible="{Binding IsRunning}">
+                           IsVisible="{Binding ShowsRunningDot}">
                       <Ellipse Classes="status-dot running"
                                HorizontalAlignment="Center"
                                VerticalAlignment="Center" />
@@ -260,10 +260,15 @@
     <!-- One flat, virtualized row list: expanding or collapsing a row splices only its subtree. Projects are added from
          the panel's title bar, so the body holds nothing but the tree. The right padding is 6 px wider than the rest: the
          overlay scrollbar gets its own lane instead of sitting on top of a row's trailing button. -->
+    <!-- The list never scrolls to its own selection. This tree always holds one (the session on screen, or the row the user
+         picked), and Avalonia's selecting controls bring the selected row back into view whenever the row set changes - so
+         expanding or collapsing a subtree, and every refresh, yanked the reader back to that row. The scroll position belongs
+         to the user's hand, exactly as in the file tree; keyboard navigation still scrolls, because it moves the focus. -->
     <ListBox x:Name="TreeList"
              Grid.Row="1"
              ItemsSource="{Binding Rows}"
              ItemTemplate="{StaticResource TreeNodeTemplate}"
+             AutoScrollToSelectedItem="False"
              Padding="8,8,14,8"
              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
              AutomationProperties.AutomationId="project-tree"

@@ -1,0 +1,82 @@
+using Forge.Abstractions;
+using Forge.App.Services;
+using Forge.App.ViewModels;
+using Forge.Workspace;
+using Xunit;
+
+namespace Forge.App.Tests;
+
+/// <summary>
+/// A project tree over fakes: one repository project whose root checkout holds the given root sessions, and no git process is
+/// ever started (the HEAD read answers "not a repository", the menu reads are left unset). Both the rows a tree plans and the
+/// ones it draws are tested through this, so the fake registry and catalog exist once.
+/// </summary>
+internal static class ProjectTreeHarness
+{
+    /// <summary>Builds the tree and runs one refresh; <paramref name="agents"/> is read for every refresh of the agent rows.</summary>
+    internal static async Task<ProjectTreeViewModel> CreateAsync(
+        string root,
+        IReadOnlyList<SessionInfo> sessions,
+        Func<string, IReadOnlyList<AgentNodeSnapshot>>? agents = null,
+        TreeScope scope = TreeScope.Projects)
+    {
+        var tree = new ProjectTreeViewModel(
+            new FakeProjects(root),
+            new FakeCatalog(sessions),
+            new WorktreeService(new GitCli()),
+            (_, _) => Task.FromResult(GitHead.NotRepository),
+            (_, _) => Task.CompletedTask,
+            _ => Task.FromResult(false),
+            (_, _) => Task.FromResult<string?>(null),
+            (_, _) => Task.FromResult<NewBranchChoice?>(null),
+            _ => Task.CompletedTask,
+            _ => Task.CompletedTask,
+            scope)
+        {
+            AgentTrees = agents ?? (_ => []),
+        };
+        await tree.RefreshAsync(TestContext.Current.CancellationToken);
+        return tree;
+    }
+
+    /// <summary>A root session of the harness project, as the first screen's rows read it: one conversation of <paramref name="root"/>.</summary>
+    internal static SessionInfo Session(string root, int index) =>
+        new($"session-{index}", root, $"conversation {index}", DateTimeOffset.UnixEpoch.AddMinutes(index))
+        {
+            ProjectId = "project",
+            LastActiveAt = DateTimeOffset.UnixEpoch.AddMinutes(index),
+        };
+
+    private sealed class FakeProjects(string rootPath) : IProjectRegistry
+    {
+        public Task<IReadOnlyList<ProjectInfo>> ListAsync(CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ProjectInfo>>(
+                [new ProjectInfo("project", "repo", rootPath, ProjectKind.Repository, 0, DateTimeOffset.UnixEpoch)]);
+
+        public Task<ProjectInfo> AddAsync(string rootPath, string name, ProjectKind kind, CancellationToken ct) => throw Unused();
+
+        public Task<bool> RemoveAsync(string projectId, CancellationToken ct) => throw Unused();
+
+        public Task<bool> RenameAsync(string projectId, string name, CancellationToken ct) => throw Unused();
+
+        public Task<bool> MoveAsync(string projectId, int sortOrder, CancellationToken ct) => throw Unused();
+    }
+
+    private sealed class FakeCatalog(IReadOnlyList<SessionInfo> sessions) : ISessionCatalog
+    {
+        public Task<IReadOnlyList<SessionInfo>> QueryAsync(SessionQuery query, CancellationToken ct) => Task.FromResult(sessions);
+
+        public Task<SessionInfo> CreateAsync(SessionCreate request, CancellationToken ct) => throw Unused();
+
+        public Task<bool> SetStatusAsync(string sessionId, SessionStatus status, CancellationToken ct) => throw Unused();
+
+        public Task<bool> RenameAsync(string sessionId, string title, CancellationToken ct) => throw Unused();
+
+        public Task<bool> TryTitleAsync(string sessionId, string title, string source, CancellationToken ct) => throw Unused();
+
+        public Task TouchAsync(string sessionId, DateTimeOffset at, CancellationToken ct) => throw Unused();
+    }
+
+    /// <summary>These cases read no store beyond the catalog: any other call is a mistake in the test, not a path to fake.</summary>
+    private static NotSupportedException Unused() => new("the tree case reaches no store beyond its catalog");
+}
