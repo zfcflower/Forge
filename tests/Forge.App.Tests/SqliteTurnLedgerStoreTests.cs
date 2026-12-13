@@ -41,15 +41,18 @@ public sealed class SqliteTurnLedgerStoreTests : IDisposable
         long turn,
         string conclusion = "the answer as shown",
         long answerSeq = 12,
-        long toSeq = 12) =>
+        long toSeq = 12,
+        int failedCalls = 0,
+        int? contextPercent = null) =>
         new(
             Session,
             turn,
             TurnLedgerStatus.Settled,
             conclusion,
-            new TurnEvidence(["src/Forge.Core/Agents/ManagedContext.cs"], ["src/Forge.Core/Agents/AgentLoop.cs"], ["forge-core"], [new TurnMessage(5, "steer: use the other parser")], 4, toSeq),
+            new TurnEvidence(["src/Forge.Core/Agents/ManagedContext.cs"], ["src/Forge.Core/Agents/AgentLoop.cs"], ["forge-core"], [new TurnMessage(5, "steer: use the other parser")], 4, toSeq, failedCalls),
             answerSeq,
-            new DateTimeOffset(2026, 1, 2, 3, 4, 40, TimeSpan.Zero));
+            new DateTimeOffset(2026, 1, 2, 3, 4, 40, TimeSpan.Zero),
+            ContextPercent: contextPercent);
 
     [Fact]
     public async Task A_begun_and_settled_turn_round_trips_every_column()
@@ -58,7 +61,7 @@ public sealed class SqliteTurnLedgerStoreTests : IDisposable
         var startedAt = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
         var endedAt = new DateTimeOffset(2026, 1, 2, 3, 4, 40, TimeSpan.Zero);
         await store.BeginAsync(Begin(7, started: startedAt), CancellationToken.None);
-        await store.CompleteAsync(Completion(7, toSeq: 14), CancellationToken.None);
+        await store.CompleteAsync(Completion(7, toSeq: 14, failedCalls: 2, contextPercent: 58), CancellationToken.None);
 
         var row = await store.GetAsync(Session, 7, CancellationToken.None);
         Assert.NotNull(row);
@@ -80,6 +83,8 @@ public sealed class SqliteTurnLedgerStoreTests : IDisposable
         Assert.Equal(0, row.AgentDepth);
         Assert.Equal(startedAt, row.CreatedAt);
         Assert.Equal(endedAt, row.UpdatedAt);
+        Assert.Equal(2, row.FailedCalls);
+        Assert.Equal(58, row.ContextPercent);
     }
 
     [Fact]
@@ -285,5 +290,68 @@ public sealed class SqliteTurnLedgerStoreTests : IDisposable
         var hit = Assert.Single(hits);
         Assert.Equal(1, hit.TurnSequence);
         Assert.Contains("xylophone", hit.Snippet, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(16)]
+    [InlineData(21)]
+    public async Task An_existing_v16_or_v21_database_migrates_cleanly_to_v22_and_preserves_legacy_rows(int oldVersion)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        // Seed a valid database and rewrite turn_ledger back to its pre-v22 shape (without failed_calls / ctx_pct).
+        await using (var initial = new SqliteTurnLedgerStore(dir))
+        {
+            await initial.BeginAsync(Begin(1, task: "legacy task", fromSeq: 1), ct);
+            await initial.CompleteAsync(Completion(1, conclusion: "legacy answer", answerSeq: 3, toSeq: 3), ct);
+        }
+
+        SqliteConnection.ClearAllPools();
+        await using (var raw = new SqliteConnection(
+            new SqliteConnectionStringBuilder
+            {
+                DataSource = Path.Combine(dir, "forge.db"),
+                Mode = SqliteOpenMode.ReadWrite,
+                Pooling = false,
+            }.ToString()))
+        {
+            await raw.OpenAsync(ct);
+            await raw.ExecuteAsync("ALTER TABLE turn_ledger DROP COLUMN failed_calls");
+            await raw.ExecuteAsync("ALTER TABLE turn_ledger DROP COLUMN ctx_pct");
+            await raw.ExecuteAsync($"PRAGMA user_version = {oldVersion}");
+        }
+
+        await using var store = new SqliteTurnLedgerStore(dir);
+        var legacy = await store.GetAsync(Session, 1, ct);
+        Assert.NotNull(legacy);
+        Assert.Equal(0, legacy.FailedCalls);
+        Assert.Null(legacy.ContextPercent);
+
+        var legacyReceipt = Forge.Core.Agents.ManagedContext.RenderReceipt(legacy);
+        Assert.DoesNotContain("failed_calls", legacyReceipt, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"ctx\"", legacyReceipt, StringComparison.Ordinal);
+
+        await store.BeginAsync(Begin(2, task: "new task", fromSeq: 4), ct);
+        await store.CompleteAsync(Completion(2, conclusion: "new answer", answerSeq: 8, toSeq: 8, failedCalls: 3, contextPercent: 64), ct);
+
+        var upgraded = await store.GetAsync(Session, 2, ct);
+        Assert.NotNull(upgraded);
+        Assert.Equal(3, upgraded.FailedCalls);
+        Assert.Equal(64, upgraded.ContextPercent);
+        var upgradedReceipt = Forge.Core.Agents.ManagedContext.RenderReceipt(upgraded);
+        Assert.Contains("\"failed_calls\":3", upgradedReceipt, StringComparison.Ordinal);
+        Assert.Contains("\"ctx\":\"64%\"", upgradedReceipt, StringComparison.Ordinal);
+
+        SqliteConnection.ClearAllPools();
+        await using var verify = new SqliteConnection(
+            new SqliteConnectionStringBuilder
+            {
+                DataSource = Path.Combine(dir, "forge.db"),
+                Mode = SqliteOpenMode.ReadOnly,
+                Pooling = false,
+            }.ToString());
+        await verify.OpenAsync(ct);
+        await using var cmd = verify.CreateCommand();
+        cmd.CommandText = "PRAGMA user_version";
+        Assert.Equal((long)StorageSchema.Version, (long)(await cmd.ExecuteScalarAsync(ct))!);
     }
 }

@@ -375,13 +375,13 @@ public sealed class LongTurnContextTests : IDisposable
             new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("k1", "ok")]), 5),
         };
 
-        var elided = TurnResultElision.Apply(history, firstInFlight: 0, keep: 1);
+        var elided = TurnResultElision.Apply(history, firstInFlight: 0, keep: 1, out _);
 
         Assert.NotNull(elided);
         var note = Assert.IsType<ToolResultBlock>(Assert.Single(elided[2].Message.Content)).Content;
         Assert.StartsWith("src/File1.cs:1: TurnResultElision.Apply", note, StringComparison.Ordinal);
         Assert.Contains("grep \"TurnResultElision\" · 151 lines · truncated · showing 150 of 420 matching lines", note, StringComparison.Ordinal);
-        Assert.Contains("read_session {\"fromSeq\":3,\"toSeq\":3}", note, StringComparison.Ordinal);
+        Assert.Contains("read_session {\"scope\":\"messages\",\"fromSeq\":3,\"toSeq\":3}", note, StringComparison.Ordinal);
     }
 
     // forge-core-loop/R11
@@ -415,7 +415,7 @@ public sealed class LongTurnContextTests : IDisposable
         };
 
         // None of r1, r2, or b1 are deterministically superseded, so ApplyStale returns null.
-        Assert.Null(TurnResultElision.ApplyStale(history, firstInFlight: 0, keep: 3));
+        Assert.Null(TurnResultElision.ApplyStale(history, firstInFlight: 0, keep: 3, out _));
     }
 
     // forge-core-loop/R11
@@ -442,7 +442,7 @@ public sealed class LongTurnContextTests : IDisposable
             new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("k1", "ok")]), 5),
         };
 
-        var elided = TurnResultElision.Apply(history, firstInFlight: 0, keep: 1);
+        var elided = TurnResultElision.Apply(history, firstInFlight: 0, keep: 1, out _);
 
         Assert.NotNull(elided);
         var note = Assert.IsType<ToolResultBlock>(Assert.Single(elided[2].Message.Content)).Content;

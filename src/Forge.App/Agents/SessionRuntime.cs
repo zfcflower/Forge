@@ -1892,7 +1892,14 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
 
         var (usage, stream) = current.ReadCounters();
-        return new RootCounters(usage, stream, current, current.LastPersistedSeq);
+        return new RootCounters(
+            usage,
+            stream,
+            current,
+            current.LastPersistedSeq,
+            current.LastReplyChars,
+            current.LastTurnHasFolded,
+            current.LastTurnElidedCount);
     }
 
     /// <summary>
@@ -3477,7 +3484,14 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
 /// <summary>Stands in for a provider when none is configured, so a turn fails with one clear sentence instead of a null.</summary>
 /// <summary>The root agent instance's cumulative usage and model-streaming time, with the instance they belong to (a rebuilt root is a different one, counting from zero) and the seq of the last message that instance persisted — the turn's exact stream position, 0 when nothing did.</summary>
-internal readonly record struct RootCounters(TokenUsage Usage, TimeSpan Stream, object? Instance, long LastSeq = 0)
+internal readonly record struct RootCounters(
+    TokenUsage Usage,
+    TimeSpan Stream,
+    object? Instance,
+    long LastSeq = 0,
+    int ReplyChars = 0,
+    bool HasFolded = false,
+    int ElidedCount = 0)
 {
     public static RootCounters None { get; } = new(TokenUsage.Empty, TimeSpan.Zero, null);
 }

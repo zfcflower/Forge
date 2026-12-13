@@ -50,7 +50,8 @@ public sealed record TurnEvidence(
     IReadOnlyList<string> Specs,
     IReadOnlyList<TurnMessage> Messages,
     long FromSeq,
-    long ToSeq)
+    long ToSeq,
+    int FailedCalls = 0)
 {
     public static TurnEvidence Empty { get; } = new([], [], [], [], 0, 0);
 }
@@ -78,7 +79,9 @@ public sealed record TurnLedgerEntry(
     int AgentDepth,
     bool Folded,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    int FailedCalls = 0,
+    int? ContextPercent = null);
 
 /// <summary>Opens a turn's row: everything the loop knows before the model has said anything.</summary>
 /// <param name="TurnSequence">The number the caller already owns, or null to have the store allocate and reserve the
@@ -112,7 +115,8 @@ public sealed record TurnLedgerCompletion(
     TurnEvidence Evidence,
     long AnswerSeq,
     DateTimeOffset EndedAt,
-    TurnLedgerBegin? Opened = null);
+    TurnLedgerBegin? Opened = null,
+    int? ContextPercent = null);
 
 /// <summary>One hit of the ledger's full-text search: which turn, how well it matched, and the matching text.</summary>
 public sealed record TurnLedgerHit(long TurnSequence, double Score, string Snippet)

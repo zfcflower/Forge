@@ -18,13 +18,13 @@
 [历史区]    ← 每回合开头由 turn_ledger 重建；下面这些块字节稳定
     [--- compacted: turns 1–30 · seq 1–18640 · 30 turns · body not in context ---]  ← 折叠块（若有）：正文不在上下文里
     [--- retrieve: read_session {"scope":"turns","fromTurn":1,"toTurn":30} ---]
-    [--- originals: read_session {"fromSeq":1,"toSeq":18640} ---]
+    [--- originals: read_session {"scope":"messages","fromSeq":1,"toSeq":18640} ---]
 
     user:      修复登录跳转                                ← 一轮 = 三条消息：任务（user）
     assistant: 修好了：401 现在会回跳到原页面。      ← 就是模型那一轮的回复，原样，不改写、不加标题、不裁剪
     assistant: (tool_call evidence_receipt {"turn":128})  ← harness 的记账调用（模型写不出这个角色）
-    tool:      {"turn":128,"seq":"4201-4207","reads":["src/Auth/Login.cs"],"writes":["src/Auth/Guard.cs"]}
-                                                        ← 收据：轮号、消息范围、读过的文件、改过的文件、spec
+    tool:      {"turn":128,"seq":"4201-4207","reads":["src/Auth/Login.cs"],"writes":["src/Auth/Guard.cs"],"failed_calls":1,"ctx":"42%"}
+                                                        ← 收据：轮号、消息范围、读/改文件、spec、失败计数、轮末上下文水位
 [本回合交换] user → assistant(+tool_calls) → 每个工具结果 → 插话/steering   ← 逐字完整
 [承载]      (harness context follows)                                    ← 仅当有动态尾，固定 assistant 一行
 [动态尾]    <forge-context>…</forge-context>                              ← 每请求临时，不落库（命名提示 / 轻量 Meter / 轮内钉选便签）
@@ -69,13 +69,13 @@
 
 ```
 折叠块  --retrieve-->  read_session {"scope":"turns","fromTurn":…,"toTurn":…}  -->  那几轮的 entry 原文
-entry   --seq-->       read_session {"fromSeq":…,"toSeq":…}     -->  原始消息（user/assistant/tool）
+entry   --seq-->       read_session {"scope":"messages","fromSeq":…,"toSeq":…}     -->  原始消息（user/assistant/tool）
 工具结果 --artifact id--> read_artifact(id, offset 行, limit 行, column) -->  超长输出的全文（负数 offset 从末尾数；单行超窗时用 column 续读）
 ```
 
 **为什么可以放心折**：折叠不删任何东西，只改变"这一次请求带多少历史"。折叠块里两样东西保证不失忆——轮区间（模型按轮思考，`retrieve:` 按它取回 entry）与 seq 区间（不可变指针，`originals:` 按它取回原始消息）。
 
-**分页与取回的边界**：读工具按**条目边界**分页——一次装不下 budget 就在边界停下，末尾附一条可直接照抄的 `next` 指针（`next read_session {"scope":"turns","fromTurn":N}` / `next read_session {"fromSeq":N}`），绝不静默截断，也绝不把一条 entry 切成两半。单条条目自身就超过 budget 时**整体返回该条并停下**，随后由循环转存成 artifact——所以任何内容都有路可取回，不存在"拒绝后取不回"的形态。
+**分页与取回的边界**：读工具按**条目边界**分页——一次装不下 budget 就在边界停下，末尾附一条可直接照抄的 `next` 指针（`next: read_session {"scope":"turns","fromTurn":N}` / `next: read_session {"scope":"messages","fromSeq":N}`），绝不静默截断，也绝不把一条 entry 切成两半。单条条目自身就超过 budget 时**整体返回该条并停下**，随后由循环转存成 artifact——所以任何内容都有路可取回，不存在"拒绝后取不回"的形态。
 
 **三个量，同一种单位（字符）**：转存阈值是用户可配的 4,000–256,000（默认 32,000，设置页可调），也是 `read`/`grep` 分页与 `read_artifact` 窗口共用的 budget（`OutputBudget`）；`read_session` 另有一次回答 200,000 字符的硬上限。数字不可互换。
 

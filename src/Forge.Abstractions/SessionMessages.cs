@@ -180,7 +180,7 @@ public static class SessionReplies
         }
 
         var seq = promptSeq.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        text.Append(mark).Append("read_session {\"fromSeq\":").Append(seq).Append(",\"toSeq\":").Append(seq).Append('}');
+        text.Append(mark).Append("read_session {\"scope\":\"messages\",\"fromSeq\":").Append(seq).Append(",\"toSeq\":").Append(seq).Append('}');
     }
 
     /// <summary>

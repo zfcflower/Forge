@@ -58,6 +58,7 @@ internal static class TurnResultElision
         IReadOnlyList<AgentMessage> history,
         int firstInFlight,
         int keep,
+        out int elidedCount,
         IReadOnlySet<long>? pinnedSeqs = null)
     {
         ArgumentNullException.ThrowIfNull(history);
@@ -65,16 +66,18 @@ internal static class TurnResultElision
         var kept = KeptFrom(history, firstInFlight, keep);
         if (kept <= start)
         {
+            elidedCount = 0;
             return null;
         }
 
         var staleCallIds = FindStaleCallIds(history, start);
         if (staleCallIds is null || staleCallIds.Count == 0)
         {
+            elidedCount = 0;
             return null;
         }
 
-        return ApplyCore(history, start, kept, ResolvePinned(history, start, pinnedSeqs), staleCallIds);
+        return ApplyCore(history, start, kept, ResolvePinned(history, start, pinnedSeqs), staleCallIds, out elidedCount);
     }
 
     /// <summary>
@@ -86,6 +89,7 @@ internal static class TurnResultElision
         IReadOnlyList<AgentMessage> history,
         int firstInFlight,
         int keep,
+        out int elidedCount,
         IReadOnlySet<long>? pinnedSeqs = null)
     {
         ArgumentNullException.ThrowIfNull(history);
@@ -93,10 +97,11 @@ internal static class TurnResultElision
         var kept = KeptFrom(history, firstInFlight, keep);
         if (kept <= start)
         {
+            elidedCount = 0;
             return null;
         }
 
-        return ApplyCore(history, start, kept, ResolvePinned(history, start, pinnedSeqs), onlyCallIds: null);
+        return ApplyCore(history, start, kept, ResolvePinned(history, start, pinnedSeqs), onlyCallIds: null, out elidedCount);
     }
 
     /// <summary>
@@ -113,10 +118,12 @@ internal static class TurnResultElision
         int keep,
         CollapsedRange? previous,
         out CollapsedRange range,
+        out int elidedCount,
         IReadOnlySet<long>? pinnedSeqs = null)
     {
         ArgumentNullException.ThrowIfNull(history);
         range = previous ?? default;
+        elidedCount = 0;
         var start = Math.Max(0, firstInFlight);
         var end = KeptFrom(history, firstInFlight, keep);
         var effectivePinned = ResolvePinned(history, start, pinnedSeqs);
@@ -146,6 +153,7 @@ internal static class TurnResultElision
             return null;
         }
 
+        elidedCount = moved;
         range = new CollapsedRange(from, to, (previous?.Messages ?? 0) + moved);
         // The earlier note is the one unnumbered user message in the range (every message the store numbered carries a seq):
         // it gives way to the note that names the whole range.
@@ -189,9 +197,11 @@ internal static class TurnResultElision
         int start,
         int kept,
         HashSet<long>? effectivePinned,
-        HashSet<string>? onlyCallIds)
+        HashSet<string>? onlyCallIds,
+        out int elidedCount)
     {
         List<AgentMessage>? result = null;
+        elidedCount = 0;
         for (var index = start; index < kept; index++)
         {
             var held = history[index];
@@ -200,22 +210,30 @@ internal static class TurnResultElision
                 continue;
             }
 
+            int count;
             AgentMessage? replaced = held.Message.Role switch
             {
-                MessageRole.Tool => ElideResults(history, index, held, onlyCallIds),
-                MessageRole.Assistant => ElideInputs(held, onlyCallIds),
-                _ => null,
+                MessageRole.Tool => ElideResults(history, index, held, onlyCallIds, out count),
+                MessageRole.Assistant => ElideInputs(held, onlyCallIds, out count),
+                _ => Zero(out count),
             };
             if (replaced is null)
             {
                 continue;
             }
 
+            elidedCount += count;
             result ??= [.. history];
             result[index] = replaced.Value;
         }
 
         return result;
+    }
+
+    private static AgentMessage? Zero(out int count)
+    {
+        count = 0;
+        return null;
     }
 
     /// <summary>
@@ -663,7 +681,7 @@ internal static class TurnResultElision
         return null;
     }
 
-    private static bool IsFailedShellOutput(string text)
+    internal static bool IsFailedShellOutput(string text)
     {
         // The exit line is now a fact marker; its content, not the marker, holds the code.
         if (FactContent(FindExitLine(text)) is not { } content)
@@ -731,9 +749,11 @@ internal static class TurnResultElision
         IReadOnlyList<AgentMessage> history,
         int index,
         AgentMessage held,
-        HashSet<string>? onlyCallIds)
+        HashSet<string>? onlyCallIds,
+        out int elidedCount)
     {
         List<ContentBlock>? content = null;
+        elidedCount = 0;
         for (var blockIndex = 0; blockIndex < held.Message.Content.Count; blockIndex++)
         {
             if (held.Message.Content[blockIndex] is not ToolResultBlock result)
@@ -755,15 +775,17 @@ internal static class TurnResultElision
             var call = FindCall(history, index, result.CallId);
             content ??= [.. held.Message.Content];
             content[blockIndex] = new ToolResultBlock(result.CallId, ResultNote(text, held.Seq, call), result.IsError);
+            elidedCount++;
         }
 
         return content is null ? null : held with { Message = held.Message with { Content = content } };
     }
 
     /// <summary>A call keeps its id and name - its result still answers it - and its long input becomes a JSON note.</summary>
-    private static AgentMessage? ElideInputs(AgentMessage held, HashSet<string>? onlyCallIds)
+    private static AgentMessage? ElideInputs(AgentMessage held, HashSet<string>? onlyCallIds, out int elidedCount)
     {
         List<ContentBlock>? content = null;
+        elidedCount = 0;
         for (var index = 0; index < held.Message.Content.Count; index++)
         {
             if (held.Message.Content[index] is not ToolCallBlock call || call.ArgumentsJson.Length < MinElidedChars)
@@ -789,6 +811,7 @@ internal static class TurnResultElision
                 // so the receipt goes with them and the replay falls back to the endpoint's placeholder.
                 Signature = null,
             };
+            elidedCount++;
         }
 
         return content is null ? null : held with { Message = held.Message with { Content = content } };
@@ -1027,13 +1050,7 @@ internal static class TurnResultElision
             messages.ToString(CultureInfo.InvariantCulture) + " tool-call and result messages",
             ReadBack(from, to));
 
-    private static string ReadBack(long from, long to) =>
-        string.Concat(
-            "read_session {\"fromSeq\":",
-            from.ToString(CultureInfo.InvariantCulture),
-            ",\"toSeq\":",
-            to.ToString(CultureInfo.InvariantCulture),
-            "}");
+    private static string ReadBack(long from, long to) => ReadSessionTool.MessagesCall(from, to);
 
     private static string FirstLine(string text)
     {

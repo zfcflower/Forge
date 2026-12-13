@@ -37,6 +37,7 @@ internal sealed class TurnLedgerEvidence
     private readonly SortedSet<string> readFiles = new(StringComparer.Ordinal);
     private readonly SortedSet<string> changedFiles = new(StringComparer.Ordinal);
     private readonly SortedSet<string> specs = new(StringComparer.Ordinal);
+    private int failedCalls;
 
     public IReadOnlyList<string> ReadFiles => readFiles.Count == 0 ? [] : [.. readFiles.Where(path => !changedFiles.Contains(path))];
 
@@ -45,6 +46,9 @@ internal sealed class TurnLedgerEvidence
     public IReadOnlyList<string> ChangedFiles => changedFiles.Count == 0 ? [] : [.. changedFiles];
 
     public IReadOnlyList<string> Specs => specs.Count == 0 ? [] : [.. specs];
+
+    /// <summary>Tool calls (including <c>run_code</c> inner calls) that returned an error or a failed <c>shell</c> exit.</summary>
+    public int FailedCalls => failedCalls;
 
     /// <summary>
     /// Reads one batch of the turn's tool calls together with the results that batch produced, aligned by call index: the
@@ -60,6 +64,15 @@ internal sealed class TurnLedgerEvidence
         for (var index = 0; index < calls.Length; index++)
         {
             var call = calls[index];
+            if (index < results.Length
+                && results[index] is ToolResultBlock toolResult
+                && (toolResult.IsError
+                    || (string.Equals(call.Name, "shell", StringComparison.Ordinal)
+                        && TurnResultElision.IsFailedShellOutput(toolResult.Text))))
+            {
+                failedCalls++;
+            }
+
             if (string.Equals(call.Name, "spec_get", StringComparison.Ordinal))
             {
                 // A lookup by path names no id; the spec it answered with is the top-level id of its JSON result.

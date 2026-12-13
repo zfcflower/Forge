@@ -35,16 +35,12 @@ public static class SpillNote
             "kept " + Number(keptHead) + " + " + Number(keptTail) + OfMarker + Number(totalChars) + " characters",
             Number(totalLines) + " lines",
             ArtifactMarker + artifactId + "'",
-            "next: " + NextCall(artifactId, nextOffset));
+            Continuation.Next(
+                ReadArtifactTool.Name,
+                Continuation.Arguments(
+                    Continuation.Json("artifactId", artifactId),
+                    Continuation.Json("offset", nextOffset))));
     }
-
-    /// <summary>The call the note tells the model to send; printed verbatim so it can be copied instead of reasoned out.</summary>
-    private static string NextCall(string artifactId, int offset) => string.Concat(
-        "read_artifact {\"artifactId\":\"",
-        artifactId,
-        "\",\"offset\":",
-        offset.ToString(CultureInfo.InvariantCulture),
-        "}");
 
     /// <summary>Lines as the artifact reader counts them: a trailing newline does not open a further empty line.</summary>
     public static int LineCount(string text)

@@ -64,7 +64,9 @@ public sealed class ManagedContextTests : IDisposable
                 opened?.AgentDepth ?? 0,
                 index >= 0 && Rows[index].Folded,
                 completion.EndedAt,
-                completion.EndedAt);
+                completion.EndedAt,
+                completion.Evidence.FailedCalls,
+                completion.ContextPercent);
             if (index >= 0)
             {
                 Rows[index] = row;
@@ -314,7 +316,7 @@ public sealed class ManagedContextTests : IDisposable
             """
             [--- compacted: turns 1–2 · seq 1–20 · 2 turns · body not in context ---]
             [--- retrieve: read_session {"scope":"turns","fromTurn":1,"toTurn":2} ---]
-            [--- originals: read_session {"fromSeq":1,"toSeq":20} ---]
+            [--- originals: read_session {"scope":"messages","fromSeq":1,"toSeq":20} ---]
             """,
             text);
     }
@@ -513,7 +515,7 @@ public sealed class ManagedContextTests : IDisposable
         const string expectedFold = """
             [--- compacted: turns 1–2 · seq 1–20 · 2 turns · body not in context ---]
             [--- retrieve: read_session {"scope":"turns","fromTurn":1,"toTurn":2} ---]
-            [--- originals: read_session {"fromSeq":1,"toSeq":20} ---]
+            [--- originals: read_session {"scope":"messages","fromSeq":1,"toSeq":20} ---]
             """;
         Assert.Equal(expectedFold, Flat(first[0]));
         Assert.Equal(expectedFold, Flat(second[0]));
@@ -616,7 +618,7 @@ public sealed class ManagedContextTests : IDisposable
         foreach (var index in new[] { 0, 1 })
         {
             Assert.StartsWith($"batch-{index + 1} xxx", results[index], StringComparison.Ordinal);
-            Assert.Contains("\n[--- result moved out of context · 20,000 characters · read_session {\"fromSeq\":", results[index], StringComparison.Ordinal);
+            Assert.Contains("\n[--- result moved out of context · 20,000 characters · read_session {\"scope\":\"messages\",\"fromSeq\":", results[index], StringComparison.Ordinal);
             Assert.True(results[index].Length < 500, $"result {index + 1} was kept at {results[index].Length} characters");
         }
 
@@ -631,7 +633,7 @@ public sealed class ManagedContextTests : IDisposable
         {
             using var note = System.Text.Json.JsonDocument.Parse(call.ArgumentsJson);
             Assert.Matches(
-                "^4,0\\d\\d characters of input · read_session \\{\"fromSeq\":\\d+,\"toSeq\":\\d+\\}$",
+                "^4,0\\d\\d characters of input · read_session \\{\"scope\":\"messages\",\"fromSeq\":\\d+,\"toSeq\":\\d+\\}$",
                 note.RootElement.GetProperty("moved_out_of_context").GetString());
         }
 
@@ -851,7 +853,7 @@ public sealed class ManagedContextTests : IDisposable
         for (var index = 0; index < movedOut.Length; index++)
         {
             Assert.StartsWith($"batch-{movedOut[index]} xxx", results[index], StringComparison.Ordinal);
-            Assert.Contains("\n[--- result moved out of context · 20,000 characters · read_session {\"fromSeq\":", results[index], StringComparison.Ordinal);
+            Assert.Contains("\n[--- result moved out of context · 20,000 characters · read_session {\"scope\":\"messages\",\"fromSeq\":", results[index], StringComparison.Ordinal);
         }
 
         Assert.Equal(verbatim.Select(static number => SequencedDumpTool.Text(number)), results.Skip(movedOut.Length));
@@ -860,7 +862,7 @@ public sealed class ManagedContextTests : IDisposable
     private static string[] CollapseNotes(IEnumerable<ChatMessage> messages) =>
         [.. messages.Select(Flat).Where(static text => text.StartsWith("[--- earlier part of this turn moved out of context · ", StringComparison.Ordinal))];
 
-    /// <summary>The stored messages the first <c>read_session {"fromSeq":A,"toSeq":B}</c> in <paramref name="note"/> names.</summary>
+    /// <summary>The stored messages the first <c>read_session {"scope":"messages","fromSeq":A,"toSeq":B}</c> in <paramref name="note"/> names.</summary>
     private static async Task<List<StoredMessage>> ReadBackAsync(NumberedStore store, string note)
     {
         const string FromMark = "\"fromSeq\":";
@@ -1245,6 +1247,114 @@ public sealed class ManagedContextTests : IDisposable
         // Seven settled turns, three kept: 1..4 fold, 5..7 stay verbatim.
         Assert.Equal(new long[] { 1, 2, 3, 4 }, ledger.Rows.Where(row => row.Folded).Select(row => row.TurnSequence).Order().ToArray());
         Assert.NotNull(result);
+    }
+
+    [Fact]
+    public async Task Three_turns_and_reload_produce_byte_identical_prefix_messages_with_failed_calls_and_ctx()
+    {
+        var store = TempDirectories.Sessions(workspace);
+        var ledger = TempDirectories.Own(workspace, new Forge.Core.Storage.SqliteTurnLedgerStore(workspace));
+        var session = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(workspace, "cache determinism"), CancellationToken.None);
+
+        var step = 0;
+        var provider = new ScriptedProvider(_ => (++step) switch
+        {
+            1 => new ChatMessage(MessageRole.Assistant,
+            [
+                new ToolCallBlock("f1", "failing_tool", "{}"),
+                new ToolCallBlock("s1", "shell", """{"command":"false"}"""),
+            ]),
+            2 => Says("Turn 1 resolved after two failures."),
+            3 => WithCall("read", """{"path":"src/A.cs"}"""),
+            4 => Says("Turn 2 read complete."),
+            5 => Says("Turn 3 complete."),
+            _ => Says("Turn 4 complete."),
+        }, promptTokens: 200);
+
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new FailingTool(), new FailingShellStubTool(), new StubReadTool()],
+            Layers = new PromptLayers("sys", null, null),
+            Store = store,
+            TurnLedger = ledger,
+            Options = new AgentOptions
+            {
+                Compaction = new CompactionPolicy
+                {
+                    ContextWindow = _ => 40_000,
+                    TriggerRatio = 0.95,
+                    EmergencyRatio = 0.95,
+                },
+            },
+        });
+        var root = host.CreateRoot(session.Id, workspace);
+
+        await RunTurnAsync(host, root, "turn one ask");
+        await RunTurnAsync(host, root, "turn two ask");
+        await RunTurnAsync(host, root, "turn three ask");
+        var turn3ReqIndex = provider.Requests.Count - 1;
+        var turn3Messages = provider.Requests[turn3ReqIndex].Messages;
+
+        // Reload via SessionHistory and run turn 4; the prefix covering Legend + Turn 1 + Turn 2 (9 messages)
+        // must remain byte-for-byte identical when serialized to JSON.
+        var reloaded = await SessionHistory.LoadAsync(store, session.Id, CancellationToken.None, ledger);
+        await RunTurnAsync(host, root, "turn four ask");
+        var turn4Messages = provider.Requests[^1].Messages;
+
+        Assert.Equal(ManagedContext.Legend, Flat(turn3Messages[0]));
+        Assert.Equal(ManagedContext.Legend, Flat(turn4Messages[0]));
+
+        // 9 prefix messages: Legend + Turn 1 (4 msgs) + Turn 2 (4 msgs).
+        Assert.True(turn3Messages.Count >= 10);
+        Assert.True(turn4Messages.Count >= 14);
+        for (var i = 0; i < 9; i++)
+        {
+            var expectedBytes = System.Text.Json.JsonSerializer.Serialize(turn3Messages[i]);
+            var actualBytes = System.Text.Json.JsonSerializer.Serialize(turn4Messages[i]);
+            Assert.Equal(expectedBytes, actualBytes);
+        }
+
+        // SessionHistory.LoadAsync renders the same managed entries (Turns 1..3 = 12 messages) deterministically.
+        for (var i = 0; i < 8; i++)
+        {
+            Assert.Equal(
+                System.Text.Json.JsonSerializer.Serialize(turn3Messages[i + 1]),
+                System.Text.Json.JsonSerializer.Serialize(reloaded[i].Message));
+        }
+
+        // Verify Turn 1's receipt persisted failed_calls=2 and static ctx percentage.
+        var turn1Receipt = Assert.IsType<ToolResultBlock>(Assert.Single(turn3Messages[4].Content)).Content;
+        using var receiptDoc = System.Text.Json.JsonDocument.Parse(turn1Receipt);
+        Assert.Equal(2, receiptDoc.RootElement.GetProperty("failed_calls").GetInt32());
+        Assert.Matches(@"^\d{1,3}%$", receiptDoc.RootElement.GetProperty("ctx").GetString());
+        Assert.Contains("## Session Timeline & Memory Contract", ManagedContext.Legend, StringComparison.Ordinal);
+
+        // Turn 2 had zero failed calls, so failed_calls must be omitted.
+        var turn2Receipt = Assert.IsType<ToolResultBlock>(Assert.Single(turn3Messages[8].Content)).Content;
+        using var receipt2Doc = System.Text.Json.JsonDocument.Parse(turn2Receipt);
+        Assert.False(receipt2Doc.RootElement.TryGetProperty("failed_calls", out _));
+        Assert.Matches(@"^\d{1,3}%$", receipt2Doc.RootElement.GetProperty("ctx").GetString());
+    }
+
+    private sealed class FailingTool : ITool
+    {
+        public ToolDefinition Definition { get; } = new("failing_tool", "returns an error", "{}");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
+            ValueTask.FromResult(new ToolResult("boom", IsError: true));
+    }
+
+    private sealed class FailingShellStubTool : ITool
+    {
+        public ToolDefinition Definition { get; } = new("shell", "shell stub", """{"type":"object","properties":{"command":{"type":"string"}}}""");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
+            ValueTask.FromResult(new ToolResult("[--- exit: 1 · duration: 10ms ---]\nfailed"));
     }
 
     private static ChatMessage Says(string text) => new(MessageRole.Assistant, [new TextBlock(text)]);

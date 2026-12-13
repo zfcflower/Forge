@@ -28,6 +28,9 @@ public sealed class AgentInstance
     private DateTimeOffset? lastRequestAt;
     private string? cacheTtlInUse;
     private TurnPins? turnPins;
+    private int lastReplyChars;
+    private bool lastTurnHasFolded;
+    private int lastTurnElidedCount;
 
     /// <summary>
     /// The two cumulative counters as one immutable value: the run driving this instance moves them on its own thread while
@@ -238,11 +241,33 @@ public sealed class AgentInstance
     /// turn's range starts right after it, so what was delivered in between belongs to that turn.</summary>
     internal long SettledSeq { get; set; }
 
-    /// <summary>
-    /// What the in-turn collapse moved out of the open tail so far (see <see cref="TurnResultElision.Collapse"/>), so a reload
-    /// moves it out again under the same note instead of carrying it back; null once the tail it belonged to has closed.
-    /// </summary>
+    /// <summary>What the in-turn collapse moved out of the open tail so far (see <see cref="TurnResultElision.Collapse"/>), so a reload
+    /// moves it out again under the same note instead of carrying it back; null once the tail it belonged to has closed.</summary>
     internal CollapsedRange? Collapsed { get; set; }
+
+    /// <summary>True when the managed view currently carries a <c>compacted</c> folded block.</summary>
+    internal bool HasFoldedBlock { get; set; }
+
+    /// <summary>Character length of this instance's latest settled reply (<c>conclusion_text</c>).</summary>
+    public int LastReplyChars
+    {
+        get => Volatile.Read(ref lastReplyChars);
+        internal set => Volatile.Write(ref lastReplyChars, value);
+    }
+
+    /// <summary>True when the first request of this instance's latest turn carried a <c>compacted</c> folded block.</summary>
+    public bool LastTurnHasFolded
+    {
+        get => Volatile.Read(ref lastTurnHasFolded);
+        internal set => Volatile.Write(ref lastTurnHasFolded, value);
+    }
+
+    /// <summary>Number of in-turn elision/collapse items moved out during this instance's latest turn.</summary>
+    public int LastTurnElidedCount
+    {
+        get => Volatile.Read(ref lastTurnElidedCount);
+        internal set => Volatile.Write(ref lastTurnElidedCount, value);
+    }
 
     /// <summary>Turn-scoped pinned context (lazy: null until <see cref="PinContextTool"/> is actually used in a turn).</summary>
     internal TurnPins? TryTurnPins => Volatile.Read(ref turnPins);

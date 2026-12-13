@@ -187,6 +187,11 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         var turnStartedAt = DateTimeOffset.UtcNow;
         var meterStartedAt = services.Options.CacheTtlClock.GetUtcNow();
         var elisions = 0;
+        var elidedItems = 0;
+        var settledReplyChars = false;
+        instance.LastReplyChars = 0;
+        instance.LastTurnHasFolded = false;
+        instance.LastTurnElidedCount = 0;
         var control = instance.Control;
         if (control is not null && control.Admit() is { Length: > 0 } queued)
         {
@@ -246,10 +251,12 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 ct.ThrowIfCancellationRequested();
                 // The first request of a turn checks the trigger line, later ones the in-turn line (or the provider refusing the
                 // request as too long); see FoldIfNeededAsync for what each one shrinks.
-                var (foldedElided, measuredContext) = await FoldIfNeededAsync(instance, tools, sink, urgent: turn > 0, ct).ConfigureAwait(false);
+                var (foldedElided, foldedElidedItems, measuredContext) = await FoldIfNeededAsync(instance, tools, sink, urgent: turn > 0, ct).ConfigureAwait(false);
                 if (foldedElided)
                 {
                     elisions++;
+                    elidedItems += foldedElidedItems;
+                    instance.LastTurnElidedCount = elidedItems;
                 }
 
                 ChatMessage? assistant = null;
@@ -264,6 +271,10 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     var registry = tools.Current();
                     await RecordFingerprintAsync(instance, registry, ct).ConfigureAwait(false);
                     var request = BuildRequest(instance, registry.Definitions, tools, step: turn + 1, meterStartedAt, elisions, measuredContext);
+                    if (turn == 0)
+                    {
+                        instance.LastTurnHasFolded = instance.HasFoldedBlock;
+                    }
                     messagesAtRequest = instance.Messages.Count;
                     versionAtRequest = instance.HistoryVersion;
                     instance.BeginText();
@@ -325,10 +336,12 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                         // attempt yielded no MessageCompleted and its measurement never landed anywhere - the resent attempt
                         // measures its own stream from its own first increment.
                         overflowRetried = true;
-                        var (resend, elided, afterOverflow) = await FoldAfterOverflowAsync(instance, tools, sink, exception, ct).ConfigureAwait(false);
+                        var (resend, elided, overflowElidedItems, afterOverflow) = await FoldAfterOverflowAsync(instance, tools, sink, exception, ct).ConfigureAwait(false);
                         if (elided)
                         {
                             elisions++;
+                            elidedItems += overflowElidedItems;
+                            instance.LastTurnElidedCount = elidedItems;
                         }
 
                         measuredContext = afterOverflow;
@@ -394,9 +407,11 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     }
 
                     // The reply the model ended on is what the ledger keeps, exactly as the user saw it.
+                    instance.LastReplyChars = answerText.Trim().Length;
+                    settledReplyChars = true;
                     if (ledger is not null)
                     {
-                        await SettleLedgerAsync(ledger, instance, answerText, lastSeq, TurnLedgerStatus.Settled, CancellationToken.None)
+                        await SettleLedgerAsync(ledger, instance, tools, answerText, lastSeq, TurnLedgerStatus.Settled, CancellationToken.None)
                             .ConfigureAwait(false);
                     }
 
@@ -491,8 +506,9 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     }
                     else
                     {
+                        settledReplyChars = true;
                         return await StopByHarnessAsync(
-                                instance, NoEvidenceText(instance, noEvidenceTurns), TurnLedgerStatus.Stalled, stop, turnStartedAt, sink, ledger, ct)
+                                instance, tools, NoEvidenceText(instance, noEvidenceTurns), TurnLedgerStatus.Stalled, stop, turnStartedAt, sink, ledger, ct)
                             .ConfigureAwait(false);
                     }
                 }
@@ -507,9 +523,15 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         {
             // A provider failure or any other throw: the row the turn opened is settled, never left pending, with the text
             // the run last streamed - a run that died in a later request before its first delta keeps what the earlier one said.
+            if (!settledReplyChars)
+            {
+                instance.LastReplyChars = instance.RunText.Trim().Length;
+                settledReplyChars = true;
+            }
+
             if (ledger is { Settled: false })
             {
-                await SettleLedgerAsync(ledger, instance, instance.RunText, instance.LastPersistedSeq, TurnLedgerStatus.Failed, CancellationToken.None)
+                await SettleLedgerAsync(ledger, instance, tools, instance.RunText, instance.LastPersistedSeq, TurnLedgerStatus.Failed, CancellationToken.None)
                     .ConfigureAwait(false);
             }
 
@@ -521,11 +543,17 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             // found - including paths that rethrow - the row it opened is settled exactly once. The text is the run's
             // own accumulation: a turn cancelled before its first delta produced nothing, and the previous turn's
             // committed answer (what PartialText would fall back to) must never be recorded as this turn's.
+            if (!settledReplyChars)
+            {
+                instance.LastReplyChars = instance.RunText.Trim().Length;
+            }
+
             if (ledger is { Settled: false })
             {
                 await SettleLedgerAsync(
                         ledger,
                         instance,
+                        tools,
                         instance.RunText,
                         instance.LastPersistedSeq,
                         ct.IsCancellationRequested ? TurnLedgerStatus.Cancelled : TurnLedgerStatus.Failed,
@@ -1163,9 +1191,10 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// store files the row under its own number without losing the turn's identity. Best effort throughout, and idempotent
     /// through <see cref="LedgerTurn.Settled"/>: a store failure costs the row, never the turn.
     /// </summary>
-    private static async ValueTask SettleLedgerAsync(
+    private async ValueTask SettleLedgerAsync(
         LedgerTurn ledger,
         AgentInstance instance,
+        ToolSelection tools,
         string answerText,
         long answerSeq,
         TurnLedgerStatus status,
@@ -1198,8 +1227,9 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             // A turn that ran no tools carries the empty evidence - the seq range is the only pin it has.
             var messages = TurnLedgerEvidence.UserMessages(instance.Messages, ledger.FromSeq, ledger.OpeningSeq);
             var evidence = ledger.Evidence is { } collected
-                ? new TurnEvidence(collected.ReadFiles, collected.ChangedFiles, collected.Specs, messages, ledger.FromSeq, instance.LastPersistedSeq)
+                ? new TurnEvidence(collected.ReadFiles, collected.ChangedFiles, collected.Specs, messages, ledger.FromSeq, instance.LastPersistedSeq, collected.FailedCalls)
                 : new TurnEvidence([], [], [], messages, ledger.FromSeq, instance.LastPersistedSeq);
+            var contextPercent = SettledContextPercent(instance, tools, ledger.Begin, turn, conclusion, evidence, status);
             await ledger.Store.CompleteAsync(
                 new TurnLedgerCompletion(
                     instance.SessionId,
@@ -1212,7 +1242,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     // The begin record travels with every settle: a store that has to create the row itself - no begin
                     // landed under any number - writes its task text, owner and from-seq from this instead of filing
                     // an anonymous row.
-                    ledger.Begin),
+                    ledger.Begin,
+                    contextPercent),
                 ct).ConfigureAwait(false);
         }
         catch (Exception exception)
@@ -1222,6 +1253,71 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             // a store failure from taking the turn's own event down with it.
             ForgeLog.Warn("ledger", $"turn ledger of '{instance.SessionId}' not settled: {exception.Message}");
         }
+    }
+
+    private int? SettledContextPercent(
+        AgentInstance instance,
+        ToolSelection tools,
+        TurnLedgerBegin begin,
+        long? turn,
+        string conclusion,
+        TurnEvidence evidence,
+        TurnLedgerStatus status)
+    {
+        if (BudgetOf(instance, CurrentCompaction) is not { } budget || budget.Usable <= 0)
+        {
+            return null;
+        }
+
+        var toolTokens = tools.DefinitionTokens(instance.Compaction, services.TokenCounter);
+        long usedTokens;
+        if (status is TurnLedgerStatus.Settled or TurnLedgerStatus.Stalled)
+        {
+            var managedCount = Math.Clamp(instance.ManagedCount, 0, instance.Messages.Count);
+            var managedTokens = EstimateRange(instance.Messages, 0, managedCount);
+            var turnSeq = turn ?? 0;
+            var entry = new TurnLedgerEntry(
+                begin.SessionId,
+                turnSeq,
+                status,
+                begin.TaskText,
+                conclusion,
+                evidence.ReadFiles,
+                evidence.ChangedFiles,
+                evidence.Specs,
+                evidence.Messages,
+                evidence.FromSeq,
+                evidence.ToSeq,
+                0,
+                begin.ProviderId,
+                begin.Model,
+                begin.AgentKind,
+                begin.AgentDepth,
+                Folded: false,
+                begin.StartedAt,
+                begin.StartedAt,
+                evidence.FailedCalls,
+                ContextPercent: null);
+            var entryMessages = new ChatMessage[]
+            {
+                ChatMessage.User(ManagedContext.RenderTask(entry)),
+                ChatMessage.Assistant(ManagedContext.RenderReply(entry)),
+                new ChatMessage(
+                    MessageRole.Assistant,
+                    [new ToolCallBlock(ManagedContext.ReceiptCallId(turnSeq), ManagedContext.ReceiptToolName, "{\"turn\":" + turnSeq.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}")]),
+                new ChatMessage(
+                    MessageRole.Tool,
+                    [new ToolResultBlock(ManagedContext.ReceiptCallId(turnSeq), ManagedContext.RenderReceipt(entry))]),
+            };
+            var entryTokens = services.TokenCounter.Count(entryMessages);
+            usedTokens = (long)managedTokens + entryTokens + services.TokenCounter.Count(instance.Prompt.StablePrefix) + Math.Max(0, toolTokens);
+        }
+        else
+        {
+            usedTokens = ContextTokens(instance, toolTokens);
+        }
+
+        return Math.Clamp((int)Math.Round(usedTokens * 100.0 / budget.Usable), 0, 100);
     }
 
     /// <summary>The one-line shape of a failure for a validation detail: the message's first sentence, bounded.</summary>
@@ -1245,7 +1341,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// messages through its messages scope. The turn in flight is untouched: its raw exchange is what the model is working
     /// with, and folding only ever removes finished turns from the view.
     /// </summary>
-    private async ValueTask<(bool Elided, int? ContextTokens)> FoldIfNeededAsync(
+    private async ValueTask<(bool Elided, int ElidedItems, int? ContextTokens)> FoldIfNeededAsync(
         AgentInstance instance,
         ToolSelection tools,
         IAgentEventSink sink,
@@ -1255,7 +1351,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         var policy = CurrentCompaction;
         if (!policy.Enabled || services.TurnLedger is null || BudgetOf(instance, policy) is not { } budget)
         {
-            return (false, null);
+            return (false, 0, null);
         }
 
         var toolTokens = tools.DefinitionTokens(instance.Compaction, services.TokenCounter);
@@ -1263,7 +1359,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         var current = ContextTokens(instance, toolTokens);
         if (current < line)
         {
-            return (false, current);
+            return (false, 0, current);
         }
 
         // When the finished turns are folded as far as they go and the request is still over the line, what is left to shrink
@@ -1271,7 +1367,13 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // notice per request: the size before and after.
         var after = await FoldAsync(instance, current, policy.KeepRecentTurns, ct).ConfigureAwait(false);
         var pinned = instance.TryTurnPins?.SnapshotExemptSeqs();
-        var shrunk = after < line ? null : ShrinkTurnUnder(instance, toolTokens, after, line, pinned);
+        int? shrunk = null;
+        var elidedItems = 0;
+        if (after >= line)
+        {
+            (shrunk, elidedItems) = ShrinkTurnUnder(instance, toolTokens, after, line, pinned);
+        }
+
         var size = shrunk ?? after;
         if (size < current)
         {
@@ -1286,7 +1388,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             sink.Emit(new AgentCompactionStalled(instance.Id, size, budget.TriggerTokens(policy.TriggerRatio)));
         }
 
-        return (shrunk is not null, size);
+        return (shrunk is not null, elidedItems, size);
     }
 
     /// <summary>
@@ -1310,25 +1412,27 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// (with no line, as far as it goes): at each step deterministically superseded results move out first, then remaining old
     /// big results and inputs, then its oldest exchange as a whole. Answers the new size, or null when nothing moved.
     /// </summary>
-    private int? ShrinkTurnUnder(AgentInstance instance, int toolTokens, int size, int? line, IReadOnlySet<long>? pinnedSeqs)
+    private (int? Size, int ElidedItems) ShrinkTurnUnder(AgentInstance instance, int toolTokens, int size, int? line, IReadOnlySet<long>? pinnedSeqs)
     {
         int? moved = null;
+        var elidedItems = 0;
         foreach (var keep in TurnResultElision.Ladder)
         {
             foreach (var step in ElisionSteps)
             {
-                if (ShrinkTurn(instance, toolTokens, keep, step, pinnedSeqs) is { } shrunk)
+                if (ShrinkTurn(instance, toolTokens, keep, step, pinnedSeqs, out var stepItems) is { } shrunk)
                 {
                     moved = shrunk;
+                    elidedItems += stepItems;
                     if (shrunk < line)
                     {
-                        return moved;
+                        return (moved, elidedItems);
                     }
                 }
             }
         }
 
-        return moved;
+        return (moved, elidedItems);
     }
 
     /// <summary>
@@ -1395,11 +1499,13 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         var rows = await store.ListLiveAsync(instance.SessionId, ct).ConfigureAwait(false);
         if (rows.Count == 0)
         {
+            instance.HasFoldedBlock = false;
             return;
         }
 
         var lastSeq = ManagedContext.LastSeq(rows);
         var managed = ManagedContext.Build(rows);
+        instance.HasFoldedBlock = ManagedContext.HasFolded(rows);
         // Everything past the closed entries, by seq: the open tail (the turn in flight, and a cut-off turn before it, every
         // tool call and result included - see ManagedContext.ClosedCount) and a delivery that arrived while the instance was
         // idle. The instance's own copy wins over the store's (it may already have old results elided); the store adds what
@@ -1472,7 +1578,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// turns stay readable through <c>read_session</c>'s turns scope), and the alternative to freeing it is a refused request. False when
     /// nothing moved - the request itself is what does not fit.
     /// </summary>
-    private async Task<(bool Resend, bool Elided, int ContextTokens)> FoldAfterOverflowAsync(
+    private async Task<(bool Resend, bool Elided, int ElidedItems, int ContextTokens)> FoldAfterOverflowAsync(
         AgentInstance instance, ToolSelection tools, IAgentEventSink sink, Exception refusal, CancellationToken ct)
     {
         var policy = CurrentCompaction;
@@ -1506,28 +1612,36 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // a smaller size is what says the resend is a different request.
         var after = await FoldAsync(instance, before, keepRecentTurns: 1, ct).ConfigureAwait(false);
         var pinned = instance.TryTurnPins?.SnapshotExemptSeqs();
-        var shrunk = after < line ? null : ShrinkTurnUnder(instance, toolTokens, after, line, pinned);
+        int? shrunk = null;
+        var elidedItems = 0;
+        if (line is null || after >= line)
+        {
+            (shrunk, elidedItems) = ShrinkTurnUnder(instance, toolTokens, after, line, pinned);
+        }
+
         var size = shrunk ?? after;
         // Hard overflow fallback: when the refusal stated no window (line is null, so we must shrink as far as possible) or
         // honoring pinned seqs still did not fit the stated line (or moved nothing), break pin exemption so a pinned result
         // can never lock the session into an unrecoverable 413.
         if (pinned is { Count: > 0 } && (line is null || size >= before || size >= line))
         {
-            if (ShrinkTurnUnder(instance, toolTokens, size, line, pinnedSeqs: null) is { } forced)
+            var (forced, forcedItems) = ShrinkTurnUnder(instance, toolTokens, size, line, pinnedSeqs: null);
+            if (forced is { } forcedSize)
             {
-                shrunk = forced;
-                size = forced;
+                shrunk = forcedSize;
+                size = forcedSize;
+                elidedItems += forcedItems;
             }
         }
 
         if (size >= before)
         {
-            return (false, shrunk is not null, size);
+            return (false, shrunk is not null, elidedItems, size);
         }
 
         sink.Emit(new AgentCompacted(instance.Id, before, size));
         ReportContext(instance, sink, size);
-        return (true, shrunk is not null, size);
+        return (true, shrunk is not null, elidedItems, size);
     }
 
     /// <summary>
@@ -1535,12 +1649,12 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// oldest exchange as a whole (see <see cref="TurnResultElision"/>) - keeping its newest <paramref name="keep"/> batches,
     /// and answers the new size, or null when there was nothing to move. The stored messages are not touched.
     /// </summary>
-    private int? ShrinkTurn(AgentInstance instance, int toolTokens, int keep, ElisionStep step, IReadOnlySet<long>? pinnedSeqs)
+    private int? ShrinkTurn(AgentInstance instance, int toolTokens, int keep, ElisionStep step, IReadOnlySet<long>? pinnedSeqs, out int elidedCount)
     {
         List<AgentMessage>? replaced;
         if (step == ElisionStep.Collapse)
         {
-            replaced = TurnResultElision.Collapse(instance.Messages, instance.ManagedCount, keep, instance.Collapsed, out var range, pinnedSeqs);
+            replaced = TurnResultElision.Collapse(instance.Messages, instance.ManagedCount, keep, instance.Collapsed, out var range, out elidedCount, pinnedSeqs);
             if (replaced is not null)
             {
                 instance.Collapsed = range;
@@ -1548,11 +1662,11 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         }
         else if (step == ElisionStep.Stale)
         {
-            replaced = TurnResultElision.ApplyStale(instance.Messages, instance.ManagedCount, keep, pinnedSeqs);
+            replaced = TurnResultElision.ApplyStale(instance.Messages, instance.ManagedCount, keep, out elidedCount, pinnedSeqs);
         }
         else
         {
-            replaced = TurnResultElision.Apply(instance.Messages, instance.ManagedCount, keep, pinnedSeqs);
+            replaced = TurnResultElision.Apply(instance.Messages, instance.ManagedCount, keep, out elidedCount, pinnedSeqs);
         }
 
         if (replaced is null)
@@ -1657,15 +1771,18 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         return (int)Math.Min(int.MaxValue, total);
     }
 
-    private int Estimate(List<AgentMessage> messages, int from)
+    private int Estimate(List<AgentMessage> messages, int from) => EstimateRange(messages, from, messages.Count);
+
+    private int EstimateRange(List<AgentMessage> messages, int from, int to)
     {
-        if (from >= messages.Count)
+        if (from >= to || from >= messages.Count)
         {
             return 0;
         }
 
-        var slice = new List<ChatMessage>(messages.Count - from);
-        for (var index = from; index < messages.Count; index++)
+        var end = Math.Min(to, messages.Count);
+        var slice = new List<ChatMessage>(end - from);
+        for (var index = from; index < end; index++)
         {
             slice.Add(messages[index].Message);
         }
@@ -1717,6 +1834,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// </summary>
     private async ValueTask<AgentRunResult> StopByHarnessAsync(
         AgentInstance instance,
+        ToolSelection tools,
         string text,
         TurnLedgerStatus status,
         StopReason stop,
@@ -1727,11 +1845,12 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     {
         instance.AppendText(text);
         instance.CommitText(text);
+        instance.LastReplyChars = text.Trim().Length;
         var lastSeq = await PersistAsync(instance, new ChatMessage(MessageRole.Assistant, [new TextBlock(text)]), null, ct).ConfigureAwait(false);
         if (ledger is not null)
         {
             // The harness closed this turn: the row keeps the note, which already carries what the run last said.
-            await SettleLedgerAsync(ledger, instance, text, lastSeq, status, CancellationToken.None).ConfigureAwait(false);
+            await SettleLedgerAsync(ledger, instance, tools, text, lastSeq, status, CancellationToken.None).ConfigureAwait(false);
         }
 
         sink.Emit(new AgentTextDelta(instance.Id, text));

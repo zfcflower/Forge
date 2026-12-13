@@ -298,8 +298,106 @@ public sealed class SessionTurnSignalTests : IDisposable
             var fields = line.Message.IndexOf("context_reads=", StringComparison.Ordinal);
             Assert.True(fields >= 0, line.Message);
             Assert.Equal(
-                "context_reads=1 history_reads=1 search_reads=1 read_ranges=t:7-7,s:1-1",
+                "context_reads=1 history_reads=1 search_reads=1 read_ranges=t:7-7,s:1-1 reply_chars=4 has_folded=false elided_count=0",
                 line.Message[fields..]);
+        });
+
+    [Fact]
+    public Task Turn_tools_log_and_receipt_record_reply_chars_folded_state_elided_count_failures_and_ctx() =>
+        SharedUi.RunAsync(async () =>
+        {
+            var captured = new CapturingLoggerFactory();
+            using var logging = ForgeLog.Use(captured);
+            var store = TempDirectories.Sessions(directory);
+            var session = await ((ISessionCatalog)store).CreateAsync(
+                new SessionCreate(directory, "elision and failure telemetry"),
+                CancellationToken.None);
+            var ledger = TempDirectories.Own(directory, new SqliteTurnLedgerStore(directory));
+
+            const string finalReply = "Finished with 2 failures and elided batches.";
+            var provider = new FailureAndElisionProvider(finalReply);
+            var metricsStore = new FakeTurnMetricsStore();
+            var recorder = new TurnMetricsRecorder(metricsStore);
+            await recorder.Probed;
+            var runtime = new SessionRuntime(
+                new AgentRuntimeServices(
+                    ProviderFactory: _ => provider,
+                    HostClient: null,
+                    Store: store,
+                    Catalog: store,
+                    Todos: TempDirectories.Todos(directory),
+                    Model: new ModelSettings("test-model"))
+                {
+                    TurnLedger = ledger,
+                    FileTools = [new TelemetryFailTool(), new TelemetryShellFailTool(), new TelemetryBigDumpTool()],
+                    Compaction = () => new CompactionSettings(Enabled: true, TriggerPercent: 85, KeepRecentTurns: 1, EmergencyPercent: 85),
+                    ContextWindow = _ => 12_000,
+                },
+                session);
+            using var http = new HttpClient();
+            var tab = new SessionWorkspaceViewModel(
+                session,
+                runtime,
+                checkpoints: null,
+                store,
+                new ProviderServices(Path.Combine(directory, "settings.json"), directory, http),
+                instrumentSources: new RetrievalLogSources(recorder, metricsStore, ledger))
+            {
+                AutoResumeDelay = TimeSpan.FromMinutes(5),
+            };
+            var turn1Done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var turn2Done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var turnCount = 0;
+            tab.TurnCompleted += _ =>
+            {
+                if (Interlocked.Increment(ref turnCount) == 1)
+                {
+                    turn1Done.TrySetResult();
+                }
+                else
+                {
+                    turn2Done.TrySetResult();
+                }
+            };
+
+            try
+            {
+                // Run Turn 1 and fold it so Turn 2's first request starts with a compacted block (has_folded=true).
+                tab.Draft = "setup turn one";
+                tab.SendCommand.Execute(null);
+                await turn1Done.Task.WaitAsync(TimeSpan.FromMinutes(1));
+                await ledger.MarkFoldedAsync(session.Id, 1, CancellationToken.None);
+
+                tab.Draft = "run big dumps and failing tools";
+                tab.SendCommand.Execute(null);
+                await turn2Done.Task.WaitAsync(TimeSpan.FromMinutes(1));
+            }
+            finally
+            {
+                tab.Dispose();
+                runtime.Dispose();
+                await recorder.DisposeAsync();
+                store.Dispose();
+            }
+
+            var line = Assert.Single(captured.Records, record =>
+                record.Category == "usage" && record.Message.StartsWith("turn tools", StringComparison.Ordinal)
+                && record.Message.Contains("turn=2 ", StringComparison.Ordinal));
+            Assert.Contains($"reply_chars={finalReply.Length}", line.Message, StringComparison.Ordinal);
+            Assert.Contains("has_folded=true", line.Message, StringComparison.Ordinal);
+            const string elidedMarker = "elided_count=";
+            var elidedPos = line.Message.IndexOf(elidedMarker, StringComparison.Ordinal);
+            Assert.True(elidedPos >= 0, line.Message);
+            var elidedCount = int.Parse(line.Message[(elidedPos + elidedMarker.Length)..], System.Globalization.CultureInfo.InvariantCulture);
+            Assert.True(elidedCount > 0, $"Expected elided_count > 0, got {line.Message}");
+
+            var settledRow = await ledger.GetAsync(session.Id, 2, CancellationToken.None);
+            Assert.NotNull(settledRow);
+            Assert.Equal(2, settledRow.FailedCalls);
+            Assert.NotNull(settledRow.ContextPercent);
+            var receipt = Forge.Core.Agents.ManagedContext.RenderReceipt(settledRow);
+            Assert.Contains("\"failed_calls\":2", receipt, StringComparison.Ordinal);
+            Assert.Contains($"\"ctx\":\"{settledRow.ContextPercent}%\"", receipt, StringComparison.Ordinal);
         });
 
     /// <summary>One live tab on a gated provider: the shape the first test builds, shared by the busy-source cases.</summary>
@@ -465,5 +563,62 @@ public sealed class SessionTurnSignalTests : IDisposable
                 TokenUsage.Empty,
                 StopReason.EndTurn);
         }
+    }
+
+    private sealed class FailureAndElisionProvider(string reply) : IChatProvider
+    {
+        private int calls;
+
+        public string Id => "scripted-telemetry";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            var message = Interlocked.Increment(ref calls) switch
+            {
+                1 => new ChatMessage(MessageRole.Assistant, [new TextBlock("setup turn one done")]),
+                2 => new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "telemetry_fail", "{}")]),
+                3 => new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c2", "shell", """{"command":"false"}""")]),
+                4 => new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c3", "telemetry_dump", """{"n":3}""")]),
+                5 => new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c4", "telemetry_dump", """{"n":4}""")]),
+                6 => new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c5", "telemetry_dump", """{"n":5}""")]),
+                7 => new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c6", "telemetry_dump", """{"n":6}""")]),
+                8 => new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c7", "telemetry_dump", """{"n":7}""")]),
+                _ => new ChatMessage(MessageRole.Assistant, [new TextBlock(reply)]),
+            };
+            foreach (var text in message.Content.OfType<TextBlock>())
+            {
+                yield return new TextDelta(text.Text);
+            }
+
+            var stop = message.Content.OfType<ToolCallBlock>().Any() ? StopReason.ToolUse : StopReason.EndTurn;
+            yield return new MessageCompleted(message, TokenUsage.Empty, stop);
+        }
+    }
+
+    private sealed class TelemetryFailTool : ITool
+    {
+        public ToolDefinition Definition { get; } = new("telemetry_fail", "returns an error", "{}");
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
+            ValueTask.FromResult(new ToolResult("error result", IsError: true));
+    }
+
+    private sealed class TelemetryShellFailTool : ITool
+    {
+        public ToolDefinition Definition { get; } = new("shell", "shell stub", """{"type":"object","properties":{"command":{"type":"string"}}}""");
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
+            ValueTask.FromResult(new ToolResult("[--- exit: 2 · duration: 5ms ---]\nshell failed"));
+    }
+
+    private sealed class TelemetryBigDumpTool : ITool
+    {
+        public ToolDefinition Definition { get; } = new("telemetry_dump", "big output", """{"type":"object","properties":{"n":{"type":"integer"}}}""");
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
+            ValueTask.FromResult(new ToolResult(call.ArgumentsJson + " " + new string('d', 12_000)));
     }
 }

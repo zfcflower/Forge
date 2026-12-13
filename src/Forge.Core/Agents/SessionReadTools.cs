@@ -112,6 +112,32 @@ public sealed class ReadSessionTool : ITool
         "toTurn":{"type":"integer","description":"scope turns: last turn to read; omit to read up to the newest finished turn. At most 50 turns per call."}},"additionalProperties":false}
         """;
 
+    internal static string TurnsCall(long fromTurn, long? toTurn = null) =>
+        string.Concat(
+            Name,
+            " ",
+            toTurn is { } upper
+                ? Continuation.Arguments(
+                    Continuation.Json("scope", SessionScope.Turns),
+                    Continuation.Json("fromTurn", fromTurn),
+                    Continuation.Json("toTurn", upper))
+                : Continuation.Arguments(
+                    Continuation.Json("scope", SessionScope.Turns),
+                    Continuation.Json("fromTurn", fromTurn)));
+
+    internal static string MessagesCall(long fromSeq, long? toSeq = null) =>
+        string.Concat(
+            Name,
+            " ",
+            toSeq is { } upper
+                ? Continuation.Arguments(
+                    Continuation.Json("scope", SessionScope.Messages),
+                    Continuation.Json("fromSeq", fromSeq),
+                    Continuation.Json("toSeq", upper))
+                : Continuation.Arguments(
+                    Continuation.Json("scope", SessionScope.Messages),
+                    Continuation.Json("fromSeq", fromSeq)));
+
     private readonly ISessionStore? store;
 
     private readonly ITurnLedgerStore? ledger;
@@ -263,8 +289,13 @@ public sealed class ReadSessionTool : ITool
             // One shape for every continuable tool: `next: <tool> {json}`, printed so it can be sent as it stands - and it is a
             // fact of its own, because a copy of it must not carry an ellipsis glued to the payload (forge-io R19).
             builder.Append('\n').Append(HarnessMarkers.Fact(Continuation.Next(Name, toSeq is { } last
-                ? Continuation.Arguments(Continuation.Json("fromSeq", continuation), Continuation.Json("toSeq", last))
-                : Continuation.Arguments(Continuation.Json("fromSeq", continuation)))));
+                ? Continuation.Arguments(
+                    Continuation.Json("scope", SessionScope.Messages),
+                    Continuation.Json("fromSeq", continuation),
+                    Continuation.Json("toSeq", last))
+                : Continuation.Arguments(
+                    Continuation.Json("scope", SessionScope.Messages),
+                    Continuation.Json("fromSeq", continuation)))));
         }
 
         return count == 0
@@ -381,6 +412,32 @@ public sealed class SearchSessionTool : ITool
         "scope":{"type":"string","enum":["messages","turns"],"description":"messages (the default) searches the stored messages; turns searches finished turns' task and answer."},
         "limit":{"type":"integer","description":"Maximum hits to return; default 10, at most 50 (a larger value is capped, and the answer says so).","minimum":1}},"required":["query"],"additionalProperties":false}
         """;
+
+    internal static string TurnsCall(long fromTurn, long? toTurn = null) =>
+        string.Concat(
+            Name,
+            " ",
+            toTurn is { } upper
+                ? Continuation.Arguments(
+                    Continuation.Json("scope", SessionScope.Turns),
+                    Continuation.Json("fromTurn", fromTurn),
+                    Continuation.Json("toTurn", upper))
+                : Continuation.Arguments(
+                    Continuation.Json("scope", SessionScope.Turns),
+                    Continuation.Json("fromTurn", fromTurn)));
+
+    internal static string MessagesCall(long fromSeq, long? toSeq = null) =>
+        string.Concat(
+            Name,
+            " ",
+            toSeq is { } upper
+                ? Continuation.Arguments(
+                    Continuation.Json("scope", SessionScope.Messages),
+                    Continuation.Json("fromSeq", fromSeq),
+                    Continuation.Json("toSeq", upper))
+                : Continuation.Arguments(
+                    Continuation.Json("scope", SessionScope.Messages),
+                    Continuation.Json("fromSeq", fromSeq)));
 
     private readonly ISessionStore? store;
 
