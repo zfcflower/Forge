@@ -4525,6 +4525,12 @@
   <data name="notifications.title.approval" feature="notifications" xml:space="preserve">
     <value>等待你的审批</value>
   </data>
+  <data name="notifications.title.turnDone" feature="notifications" xml:space="preserve">
+    <value>回合结束</value>
+  </data>
+  <data name="notifications.body.turnDone" feature="notifications" xml:space="preserve">
+    <value>{0} · 这一轮已经结束</value>
+  </data>
   <data name="notifications.title.turnFailed" feature="notifications" xml:space="preserve">
     <value>回合失败</value>
   </data>

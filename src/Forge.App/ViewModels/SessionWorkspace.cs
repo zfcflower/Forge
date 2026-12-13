@@ -2763,6 +2763,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     }
 
     /// <summary>
+    /// True when the turn that just ended did not finish on its own - it failed, or the user stopped it, and the transcript
+    /// carries the reason as its footnote. The shell reads it to tell that ending from the ordinary one: a failed turn already
+    /// announced itself in red, so the end-of-turn mark and toast belong to the other case only.
+    /// </summary>
+    public bool LastTurnFailed => lastTurnError is { IsEmpty: false };
+
+    /// <summary>
     /// The turn-start check (6.3). A rejected text is never lost: it goes back into an empty draft, else to the front of
     /// the queue. A session the store no longer has as active turns read-only in place; a merge conflict pauses the queue.
     /// </summary>

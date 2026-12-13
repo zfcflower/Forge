@@ -607,12 +607,7 @@ internal sealed partial class MainWindowViewModel
     /// </summary>
     private void OnAgentSessionTurnEnded(SessionWorkspaceViewModel session)
     {
-        if (!IsOnScreen(session))
-        {
-            session.HasUnread = true;
-            SetSessionUnread(session.SessionId, unread: true);
-        }
-
+        NoteTurnEndedForReader(session);
         SetTreeRunning(session.SessionId, false);
         _ = TouchRootAsync(session);
         RefreshTreeAgents();

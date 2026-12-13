@@ -20,6 +20,7 @@ parent: forge-app
 - **R7** 项目树的视口只由用户手势移动:展开/折叠、刷新、切换会话都不滚动列表,键盘移动选中把它带进视口。
 - **R8** 树的运行圆点跟着整棵子树:自己或任一后代在跑就亮,已完成的 agent 行由后代的运行盖过绿勾;会话起停、agent 树重建与整表刷新三处都重算。
 - **R9** 会话在问问题时,它的树行在名称前亮主题色问号,问号在未读点之前;事实只来自 `ApprovalQueue.Questions`。
+- **R10** 未读点是名称前的紫色圆点(`StatusUnreadBrush`),只在整轮结束时打、且只在用户没看那个会话时;子 agent 结束、回执都打不了。
 
 ## 全局搜索与命令面板
 
@@ -49,7 +50,7 @@ Cmd/Ctrl+P 三个入口之外没有第四种面板:一个覆盖层、五个来�
 - 树里的小箭头 12px;设置按钮是六齿齿轮(`IconGear`)。
 - **行盒 26px、行距 26px。** 名称块(`Border.tree-row-content`)24px + 上下各 1px 间隙 = 行盒(`Border.tree-row`)。行内任何固定高的东西必须 ≤24px:箭头按钮 `tree-chevron-button`、文件树整行点击靶 `tree-row-hit`、项目树行尾 22px 新建按钮(`Button.tree-plus`,不写会拿到 `Button.icon` 的 28px 下限)。左侧项目/会话行图标 12px(`FluentIcon`),Agent 行 14px;超长标题省略并挂全文 tooltip。
 - 活动会话行**的唯一底色来自 `IsActiveSession`**(行绑 `active-row`,`SurfaceSelectedBrush`),标签一切换它就跟着移;`ListBoxItem:selected` 不是第二个底色来源——视图把选中移到那一行(`ProjectTree.ActiveRowKey` → `ProjectView.SelectActiveRow`)。「已改动」树的 `active-row` 标编辑器里打开的那个文件。图标同源:会话气泡 `chat_sparkle`(标签与树同一枚),文件标签用文件树的 `document`,评论用 `comment_add`;`comment_mention`、`chat_arrow_back_down`/最深一级 `chat_lock` 成为前台时换实心变体,激活标签换 Filled 气泡;文件夹分闭合/打开,文件是带折角的纸张,规格节点用文件/文件夹图标。子 Agent 行与标题行不铺底色,其余见 `forge-app-ui`「工作台布局」。
-- 项目树行尾工具只有一枚图标(22px 按钮):常规对话与 worktree 行 `TreeIcons.ChatAdd`,项目行 `TreeIcons.OrganizationAdd`;会话行没有行尾按钮(整行即打开入口),有子 Agent(direct 子件)的会话行在气泡前的箭头里展开;状态圆点与子 Agent 行的状态标记同在一个 22px 槽里(圆心距行右缘 11px)。**运行圆点跟着整棵子树**:行在自己或任一后代在跑时都亮(`TreeNodeViewModel.ShowsRunningDot`,`MarkRunning`、`RefreshAgentTrees`、整表刷新三处重算),已完成的 agent 行由后代的运行盖过绿勾——树一折叠,只有截到根的祖先链都亮才看得出下面还在跑。守护:`tests/Forge.App.Tests/TreeRunningDotTests`。**问号跟着待决的问题卡**:`ask_user` 的卡进 `ApprovalQueue.Questions` 时,卡所属会话的行在名称前亮主题色问号(`IconQuestionCircle`,`row-question` 类;问号在未读点之前),卡被回答或撤回即灭;整表重建经 `IsSessionQuestion` 回填,壳只写变了的行。守护:`tests/Forge.App.Tests/TreeQuestionMarkTests`。树列表右内边距比左侧多 6px(`8,8,14,8`)。
+- 项目树行尾工具只有一枚图标(22px 按钮):常规对话与 worktree 行 `TreeIcons.ChatAdd`,项目行 `TreeIcons.OrganizationAdd`;会话行没有行尾按钮(整行即打开入口),有子 Agent(direct 子件)的会话行在气泡前的箭头里展开;状态圆点与子 Agent 行的状态标记同在一个 22px 槽里(圆心距行右缘 11px)。**运行圆点跟着整棵子树**:行在自己或任一后代在跑时都亮(`TreeNodeViewModel.ShowsRunningDot`,`MarkRunning`、`RefreshAgentTrees`、整表刷新三处重算),已完成的 agent 行由后代的运行盖过绿勾——树一折叠,只有截到根的祖先链都亮才看得出下面还在跑。守护:`tests/Forge.App.Tests/TreeRunningDotTests`。**问号跟着待决的问题卡**:`ask_user` 的卡进 `ApprovalQueue.Questions` 时,卡所属会话的行在名称前亮主题色问号(`IconQuestionCircle`,`row-question` 类;问号在未读点之前),卡被回答或撤回即灭;整表重建经 `IsSessionQuestion` 回填,壳只写变了的行。守护:`tests/Forge.App.Tests/TreeQuestionMarkTests`。**未读点属于整轮**:会话自己的这一轮结束时(根会话 `TurnCompleted`、用户驱动的 agent 会话同一条),用户没在看它才在名称前画一个 `StatusUnreadBrush` 圆点(标签标题仍是 `TabTitle` 的 `● ` 字形,树行不再把标记写进文字);子 agent 结束、回执落到运行中的一轮都不打点,只打整轮的结束。守护:`tests/Forge.App.Tests/TreeUnreadMarkTests`。树列表右内边距比左侧多 6px(`8,8,14,8`)。
 - 箭头是 Fluent `chevron_right`(`TreeChevronGeometry`,`PathIcon` 填充而非描边),折叠向右,展开转 90°(`FluentIcon.Rotated`);填充图标按 12px 画、在 10px 槽里左右各溢 1px。项目树箭头列再往右让一个面板内边距(6px)。
 - 缩进:每级 `IndentMarks.Step` = 箭头槽宽(`ChevronSlot` 10px)+ 箭头与图标间距(`IconGap` 6px)= 16px,行首统一让 `RowInset` 6px。没有箭头的 Agent 行按 `IndentMarks.IconIndent`(6 + 空 10px 箭头槽 + 6 = 22px)起算,子 Agent 行正好比所属会话行深一级。文件树同一套 Step。
 - 引导线:文件树与规格树在每个展开的文件夹下画一条 1px 竖线,对齐箭头中线、延伸到最后一个子孙行,画在名称块之外的缩进列上并跟着行盒拉伸。项目树不画(容器/会话/Agent 行统一用 `IndentMarks.Plain`:同样的 16px 进深、不带竖线)。行模型维护"祖先展开"位掩码,`IndentMarks.ForMask` 返回缓存数组,模板不分配;折叠/展开时递归刷新子孙的掩码。

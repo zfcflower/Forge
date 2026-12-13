@@ -277,6 +277,9 @@
       <SolidColorBrush x:Key="StatusWarningBrush" Color="#895503" />
       <SolidColorBrush x:Key="StatusErrorBrush" Color="#AD0707" />
       <SolidColorBrush x:Key="StatusInfoBrush" Color="#0F5FA8" />
+      <!-- The unread mark (a session whose whole turn ended while the reader was elsewhere): a purple of its own,
+           because "there is an answer you have not read" is neither a status of the run nor the brand. -->
+      <SolidColorBrush x:Key="StatusUnreadBrush" Color="#7A3FD4" />
       <!-- Warm emphasis, kept apart from StatusWarning so "已停止" never reads as "警告". At 4.99:1 it needs no
            decorative-placement exemption any more: it is readable as an icon too. -->
       <SolidColorBrush x:Key="AccentWarmBrush" Color="#9E6208" />
@@ -507,6 +510,7 @@
       <SolidColorBrush x:Key="StatusWarningBrush" Color="#E5BA7D" />
       <SolidColorBrush x:Key="StatusErrorBrush" Color="#F48771" />
       <SolidColorBrush x:Key="StatusInfoBrush" Color="#5FB3D9" />
+      <SolidColorBrush x:Key="StatusUnreadBrush" Color="#C4A0FF" />
       <SolidColorBrush x:Key="AccentWarmBrush" Color="#D9A65A" />
 
       <SolidColorBrush x:Key="FocusRingBrush" Color="#6FBCDF" />

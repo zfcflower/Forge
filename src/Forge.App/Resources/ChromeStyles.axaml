@@ -289,6 +289,12 @@
     <Setter Property="Fill" Value="{DynamicResource BrandActionBrush}" />
   </Style>
 
+  <!-- "A turn of this session ended while you were elsewhere": the one mark that is not a state of the run, so it wears a
+       colour of its own and not the brand the running dot uses. -->
+  <Style Selector="Ellipse.status-dot.unread">
+    <Setter Property="Fill" Value="{DynamicResource StatusUnreadBrush}" />
+  </Style>
+
   <Style Selector="Ellipse.status-dot.agent-queued">
     <Setter Property="Fill" Value="{DynamicResource TextMutedBrush}" />
   </Style>
