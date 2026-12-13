@@ -20,15 +20,12 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
     private const int SummaryLimit = 160;
 
     /// <summary>A result past this many lines (or characters) gets the "show all" toggle; a short one never needs it.</summary>
-    private const int ExpandableLines = 4;
 
     /// <summary>The keys a call's own file link is read from.</summary>
     private static readonly string[] PathKeys = ["file_path", "filePath", "path"];
 
     private string? targetPath;
     private bool argumentsRead;
-    private bool isResultExpanded;
-    private RelayCommand? toggleResultCommand;
     private RelayCommand? openArtifactCommand;
 
     /// <summary>The artifact the loop stored this result's full text in; empty when the tool answered within its own size.</summary>
@@ -138,58 +135,6 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
 
     /// <summary>The copy button's text: the whole result, not the cut one.</summary>
     public string CopyText => Result ?? string.Empty;
-
-    /// <summary>
-    /// A result long enough to be worth a taller view. Never a script's: its drawer lists the calls and the files it changed,
-    /// and the returned text scrolls in the output block, so there is nothing for the toggle to lift.
-    /// </summary>
-    public bool CanExpandResult
-    {
-        get
-        {
-            var text = Result;
-            if (text is null || IsScript)
-            {
-                return false;
-            }
-
-            if (text.Length > 400)
-            {
-                return true;
-            }
-
-            var lines = 0;
-            foreach (var character in text)
-            {
-                if (character == (char)10 && ++lines >= ExpandableLines)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-    }
-
-    public bool IsResultExpanded
-    {
-        get => isResultExpanded;
-        set
-        {
-            if (Set(ref isResultExpanded, value))
-            {
-                OnPropertyChanged(nameof(ResultMaxHeight));
-            }
-        }
-    }
-
-    /// <summary>
-    /// The cap on what a result lays out until the user asks for all of it: one screen's worth at most, so a chatty command
-    /// cannot push the rest of the transcript away. "Show all" drops the cap — the viewer then scrolls on its own.
-    /// </summary>
-    public double ResultMaxHeight => isResultExpanded ? double.PositiveInfinity : 200;
-
-    public RelayCommand ToggleResultCommand => toggleResultCommand ??= new RelayCommand(() => IsResultExpanded = !IsResultExpanded);
 
     /// <summary>
     /// Whether the row offers the stored full output: the result names an artifact (the loop spilled it) and the shell can open
@@ -364,7 +309,6 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
         OnPropertyChanged(nameof(IsRunning));
         OnPropertyChanged(nameof(IsAwaitingApproval));
         OnPropertyChanged(nameof(Result));
-        OnPropertyChanged(nameof(CanExpandResult));
         OnPropertyChanged(nameof(HasResult));
         RaiseReport();
         RaiseLiveText();

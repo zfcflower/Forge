@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.VisualTree;
 using Forge.Abstractions;
 using Forge.App.Localization;
@@ -150,4 +152,91 @@ public sealed class TurnBarDrawerTests
         Assert.Equal(4, bar.StepCount);
         Assert.Equal(selected.Index, bar.Steps[1].Index);
     }
+
+    /// <summary>A turn of two stages: a call, a narration, then another call - two bars in one round.</summary>
+    private static (TurnBarViewModel First, TurnBarViewModel Second) TwoStages()
+    {
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        var first = new ToolCall("t1", "read", """{"path":"a.cs"}""");
+        card.AddTool(first, At);
+        card.CompleteTool(first, new ToolResult([new Forge.Abstractions.TextBlock("ok")]), At.AddSeconds(1));
+        card.AppendText("halfway");
+        var second = new ToolCall("t2", "grep", """{"pattern":"x"}""");
+        card.AddTool(second, At.AddSeconds(2));
+        card.CompleteTool(second, new ToolResult([new Forge.Abstractions.TextBlock("ok")]), At.AddSeconds(3));
+
+        var bars = card.Blocks.OfType<TurnBarViewModel>().ToList();
+        Assert.Equal(2, bars.Count);
+        return (bars[0], bars[1]);
+    }
+
+    // forge-app-sessions/R21
+    [Fact]
+    public void Opening_a_segment_closes_the_drawer_another_segment_left_open()
+    {
+        var (first, second) = TwoStages();
+
+        first.Select(0, 1);
+        Assert.True(first.HasDrawer);
+
+        second.Select(0, 1);
+        Assert.True(second.HasDrawer);
+        Assert.False(first.HasDrawer);
+
+        // Closing the open one leaves nothing open, so the next click opens instead of toggling a closed drawer.
+        second.Close();
+        Assert.False(second.HasDrawer);
+    }
+
+    // forge-app-sessions/R21
+    [Fact]
+    public Task The_drawer_takes_forty_percent_of_the_transcript_and_its_grip_resizes_it() => SharedUi.RunAsync(() =>
+    {
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        var call = new ToolCall("t1", "read", """{"path":"a.cs"}""");
+        card.AddTool(call, At);
+        var longResult = string.Join(Environment.NewLine, Enumerable.Range(0, 200).Select(line => "line " + line));
+        card.CompleteTool(call, new ToolResult([new Forge.Abstractions.TextBlock(longResult)]), At.AddSeconds(1));
+        var bar = Assert.IsType<TurnBarViewModel>(card.LastBar);
+        bar.Select(0, 1);
+
+        var view = new TurnBarView { DataContext = bar };
+        var list = new ListBox { Height = 600, Items = { view } };
+        var window = new Window { Width = 900, Height = 700, Content = list };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window);
+
+            var drawer = Assert.Single(view.GetVisualDescendants().OfType<TurnBarDrawer>());
+            var body = drawer.FindControl<ScrollViewer>("DrawerBody");
+            Assert.NotNull(body);
+            var grip = drawer.FindControl<Border>("DrawerGrip");
+            Assert.NotNull(grip);
+
+            // 40% of the 600px transcript, not the old fixed 260: the panel never takes more than the reader can spare.
+            Assert.Equal(240, body!.MaxHeight, 1);
+            Assert.Equal(240, body.Bounds.Height, 1);
+
+            // Dragging the bottom grip up hands height back to the transcript; the ceiling still caps the other direction.
+            var at = grip!.TranslatePoint(new Point(grip.Bounds.Width / 2, grip.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseMove(at - new Vector(0, 100));
+            window.MouseUp(at - new Vector(0, 100), MouseButton.Left);
+            SharedUi.Settle(window);
+
+            Assert.Equal(140, body.Bounds.Height, 1);
+            Assert.True(body.MaxHeight <= 240);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        return Task.CompletedTask;
+    });
 }

@@ -1548,6 +1548,18 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         Owner?.RoundHeaderChanged();
     }
 
+    /// <summary>Closes every open segment drawer of this turn except <paramref name="except"/>.</summary>
+    internal void CloseDrawers(TurnBarViewModel? except)
+    {
+        foreach (var bar in bars)
+        {
+            if (!ReferenceEquals(bar, except))
+            {
+                bar.CloseIfOpen();
+            }
+        }
+    }
+
     public override void RefreshText()
     {
         OnPropertyChanged(nameof(Footnote));
@@ -1962,6 +1974,18 @@ internal sealed class TranscriptViewModel : ObservableObject
     /// nothing to re-read.
     /// </summary>
     internal void TickTurnClock() => current?.TickTurnClock();
+
+    /// <summary>
+    /// Closes every segment drawer of the transcript except <paramref name="except"/>: the open panel is one surface whatever
+    /// kind of step opened it, so opening another one moves it instead of stacking a second.
+    /// </summary>
+    internal void CloseDrawers(TurnBarViewModel? except)
+    {
+        foreach (var round in Rounds)
+        {
+            round.Card?.CloseDrawers(except);
+        }
+    }
 
     /// <summary>
     /// <c>probe/kimi-k2:high · 运行中 1m 20s</c>: the model running the round this transcript is on, and that round's own clock.

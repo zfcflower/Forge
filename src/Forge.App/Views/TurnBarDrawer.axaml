@@ -72,7 +72,10 @@
         </Grid>
       </Border>
 
-      <ScrollViewer MaxHeight="260"
+      <!-- The one scroll area of the panel: every block's text is drawn whole (no block keeps a viewer of its own), and the
+           ceiling is a share of the transcript's height rather than a fixed number of pixels - the drawer code-behind reads it
+           from the list it was opened in and the grip below the body lets the reader trade it against the transcript. -->
+      <ScrollViewer x:Name="DrawerBody"
                     Padding="10,8"
                     HorizontalScrollBarVisibility="Disabled"
                     VerticalScrollBarVisibility="Auto"
@@ -155,17 +158,13 @@
                       CornerRadius="{StaticResource RadiusSm}"
                       Padding="8,6">
                 <Grid RowDefinitions="Auto,Auto">
-                  <ScrollViewer MaxHeight="{Binding Selected.Tool.ResultMaxHeight}"
-                                HorizontalScrollBarVisibility="Disabled"
-                                VerticalScrollBarVisibility="Auto">
-                    <views:SelectableBlock Text="{Binding OutputText}"
-                                           TextWrapping="Wrap"
-                                           FontFamily="{DynamicResource FontMono}"
-                                           FontSize="11.5"
-                                           LineHeight="17"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           AutomationProperties.AutomationId="turn-bar-output" />
-                  </ScrollViewer>
+                  <views:SelectableBlock Text="{Binding OutputText}"
+                                         TextWrapping="Wrap"
+                                         FontFamily="{DynamicResource FontMono}"
+                                         FontSize="11.5"
+                                         LineHeight="17"
+                                         Foreground="{DynamicResource TextSecondaryBrush}"
+                                         AutomationProperties.AutomationId="turn-bar-output" />
                   <!-- The result's copy badge is the block's own corner: 8,6 padding plus the 1px border is the negative margin. -->
                   <views:CopyTextButton Grid.Row="1"
                                         Classes="corner-copy"
@@ -180,11 +179,6 @@
                 </Grid>
               </Border>
               <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Classes="link"
-                        IsVisible="{Binding Selected.Tool.CanExpandResult}"
-                        Command="{Binding Selected.Tool.ToggleResultCommand}"
-                        Content="{Binding [turn.expandAll], Source={x:Static loc:Loc.Instance}}"
-                        AutomationProperties.AutomationId="turn-bar-expand-result" />
                 <Button Classes="link"
                         IsVisible="{Binding Selected.Tool.HasArtifact}"
                         Command="{Binding Selected.Tool.OpenArtifactCommand}"
@@ -369,6 +363,22 @@
           </ItemsControl>
         </StackPanel>
       </ScrollViewer>
+      <!-- The grip: drag it down for more of the step, up to hand the height back to the transcript. It sits at the bottom
+           because the panel grows downwards out of the bar it belongs to. -->
+      <Border x:Name="DrawerGrip"
+              Height="7"
+              Background="{DynamicResource SurfaceSubtleBrush}"
+              BorderThickness="0,1,0,0"
+              BorderBrush="{DynamicResource BorderBrush}"
+              Cursor="SizeNorthSouth"
+              AutomationProperties.AutomationId="turn-bar-grip">
+        <Border Width="34"
+                Height="2"
+                CornerRadius="1"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Background="{DynamicResource BorderStrongBrush}" />
+      </Border>
     </StackPanel>
   </Border>
 </UserControl>
