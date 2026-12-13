@@ -592,6 +592,25 @@ internal sealed class AppComposition : IAsyncDisposable
             editorProblem = ShellStrings.DiagEditorServiceText(exception.Message);
         }
 
+        // A code project opened where this machine has no language server at all: completion, error marks, navigation and the
+        // five code-intelligence tools are silently missing, and nothing else in the shell says so. Raised after the window
+        // exists (the toast overlay resolves NotificationCenter.Current), so it is posted rather than shown inline.
+        if (editor is { } editorLayer)
+        {
+            // The editor's own composition, not `editorLayer.Languages`: that one is the global table (defaults + the user's
+            // global file + discovery), while a workspace's own `.forge/languages.json` — the file this toast tells the user to
+            // write — is composed per workspace. Asked of the pool without its cache, because the pool keeps a workspace's table
+            // once it has one: warming it here would hide the file written in answer to this very toast until a restart.
+            // Fire-and-forget after the window exists, because the toast overlay resolves NotificationCenter.Current; the hint
+            // logs and says nothing rather than throwing into an unawaited task.
+            Dispatcher.UIThread.Post(
+                () => _ = LanguageServerStartupHint.NotifyIfMissingAsync(
+                    notifications,
+                    editorLayer.Sessions,
+                    paths.WorkspaceDirectory),
+                DispatcherPriority.Background);
+        }
+
         // 6. Providers: the stored definitions, the encrypted secret store behind them and the credential resolvers.
         var httpClient = ProviderHttpClient.Create(network);
         var metadataHttpClient = ProviderHttpClient.CreateCompressed(network);

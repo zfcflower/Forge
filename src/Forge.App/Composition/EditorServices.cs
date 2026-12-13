@@ -81,38 +81,29 @@ internal sealed class EditorServices : IAsyncDisposable
         var discoveredSnapshot = discovered;
         var globalErrors = new HashSet<string>(languages.LoadErrors, StringComparer.Ordinal);
 
+        // One composition for every caller: the pool caches it per workspace, the startup hint asks the same function
+        // through ComposeRegistryAsync and gets the file as it is now.
+        ValueTask<LanguageRegistry> ResolveLanguages(string workspace, CancellationToken ct) =>
+            ResolveWorkspaceLanguagesAsync(workspace, discoveredSnapshot, globalErrors, ct);
+
         // Server state, window/logMessage and stderr land in the app log: without them a server that never loads a project
         // or exits during the handshake leaves the editor silently without diagnostics and nothing to diagnose it from.
         var pool = new LanguageSessionPool(languages, new LanguageSessionPoolOptions
         {
             Log = static message => AppLogs.Editor.ZLogInformation($"lsp {message}"),
-            RegistryForWorkspace = async (workspace, ct) =>
-            {
-                var loaded = await LanguageRegistry.LoadAsync(workspace, ct: ct).ConfigureAwait(false);
-                var workspaceOnlyErrors = loaded.LoadErrors.Where(err => !globalErrors.Contains(err)).ToArray();
-                if (workspaceOnlyErrors.Length > 0)
-                {
-                    var workspaceErrors = string.Join(Environment.NewLine, workspaceOnlyErrors);
-                    var key = "lsp-config:" + workspace;
-                    Dispatcher.UIThread.Post(
-                        () => NotificationCenter.Current?.Notify(
-                            NotificationLevel.Warning,
-                            InspectorStrings.FilesLspConfigTitleText(),
-                            LocText.Literal(workspaceErrors),
-                            key),
-                        DispatcherPriority.Background);
-                }
-
-                return loaded.WithDiscoveredServers(discoveredSnapshot);
-            },
+            RegistryForWorkspace = ResolveLanguages,
         });
-        // A configured server that cannot start is replaced by the discovered one; that is news the user did not ask for, so a
-        // toast tells them once (a repeat of the same sentence collapses into one toast).
+        // A discovered server that cannot start is replaced by the one the user configured; the user has to know the server
+        // they asked for is now the one running, so a toast says it once (a repeat of the same sentence collapses into one).
         pool.ServerFellBack += static (_, fallback) =>
             NotificationCenter.Current?.Notify(
                 NotificationLevel.Warning,
                 InspectorStrings.FilesLspFallbackTitleText(),
-                InspectorStrings.FilesLspFallbackBodyText(                    LocText.Literal(fallback.LanguageId),                     LocText.Literal(fallback.FailedCommand),                     LocText.Literal(fallback.Reason.Length == 0 ? "?" : fallback.Reason.Split('\n')[0].Trim()),                     LocText.Literal(fallback.UsedCommand),                     LocText.Literal(fallback.UsedOrigin ?? "?")),
+                InspectorStrings.FilesLspFallbackBodyText(
+                    LocText.Literal(fallback.LanguageId),
+                    LocText.Literal(fallback.FailedCommand),
+                    LocText.Literal(fallback.Reason.Length == 0 ? "?" : fallback.Reason.Split('\n')[0].Trim()),
+                    LocText.Literal(fallback.UsedCommand)),
                 "lsp-fallback:" + fallback.LanguageId);
 
         // A languages.json that does not parse (or names a server wrongly) is reported once, after the window exists.
@@ -140,5 +131,34 @@ internal sealed class EditorServices : IAsyncDisposable
 
         disposed = true;
         await sessions.DisposeAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Loads <paramref name="workspace"/>'s own <c>.forge/languages.json</c> over the global table and appends the servers
+    /// discovery found, reporting the errors that only this workspace's file contributed. No caching here: the pool caches
+    /// the result per workspace, and the startup hint deliberately does not.
+    /// </summary>
+    private static async ValueTask<LanguageRegistry> ResolveWorkspaceLanguagesAsync(
+        string workspace,
+        IReadOnlyList<DiscoveredLanguageServer> discovered,
+        HashSet<string> globalErrors,
+        CancellationToken ct)
+    {
+        var loaded = await LanguageRegistry.LoadAsync(workspace, ct: ct).ConfigureAwait(false);
+        var workspaceOnlyErrors = loaded.LoadErrors.Where(err => !globalErrors.Contains(err)).ToArray();
+        if (workspaceOnlyErrors.Length > 0)
+        {
+            var workspaceErrors = string.Join(Environment.NewLine, workspaceOnlyErrors);
+            var key = "lsp-config:" + workspace;
+            Dispatcher.UIThread.Post(
+                () => NotificationCenter.Current?.Notify(
+                    NotificationLevel.Warning,
+                    InspectorStrings.FilesLspConfigTitleText(),
+                    LocText.Literal(workspaceErrors),
+                    key),
+                DispatcherPriority.Background);
+        }
+
+        return loaded.WithDiscoveredServers(discovered);
     }
 }

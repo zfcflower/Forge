@@ -16,6 +16,7 @@ parent: forge-app
 - **R3** 文件页与产物页是同一组的固定页签,正文里不再有按钮条。(manual)
 - **R4** TODO 面板只读,改变状态只发生在 agent 的 `todo` 调用里。(manual)
 - **R5** 面板只删用户自己加的条目(`TodoOrigin.User`),计划里的条目没有删除入口。
+- **R6** 启动工作区按其 `.forge/languages.json` 合出的语言表里没有任何语言的服务程序(`Server` 或 `Fallback.Server`)在本机存在、且根目录是项目文件时,启动发一条 key 为 `lsp-missing` 的 Warning 提示;其余情况不提示。该表由服务器池按它的路径归一化合出,但**不写**池的工作区缓存,所以提示之后写的配置在下一次打开文件即生效;合成时该文件自身的解析错误也在启动时报出。
 
 ## 全局搜索与命令面板
 
@@ -132,16 +133,16 @@ Cmd/Ctrl+P 三个入口之外没有第四种面板:一个覆盖层、五个来�
 
 超过 2000 条只列前 2000 条并明说已截断。
 
-**顶部横幅与 Toast。** 随文件长期成立的状态(没有语言服务器、配置的服务器起不来)是编辑器顶部的横幅(`LspBanner`,可关闭,关闭按"种类:语言"在本次运行内记住);一次性事件(改用发现的服务器、`languages.json` 有误)是 Toast(`EditorServices` 订阅 `ServerFellBack` 与 `LoadErrors`)。
+**顶部横幅与 Toast。** 随文件长期成立的状态(没有语言服务器、服务器起不来)是编辑器顶部的横幅(`LspBanner`,可关闭,关闭按"种类:语言"在本次运行内记住);一次性事件(改用配置的服务器、`languages.json` 有误)是 Toast(`EditorServices` 订阅 `ServerFellBack` 与 `LoadErrors`)。**启动工作区的语言表里没有一个在本机存在的服务程序、而根目录是代码项目时,启动即一条 Toast**(`LanguageServerStartupHint`,key `lsp-missing`):判据是**语言表里有没有哪个语言的服务命令在本机解析得到**(`LanguageServerProcess.ResolveExecutable`),不是"语言表里有没有语言写着服务器",也不是"发现结果是否为空"。内置 C# 条目无论装没装都写着服务器——那是编辑器知道该找什么的方式,所以按"写着服务器"判定会让这条提示在没装 roslyn 的默认机器上永不出现,正是它要覆盖的那台;反过来,用户自己在 `languages.json` 写的服务器并没有被"发现",却完全能用,`ServerOrigin` 也答不了。两条都只能问磁盘。**读的是哪个语言表**:`EditorServices` 合成的那一份——内置默认 + 全局 `languages.json` + **该工作区的 `.forge/languages.json`** + 发现的服务器,与编辑器、五个代码智能工具拿到的是同一张表;只读全局表会让按这条提示写好工作区配置的用户每次启动都再收到同一句假话。这一份**不经服务器池的缓存**取:池在首次使用后保存某工作区的表、只在关闭工作区时丢弃,提示若把它填上,用户按提示写好的配置要等到重启才生效——所以提示与池共用同一个合成函数,池负责缓存,提示不负责。**回退也算**:发现的那个起不来时,后面那个用户配置的服务器是 `LanguageDefinition.Fallback`,服务器池会用它启动,所以它解析得到就没有缺口——只数 `Server` 会把一台有可用回退的机器报成没有服务器。判定"项目文件"用 `RepoMapTool.IsBuildEntry` 同一张名单,只看工作区根目录一层——不为一条提示在启动时走整棵树;非项目目录不发,因为那种目录本来就不需要服务器。
 
 **更多语言交互。** 签名提示(编辑器视图内的浮层——与悬停卡片同一个 `Canvas` 画布体系,`Popup` 的实现在本机不显示——按光标矩形贴在光标**上方**,夹在视图内,上方放不下才翻到下方;一次列出服务器给的全部重载,激活行用选中底色 + 2px 品牌色左条并展开该行文档,当前参数加粗加下划线;点击行或按 ↑/↓ 只移动高亮与文档,不改文本,`Esc` 关闭;行数超过 260px 才滚动)、符号高亮(`EditorDocumentHighlightRenderer`)、格式化(Shift+Alt+F 与菜单,有选区且服务器支持时只格式化选区,作为一次编辑应用)、工作区符号搜索(Ctrl+T:向本工作区所有支持的服务器请求,轮流取一行合并,全部失败而至少一台报错时状态行可见)、补全项的 `resolve` 预取与迟到的附加编辑;协议见 `forge-editor`「更多能力」,防抖与上限见 Docs/06。无能力时不发请求,自动发起的(签名提示、高亮)失败静默。
 
 语言交互边界:原生补全窗口、诊断波浪线、悬停卡片(Markdown 渲染 + 转到定义/查找引用)、语义叠加、引用列表与 F12/Ctrl(或 Cmd)点击定义跳转。声明不支持 `insert/replace` 之外的 item defaults;异步结果须验证文档、版本、会话与绑定代次,分离视图取消请求;跨文件定义沿源文件的工作区与固定评审会话打开,显式无所属会话不得回退到活动会话。
 
-**语言服务器来源。** 除 `languages.json` 显式配置外,启动时自动检测本机已装的语言服务器(`Forge.Editor.Languages.LanguageServerDiscovery`):PATH 上的已知命令、VS Code / Cursor 的扩展目录(含 C# 扩展里的 Roslyn LSP、`.roslyn` 同名片与 OmniSharp)与安装目录自带的 JSON/CSS/HTML 服务。检测有界且离线,不下载、不安装、不探测;命令表、层叠与"用户配置优先"见 `forge-editor`「自己装的语言服务器」「用户配置优先」。App 侧多这三条:
+**语言服务器来源。** 除 `languages.json` 显式配置外,启动时自动检测本机已装的语言服务器(`Forge.Editor.Languages.LanguageServerDiscovery`):PATH 上的已知命令、VS Code / Cursor 的扩展目录(含 C# 扩展里的 Roslyn LSP、`.roslyn` 同名片与 OmniSharp)与安装目录自带的 JSON/CSS/HTML 服务。检测有界且离线,不下载、不安装、不探测;命令表、层叠与"发现优先,用户配置兜底"见 `forge-editor`「自己装的语言服务器」「发现优先,用户配置兜底」。App 侧多这三条:
 - 安装目录按三种布局展开(根、`resources/app`、`<版本>/resources/app`);每个扩展最多看 32 个版本(按版本号取最新),不存在的目录直接跳过。
 - 带注释的 JSON 用独立的 `jsonc` 语言(`.jsonc`、`tsconfig.json`/`jsconfig.json`/`devcontainer.json`,以及 `.vscode` 目录下的任意 `.json`;判定顺序是精确文件名 → `.vscode` 路径段 → 最长扩展名),否则 JSON 服务器把注释当错误。TypeScript 带 `initializationOptions.tsserver.path`,来源依次是服务器同级的 npm 全局 `node_modules`、npm prefix、编辑器安装目录自带的 `typescript`;找不到就不带选项,让工作区自己的 TypeScript 生效。
-- 不使用 Pylance。命中后静默使用,并在编辑器状态行写明"语言服务:<服务器名>(来源)"(启动器被隐藏时取实际被启动的文件名);仍找不到时提示里说明已查过 PATH 与 VS Code 扩展/安装目录。
+- 不使用 Pylance。命中后静默使用,并在编辑器状态行写明"语言服务:<服务器名>(来源)"(启动器被隐藏时取实际被启动的文件名);仍找不到时提示里说明已查过 PATH、npm 全局安装目录与 VS Code 扩展/安装目录。
 
 **诊断的两条来源与 Roslyn 的加载前提。** 推取两条链路、`window.workDoneProgress`/`workspace.diagnostics.refreshSupport` 的声明与 Roslyn 的 `solution/open`/`project/open` 见 `forge-editor`「诊断:推送与拉取」「客户端持有的服务器设置」(不发则 `.cs` 停在"杂项文件",没有诊断、悬停与跳转)。App 侧:支持拉取的服务器由编辑器在视图绑定、编辑防抖 500ms 与 `workspace/diagnostic/refresh` 时主动拉取,结果写回会话诊断存储后走与推送同一条渲染/重放链路;首次拉取可能早于项目加载被丢弃,打开后还有一次延时重拉;服务器用 `$/progress` 报告加载时状态行显示"正在加载项目"。
 

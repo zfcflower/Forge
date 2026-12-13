@@ -79,7 +79,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
     public event EventHandler<LanguageSession>? SessionClosed;
 
     /// <summary>
-    /// The server the user configured for a language could not start, so the discovered one serves it instead. Raised outside
+    /// The server discovered for a language could not start, so the one the user configured serves it instead. Raised outside
     /// the pool's lock, once per session start.
     /// </summary>
     public event EventHandler<ServerFallbackEventArgs>? ServerFellBack;
@@ -121,10 +121,26 @@ public sealed class LanguageSessionPool : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// The workspace-specific registry (including its <c>.forge/languages.json</c>) as composed, without touching the cache.
+    /// A caller that must see the file as it is now asks this: the cache lives for as long as the workspace is open, so a
+    /// config written while it runs is invisible to <see cref="GetRegistryAsync"/>. The path is normalized here, so no caller
+    /// can ask about a directory spelled one way while the editor uses another.
+    /// </summary>
+    public async ValueTask<LanguageRegistry> ComposeRegistryAsync(string? workspacePath, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(workspacePath) || _options.RegistryForWorkspace is not { } resolver)
+        {
+            return Registry;
+        }
+
+        return await resolver(NormalizeWorkspace(workspacePath), ct).ConfigureAwait(false);
+    }
+
     /// <summary>Resolves and caches the workspace-specific registry (including its <c>.forge/languages.json</c>).</summary>
     public async ValueTask<LanguageRegistry> GetRegistryAsync(string? workspacePath, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(workspacePath) || _options.RegistryForWorkspace is not { } resolver)
+        if (string.IsNullOrWhiteSpace(workspacePath) || _options.RegistryForWorkspace is null)
         {
             return Registry;
         }
@@ -138,7 +154,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
             }
         }
 
-        var resolved = await resolver(normalized, ct).ConfigureAwait(false);
+        var resolved = await ComposeRegistryAsync(normalized, ct).ConfigureAwait(false);
         lock (_gate)
         {
             if (_disposed == 0)
@@ -193,11 +209,11 @@ public sealed class LanguageSessionPool : IAsyncDisposable
                 !(fallback.Server.Command == language.Server.Command && fallback.Server.Arguments.SequenceEqual(language.Server.Arguments)))
             {
                 var (failed, reason) = _lastFailure ?? (language.Server.Command, string.Empty);
-                _options.Log?.Invoke($"configured server '{failed}' for {language.Id} did not start ({reason}); using '{fallback.Server!.Command}'");
+                _options.Log?.Invoke($"discovered server '{failed}' for {language.Id} did not start ({reason}); using the configured '{fallback.Server!.Command}'");
                 session = await StartAsync(fallback, key.Workspace, ct).ConfigureAwait(false);
                 if (session is not null)
                 {
-                    fellBack = new ServerFallbackEventArgs(language.Id, failed, fallback.Server.Command, fallback.ServerOrigin, reason);
+                    fellBack = new ServerFallbackEventArgs(language.Id, failed, fallback.Server.Command, reason);
                 }
             }
 
@@ -649,16 +665,14 @@ public sealed class LanguageSessionPool : IAsyncDisposable
     }
 }
 
-/// <summary>A configured language server did not start and a discovered one took its place.</summary>
-public sealed class ServerFallbackEventArgs(string languageId, string failedCommand, string usedCommand, string? usedOrigin, string reason) : EventArgs
+/// <summary>A discovered language server did not start and the one the user configured took its place.</summary>
+public sealed class ServerFallbackEventArgs(string languageId, string failedCommand, string usedCommand, string reason) : EventArgs
 {
     public string LanguageId { get; } = languageId;
 
     public string FailedCommand { get; } = failedCommand;
 
     public string UsedCommand { get; } = usedCommand;
-
-    public string? UsedOrigin { get; } = usedOrigin;
 
     public string Reason { get; } = reason;
 }

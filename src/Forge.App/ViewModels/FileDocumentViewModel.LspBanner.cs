@@ -47,7 +47,7 @@ internal sealed partial class FileDocumentViewModel
         var hint = LanguageServerHints.ForPath(Path);
         if (language?.Server is { } server && hint is not null && !ServerExists(server.Command))
         {
-            // The server is named (the built-in C# one, or the user's) but is not on this machine: say how to get it.
+            // The server is named (the built-in C# one, a discovered one, or the user's) but is not on this machine: say how to get it.
             key = "missing:" + hint.LanguageId;
             banner = InspectorStrings.FilesLspBannerMissingText(LocText.Literal(hint.DisplayName), LocText.Literal(hint.Install));
         }

@@ -7,8 +7,9 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// Who serves a language when the user's languages.json and the servers found on the machine disagree: what the user wrote
-/// comes first, and the discovered server only fills in what they did not say or what does not start.
+/// Who serves a language when the user's languages.json and the servers found on the machine disagree: the discovered server
+/// serves it, because that is the one that exists here, and the user's own choice waits behind it as the fallback. What the
+/// user wrote still decides everything else it can — files, settings, and a disabled entry stays gone.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class LanguageConfigurationTests : IDisposable
@@ -50,28 +51,32 @@ public sealed class LanguageConfigurationTests : IDisposable
     }
 
     [Fact]
-    public async Task A_server_the_user_names_is_used_first_and_the_discovered_one_waits_as_its_fallback()
+    public async Task A_server_the_user_names_waits_behind_the_discovered_one_as_its_fallback()
     {
         var registry = await LoadAsync("""{"javascript":{"server":{"command":"mine","args":["--x"]}}}""");
 
         var javascript = registry.GetById("javascript")!;
 
-        Assert.Equal("mine", javascript.Server!.Command);
-        Assert.Null(javascript.ServerOrigin);
-        Assert.Equal("good-ls", javascript.Fallback!.Server!.Command);
-        Assert.Equal("PATH", javascript.Fallback.ServerOrigin);
+        // forge-editor「发现优先,用户配置兜底」: the server that exists on this machine serves the language; the one the user
+        // named runs when the discovered one cannot start, so the choice is kept rather than lost.
+        Assert.Equal("good-ls", javascript.Server!.Command);
+        Assert.Equal("PATH", javascript.ServerOrigin);
+        Assert.Equal("mine", javascript.Fallback!.Server!.Command);
+        Assert.Equal(["--x"], javascript.Fallback.Server.Arguments);
+        Assert.Null(javascript.Fallback.ServerOrigin);
         // Which files the language covers still comes from discovery: the user named a server, not the language's extensions.
         Assert.Equal("javascript", registry.DetectByPath(@"C:\src\a.js")?.Id);
         Assert.Equal("JavaScript", javascript.DisplayName);
     }
 
     [Fact]
-    public async Task No_server_stays_no_server_and_a_disabled_language_stays_gone()
+    public async Task A_null_server_leaves_nothing_to_fall_back_to_and_a_disabled_language_stays_gone()
     {
         var none = await LoadAsync("""{"javascript":{"server":null,"extensions":[".js"]}}""");
         var disabled = await LoadAsync("""{"javascript":{"disabled":true}}""");
 
-        Assert.Null(none.GetById("javascript")!.Server);
+        // "server": null says there is nothing to fall back to; it does not outrank a server that is installed here.
+        Assert.Equal("good-ls", none.GetById("javascript")!.Server!.Command);
         Assert.Null(none.GetById("javascript")!.Fallback);
         Assert.Null(disabled.GetById("javascript"));
     }
@@ -86,12 +91,20 @@ public sealed class LanguageConfigurationTests : IDisposable
     }
 
     [Fact]
-    public async Task A_configured_server_that_cannot_start_is_replaced_by_the_discovered_one_with_a_notice()
+    public async Task A_discovered_server_that_cannot_start_is_replaced_by_the_configured_one_with_a_notice()
     {
-        var registry = await LoadAsync("""{"javascript":{"server":{"command":"missing-ls"}}}""");
+        // forge-editor「发现优先,用户配置兜底」 seen from the pool: the discovered server is the one that runs, and when it does
+        // not come up the user's own choice takes over rather than the file being left without a server.
+        var path = Path.Combine(root, "languages.json");
+        File.WriteAllText(path, """{"javascript":{"server":{"command":"mine"}}}""");
+        var registry = (await LanguageRegistry.LoadAsync(null, path, TestContext.Current.CancellationToken))
+            .WithDiscoveredServers(
+            [
+                new DiscoveredLanguageServer("javascript", [".js"], [], LanguageServerConfig.Create("broken-ls", "--stdio"), "PATH")
+            ]);
         var server = new ScriptedServer();
         var previous = LanguageServerProcess.DefaultFactory;
-        LanguageServerProcess.DefaultFactory = (launch, _) => launch.Command == "missing-ls" ? new MissingProcess(launch) : new ScriptedProcess(server);
+        LanguageServerProcess.DefaultFactory = (launch, _) => launch.Command == "broken-ls" ? new MissingProcess(launch) : new ScriptedProcess(server);
         try
         {
             await using var pool = new LanguageSessionPool(registry);
@@ -100,9 +113,9 @@ public sealed class LanguageConfigurationTests : IDisposable
 
             var session = await pool.GetSessionAsync("javascript", root, TestContext.Current.CancellationToken);
 
-            Assert.Equal("good-ls", session!.Launch.Command);
-            Assert.Equal("PATH", session.Options.ServerOrigin);
-            Assert.Equal(("javascript", "missing-ls", "good-ls", "PATH"), (notice!.LanguageId, notice.FailedCommand, notice.UsedCommand, notice.UsedOrigin));
+            Assert.Equal("mine", session!.Launch.Command);
+            Assert.Null(session.Options.ServerOrigin);
+            Assert.Equal(("javascript", "broken-ls", "mine"), (notice!.LanguageId, notice.FailedCommand, notice.UsedCommand));
         }
         finally
         {

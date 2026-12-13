@@ -37,13 +37,60 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     {
         var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
         {
-            ProcessFactory = (_, _) => new FakeProcess(server),
+            ProcessFactory = (launch, _) => new FakeProcess(server, launch.Command),
         });
         return (CodeIntelligenceTools.Create(pool, () => ToolOptions.Default), server, pool);
     }
 
     private static ITool Tool(IReadOnlyList<ITool> tools, string name) =>
         tools.Single(tool => tool.Definition.Name == name);
+
+    /// <summary>
+    /// Two languages with a server each, resolved through the same <c>languages.json</c> loader the app uses, with one fake
+    /// server per language so a test can tell which session a request came from. An optional third language is appended to
+    /// the config last but sorts first by id (<c>bash</c> before <c>csharp</c>), which is what lets an ordering test tell "the
+    /// smallest id with a server" apart from "the first one the dictionary happens to enumerate" — the loader seeds
+    /// <c>csharp</c> first, so pairing only those two would make both orders agree.
+    /// <para><paramref name="notInstalled"/> names the commands whose process fails to start, the way a machine without that
+    /// executable does; every other command starts its fake server.</para>
+    /// </summary>
+    private static async Task<(IReadOnlyList<ITool> Tools, LanguageSessionPool Pool)> StartTwoLanguagesAsync(
+        FakeLspServer csharp,
+        FakeLspServer typeScript,
+        FakeLspServer? bash = null,
+        IReadOnlyCollection<string>? notInstalled = null)
+    {
+        var home = TempDirectories.Create("forge-code-intel-langs-");
+        try
+        {
+            var config = Path.Combine(home, LanguageRegistry.ConfigFileName);
+            var bashEntry = bash is null ? string.Empty : ",\"bash\":{\"server\":{\"command\":\"fake-bash\",\"args\":[\"--stdio\"]}}";
+            await File.WriteAllTextAsync(
+                config,
+                """{"csharp":{"server":{"command":"fake-csharp","args":["--stdio"]}},"typescript":{"server":{"command":"fake-ts","args":["--stdio"]}}"""
+                + bashEntry + "}",
+                TestContext.Current.CancellationToken);
+            var registry = await LanguageRegistry.LoadAsync(
+                workspacePath: null,
+                userConfigPath: config,
+                TestContext.Current.CancellationToken);
+            var missing = notInstalled ?? [];
+            var pool = new LanguageSessionPool(registry, new LanguageSessionPoolOptions
+            {
+                ProcessFactory = (launch, _) => launch.Command switch
+                {
+                    "fake-ts" => new FakeProcess(typeScript, launch.Command, !missing.Contains(launch.Command)),
+                    "fake-bash" => new FakeProcess(bash!, launch.Command, !missing.Contains(launch.Command)),
+                    _ => new FakeProcess(csharp, launch.Command, !missing.Contains(launch.Command)),
+                },
+            });
+            return (CodeIntelligenceTools.Create(pool, () => ToolOptions.Default), pool);
+        }
+        finally
+        {
+            TempDirectories.Delete(home);
+        }
+    }
 
     private static ToolContext Context(string workspace) => new("session", workspace);
 
@@ -194,6 +241,428 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         Assert.Matches(@"\[--- \d+ more not shown · narrow the question ---\]$", cut.Content.ReplaceLineEndings("\n"));
         Assert.DoesNotContain("more not shown", whole.Content, StringComparison.Ordinal);
         Assert.False(server.Requests.Count == 0);
+    }
+
+    [Fact]
+    public async Task Find_references_reports_a_server_without_references_provider_instead_of_no_references()
+    {
+        // forge-app-agents/R8: an undeclared capability comes back from the client as an empty list, and rendering that as
+        // "no references" states something false about the code. The answer must name the missing capability.
+        Make("caller.cs", "class C\n{\n    void M() { Use(); }\n}\n");
+        using var server = new FakeLspServer { WithoutCapabilities = ["referencesProvider"] };
+        var (tools, _, pool) = await StartAsync(server);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_references").InvokeAsync(
+            new ToolCall("call", "find_references", """{"path":"caller.cs","line":3,"symbol":"Use"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            "find_references: the csharp language server does not implement textDocument/references, "
+            + "so it cannot list what uses 'Use'.",
+            result.Content);
+        Assert.DoesNotContain("no references", result.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/references");
+    }
+
+    [Fact]
+    public async Task Goto_definition_reports_a_server_without_definition_provider_instead_of_no_definition()
+    {
+        // forge-app-agents/R8: "no definition found" from a server that was never asked is the false statement this rule
+        // forbids; the answer names what the server does not implement.
+        Make("caller.cs", "class C\n{\n    void M() { Compute(1); }\n}\n");
+        using var server = new FakeLspServer { WithoutCapabilities = ["definitionProvider"] };
+        var (tools, _, pool) = await StartAsync(server);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "goto_definition").InvokeAsync(
+            new ToolCall("call", "goto_definition", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            "goto_definition: the csharp language server does not implement textDocument/definition, "
+            + "so it cannot say where 'Compute' is defined.",
+            result.Content);
+        Assert.DoesNotContain("no definition found", result.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/definition");
+    }
+
+    [Fact]
+    public async Task File_outline_reports_a_server_without_document_symbol_provider_instead_of_no_symbols()
+    {
+        // forge-app-agents/R8: an outline of "no symbols" is a claim about the file; a server without
+        // textDocument/documentSymbol never made one.
+        Make("shape.cs", "class C { }\n");
+        using var server = new FakeLspServer { WithoutCapabilities = ["documentSymbolProvider"] };
+        var (tools, _, pool) = await StartAsync(server);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "file_outline").InvokeAsync(
+            new ToolCall("call", "file_outline", """{"path":"shape.cs"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            "file_outline: the csharp language server does not implement textDocument/documentSymbol, "
+            + "so it cannot outline 'shape.cs'.",
+            result.Content);
+        Assert.DoesNotContain("no symbols", result.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/documentSymbol");
+    }
+
+    [Fact]
+    public async Task Hover_reports_a_server_without_hover_provider_instead_of_no_hover_information()
+    {
+        // forge-app-agents/R8: the fourth document tool. "no hover information" from a server that never declared
+        // hoverProvider reads as "this symbol has no signature", which is the same false statement about the code.
+        Make("caller.cs", "class C\n{\n    void M() { Compute(1); }\n}\n");
+        using var server = new FakeLspServer { WithoutCapabilities = ["hoverProvider"] };
+        var (tools, _, pool) = await StartAsync(server);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "hover").InvokeAsync(
+            new ToolCall("call", "hover", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            "hover: the csharp language server does not implement textDocument/hover, so it cannot say what 'Compute' is.",
+            result.Content);
+        Assert.DoesNotContain("no hover information", result.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/hover");
+    }
+
+    [Fact]
+    public async Task Find_symbol_with_an_explicit_language_asks_that_languages_server()
+    {
+        // forge-app-agents/R9: one language answers per call, and `language` is what picks it. Both servers are real fakes, so
+        // the assertion is about which process received the request, not about the answer's wording.
+        using var csharp = new FakeLspServer();
+        using var typeScript = new FakeLspServer
+        {
+            WorkspaceSymbols = "[{\"name\":\"Member\",\"kind\":6,\"containerName\":\"Holder\",\"location\":{\"uri\":\"file:///p/symbols.ts\","
+                + "\"range\":{\"start\":{\"line\":3,\"character\":2},\"end\":{\"line\":3,\"character\":8}}}}]",
+        };
+        var (tools, pool) = await StartTwoLanguagesAsync(csharp, typeScript);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_symbol").InvokeAsync(
+            new ToolCall("call", "find_symbol", """{"query":"Member","language":"typescript"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+
+        // The request went out exactly once, to the typescript server, and the other server was never started.
+        Assert.Contains(typeScript.Requests, request => request.Method == "workspace/symbol");
+        Assert.DoesNotContain(csharp.Requests, request => request.Method == "workspace/symbol");
+        Assert.DoesNotContain(csharp.Requests, request => request.Method == "initialize");
+    }
+
+    [Fact]
+    public async Task Find_symbol_defaults_to_the_first_language_id_that_has_a_server()
+    {
+        // forge-app-agents/R9: the omitted `language` picks the smallest id among the languages with a server - an ordering
+        // fact, not whatever order the registry's dictionary happened to enumerate in. `bash` is configured last but sorts
+        // before `csharp`, so an implementation that skipped the ordering would ask csharp and fail this test.
+        using var csharp = new FakeLspServer();
+        using var typeScript = new FakeLspServer();
+        using var bash = new FakeLspServer();
+        var (tools, pool) = await StartTwoLanguagesAsync(csharp, typeScript, bash);
+        await using var _ = pool;
+
+        await Tool(tools, "find_symbol").InvokeAsync(
+            new ToolCall("call", "find_symbol", """{"query":"Member"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.Contains(bash.Requests, request => request.Method == "workspace/symbol");
+        Assert.DoesNotContain(csharp.Requests, request => request.Method == "initialize");
+        Assert.DoesNotContain(typeScript.Requests, request => request.Method == "initialize");
+    }
+
+    [Fact]
+    public async Task Find_symbol_does_not_offer_a_language_whose_server_it_just_failed_to_start()
+    {
+        // The default walked past csharp because its server would not start; naming it under "Also served here" would send
+        // the caller on a round trip that returns the sentence the default already ruled it out with.
+        using var csharp = new FakeLspServer();
+        using var typeScript = new FakeLspServer();
+        var (tools, pool) = await StartTwoLanguagesAsync(csharp, typeScript, notInstalled: ["fake-csharp"]);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_symbol").InvokeAsync(
+            new ToolCall("call", "find_symbol", """{"query":"Missing"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(
+            "no declaration of 'Missing' in this workspace, as the typescript language server sees it: it may index only the "
+            + "projects it loaded; `grep` for the name as a fallback.\n"
+            + "[--- from typescript ---]",
+            result.Content.ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public async Task Find_symbol_without_a_language_falls_through_to_the_next_server_that_starts()
+    {
+        // forge-app-agents/R9: which executables this machine has is not something the caller can know, so the default walks
+        // the candidates in id order instead of stopping at the first one that is merely configured. On a machine that only
+        // has the TypeScript server installed, answering "the C# server did not start" would hide the server that would have
+        // answered the question.
+        using var csharp = new FakeLspServer();
+        using var typeScript = new FakeLspServer
+        {
+            WorkspaceSymbols = "[{\"name\":\"Member\",\"kind\":6,\"containerName\":\"Holder\",\"location\":{\"uri\":\"file:///p/symbols.ts\","
+                + "\"range\":{\"start\":{\"line\":3,\"character\":2},\"end\":{\"line\":3,\"character\":8}}}}]",
+        };
+        var (tools, pool) = await StartTwoLanguagesAsync(csharp, typeScript, notInstalled: ["fake-csharp"]);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_symbol").InvokeAsync(
+            new ToolCall("call", "find_symbol", """{"query":"Member"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(
+            "/p/symbols.ts:4:3 method Member (in Holder)\n[--- from typescript ---]",
+            result.Content.ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public async Task Find_symbol_says_every_server_it_tried_when_none_of_them_starts()
+    {
+        // The default walked several candidates and none came up: the answer names each command, because "a language server
+        // could not be started" without them leaves the caller unable to tell which executable is missing.
+        using var csharp = new FakeLspServer();
+        using var typeScript = new FakeLspServer();
+        var (tools, pool) = await StartTwoLanguagesAsync(csharp, typeScript, notInstalled: ["fake-csharp", "fake-ts"]);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_symbol").InvokeAsync(
+            new ToolCall("call", "find_symbol", """{"query":"Member"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            "no language server in this workspace could be started, so a symbol cannot be found by name. "
+            + "Tried: csharp (fake-csharp), typescript (fake-ts). `grep` for the name, or install one and check .forge/languages.json.",
+            result.Content);
+    }
+
+    [Fact]
+    public async Task Find_symbol_reads_a_blank_language_as_not_given()
+    {
+        // forge-io/R4, and forge-app-agents/R9: a model that fills an unused optional string with "" or "   " is saying
+        // nothing. OptionalString only answers null for an absent key or JSON null, so a blank must take the same default
+        // path as an omitted property instead of the argument error - otherwise the one mistake this repo already ruled on
+        // turns the call into an error that names ids the model never meant to pass.
+        using var csharp = new FakeLspServer
+        {
+            WorkspaceSymbols = "[{\"name\":\"Member\",\"kind\":6,\"containerName\":\"Holder\",\"location\":{\"uri\":\"file:///p/symbols.cs\","
+                + "\"range\":{\"start\":{\"line\":1,\"character\":20},\"end\":{\"line\":1,\"character\":26}}}}]",
+        };
+        using var typeScript = new FakeLspServer();
+        var (tools, pool) = await StartTwoLanguagesAsync(csharp, typeScript);
+        await using var _ = pool;
+
+        // The answer the omitted form gives: the csharp server's match, attributed because two languages have a server.
+        const string Expected = "/p/symbols.cs:2:21 method Member (in Holder)\n[--- from csharp ---]";
+
+        foreach (var arguments in new[]
+                 {
+                     """{"query":"Member"}""",
+                     """{"query":"Member","language":""}""",
+                     """{"query":"Member","language":"   "}""",
+                 })
+        {
+            var result = await Tool(tools, "find_symbol").InvokeAsync(
+                new ToolCall("call", "find_symbol", arguments),
+                Context(workspace),
+                TestContext.Current.CancellationToken);
+
+            Assert.False(result.IsError, $"{arguments} → {result.Content}");
+            Assert.Equal(Expected, result.Content.ReplaceLineEndings("\n"));
+        }
+
+        // Every one of the three asked the default language, and none of them was turned into an argument error.
+        Assert.Equal(3, csharp.Requests.Count(request => request.Method == "workspace/symbol"));
+        Assert.DoesNotContain(typeScript.Requests, request => request.Method == "initialize");
+    }
+
+    [Fact]
+    public async Task Find_symbol_trims_the_language_id_the_way_it_trims_the_query()
+    {
+        // forge-app-agents/R9: a value the model padded with whitespace names the same language. Comparing it untrimmed would
+        // answer "not a language with a server" for an id that is right there - an error about formatting, not about the
+        // workspace.
+        using var csharp = new FakeLspServer();
+        using var typeScript = new FakeLspServer
+        {
+            WorkspaceSymbols = "[{\"name\":\"Member\",\"kind\":6,\"containerName\":\"Holder\",\"location\":{\"uri\":\"file:///p/symbols.ts\","
+                + "\"range\":{\"start\":{\"line\":3,\"character\":2},\"end\":{\"line\":3,\"character\":8}}}}]",
+        };
+        var (tools, pool) = await StartTwoLanguagesAsync(csharp, typeScript);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_symbol").InvokeAsync(
+            new ToolCall("call", "find_symbol", """{"query":"Member","language":" typescript "}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(
+            "/p/symbols.ts:4:3 method Member (in Holder)\n[--- from typescript ---]",
+            result.Content.ReplaceLineEndings("\n"));
+        Assert.DoesNotContain(csharp.Requests, request => request.Method == "initialize");
+    }
+
+    [Fact]
+    public async Task Find_symbol_with_an_unknown_language_is_an_argument_error_listing_the_ids_that_have_a_server()
+    {
+        // forge-app-agents/R9: the error is how the model learns the values the property takes, so it lists them.
+        using var csharp = new FakeLspServer();
+        using var typeScript = new FakeLspServer();
+        var (tools, pool) = await StartTwoLanguagesAsync(csharp, typeScript);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_symbol").InvokeAsync(
+            new ToolCall("call", "find_symbol", """{"query":"Member","language":"cobol"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            "find_symbol: 'cobol' is not a language with a server in this workspace; the ids that have one are "
+            + "csharp, typescript. Omit 'language' to ask the first of them.",
+            result.Content);
+        Assert.DoesNotContain(csharp.Requests, request => request.Method == "initialize");
+        Assert.DoesNotContain(typeScript.Requests, request => request.Method == "initialize");
+    }
+
+    [Fact]
+    public async Task Find_symbol_names_the_language_that_answered_when_the_workspace_has_several_servers()
+    {
+        // forge-app-agents/R9: with more than one server in the workspace, a result the model cannot attribute reads as the
+        // workspace's answer; the trailing fact says whose it is. The single-server case asserts the opposite in
+        // Find_symbol_reports_the_container_and_keeps_the_full_first_answer, whose exact content has no such line.
+        using var csharp = new FakeLspServer
+        {
+            WorkspaceSymbols = "[{\"name\":\"Member\",\"kind\":6,\"containerName\":\"Holder\",\"location\":{\"uri\":\"file:///p/symbols.cs\","
+                + "\"range\":{\"start\":{\"line\":1,\"character\":20},\"end\":{\"line\":1,\"character\":26}}}}]",
+        };
+        using var typeScript = new FakeLspServer();
+        var (tools, pool) = await StartTwoLanguagesAsync(csharp, typeScript);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_symbol").InvokeAsync(
+            new ToolCall("call", "find_symbol", """{"query":"Member","language":"csharp"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(
+            [
+                "/p/symbols.cs:2:21 method Member (in Holder)",
+                "[--- from csharp ---]",
+            ],
+            result.Content.ReplaceLineEndings("\n").Split('\n'));
+    }
+
+    [Fact]
+    public async Task Find_symbol_names_the_missing_capability_and_offers_the_other_languages()
+    {
+        // forge-app-agents/R8/R9: a server that never declared workspace/symbol has not looked for anything, so the answer
+        // says so and points at the servers that might - passing `language` is the only way to ask them.
+        using var csharp = new FakeLspServer { WithoutCapabilities = ["workspaceSymbolProvider"] };
+        using var typeScript = new FakeLspServer();
+        var (tools, pool) = await StartTwoLanguagesAsync(csharp, typeScript);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_symbol").InvokeAsync(
+            new ToolCall("call", "find_symbol", """{"query":"Member"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            "find_symbol: the csharp language server does not implement workspace/symbol, so it cannot find a symbol by name. "
+            + "Also served here: typescript; pass `language` to ask one of them.",
+            result.Content);
+        Assert.DoesNotContain(csharp.Requests, request => request.Method == "workspace/symbol");
+    }
+
+    [Fact]
+    public async Task Find_symbol_an_empty_answer_names_the_server_that_gave_it_and_the_ones_left_to_ask()
+    {
+        // forge-app-agents/R9: silence from one server is not silence from the workspace, and the grep fallback stays.
+        using var csharp = new FakeLspServer();
+        using var typeScript = new FakeLspServer();
+        var (tools, pool) = await StartTwoLanguagesAsync(csharp, typeScript);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_symbol").InvokeAsync(
+            new ToolCall("call", "find_symbol", """{"query":"Missing"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(
+            "no declaration of 'Missing' in this workspace, as the csharp language server sees it: it may index only the "
+            + "projects it loaded; `grep` for the name as a fallback. Also served here: typescript; pass `language` to ask one of them.\n"
+            + "[--- from csharp ---]",
+            result.Content.ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public async Task Find_references_says_the_declaration_was_included_when_the_answer_is_empty()
+    {
+        // The request carries includeDeclaration: true, so an empty answer must not claim that "a symbol that is only declared
+        // has none" - the declaration was asked for and included. The description says the same, so a model does not read the
+        // list as uses only and miss the declaration in its own line count.
+        Make("caller.cs", "class C\n{\n    void M() { Use(); }\n}\n");
+        using var server = new FakeLspServer();
+        var (tools, _, pool) = await StartAsync(server);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_references").InvokeAsync(
+            new ToolCall("call", "find_references", """{"path":"caller.cs","line":3,"symbol":"Use"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(
+            "no references to 'Use' at caller.cs:3:16, and the declaration itself was included in the request. "
+            + "The server answers only for a symbol it has bound; `find_symbol` or `grep` may still locate it.",
+            result.Content);
+
+        var description = Tool(tools, "find_references").Definition.Description;
+        Assert.Contains("includeDeclaration: true", description, StringComparison.Ordinal);
+        Assert.DoesNotContain("A symbol that is only declared has none.", description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task No_tool_description_promises_find_symbol_a_workspace_wide_search()
+    {
+        // forge-app-agents/R9: find_symbol asks one language server, so file_outline's and goto_definition's pointers at it
+        // ("for a name across the workspace", "searches by name across the workspace") sent the model to a tool that answers
+        // for another language with an empty list it would read as "no such symbol".
+        using var server = new FakeLspServer();
+        var (tools, _, pool) = await StartAsync(server);
+        await using var _ = pool;
+
+        Assert.All(
+            tools,
+            tool => Assert.DoesNotContain("across the workspace", tool.Definition.Description, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -563,6 +1032,12 @@ public sealed class CodeIntelligenceToolTests : IDisposable
             _ = Task.Run(RunAsync);
         }
 
+        /// <summary>
+        /// The capability names this server leaves out of its <c>initialize</c> answer, so a test can pin what a tool says when
+        /// the request it was about to send is one the server never implemented.
+        /// </summary>
+        public IReadOnlyList<string> WithoutCapabilities { get; init; } = [];
+
         public Func<string, string>? DefinitionResult { get; init; }
 
         /// <summary>The <c>textDocument/hover</c> result, as the server would send it; null means "nothing to say here".</summary>
@@ -676,7 +1151,27 @@ public sealed class CodeIntelligenceToolTests : IDisposable
             switch (method)
             {
                 case "initialize":
-                    return """{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":2,"hoverProvider":true,"documentSymbolProvider":true,"definitionProvider":true,"referencesProvider":true,"workspaceSymbolProvider":true}}""";
+                {
+                    // The full set, minus whatever the test withheld: a server that never declared a capability is exactly the
+                    // one whose requests come back empty, so withholding is how a test says "this server cannot do it".
+                    var capabilities = new (string Name, string Json)[]
+                    {
+                        ("positionEncoding", "\"positionEncoding\":\"utf-16\""),
+                        ("textDocumentSync", "\"textDocumentSync\":2"),
+                        ("hoverProvider", "\"hoverProvider\":true"),
+                        ("documentSymbolProvider", "\"documentSymbolProvider\":true"),
+                        ("definitionProvider", "\"definitionProvider\":true"),
+                        ("referencesProvider", "\"referencesProvider\":true"),
+                        ("workspaceSymbolProvider", "\"workspaceSymbolProvider\":true"),
+                    };
+                    return "{\"capabilities\":{"
+                        + string.Join(
+                            ',',
+                            capabilities
+                                .Where(capability => !WithoutCapabilities.Contains(capability.Name, StringComparer.Ordinal))
+                                .Select(capability => capability.Json))
+                        + "}}";
+                }
                 case "textDocument/documentSymbol":
                     return DocumentSymbols;
                 case "workspace/symbol":
@@ -743,7 +1238,9 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     /// <summary>The server processes of these tests never run: the fake above stands in for the stream pair.</summary>
-    private sealed class FakeProcess(FakeLspServer server) : LanguageServerProcess(new LanguageServerLaunch("scripted"))
+    /// <param name="installed">False makes the start fail the way a machine without that executable does.</param>
+    private sealed class FakeProcess(FakeLspServer server, string command, bool installed = true)
+        : LanguageServerProcess(new LanguageServerLaunch(command))
     {
         private bool running;
 
@@ -751,6 +1248,11 @@ public sealed class CodeIntelligenceToolTests : IDisposable
 
         public override ProcessStreams Start()
         {
+            if (!installed)
+            {
+                throw new LanguageServerNotFoundException(command);
+            }
+
             running = true;
             return server.Connect();
         }

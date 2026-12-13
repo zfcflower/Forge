@@ -2691,7 +2691,7 @@
     <value>语言服务不可用：{0}</value>
   </data>
   <data name="files.editorLsp.none" feature="inspector" xml:space="preserve">
-    <value>此文件没有可用的语言服务器：已检查 PATH、VS Code/Cursor 的扩展与安装目录，未找到该语言的服务器，也没有在 languages.json 里配置。Forge 不会自动下载或安装语言服务器。</value>
+    <value>此文件没有可用的语言服务器：已检查 PATH、npm 全局安装目录、VS Code/Cursor 的扩展与安装目录，未找到该语言的服务器，也没有在 languages.json 里配置。Forge 不会自动下载或安装语言服务器。</value>
   </data>
   <data name="files.editorLsp.noResponse" feature="inspector" xml:space="preserve">
     <value>语言服务器没有响应。</value>
@@ -2904,10 +2904,10 @@
     <value>重新加载</value>
   </data>
   <data name="files.lsp.fallback.title" feature="inspector" xml:space="preserve">
-    <value>已改用发现的语言服务器</value>
+    <value>已改用配置的语言服务器</value>
   </data>
   <data name="files.lsp.fallback.body" feature="inspector" xml:space="preserve">
-    <value>languages.json 里为 {0} 配置的服务器 {1} 无法启动（{2}），已改用 {3}（来源：{4}）。</value>
+    <value>为 {0} 发现的服务器 {1} 无法启动（{2}），改用 {3}。</value>
   </data>
   <data name="files.lsp.config.title" feature="inspector" xml:space="preserve">
     <value>languages.json 有误</value>
@@ -4581,6 +4581,12 @@
   </data>
   <data name="notifications.title.editorFailed" feature="notifications" xml:space="preserve">
     <value>编辑器操作失败</value>
+  </data>
+  <data name="notifications.title.lspMissing" feature="notifications" xml:space="preserve">
+    <value>未找到语言服务器</value>
+  </data>
+  <data name="notifications.body.lspMissing" feature="notifications" xml:space="preserve">
+    <value>这是一个代码项目，但本机没有安装任何语言服务器，因此补全、错误标记、转到定义与代码智能工具在这里都不起作用。请在 .forge/languages.json 里指定一个，或安装一个已知的服务器（例如 C# 用 csharp-ls、Python 用 pyright-langserver、Go 用 gopls、Rust 用 rust-analyzer）。</value>
   </data>
   <data name="notifications.title.artifactMissing" feature="notifications" xml:space="preserve">
     <value>完整输出已不存在</value>
