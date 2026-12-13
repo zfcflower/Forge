@@ -241,6 +241,7 @@ internal static class TranscriptReplay
         var spanOpeners = new int[ends.Length];
         var rowAt = 0;
         var spanOpened = false;
+        transcript.BeginReplay();
         foreach (var stored in messages)
         {
             while (rowAt < ends.Length && ends[rowAt].LastSeq < stored.Seq)
@@ -279,6 +280,7 @@ internal static class TranscriptReplay
         }
 
         // The page closes on its own last message: a call whose result the window cut off keeps a length inside its turn.
+        transcript.EndReplay();
         transcript.EndTurn(null, null, messages.Count > 0 ? messages[^1].At : null, replayed: true);
 
         // Every replayed card gets the live shape's stages, stored step list or not: adjacent bars are one stage, empty ones

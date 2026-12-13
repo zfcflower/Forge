@@ -134,7 +134,6 @@ internal sealed class UserMessageViewModel : TranscriptItemViewModel, ICopyableT
 
         Round = round;
         OnPropertyChanged(nameof(RoundText));
-        OnPropertyChanged(nameof(MetaText));
     }
 
     /// <summary>How long after the previous user message this one arrived; null for the first round of the transcript.</summary>
@@ -149,21 +148,11 @@ internal sealed class UserMessageViewModel : TranscriptItemViewModel, ICopyableT
     /// </summary>
     public string? RoundText => Round is { } round ? SessionStrings.UserTurnRound(round) : null;
 
-    /// <summary>
-    /// The rest of the meta line: <c> · 12 分钟后 · 12:30:45</c> under the round marker, or the bare clock when there is
-    /// none. The gap segment is omitted for the first round; the clock is the round's local start time, derived on every
-    /// read so a language switch re-renders it.
-    /// </summary>
-    public string MetaText => (Round.HasValue ? " · " : string.Empty)
-        + (GapSincePrevious is { } gap ? SessionStrings.TurnUserGap(TextFormat.Elapsed(gap)) + " · " : string.Empty)
-        + Time;
-
     string ICopyableText.CopyText => Text;
 
     public override void RefreshText()
     {
         OnPropertyChanged(nameof(RoundText));
-        OnPropertyChanged(nameof(MetaText));
         foreach (var file in Files)
         {
             file.RefreshText();
@@ -538,6 +527,12 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     private readonly Dictionary<string, TurnBarViewModel> callBars = new(StringComparer.Ordinal);
 
     /// <summary>
+    /// Whether this card is being built from stored messages: each bar then keeps the reasoning view its message produced and
+    /// the stored steps claim them back, so a segment gets its own words instead of an empty step. A live card never tracks them.
+    /// </summary>
+    internal bool IsReplay { get; set; }
+
+    /// <summary>
     /// This turn's steps as the stored row records them (see <see cref="TurnStepsJson"/>): filled at the turn's end, empty
     /// for a turn that ran no step at all. The metrics recorder reads it; nothing else does.
     /// </summary>
@@ -901,8 +896,10 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     /// <summary>
     /// Rebuilds the turn's bars from the step list its metrics row stored. The replay built one bar per run of tool calls
     /// with the moments it saw (the page has no live clock), so the stored lengths replace them here: a tool step keeps the
-    /// row its own message produced, and a reasoning step is restored with its duration but no text — reasoning is still not
-    /// stored, and a bar must not invent one. A row from before the column keeps the bars the replay built and no steps.
+    /// row its own message produced, and a reasoning step takes back the view the replay built from its stored text. Each
+    /// stored step names the segment it sat in, so a turn that reasoned, spoke and then reasoned again comes back with both
+    /// stretches in the segments they were drawn in — the order the messages alone imply would put the first one after
+    /// the narration. A row from before the segment key keeps the bars the replay built and the order they imply.
     /// </summary>
     private void SeedReplaySteps(string? json)
     {
@@ -924,56 +921,38 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
             bar.ClearSteps();
         }
 
-        var pending = new List<TurnStepRecord>();
-        TurnBarViewModel? current = null;
-        foreach (var record in records)
+        var staged = HasStages(records);
+        var plan = staged ? PlanByStage(records) : PlanBySequence(records);
+
+        // A row from before the segment key places its steps the way the messages imply, which is not always the bar the replay
+        // drew the reasoning in - the words still belong to the step, so they are claimed in the replay's own order.
+        var views = staged ? null : new List<TurnThinkingViewModel>();
+        if (views is not null)
         {
-            if (record.Kind == TurnStepKind.Tool)
+            foreach (var bar in bars)
             {
-                // A call whose row the replay never built (a dropped message) still holds its place: it joins the bar its
-                // own start would have opened, and the run's thinking before it must not be dropped with it.
-                var bar = callBars.TryGetValue(record.CallId, out var known)
-                    ? known
-                    : current ?? bars[0];
-                if (bar is null)
+                if (bar.ReplayThinking is { } own)
                 {
-                    continue;
+                    views.AddRange(own);
                 }
-
-                current = bar;
-                foreach (var thinking in pending)
-                {
-                    AddReplayedThinking(bar, thinking);
-                }
-
-                pending.Clear();
-                if (!finishedRows.TryGetValue(record.CallId, out var row))
-                {
-                    continue;
-                }
-
-                var step = new TurnStepViewModel(0, row, startedAt);
-                step.Replay(
-                    startedAt + TimeSpan.FromMilliseconds(record.StartMs),
-                    startedAt + TimeSpan.FromMilliseconds(record.EndMs),
-                    record.Status);
-                bar.Add(step);
-            }
-            else
-            {
-                pending.Add(record);
             }
         }
 
-        if (current is not null)
+        var claimed = 0;
+        foreach (var bar in bars)
         {
-            foreach (var thinking in pending)
+            if (plan.TryGetValue(bar, out var group))
             {
-                AddReplayedThinking(current, thinking);
+                SeedBar(bar, group, views ?? bar.ReplayThinking ?? [], ref claimed);
+                claimed = 0;
             }
         }
 
+        // The bars nothing landed in are what the replay cut and the live turn did not: CollapseReplayBars drops them, merges
+        // the ones that touched and re-issues the stage numbers.
         CollapseReplayBars();
+
+        // The live turn's numbers no longer fit: segments merged and empty ones are gone, so the card re-issues them.
         var index = 0;
         var stage = 0;
         foreach (var bar in bars)
@@ -986,6 +965,172 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
 
             bar.RaiseHeader();
         }
+    }
+
+    /// <summary>Whether the row told us which segment each step sat in, or predates that key.</summary>
+    private static bool HasStages(IReadOnlyList<TurnStepRecord> records)
+    {
+        foreach (var record in records)
+        {
+            if (record.Stage > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// A stored step belongs to the segment its row names: records are grouped by that number and each bar takes the group of
+    /// the segment it was drawn in. A group whose first call the page still carries pins its bar exactly; a group with no call
+    /// left (a segment of nothing but reasoning) takes the next bar no other group claimed, which is where the replay put it.
+    /// </summary>
+    private Dictionary<TurnBarViewModel, List<TurnStepRecord>> PlanByStage(IReadOnlyList<TurnStepRecord> records)
+    {
+        var groups = new List<(int Stage, List<TurnStepRecord> Records)>();
+        var byStage = new Dictionary<int, List<TurnStepRecord>>();
+        foreach (var record in records)
+        {
+            if (!byStage.TryGetValue(record.Stage, out var group))
+            {
+                byStage[record.Stage] = group = [];
+                groups.Add((record.Stage, group));
+            }
+
+            group.Add(record);
+        }
+
+        // Groups follow the order the steps were stored in, which is the order the live turn drew them.
+        groups.Sort((left, right) => left.Stage.CompareTo(right.Stage));
+        var plan = new Dictionary<TurnBarViewModel, List<TurnStepRecord>>(bars.Count, ReferenceEqualityComparer.Instance);
+        var next = 0;
+        foreach (var (_, group) in groups)
+        {
+            var bar = BarOfKnownCall(group);
+            if (bar is null || plan.ContainsKey(bar))
+            {
+                while (next < bars.Count && plan.ContainsKey(bars[next]))
+                {
+                    next++;
+                }
+
+                bar = next < bars.Count ? bars[next] : null;
+            }
+
+            if (bar is not null)
+            {
+                plan[bar] = group;
+            }
+        }
+
+        return plan;
+    }
+
+    /// <summary>The bar a stored call was drawn in, when the page still carries a row for it.</summary>
+    private TurnBarViewModel? BarOfKnownCall(IReadOnlyList<TurnStepRecord> group)
+    {
+        foreach (var record in group)
+        {
+            if (record.Kind == TurnStepKind.Tool && callBars.TryGetValue(record.CallId, out var bar))
+            {
+                return bar;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The fallback for a row written before the segment key existed: the segments are re-derived from the messages, so a step
+    /// joins the bar of the next call it precedes — the one the replay drew it in before it knew better. A reasoning step that
+    /// follows every call of the turn stays in the last one's bar.
+    /// </summary>
+    private Dictionary<TurnBarViewModel, List<TurnStepRecord>> PlanBySequence(IReadOnlyList<TurnStepRecord> records)
+    {
+        var plan = new Dictionary<TurnBarViewModel, List<TurnStepRecord>>(bars.Count, ReferenceEqualityComparer.Instance);
+        List<TurnStepRecord>? pending = null;
+        TurnBarViewModel? current = null;
+        foreach (var record in records)
+        {
+            if (record.Kind != TurnStepKind.Tool)
+            {
+                (pending ??= []).Add(record);
+                continue;
+            }
+
+            // A call whose row the replay never built (a dropped message) still holds its place: it joins the bar its own
+            // start would have opened, and the reasoning before it must not be dropped with it.
+            var bar = callBars.TryGetValue(record.CallId, out var known) ? known : current ?? bars[0];
+            if (bar is null)
+            {
+                continue;
+            }
+
+            current = bar;
+            if (pending is not null)
+            {
+                Group(plan, bar).AddRange(pending);
+                pending = null;
+            }
+
+            Group(plan, bar).Add(record);
+        }
+
+        if (current is not null && pending is not null)
+        {
+            Group(plan, current).AddRange(pending);
+        }
+
+        return plan;
+    }
+
+    private static List<TurnStepRecord> Group(Dictionary<TurnBarViewModel, List<TurnStepRecord>> plan, TurnBarViewModel bar)
+    {
+        if (!plan.TryGetValue(bar, out var group))
+        {
+            plan[bar] = group = [];
+        }
+
+        return group;
+    }
+
+    /// <summary>
+    /// Puts one segment's stored steps on its bar, in the stored order. A reasoning step takes back the view the replay built
+    /// for it when that view is still unclaimed - its text came from the message store, not from <c>steps_json</c> - and gets an
+    /// empty one only when the segment has more reasoning than the page showed.
+    /// </summary>
+    private void SeedBar(
+        TurnBarViewModel bar,
+        List<TurnStepRecord> group,
+        IReadOnlyList<TurnThinkingViewModel> views,
+        ref int claimed)
+    {
+        foreach (var record in group)
+        {
+            if (record.Kind == TurnStepKind.Tool)
+            {
+                if (finishedRows.TryGetValue(record.CallId, out var row))
+                {
+                    bar.Add(ReplayStep(new TurnStepViewModel(0, row, startedAt), record));
+                }
+
+                continue;
+            }
+
+            var view = claimed < views.Count ? views[claimed] : new TurnThinkingViewModel();
+            claimed++;
+            bar.Add(ReplayStep(new TurnStepViewModel(0, view, startedAt), record));
+        }
+    }
+
+    private TurnStepViewModel ReplayStep(TurnStepViewModel step, TurnStepRecord record)
+    {
+        step.Replay(
+            startedAt + TimeSpan.FromMilliseconds(record.StartMs),
+            startedAt + TimeSpan.FromMilliseconds(record.EndMs),
+            record.Status);
+        return step;
     }
 
     /// <summary>
@@ -1027,18 +1172,6 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
             // The rows the replay already inserted no longer match the card's blocks: put them back in place.
             Owner?.BlocksRebuilt(this);
         }
-    }
-
-    /// <summary>A reasoning step of a replayed turn: its length came back, its words did not (they were never stored).</summary>
-    private void AddReplayedThinking(TurnBarViewModel bar, TurnStepRecord record)
-    {
-        var thinking = new TurnThinkingViewModel();
-        var step = new TurnStepViewModel(0, thinking, startedAt);
-        step.Replay(
-            startedAt + TimeSpan.FromMilliseconds(record.StartMs),
-            startedAt + TimeSpan.FromMilliseconds(record.EndMs),
-            record.Status);
-        bar.Add(step);
     }
 
     /// <summary>
@@ -1112,6 +1245,13 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
             SealText();
             openThinking = new TurnThinkingViewModel();
             var bar = OpenBar();
+            if (IsReplay)
+            {
+                // A reopened turn rebuilds its steps from the metrics row a moment later; that row carries no reasoning
+                // text (only messages do), so the view built here from the stored message is what its segment must get back.
+                bar.KeepReplayThinking(openThinking);
+            }
+
             var step = new TurnStepViewModel(steps.Count + 1, openThinking, at ?? DateTimeOffset.Now);
             steps.Add(step);
             bar.Add(step);
@@ -1648,6 +1788,22 @@ internal sealed class TranscriptViewModel : ObservableObject
     private bool pendingThinkingStamped;
     private TurnCardViewModel? current;
 
+    /// <summary>
+    /// Set while <see cref="TranscriptReplay.Apply"/> draws a stored page: the card it opens then knows it is a replay, so the
+    /// reasoning views the messages produce stay reachable by the segment the metrics row puts them in. Cleared before the
+    /// live turns that follow the restore, which never track them.
+    /// </summary>
+    private bool replaying;
+
+    /// <summary>Marks every card the following <see cref="BeginTurn"/> opens as replayed; see <see cref="TranscriptReplay.Apply"/>.</summary>
+    internal void BeginReplay() => replaying = true;
+
+    /// <summary>
+    /// Ends a replay. The pairing and closing that follow the stored messages open no card, so the flag only has to cover the
+    /// message loop; a live turn after the restore must not collect reasoning views nothing will ever read.
+    /// </summary>
+    internal void EndReplay() => replaying = false;
+
     private TranscriptSegmentCollection? segments;
     private int round;
 
@@ -1928,7 +2084,7 @@ internal sealed class TranscriptViewModel : ObservableObject
         }
 
         round++;
-        var card = new TurnCardViewModel(round, at);
+        var card = new TurnCardViewModel(round, at) { IsReplay = replaying };
         // A sub-agent's card can be begun anywhere - by a tool row, by the first streamed delta, by a usage flush - so
         // the model that runs the turn is stamped here, through the one hook every creation path shares. The root sets
         // none: its own turn flow names the composer's choice at the moment it began.

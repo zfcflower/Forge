@@ -1,4 +1,5 @@
 ﻿using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using Forge.App.Localization;
 using Forge.Core.Storage;
@@ -195,8 +196,6 @@ internal sealed class TurnStepViewModel : ObservableObject
 
     public bool IsThinking => Kind == TurnStepKind.Thinking;
 
-    public bool IsTool => Kind == TurnStepKind.Tool;
-
     /// <summary>A tool that answered cleanly: the cluster row's green dot and bar.</summary>
     public bool IsSuccessful => Kind == TurnStepKind.Tool && !IsError;
 
@@ -246,8 +245,10 @@ internal sealed class TurnMetaViewModel : TurnBlockViewModel
         {
             var message = Card.UserMessage;
             var head = message is { HasRound: true } ? message.RoundText + " · " : string.Empty;
+            // The gap is a wall-clock distance, not a step's length: it wears the elapsed format ("12 分 00 秒后"), never the
+            // bar's three-tier step one, which would print a twelve-minute pause as "720.0s".
             var gap = message is { GapSincePrevious: { } since }
-                ? SessionStrings.TurnUserGap(TurnBarText.Duration(since)) + " · "
+                ? SessionStrings.TurnUserGap(TextFormat.Elapsed(since)) + " · "
                 : string.Empty;
             var clock = message is { } at ? at.Time + " · " : string.Empty;
             return head + gap + clock + Card.BarMetaText;
@@ -332,6 +333,12 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
             steps.Add(step);
         }
 
+        if (other.replayThinking is { } moved)
+        {
+            (replayThinking ??= []).AddRange(moved);
+            other.replayThinking = null;
+        }
+
         other.steps.Clear();
         RaiseHeader();
     }
@@ -339,6 +346,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     internal void ClearSteps()
     {
         steps.Clear();
+        header = default;
         stageName = null;
         clusterSteps.Clear();
         selected = null;
@@ -346,6 +354,18 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         RaiseHeader();
         RaiseDrawer();
     }
+
+    /// <summary>
+    /// A reasoning view this bar drew while a replay was reading the stored messages, kept until the stored steps claim it:
+    /// <c>steps_json</c> carries the lengths and segments but never the words, and the message store carries the words.
+    /// </summary>
+    private List<TurnThinkingViewModel>? replayThinking;
+
+    /// <summary>Replay only: the reasoning this bar drew, in the order the messages gave it.</summary>
+    internal IReadOnlyList<TurnThinkingViewModel>? ReplayThinking => replayThinking;
+
+    /// <summary>Replay only: keeps the reasoning the messages produced so the stored steps can take it back.</summary>
+    internal void KeepReplayThinking(TurnThinkingViewModel thinking) => (replayThinking ??= []).Add(thinking);
 
     public int StepCount => steps.Count;
 
@@ -484,9 +504,13 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
 
     public string ArgumentsText => Selected?.Tool?.Arguments ?? string.Empty;
 
-    /// <summary>The live tail of a running call, or the result text it returned; empty when neither exists yet.</summary>
+    /// <summary>
+    /// The live tail of a running call, or what the tool itself said once it returned; empty when neither exists yet. A
+    /// finished result's harness blocks (a script's calls ledger, a command's changed files) sit in their own sections of the
+    /// drawer, so the output never prints them twice.
+    /// </summary>
     public string OutputText => Selected?.Tool is { } tool
-        ? tool.IsRunning ? tool.LiveOutputText : tool.Result ?? string.Empty
+        ? tool.IsRunning ? tool.LiveOutputText : tool.OutputBody
         : string.Empty;
 
     public bool HasOutput => OutputText.Length > 0;
@@ -566,9 +590,6 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
 
     public RelayCommand BackCommand => backCommand ??= new RelayCommand(BackToCluster);
 
-    public RelayCommand? OpenChildCommand => openChild;
-    private RelayCommand? openChild;
-
     /// <summary>
     /// The bar's one click: the clicked slot's first step and how many it stands for. Clicking the open slot again closes
     /// the drawer, any other slot turns it to itself; both only re-read the selection, no row is rebuilt.
@@ -622,7 +643,6 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         clusterSteps.Clear();
         if (slotCount <= 1)
         {
-            openChild = null;
             return;
         }
 
@@ -643,13 +663,41 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
             step.SetShare(longest > TimeSpan.Zero ? step.Duration.Ticks / (double)longest.Ticks : 1);
             clusterSteps.Add(step);
         }
-
-        openChild = null;
     }
+
+    /// <summary>
+    /// The row whose own changes the drawer forwards. The drawer's texts are the bar's (they differ from the row's only while a
+    /// call runs), so without this a tail that streams - or a result that lands while the drawer is open - would only appear
+    /// after the reader clicked another segment.
+    /// </summary>
+    private ToolRowViewModel? hooked;
+
+    private void HookSelectedTool()
+    {
+        var tool = selected?.Tool;
+        if (ReferenceEquals(tool, hooked))
+        {
+            return;
+        }
+
+        if (hooked is { } previous)
+        {
+            previous.PropertyChanged -= OnSelectedToolChanged;
+        }
+
+        hooked = tool;
+        if (tool is not null)
+        {
+            tool.PropertyChanged += OnSelectedToolChanged;
+        }
+    }
+
+    private void OnSelectedToolChanged(object? sender, PropertyChangedEventArgs e) => RaiseDrawer();
 
     /// <summary>Re-reads the drawer after a selection, a child or a cluster changed.</summary>
     internal void RaiseDrawer()
     {
+        HookSelectedTool();
         OnPropertyChanged(nameof(Selected));
         OnPropertyChanged(nameof(HasDrawer));
         OnPropertyChanged(nameof(DrawerBody));
@@ -678,8 +726,14 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         OnPropertyChanged(nameof(ChangedFiles));
         OnPropertyChanged(nameof(DrawerStatus));
         OnPropertyChanged(nameof(CanGoBack));
-        OnPropertyChanged(nameof(OpenChildCommand));
     }
+
+    /// <summary>
+    /// What <see cref="HeaderText"/> currently prints, so a streaming turn does not rebuild the same line on every delta: the
+    /// stage number, the step count, and - only while a step still runs - the elapsed time in tenths of a second. A bar that
+    /// stopped running gets its one exact relabel when the step closes (the duration is frozen from then on).
+    /// </summary>
+    private (int Stage, int Steps, long Tenths) header;
 
     /// <summary>Re-reads the header while the turn runs or a step closed; the widths read <see cref="TurnStepViewModel.Duration"/>.</summary>
     internal void RaiseHeader()
@@ -687,15 +741,25 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         OnPropertyChanged(nameof(StepCount));
         OnPropertyChanged(nameof(Elapsed));
         OnPropertyChanged(nameof(StageName));
-        OnPropertyChanged(nameof(HeaderText));
         OnPropertyChanged(nameof(LiveText));
         OnPropertyChanged(nameof(HasLiveText));
         OnPropertyChanged(nameof(Active));
         OnPropertyChanged(nameof(IsRunning));
+
+        // Three formats and a concat behind one line: the transcript raises this on every streamed delta of the turn, while the
+        // line itself changes at most ten times a second.
+        var now = (Stage, steps.Count, Active is null ? -1 : (long)(Elapsed.TotalMilliseconds / 100));
+        if (now != header)
+        {
+            header = now;
+            OnPropertyChanged(nameof(HeaderText));
+        }
     }
 
     public override void RefreshText()
     {
+        // A language switch rewrites the line even when nothing about it moved.
+        header = default;
         RaiseHeader();
         foreach (var step in steps)
         {
@@ -706,7 +770,8 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
 
     /// <summary>
     /// The steps to persist with the turn's metrics, as milliseconds from the card's start: the durations nothing in the
-    /// message stream can reconstruct, keyed by call id so a replay hands each step its own row back.
+    /// message stream can reconstruct, keyed by call id so a replay hands each step its own row back, and tagged with this
+    /// bar's stage so the replay puts every step back in the segment it was drawn in.
     /// </summary>
     internal void AppendRecords(DateTimeOffset turnStartedAt, List<TurnStepRecord> into)
     {
@@ -720,7 +785,8 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
                 step.CallId,
                 start,
                 Math.Max(start, end),
-                step.Status));
+                step.Status,
+                Stage));
         }
     }
 
@@ -762,6 +828,9 @@ internal static class TurnBarLayout
     /// <paramref name="slots"/> is written from index 0 and may end up holding fewer entries than there are steps (narrow
     /// neighbours share one). Returns how many slots were written; their widths plus the gaps between them add up to
     /// <paramref name="width"/>, so a bar never overflows its container.
+    /// <para>A running turn calls this once per repaint (33 ms), so it reads the caller's buffers and writes <paramref name="slots"/>
+    /// and nothing else: no array, no iterator, no string. The per-slot figures it needs again in the correction pass are
+    /// recomputed from the steps (a handful of adds each) rather than kept in an array that every frame would have to allocate.</para>
     /// </summary>
     public static int Compute(
         ReadOnlySpan<double> durations,
@@ -775,74 +844,51 @@ internal static class TurnBarLayout
             return 0;
         }
 
-        var weights = new double[count];
         var total = 0d;
         for (var index = 0; index < count; index++)
         {
-            var weight = durations[index] > 0.5 ? durations[index] : 0.5;
-            weights[index] = weight;
-            total += weight;
+            total += Weight(durations[index]);
         }
 
         var usable = Math.Max(0, width - Gap * (count - 1));
         var natural = usable / total;
 
-        var firsts = new int[count];
-        var sizes = new int[count];
         var slotCount = 0;
         var open = -1;
         for (var index = 0; index < count; index++)
         {
             var isExempt = (flags[index] & (FlagError | FlagActive)) != 0;
-            var tooNarrow = weights[index] * natural < MergeBelow;
+            var tooNarrow = Weight(durations[index]) * natural < MergeBelow;
             if (!isExempt && tooNarrow)
             {
                 if (open < 0)
                 {
                     open = slotCount++;
-                    firsts[open] = index;
-                    sizes[open] = 0;
+                    slots[open] = new TurnBarSlot { First = index };
                 }
 
-                sizes[open]++;
+                slots[open].Count++;
                 continue;
             }
 
             open = -1;
-            firsts[slotCount] = index;
-            sizes[slotCount] = 1;
-            slotCount++;
+            slots[slotCount++] = new TurnBarSlot { First = index, Count = 1 };
         }
 
         var available = Math.Max(0, width - Gap * (slotCount - 1));
-        var slotWeights = new double[slotCount];
-        var minimums = new double[slotCount];
-        var widths = new double[slotCount];
         var slotTotal = 0d;
         for (var slot = 0; slot < slotCount; slot++)
         {
-            var sum = 0d;
-            var error = false;
-            var active = false;
-            for (var offset = 0; offset < sizes[slot]; offset++)
-            {
-                var index = firsts[slot] + offset;
-                sum += weights[index];
-                error |= (flags[index] & FlagError) != 0;
-                active |= (flags[index] & FlagActive) != 0;
-            }
-
-            slotWeights[slot] = sum;
-            slotTotal += sum;
-            // A single step still gets the merge threshold as its floor: below it a segment is not a target.
-            minimums[slot] = sizes[slot] > 1 ? ClusterMin : error ? ErrorMin : active ? ActiveMin : MergeBelow;
+            slotTotal += SlotWeight(durations, slots[slot].First, slots[slot].Count);
         }
 
         var sumWidths = 0d;
         for (var slot = 0; slot < slotCount; slot++)
         {
-            widths[slot] = Math.Max(minimums[slot], slotWeights[slot] / slotTotal * available);
-            sumWidths += widths[slot];
+            var geometry = slots[slot];
+            var own = Math.Max(Floor(geometry, flags), SlotWeight(durations, geometry.First, geometry.Count) / slotTotal * available);
+            slots[slot].Width = own;
+            sumWidths += own;
         }
 
         if (sumWidths > available)
@@ -850,7 +896,7 @@ internal static class TurnBarLayout
             var minimumTotal = 0d;
             for (var slot = 0; slot < slotCount; slot++)
             {
-                minimumTotal += minimums[slot];
+                minimumTotal += Floor(slots[slot], flags);
             }
 
             if (minimumTotal >= available)
@@ -858,7 +904,7 @@ internal static class TurnBarLayout
                 var scale = available / sumWidths;
                 for (var slot = 0; slot < slotCount; slot++)
                 {
-                    widths[slot] *= scale;
+                    slots[slot].Width *= scale;
                 }
             }
             else
@@ -866,29 +912,51 @@ internal static class TurnBarLayout
                 var slack = 0d;
                 for (var slot = 0; slot < slotCount; slot++)
                 {
-                    slack += Math.Max(0, widths[slot] - minimums[slot]);
+                    slack += Math.Max(0, slots[slot].Width - Floor(slots[slot], flags));
                 }
 
                 var excess = sumWidths - available;
                 for (var slot = 0; slot < slotCount; slot++)
                 {
-                    var own = Math.Max(0, widths[slot] - minimums[slot]);
-                    widths[slot] -= slack <= 0 ? 0 : own / slack * excess;
+                    var geometry = slots[slot];
+                    var own = Math.Max(0, geometry.Width - Floor(geometry, flags));
+                    slots[slot].Width -= slack <= 0 ? 0 : own / slack * excess;
                 }
             }
         }
 
         for (var slot = 0; slot < slotCount; slot++)
         {
-            slots[slot] = new TurnBarSlot
-            {
-                First = firsts[slot],
-                Count = sizes[slot],
-                Width = Math.Max(0, widths[slot]),
-                IsCluster = sizes[slot] > 1,
-            };
+            slots[slot].Width = Math.Max(0, slots[slot].Width);
+            slots[slot].IsCluster = slots[slot].Count > 1;
         }
 
         return slotCount;
+    }
+
+    /// <summary>A step's share of the width: its duration, with a floor so a sub-millisecond step still takes room.</summary>
+    private static double Weight(double durationMs) => durationMs > 0.5 ? durationMs : 0.5;
+
+    private static double SlotWeight(ReadOnlySpan<double> durations, int first, int count)
+    {
+        var sum = 0d;
+        for (var offset = first; offset < first + count; offset++)
+        {
+            sum += Weight(durations[offset]);
+        }
+
+        return sum;
+    }
+
+    /// <summary>The narrowest a slot may be drawn: a merged run stays a target, a failure stays clickable, a running step stays findable.</summary>
+    private static double Floor(TurnBarSlot slot, ReadOnlySpan<byte> flags)
+    {
+        if (slot.Count > 1)
+        {
+            return ClusterMin;
+        }
+
+        var flag = flags[slot.First];
+        return (flag & FlagError) != 0 ? ErrorMin : (flag & FlagActive) != 0 ? ActiveMin : MergeBelow;
     }
 }

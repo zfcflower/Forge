@@ -6771,12 +6771,6 @@ Try again once it is idle.</value>
   <data name="resources.estimateNote" feature="resourceInspector" xml:space="preserve">
     <value>Characters are the length of the text sent to the model; tokens are an estimate (about four characters each), not the model's own count</value>
   </data>
-  <data name="resources.agent.root" feature="resourceInspector" xml:space="preserve">
-    <value>Main agent</value>
-  </data>
-  <data name="resources.agent.child" feature="resourceInspector" xml:space="preserve">
-    <value>Sub-agent</value>
-  </data>
   <data name="resources.settings.tailLines" feature="resourceInspector" xml:space="preserve">
     <value>Output tail lines</value>
   </data>
@@ -7081,38 +7075,11 @@ Try again once it is idle.</value>
   <data name="turn.working" feature="session" xml:space="preserve">
     <value>Working on the next step…</value>
   </data>
-  <data name="turn.scriptStatCalls" feature="session" xml:space="preserve">
-    <value>Calls {0}</value>
-  </data>
-  <data name="turn.scriptStatFailed" feature="session" xml:space="preserve">
-    <value>Not ok {0}</value>
-  </data>
-  <data name="turn.scriptStatReads" feature="session" xml:space="preserve">
-    <value>Files read {0}</value>
-  </data>
-  <data name="turn.scriptStatCommands" feature="session" xml:space="preserve">
-    <value>Commands {0}</value>
-  </data>
-  <data name="turn.scriptStatChanged" feature="session" xml:space="preserve">
-    <value>Files changed {0}</value>
-  </data>
-  <data name="turn.scriptFold" feature="session" xml:space="preserve">
-    <value>Script · {0} lines</value>
-  </data>
-  <data name="turn.scriptReturnFold" feature="session" xml:space="preserve">
-    <value>Returned · {0} lines</value>
+  <data name="turn.scriptLiveCalls" feature="turn" xml:space="preserve">
+    <value>Calls so far</value>
   </data>
   <data name="turn.scriptUnlisted" feature="session" xml:space="preserve">
     <value>{0} more calls not listed</value>
-  </data>
-  <data name="turn.toolShowMore" feature="session" xml:space="preserve">
-    <value>Show more</value>
-  </data>
-  <data name="turn.toolShowLess" feature="session" xml:space="preserve">
-    <value>Show less</value>
-  </data>
-  <data name="turn.toolResultCut" feature="session" xml:space="preserve">
-    <value>Showing the first {0} of {1} characters; copy gives the whole output</value>
   </data>
   <data name="turn.toolOpenFullResult" feature="session" xml:space="preserve">
     <value>Open the full output</value>
@@ -7191,9 +7158,6 @@ Try again once it is idle.</value>
   </data>
   <data name="tool.denied" feature="session" xml:space="preserve">
     <value>Denied: {0}</value>
-  </data>
-  <data name="tool.awaitingApproval" feature="session" xml:space="preserve">
-    <value>Waiting for approval</value>
   </data>
   <data name="turn.compacted" feature="session" xml:space="preserve">
     <value>Context compacted: {0} → {1} tokens</value>

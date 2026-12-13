@@ -86,6 +86,117 @@ public sealed class TranscriptRoundsTests
         Assert.Equal(TimeSpan.FromSeconds(9), tool[1].Duration);
     }
 
+    /// <summary>
+    /// A turn that reasoned, narrated and then reasoned again: the stored steps name the segment each one was drawn in, so the
+    /// replay puts every stretch of reasoning back in its own segment with the words the message store kept - the order the
+    /// messages alone imply put both of them after the narration.
+    /// </summary>
+    // forge-app-sessions/R20
+    [Fact]
+    public void A_replayed_segment_keeps_its_own_reasoning_text()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        card.AppendThinking("first thought", At);
+        card.AppendText("looking at a.cs", At.AddSeconds(1));
+        card.AppendThinking("second thought", At.AddSeconds(2));
+        var call = new ToolCall("t1", "read", "{\"path\":\"a.cs\"}");
+        card.AddTool(call, At.AddSeconds(3));
+        card.CompleteTool(call, new ToolResult([new TextBlock("ok")]), At.AddSeconds(5));
+        card.Finish(TimeSpan.FromSeconds(5), null);
+
+        var records = TurnStepsJson.Decode(card.StepsJson);
+        Assert.Equal([1, 2, 2], records.Select(record => record.Stage));
+
+        var messages = new[]
+        {
+            new StoredMessage(0, ChatMessage.User("go"), null, At),
+            Assistant(
+                1,
+                new ThinkingBlock("first thought"),
+                new TextBlock("looking at a.cs"),
+                new ThinkingBlock("second thought"),
+                new ToolCallBlock("t1", "read", "{\"path\":\"a.cs\"}")),
+            new StoredMessage(2, new ChatMessage(MessageRole.Tool, [new ToolResultBlock("t1", [new TextBlock("ok")])]), null, At.AddSeconds(5)),
+        };
+        var metric = new TurnMetric(
+            "s", 1, At, At.AddSeconds(5), TurnMetricStatus.Completed, LastSeq: 2, StepsJson: card.StepsJson);
+
+        var replayed = MainTranscript();
+        TranscriptReplay.Apply(replayed, messages, [metric]);
+
+        var bars = replayed.FlatRows().OfType<TurnBarViewModel>().ToArray();
+        Assert.Equal(2, bars.Length);
+
+        // The first segment is the reasoning the narration cut off, with its words - not an empty step after the narration.
+        var first = Assert.Single(bars[0].Steps);
+        Assert.Equal(TurnStepKind.Thinking, first.Kind);
+        Assert.Equal("first thought", first.Thinking!.Text);
+        Assert.Equal(TimeSpan.FromSeconds(1), first.Duration);
+
+        // The second holds the reasoning that came after the narration and the call it produced.
+        Assert.Equal([TurnStepKind.Thinking, TurnStepKind.Tool], bars[1].Steps.Select(step => step.Kind));
+        Assert.Equal("second thought", bars[1].Steps[0].Thinking!.Text);
+        Assert.Equal("t1", bars[1].Steps[1].CallId);
+    }
+
+    /// <summary>
+    /// A row written before the segment key existed: the replay still rebuilds the steps, placing the reasoning before the call
+    /// it precedes - the shape the replay itself derives from the messages.
+    /// </summary>
+    // forge-app-sessions/R20
+    [Fact]
+    public void Steps_from_a_row_without_a_segment_still_replay()
+    {
+        const string json =
+            """[{"k":"x","s":0,"e":900,"r":"ok"},{"k":"t","n":"read","c":"t1","s":900,"e":4200,"r":"ok"}]""";
+        Assert.All(TurnStepsJson.Decode(json), record => Assert.Equal(0, record.Stage));
+
+        var messages = new[]
+        {
+            new StoredMessage(0, ChatMessage.User("go"), null, At),
+            Assistant(1, new ThinkingBlock("a thought"), new TextBlock("reading"), new ToolCallBlock("t1", "read", "{\"path\":\"a.cs\"}")),
+            new StoredMessage(2, new ChatMessage(MessageRole.Tool, [new ToolResultBlock("t1", [new TextBlock("ok")])]), null, At.AddSeconds(4)),
+        };
+        var metric = new TurnMetric(
+            "s", 1, At, At.AddSeconds(4), TurnMetricStatus.Completed, LastSeq: 2, StepsJson: json);
+
+        var replayed = MainTranscript();
+        TranscriptReplay.Apply(replayed, messages, [metric]);
+
+        var bar = Assert.Single(replayed.FlatRows().OfType<TurnBarViewModel>());
+        Assert.Equal([TurnStepKind.Thinking, TurnStepKind.Tool], bar.Steps.Select(step => step.Kind));
+        Assert.Equal(TimeSpan.FromMilliseconds(4200), bar.Steps[1].Duration);
+        Assert.Equal("a thought", bar.Steps[0].Thinking!.Text);
+    }
+
+    // forge-app-sessions/R18
+    [Fact]
+    public void A_narration_that_outgrows_its_clamp_opens_with_a_toggle_and_lifts_it()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        card.AppendText("short narration");
+        var text = Assert.Single(card.Blocks.OfType<TurnTextViewModel>());
+        Assert.False(text.IsLong);
+        Assert.False(text.IsClamped);
+
+        // The clamp's two answers are raised as the text grows: the fade and the "show all" button hang off them, and a
+        // get-only property would have left both stuck at the length the row opened with.
+        var raised = new List<string?>();
+        text.PropertyChanged += (_, change) => raised.Add(change.PropertyName);
+        card.AppendText(new string('x', 300));
+        Assert.True(text.IsLong);
+        Assert.True(text.IsClamped);
+        Assert.Contains(nameof(TurnTextViewModel.IsClamped), raised);
+
+        text.IsExpanded = true;
+        Assert.False(text.IsClamped);
+        Assert.Equal(double.PositiveInfinity, text.ClampMaxHeight);
+    }
+
     // forge-app-sessions/R18
     [Fact]
     public void Text_cut_by_a_step_is_narration_and_the_last_text_is_the_answer()
@@ -204,15 +315,26 @@ public sealed class TranscriptRoundsTests
     }
 
     [Fact]
-    public void A_running_command_shows_its_streamed_output_on_the_card()
+    public void A_running_command_shows_its_streamed_output_in_the_drawer()
     {
-        var row = new ToolRowViewModel("shell", "{\"command\":\"dotnet build\"}");
-        Assert.Equal("dotnet build", row.CardBody);
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        var call = new ToolCall("t1", "shell", "{\"command\":\"dotnet build\"}");
+        var row = card.AddTool(call, At);
+        row.AttachLive(new LiveToolViewModel(call, At));
+        var bar = Assert.IsType<TurnBarViewModel>(card.LastBar);
+        bar.Select(0, 1);
 
-        row.AttachLive(new LiveToolViewModel("root", () => "main", new ToolCall("t1", "shell", "{}"), At, stopCall: null));
         row.Live!.RecordTail("first line\nsecond line\n");
         row.Live!.RefreshTail(50);
-        Assert.Equal("second line", row.CardBody);
+
+        // The drawer's output block follows the call as it prints; its arguments stay the command it was given.
+        Assert.Equal("first line\nsecond line\n", bar.OutputText);
+        Assert.Equal("{\"command\":\"dotnet build\"}", bar.ArgumentsText);
+
+        card.CompleteTool(call, new ToolResult("all good"), At.AddSeconds(1));
+        Assert.Equal("all good", bar.OutputText);
     }
 
     [Fact]

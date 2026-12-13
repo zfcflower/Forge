@@ -38,15 +38,7 @@ public sealed class ScriptReportTests
 
         row.Complete(Stored(result));
 
-        // The card: every call counted, the two that did not succeed first; two distinct files read, two commands, two changed.
-        Assert.True(row.HasScriptStats);
-        Assert.Equal(SessionStrings.TurnScriptStatFailed("2") + " · ", row.ScriptFailedStat);
-        Assert.Equal(
-            string.Join(" · ", SessionStrings.TurnScriptStatCalls("8"), SessionStrings.TurnScriptStatReads("2"),
-                SessionStrings.TurnScriptStatCommands("2"), SessionStrings.TurnScriptStatChanged("2")),
-            row.CardBody);
-
-        // The panel: the failures on their own rows, the rest merged per tool (most frequent first), files as links except
+        // The drawer: the failures on their own rows, the rest merged per tool (most frequent first), files as links except
         // what a delete removed.
         Assert.Equal(
             [new ScriptCallRow("write", "denied", "The main program denied 'write'."), new ScriptCallRow("shell", "failed", "exit 1")],
@@ -63,17 +55,12 @@ public sealed class ScriptReportTests
         Assert.Equal([new ScriptTarget("src/a.cs", "src/a.cs"), new ScriptTarget("obj/gen.cs", "obj/gen.cs")], row.ReportChanged);
         Assert.False(row.HasUnlistedCalls);
 
-        // The script and what it returned are folded; the source is built only once its fold opens.
-        Assert.Equal("await Edit(\"src/a.cs\", \"3\", \"5\");\nreturn 1;", row.ScriptCode);
-        Assert.Equal("built with 1 error", row.ScriptReturn);
-        Assert.Null(row.ScriptBody);
-        Assert.Null(row.ReturnBody);
-        row.ToggleScriptCommand.Execute(null);
-        Assert.Same(row, row.ScriptBody);
+        // The output section shows what the tool said without the two blocks the drawer lists on its own.
+        Assert.Equal("built with 1 error", row.OutputBody);
     }
 
     [Fact]
-    public void A_ledger_longer_than_its_listed_lines_keeps_every_failure_and_counts_the_rest()
+    public void A_ledger_longer_than_its_listed_lines_keeps_every_failure_and_says_how_many_were_dropped()
     {
         var ledger = new RunLedger();
         for (var index = 0; index < RunLedger.MaxLines; index++)
@@ -90,12 +77,10 @@ public sealed class ScriptReportTests
 
         row.Complete(Stored(new ToolResult("done") { Footer = ledger.Footer() }));
 
-        // Sixty calls, fifty lines: the ten failures are all listed and all ten are counted in the header, so a failure is
-        // never the number a long ledger drops - only successful noise is.
-        Assert.StartsWith(SessionStrings.TurnScriptStatCalls(TextFormat.Number(RunLedger.MaxLines + 10)), row.CardBody, StringComparison.Ordinal);
+        // Sixty calls, fifty lines: the ten failures are all listed and the rest is said in one line, so a failure is never
+        // the thing a long ledger drops - only successful noise is.
         Assert.Equal(10, row.ScriptFailedCalls.Count);
         Assert.Equal(("read", RunLedger.MaxLines - 10), (row.ScriptCallGroups.Single().Tool, row.ScriptCallGroups.Single().Count));
-        Assert.StartsWith(SessionStrings.TurnScriptStatFailed(TextFormat.Number(10)), row.ScriptFailedStat, StringComparison.Ordinal);
         Assert.True(row.HasUnlistedCalls);
         Assert.Equal(SessionStrings.TurnScriptUnlisted("10"), row.UnlistedCallsText);
 
@@ -110,15 +95,17 @@ public sealed class ScriptReportTests
 
         row.Complete(new ToolResult("notes:\n[calls 2 total]\nthis is prose, not a ledger"));
 
-        Assert.False(row.HasReport);
-        Assert.True(row.IsPlainResult);
+        // Nothing parses as a ledger or a changed-files block, so the drawer shows the text as the tool's answer.
+        Assert.False(row.HasScriptCalls);
+        Assert.False(row.HasReportChanged);
+        Assert.Equal("notes:\n[calls 2 total]\nthis is prose, not a ledger", row.OutputBody);
     }
 
     [Fact]
     public void A_running_script_lists_each_call_as_it_ends_and_hands_over_to_the_ledger_when_it_returns()
     {
         var call = new ToolCall("c1", "run_code", """{"code":"x"}""");
-        var live = new LiveToolViewModel("root", () => null, call, DateTimeOffset.UnixEpoch, stopCall: null);
+        var live = new LiveToolViewModel(call, DateTimeOffset.UnixEpoch);
         var row = new ToolRowViewModel("run_code", call.ArgumentsJson);
         row.AttachLive(live);
 

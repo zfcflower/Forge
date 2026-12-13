@@ -20,9 +20,6 @@ namespace Forge.App.ViewModels;
 // Tick/Finish, which only run on the UI thread.
 internal sealed partial class SessionWorkspaceViewModel : IResourceInspectorSource
 {
-    /// <summary>The one stop delegate every live entry of this session shares (cached: a call start allocates no closure for it).</summary>
-    private Func<string, string, bool>? stopToolCall;
-
     /// <summary>
     /// UI thread: the set of automation agents this session runs changed (one started, finished or acquired a slot), or its
     /// prompt snapshot went stale or was reloaded, and once more when the session closes. The resource window listens to
@@ -107,13 +104,6 @@ internal sealed partial class SessionWorkspaceViewModel : IResourceInspectorSour
 
     void IResourceInspectorSource.OpenAgent(SubAgentViewModel agent) => subAgentOpened?.Invoke(agent);
 
-    /// <summary>
-    /// The transcript row's stop for one call: Core cancels exactly that call's token and the turn continues. Never the turn's
-    /// cancel - that also paused the queued messages and took every other call down with it.
-    /// </summary>
-    private bool StopToolCall(string agentId, string callId) =>
-        !disposed && runtime is { } live && live.CancelToolCall(agentId, callId);
-
     /// <summary>The session is closing: tell the window once (so it closes) and forget every listener.</summary>
     private void ReleaseInspectorListeners()
     {
@@ -134,14 +124,6 @@ internal sealed partial class SessionWorkspaceViewModel : IResourceInspectorSour
     private readonly ConcurrentDictionary<(string AgentId, string CallId), string> pendingTails = new();
 
     /// <summary>
-    /// The tool calls running right now. A <see cref="ConcurrentDictionary{TKey,TValue}.Values"/>
-    /// read copies, which keeps the producer thread free of the collection it would otherwise have to lock.
-    /// </summary>
-    internal ICollection<LiveToolViewModel> RunningTools => liveTools.Values;
-
-    internal int RunningToolCount => liveTools.Count;
-
-    /// <summary>
     /// UI thread: the live entry for a call that just started, created here (and only here) and seeded with a snapshot that
     /// reached the registry before this event did.
     /// <para>Refused for the session's own agent when no turn runs: a cancelled turn's start event can still be queued behind
@@ -160,8 +142,7 @@ internal sealed partial class SessionWorkspaceViewModel : IResourceInspectorSour
         var key = (agentId, call.Id);
         if (!liveTools.TryGetValue(key, out var tracked))
         {
-            var stop = runtime is null ? null : stopToolCall ??= StopToolCall;
-            var created = new LiveToolViewModel(agentId, () => AgentKindOf(agentId), call, DateTimeOffset.Now, stop);
+            var created = new LiveToolViewModel(call, DateTimeOffset.Now);
             tracked = liveTools.GetOrAdd(key, created);
             if (pendingTails.TryRemove(key, out var pending))
             {
@@ -224,7 +205,7 @@ internal sealed partial class SessionWorkspaceViewModel : IResourceInspectorSour
         }
     }
 
-    /// <summary>UI thread: the call returned; its live tail and stop button go away, its transcript row stays.</summary>
+    /// <summary>UI thread: the call returned; its live tail goes away, its transcript row stays.</summary>
     private void FinishTool(string agentId, string callId)
     {
         var key = (agentId, callId);
@@ -234,13 +215,6 @@ internal sealed partial class SessionWorkspaceViewModel : IResourceInspectorSour
             entry.Finish();
         }
     }
-
-    /// <summary>
-    /// The running child's kind for a tool row's agent label; null for the session's own agent. Read when a row resolves
-    /// its label (UI thread), never at creation, so a language switch and a child that is still starting both land.
-    /// </summary>
-    private string? AgentKindOf(string agentId) =>
-        string.Equals(agentId, "root", StringComparison.Ordinal) ? null : Find(agentId)?.Kind;
 
     /// <summary>
     /// Once per session tick: refresh the elapsed readings and re-cut the tails at the current line limit. This is the only
