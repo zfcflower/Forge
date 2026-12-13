@@ -60,7 +60,6 @@ internal sealed class TurnDurationBar : Control
     private IBrush? clusterInk;
     private IBrush? accent;
     private Pen? hairline;
-    private Pen? hatchPen;
     private Pen? errorPen;
     private RectangleGeometry? clip;
     private int hotSlot = -1;
@@ -176,7 +175,7 @@ internal sealed class TurnDurationBar : Control
     {
         thinkingFace = scriptFace = toolFace = null;
         band = clusterEdge = clusterInk = accent = null;
-        hairline = hatchPen = errorPen = null;
+        hairline = errorPen = null;
         labelCount = 0;
         InvalidateVisual();
     }
@@ -260,7 +259,6 @@ internal sealed class TurnDurationBar : Control
         clusterInk = Brush("TextSecondaryBrush");
         accent = Brush("BrandActionBrush");
         hairline = new Pen(clusterEdge, 1);
-        hatchPen = new Pen(clusterEdge, 1);
         errorPen = new Pen(Brush("SegmentErrorEdgeBrush"), 1);
     }
 
@@ -341,7 +339,7 @@ internal sealed class TurnDurationBar : Control
         {
             for (var offset = -BarHeight; offset < rect.Width + BarHeight; offset += 5)
             {
-                context.DrawLine(hatchPen!, new Point(rect.X + offset, rect.Bottom), new Point(rect.X + offset + BarHeight, rect.Y));
+                context.DrawLine(hairline!, new Point(rect.X + offset, rect.Bottom), new Point(rect.X + offset + BarHeight, rect.Y));
             }
         }
     }
