@@ -10,8 +10,15 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class ChangedFilePickTests
 {
-    private static FileDiffViewModel File(string path, FileDiffStatus status = FileDiffStatus.Modified) =>
-        new(new FileDiff(path, path, status, false, []));
+    private static FileDiffViewModel File(string path, FileDiffStatus status = FileDiffStatus.Modified, int added = 0, int removed = 0) =>
+        new(new FileDiff(
+            path,
+            path,
+            status,
+            false,
+            added + removed == 0
+                ? []
+                : [new DiffHunk(1, 0, 1, added + removed, [.. Enumerable.Repeat(new DiffLine(DiffLineKind.Added, 0, 1, "x"), added), .. Enumerable.Repeat(new DiffLine(DiffLineKind.Removed, 1, 0, "y"), removed)])]));
 
     private static ChangedFileTree Tree(params string[] paths)
     {
@@ -54,13 +61,10 @@ public sealed class ChangedFilePickTests
     }
 
     [Fact]
-    public void A_folder_stands_for_all_its_files_and_counts_them_at_any_depth()
+    public void A_folder_stands_for_all_its_files_at_any_depth()
     {
         var tree = Tree("src/x/a.cs", "src/x/b.cs", "src/y.cs", "top.cs");
         var src = Row(tree, "src");
-
-        Assert.Equal("3", src.FileCountText);
-        Assert.Equal(string.Empty, Row(tree, "top.cs").FileCountText);
 
         tree.Toggle(src);
         Assert.Equal(["src/x/a.cs", "src/x/b.cs", "src/y.cs"], tree.Picked.Order());

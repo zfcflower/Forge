@@ -15,6 +15,8 @@ namespace Forge.App.Views;
 
 public partial class FilesToolView : UserControl
 {
+    private FilesPanelViewModel? subscribed;
+
     public FilesToolView()
     {
         InitializeComponent();
@@ -214,6 +216,29 @@ public partial class FilesToolView : UserControl
 
     private static void HideAfterCommand(Button picker) =>
         Dispatcher.UIThread.Post(() => picker.Flyout?.Hide(), DispatcherPriority.Input);
+
+    /// <summary>
+    /// The panel asked for one changed row to come into sight: the file the changes document just put in front. The list is
+    /// not tied to a selection (a rebuild re-marks the same row many times a minute), so this is an explicit scroll rather
+    /// than an "auto scroll to selection" setting.
+    /// </summary>
+    private void OnRevealRequested(ChangedTreeNodeViewModel row) =>
+        Dispatcher.UIThread.Post(() => ChangedDiffList.ScrollIntoView(row), DispatcherPriority.Background);
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (subscribed is not null)
+        {
+            subscribed.RevealRequested -= OnRevealRequested;
+        }
+
+        subscribed = DataContext as FilesPanelViewModel;
+        if (subscribed is not null)
+        {
+            subscribed.RevealRequested += OnRevealRequested;
+        }
+    }
 
     private void OnChangedSelection(object? sender, SelectionChangedEventArgs e)
     {

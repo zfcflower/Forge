@@ -545,6 +545,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         {
             changeReview.Files.CollectionChanged += OnChangeReviewFilesChanged;
             changeReview.PropertyChanged += OnChangeReviewPropertyChanged;
+            changeReview.FocusRequested += OnFocusRequested;
             RebuildChangedTree();
             changedTree.SetSelected(changeReview.SelectedFile);
         }
@@ -745,6 +746,22 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
             changedTree.SetSelected(changeReview?.SelectedFile);
         }
     }
+
+    /// <summary>
+    /// The document put a file in front (the previous/next-file keys, the review guide, a click in the tree): the changed tree
+    /// opens the folders on the way to it and asks the view to bring its row into sight. Only this path expands - a rebuild
+    /// re-marks the same file many times a minute and must leave the reader's folded folders alone.
+    /// </summary>
+    private void OnFocusRequested(FileDiffViewModel file)
+    {
+        if (changedTree.Reveal(file) is { } row)
+        {
+            RevealRequested?.Invoke(row);
+        }
+    }
+
+    /// <summary>Asks the view to scroll one revealed row into the list's viewport.</summary>
+    public event Action<ChangedTreeNodeViewModel>? RevealRequested;
 
     private void OnChangedFoldingChanged()
     {
@@ -1302,6 +1319,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         {
             changeReview.Files.CollectionChanged -= OnChangeReviewFilesChanged;
             changeReview.PropertyChanged -= OnChangeReviewPropertyChanged;
+            changeReview.FocusRequested -= OnFocusRequested;
         }
 
         changedTree.FoldingChanged -= OnChangedFoldingChanged;

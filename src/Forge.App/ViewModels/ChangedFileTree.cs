@@ -1,4 +1,5 @@
 using Avalonia.Media;
+using Forge.App.Localization;
 
 namespace Forge.App.ViewModels;
 
@@ -16,6 +17,8 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
     private bool isExpanded;
     private bool isSelectedFile;
     private bool isPicked;
+    private int aggregateAdded;
+    private int aggregateRemoved;
 
     public ChangedTreeNodeViewModel(
         string name,
@@ -94,10 +97,33 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
     /// <summary>"+3" / "−2" are shown for text files; a binary file shows only its status letter.</summary>
     public bool ShowCounts => File is { IsBinary: false };
 
-    /// <summary>How many changed files a folder holds, at any depth; empty for a file.</summary>
-    public string FileCountText => IsDirectory
-        ? Files().Count().ToString(System.Globalization.CultureInfo.InvariantCulture)
-        : string.Empty;
+    /// <summary>
+    /// A folder only states its size while it is folded (<c>forge-app-ui/R7</c>): what a folder holds is then the reader's
+    /// only hint about it, and once it is open its own rows say the same thing file by file.
+    /// </summary>
+    public bool ShowsAggregate => IsDirectory && !isExpanded;
+
+    /// <summary>
+    /// What the files below this folder add and remove in total, added lines first. A binary file counts as zero: it has no
+    /// line counts to sum, and the row for it says only its status letter.
+    /// </summary>
+    public int AggregateAdded => aggregateAdded;
+
+    public int AggregateRemoved => aggregateRemoved;
+
+    public string AggregateAddedText => "+" + TextFormat.Number(aggregateAdded);
+
+    public string AggregateRemovedText => "−" + TextFormat.Number(aggregateRemoved);
+
+    /// <summary>
+    /// What this folder adds and removes in total, written once while the tree is built: the row is bound per visible folder, so
+    /// the sum must not be a walk of the subtree on every read.
+    /// </summary>
+    internal void SetAggregate(int added, int removed)
+    {
+        aggregateAdded = added;
+        aggregateRemoved = removed;
+    }
 
     /// <summary>The files of this row: itself for a file, every file below it for a folder.</summary>
     public IEnumerable<ChangedTreeNodeViewModel> Files()
@@ -158,6 +184,7 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
 
             OnPropertyChanged(nameof(ChevronRotated));
             OnPropertyChanged(nameof(Icon));
+            OnPropertyChanged(nameof(ShowsAggregate));
             foreach (var child in children)
             {
                 child.RefreshGuideMask();
@@ -168,6 +195,9 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
     }
 
     internal void AddChild(ChangedTreeNodeViewModel child) => children.Add(child);
+
+    /// <summary>The row this one hangs under: null for a top-level row. What a reveal walks to open the way to a file.</summary>
+    internal ChangedTreeNodeViewModel? Parent => parent;
 
     private void RefreshGuideMask()
     {
@@ -266,6 +296,32 @@ internal sealed class ChangedFileTree
                 node.IsSelectedFile = ReferenceEquals(node.File, file);
             }
         }
+    }
+
+    /// <summary>
+    /// Opens every folder on the way to <paramref name="file"/> and hands back its row, or null when the change set no longer
+    /// holds the file. Only an explicit reveal does this (<c>forge-app-ui/R7</c>): a rebuild runs <see cref="SetSelected"/> for
+    /// the same file on every watcher tick, and expanding there would reopen a folder the reader deliberately folded.
+    /// </summary>
+    public ChangedTreeNodeViewModel? Reveal(FileDiffViewModel? file)
+    {
+        if (file is null)
+        {
+            return null;
+        }
+
+        var node = All().FirstOrDefault(candidate => !candidate.IsDirectory && ReferenceEquals(candidate.File, file));
+        if (node is null)
+        {
+            return null;
+        }
+
+        for (var parent = node.Parent; parent is not null; parent = parent.Parent)
+        {
+            parent.IsExpanded = true;
+        }
+
+        return node;
     }
 
     /// <summary>The repository paths of the picked files: the scope of the dock's commit, stash and discard.</summary>
@@ -490,6 +546,18 @@ internal sealed class ChangedFileTree
                     name, leaf.Path, null, depth, parent, !collapsedFolders.Contains(leaf.Path), expansionChanged, open);
                 Add(node, parent);
                 Emit(leaf, node, depth + 1);
+
+                // The subtree is complete now, so its totals can be stated once: the collapsed row is the only thing the
+                // reader sees of a folded folder.
+                var added = 0;
+                var removed = 0;
+                foreach (var file in node.Files())
+                {
+                    added += file.File!.Added;
+                    removed += file.File.Removed;
+                }
+
+                node.SetAggregate(added, removed);
             }
 
             foreach (var file in container.Files.OrderBy(static file => LastSegment(file.Path), StringComparer.OrdinalIgnoreCase))
