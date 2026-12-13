@@ -52,6 +52,8 @@ internal sealed record DependencyCatalog(
         }
         catch (JsonException)
         {
+            // Null is this parser's answer for "not a catalog", and the caller decides what that means: the embedded snapshot
+            // logs a warning (a build defect), a remote manifest is ignored so the snapshot stays in force (see the class).
             return null;
         }
     }

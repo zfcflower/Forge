@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Forge.Abstractions.Logging;
 
 namespace Forge.App.Prerequisites;
 
@@ -33,17 +34,33 @@ internal static class DependencySource
         var name = Array.Find(assembly.GetManifestResourceNames(), static n => n.EndsWith(SnapshotSuffix, StringComparison.Ordinal));
         if (name is null)
         {
+            // A build that forgot to embed the file offers no installable dependency at all, and the caller can only see an
+            // empty catalog (the remote manifest may still fill it in). The log line is what makes the build defect visible.
+            ForgeLog.Warn("prerequisites.snapshot", "this build embedded no " + SnapshotSuffix + ": no installable dependency is offered.");
             return DependencyCatalog.Empty;
         }
 
         using var stream = assembly.GetManifestResourceStream(name);
         if (stream is null)
         {
+            ForgeLog.Warn(
+                "prerequisites.snapshot",
+                "the embedded dependency snapshot '" + name + "' could not be opened: no installable dependency is offered.");
             return DependencyCatalog.Empty;
         }
 
         using var reader = new StreamReader(stream);
-        return DependencyCatalog.Parse(reader.ReadToEnd()) ?? DependencyCatalog.Empty;
+        if (DependencyCatalog.Parse(reader.ReadToEnd()) is { } catalog)
+        {
+            return catalog;
+        }
+
+        // The file is a build input, not user data: a malformed one is a defect in the build and leaves a trace here even
+        // though the caller only sees an empty catalog.
+        ForgeLog.Warn(
+            "prerequisites.snapshot",
+            "the embedded dependency snapshot '" + name + "' is not a schema-1 catalog: no installable dependency is offered.");
+        return DependencyCatalog.Empty;
     }
 
     /// <summary>
