@@ -2623,6 +2623,12 @@ Try again once it is idle.</value>
   <data name="files.loading" feature="inspector" xml:space="preserve">
     <value>Loading…</value>
   </data>
+  <data name="files.readFailed" feature="inspector" xml:space="preserve">
+    <value>Could not read the file list</value>
+  </data>
+  <data name="files.readFailedRetry" feature="inspector" xml:space="preserve">
+    <value>Could not read. Click to retry.</value>
+  </data>
   <data name="files.openInNewTab" feature="inspector" xml:space="preserve">
     <value>Open in new tab</value>
   </data>

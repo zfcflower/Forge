@@ -2648,6 +2648,12 @@
   <data name="files.loading" feature="inspector" xml:space="preserve">
     <value>读取中…</value>
   </data>
+  <data name="files.readFailed" feature="inspector" xml:space="preserve">
+    <value>读取文件列表失败</value>
+  </data>
+  <data name="files.readFailedRetry" feature="inspector" xml:space="preserve">
+    <value>读取失败，点这里重试。</value>
+  </data>
   <data name="files.openInNewTab" feature="inspector" xml:space="preserve">
     <value>在新标签页打开</value>
   </data>

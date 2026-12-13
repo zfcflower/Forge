@@ -334,7 +334,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             gitSync: GitSync,
             reveal: RevealAsync,
             trash: (path, ct) => composition.Trash.MoveToTrashAsync(path, ct),
-            clipboard: fileClipboard);
+            clipboard: fileClipboard,
+            notifications: composition.Notifications);
         Services.EditorFileOpener.Handler = path => OpenFile(path, newTab: false);
         Todos = new TodoListViewModel(composition.Todos, composition.TodoStepCommitter, this);
         Reviews = new ReviewPanelViewModel(
