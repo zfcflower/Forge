@@ -108,9 +108,10 @@ public sealed class ToolRegistry : IToolRegistry
     /// step the agent cannot call is a cut with no way back; the search rides along because a sub-agent's kind is resumable and it
     /// has to find ranges it was not handed. <c>ask_user</c> follows the same set as
     /// <c>message_session</c>: the root and the sessions the user drives hold it (someone is there to answer), and a model-spawned
-    /// child does not - nobody is in front of the window, so its blocker belongs in the report to its caller. A session the user drives
-    /// (<paramref name="userSession"/>) also keeps <c>todo</c>, <c>set_title</c> and <c>git_commit</c>: the checklist is how the work
-    /// is shown to them, the tab is the model's own to name, and its work is its own to commit. The root holds <c>git_commit</c> too,
+    /// child does not - nobody is in front of the window, so its blocker belongs in the report to its caller. <c>set_title</c> is
+    /// the exception on that side: every agent names itself, and the tool is allow-list-proof for that reason. A session the user drives
+    /// (<paramref name="userSession"/>) also keeps <c>todo</c> and <c>git_commit</c>: the checklist is how the work
+    /// is shown to them, and its work is its own to commit. The root holds <c>git_commit</c> too,
     /// and only over the paths its own turns changed, so a session without a checklist can still land its work; a model-spawned
     /// child never holds it - its work is committed by the session that dispatched it.</para>
     /// </summary>
@@ -160,6 +161,10 @@ public sealed class ToolRegistry : IToolRegistry
             }
 
             allowed.UnionWith(retrieval);
+            // Every agent names itself: like the retrieval tools, this one is allow-list-proof. A child's own label for what it is
+            // doing is what its tab, its tree row and the finished menu read, so a definition's list narrows the work and never
+            // the name it reports under.
+            allowed.Add(SetTitleTool.Name);
             if (leaf)
             {
                 // An allow-list may name a search tool; a leaf does not get it either way. The rule is about the tree's shape, not

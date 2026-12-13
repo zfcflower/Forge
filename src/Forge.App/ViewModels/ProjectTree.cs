@@ -2110,11 +2110,14 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             }
 
             // A stored child's live id died with the process that issued it and can never be resumed, so the kind alone names
-            // it - the same word its tab shows (SubAgentViewModel.DisplayName).
+            // it - the same word its tab shows (SubAgentViewModel.DisplayName). A name its own model wrote is the exception:
+            // the store kept it with its source, and it outlives the id that prompted it.
             plans.Add(new TreeNodePlan(
                 TreeNodeKind.SubAgent,
                 "agent:" + child.Id,
-                string.IsNullOrWhiteSpace(child.AgentKind) ? SessionStrings.SubagentTitle : child.AgentKind,
+                child.TitleSource == SessionTitleSource.Agent
+                    ? child.Title
+                    : string.IsNullOrWhiteSpace(child.AgentKind) ? SessionStrings.SubagentTitle : child.AgentKind,
                 string.Empty,
                 running.Contains(child.Id),
                 null,

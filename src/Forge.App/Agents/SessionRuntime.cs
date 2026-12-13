@@ -495,6 +495,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// </summary>
     private readonly Dictionary<string, string> userChildren = new(StringComparer.Ordinal);
 
+    /// <summary>Child sessions whose naming turn already happened; a resume of one does not open a second window.</summary>
+    private readonly HashSet<string> childNamingSeen = new(StringComparer.Ordinal);
+
     /// <summary>
     /// The user-driven run of this runtime the current flow belongs to. An <see cref="AsyncLocal{T}"/> because an
     /// <c>ApprovalRequest</c> names no session and a child's run shares the root's host; the value is set around that run only,
@@ -1230,17 +1233,36 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// </summary>
     private void TrackUserChildRun(AgentEvent value, UserChildRun run, string? title, Action<AgentEvent> sink)
     {
+        // Registered first: a user-driven child's own start must not open the window TrackSubAgent hands a model-spawned one -
+        // this run's tab decides whether the row it created may be named.
+        if (value is AgentSubAgentStarted { ChildSessionId.Length: > 0 } child
+            && (run.SessionId is null || string.Equals(run.SessionId, child.ChildSessionId, StringComparison.Ordinal)))
+        {
+            run.SessionId = child.ChildSessionId;
+            RegisterUserChild(child.ChildSessionId, title);
+        }
+
         TrackSubAgent(value);
         if (value is AgentSubAgentStarted { ChildSessionId.Length: > 0 } started
             && (run.SessionId is null || string.Equals(run.SessionId, started.ChildSessionId, StringComparison.Ordinal)))
         {
-            run.SessionId = started.ChildSessionId;
-            RegisterUserChild(started.ChildSessionId, title);
             // The session is its own lowest common ancestor: its tab owns it, not the tab of the session that opened it.
             NoteAgentOwner(started.ChildId, started.ChildId, sessionId: started.ChildSessionId);
             // The tab's funnel is keyed by the session id, and this run announces it before any tool of the run can spawn a
             // child - so the child's events find the tab from the very first one.
             SetSessionSink(started.ChildSessionId, sink);
+        }
+    }
+
+    /// <summary>
+    /// The session a model-spawned child runs as, while its run is registered; null for the root and for any id this runtime
+    /// never saw start. The naming nudge asks this to find the window it may still write through.
+    /// </summary>
+    internal string? ChildSessionOf(string agentId)
+    {
+        lock (gate)
+        {
+            return childSessions.TryGetValue(agentId, out var sessionId) ? sessionId : null;
         }
     }
 
@@ -1797,12 +1819,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             NoteAgentOwner(spawned.ChildId, spawned.AgentId);
         }
 
+        // The router is optional (a composition without the script host has none) and only the tool aliasing needs it: the
+        // child's session id and its naming window are this runtime's own bookkeeping and must work either way.
         var router = services.ToolRouter;
-        if (router is null)
-        {
-            return;
-        }
-
         switch (value)
         {
             case AgentSubAgentStarted started when !string.IsNullOrWhiteSpace(started.ChildSessionId):
@@ -1814,7 +1833,15 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                     }
 
                     childSessions[started.ChildId] = started.ChildSessionId;
-                    router.Register(started.ChildSessionId, this);
+                    router?.Register(started.ChildSessionId, this);
+
+                    // The child names itself like any other session: its first run opens the one window a session gets, and the
+                    // user-driven children are skipped here - their tab owns that decision (it knows whether the run may rename
+                    // the row it just created).
+                    if (!userChildren.ContainsKey(started.ChildSessionId) && childNamingSeen.Add(started.ChildSessionId))
+                    {
+                        namingWindows.Add(started.ChildSessionId);
+                    }
                 }
 
                 break;
@@ -1827,7 +1854,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                         return;
                     }
 
-                    router.Unregister(sessionId, this);
+                    router?.Unregister(sessionId, this);
+                    // The run that held the child's naming window ended: whatever became of it, the next run does not get one.
+                    namingWindows.Remove(sessionId);
                 }
 
                 break;
