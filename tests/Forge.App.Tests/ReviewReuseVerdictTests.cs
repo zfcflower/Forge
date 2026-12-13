@@ -36,7 +36,7 @@ public sealed class ReviewReuseVerdictTests
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
         Assert.NotNull(permit);
-        using (AgentScope.Enter(new Sink(), "main", permit!))
+        using (AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!))
         {
             var context = new ToolContext("session", "wd") { AgentId = "main", AgentName = "main" };
             var arguments = """{"kind":"Reviewer","task":"Check the badge fix in SubAgentView.axaml."}""";
@@ -110,13 +110,6 @@ public sealed class ReviewReuseVerdictTests
             return Task.FromResult(new AgentRunResult(reply, TokenUsage.Empty, StopReason.EndTurn));
         };
         return scheduler;
-    }
-
-    private sealed class Sink : IAgentEventSink
-    {
-        public void Emit(AgentEvent value)
-        {
-        }
     }
 
     /// <summary>A change set Core would get from the app's git layer; identical for both calls, so the second review reuses.</summary>

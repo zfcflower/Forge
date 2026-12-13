@@ -45,7 +45,7 @@ public sealed class SpawnReviewerRoutingTests
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
         Assert.NotNull(permit);
-        using var scope = AgentScope.Enter(new Sink(), "main", permit!);
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
         var result = await tool.InvokeAsync(
             new ToolCall("spawn", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check the badge fix in SubAgentView.axaml."}"""),
             new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" },
@@ -95,7 +95,7 @@ public sealed class SpawnReviewerRoutingTests
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
         Assert.NotNull(permit);
-        using var scope = AgentScope.Enter(new Sink(), "main", permit!);
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
         var result = await tool.InvokeAsync(
             new ToolCall("spawn", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check the badge fix."}"""),
             new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" },
@@ -145,7 +145,7 @@ public sealed class SpawnReviewerRoutingTests
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
         Assert.NotNull(permit);
-        using var scope = AgentScope.Enter(new Sink(), "main", permit!);
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
         var result = await tool.InvokeAsync(
             new ToolCall("spawn", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check the badge fix.","model":"picked","thinking":"high"}"""),
             new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" },
@@ -182,14 +182,14 @@ public sealed class SpawnReviewerRoutingTests
         };
 
         var context = new ToolContext(Session, "wd") { AgentId = "main" };
-        var first = await runner.RunAsync(ReviewRunner.BranchReview(context, "main", new Sink(), intent: "review the badge"), ct);
+        var first = await runner.RunAsync(ReviewRunner.BranchReview(context, "main", NoOpAgentEventSink.Instance, intent: "review the badge"), ct);
         Assert.Equal(ReviewRunStatus.Started, first.Status);
         reply.SetResult("verdict: approve");
         await delivered.WaitAsync(TimeSpan.FromMinutes(1), ct);
 
         // The settings page moves the Reviewer to another model: the next review reads it when it starts.
         scheduler.SetCatalog(new AgentCatalog([new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m2"), ["read"])]));
-        var second = await runner.RunAsync(ReviewRunner.BranchReview(context, "main", new Sink(), intent: "review the badge"), ct);
+        var second = await runner.RunAsync(ReviewRunner.BranchReview(context, "main", NoOpAgentEventSink.Instance, intent: "review the badge"), ct);
         Assert.Equal(ReviewRunStatus.Started, second.Status);
         await delivered.WaitAsync(TimeSpan.FromMinutes(1), ct);
 
@@ -221,7 +221,7 @@ public sealed class SpawnReviewerRoutingTests
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
         Assert.NotNull(permit);
-        using var scope = AgentScope.Enter(new Sink(), "main", permit!);
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
         var result = await tool.InvokeAsync(
             new ToolCall("spawn", SpawnAgentTool.Name, """{"kind":"Worker","task":"Implement the badge","review":{"stepId":"1"}}"""),
             new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" },
@@ -261,7 +261,7 @@ public sealed class SpawnReviewerRoutingTests
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
         Assert.NotNull(permit);
-        using var scope = AgentScope.Enter(new Sink(), "main", permit!);
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
         var result = await off.InvokeAsync(
             new ToolCall("spawn", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check the step","review":{"stepId":"1"}}"""),
             new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" },
@@ -296,7 +296,7 @@ public sealed class SpawnReviewerRoutingTests
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
         Assert.NotNull(permit);
-        using var scope = AgentScope.Enter(new Sink(), "main", permit!);
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
         var result = await tool.InvokeAsync(
             new ToolCall("spawn", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check the badge fix in SubAgentView.axaml."}"""),
             new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" },
@@ -342,7 +342,7 @@ public sealed class SpawnReviewerRoutingTests
             "summarise the repository",
             resumeId: null,
             new ToolContext(Session, "wd"),
-            new Sink(),
+            NoOpAgentEventSink.Instance,
             "root",
             ct: ct);
         Assert.Null(started.Refusal);
@@ -373,13 +373,6 @@ public sealed class SpawnReviewerRoutingTests
             return new AgentRunResult(text, TokenUsage.Empty, StopReason.EndTurn);
         };
         return scheduler;
-    }
-
-    private sealed class Sink : IAgentEventSink
-    {
-        public void Emit(AgentEvent value)
-        {
-        }
     }
 
     /// <summary>A change set Core would get from the app's git layer: one file against a base.</summary>

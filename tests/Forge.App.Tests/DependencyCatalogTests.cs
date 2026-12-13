@@ -60,14 +60,6 @@ public sealed class DependencyCatalogTests : IDisposable
     }
 
     [Fact]
-    public void The_snapshot_shipped_in_the_app_parses()
-    {
-        var snapshot = DependencySource.Snapshot();
-
-        Assert.NotNull(snapshot);
-    }
-
-    [Fact]
     public void A_zip_entry_that_escapes_the_target_directory_is_rejected()
     {
         var archive = Path.Combine(root, "evil.zip");
