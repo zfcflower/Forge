@@ -1,0 +1,44 @@
+﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Forge.App.ViewModels"
+             xmlns:views="using:Forge.App.Views"
+             x:Class="Forge.App.Views.TurnBarView"
+             x:DataType="vm:TurnBarViewModel">
+  <!-- One duration bar of a turn: the meta line (first bar only), the stage header, the drawn bar, and the drawer of the
+       segment the user opened. The drawer's body is built only while it is open - the tool body lives in its own view and the
+       reasoning text is not read at all when the drawer is closed. -->
+  <Border Background="{DynamicResource CardBackgroundBrush}"
+          BorderBrush="{DynamicResource BorderBrush}"
+          BorderThickness="1"
+          CornerRadius="{StaticResource RadiusMd}">
+    <StackPanel>
+      <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource BorderBrush}" Margin="0,0,0,0">
+        <Grid ColumnDefinitions="*,Auto" Margin="10,0" Height="28">
+          <TextBlock FontSize="11"
+                     FontFamily="{DynamicResource FontMono}"
+                     VerticalAlignment="Center"
+                     Foreground="{DynamicResource TextSecondaryBrush}"
+                     Text="{Binding HeaderText}"
+                     TextTrimming="CharacterEllipsis" />
+          <TextBlock Grid.Column="1"
+                     FontSize="11"
+                     VerticalAlignment="Center"
+                     Foreground="{DynamicResource BrandActionBrush}"
+                     FontWeight="SemiBold"
+                     IsVisible="{Binding HasLiveText}"
+                     Text="{Binding LiveText}" />
+        </Grid>
+      </Border>
+      <views:TurnDurationBar Bar="{Binding}" Height="24" Margin="10,6,10,8" />
+      <!-- The drawer exists only while something is selected: the content is null when it is closed, so the template (and
+           its seventy controls) is never built for a bar nobody opened. -->
+      <ContentControl Content="{Binding DrawerBody}">
+        <ContentControl.ContentTemplate>
+          <DataTemplate x:DataType="vm:TurnBarViewModel">
+            <views:TurnBarDrawer />
+          </DataTemplate>
+        </ContentControl.ContentTemplate>
+      </ContentControl>
+    </StackPanel>
+  </Border>
+</UserControl>

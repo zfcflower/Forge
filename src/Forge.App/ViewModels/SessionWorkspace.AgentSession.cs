@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Globalization;
 using Forge.Abstractions;
 using Forge.App.Agents;
@@ -715,7 +715,8 @@ internal sealed partial class SessionWorkspaceViewModel
                         : null,
                 definition.Model.Model,
                 definition.Model.Thinking,
-                lastSeq));
+                lastSeq,
+                Transcript.Current?.StepsJson));
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

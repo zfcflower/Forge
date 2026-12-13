@@ -1,4 +1,5 @@
-using Avalonia;
+﻿using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
@@ -25,7 +26,7 @@ public sealed class TranscriptScrollAnchorTests
     private static readonly DateTimeOffset At = new(2026, 11, 19, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public Task The_round_at_the_top_stays_put_when_a_thinking_block_below_it_opens_by_itself() => SharedUi.RunAsync(() =>
+    public Task The_round_at_the_top_stays_put_when_a_drawer_below_it_opens() => SharedUi.RunAsync(() =>
     {
         var transcript = Paged(turns: 8);
         var (window, list, scroller, follower) = Mount(transcript);
@@ -34,13 +35,14 @@ public sealed class TranscriptScrollAnchorTests
             // The round crossing the top edge is the anchor; the thinking block that opens on its own is two rounds further
             // down, so what it grows must move the rows after it and nothing above.
             var anchored = transcript.Segments[transcript.Segments.IndexOfRound(3)];
-            var thinking = transcript.Rounds[5].Rows.OfType<TurnThinkingViewModel>().Single();
+            // The drawer of the first bar of that round, opened the way a click opens it.
+            var bar = transcript.Rounds[4].Rows.OfType<TurnBarViewModel>().First();
             Place(list, scroller, anchored, -20, window);
             var before = Y(list, scroller, anchored);
             var extentBefore = scroller.Extent.Height;
             Assert.True(before is > -60 and < 0, $"the anchored round should cross the top edge, its top is at {before}");
 
-            thinking.IsExpanded = true;
+            bar.Select(0, 1);
             Settle(window);
 
             Assert.True(
@@ -71,7 +73,7 @@ public sealed class TranscriptScrollAnchorTests
             // The result is the tall body, and it runs past the bottom of the window; the reader presses the part that shows.
             // That is the case where asking for the whole block to be brought into view used to drag the list to it.
             var viewport = scroller.Viewport.Height;
-            var text = Visible<SelectableTextBlock>(list, tool, t => true, tallest: true);
+            var text = ById<SelectableBlock>(list, "turn-bar-output");
             var top = text.TranslatePoint(default, scroller)!.Value.Y;
             scroller.Offset = new Vector(0, scroller.Offset.Y + (top - viewport / 3));
             Settle(window);
@@ -103,7 +105,7 @@ public sealed class TranscriptScrollAnchorTests
         try
         {
             var (round, tool) = OpenCall(transcript, window, list, scroller, index: 4);
-            var label = Visible<TextBlock>(list, tool, t => t.Classes.Contains("label"));
+            var label = ById<TextBlock>(list, "turn-bar-args-label");
             var offsetBefore = scroller.Offset.Y;
 
             Press(label, window);
@@ -144,10 +146,10 @@ public sealed class TranscriptScrollAnchorTests
     private static (TranscriptSegmentViewModel Segment, ToolRowViewModel Tool) OpenCall(
         TranscriptViewModel transcript, Window window, TranscriptListBox list, ScrollViewer scroller, int index)
     {
-        var group = transcript.Rounds[index].Rows.OfType<TurnToolGroupViewModel>().Single();
-        var segment = transcript.Segments.First(segment => segment.Rows.Contains(group));
-        var tool = group.Tools[0];
-        tool.IsExpanded = true;
+        var bar = transcript.Rounds[index].Rows.OfType<TurnBarViewModel>().Last();
+        var segment = transcript.Segments.First(segment => segment.Rows.Contains(bar));
+        var tool = bar.Steps[^1].Tool!;
+        bar.Select(bar.Steps.Count - 1, 1);
         Place(list, scroller, segment, -120, window);
         return (segment, tool);
     }
@@ -197,6 +199,13 @@ public sealed class TranscriptScrollAnchorTests
         list.ContainerFromItem(round)?.TranslatePoint(default, scroller)?.Y;
 
     /// <summary>A realized control of a row (a row is inside a round, so the list has no container for it).</summary>
+    /// <summary>A control of the drawer by its automation id: the drawer's content binds to the bar, not to the call's row.</summary>
+    private static T ById<T>(TranscriptListBox list, string automationId)
+        where T : Control =>
+        list.GetVisualDescendants().OfType<T>()
+            .First(c => c.IsEffectivelyVisible
+                && string.Equals(c.GetValue(AutomationProperties.AutomationIdProperty) as string, automationId, StringComparison.Ordinal));
+
     private static T Visible<T>(TranscriptListBox list, object row, Func<T, bool>? where = null, bool tallest = false)
         where T : Control
     {

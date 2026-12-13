@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Text;
 using Forge.Abstractions;
 using Forge.App.Agents;
@@ -165,3 +165,10 @@ internal sealed partial class SessionWorkspaceViewModel
 /// of when the frame finally runs (by then the next turn can have started), and event order is kept.
 /// </summary>
 internal sealed record StampedInterjection(AgentInterjected Interjection, TurnCardViewModel? Card) : AgentEvent(Interjection.AgentId);
+
+/// <summary>
+/// An agent event plus the moment its agent produced it. The coalescer batches events produced over seconds into one
+/// Background flush; without the producer's stamp a step that started and ended inside one flush measures zero, which is
+/// exactly the case the duration bar exists to show.
+/// </summary>
+internal sealed record StampedEvent(AgentEvent Event, DateTimeOffset At) : AgentEvent(Event.AgentId);

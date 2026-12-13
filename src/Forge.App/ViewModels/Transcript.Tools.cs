@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
@@ -14,7 +14,8 @@ namespace Forge.App.ViewModels;
 /// <summary>
 /// One tool call: "▸ name · argument summary · ✓" collapsed, full arguments and result when expanded.
 /// </summary>
-internal sealed partial class ToolRowViewModel(string name, string argumentsJson) : TurnBlockViewModel, ICopyableText
+internal sealed partial class ToolRowViewModel(string name, string argumentsJson, string callId = "")
+    : TurnBlockViewModel, ICopyableText
 {
     private const int SummaryLimit = 160;
 
@@ -31,7 +32,6 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
     private string? targetPath;
     private bool argumentsRead;
     private bool isResultExpanded;
-    private RelayCommand? toggleCommand;
     private RelayCommand? toggleResultCommand;
     private RelayCommand? openArtifactCommand;
 
@@ -41,12 +41,14 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
     private LocText result;
     private bool hasResult;
     private bool isError;
-    private bool isExpanded;
     private bool isRunning = true;
     private bool isAwaitingApproval;
     private LiveToolViewModel? live;
 
     public string Name { get; } = name;
+
+    /// <summary>The provider's id for this call; the card maps a finished result back to its row through it.</summary>
+    public string CallId { get; } = callId;
 
     public string Arguments { get; } = argumentsJson;
 
@@ -105,29 +107,6 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
         OnPropertyChanged(nameof(CardBody));
     }
 
-    public bool IsExpanded
-    {
-        get => isExpanded;
-        set
-        {
-            if (Set(ref isExpanded, value))
-            {
-                OnPropertyChanged(nameof(ExpandedBody));
-            }
-        }
-    }
-
-    /// <summary>
-    /// The row itself while it is open, null while it is closed: the content of the slot the open part of the row is built in.
-    /// A closed row, which is nearly every row of a long transcript, builds none of the arguments, result, actions, images and
-    /// live tail controls (building them hidden cost several times a whole text row at realization).
-    /// </summary>
-    public object? ExpandedBody => isExpanded ? this : null;
-
-    public RelayCommand ToggleCommand => toggleCommand ??= new RelayCommand(() => IsExpanded = !IsExpanded);
-
-    /// <summary>The timeline node kind this call wears; the card in a tool group repeats that glyph.</summary>
-    public TimelineNodeKind Kind => TimelineNodeMap.KindForTool(Name);
 
     /// <summary>Whether the call carried an input worth a line of its own (an empty object is no input).</summary>
     public bool HasInput => Arguments is not ("{}" or "null" or "");
@@ -874,6 +853,18 @@ internal sealed class LiveToolViewModel : NotifyingObject
 
     /// <summary>The script's tool calls so far, in the order they ended; UI thread.</summary>
     public IReadOnlyList<ScriptCallRow> InnerCalls => shownInnerCalls;
+
+    /// <summary>
+    /// UI thread: re-cut the tail with the line limit the session clock last used. The drawer calls this from its own 100 ms
+    /// clock while a running call is open, so the output follows the tool instead of the turn's one-second tick.
+    /// </summary>
+    public void RefreshNow()
+    {
+        if (isRunning && trimmedLines > 0)
+        {
+            RefreshTail(trimmedLines);
+        }
+    }
 
     /// <summary>
     /// UI thread, once per session clock tick: refresh the elapsed reading and then the tail. The elapsed reading belongs to

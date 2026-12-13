@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+﻿<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Forge.App.ViewModels"
              xmlns:views="using:Forge.App.Views"
@@ -32,9 +32,8 @@
   <!-- The round-end row: the axis stops on this round's closing node (a check when the round finished cleanly, the failure
        icon when it did not) and the round's numbers sit centred on a wavy rule that closes the round. The rule crosses the
        numbers' middle, so a card-coloured pad behind them keeps the wave off the glyphs. The hover carries the breakdown. -->
-  <Grid ColumnDefinitions="Auto,*" Background="Transparent" ToolTip.Tip="{Binding Tooltip}">
-    <views:TimelineGutter Kind="RoundEnd" IsFailing="{Binding HasFailed}" />
-    <Panel Grid.Column="1" Margin="0,5,8,8">
+  <Grid Background="Transparent" ToolTip.Tip="{Binding Tooltip}">
+    <Panel Margin="0,5,8,8">
       <views:WavyUnderline Height="5" VerticalAlignment="Center" Stroke="{DynamicResource BorderBrush}" />
       <!-- One click target for the whole label: folding a turn is a click on the row that closes it, not a second control
            above it. A transcript that never folds (the main session) keeps the pad inert and draws no chevron. -->

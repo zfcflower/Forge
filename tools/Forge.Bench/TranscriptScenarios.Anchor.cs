@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text;
 using Avalonia;
 using Avalonia.Automation.Peers;
@@ -234,7 +234,7 @@ internal static partial class TranscriptScenarios
                 foreach (var candidate in transcript.Segments[i].Rows)
                 {
                     if (ReferenceEquals(candidate, row)
-                        || (candidate is TurnToolGroupViewModel group && group.Tools.Any(tool => ReferenceEquals(tool, row))))
+                        || (candidate is TurnBarViewModel bar && bar.Steps.Any(step => ReferenceEquals(step.Tool, row))))
                     {
                         return i;
                     }
@@ -347,9 +347,9 @@ internal static partial class TranscriptScenarios
         private static ToolRowViewModel Tool(TranscriptViewModel transcript, int turn, int index) =>
             ToolsOf(Card(transcript, turn)).Skip(index).First();
 
-        /// <summary>Every tool call of a card, in arrival order: the calls live inside their groups.</summary>
+        /// <summary>Every tool call of a card, in arrival order: the calls live inside their bars' steps.</summary>
         private static IEnumerable<ToolRowViewModel> ToolsOf(TurnCardViewModel card) =>
-            card.Blocks.OfType<TurnToolGroupViewModel>().SelectMany(group => group.Tools);
+            card.Blocks.OfType<TurnBarViewModel>().SelectMany(bar => bar.Steps).Select(step => step.Tool).OfType<ToolRowViewModel>();
 
         /// <summary>Every tool call of every card, in order: a call lives inside its group, not directly in the round's rows.</summary>
         private static IEnumerable<ToolRowViewModel> AllTools(TranscriptViewModel transcript) =>
@@ -425,9 +425,10 @@ internal static partial class TranscriptScenarios
                     var extentBefore = probe.Scroller.Extent.Height;
                     var report = await MeasureAsync(probe, "open 6 above", () => SegmentY(probe, watched), () =>
                     {
-                        for (var i = 0; i < 6; i++)
+                        // Six drawers below the watched segment: the growth the anchor has to ignore.
+                        foreach (var bar in Card(transcript, top).Blocks.OfType<TurnBarViewModel>().Take(6))
                         {
-                            Tool(transcript, top, i).IsExpanded = true;
+                            bar.Select(0, 1);
                         }
                     }, frames: 4).ConfigureAwait(true);
                     if (probe.Scroller.Extent.Height < extentBefore + 20)
@@ -505,8 +506,8 @@ internal static partial class TranscriptScenarios
                 {
                     // Following the reply at the bottom; the last tool row opens by itself. The list must end at the bottom.
                     await FramesAsync(3).ConfigureAwait(true);
-                    var last = AllTools(transcript).Last();
-                    last.IsExpanded = true;
+                    var lastBar = Cards(transcript).Last().Blocks.OfType<TurnBarViewModel>().Last();
+                    lastBar.Select(lastBar.Steps.Count - 1, 1);
                     await FramesAsync(4).ConfigureAwait(true);
                     var sv = probe.Scroller;
                     results.Add($"following {probe.Follower.IsFollowing}, distance from bottom {F(sv.Extent.Height - sv.Viewport.Height - sv.Offset.Y)}");

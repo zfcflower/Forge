@@ -1,4 +1,4 @@
-using Forge.Abstractions;
+﻿using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
 using Forge.Core.Storage;
@@ -36,7 +36,7 @@ public sealed class TranscriptRoundsTests
         new("s", turn, At, At.AddSeconds(3), TurnMetricStatus.Completed, LastSeq: lastSeq);
 
     [Fact]
-    public void A_reopened_session_shows_the_thinking_rows_of_every_turn()
+    public void A_reopened_session_shows_a_thinking_segment_for_every_turn()
     {
         var transcript = MainTranscript();
         var call = new ToolCallBlock("t1", "read", "{\"path\":\"a.cs\"}");
@@ -50,11 +50,137 @@ public sealed class TranscriptRoundsTests
         TranscriptReplay.Apply(transcript, messages, []);
 
         var rows = transcript.FlatRows();
-        var thinking = Assert.IsType<TurnThinkingViewModel>(rows[1]);
-        Assert.Contains("first thought", thinking.Text, StringComparison.Ordinal);
+        // Reasoning is not stored, so a replay has no words for it - but it still has its segment, and it sits before the
+        // answer it produced, exactly as it did live.
+        var bar = Assert.IsType<TurnBarViewModel>(rows[2]);
+        Assert.Contains(bar.Steps, step => step.Kind == TurnStepKind.Thinking);
+        Assert.IsType<TurnTextViewModel>(rows[3]);
+    }
 
-        // The reasoning precedes the answer it produced, exactly as it arrived.
-        Assert.IsType<TurnTextViewModel>(rows[2]);
+    // forge-app-sessions/R5/R20
+    [Fact]
+    public void A_replayed_turn_stays_one_stage_across_its_tool_results()
+    {
+        // A turn of two calls: the page holds both results, and each one used to close the turn - the next call then opened a
+        // new bar and was closed as a failure, which is how one stage came back as nine failures after a tab was reopened.
+        var messages = new[]
+        {
+            new StoredMessage(0, ChatMessage.User("go"), null, At),
+            Assistant(1, new TextBlock("working"), new ToolCallBlock("t1", "read", "{\"path\":\"a.cs\"}")),
+            new StoredMessage(2, new ChatMessage(MessageRole.Tool, [new ToolResultBlock("t1", [new TextBlock("ok")])]), null, At.AddSeconds(2)),
+            Assistant(3, new ThinkingBlock("more"), new ToolCallBlock("t2", "grep", "{\"pattern\":\"x\"}")),
+            new StoredMessage(4, new ChatMessage(MessageRole.Tool, [new ToolResultBlock("t2", [new TextBlock("ok")])]), null, At.AddSeconds(9)),
+        };
+
+        var transcript = MainTranscript();
+        TranscriptReplay.Apply(transcript, messages, []);
+
+        var card = Assert.Single(transcript.Rounds.Select(round => round.Card).OfType<TurnCardViewModel>());
+        var bar = Assert.Single(card.Blocks.OfType<TurnBarViewModel>());
+        Assert.Equal(3, bar.Steps.Count);
+        Assert.All(bar.Steps, step => Assert.Equal(TurnStepStatus.Ok, step.Status));
+
+        // The lengths come from the stored moments, not from the moment the page was opened.
+        var tool = bar.Steps.Where(step => step.Kind == TurnStepKind.Tool).ToArray();
+        Assert.Equal(TimeSpan.FromSeconds(2), tool[0].Duration);
+        Assert.Equal(TimeSpan.FromSeconds(9), tool[1].Duration);
+    }
+
+    // forge-app-sessions/R18
+    [Fact]
+    public void Text_cut_by_a_step_is_narration_and_the_last_text_is_the_answer()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        card.AppendText("first, this is narration");
+        var row = card.AddTool(new ToolCall("t1", "read", "{\"path\":\"a.cs\"}"));
+        row.Complete(new ToolResult([new TextBlock("ok")]));
+        card.AppendText("and this is the answer");
+        card.Finish(TimeSpan.FromSeconds(2), null);
+
+        var texts = card.Blocks.OfType<TurnTextViewModel>().ToArray();
+        Assert.Equal(2, texts.Length);
+        Assert.True(texts[0].IsIntermediate);
+        Assert.False(texts[0].IsFinal);
+        Assert.True(texts[1].IsFinal);
+        Assert.False(texts[1].IsIntermediate);
+    }
+
+    // forge-app-sessions/R16/R20
+    [Fact]
+    public void Step_durations_come_from_the_events_not_from_the_flush()
+    {
+        // The producer stamps each event; the UI flush can arrive long after a whole tool call. A step whose start and finish
+        // share one flush must still measure the time it really took.
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        card.AppendThinking("weighing it up", At);
+        var call = new ToolCall("t1", "shell", "{\"command\":\"ls\"}");
+        card.AddTool(call, At.AddSeconds(3));
+        card.CompleteTool(call, new ToolResult([new TextBlock("ok")]), At.AddSeconds(5));
+        card.AppendText("done", At.AddSeconds(5));
+        card.Finish(TimeSpan.FromSeconds(5), null);
+
+        var steps = card.Blocks.OfType<TurnBarViewModel>().SelectMany(bar => bar.Steps).ToArray();
+        Assert.Equal(TimeSpan.FromSeconds(3), Assert.Single(steps, step => step.Kind == TurnStepKind.Thinking).Duration);
+        Assert.Equal(TimeSpan.FromSeconds(2), Assert.Single(steps, step => step.Kind == TurnStepKind.Tool).Duration);
+
+        var records = TurnStepsJson.Decode(card.StepsJson);
+        Assert.Equal(0, records[0].StartMs);
+        Assert.Equal(3000, records[0].EndMs);
+        Assert.Equal(3000, records[1].StartMs);
+        Assert.Equal(5000, records[1].EndMs);
+    }
+
+    // forge-app-sessions/R20
+    [Fact]
+    public void A_turns_steps_are_stored_and_hand_their_rows_back_on_replay()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("look at a.cs", At);
+        var card = transcript.BeginTurn(At);
+        card.AppendThinking("weighing it up");
+        var call = new ToolCall("t1", "read", "{\"path\":\"a.cs\"}");
+        card.AddTool(call);
+        card.CompleteTool(call, new ToolResult([new TextBlock("ok")]));
+        card.AppendText("here it is");
+        card.Finish(TimeSpan.FromSeconds(3), null);
+
+        var steps = TurnStepsJson.Decode(card.StepsJson);
+        Assert.Equal(2, steps.Count);
+        Assert.Equal(TurnStepKind.Thinking, steps[0].Kind);
+        Assert.Equal(TurnStepKind.Tool, steps[1].Kind);
+        Assert.Equal("t1", steps[1].CallId);
+        Assert.True(steps[1].EndMs >= steps[1].StartMs);
+
+        // The stored messages of the same turn, paired by their last seq with the metrics row that carries the steps.
+        var messages = new[]
+        {
+            new StoredMessage(0, ChatMessage.User("look at a.cs"), null, At),
+            Assistant(1, new ThinkingBlock("weighing it up"), new TextBlock("here it is"), new ToolCallBlock("t1", "read", "{\"path\":\"a.cs\"}")),
+            new StoredMessage(2, new ChatMessage(MessageRole.Tool, [new ToolResultBlock("t1", [new TextBlock("ok")])]), null, At),
+        };
+        var metric = new TurnMetric(
+            "s",
+            1,
+            At,
+            At.AddSeconds(3),
+            TurnMetricStatus.Completed,
+            LastSeq: 2,
+            StepsJson: card.StepsJson);
+
+        var replayed = MainTranscript();
+        TranscriptReplay.Apply(replayed, messages, [metric]);
+
+        var bars = replayed.FlatRows().OfType<TurnBarViewModel>().ToArray();
+        var toolStep = Assert.Single(bars.SelectMany(bar => bar.Steps), step => step.Kind == TurnStepKind.Tool);
+        Assert.Same("t1", toolStep.CallId);
+        Assert.False(toolStep.IsRunning);
+        Assert.NotNull(toolStep.Tool);
+        Assert.Equal(TurnStepStatus.Ok, toolStep.Status);
+        Assert.Contains(bars.SelectMany(bar => bar.Steps), step => step.Kind == TurnStepKind.Thinking);
     }
 
     [Fact]
@@ -69,9 +195,11 @@ public sealed class TranscriptRoundsTests
         card.AppendText("done");
 
         var round = Assert.Single(transcript.Rounds);
-        Assert.Equal(2, round.Rows.Count);
+        // The task row, the turn's meta line and its one reply: three rows, one round, one axis.
+        Assert.Equal(3, round.Rows.Count);
         Assert.IsType<UserMessageViewModel>(round.Rows[0]);
-        Assert.Same(card.Blocks[0], round.Rows[1]);
+        Assert.IsType<TurnMetaViewModel>(round.Rows[1]);
+        Assert.Same(card.Blocks[1], round.Rows[2]);
         Assert.Same(card, round.Card);
     }
 
@@ -262,8 +390,9 @@ public sealed class TranscriptRoundsTests
         Assert.True(double.IsPositiveInfinity(row.ResultMaxHeight));
     }
 
+    // forge-app-sessions/R5/R16
     [Fact]
-    public void The_open_card_body_belongs_to_the_row_it_was_clicked_in()
+    public void Consecutive_calls_share_one_bar_and_the_drawer_follows_the_click()
     {
         var transcript = MainTranscript();
         transcript.AddUserMessage("run everything", At);
@@ -275,23 +404,23 @@ public sealed class TranscriptRoundsTests
             row.Complete(new ToolResult([new TextBlock("ok")]));
         }
 
-        var group = Assert.IsType<TurnToolGroupViewModel>(Assert.Single(card.Blocks));
-        Assert.Equal(6, group.Tools.Count);
-        Assert.DoesNotContain(group.Items, item => item is ToolOpenViewModel);
+        var bar = Assert.IsType<TurnBarViewModel>(Assert.Single(card.Blocks.OfType<TurnBarViewModel>()));
+        Assert.Equal(6, bar.Steps.Count);
+        Assert.Equal(1, card.BarCount);
+        Assert.False(bar.HasDrawer);
 
-        // Opening the second card of the first row puts the body directly after that row's fourth card, not at the end.
-        var second = group.Tools[1];
-        second.IsExpanded = true;
-        var body = Assert.IsType<ToolOpenViewModel>(group.Items[4]);
-        Assert.Same(second, body.Tool);
+        // One click opens that step, another switches to it, and the same slot again closes the drawer.
+        bar.Select(1, 1);
+        Assert.True(bar.HasDrawer);
+        Assert.Same(bar.Steps[1], bar.Selected);
+        Assert.True(bar.IsSingleTool);
 
-        // Only one card is open at a time: opening another closes the first and moves the body under the second row.
-        var fifth = group.Tools[4];
-        fifth.IsExpanded = true;
-        Assert.False(second.IsExpanded);
-        Assert.Equal(7, group.Items.Count);
-        var moved = Assert.IsType<ToolOpenViewModel>(group.Items[^1]);
-        Assert.Same(fifth, moved.Tool);
+        bar.Select(3, 1);
+        Assert.Same(bar.Steps[3], bar.Selected);
+
+        bar.Select(3, 1);
+        Assert.False(bar.HasDrawer);
+        Assert.Null(bar.Selected);
     }
 
     // forge-app-sessions/R5
@@ -308,8 +437,9 @@ public sealed class TranscriptRoundsTests
         card.CompleteTool(call, new ToolResult([new TextBlock("ok")]));
         var row = card.AddTool(call);
 
-        Assert.Same(row, Assert.Single(card.Blocks));
+        var bar = Assert.IsType<TurnBarViewModel>(Assert.Single(card.Blocks.OfType<TurnBarViewModel>()));
+        Assert.Same(row, Assert.Single(bar.Steps).Tool);
         Assert.Equal("ok", row.Result);
         Assert.Equal(1, card.ToolCount);
     }
-}
+}

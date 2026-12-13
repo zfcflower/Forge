@@ -1,4 +1,4 @@
-using Avalonia.Threading;
+﻿using Avalonia.Threading;
 using Forge.Abstractions;
 using Forge.App.Providers;
 using Forge.App.ViewModels;
@@ -83,13 +83,15 @@ public sealed class ToolCardStartTests : IDisposable
 
             foreach (var block in card.Blocks)
             {
-                if (block is TurnToolGroupViewModel group)
+                if (block is TurnBarViewModel bar)
                 {
-                    rows.AddRange(group.Tools);
-                }
-                else if (block is ToolRowViewModel single)
-                {
-                    rows.Add(single);
+                    foreach (var step in bar.Steps)
+                    {
+                        if (step.Tool is { } tool)
+                        {
+                            rows.Add(tool);
+                        }
+                    }
                 }
             }
         }

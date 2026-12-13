@@ -6771,9 +6771,6 @@ Try again once it is idle.</value>
   <data name="resources.estimateNote" feature="resourceInspector" xml:space="preserve">
     <value>Characters are the length of the text sent to the model; tokens are an estimate (about four characters each), not the model's own count</value>
   </data>
-  <data name="resources.tail" feature="resourceInspector" xml:space="preserve">
-    <value>Output tail</value>
-  </data>
   <data name="resources.agent.root" feature="resourceInspector" xml:space="preserve">
     <value>Main agent</value>
   </data>
@@ -7084,18 +7081,6 @@ Try again once it is idle.</value>
   <data name="turn.working" feature="session" xml:space="preserve">
     <value>Working on the next step…</value>
   </data>
-  <data name="turn.toolArguments" feature="session" xml:space="preserve">
-    <value>Arguments</value>
-  </data>
-  <data name="turn.toolResult" feature="session" xml:space="preserve">
-    <value>Result</value>
-  </data>
-  <data name="turn.scriptCalls" feature="session" xml:space="preserve">
-    <value>Tool calls</value>
-  </data>
-  <data name="turn.scriptChanged" feature="session" xml:space="preserve">
-    <value>Changed files</value>
-  </data>
   <data name="turn.scriptStatCalls" feature="session" xml:space="preserve">
     <value>Calls {0}</value>
   </data>
@@ -7119,12 +7104,6 @@ Try again once it is idle.</value>
   </data>
   <data name="turn.scriptUnlisted" feature="session" xml:space="preserve">
     <value>{0} more calls not listed</value>
-  </data>
-  <data name="turn.scriptLiveCalls" feature="session" xml:space="preserve">
-    <value>Calls so far</value>
-  </data>
-  <data name="turn.toolCopyResult" feature="session" xml:space="preserve">
-    <value>Copy result</value>
   </data>
   <data name="turn.toolShowMore" feature="session" xml:space="preserve">
     <value>Show more</value>
@@ -8516,5 +8495,65 @@ This folder is not a git repository. Run git init here?</value>
   </data>
   <data name="skills.add.confirmCount" feature="skills" xml:space="preserve">
     <value>Add selected ({0})</value>
+  </data>
+  <data name="turn.steps" feature="turn" xml:space="preserve">
+    <value>{0} steps</value>
+  </data>
+  <data name="turn.stages" feature="turn" xml:space="preserve">
+    <value>{0} segments</value>
+  </data>
+  <data name="turn.stage" feature="turn" xml:space="preserve">
+    <value>Stage {0}</value>
+  </data>
+  <data name="turn.running" feature="turn" xml:space="preserve">
+    <value>Running · {0} {1}</value>
+  </data>
+  <data name="turn.donePill" feature="turn" xml:space="preserve">
+    <value>Done</value>
+  </data>
+  <data name="turn.runningPill" feature="turn" xml:space="preserve">
+    <value>Running</value>
+  </data>
+  <data name="turn.cluster" feature="turn" xml:space="preserve">
+    <value>Grouped</value>
+  </data>
+  <data name="turn.clusterRange" feature="turn" xml:space="preserve">
+    <value>{0} consecutive steps #{1}–#{2}</value>
+  </data>
+  <data name="turn.totalDuration" feature="turn" xml:space="preserve">
+    <value>Total {0}</value>
+  </data>
+  <data name="turn.expandAll" feature="turn" xml:space="preserve">
+    <value>Show all</value>
+  </data>
+  <data name="turn.collapseAll" feature="turn" xml:space="preserve">
+    <value>Show less</value>
+  </data>
+  <data name="turn.narration" feature="turn" xml:space="preserve">
+    <value>Narration</value>
+  </data>
+  <data name="turn.finalReply" feature="turn" xml:space="preserve">
+    <value>Final answer</value>
+  </data>
+  <data name="turn.args" feature="turn" xml:space="preserve">
+    <value>Args</value>
+  </data>
+  <data name="turn.output" feature="turn" xml:space="preserve">
+    <value>Output</value>
+  </data>
+  <data name="turn.streaming" feature="turn" xml:space="preserve">
+    <value>Streaming</value>
+  </data>
+  <data name="turn.reasoning" feature="turn" xml:space="preserve">
+    <value>Reasoning</value>
+  </data>
+  <data name="turn.back" feature="turn" xml:space="preserve">
+    <value>← Back to the list</value>
+  </data>
+  <data name="turn.ledger" feature="turn" xml:space="preserve">
+    <value>Calls</value>
+  </data>
+  <data name="turn.changedFiles" feature="turn" xml:space="preserve">
+    <value>Changed files</value>
   </data>
 </root>

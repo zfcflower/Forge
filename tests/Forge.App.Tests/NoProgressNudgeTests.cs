@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using Forge.Abstractions;
 using Forge.App.ViewModels;
 using Xunit;
@@ -37,13 +37,15 @@ public sealed class NoProgressNudgeTests
         var rows = new List<ToolRowViewModel>();
         foreach (var block in session.Transcript.Rounds.Select(static round => round.Card).OfType<TurnCardViewModel>().SelectMany(static card => card.Blocks))
         {
-            if (block is TurnToolGroupViewModel group)
+            if (block is TurnBarViewModel bar)
             {
-                rows.AddRange(group.Tools);
-            }
-            else if (block is ToolRowViewModel single)
-            {
-                rows.Add(single);
+                foreach (var step in bar.Steps)
+                {
+                    if (step.Tool is { } tool)
+                    {
+                        rows.Add(tool);
+                    }
+                }
             }
         }
 

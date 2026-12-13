@@ -12,7 +12,7 @@ namespace Forge.Core.Storage;
 internal static class StorageSchema
 {
     /// <summary>Schema version this build writes and reads.</summary>
-    public const int Version = 20;
+    public const int Version = 21;
 
     public const string StatusActive = "Active";
     public const string StatusArchived = "Archived";
@@ -164,6 +164,7 @@ internal static class StorageSchema
             stream_ms             INTEGER NOT NULL,
             effort                TEXT NULL,
             last_seq              INTEGER NULL,
+            steps_json            TEXT NULL,
             PRIMARY KEY (session_id, turn)
         ) WITHOUT ROWID;
         """;
@@ -467,6 +468,11 @@ internal static class StorageSchema
                 // No structural step: the ledger's later shape (folded flag, split file lists, no answer column) went straight
                 // into the V16 create script, and no deployed database needs upgrading (the product is not in production). A
                 // database from before it must be rebuilt - delete forge.db - nothing is altered or carried over.
+                break;
+            case 20:
+                // No structural step: v21's steps_json went straight into the V1 create script, same rule as v14's
+                // last_seq - the metrics store's shape probe bypasses the feature on a database from before it, and a
+                // rebuilt database has the column from the start.
                 break;
             default:
                 throw new InvalidOperationException($"No migration from schema {current.ToString(CultureInfo.InvariantCulture)}.");

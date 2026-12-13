@@ -1,4 +1,4 @@
-using System.Threading.Channels;
+﻿using System.Threading.Channels;
 using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.Logging;
@@ -30,7 +30,8 @@ internal readonly struct TurnMetricsRow
         int? cacheWrite1hTokens = null,
         int? toolCalls = null,
         ThinkingEffort? effort = null,
-        long? lastSeq = null)
+        long? lastSeq = null,
+        string? stepsJson = null)
     {
         ArgumentNullException.ThrowIfNull(sessionId);
         SessionId = sessionId;
@@ -49,6 +50,7 @@ internal readonly struct TurnMetricsRow
         ToolCalls = toolCalls;
         Effort = effort;
         LastSeq = lastSeq;
+        StepsJson = stepsJson;
     }
 
     public string SessionId { get; }
@@ -91,6 +93,12 @@ internal readonly struct TurnMetricsRow
     public long? LastSeq { get; }
 
     /// <summary>
+    /// The turn's steps as <see cref="TurnStepsJson"/> stores them; empty for a turn that ran none (a plain answer). Written
+    /// with the row, so a replay draws the same bar the live turn did instead of re-deriving durations from message clocks.
+    /// </summary>
+    public string? StepsJson { get; }
+
+    /// <summary>
     /// How long the model spent streaming this turn's answers, in milliseconds — the difference of the root instance's
     /// stream counter between the turn start and the turn end. Always written, whatever the outcome: unlike the token
     /// columns, stream time is never unknown. A turn that streamed nothing (no output at all, a non-streaming fallback,
@@ -116,7 +124,8 @@ internal readonly struct TurnMetricsRow
         ToolCalls,
         TimeSpan.FromMilliseconds(StreamMs),
         Effort,
-        LastSeq);
+        LastSeq,
+        StepsJson);
 }
 
 /// <summary>
@@ -159,7 +168,8 @@ internal static class TurnMetricsRowFactory
         string? provider,
         string? model,
         ThinkingEffort? effort,
-        long? lastSeq) =>
+        long? lastSeq,
+        string? stepsJson = null) =>
         BuildRow(
             sessionId,
             turn,
@@ -175,7 +185,8 @@ internal static class TurnMetricsRowFactory
             provider,
             model,
             effort,
-            lastSeq);
+            lastSeq,
+            stepsJson);
 
     /// <summary>
     /// Builds one row from the outcome Core reported through the delivery seam: a turn Core drove itself has no
@@ -203,7 +214,8 @@ internal static class TurnMetricsRowFactory
         string? provider,
         string? model,
         ThinkingEffort? effort,
-        long? lastSeq) =>
+        long? lastSeq,
+        string? stepsJson = null) =>
         BuildRow(
             sessionId,
             turn,
@@ -219,7 +231,8 @@ internal static class TurnMetricsRowFactory
             provider,
             model,
             effort,
-            lastSeq);
+            lastSeq,
+            stepsJson);
 
     /// <summary>
     /// The row status of an outcome Core reported through the delivery seam. <see cref="SessionReplyStatus"/> has exactly the
@@ -263,7 +276,8 @@ internal static class TurnMetricsRowFactory
         string? provider,
         string? model,
         ThinkingEffort? effort,
-        long? lastSeq)
+        long? lastSeq,
+        string? stepsJson)
     {
         int? input = null, output = null, cacheRead = null, cacheWrite = null, cacheWrite1h = null;
         // Two snapshots of the same counter, one at the turn's start and one at its end: what the turn spent, whatever ended
@@ -296,7 +310,8 @@ internal static class TurnMetricsRowFactory
             cacheWrite1h,
             toolCalls,
             effort,
-            lastSeq)
+            lastSeq,
+            stepsJson)
         {
             // Written for every outcome, outside the token block above: the two snapshots are always taken, they are
             // clamped because a counter that went backwards never means negative streaming, and nothing here reads a

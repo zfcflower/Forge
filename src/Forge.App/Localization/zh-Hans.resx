@@ -6764,9 +6764,6 @@
   <data name="resources.estimateNote" feature="resourceInspector" xml:space="preserve">
     <value>字符数是发给模型的文本长度;token 为估算(约四个字符一个),不是模型的真实计数</value>
   </data>
-  <data name="resources.tail" feature="resourceInspector" xml:space="preserve">
-    <value>输出尾部</value>
-  </data>
 
   <data name="resources.agent.root" feature="resourceInspector" xml:space="preserve">
     <value>主 Agent</value>
@@ -7075,18 +7072,6 @@
   <data name="turn.working" feature="session" xml:space="preserve">
     <value>正在处理下一步…</value>
   </data>
-  <data name="turn.toolArguments" feature="session" xml:space="preserve">
-    <value>参数</value>
-  </data>
-  <data name="turn.toolResult" feature="session" xml:space="preserve">
-    <value>结果</value>
-  </data>
-  <data name="turn.scriptCalls" feature="session" xml:space="preserve">
-    <value>工具调用</value>
-  </data>
-  <data name="turn.scriptChanged" feature="session" xml:space="preserve">
-    <value>改动的文件</value>
-  </data>
   <data name="turn.scriptStatCalls" feature="session" xml:space="preserve">
     <value>调用 {0}</value>
   </data>
@@ -7111,13 +7096,7 @@
   <data name="turn.scriptUnlisted" feature="session" xml:space="preserve">
     <value>另有 {0} 个调用未列出</value>
   </data>
-  <data name="turn.scriptLiveCalls" feature="session" xml:space="preserve">
-    <value>已完成的调用</value>
-  </data>
 
-  <data name="turn.toolCopyResult" feature="session" xml:space="preserve">
-    <value>复制结果</value>
-  </data>
   <data name="turn.toolShowMore" feature="session" xml:space="preserve">
     <value>展开全部</value>
   </data>
@@ -8521,5 +8500,65 @@
   </data>
   <data name="skills.add.confirmCount" feature="skills" xml:space="preserve">
     <value>确认加入（{0}）</value>
+  </data>
+  <data name="turn.steps" feature="turn" xml:space="preserve">
+    <value>{0} 步</value>
+  </data>
+  <data name="turn.stages" feature="turn" xml:space="preserve">
+    <value>{0} 段执行</value>
+  </data>
+  <data name="turn.stage" feature="turn" xml:space="preserve">
+    <value>阶段 {0}</value>
+  </data>
+  <data name="turn.running" feature="turn" xml:space="preserve">
+    <value>运行中 · {0} {1}</value>
+  </data>
+  <data name="turn.donePill" feature="turn" xml:space="preserve">
+    <value>已完成</value>
+  </data>
+  <data name="turn.runningPill" feature="turn" xml:space="preserve">
+    <value>执行中</value>
+  </data>
+  <data name="turn.cluster" feature="turn" xml:space="preserve">
+    <value>聚合块</value>
+  </data>
+  <data name="turn.clusterRange" feature="turn" xml:space="preserve">
+    <value>{0} 个连续步骤 #{1}–#{2}</value>
+  </data>
+  <data name="turn.totalDuration" feature="turn" xml:space="preserve">
+    <value>总耗时 {0}</value>
+  </data>
+  <data name="turn.expandAll" feature="turn" xml:space="preserve">
+    <value>展开全部</value>
+  </data>
+  <data name="turn.collapseAll" feature="turn" xml:space="preserve">
+    <value>收起</value>
+  </data>
+  <data name="turn.narration" feature="turn" xml:space="preserve">
+    <value>过程旁白</value>
+  </data>
+  <data name="turn.finalReply" feature="turn" xml:space="preserve">
+    <value>最终回复</value>
+  </data>
+  <data name="turn.args" feature="turn" xml:space="preserve">
+    <value>入参</value>
+  </data>
+  <data name="turn.output" feature="turn" xml:space="preserve">
+    <value>执行结果</value>
+  </data>
+  <data name="turn.streaming" feature="turn" xml:space="preserve">
+    <value>实时流式输出</value>
+  </data>
+  <data name="turn.reasoning" feature="turn" xml:space="preserve">
+    <value>思考过程</value>
+  </data>
+  <data name="turn.back" feature="turn" xml:space="preserve">
+    <value>← 返回聚合列表</value>
+  </data>
+  <data name="turn.ledger" feature="turn" xml:space="preserve">
+    <value>调用清单</value>
+  </data>
+  <data name="turn.changedFiles" feature="turn" xml:space="preserve">
+    <value>改动文件</value>
   </data>
 </root>
