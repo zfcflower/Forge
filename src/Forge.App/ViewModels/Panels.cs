@@ -1027,6 +1027,15 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
 
     public void OpenChanged(FileDiffViewModel change) => openChanges(change.Path);
 
+    /// <summary>Opens one changed file itself in an editor tab of its own: what a double click on its row asks for.</summary>
+    public void OpenChangedInNewTab(ChangedTreeNodeViewModel row)
+    {
+        if (row.File is { } file)
+        {
+            openFileInNewTab(file.Path);
+        }
+    }
+
     /// <param name="read">The tree's read; null reads again, so a git failure the tree swallowed surfaces as the panel's error.</param>
     private async Task<IReadOnlyList<ChangedFileViewModel>> ReadStatusAsync(string workingDirectory, WorkingTreeStatus? read, CancellationToken ct)
     {
