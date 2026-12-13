@@ -267,7 +267,7 @@ internal sealed class TurnTextViewModel : TurnBlockViewModel, ICopyableText
     /// <summary>How far into the turn this text arrived: the narration's `+3.4s`, set by the card when it opens the block.</summary>
     public TimeSpan Offset { get; init; }
 
-    public string BadgeTime => "+" + TurnBarText.Duration(Offset);
+    public string BadgeTime => "+" + TextFormat.Duration(Offset);
 
     public RelayCommand ToggleCommand => toggleCommand ??= new RelayCommand(() => IsExpanded = !IsExpanded);
 
@@ -752,7 +752,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     /// <summary>`43 步 · 3 段执行 · 23.8s`: the line above the turn's first bar.</summary>
     internal string BarMetaText => TurnBarText.Steps(StepCount)
         + " · " + TurnBarText.Stages(BarCount)
-        + " · " + TurnBarText.Duration(StepElapsed);
+        + " · " + TextFormat.Duration(StepElapsed);
 
     /// <summary>The provider and model that ran the turn: the composer's choice stamped when the turn began, or what the
     /// metrics table recorded for a replayed one. Null when neither source knew.</summary>

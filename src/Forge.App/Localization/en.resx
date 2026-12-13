@@ -1930,8 +1930,17 @@ Try again once it is idle.</value>
   <data name="format.elapsed.seconds" feature="format" xml:space="preserve">
     <value>{0}s</value>
   </data>
+  <data name="format.elapsed.milliseconds" feature="format" xml:space="preserve">
+    <value>{0}ms</value>
+  </data>
   <data name="format.elapsed.minutesSeconds" feature="format" xml:space="preserve">
     <value>{0}m {1}s</value>
+  </data>
+  <data name="format.elapsed.hoursMinutes" feature="format" xml:space="preserve">
+    <value>{0}h {1}m</value>
+  </data>
+  <data name="format.elapsed.daysHours" feature="format" xml:space="preserve">
+    <value>{0}d {1}h</value>
   </data>
   <data name="git.settings.section" feature="git" xml:space="preserve">
     <value>Git</value>

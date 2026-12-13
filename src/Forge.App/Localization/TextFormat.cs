@@ -40,22 +40,109 @@ internal static class TextFormat
     private const long MinuteRoundsUpTicks = 599_500_000;
 
     /// <summary>
-    /// Elapsed time in the current language: under a minute <c>4.2 秒</c> / <c>4.2s</c>, otherwise
-    /// <c>3 分 05 秒</c> / <c>3m 05s</c>. The branch is decided on the value as displayed (rounded to 0.1 s), so 59.96 s is
-    /// <c>1m 00s</c>, never 60.0s; the minutes branch truncates seconds, so it can never show 60.
+    /// The unit a duration is printed in: the largest one the value fills, so a reading never has to be decoded as a number
+    /// alone. <see cref="Duration"/> and <see cref="Elapsed"/> are the two renderings of this one decision - the compact unit
+    /// letters used by every reading and table cell, and the localized unit words used inside prose.
+    /// </summary>
+    internal enum DurationUnit
+    {
+        Milliseconds,
+        Seconds,
+        Minutes,
+        Hours,
+        Days,
+    }
+
+    /// <summary>
+    /// One duration split into the unit it is printed in: <paramref name="Major"/> is whole milliseconds/seconds/minutes/
+    /// hours/days (the last digit of the seconds unit being fractional), <paramref name="Minor"/> is the zero-padded digit of
+    /// the next smaller unit (seconds under minutes, minutes under hours, hours under days).
+    /// </summary>
+    internal readonly record struct DurationReading(DurationUnit Unit, long Major, long Minor, double Seconds);
+
+    /// <summary>
+    /// Picks the unit: <c>320ms</c>, <c>4.2s</c>, <c>3m 05s</c>, <c>2h 41m</c>, <c>3d 04h</c>. A tier boundary is decided on
+    /// the value as displayed, so 59.96 s is <c>1m 00s</c> and never a rounded <c>60.0s</c>; the compound tiers truncate the
+    /// smaller unit, so it can never show 60 of it either.
+    /// </summary>
+    internal static DurationReading Read(TimeSpan elapsed)
+    {
+        var ticks = Math.Max(0, elapsed.Ticks);
+        if (ticks < TimeSpan.TicksPerSecond)
+        {
+            var milliseconds = (long)Math.Round(ticks / (double)TimeSpan.TicksPerMillisecond);
+            if (milliseconds < 1000)
+            {
+                return new(DurationUnit.Milliseconds, milliseconds, 0, 0);
+            }
+
+            // 999.6 ms rounds to 1000: that is a second as displayed, so it is printed in the next tier instead of "1000ms".
+            ticks = TimeSpan.TicksPerSecond;
+        }
+
+        if (ticks < MinuteRoundsUpTicks)
+        {
+            return new(DurationUnit.Seconds, 0, 0, ticks / (double)TimeSpan.TicksPerSecond);
+        }
+
+        if (ticks < TimeSpan.TicksPerHour)
+        {
+            // [59.95 s, 60 s) displays as exactly one minute; beyond that minutes and seconds are truncated.
+            var roundedUp = ticks < TimeSpan.TicksPerMinute;
+            return new(
+                DurationUnit.Minutes,
+                roundedUp ? 1 : ticks / TimeSpan.TicksPerMinute,
+                roundedUp ? 0 : (ticks % TimeSpan.TicksPerMinute) / TimeSpan.TicksPerSecond,
+                0);
+        }
+
+        return ticks < TimeSpan.TicksPerDay
+            ? new(DurationUnit.Hours, ticks / TimeSpan.TicksPerHour, (ticks % TimeSpan.TicksPerHour) / TimeSpan.TicksPerMinute, 0)
+            : new(DurationUnit.Days, ticks / TimeSpan.TicksPerDay, (ticks % TimeSpan.TicksPerDay) / TimeSpan.TicksPerHour, 0);
+    }
+
+    /// <summary>
+    /// A duration as every reading prints it: the compact unit letters, one string in every language, so a column of these
+    /// lines lines up and a segment label stays short. <c>320ms</c>, <c>4.2s</c>, <c>3m 05s</c>, <c>2h 41m</c>, <c>3d 04h</c>.
+    /// </summary>
+    public static string Duration(TimeSpan elapsed)
+    {
+        var reading = Read(elapsed);
+        return reading.Unit switch
+        {
+            DurationUnit.Milliseconds => reading.Major.ToString(CultureInfo.InvariantCulture) + "ms",
+            DurationUnit.Seconds => reading.Seconds.ToString("0.0", CultureInfo.InvariantCulture) + "s",
+            DurationUnit.Minutes => reading.Major.ToString(CultureInfo.InvariantCulture)
+                + "m " + reading.Minor.ToString("00", CultureInfo.InvariantCulture) + "s",
+            DurationUnit.Hours => reading.Major.ToString(CultureInfo.InvariantCulture)
+                + "h " + reading.Minor.ToString("00", CultureInfo.InvariantCulture) + "m",
+            _ => reading.Major.ToString(CultureInfo.InvariantCulture)
+                + "d " + reading.Minor.ToString("00", CultureInfo.InvariantCulture) + "h",
+        };
+    }
+
+    /// <summary>
+    /// Elapsed time in the current language, the prose rendering of <see cref="Read"/>: <c>320 毫秒</c>, <c>4.2 秒</c>,
+    /// <c>3 分 05 秒</c>, <c>2 小时 41 分</c>, <c>3 天 04 小时</c>.
     /// </summary>
     public static string Elapsed(TimeSpan elapsed)
     {
-        long ticks = elapsed.Ticks;
-        if (ticks < MinuteRoundsUpTicks)
+        var reading = Read(elapsed);
+        return reading.Unit switch
         {
-            return FormatStrings.FormatElapsedSeconds(elapsed.TotalSeconds.ToString("0.0", Loc.Instance.NumberFormat));
-        }
-
-        // [59.95 s, 60 s) displays as exactly one minute; beyond that minutes and seconds are truncated.
-        bool roundedUp = ticks < TimeSpan.TicksPerMinute;
-        return FormatStrings.FormatElapsedMinutesSeconds(
-            roundedUp ? "1" : ((long)elapsed.TotalMinutes).ToString(CultureInfo.InvariantCulture),
-            roundedUp ? "00" : elapsed.Seconds.ToString("00", CultureInfo.InvariantCulture));
+            DurationUnit.Milliseconds => FormatStrings.FormatElapsedMilliseconds(
+                reading.Major.ToString(CultureInfo.InvariantCulture)),
+            DurationUnit.Seconds => FormatStrings.FormatElapsedSeconds(
+                reading.Seconds.ToString("0.0", Loc.Instance.NumberFormat)),
+            DurationUnit.Minutes => FormatStrings.FormatElapsedMinutesSeconds(
+                reading.Major.ToString(CultureInfo.InvariantCulture),
+                reading.Minor.ToString("00", CultureInfo.InvariantCulture)),
+            DurationUnit.Hours => FormatStrings.FormatElapsedHoursMinutes(
+                reading.Major.ToString(CultureInfo.InvariantCulture),
+                reading.Minor.ToString("00", CultureInfo.InvariantCulture)),
+            _ => FormatStrings.FormatElapsedDaysHours(
+                reading.Major.ToString(CultureInfo.InvariantCulture),
+                reading.Minor.ToString("00", CultureInfo.InvariantCulture)),
+        };
     }
 }

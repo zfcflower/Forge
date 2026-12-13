@@ -1920,8 +1920,17 @@
   <data name="format.elapsed.seconds" feature="format" xml:space="preserve">
     <value>{0} 秒</value>
   </data>
+  <data name="format.elapsed.milliseconds" feature="format" xml:space="preserve">
+    <value>{0} 毫秒</value>
+  </data>
   <data name="format.elapsed.minutesSeconds" feature="format" xml:space="preserve">
     <value>{0} 分 {1} 秒</value>
+  </data>
+  <data name="format.elapsed.hoursMinutes" feature="format" xml:space="preserve">
+    <value>{0} 小时 {1} 分</value>
+  </data>
+  <data name="format.elapsed.daysHours" feature="format" xml:space="preserve">
+    <value>{0} 天 {1} 小时</value>
   </data>
 
   <data name="git.settings.section" feature="git" xml:space="preserve">
