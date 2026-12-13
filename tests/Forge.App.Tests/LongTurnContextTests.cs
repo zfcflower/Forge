@@ -451,6 +451,153 @@ public sealed class LongTurnContextTests : IDisposable
         Assert.DoesNotContain("truncated", note, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Ask_user_exchanges_and_plain_assistant_replies_survive_elision_and_collapse_unless_forced()
+    {
+        var bigAskArgs = $$"""{"questions":[{"id":"q1","header":"Auth","question":"{{new string('q', 4_500)}}"}]}""";
+        var bigAskAnswer = "Auth: Custom; note: " + new string('a', 4_500);
+        var history = new List<AgentMessage>
+        {
+            new(ChatMessage.User("plan the auth refactor"), 1),
+            new(Call("r1", "read", """{"path":"src/Auth.cs"}"""), 2),
+            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("r1", new string('r', 4_500))]), 3),
+            new(Call("q1", AskUserTool.Name, bigAskArgs), 4),
+            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("q1", bigAskAnswer)]), 5),
+            new(Says("Can you confirm RS256 vs HS256?"), 6),
+            new(ChatMessage.User("Use RS256"), 7),
+            new(Call("r2", "read", """{"path":"src/Token.cs"}"""), 8),
+            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("r2", new string('t', 4_500))]), 9),
+            new(Call("k1", "noop", "{}"), 10),
+            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("k1", "ok")]), 11),
+        };
+
+        // Normal Apply elides r1 and r2 while protecting oversized ask_user arguments and answers.
+        var applied = TurnResultElision.Apply(history, firstInFlight: 0, keep: 1, out var applyCount);
+        Assert.NotNull(applied);
+        Assert.Equal(2, applyCount);
+        Assert.Contains("result moved out of context", ((ToolResultBlock)applied[2].Message.Content[0]).Content, StringComparison.Ordinal);
+        Assert.Contains("result moved out of context", ((ToolResultBlock)applied[8].Message.Content[0]).Content, StringComparison.Ordinal);
+        Assert.Equal(bigAskArgs, ((ToolCallBlock)applied[3].Message.Content[0]).ArgumentsJson);
+        Assert.Equal(bigAskAnswer, ((ToolResultBlock)applied[4].Message.Content[0]).Content);
+
+        // Normal Collapse spans seq 2..9 across ask_user and plain-text reply, moving r1+r2 (4 messages) while keeping protected messages.
+        var collapsed = TurnResultElision.Collapse(applied, firstInFlight: 0, keep: 1, previous: null, out var range, out var collapseCount);
+        Assert.NotNull(collapsed);
+        Assert.Equal(4, collapseCount);
+        Assert.Equal(2, range.From);
+        Assert.Equal(9, range.To);
+        Assert.Equal(0, range.DroppedProtectionThroughSeq);
+        Assert.Contains(collapsed.Select(static m => m.Message), m => m.Content.OfType<ToolCallBlock>().Any(c => c.Name == AskUserTool.Name));
+        Assert.Contains(collapsed.Select(static m => m.Message), m => m.Content.OfType<ToolResultBlock>().Any(r => r.Content == bigAskAnswer));
+        Assert.Contains(collapsed.Select(static m => m.Message), m => Flat(m) == "Can you confirm RS256 vs HS256?");
+
+        // Reload restoration spans 2..9 too: re-collapses r1+r2 while preserving ask_user (seq 4-5) and plain reply (seq 6).
+        var restored = TurnResultElision.Restore(history, range, out var reconciled);
+        Assert.Equal(new CollapsedRange(2, 9, 4, 0), reconciled);
+        Assert.DoesNotContain(restored.Select(static m => m.Message), m => m.Content.OfType<ToolCallBlock>().Any(c => c.Id is "r1" or "r2"));
+        Assert.Contains(restored.Select(static m => m.Message), m => m.Content.OfType<ToolCallBlock>().Any(c => c.Name == AskUserTool.Name));
+        Assert.Contains(restored.Select(static m => m.Message), m => Flat(m) == "Can you confirm RS256 vs HS256?");
+
+        // Explicit protectAskUser=false Apply elides both oversized ask_user arguments and result.
+        var unguardedApplied = TurnResultElision.Apply(history, firstInFlight: 0, keep: 1, out var unguardedCount, protectAskUser: false);
+        Assert.NotNull(unguardedApplied);
+        Assert.Equal(4, unguardedCount);
+        Assert.Contains("moved_out_of_context", ((ToolCallBlock)unguardedApplied[3].Message.Content[0]).ArgumentsJson, StringComparison.Ordinal);
+        Assert.Contains("result moved out of context", ((ToolResultBlock)unguardedApplied[4].Message.Content[0]).Content, StringComparison.Ordinal);
+
+        // Forced Collapse drops protection through seq 9, and Restore with that watermark still protects newer exchanges > seq 9.
+        var forced = TurnResultElision.Collapse(restored, firstInFlight: 0, keep: 1, previous: reconciled, out var forcedRange, out _, protectAskUser: false);
+        Assert.NotNull(forced);
+        Assert.Equal(9, forcedRange.DroppedProtectionThroughSeq);
+        Assert.DoesNotContain(forced.Select(static m => m.Message), m => m.Content.OfType<ToolCallBlock>().Any(c => c.Name == AskUserTool.Name));
+        Assert.DoesNotContain(forced.Select(static m => m.Message), m => Flat(m) == "Can you confirm RS256 vs HS256?");
+
+        var extended = new List<AgentMessage>(history)
+        {
+            new(Call("q2", AskUserTool.Name, """{"questions":[{"id":"q2"}]}"""), 12),
+            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("q2", "Scope: All")]), 13),
+            new(Call("r3", "read", """{"path":"src/Extra.cs"}"""), 14),
+            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("r3", new string('e', 4_500))]), 15),
+            new(Call("k2", "noop", "{}"), 16),
+            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("k2", "done")]), 17),
+        };
+        var expandedRange = forcedRange with { To = 15, Messages = forcedRange.Messages + 2 };
+        var restoredExtended = TurnResultElision.Restore(extended, expandedRange, out var reconciledExtended);
+        Assert.NotNull(reconciledExtended);
+        Assert.Equal(9, reconciledExtended.Value.DroppedProtectionThroughSeq);
+        Assert.DoesNotContain(restoredExtended.Select(static m => m.Message), m => m.Content.OfType<ToolCallBlock>().Any(c => c.Id == "q1"));
+        Assert.Contains(restoredExtended.Select(static m => m.Message), m => m.Content.OfType<ToolCallBlock>().Any(c => c.Id == "q2"));
+        Assert.Contains(restoredExtended.Select(static m => m.Message), m => m.Content.OfType<ToolResultBlock>().Any(r => r.Content == "Scope: All"));
+    }
+
+    [Fact]
+    public async Task Ask_user_and_plain_reply_survive_normal_compaction_and_yield_cleanly_on_413_with_watermark_reload()
+    {
+        var store = new NumberedStore();
+        var dump = new SizedTool("dump", 10_000);
+        const string ask1 = """
+            {"questions":[{"id":"id1","header":"Auth","question":"RS256 or HS256?","about":"Signing","options":[{"label":"RS256"},{"label":"HS256"}]}]}
+            """;
+        const string ask2 = """
+            {"questions":[{"id":"id1","header":"Refresh","question":"Rotate tokens?","about":"Refresh policy","options":[{"label":"Yes"},{"label":"No"}]}]}
+            """;
+        var questionHandler = new StubQuestionHandler(new UserQuestionResponse(
+            UserQuestionOutcome.Answered,
+            [new UserQuestionAnswer("id1", [], null, false, Discussion: new UserQuestionDiscussion(UserQuestionDiscussReason.NeedsContext, "Need context"))]));
+
+        var provider = new ScriptedProvider(step => step switch
+        {
+            1 => Call("d1", "dump", "{}"),
+            2 => Call("q1", AskUserTool.Name, ask1),
+            3 => Says("RS256 uses asymmetric keys."),
+            4 => Call("d2", "dump", "{}"),
+            5 => Call("d3", "dump", "{}"),
+            6 => Call("d4", "dump", "{}"),
+            7 => throw new ProviderException("prompt is too long", retryable: false, statusCode: 413),
+            8 => Call("q2", AskUserTool.Name, ask2),
+            9 => Says("Token rotation avoids long-lived secrets; proceed with rotation."),
+            _ => Says("Completed."),
+        }, promptTokens: 0);
+
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [dump],
+            QuestionHandler = questionHandler,
+            Layers = new PromptLayers("sys", null, null),
+            Store = store,
+            TurnLedger = new InMemoryLedger(),
+            Options = new AgentOptions { Compaction = new CompactionPolicy { ContextWindow = _ => 14_000 } },
+        });
+        var root = host.CreateRoot("s-e2e-413", workspace);
+
+        await RunTurnAsync(host, root, "start auth");
+        await RunTurnAsync(host, root, "keep going");
+        await RunTurnAsync(host, root, "yes rotate");
+
+        // Before 413 (step 7 attempt, index 6): d1 collapsed/elided, while Turn 1's ask_user (q1) and plain reply stayed verbatim.
+        var before413 = provider.Requests[6].Messages;
+        Assert.Contains(before413.SelectMany(static m => m.Content.OfType<ToolCallBlock>()), static c => c.Id == "q1");
+        Assert.Contains(before413.Select(Flat), static text => text == "RS256 uses asymmetric keys.");
+
+        // 413 resend (index 7): hard overflow dropped q1 and its plain reply so the resend could shrink.
+        var resend413 = provider.Requests[7].Messages;
+        Assert.DoesNotContain(resend413.SelectMany(static m => m.Content.OfType<ToolCallBlock>()), static c => c.Id == "q1");
+        Assert.DoesNotContain(resend413.Select(Flat), static text => text == "RS256 uses asymmetric keys.");
+
+        // Turn 3 reload (index 9): q1 remains dropped via watermark, while newer q2 and Turn 2's reply stay protected!
+        var turn3 = provider.Requests[9].Messages;
+        Assert.DoesNotContain(turn3.SelectMany(static m => m.Content.OfType<ToolCallBlock>()), static c => c.Id == "q1");
+        Assert.Contains(turn3.SelectMany(static m => m.Content.OfType<ToolCallBlock>()), static c => c.Id == "q2");
+        Assert.Contains(turn3.Select(Flat), static text => text == "Token rotation avoids long-lived secrets; proceed with rotation.");
+    }
+
+    private sealed class StubQuestionHandler(UserQuestionResponse response) : IUserQuestionHandler
+    {
+        public ValueTask<UserQuestionResponse> AskAsync(UserQuestionRequest request, CancellationToken ct) =>
+            ValueTask.FromResult(response);
+    }
+
     private static ChatMessage Says(string text) => new(MessageRole.Assistant, [new TextBlock(text)]);
 
     private static ChatMessage Call(string id, string name, string argsJson) =>
