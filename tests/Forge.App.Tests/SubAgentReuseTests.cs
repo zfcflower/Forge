@@ -59,6 +59,26 @@ public sealed class SubAgentReuseTests
     }
 
     [Fact]
+    public async Task A_changed_default_model_is_not_continued_by_an_old_child()
+    {
+        var scheduler = Scheduler(new Clock(), Kind("Worker"));
+        var first = await Spawn(scheduler, "Worker", BadgeTask);
+        Assert.False(first.IsError);
+
+        // The settings page moved the Worker to another model: the next spawn must run that one, and a child that ran the old
+        // model must not be continued - a continued instance keeps the model it started with.
+        scheduler.SetCatalog(new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m2"), ["read"])]));
+        var second = await Spawn(scheduler, "Worker", BadgeTask);
+
+        Assert.False(second.Resumed);
+        Assert.NotEqual(first.AgentId, second.AgentId);
+        Assert.True(scheduler.TryGetInstance(second.AgentId, out var fresh));
+        Assert.Equal(new ModelSettings("m2"), fresh.Definition.Model);
+        Assert.True(scheduler.TryGetInstance(first.AgentId, out var old));
+        Assert.Equal(new ModelSettings("m"), old.Definition.Model);
+    }
+
+    [Fact]
     public async Task A_child_whose_window_closed_is_history()
     {
         var clock = new Clock();

@@ -66,6 +66,13 @@ public sealed record ReviewRunRequest
     /// started at all - so a caller that allows one review per working directory can release its slot. Null counts nothing.
     /// </summary>
     public Action? OnEnded { get; init; }
+
+    /// <summary>
+    /// The model and thinking step this one review runs on, when its caller names one (a <c>spawn_agent</c> override). Null
+    /// keeps the Reviewer kind's definition, which the scheduler resolves from the host's current definitions - so a settings
+    /// change reaches the next review without a rebuild. A review with an override never reuses an earlier reviewer.
+    /// </summary>
+    public ModelSettings? Model { get; init; }
 }
 
 /// <summary>
@@ -389,6 +396,8 @@ public sealed class ReviewRunner
                         request.ParentAgentId,
                         shapeReport: outcome => ReviewReportAsync(
                             context, request.Step, changeSet, package, tree, token, outcome, ended),
+
+                        model: request.Model,
 
                         // The slot goes back on the scheduler's own completion path too: a run cancelled before it shaped a
                         // report never reaches the hook above, and a caller counting "one review per directory" would sit on a

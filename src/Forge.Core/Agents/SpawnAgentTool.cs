@@ -21,7 +21,8 @@ namespace Forge.Core.Agents;
 /// resolved by the host's <see cref="AgentHostOptions.SpawnModels"/> callback (the app owns the model catalogue),
 /// and they are absent from the tool's definition when that callback is missing, so a host without an app behind
 /// it keeps the old bytes. Nothing here writes settings: a saved default is changed in the settings page, not by a
-/// delegation. A Reviewer accepts none of them: the pipeline decides its model.
+/// delegation. A Reviewer takes the same per-spawn override as every kind; without one it runs the settings its definition
+/// carries now (the host re-reads them, see <see cref="AgentHost.SetAgentDefinitions"/>).
 /// </para>
 /// </summary>
 public sealed class SpawnAgentTool : ITool
@@ -67,10 +68,9 @@ public sealed class SpawnAgentTool : ITool
         "\n\nReviewer (`kind: \"Reviewer\"`) runs the review pipeline, never a bare read-only child. Without `review` it reviews the branch plus the uncommitted tree against the default branch, with `task` as the intent. "
         + "The optional `review` object is the rest of the request: `stepId` reviews one checklist step (its own commit if committed, else the branch plus the uncommitted tree, and on re-review the delta since the prior review); `base` sets the commit or ref to review against and is rejected together with `stepId`; `paths` narrows the change set; `focus` directs the reviewer. "
         + "A step review without `paths` binds its verdict to the current worktree, which is what a code-changing step needs before `todo done` (plus an `approve` and zero open blocking/major findings); with `paths` it does not satisfy that gate. "
-        + "A Reviewer accepts no `resumeId`, `model`, `provider` or `thinking`.";
+        + "A Reviewer takes the same `model`/`provider`/`thinking` overrides (it takes no `resumeId`); without one it runs the kind's current settings, read when the review starts.";
 
     private readonly SubAgentScheduler scheduler;
-    private readonly AgentDefinition[] kinds;
     private readonly Func<SpawnModelRequest, SpawnModelChoice>? spawnModels;
     private readonly ReviewRunner? reviewRunner;
     private readonly bool reviewArguments;
@@ -101,10 +101,10 @@ public sealed class SpawnAgentTool : ITool
         this.spawnModels = spawnModels;
         this.reviewRunner = reviewRunner;
         this.reviewArguments = reviewArguments;
-        this.kinds = [.. kinds.OrderBy(static kind => kind.Name, StringComparer.Ordinal)];
+        AgentDefinition[] listed = [.. kinds.OrderBy(static kind => kind.Name, StringComparer.Ordinal)];
         Definition = new ToolDefinition(
             Name,
-            Describe(this.kinds)
+            Describe(listed)
                 + (spawnModels is null ? string.Empty : OverrideHelp)
                 + (reviewArguments ? ReviewHelp : string.Empty),
             Schema(spawnModels is not null, reviewArguments));
@@ -202,11 +202,11 @@ public sealed class SpawnAgentTool : ITool
                     IsError: true);
             }
 
-            if (model is not null || provider is not null || thinking is not null)
+            // A Reviewer takes the same per-spawn override every kind does: the caller's instruction wins over the kind's
+            // configured settings, and the review runs on it. The pipeline decides how the review is read, not what it runs on.
+            if (!TryResolveOverride(kind, model, provider, thinking, resumeId, context, out var reviewModel, out _, out var overrideError))
             {
-                return new ToolResult(
-                    "spawn_agent cannot apply 'model', 'provider' or 'thinking' to a Reviewer: the kind runs the review pipeline, which starts its own reviewer with the model its agent definition defines. Drop the override.",
-                    IsError: true);
+                return overrideError!;
             }
 
             var review = ReviewArguments.None;
@@ -246,17 +246,16 @@ public sealed class SpawnAgentTool : ITool
                             IsError: true);
                 }
 
+                var request = ReviewRunner.StepReview(
+                    context,
+                    scope.AgentId,
+                    scope.Sink,
+                    step,
+                    intent: task,
+                    focus: review.Focus,
+                    paths: review.Paths);
                 var started = await reviewRunner
-                    .RunAsync(
-                        ReviewRunner.StepReview(
-                            context,
-                            scope.AgentId,
-                            scope.Sink,
-                            step,
-                            intent: task,
-                            focus: review.Focus,
-                            paths: review.Paths),
-                        ct)
+                    .RunAsync(reviewModel is null ? request : request with { Model = reviewModel }, ct)
                     .ConfigureAwait(false);
                 return started.Status switch
                 {
@@ -266,17 +265,16 @@ public sealed class SpawnAgentTool : ITool
                 };
             }
 
+            var branchRequest = ReviewRunner.BranchReview(
+                context,
+                scope.AgentId,
+                scope.Sink,
+                intent: task,
+                focus: review.Focus,
+                againstBase: review.Base,
+                paths: review.Paths);
             var branch = await reviewRunner
-                .RunAsync(
-                    ReviewRunner.BranchReview(
-                        context,
-                        scope.AgentId,
-                        scope.Sink,
-                        intent: task,
-                        focus: review.Focus,
-                        againstBase: review.Base,
-                        paths: review.Paths),
-                    ct)
+                .RunAsync(reviewModel is null ? branchRequest : branchRequest with { Model = reviewModel }, ct)
                 .ConfigureAwait(false);
             return branch.Status switch
             {
@@ -295,43 +293,9 @@ public sealed class SpawnAgentTool : ITool
 
         ModelSettings? resolved = null;
         string? note = null;
-        if (model is not null || provider is not null || thinking is not null)
+        if (!TryResolveOverride(kind, model, provider, thinking, resumeId, context, out resolved, out note, out var resolvedError))
         {
-            if (spawnModels is null)
-            {
-                return new ToolResult("spawn_agent on this host cannot resolve a model override; drop 'model', 'provider' and 'thinking'.", IsError: true);
-            }
-
-            if (resumeId is not null)
-            {
-                return new ToolResult(
-                    "spawn_agent cannot combine 'model', 'provider' or 'thinking' with 'resumeId': a resumed sub-agent keeps the model it started with. Start a new spawn instead.",
-                    IsError: true);
-            }
-
-            // The kind's current settings are the baseline (a model-only override keeps its thinking, a thinking-only
-            // override keeps its model). An unknown kind is left to the scheduler, whose message lists what exists.
-            if (kinds.FirstOrDefault(agent => string.Equals(agent.Name, kind, StringComparison.OrdinalIgnoreCase)) is { } definition)
-            {
-                var choice = spawnModels(new SpawnModelRequest(
-                    model,
-                    provider,
-                    thinking,
-                    definition.Model,
-                    context.Tools is { } tools && tools.TryGet("models", out _)));
-                if (choice.Error is { } error)
-                {
-                    return new ToolResult(error, IsError: true);
-                }
-
-                if (choice.Settings is null)
-                {
-                    return new ToolResult("spawn_agent could not resolve the model override.", IsError: true);
-                }
-
-                resolved = choice.Settings;
-                note = choice.Note;
-            }
+            return resolvedError!;
         }
 
         var outcome = await SpawnAsync(scope, kind, task, resumeId, context, resolved, ct).ConfigureAwait(false);
@@ -399,6 +363,73 @@ public sealed class SpawnAgentTool : ITool
                 .Append("using id '").Append(started.AgentId).Append("'.")
                 .ToString(),
             IsError: false);
+    }
+
+    /// <summary>
+    /// Resolves a per-spawn model override, which wins over the kind's configured settings for every kind - the Reviewer
+    /// included. The baseline is the scheduler's <em>current</em> definition, so a thinking-only override keeps the model the
+    /// settings page carries now rather than the one the host was built with. An unknown kind is left to the scheduler, whose
+    /// refusal lists what exists.
+    /// </summary>
+    private bool TryResolveOverride(
+        string kind,
+        string? model,
+        string? provider,
+        string? thinking,
+        string? resumeId,
+        ToolContext context,
+        out ModelSettings? settings,
+        out string? note,
+        out ToolResult? error)
+    {
+        settings = null;
+        note = null;
+        error = null;
+        if (model is null && provider is null && thinking is null)
+        {
+            return true;
+        }
+
+        if (spawnModels is null)
+        {
+            error = new ToolResult("spawn_agent on this host cannot resolve a model override; drop 'model', 'provider' and 'thinking'.", IsError: true);
+            return false;
+        }
+
+        if (resumeId is not null)
+        {
+            error = new ToolResult(
+                "spawn_agent cannot combine 'model', 'provider' or 'thinking' with 'resumeId': a resumed sub-agent keeps the model it started with. Start a new spawn instead.",
+                IsError: true);
+            return false;
+        }
+
+        if (scheduler.Catalog.Find(kind) is not { } definition)
+        {
+            return true;
+        }
+
+        var choice = spawnModels(new SpawnModelRequest(
+            model,
+            provider,
+            thinking,
+            definition.Model,
+            context.Tools is { } tools && tools.TryGet("models", out _)));
+        if (choice.Error is { } refusal)
+        {
+            error = new ToolResult(refusal, IsError: true);
+            return false;
+        }
+
+        if (choice.Settings is null)
+        {
+            error = new ToolResult("spawn_agent could not resolve the model override.", IsError: true);
+            return false;
+        }
+
+        settings = choice.Settings;
+        note = choice.Note;
+        return true;
     }
 
     /// <summary>

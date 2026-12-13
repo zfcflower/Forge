@@ -21,7 +21,7 @@
 | `ask_user` | 会话 | R | * | 问题卡（关于/选项/自由文本/选项补充/多选） |
 | `message_session` | 会话 | W | — | 根与用户驱动的会话之间的纯异步投递（无授权表，见 02 §2.3） |
 | `skill` | 会话 | R | — | 按名取技能全文（没有私有截断，超预算转 artifact） |
-| `spawn_agent` | Agent | R | * | 派生 Scout/Worker/Plan 或用户 Agent；可带这一次的模型与档位（Reviewer 种类不接受）。`kind: "Reviewer"` 转进评审管线（见 2.7），不是裸派只读子 Agent；`review.stepId` 评步骤并绑指纹 |
+| `spawn_agent` | Agent | R | * | 派生 Scout/Worker/Plan 或用户 Agent；可带这一次的模型与档位（Reviewer 同样可用）。`kind: "Reviewer"` 转进评审管线（见 2.7），不是裸派只读子 Agent；`review.stepId` 评步骤并绑指纹 |
 | `models` | Agent | R | * | 列已连接模型与接受档位，隐藏模型不列，内置子 Agent 不持有 |
 | `subagent_steer` | Agent | R | — | 批次边界转向 |
 | `subagent_followup` | Agent | R | — | 结束时追加后续指令 |

@@ -73,7 +73,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// </summary>
     public const int UserSessionDepth = 1;
 
-    private readonly AgentCatalog catalog;
+    private AgentCatalog catalog;
     private readonly PromptLayers layers;
     private readonly IPromptComposer composer;
 
@@ -231,7 +231,21 @@ public sealed class SubAgentScheduler : ISubAgentControl
         return callerSessionId;
     }
 
-    public IReadOnlyList<AgentDefinition> Kinds => catalog.All;
+    public IReadOnlyList<AgentDefinition> Kinds => Catalog.All;
+
+    /// <summary>
+    /// The kind definitions future spawns and resumes resolve. A host replaces it when a configured agent default changes, so
+    /// the next spawn reads the new model without a host rebuild; instances already running keep the definition they started
+    /// with. The reference swap is atomic, so a spawn reads one whole catalog - never a half-applied set.
+    /// </summary>
+    internal AgentCatalog Catalog => Volatile.Read(ref catalog);
+
+    /// <summary>Swaps the definitions future spawns resolve; running instances are untouched (see <see cref="Catalog"/>).</summary>
+    internal void SetCatalog(AgentCatalog replacement)
+    {
+        ArgumentNullException.ThrowIfNull(replacement);
+        Volatile.Write(ref catalog, replacement);
+    }
 
     public IReadOnlyList<AgentInstance> Instances
     {
@@ -935,7 +949,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 IsError: true);
         }
 
-        if (!catalog.TryGet(kind, out var definition))
+        if (!Catalog.TryGet(kind, out var definition))
         {
             return new SubAgentOutcome(resumeId ?? string.Empty, $"Unknown agent kind '{kind}'.", IsError: true);
         }
@@ -1016,7 +1030,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             {
                 // Nobody named an id, so the scheduler may hand the task to a child that just did this same work: its
                 // context and its cached prompt prefix are exactly what a fresh child would have to rebuild.
-                foreach (var candidate in Reusable(definition.Name, task, owningSession))
+                foreach (var candidate in Reusable(definition.Name, task, owningSession, definition.Model))
                 {
                     lock (gate)
                     {
@@ -1078,13 +1092,15 @@ public sealed class SubAgentScheduler : ISubAgentControl
     }
 
     /// <summary>
-    /// The children a spawn of <paramref name="kind"/> may continue, best first: same kind, the model's own, in
+    /// The children a spawn of <paramref name="kind"/> may continue, best first: same kind, the same model, owned by the model, in
     /// <paramref name="owningSession"/>'s tree, idle, and with their last run ended inside the reuse window; ranked by
     /// <see cref="SubAgentAffinity"/> over the whole prose of their history, then by how recently they ran, and only above the
     /// threshold - an unrelated task starts a fresh child rather than joining somebody else's conversation. The gate is still
     /// taken by the caller, so two spawns racing for one child cannot both win it.
+    /// <para>The model comparison is what keeps a changed agent default from being handed to a child that already ran under the
+    /// old one: a continued instance keeps its model, so it may only continue work meant for that model.</para>
     /// </summary>
-    private List<AgentInstance> Reusable(string kind, string task, string owningSession)
+    private List<AgentInstance> Reusable(string kind, string task, string owningSession, ModelSettings model)
     {
         var now = options.SubAgentReuseClock.GetUtcNow();
         var eligible = new List<(AgentInstance Instance, DateTimeOffset FinishedAt, AgentMessage[] History)>();
@@ -1094,6 +1110,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             foreach (var instance in instances.Values)
             {
                 if (!string.Equals(instance.Definition.Name, kind, StringComparison.OrdinalIgnoreCase)
+                    || !instance.Definition.Model.Equals(model)
                     || instance.IsAcquired
                     || notReusable.Contains(instance.Id)
                     || !string.Equals(instance.OwningSession, owningSession, StringComparison.Ordinal)
@@ -1816,7 +1833,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 || state.FinishedAt is not { } finishedAt
                 || finishedAt > now
                 || now - finishedAt > options.SubAgentReuseWindow
-                || !catalog.TryGet(state.Kind, out var definition)
+                || !Catalog.TryGet(state.Kind, out var definition)
                 || definition.ToolNames is not { Count: > 0 })
             {
                 continue;
