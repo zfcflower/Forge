@@ -1,7 +1,6 @@
-﻿using System.Globalization;
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Documents;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
@@ -26,9 +25,24 @@ internal sealed class TurnDurationBar : Control
         AvaloniaProperty.Register<TurnDurationBar, TurnBarViewModel?>(nameof(Bar));
 
     private const double BarHeight = 24;
-    private const double Radius = 4;
+
+    /// <summary>Soft enough to read as a segment rather than a slab, small enough that two neighbouring corners still keep a
+    /// straight edge between them.</summary>
+    private const double Radius = 6;
+
     private const double LabelMinWidth = 46;
     private const double ClusterLabelMinWidth = 38;
+
+    /// <summary>
+    /// The bar draws inside its own box by this much. A 1px stroke is centred on the rect's edge, so a rect ending exactly on
+    /// the control's right edge shows half a border: the running step, always the last segment, read as if its shape were cut
+    /// off. Half a pixel on each side keeps every stroke whole; the geometry is then snapped to device pixels so no edge lands
+    /// on a fractional scanline and reads as a jagged corner.
+    /// </summary>
+    private const double Inset = 1;
+
+    /// <summary>A closed segment sits back; a running, hovered or selected one comes forward.</summary>
+    private const double DoneOpacity = 0.85;
 
     private double[] durations = new double[16];
     private byte[] flags = new byte[16];
@@ -38,21 +52,17 @@ internal sealed class TurnDurationBar : Control
     private int labelCount;
     private TurnBarViewModel? measuredFor;
     private DispatcherTimer? pulse;
-    private IBrush? surface;
-    private IBrush? border;
-    private IBrush? success;
-    private IBrush? danger;
-    private IBrush? accent;
+    private Face? thinkingFace;
+    private Face? scriptFace;
+    private Face? toolFace;
     private IBrush? band;
-    private IBrush? ink;
-    private IBrush? inkMuted;
-    private IBrush? okFill;
-    private IBrush? okEdge;
-    private IBrush? errorFill;
-    private IBrush? errorEdge;
-    private IBrush? activeFill;
-    private IBrush? activeEdge;
+    private IBrush? clusterEdge;
+    private IBrush? clusterInk;
+    private IBrush? accent;
     private Pen? hairline;
+    private Pen? hatchPen;
+    private Pen? errorPen;
+    private RectangleGeometry? clip;
     private int hotSlot = -1;
 
     static TurnDurationBar() =>
@@ -164,9 +174,9 @@ internal sealed class TurnDurationBar : Control
 
     private void InvalidateBrushes()
     {
-        surface = border = success = danger = accent = band = ink = inkMuted = null;
-        okFill = okEdge = errorFill = errorEdge = activeFill = activeEdge = null;
-        hairline = null;
+        thinkingFace = scriptFace = toolFace = null;
+        band = clusterEdge = clusterInk = accent = null;
+        hairline = hatchPen = errorPen = null;
         labelCount = 0;
         InvalidateVisual();
     }
@@ -215,116 +225,134 @@ internal sealed class TurnDurationBar : Control
             flags[index] = (byte)((step.IsError ? TurnBarLayout.FlagError : 0) | (step.IsRunning ? TurnBarLayout.FlagActive : 0));
         }
 
+        var scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
         slotCount = TurnBarLayout.Compute(
             durations.AsSpan(0, steps.Count),
             flags.AsSpan(0, steps.Count),
-            Bounds.Width,
+            Math.Max(0, Bounds.Width - Inset),
             slots);
 
-        surface ??= Brush("SurfaceSubtleBrush");
-        border ??= Brush("BorderBrush");
-        success ??= Brush("StatusSuccessBrush");
-        danger ??= Brush("StatusErrorBrush");
-        accent ??= Brush("BrandActionBrush");
-        band ??= Brush("PanelBandBrush");
-        ink ??= Brush("TextOnBrandBrush");
-        inkMuted ??= Brush("TextSecondaryBrush");
-        hairline ??= new Pen(border, 1);
-        okFill ??= Tint(success!, 0.13);
-        okEdge ??= Tint(success!, 0.45);
-        errorFill ??= Tint(danger!, 0.15);
-        errorEdge ??= Tint(danger!, 0.5);
-        activeFill ??= Tint(accent!, 0.16);
-        activeEdge ??= Tint(accent!, 0.5);
+        EnsureBrushes();
 
         var x = 0.0;
         for (var slot = 0; slot < slotCount; slot++)
         {
             var geometry = slots[slot];
-            var rect = new Rect(x, 0, Math.Max(0, geometry.Width), BarHeight);
-            DrawSlot(context, bar, slot, rect);
+            var left = Snap(x, scale);
+            var right = Snap(x + Math.Max(0, geometry.Width), scale);
+            DrawSlot(context, bar, slot, new Rect(left, 0.5, Math.Max(0, right - left), BarHeight - Inset));
             x += geometry.Width + TurnBarLayout.Gap;
         }
-
-        if (hotSlot >= 0 && hotSlot < slotCount)
-        {
-            var hotslot = slots[hotSlot];
-            var left = 0.0;
-            for (var slot = 0; slot < hotSlot; slot++)
-            {
-                left += slots[slot].Width + TurnBarLayout.Gap;
-            }
-
-            context.DrawRectangle(null, new Pen(inkMuted, 1), new Rect(left, 0, hotslot.Width, BarHeight), Radius, Radius);
-        }
     }
+
+    private void EnsureBrushes()
+    {
+        if (thinkingFace is not null)
+        {
+            return;
+        }
+
+        thinkingFace = Face.Of(Brush("SegmentThinkingBrush"), Brush("SegmentThinkingEdgeBrush"), Brush("SegmentThinkingInkBrush"));
+        scriptFace = Face.Of(Brush("SegmentScriptBrush"), Brush("SegmentScriptEdgeBrush"), Brush("SegmentScriptInkBrush"));
+        toolFace = Face.Of(Brush("SegmentToolBrush"), Brush("SegmentToolEdgeBrush"), Brush("SegmentToolInkBrush"));
+        band = Brush("PanelBandBrush");
+        clusterEdge = Brush("BorderBrush");
+        clusterInk = Brush("TextSecondaryBrush");
+        accent = Brush("BrandActionBrush");
+        hairline = new Pen(clusterEdge, 1);
+        hatchPen = new Pen(clusterEdge, 1);
+        errorPen = new Pen(Brush("SegmentErrorEdgeBrush"), 1);
+    }
+
+    /// <summary>Snaps a horizontal position onto the device pixel grid, so no edge lands on a half-scanline.</summary>
+    private static double Snap(double value, double scale) => scale > 0 ? Math.Round(value * scale) / scale : value;
 
     private void DrawSlot(DrawingContext context, TurnBarViewModel bar, int slot, Rect rect)
     {
         var geometry = slots[slot];
         var step = bar.Steps[geometry.First];
+        var selected = IsSelected(bar, geometry);
 
         if (geometry.IsCluster)
         {
             context.DrawRectangle(band, hairline, rect, Radius, Radius);
+            DrawHatch(context, rect);
             if (rect.Width >= ClusterLabelMinWidth)
             {
-                var count = Label(slot, geometry, step, inkMuted!);
+                var count = Label(slot, geometry, step, clusterInk!);
                 if (count is not null)
                 {
                     context.DrawText(count, new Point(rect.X + Math.Max(4, (rect.Width - count.Width) / 2), (BarHeight - count.Height) / 2));
                 }
             }
-
-            // The hatch that marks a merged run: short diagonals, clipped to the slot, drawn only while they are visible.
-            var hatch = new Pen(border, 1);
-            for (var offset = -BarHeight; offset < rect.Width + BarHeight; offset += 5)
-            {
-                var start = new Point(rect.X + offset, rect.Bottom);
-                var end = new Point(rect.X + offset + BarHeight, rect.Y);
-                context.DrawLine(hatch, start, end);
-            }
         }
         else
         {
-            var (fill, stroke, textInk) = Face(step);
-            context.DrawRectangle(fill, stroke is null ? null : new Pen(stroke, 1), rect, Radius, Radius);
+            var face = FaceOf(step);
+
+            // Hover and selection lift a closed segment to full opacity; the running one is already there. Failure keeps the
+            // family's fill and only turns its edge red - there is no success colour to lose.
+            var full = selected || slot == hotSlot || step.IsRunning;
+            var fill = full ? face.Fill : face.DoneFill;
+            var edge = step.IsError ? errorPen! : full ? face.EdgePen : face.DoneEdgePen;
+            context.DrawRectangle(fill, edge, rect, Radius, Radius);
 
             if (step.IsRunning)
             {
-                // The pulse: a soft wash that breathes, plus the bright growing edge the width itself already draws.
+                // The pulse: a wash of the family's own ink breathing over the fill, with the growing width as the real hint.
                 var phase = (DateTimeOffset.Now.Millisecond % 1400) / 1400.0;
                 var strength = 0.06 + 0.10 * Math.Sin(phase * Math.PI * 2);
                 context.DrawRectangle(
-                    accent is ISolidColorBrush solidAccent
-                        ? new ImmutableSolidColorBrush(solidAccent.Color, Math.Max(0, strength))
-                        : null,
+                    face.Ink is ISolidColorBrush ink ? new ImmutableSolidColorBrush(ink.Color, Math.Max(0, strength)) : null,
                     null,
                     rect,
                     Radius,
                     Radius);
-                context.DrawRectangle(ink, null, new Rect(rect.Right - 2, rect.Y, 2, rect.Height), 1, 1);
             }
 
-            if (rect.Width >= (geometry.IsCluster ? ClusterLabelMinWidth : LabelMinWidth))
+            if (rect.Width >= LabelMinWidth)
             {
-                var label = Label(slot, geometry, step, textInk);
+                var label = Label(slot, geometry, step, face.Ink);
                 if (label is not null)
                 {
-                    var textX = rect.X + Math.Max(4, (rect.Width - label.Width) / 2);
-                    context.DrawText(label, new Point(textX, (BarHeight - label.Height) / 2));
+                    context.DrawText(label, new Point(rect.X + Math.Max(4, (rect.Width - label.Width) / 2), (BarHeight - label.Height) / 2));
                 }
             }
         }
 
-        if (bar.Selected is { } selected && IsSelected(bar, geometry, selected))
+        if (selected)
         {
-            context.DrawRectangle(null, new Pen(accent, 2), rect.Inflate(-1), Radius, Radius);
+            context.DrawRectangle(null, new Pen(accent, 2), rect.Inflate(-1), Radius - 1, Radius - 1);
         }
     }
 
-    private static bool IsSelected(TurnBarViewModel bar, TurnBarSlot geometry, TurnStepViewModel selected)
+    /// <summary>
+    /// The mark a merged run wears: short diagonals of the block's own hairline colour, clipped to its rounded rect. The clip
+    /// is the fix for the stripes that used to run across the neighbouring segments.
+    /// </summary>
+    private void DrawHatch(DrawingContext context, Rect rect)
     {
+        clip ??= new RectangleGeometry();
+        clip.Rect = rect;
+        clip.RadiusX = Radius;
+        clip.RadiusY = Radius;
+
+        using (context.PushGeometryClip(clip))
+        {
+            for (var offset = -BarHeight; offset < rect.Width + BarHeight; offset += 5)
+            {
+                context.DrawLine(hatchPen!, new Point(rect.X + offset, rect.Bottom), new Point(rect.X + offset + BarHeight, rect.Y));
+            }
+        }
+    }
+
+    private bool IsSelected(TurnBarViewModel bar, TurnBarSlot geometry)
+    {
+        if (bar.Selected is not { } selected)
+        {
+            return false;
+        }
+
         for (var offset = 0; offset < geometry.Count; offset++)
         {
             if (ReferenceEquals(bar.Steps[geometry.First + offset], selected))
@@ -348,7 +376,7 @@ internal sealed class TurnDurationBar : Control
             return cached;
         }
 
-        // `bash 2.40s` on a single segment, `+9` on a merged run: the label says which step it was and how long it took.
+        // `bash 2.4s` on a single segment, `+9` on a merged run: the label says which step it was and how long it took.
         var text = geometry.IsCluster
             ? "+" + geometry.Count.ToString(CultureInfo.InvariantCulture)
             : step.Label + " " + step.DurationText;
@@ -367,33 +395,41 @@ internal sealed class TurnDurationBar : Control
         return formatted;
     }
 
-    /// <summary>
-    /// A segment's face: the family's light tint as the fill, a 1px edge of the same family one step lighter, and the family's
-    /// readable colour as the ink - the prototype's "bright fill, light border, one hue" instead of a solid dark block. The
-    /// tints are alphas of the theme's own status brand colours, so both themes keep one palette.
-    /// </summary>
-    private (IBrush Fill, IBrush? Stroke, IBrush Ink) Face(TurnStepViewModel step)
-    {
-        if (step.IsError)
-        {
-            return (errorFill!, errorEdge, danger!);
-        }
-
-        if (step.IsRunning)
-        {
-            return (activeFill!, activeEdge, accent!);
-        }
-
-        return step.Kind == TurnStepKind.Tool
-            ? (okFill!, okEdge, success!)
-            : (surface!, border, inkMuted!);
-    }
+    /// <summary>The family's colours: what the step is, not how it went.</summary>
+    private Face FaceOf(TurnStepViewModel step) => step.Tool is { IsScript: true }
+        ? scriptFace!
+        : step.Kind == TurnStepKind.Thinking ? thinkingFace! : toolFace!;
 
     /// <summary>The same colour at a lower opacity, for a fill or an edge that must stay in its family.</summary>
     private static IBrush Tint(IBrush brush, double opacity) =>
         brush is ISolidColorBrush solid
             ? new ImmutableSolidColorBrush(solid.Color, opacity)
             : brush;
+
+    /// <summary>One segment family, read from the token sheet once per theme: fill, edge and ink of one kind of step.</summary>
+    private sealed class Face
+    {
+        private Face(IBrush fill, IBrush edge, IBrush ink)
+        {
+            Fill = fill;
+            EdgePen = new Pen(edge, 1);
+            Ink = ink;
+            DoneFill = Tint(fill, DoneOpacity);
+            DoneEdgePen = new Pen(Tint(edge, DoneOpacity), 1);
+        }
+
+        internal IBrush Fill { get; }
+
+        internal IPen EdgePen { get; }
+
+        internal IBrush Ink { get; }
+
+        internal IBrush DoneFill { get; }
+
+        internal IPen DoneEdgePen { get; }
+
+        internal static Face Of(IBrush fill, IBrush edge, IBrush ink) => new(fill, edge, ink);
+    }
 
     // ------------------------------------------------------------------ pointer
 
