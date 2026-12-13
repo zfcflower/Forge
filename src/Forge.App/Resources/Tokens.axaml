@@ -1,4 +1,4 @@
-<ResourceDictionary xmlns="https://github.com/avaloniaui"
+﻿<ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:sys="using:System">
 
@@ -51,6 +51,13 @@
   <Thickness x:Key="ChatTranscriptPadding">12</Thickness>
   <Thickness x:Key="ChatComposerMargin">12</Thickness>
   <Thickness x:Key="ChatBannerMargin">12,6,12,0</Thickness>
+
+  <!-- 旁白的截断渐隐:只带 alpha,不含任何主题色,所以两套主题共用一份(同字体与圆角一样挂在根上)。
+       用户展开旁白后不再套它。 -->
+  <LinearGradientBrush x:Key="NarrationFadeMask" StartPoint="0%,0%" EndPoint="0%,100%">
+    <GradientStop Offset="0.62" Color="#FF000000" />
+    <GradientStop Offset="1" Color="#00000000" />
+  </LinearGradientBrush>
 
   <CornerRadius x:Key="RadiusSm">4</CornerRadius>
   <CornerRadius x:Key="RadiusMd">8</CornerRadius>

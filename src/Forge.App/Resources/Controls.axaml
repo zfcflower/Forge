@@ -1,4 +1,4 @@
-<Styles xmlns="https://github.com/avaloniaui"
+﻿<Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:wc="using:Forge.App.Workbench.Controls"
         xmlns:ac="using:AvaloniaEdit.CodeCompletion"
@@ -65,14 +65,6 @@
     <Style Selector="^ TextBlock.round-end-line.failed">
       <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
     </Style>
-  </Style>
-
-  <!-- The opened reasoning: one quiet inset block instead of loose text, so it reads as an aside beside the answer. -->
-  <Style Selector="views|SelectableCard.thinking-block">
-    <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
-    <Setter Property="CornerRadius" Value="5" />
-    <Setter Property="Padding" Value="8,6" />
-    <Setter Property="BorderThickness" Value="0" />
   </Style>
 
   <Style Selector="TextBlock.muted">
@@ -226,7 +218,7 @@
     <Setter Property="HorizontalAlignment" Value="Left" />
   </Style>
 
-  <Style Selector="views|ToolRowView, approval|ApprovalQueueOverlay, views|McpSettingsView">
+  <Style Selector="approval|ApprovalQueueOverlay, views|McpSettingsView">
     <Style Selector="^ Border.turn-card">
       <Setter Property="Background" Value="{DynamicResource WindowBackgroundBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
@@ -279,67 +271,6 @@
     <Setter Property="Opacity" Value="0.7" />
   </Style>
 
-  <Style Selector="views|ToolRowView">
-    <Style Selector="^ Border.tool-row">
-      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-      <Setter Property="Padding" Value="6,3" />
-      <Setter Property="Margin" Value="0,2" />
-    </Style>
-
-    <Style Selector="^ Border.tool-row.expanded">
-      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-    </Style>
-  </Style>
-
-  <!-- A tool card: the reply card's face (white, 1px outline, 8px corner), with only the surface moving under the pointer. -->
-  <Style Selector="views|ToolGroupView">
-    <Style Selector="^ Button.tool-card">
-      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-      <Setter Property="Padding" Value="7,6,8,7" />
-      <Setter Property="MinHeight" Value="0" />
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
-      <Setter Property="FontWeight" Value="Normal" />
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-      <Setter Property="VerticalContentAlignment" Value="Top" />
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
-
-    <Style Selector="^ Button.tool-card /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-    </Style>
-
-    <Style Selector="^ Button.tool-card:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
-    </Style>
-
-    <Style Selector="^ Button.tool-card:pressed /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
-    </Style>
-
-    <Style Selector="^ Button.tool-card.open /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
-    </Style>
-
-    <Style Selector="^ Border.tool-open">
-      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-      <Setter Property="Padding" Value="8,6" />
-    </Style>
-  </Style>
 
   <!-- One option of an ask_user question: an inset row, marked when the user picked it. -->
   <Style Selector="views|QuestionCardView">

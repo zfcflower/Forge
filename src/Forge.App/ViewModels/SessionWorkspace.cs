@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
@@ -3127,6 +3127,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     internal void OnAgentEvent(AgentEvent value)
     {
         Interlocked.Exchange(ref lastActivityTicks, DateTimeOffset.UtcNow.UtcTicks);
+        // The moment the agent produced the event, on its own thread: the UI thread's flush can lag the whole tool call, and
+        // a step whose start and finish share one flush would otherwise measure zero.
+        var at = DateTimeOffset.Now;
         if (value is AgentToolStarted)
         {
             Interlocked.Increment(ref runningTools);
@@ -3189,14 +3192,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     turnRetryReason = retry.Reason;
                 }
 
-                coalescer.Enqueue(value);
+                coalescer.Enqueue(new StampedEvent(value, at));
                 break;
             case AgentFailed failed when string.Equals(failed.AgentId, "root", StringComparison.Ordinal):
                 turnRootFailure = failed.Error;
-                coalescer.Enqueue(value);
+                coalescer.Enqueue(new StampedEvent(value, at));
                 break;
             case AgentFailed:
-                coalescer.Enqueue(value);
+                coalescer.Enqueue(new StampedEvent(value, at));
                 break;
             case AgentQuotaExhausted quota when string.Equals(quota.AgentId, "root", StringComparison.Ordinal):
                 turnRootQuota = quota.Quota;
@@ -3204,7 +3207,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 // waits again, others fail); only a user's turn starts a resume run.
                 if (!automationTurn)
                 {
-                    coalescer.Enqueue(value);
+                    coalescer.Enqueue(new StampedEvent(value, at));
                 }
 
                 break;
@@ -3225,7 +3228,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 // on whichever card happened to be current when the frame finally ran, i.e. on the next turn's). It travels through
                 // the same FIFO the other events use - a stamped event, not a side-channel - so a batch larger than one flush keeps
                 // its order.
-                coalescer.Enqueue(new StampedInterjection(interjected, Volatile.Read(ref turnCard)));
+                coalescer.Enqueue(new StampedEvent(new StampedInterjection(interjected, Volatile.Read(ref turnCard)), at));
                 break;
             case AgentInnerToolFinished inner:
                 // Counted here, on the event thread, like the other per-turn numbers; shown through the same FIFO as the
@@ -3235,7 +3238,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     Interlocked.Increment(ref turnInnerCalls);
                 }
 
-                coalescer.Enqueue(inner);
+                coalescer.Enqueue(new StampedEvent(inner, at));
                 break;
             case AgentToolProgress progress:
                 // Not queued: a snapshot supersedes the one before it, the producer already throttles, and the UI reads the
@@ -3243,7 +3246,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 NoteToolTail(progress.AgentId, progress.Call, progress.Tail);
                 break;
             default:
-                coalescer.Enqueue(value);
+                coalescer.Enqueue(new StampedEvent(value, at));
                 break;
         }
     }
@@ -3336,6 +3339,15 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     private void HandleOnUi(AgentEvent value)
     {
+        // Every queued event carries the moment its agent produced it; an event that arrived through another path (a test,
+        // a replayed stream) is stamped now.
+        var at = DateTimeOffset.Now;
+        if (value is StampedEvent carrier)
+        {
+            value = carrier.Event;
+            at = carrier.At;
+        }
+
         // Text that is still coalesced belongs above the row this event is about to add.
         FlushAllPendingText();
 
@@ -3370,7 +3382,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 // running (see TrackTool: the session's own agent needs a turn, a live child does not). A call the policy asked
                 // about wears the waiting mark instead and gets its live state on AgentToolRunning, so a stop is only offered
                 // once there is something to stop. The session clock reads the tail, so nothing is dispatched here.
-                if (Card(started.AgentId)?.AddTool(started.Call) is { } row)
+                if (Card(started.AgentId)?.AddTool(started.Call, at) is { } row)
                 {
                     if (started.AwaitingApproval)
                     {
@@ -3415,7 +3427,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 break;
             case AgentToolFinished finishedTool:
                 FinishTool(finishedTool.AgentId, finishedTool.Call.Id);
-                Card(finishedTool.AgentId)?.CompleteTool(finishedTool.Call, finishedTool.Result);
+                Card(finishedTool.AgentId)?.CompleteTool(finishedTool.Call, finishedTool.Result, at);
                 // A successful delivery to a session this message pointed at marks the bubble with the number the receipt
                 // will open with; anything else leaves the target on the turn-end list.
                 mentionDelivery?.Delivered(finishedTool.Call, finishedTool.Result);
@@ -3468,7 +3480,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 // refusal whose call never opened a row becomes the notice about it. The live entry goes too: a policy that answers
                 // Deny outright denies a call that was already tracked.
                 FinishTool(denied.AgentId, denied.Call.Id);
-                Card(denied.AgentId)?.DenyTool(denied.Call, SessionStrings.ToolDeniedText(denied.Call.Name));
+                Card(denied.AgentId)?.DenyTool(denied.Call, SessionStrings.ToolDeniedText(denied.Call.Name), at);
                 break;
             case AgentCompacted compacted:
                 Card(compacted.AgentId)?.AddNotice(SessionStrings.Compacted(compacted.TokensBefore, compacted.TokensAfter));
@@ -3748,7 +3760,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     agent.ProviderId,
                     agent.Model.Length == 0 ? null : agent.Model,
                     effort: null,
-                    lastSeq: completed.LastSeq is 0 ? null : completed.LastSeq));
+                    lastSeq: completed.LastSeq is 0 ? null : completed.LastSeq,
+                    stepsJson: card.StepsJson));
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
@@ -3831,7 +3844,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 agent.ProviderId,
                 agent.Model.Length == 0 ? null : agent.Model,
                 effort: null,
-                lastSeq: finished.LastSeq is > 0 ? finished.LastSeq : null));
+                lastSeq: finished.LastSeq is > 0 ? finished.LastSeq : null,
+                stepsJson: card.StepsJson));
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -3900,7 +3914,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 turnModel.ProviderId is { Length: > 0 } provider ? provider : null,
                 turnModel.Model is { Length: > 0 } model ? model : null,
                 turnModel.Thinking,
-                TurnMetricsRowFactory.TurnLastSeq(end.LastSeq, start.LastSeq, same)));
+                TurnMetricsRowFactory.TurnLastSeq(end.LastSeq, start.LastSeq, same),
+                Transcript.Current?.StepsJson));
             LogTurnToolUsage(turn);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -4353,13 +4368,20 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         // A failed or stopped run had no completion event, so its turn never reached the count through the per-turn close;
         // the run's own elapsed is that turn's clock (queueing included, which is how the run measured it).
-        if (agent.Transcript.Current is { } openCard)
+        // The card the run ended on: Finish writes its step list, so the row is recorded only after it, and the card reference
+        // has to be taken before the transcript forgets it (EndIsolatedTurn clears Current).
+        var finishedCard = agent.Transcript.Current;
+        if (finishedCard is { } openCard)
         {
             agent.Instruments.NoteTurnEnded(openCard.Round, finishedEvent.Elapsed);
-            RecordUncompletedSubAgentMetrics(agent, openCard, delta, finishedEvent);
         }
 
         agent.Finish(finishedEvent.Status, finishedEvent.Elapsed, finishedEvent.Error, finishedEvent.At);
+        if (finishedCard is { } closedCard)
+        {
+            RecordUncompletedSubAgentMetrics(agent, closedCard, delta, finishedEvent);
+        }
+
         subAgentToolCalls.TryRemove(finishedEvent.AgentId, out _);
         subAgentLastCards.TryRemove(finishedEvent.AgentId, out _);
 

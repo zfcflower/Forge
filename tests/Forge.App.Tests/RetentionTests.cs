@@ -1,4 +1,4 @@
-using Avalonia.Controls;
+﻿using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using AvaloniaEdit.Document;
 using Forge.Abstractions;
@@ -114,7 +114,11 @@ public sealed class RetentionTests
             Assert.DoesNotContain(previous.Rows, row => row is ToolRowViewModel);
 
             var user = Assert.IsType<UserMessageViewModel>(previous.Rows[0]);
-            var tool = Assert.Single(previous.Card.Blocks.OfType<TurnToolGroupViewModel>().SelectMany(group => group.Tools));
+            var tool = Assert.Single(previous.Card.Blocks
+                .OfType<TurnBarViewModel>()
+                .SelectMany(bar => bar.Steps)
+                .Select(step => step.Tool)
+                .OfType<ToolRowViewModel>());
             _ = user.Images[0].Thumbnail;
             await user.Images[0].Decoding!;
             _ = tool.Images[0].Thumbnail;

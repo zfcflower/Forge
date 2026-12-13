@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using Avalonia.Controls;
@@ -184,10 +184,8 @@ public sealed class TranscriptReleaseTests
         thinking.Complete();
         thinking.Complete();
 
-        Assert.True(thinking.HasText);
         Assert.False(thinking.IsStreaming);
         Assert.Equal("First thought\nSecond thought", thinking.Text);
-        Assert.Equal("First thought", thinking.Preview);
     }
 
     [Fact]

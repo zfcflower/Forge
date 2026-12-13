@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
@@ -65,76 +65,6 @@ public sealed class TranscriptSegmentsTests
         AssertMirrors(transcript, "a round after the clear");
     }
 
-    [Fact]
-    public Task A_long_round_is_realized_a_screen_at_a_time_and_its_axis_runs_across_the_seams() => SharedUi.RunAsync(() =>
-    {
-        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
-        transcript.AddUserMessage("work through the files", At);
-        var card = transcript.BeginTurn(At);
-        for (var step = 0; step < 60; step++)
-        {
-            Step(card, step);
-        }
-
-        card.Finish(TimeSpan.FromSeconds(3), null);
-        var rows = transcript.FlatRows().Count;
-
-        var list = new TranscriptListBox
-        {
-            Padding = new Thickness(12),
-            SelectionMode = SelectionMode.Single,
-            AutoScrollToSelectedItem = false,
-            ItemsSource = transcript.Segments,
-            ItemsPanel = new ItemsPanelTemplate
-            {
-                Content = new Func<IServiceProvider?, TemplateResult<Control>?>(_ => new TemplateResult<Control>(new TranscriptStackPanel(), new NameScope())),
-            },
-        };
-        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
-        var window = new Window { Width = 800, Height = 600, Content = new Grid { Children = { list } } };
-        window.Show();
-        try
-        {
-            SharedUi.Settle(window);
-            var scroller = list.GetVisualDescendants().OfType<ScrollViewer>().First();
-            scroller.Offset = new Vector(0, (scroller.Extent.Height - scroller.Viewport.Height) / 2);
-            SharedUi.Settle(window);
-
-            // One item per round would realize every row of the round as soon as any of it showed.
-            var realized = list.GetVisualDescendants().OfType<TimelineGutter>().Count();
-            Assert.True(realized < rows / 2, $"{realized} of the round's {rows} rows are realized in the middle of it");
-
-            var seams = 0;
-            foreach (var container in list.GetRealizedContainers())
-            {
-                if (list.ItemFromContainer(container) is not TranscriptSegmentViewModel { Rows.Count: > 0 } segment)
-                {
-                    continue;
-                }
-
-                if (segment.ContinuesAbove)
-                {
-                    seams++;
-                    Assert.True(GutterOf(container, segment.Rows[0]).ShowTopLine, "the first row of a continuing segment has no line up to the round above it");
-                }
-
-                if (segment.ContinuesBelow)
-                {
-                    seams++;
-                    Assert.True(GutterOf(container, segment.Rows[^1]).ShowBottomLine, "the last row of a continued segment has no line down to the rest of its round");
-                }
-            }
-
-            Assert.True(seams > 0, "no seam between two segments of the round is on screen, so the axis across it was not checked");
-        }
-        finally
-        {
-            window.Close();
-        }
-
-        return Task.CompletedTask;
-    });
-
     /// <summary>One agentic step: a thought, a line of reply and a call with its result.</summary>
     private static void Step(TurnCardViewModel card, int step)
     {
@@ -144,9 +74,6 @@ public sealed class TranscriptSegmentsTests
         card.AddTool(call);
         card.CompleteTool(call, new ToolResult("ok"));
     }
-
-    private static TimelineGutter GutterOf(Control container, object row) =>
-        container.GetVisualDescendants().OfType<TimelineGutter>().First(gutter => ReferenceEquals(gutter.DataContext, row));
 
     /// <summary>The segments hold exactly the rounds' rows in order; each round's segments sit together and say where it goes on.</summary>
     private static void AssertMirrors(TranscriptViewModel transcript, string when)

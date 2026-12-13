@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
@@ -204,19 +204,13 @@ internal static partial class TranscriptScenarios
                         case "toggle":
                         case "toggle-text":
                         {
-                            var tool = Tool(transcript, 20, 2);
-                            await PlaceAsync(probe, tool, 300).ConfigureAwait(true);
-                            var thinking = transcript.FlatRows().OfType<TurnThinkingViewModel>().Skip(20).First();
+                            // One bar's drawer opened and closed: the row the reader actually toggles now.
+                            var bar = transcript.FlatRows().OfType<TurnBarViewModel>().Skip(name == "toggle" ? 20 : 21).First();
+                            await PlaceAsync(probe, bar, 300).ConfigureAwait(true);
                             for (var i = 0; i < 40; i++)
                             {
-                                if (name == "toggle")
-                                {
-                                    Step(probe, steps, built, () => tool.IsExpanded = !tool.IsExpanded);
-                                }
-                                else
-                                {
-                                    Step(probe, steps, built, () => thinking.IsExpanded = !thinking.IsExpanded);
-                                }
+                                Step(probe, steps, built, () => bar.Select(0, 1));
+                                Step(probe, steps, built, () => bar.Close());
                             }
 
                             break;
@@ -243,24 +237,24 @@ internal static partial class TranscriptScenarios
         private async Task<string> PoolPixelsAsync()
         {
             var transcript = BuildRich(40, false);
-            var tools = AllTools(transcript).ToList();
+            var bars = transcript.FlatRows().OfType<TurnBarViewModel>().ToList();
             var samples = new List<object>
             {
                 transcript.FlatRows().OfType<UserMessageViewModel>().Skip(3).First(),
-                tools[3],
-                tools[4],
-                transcript.FlatRows().OfType<TurnThinkingViewModel>().Skip(7).First(),
-                tools[9],
-                tools[10],
+                bars[3],
+                bars[4],
+                transcript.FlatRows().OfType<TurnTextViewModel>().Skip(7).First(),
+                bars[9],
+                bars[10],
                 // The main-session transcript no longer carries turn-card rows (the turn header only exists in a
                 // sub-agent transcript now, where the anchor scenarios mount it); the row type this sample has to cover
                 // is the divider — the new template whose pooled reuse must render pixel-identically.
                 transcript.FlatRows().OfType<TurnDividerViewModel>().Skip(12).First(),
-                tools[30],
-                tools[31],
+                bars[30],
+                bars[31],
             };
-            tools[3].IsExpanded = true;
-            tools[9].IsExpanded = true;
+            bars[3].Select(0, 1);
+            bars[9].Select(0, 1);
             var failures = new List<string>();
             var shots = new Dictionary<bool, List<Func<int, int, Avalonia.Media.Color>>>();
             var size = new PixelSize(0, 0);
@@ -272,7 +266,7 @@ internal static partial class TranscriptScenarios
                     Unpooled = unpooled;
                     var probe = await MountAsync(transcript, pinned: true).ConfigureAwait(true);
                     probe.Follower.StopFollowing();
-                    await PlaceAsync(probe, tools[3], 0).ConfigureAwait(true);
+                    await PlaceAsync(probe, bars[3], 0).ConfigureAwait(true);
                     for (var i = 0; i < 40; i++)
                     {
                         probe.Scroller.Offset = new Vector(0, probe.Scroller.Offset.Y + 600);

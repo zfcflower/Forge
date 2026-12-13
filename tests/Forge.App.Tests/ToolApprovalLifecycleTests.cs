@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -233,38 +233,14 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
             Assert.False(row.IsSucceeded);
             Assert.Equal(SessionStrings.ToolDeniedText("shell").Resolve(), row.Result);
             var blocks = Blocks(session);
-            Assert.Single(blocks.OfType<TurnToolGroupViewModel>());
+            var bar = Assert.Single(blocks.OfType<TurnBarViewModel>());
+            Assert.Equal(TurnStepStatus.Denied, Assert.Single(bar.Steps).Status);
             Assert.Empty(blocks.OfType<TurnNoticeViewModel>());
         }
         finally
         {
             session.Dispose();
         }
-    });
-
-    [Fact]
-    public Task The_waiting_state_and_the_turning_one_are_never_shown_together() => SharedUi.RunAsync(() =>
-    {
-        var group = new TurnToolGroupViewModel();
-        var call = new ToolRowViewModel("shell", """{"command":"dotnet build src/Forge.App"}""");
-        call.SetAwaitingApproval(true);
-        group.Add(call);
-
-        var window = new Window { Width = 600, Height = 400, Content = new ContentControl { Content = group } };
-        window.Show();
-        SharedUi.Settle(window);
-
-        var face = Assert.Single(window.GetVisualDescendants().OfType<ToolCardFace>());
-        Assert.Equal(ToolCardMark.Waiting, face.PaintedMark);
-        Assert.DoesNotContain(window.GetVisualDescendants().OfType<WaitingGlyph>(), glyph => glyph.IsEffectivelyVisible);
-
-        call.SetAwaitingApproval(false);
-        SharedUi.Settle(window);
-
-        Assert.Equal(ToolCardMark.Running, face.PaintedMark);
-        Assert.True(Assert.Single(window.GetVisualDescendants().OfType<WaitingGlyph>()).IsVisible, "once it runs, the clock turns");
-        window.Close();
-        return Task.CompletedTask;
     });
 
     [Fact]
@@ -282,7 +258,7 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
         Assert.False(row.IsRunning);
         Assert.True(row.IsError);
         Assert.Equal(SessionStrings.TurnNoToolResultText().Resolve(), row.Result);
-        Assert.False(Assert.Single(card.Blocks.OfType<TurnToolGroupViewModel>()).IsRunning);
+        Assert.Null(Assert.Single(card.Blocks.OfType<TurnBarViewModel>()).Active);
     }
 
     [Fact]
@@ -334,13 +310,15 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
 
             foreach (var block in card.Blocks)
             {
-                if (block is TurnToolGroupViewModel group)
+                if (block is TurnBarViewModel bar)
                 {
-                    rows.AddRange(group.Tools);
-                }
-                else if (block is ToolRowViewModel single)
-                {
-                    rows.Add(single);
+                    foreach (var step in bar.Steps)
+                    {
+                        if (step.Tool is { } tool)
+                        {
+                            rows.Add(tool);
+                        }
+                    }
                 }
             }
         }

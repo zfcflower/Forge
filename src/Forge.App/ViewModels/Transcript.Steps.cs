@@ -1,0 +1,894 @@
+﻿using System.Collections.ObjectModel;
+using System.Globalization;
+using Forge.App.Localization;
+using Forge.Core.Storage;
+
+namespace Forge.App.ViewModels;
+
+/// <summary>The few texts the duration bar adds, formatted in the current language.</summary>
+internal static class TurnBarText
+{
+    /// <summary>The word a reasoning segment wears.</summary>
+    public static string Thinking => Loc.Instance[TimelineStrings.Keys.TimelineNameThinking];
+
+    public static string Format(string key, params object?[] args) =>
+        string.Format(CultureInfo.CurrentCulture, Loc.Instance[key], args);
+
+    public static string Stage(int stage) => Format(TurnStrings.Keys.TurnStage, TextFormat.Number(stage));
+
+    public static string Steps(int count) => Format(TurnStrings.Keys.TurnSteps, TextFormat.Number(count));
+
+    public static string Stages(int count) => Format(TurnStrings.Keys.TurnStages, TextFormat.Number(count));
+
+    public static string Running(string name, string elapsed) => Format(TurnStrings.Keys.TurnRunning, name, elapsed);
+
+    public static string TotalDuration(string elapsed) => Format(TurnStrings.Keys.TurnTotalDuration, elapsed);
+
+    public static string ClusterRange(int count, int first, int last) =>
+        Format(TurnStrings.Keys.TurnClusterRange, TextFormat.Number(count), TextFormat.Number(first), TextFormat.Number(last));
+
+    public static string DonePill => Loc.Instance[TurnStrings.Keys.TurnDonePill];
+
+    public static string RunningPill => Loc.Instance[TurnStrings.Keys.TurnRunningPill];
+
+    public static string Cluster => Loc.Instance[TurnStrings.Keys.TurnCluster];
+
+    public static string ExpandAll => Loc.Instance[TurnStrings.Keys.TurnExpandAll];
+
+    /// <summary>
+    /// A step's length as the bar's own label prints it: <c>42ms</c>, <c>1.40s</c>, <c>12.3s</c> - the prototype's three tiers,
+    /// so two segment labels never have to be decoded as one number.
+    /// </summary>
+    public static string Duration(TimeSpan value)
+    {
+        var milliseconds = value.TotalMilliseconds;
+        if (milliseconds >= 10_000)
+        {
+            return (milliseconds / 1000).ToString("0.0", CultureInfo.InvariantCulture) + "s";
+        }
+
+        return milliseconds >= 1000
+            ? (milliseconds / 1000).ToString("0.00", CultureInfo.InvariantCulture) + "s"
+            : Math.Round(milliseconds).ToString("0", CultureInfo.InvariantCulture) + "ms";
+    }
+
+    public static string CollapseAll => Loc.Instance[TurnStrings.Keys.TurnCollapseAll];
+
+    public static string Narration => Loc.Instance[TurnStrings.Keys.TurnNarration];
+
+    public static string FinalReply => Loc.Instance[TurnStrings.Keys.TurnFinalReply];
+
+    public static string Args => Loc.Instance[TurnStrings.Keys.TurnArgs];
+
+    public static string Output => Loc.Instance[TurnStrings.Keys.TurnOutput];
+
+    public static string Streaming => Loc.Instance[TurnStrings.Keys.TurnStreaming];
+
+    public static string Reasoning => Loc.Instance[TurnStrings.Keys.TurnReasoning];
+
+    public static string Back => Loc.Instance[TurnStrings.Keys.TurnBack];
+
+    public static string Ledger => Loc.Instance[TurnStrings.Keys.TurnLedger];
+
+    public static string Changed => Loc.Instance[TurnStrings.Keys.TurnChangedFiles];
+}
+
+/// <summary>
+/// One step of a turn as the duration bar draws it: a stretch of the model's reasoning or one tool call, with the moments
+/// it started and ended. A step is a fact of the turn (see <see cref="TurnStepRecord"/>); the bar, the drawer and the stored
+/// row all read this one object, so widths, tooltip and replay can never disagree.
+/// </summary>
+internal sealed class TurnStepViewModel : ObservableObject
+{
+    private TurnStepStatus status = TurnStepStatus.Ok;
+    private DateTimeOffset endedAt;
+
+    private TurnStepViewModel(int index, TurnStepKind kind, string name, string callId, DateTimeOffset startedAt)
+    {
+        Index = index;
+        Kind = kind;
+        Name = name;
+        CallId = callId;
+        StartedAt = startedAt;
+    }
+
+    /// <summary>A reasoning stretch: its text arrives live, and a replayed turn has the duration but not the text.</summary>
+    public TurnStepViewModel(int index, TurnThinkingViewModel thinking, DateTimeOffset startedAt)
+        : this(index, TurnStepKind.Thinking, string.Empty, string.Empty, startedAt) => Thinking = thinking;
+
+    /// <summary>A tool call: the row keeps arguments, result and live tail, so the drawer has nothing of its own to store.</summary>
+    public TurnStepViewModel(int index, ToolRowViewModel tool, DateTimeOffset startedAt)
+        : this(index, TurnStepKind.Tool, tool.Name, tool.CallId, startedAt) => Tool = tool;
+
+    /// <summary>1-based position inside the turn, the number the tooltip and the drawer show.</summary>
+    public int Index { get; private set; }
+
+    /// <summary>Numbers the step once its bar's steps are final; a replay numbers them after seeding.</summary>
+    internal void Renumber(int index)
+    {
+        if (Index == index)
+        {
+            return;
+        }
+
+        Index = index;
+        OnPropertyChanged(nameof(Index));
+        OnPropertyChanged(nameof(Title));
+    }
+
+    public TurnStepKind Kind { get; }
+
+    /// <summary>The tool's name, or empty for a reasoning stretch (its label is the localized "thinking").</summary>
+    public string Name { get; }
+
+    /// <summary>The provider's call id; empty for reasoning. A replay hands the step its row through this id.</summary>
+    public string CallId { get; }
+
+    public TurnThinkingViewModel? Thinking { get; }
+
+    public ToolRowViewModel? Tool { get; }
+
+    internal DateTimeOffset StartedAt { get; }
+
+    /// <summary>When the step ended; <see cref="DateTimeOffset.MinValue"/> while it still runs.</summary>
+    internal DateTimeOffset EndedAt => endedAt;
+
+    public bool IsRunning => endedAt == default;
+
+    public TurnStepStatus Status => status;
+
+    /// <summary>A step that failed or was refused: never merged into a cluster, so the failure stays clickable.</summary>
+    public bool IsError => status is TurnStepStatus.Error or TurnStepStatus.Denied;
+
+    /// <summary>How long the step took, or has taken so far while it runs.</summary>
+    public TimeSpan Duration
+    {
+        get
+        {
+            var end = endedAt == default ? DateTimeOffset.Now : endedAt;
+            var duration = end - StartedAt;
+            return duration > TimeSpan.Zero ? duration : TimeSpan.Zero;
+        }
+    }
+
+    public string DurationText => TurnBarText.Duration(Duration);
+
+    /// <summary>The label the segment, the tooltip and the drawer use: the tool's name, or the word for reasoning.</summary>
+    public string Label => Kind == TurnStepKind.Tool ? Name : TurnBarText.Thinking;
+
+    /// <summary>What the tooltip's last line and the cluster row print: the row's own one-line summary.</summary>
+    public string Summary => Tool?.ArgumentSummary ?? string.Empty;
+
+    /// <summary>Set by the bar for a cluster's children: opening one shows its body in the same drawer.</summary>
+    internal RelayCommand? OpenCommand { get; set; }
+
+    /// <summary>Closes the step; the first close wins, like every other terminal fact of a turn.</summary>
+    internal void Close(TurnStepStatus outcome, DateTimeOffset? at = null)
+    {
+        if (endedAt != default)
+        {
+            return;
+        }
+
+        status = outcome;
+        var end = at ?? DateTimeOffset.Now;
+        endedAt = end > StartedAt ? end : StartedAt;
+        RaiseText();
+    }
+
+    /// <summary>Restores a stored step's moments: the turn was measured when it ran, not when it is replayed.</summary>
+    internal void Replay(DateTimeOffset startedAt, DateTimeOffset endedAt, TurnStepStatus outcome)
+    {
+        status = outcome;
+        this.endedAt = endedAt > startedAt ? endedAt : startedAt;
+        RaiseText();
+    }
+
+    internal void RaiseText()
+    {
+        OnPropertyChanged(nameof(Duration));
+        OnPropertyChanged(nameof(DurationText));
+        OnPropertyChanged(nameof(IsRunning));
+        OnPropertyChanged(nameof(Status));
+        OnPropertyChanged(nameof(IsError));
+    }
+
+    public bool IsThinking => Kind == TurnStepKind.Thinking;
+
+    public bool IsTool => Kind == TurnStepKind.Tool;
+
+    /// <summary>A tool that answered cleanly: the cluster row's green dot and bar.</summary>
+    public bool IsSuccessful => Kind == TurnStepKind.Tool && !IsError;
+
+    /// <summary>The mini bar under a cluster row, in pixels of its 62px track; set when the cluster is filled.</summary>
+    public double ShareWidth { get; private set; }
+
+    internal void SetShare(double share) => ShareWidth = 8 + Math.Clamp(share, 0, 1) * 62;
+
+    /// <summary>`#12` for the cluster rows; the drawer's title prints the same number with the label.</summary>
+    public string IndexText => "#" + Index.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>The tooltip's first line: <c>#12 bash · 2.4s</c>.</summary>
+    public string Title => "#" + Index.ToString(CultureInfo.InvariantCulture) + " " + Label + " · " + DurationText;
+
+    /// <summary>The tooltip's second line: the step's state and what it did.</summary>
+    public string Detail => (IsRunning
+        ? TurnBarText.RunningPill
+        : status switch
+        {
+            TurnStepStatus.Error => SessionStrings.TurnStatusText(TurnEndStatus.Failed),
+            TurnStepStatus.Denied => SessionStrings.TurnStatusText(TurnEndStatus.Stopped),
+            _ => SessionStrings.TurnStatusText(TurnEndStatus.Completed),
+        }) + (Summary.Length > 0 ? " · " + Summary : string.Empty);
+
+    internal void RaiseTooltip()
+    {
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(Detail));
+    }
+}
+
+/// <summary>
+/// The line above a turn's process block, on the rail's first row: the round (or just the clock for a sub-agent round), the
+/// steps and stages so far, their total time, and the state pill. It is a block of the card like any other, so it moves with
+/// the turn and collapses with it; the transcript never draws it as part of a card's chrome.
+/// </summary>
+internal sealed class TurnMetaViewModel : TurnBlockViewModel
+{
+    public TurnMetaViewModel(TurnCardViewModel card) => Card = card;
+
+    public TurnCardViewModel Card { get; }
+
+    /// <summary>`第 1 轮 · 2 分钟前 · 12:30:48 · 48 步 · 18 段执行 · 4m 43s`.</summary>
+    public string Text
+    {
+        get
+        {
+            var message = Card.UserMessage;
+            var head = message is { HasRound: true } ? message.RoundText + " · " : string.Empty;
+            var gap = message is { GapSincePrevious: { } since }
+                ? SessionStrings.TurnUserGap(TurnBarText.Duration(since)) + " · "
+                : string.Empty;
+            var clock = message is { } at ? at.Time + " · " : string.Empty;
+            return head + gap + clock + Card.BarMetaText;
+        }
+    }
+
+    public bool IsRunning => Card.IsRunning;
+
+    /// <summary>The pill's word: `执行中` while the turn runs, `已完成` once it closed.</summary>
+    public string PillText => Card.IsRunning ? TurnBarText.RunningPill : TurnBarText.DonePill;
+
+    /// <summary>The turn closed: the pill flips and the totals stop moving.</summary>
+    internal void Refresh()
+    {
+        OnPropertyChanged(nameof(Text));
+        OnPropertyChanged(nameof(IsRunning));
+        OnPropertyChanged(nameof(PillText));
+    }
+
+    public override void RefreshText() => Refresh();
+}
+
+/// <summary>One drawn segment: the steps it stands for and how wide it is.</summary>
+internal struct TurnBarSlot
+{
+    public int First;
+    public int Count;
+    public double Width;
+    public bool IsCluster;
+}
+
+/// <summary>
+/// One duration bar of a turn: the steps between two stretches of reply text. It owns the drawer's selection and the
+/// numbers its header prints, and it is a block of the turn card exactly like the text rows are - the transcript inserts,
+/// removes and collapses it with the rest of the card's blocks.
+/// </summary>
+internal sealed class TurnBarViewModel : TurnBlockViewModel
+{
+    private readonly List<TurnStepViewModel> steps = [];
+    private readonly ObservableCollection<TurnStepViewModel> clusterSteps = [];
+    private TurnStepViewModel? selected;
+    private int slotFirst;
+    private int slotCount;
+    private RelayCommand? closeCommand;
+    private RelayCommand? backCommand;
+
+    public TurnBarViewModel(TurnCardViewModel card, int stage)
+    {
+        Card = card;
+        Stage = stage;
+        ClusterSteps = new ReadOnlyObservableCollection<TurnStepViewModel>(clusterSteps);
+    }
+
+    public TurnCardViewModel Card { get; }
+
+    /// <summary>Which bar of the turn this is: the stage number the header prints.</summary>
+    public int Stage { get; internal set; }
+
+    public IReadOnlyList<TurnStepViewModel> Steps => steps;
+
+    /// <summary>The turn's last bar: its rail carries the breathing dot while the turn runs.</summary>
+    public bool IsLast => ReferenceEquals(Card.LastBar, this);
+
+    /// <summary>What the running rail's end shows: a small accent dot that pulses until the turn closes.</summary>
+    public bool ShowTail => IsLast && Card.IsRunning;
+
+    /// <summary>The drawer's content while a segment is open, null while it is closed: the slot's template builds on demand.</summary>
+    public object? DrawerBody => HasDrawer ? this : null;
+
+    internal void Add(TurnStepViewModel step)
+    {
+        steps.Add(step);
+        stageName = null;
+        RaiseHeader();
+    }
+
+    /// <summary>Takes another bar's steps when a replay re-cut the turn and two adjacent bars are really one stage.</summary>
+    internal void Absorb(TurnBarViewModel other)
+    {
+        foreach (var step in other.steps)
+        {
+            steps.Add(step);
+        }
+
+        other.steps.Clear();
+        RaiseHeader();
+    }
+
+    internal void ClearSteps()
+    {
+        steps.Clear();
+        stageName = null;
+        clusterSteps.Clear();
+        selected = null;
+        slotCount = 0;
+        RaiseHeader();
+        RaiseDrawer();
+    }
+
+    public int StepCount => steps.Count;
+
+    public TimeSpan Elapsed
+    {
+        get
+        {
+            var total = TimeSpan.Zero;
+            foreach (var step in steps)
+            {
+                total += step.Duration;
+            }
+
+            return total;
+        }
+    }
+
+    public bool IsRunning => Card.IsRunning;
+
+    /// <summary>The step still running, if the bar's last one is: the header names it and the segment pulses.</summary>
+    public TurnStepViewModel? Active => steps.Count > 0 && steps[^1].IsRunning ? steps[^1] : null;
+
+    public bool HasLiveText => LiveText.Length > 0;
+
+    /// <summary>
+    /// What the stage mostly did: the word for reasoning when it ran nothing but thoughts, otherwise the tool that appears most
+    /// often (the first one on a tie). There is no semantic stage name anywhere in the stream - this is the honest one-line
+    /// answer the header can give without inventing one.
+    /// </summary>
+    public string StageName
+    {
+        get
+        {
+            if (stageName is not null)
+            {
+                return stageName;
+            }
+
+            if (steps.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            string? best = null;
+            var bestCount = 0;
+            foreach (var step in steps)
+            {
+                if (step.Kind != TurnStepKind.Tool)
+                {
+                    continue;
+                }
+
+                var count = 0;
+                foreach (var other in steps)
+                {
+                    if (string.Equals(other.Name, step.Name, StringComparison.Ordinal))
+                    {
+                        count++;
+                    }
+                }
+
+                if (count > bestCount)
+                {
+                    best = step.Name;
+                    bestCount = count;
+                }
+            }
+
+            return stageName = best ?? TurnBarText.Thinking;
+        }
+    }
+
+    /// <summary>The name is computed once per step list: a streaming turn raises the header on every flush.</summary>
+    private string? stageName;
+
+    public string HeaderText => TurnBarText.Stage(Stage)
+        + " · " + StageName
+        + " · " + TurnBarText.Steps(steps.Count)
+        + " · " + TurnBarText.Duration(Elapsed);
+
+    /// <summary>
+    /// The bar's top-right state: `运行中 · bash 2.4s` while one of its steps runs, `思考中…` when the turn waits on the model and
+    /// this is its last bar, and empty otherwise. This is the one place a turn's live state is written - a running turn adds no
+    /// separate "working" row of its own.
+    /// </summary>
+    public string LiveText
+    {
+        get
+        {
+            if (Active is { } active)
+            {
+                return TurnBarText.Running(active.Label, TurnBarText.Duration(active.Duration));
+            }
+
+            return Card.IsWorking && ReferenceEquals(Card.LastBar, this)
+                ? SessionStrings.TurnWorking
+                : string.Empty;
+        }
+    }
+
+    // ------------------------------------------------------------------ drawer
+
+    public TurnStepViewModel? Selected => selected;
+
+    public bool HasDrawer => selected is not null;
+
+    /// <summary>The drawer shows the cluster's list (not one child) while the selection is the slot's first step.</summary>
+    public bool IsCluster => slotCount > 1 && selected is not null && ReferenceEquals(selected, steps[slotFirst]);
+
+    public bool IsSingleTool => !IsCluster && selected is { Kind: TurnStepKind.Tool };
+
+    public bool IsSingleThinking => !IsCluster && selected is { Kind: TurnStepKind.Thinking };
+
+    public ReadOnlyObservableCollection<TurnStepViewModel> ClusterSteps { get; }
+
+    /// <summary>`#12`, or `聚合块` when the selection is a merged run.</summary>
+    public string DrawerIndex => selected is null
+        ? string.Empty
+        : IsCluster
+            ? TurnBarText.Cluster
+            : "#" + selected.Index.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>The step's name on the drawer's title line: the tool, the word for reasoning, or the run's span.</summary>
+    public string DrawerName => selected is null
+        ? string.Empty
+        : IsCluster
+            ? TurnBarText.ClusterRange(slotCount, slotFirst + 1, slotFirst + slotCount)
+            : selected.Label;
+
+    public string ArgumentsLabel => TurnBarText.Args;
+
+    public string ReasoningLabel => TurnBarText.Reasoning;
+
+    /// <summary>`实时流式输出` while the call runs, `执行结果` once it answered.</summary>
+    public string OutputLabel => Selected is { IsRunning: true } ? TurnBarText.Streaming : TurnBarText.Output;
+
+    public string ArgumentsText => Selected?.Tool?.Arguments ?? string.Empty;
+
+    /// <summary>The live tail of a running call, or the result text it returned; empty when neither exists yet.</summary>
+    public string OutputText => Selected?.Tool is { } tool
+        ? tool.IsRunning ? tool.LiveOutputText : tool.Result ?? string.Empty
+        : string.Empty;
+
+    public bool HasOutput => OutputText.Length > 0;
+
+    /// <summary>The connection failed or was refused: the output block wears the danger edge.</summary>
+    public bool IsFailedStep => Selected is { IsError: true };
+
+    public bool IsCompletedStep => Selected is { IsError: false, IsRunning: false };
+
+    public bool IsRunningStep => Selected is { IsRunning: true };
+
+    /// <summary>A replayed ask_user call draws its question card in place of arguments and output.</summary>
+    public bool IsQuestion => Selected?.Tool is { IsQuestionCard: true };
+
+    public bool HasImages => Selected?.Tool is { Images.Count: > 0 };
+
+    public string BackLabel => TurnBarText.Back;
+
+    /// <summary>Re-reads the running call's live tail: the drawer's own clock calls this while a running step is open.</summary>
+    internal void RefreshLiveOutput() => Selected?.Tool?.Live?.RefreshNow();
+
+    /// <summary>A finished script's parsed call list, its merged groups and the files it changed: the drawer's ledger section.</summary>
+    public bool HasScriptCalls => Selected?.Tool is { HasScriptCalls: true };
+
+    public IReadOnlyList<ScriptCallRow> FailedCalls => Selected?.Tool?.ScriptFailedCalls ?? [];
+
+    public IReadOnlyList<ScriptCallGroup> CallGroups => Selected?.Tool?.ScriptCallGroups ?? [];
+
+    public bool HasUnlistedCalls => Selected?.Tool is { HasUnlistedCalls: true };
+
+    public string UnlistedText => Selected?.Tool?.UnlistedCallsText ?? string.Empty;
+
+    public bool HasChangedFiles => Selected?.Tool is { HasReportChanged: true };
+
+    public IReadOnlyList<ScriptTarget> ChangedFiles => Selected?.Tool?.ReportChanged ?? [];
+
+    public string LedgerLabel => TurnBarText.Ledger;
+
+    public string ChangedLabel => TurnBarText.Changed;
+
+    public string DrawerMeta
+    {
+        get
+        {
+            if (selected is null)
+            {
+                return string.Empty;
+            }
+
+            if (!IsCluster)
+            {
+                return selected.DurationText;
+            }
+
+            var total = TimeSpan.Zero;
+            foreach (var step in clusterSteps)
+            {
+                total += step.Duration;
+            }
+
+            return TurnBarText.ClusterRange(slotCount, slotFirst + 1, slotFirst + slotCount)
+                + " · " + TurnBarText.TotalDuration(TurnBarText.Duration(total));
+        }
+    }
+
+    public string DrawerStatus => selected is not { } step
+        ? string.Empty
+        : IsCluster
+            ? TurnBarText.Cluster
+            : step.IsRunning
+                ? TurnBarText.RunningPill
+                : step.IsError ? SessionStrings.TurnStatusText(TurnEndStatus.Failed) : SessionStrings.TurnStatusText(TurnEndStatus.Completed);
+
+    public bool CanGoBack => slotCount > 1 && selected is not null && !IsCluster;
+
+    public RelayCommand CloseCommand => closeCommand ??= new RelayCommand(Close);
+
+    public RelayCommand BackCommand => backCommand ??= new RelayCommand(BackToCluster);
+
+    public RelayCommand? OpenChildCommand => openChild;
+    private RelayCommand? openChild;
+
+    /// <summary>
+    /// The bar's one click: the clicked slot's first step and how many it stands for. Clicking the open slot again closes
+    /// the drawer, any other slot turns it to itself; both only re-read the selection, no row is rebuilt.
+    /// </summary>
+    internal void Select(int firstStep, int count)
+    {
+        // Clicking the slot's own first step closes it; a cluster child is a different selection, and clicking the cluster
+        // again takes the reader back to its list instead of hiding the whole panel.
+        if (slotCount == count && slotFirst == firstStep && selected is not null && ReferenceEquals(selected, steps[slotFirst]))
+        {
+            Close();
+            return;
+        }
+
+        slotFirst = Math.Clamp(firstStep, 0, Math.Max(0, steps.Count - 1));
+        slotCount = Math.Clamp(count, 1, Math.Max(1, steps.Count - slotFirst));
+        selected = steps[slotFirst];
+        FillCluster();
+        RaiseDrawer();
+    }
+
+    /// <summary>Opens one child of the open cluster in the same drawer; the cluster stays the way back.</summary>
+    internal void OpenChild(TurnStepViewModel step)
+    {
+        selected = step;
+        RaiseDrawer();
+    }
+
+    /// <summary>Returns from a cluster child to its list.</summary>
+    internal void BackToCluster()
+    {
+        if (slotCount > 1 && slotFirst < steps.Count)
+        {
+            selected = steps[slotFirst];
+            FillCluster();
+        }
+
+        RaiseDrawer();
+    }
+
+    internal void Close()
+    {
+        selected = null;
+        slotCount = 0;
+        clusterSteps.Clear();
+        RaiseDrawer();
+    }
+
+    private void FillCluster()
+    {
+        clusterSteps.Clear();
+        if (slotCount <= 1)
+        {
+            openChild = null;
+            return;
+        }
+
+        var longest = TimeSpan.Zero;
+        for (var offset = 0; offset < slotCount && slotFirst + offset < steps.Count; offset++)
+        {
+            var duration = steps[slotFirst + offset].Duration;
+            if (duration > longest)
+            {
+                longest = duration;
+            }
+        }
+
+        for (var offset = 0; offset < slotCount && slotFirst + offset < steps.Count; offset++)
+        {
+            var step = steps[slotFirst + offset];
+            step.OpenCommand = new RelayCommand(() => OpenChild(step));
+            step.SetShare(longest > TimeSpan.Zero ? step.Duration.Ticks / (double)longest.Ticks : 1);
+            clusterSteps.Add(step);
+        }
+
+        openChild = null;
+    }
+
+    /// <summary>Re-reads the drawer after a selection, a child or a cluster changed.</summary>
+    internal void RaiseDrawer()
+    {
+        OnPropertyChanged(nameof(Selected));
+        OnPropertyChanged(nameof(HasDrawer));
+        OnPropertyChanged(nameof(DrawerBody));
+        OnPropertyChanged(nameof(IsCluster));
+        OnPropertyChanged(nameof(IsSingleTool));
+        OnPropertyChanged(nameof(IsSingleThinking));
+        OnPropertyChanged(nameof(ClusterSteps));
+        OnPropertyChanged(nameof(DrawerIndex));
+        OnPropertyChanged(nameof(DrawerName));
+        OnPropertyChanged(nameof(DrawerMeta));
+        OnPropertyChanged(nameof(OutputLabel));
+        OnPropertyChanged(nameof(ArgumentsText));
+        OnPropertyChanged(nameof(OutputText));
+        OnPropertyChanged(nameof(HasOutput));
+        OnPropertyChanged(nameof(IsFailedStep));
+        OnPropertyChanged(nameof(IsCompletedStep));
+        OnPropertyChanged(nameof(IsRunningStep));
+        OnPropertyChanged(nameof(IsQuestion));
+        OnPropertyChanged(nameof(HasImages));
+        OnPropertyChanged(nameof(HasScriptCalls));
+        OnPropertyChanged(nameof(FailedCalls));
+        OnPropertyChanged(nameof(CallGroups));
+        OnPropertyChanged(nameof(HasUnlistedCalls));
+        OnPropertyChanged(nameof(UnlistedText));
+        OnPropertyChanged(nameof(HasChangedFiles));
+        OnPropertyChanged(nameof(ChangedFiles));
+        OnPropertyChanged(nameof(DrawerStatus));
+        OnPropertyChanged(nameof(CanGoBack));
+        OnPropertyChanged(nameof(OpenChildCommand));
+    }
+
+    /// <summary>Re-reads the header while the turn runs or a step closed; the widths read <see cref="TurnStepViewModel.Duration"/>.</summary>
+    internal void RaiseHeader()
+    {
+        OnPropertyChanged(nameof(StepCount));
+        OnPropertyChanged(nameof(Elapsed));
+        OnPropertyChanged(nameof(StageName));
+        OnPropertyChanged(nameof(HeaderText));
+        OnPropertyChanged(nameof(LiveText));
+        OnPropertyChanged(nameof(HasLiveText));
+        OnPropertyChanged(nameof(Active));
+        OnPropertyChanged(nameof(IsRunning));
+    }
+
+    public override void RefreshText()
+    {
+        RaiseHeader();
+        foreach (var step in steps)
+        {
+            step.RaiseTooltip();
+            step.RaiseText();
+        }
+    }
+
+    /// <summary>
+    /// The steps to persist with the turn's metrics, as milliseconds from the card's start: the durations nothing in the
+    /// message stream can reconstruct, keyed by call id so a replay hands each step its own row back.
+    /// </summary>
+    internal void AppendRecords(DateTimeOffset turnStartedAt, List<TurnStepRecord> into)
+    {
+        foreach (var step in steps)
+        {
+            var start = ToMilliseconds(step.StartedAt, turnStartedAt);
+            var end = ToMilliseconds(step.IsRunning ? DateTimeOffset.Now : step.EndedAt, turnStartedAt);
+            into.Add(new TurnStepRecord(
+                step.Kind,
+                step.Name,
+                step.CallId,
+                start,
+                Math.Max(start, end),
+                step.Status));
+        }
+    }
+
+    private static int ToMilliseconds(DateTimeOffset at, DateTimeOffset origin)
+    {
+        var value = (at - origin).TotalMilliseconds;
+        return value <= 0 ? 0 : value >= int.MaxValue ? int.MaxValue : (int)value;
+    }
+}
+
+/// <summary>
+/// The bar's geometry as a pure function of the steps' durations, their state and the width available: linear shares of the
+/// total duration, then the narrow neighbours merged into a cluster, then the minimums enforced and the remainder taken back
+/// from the steps that still have slack. A running turn recomputes it every frame (the active step grows, the others shrink
+/// by the same total), so it allocates nothing and knows nothing about Avalonia - the tests drive it directly.
+/// </summary>
+internal static class TurnBarLayout
+{
+    /// <summary>Space between two segments.</summary>
+    public const double Gap = 2;
+
+    /// <summary>A non-error step narrower than this is merged with its narrow neighbours.</summary>
+    public const double MergeBelow = 7;
+
+    /// <summary>A cluster is never narrower than this, so it stays a usable target.</summary>
+    public const double ClusterMin = 16;
+
+    /// <summary>A failed or refused step keeps at least this width and is never merged.</summary>
+    public const double ErrorMin = 9;
+
+    /// <summary>The running step keeps a width a thumb can find.</summary>
+    public const double ActiveMin = 18;
+
+    public const byte FlagError = 1;
+    public const byte FlagActive = 2;
+
+    /// <summary>
+    /// Lays out one bar. <paramref name="durations"/> and <paramref name="flags"/> are parallel and index the bar's steps;
+    /// <paramref name="slots"/> is written from index 0 and may end up holding fewer entries than there are steps (narrow
+    /// neighbours share one). Returns how many slots were written; their widths plus the gaps between them add up to
+    /// <paramref name="width"/>, so a bar never overflows its container.
+    /// </summary>
+    public static int Compute(
+        ReadOnlySpan<double> durations,
+        ReadOnlySpan<byte> flags,
+        double width,
+        Span<TurnBarSlot> slots)
+    {
+        var count = Math.Min(durations.Length, flags.Length);
+        if (count == 0 || slots.Length == 0)
+        {
+            return 0;
+        }
+
+        var weights = new double[count];
+        var total = 0d;
+        for (var index = 0; index < count; index++)
+        {
+            var weight = durations[index] > 0.5 ? durations[index] : 0.5;
+            weights[index] = weight;
+            total += weight;
+        }
+
+        var usable = Math.Max(0, width - Gap * (count - 1));
+        var natural = usable / total;
+
+        var firsts = new int[count];
+        var sizes = new int[count];
+        var slotCount = 0;
+        var open = -1;
+        for (var index = 0; index < count; index++)
+        {
+            var isExempt = (flags[index] & (FlagError | FlagActive)) != 0;
+            var tooNarrow = weights[index] * natural < MergeBelow;
+            if (!isExempt && tooNarrow)
+            {
+                if (open < 0)
+                {
+                    open = slotCount++;
+                    firsts[open] = index;
+                    sizes[open] = 0;
+                }
+
+                sizes[open]++;
+                continue;
+            }
+
+            open = -1;
+            firsts[slotCount] = index;
+            sizes[slotCount] = 1;
+            slotCount++;
+        }
+
+        var available = Math.Max(0, width - Gap * (slotCount - 1));
+        var slotWeights = new double[slotCount];
+        var minimums = new double[slotCount];
+        var widths = new double[slotCount];
+        var slotTotal = 0d;
+        for (var slot = 0; slot < slotCount; slot++)
+        {
+            var sum = 0d;
+            var error = false;
+            var active = false;
+            for (var offset = 0; offset < sizes[slot]; offset++)
+            {
+                var index = firsts[slot] + offset;
+                sum += weights[index];
+                error |= (flags[index] & FlagError) != 0;
+                active |= (flags[index] & FlagActive) != 0;
+            }
+
+            slotWeights[slot] = sum;
+            slotTotal += sum;
+            // A single step still gets the merge threshold as its floor: below it a segment is not a target.
+            minimums[slot] = sizes[slot] > 1 ? ClusterMin : error ? ErrorMin : active ? ActiveMin : MergeBelow;
+        }
+
+        var sumWidths = 0d;
+        for (var slot = 0; slot < slotCount; slot++)
+        {
+            widths[slot] = Math.Max(minimums[slot], slotWeights[slot] / slotTotal * available);
+            sumWidths += widths[slot];
+        }
+
+        if (sumWidths > available)
+        {
+            var minimumTotal = 0d;
+            for (var slot = 0; slot < slotCount; slot++)
+            {
+                minimumTotal += minimums[slot];
+            }
+
+            if (minimumTotal >= available)
+            {
+                var scale = available / sumWidths;
+                for (var slot = 0; slot < slotCount; slot++)
+                {
+                    widths[slot] *= scale;
+                }
+            }
+            else
+            {
+                var slack = 0d;
+                for (var slot = 0; slot < slotCount; slot++)
+                {
+                    slack += Math.Max(0, widths[slot] - minimums[slot]);
+                }
+
+                var excess = sumWidths - available;
+                for (var slot = 0; slot < slotCount; slot++)
+                {
+                    var own = Math.Max(0, widths[slot] - minimums[slot]);
+                    widths[slot] -= slack <= 0 ? 0 : own / slack * excess;
+                }
+            }
+        }
+
+        for (var slot = 0; slot < slotCount; slot++)
+        {
+            slots[slot] = new TurnBarSlot
+            {
+                First = firsts[slot],
+                Count = sizes[slot],
+                Width = Math.Max(0, widths[slot]),
+                IsCluster = sizes[slot] > 1,
+            };
+        }
+
+        return slotCount;
+    }
+}

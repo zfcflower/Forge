@@ -26,7 +26,7 @@ public sealed class SqliteTurnMetricsStore : ITurnMetricsStore, IAsyncDisposable
 
     private const string Columns =
         "session_id, turn, started_at, ended_at, provider, model, status, error, " +
-        "input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, tool_calls, stream_ms, effort, last_seq";
+        "input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, tool_calls, stream_ms, effort, last_seq, steps_json";
 
     private const string StatusCompleted = "completed";
     private const string StatusStopped = "stopped";
@@ -104,7 +104,7 @@ public sealed class SqliteTurnMetricsStore : ITurnMetricsStore, IAsyncDisposable
                 command.CommandText = $"""
                     INSERT INTO turn_metrics ({Columns})
                     VALUES ($session, $turn, $started, $ended, $provider, $model, $status, $error,
-                            $input, $output, $cache_read, $cache_write, $cache_write_1h, $tool_calls, $stream_ms, $effort, $last_seq)
+                            $input, $output, $cache_read, $cache_write, $cache_write_1h, $tool_calls, $stream_ms, $effort, $last_seq, $steps)
                     ON CONFLICT (session_id, turn) DO UPDATE SET
                         started_at = excluded.started_at,
                         ended_at = excluded.ended_at,
@@ -120,7 +120,8 @@ public sealed class SqliteTurnMetricsStore : ITurnMetricsStore, IAsyncDisposable
                         tool_calls = excluded.tool_calls,
                         stream_ms = excluded.stream_ms,
                         effort = excluded.effort,
-                        last_seq = excluded.last_seq
+                        last_seq = excluded.last_seq,
+                        steps_json = excluded.steps_json
                     """;
                 command.Parameters.AddWithValue("$session", metric.SessionId);
                 command.Parameters.AddWithValue("$turn", metric.Turn);
@@ -139,6 +140,7 @@ public sealed class SqliteTurnMetricsStore : ITurnMetricsStore, IAsyncDisposable
                 command.Parameters.AddWithValue("$stream_ms", ToStreamMs(metric.StreamElapsed));
                 command.Parameters.AddWithValue("$effort", metric.Effort is { } effort ? EffortName(effort) : DBNull.Value);
                 command.Parameters.AddWithValue("$last_seq", ToDb(metric.LastSeq));
+                command.Parameters.AddWithValue("$steps", string.IsNullOrEmpty(metric.StepsJson) ? DBNull.Value : metric.StepsJson);
                 return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             },
             ct);
@@ -279,11 +281,12 @@ public sealed class SqliteTurnMetricsStore : ITurnMetricsStore, IAsyncDisposable
     {
         await using var command = connection.CreateCommand();
         // The same shape probe logic as always, grown by one column: a table that carries the older columns but not
-        // last_seq (one an older build created after the v14 step already ran) must read as "no table" too, or every
+        // steps_json (one an older build created after the v21 step already ran) must read as "no table" too, or every
         // insert and list would fail on the column it still lacks instead of the feature quietly standing aside.
-        command.CommandText = "SELECT COUNT(*) FROM pragma_table_info($name) WHERE name IN ('stream_ms', 'effort', 'last_seq')";
+        command.CommandText =
+            "SELECT COUNT(*) FROM pragma_table_info($name) WHERE name IN ('stream_ms', 'effort', 'last_seq', 'steps_json')";
         command.Parameters.AddWithValue("$name", TableName);
-        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is 3L;
+        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is 4L;
     }
 
     /// <summary>A null token column binds as NULL — a column a turn never measured is never written as zero.</summary>
@@ -344,6 +347,7 @@ public sealed class SqliteTurnMetricsStore : ITurnMetricsStore, IAsyncDisposable
             LastSeq = reader.IsDBNull(16)
                 ? null
                 : StorageDb.ReadInt64(reader, 16, "last_seq", _databasePath, row),
+            StepsJson = StorageDb.ReadOptionalText(reader, 17, "steps_json", _databasePath, row),
         };
     }
 

@@ -1,0 +1,335 @@
+﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Forge.App.ViewModels"
+             xmlns:views="using:Forge.App.Views"
+             xmlns:loc="using:Forge.App.Localization"
+             x:Class="Forge.App.Views.TurnBarDrawer"
+             x:DataType="vm:TurnBarViewModel">
+  <!-- The one drawer every segment opens: a step's arguments and output, a reasoning stretch, or the list of steps a merged
+       run stands for. It is the same panel in all three cases - header, then body - so a click never swaps the surface under
+       the reader. Built only while something is selected (the host keeps it out of the tree otherwise). -->
+  <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderBrush}" Background="{DynamicResource WindowBackgroundBrush}">
+    <StackPanel>
+      <Border Background="{DynamicResource SurfaceSubtleBrush}"
+              BorderThickness="0,0,0,1"
+              BorderBrush="{DynamicResource BorderBrush}"
+              Padding="10,6">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+            <Border CornerRadius="4"
+                    Padding="6,1"
+                    Background="{DynamicResource CardBackgroundBrush}"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource BorderBrush}">
+              <TextBlock FontFamily="{DynamicResource FontMono}" FontSize="10.5" Text="{Binding DrawerIndex}" />
+            </Border>
+            <TextBlock FontFamily="{DynamicResource FontMono}"
+                       FontSize="12"
+                       FontWeight="SemiBold"
+                       Text="{Binding DrawerName}"
+                       TextTrimming="CharacterEllipsis" />
+            <Border CornerRadius="999"
+                    Padding="7,0"
+                    IsVisible="{Binding IsRunningStep}"
+                    Background="{DynamicResource BrandTintBrush}"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource BrandTintBorderBrush}">
+              <TextBlock FontSize="10.5" Foreground="{DynamicResource BrandActionBrush}" Text="{Binding DrawerStatus}" />
+            </Border>
+            <Border CornerRadius="999"
+                    Padding="7,0"
+                    IsVisible="{Binding IsCompletedStep}"
+                    Background="{DynamicResource SurfaceSubtleBrush}"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource BorderBrush}">
+              <TextBlock FontSize="10.5" Foreground="{DynamicResource StatusSuccessBrush}" Text="{Binding DrawerStatus}" />
+            </Border>
+            <Border CornerRadius="999"
+                    Padding="7,0"
+                    IsVisible="{Binding IsFailedStep}"
+                    Background="{DynamicResource SurfaceSubtleBrush}"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource BorderBrush}">
+              <TextBlock FontSize="10.5" Foreground="{DynamicResource StatusErrorBrush}" Text="{Binding DrawerStatus}" />
+            </Border>
+            <TextBlock FontFamily="{DynamicResource FontMono}"
+                       FontSize="11"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       Text="{Binding DrawerMeta}" />
+          </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+            <Button Classes="link"
+                    IsVisible="{Binding CanGoBack}"
+                    Command="{Binding BackCommand}"
+                    Content="{Binding BackLabel}"
+                    AutomationProperties.AutomationId="turn-bar-back" />
+            <Button Classes="icon"
+                    Command="{Binding CloseCommand}"
+                    Content="✕"
+                    AutomationProperties.AutomationId="turn-bar-close" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <ScrollViewer MaxHeight="260"
+                    Padding="10,8"
+                    HorizontalScrollBarVisibility="Disabled"
+                    VerticalScrollBarVisibility="Auto"
+                    views:StreamFollow.Follow="True">
+        <StackPanel Spacing="9">
+          <!-- A reasoning stretch: the text behind a thin rule, as the prototype draws it. -->
+          <StackPanel Spacing="4" IsVisible="{Binding IsSingleThinking}">
+            <TextBlock FontFamily="{DynamicResource FontMono}"
+                       FontSize="10"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       Text="{Binding ReasoningLabel}" />
+            <Border BorderThickness="2,0,0,0"
+                    BorderBrush="{DynamicResource BorderBrush}"
+                    Padding="10,0,0,0">
+              <views:SelectableBlock Text="{Binding Selected.Thinking.Text}"
+                                     TextWrapping="Wrap"
+                                     FontSize="12.5"
+                                     LineHeight="19"
+                                     Foreground="{DynamicResource TextSecondaryBrush}"
+                                     AutomationProperties.AutomationId="turn-bar-thinking" />
+            </Border>
+          </StackPanel>
+
+          <!-- A tool call: arguments, then the output it produced (or the tail it is producing). -->
+          <StackPanel Spacing="9" IsVisible="{Binding IsSingleTool}">
+            <StackPanel Spacing="4" IsVisible="{Binding !IsQuestion}">
+              <TextBlock FontFamily="{DynamicResource FontMono}"
+                         FontSize="10"
+                         Foreground="{DynamicResource TextSecondaryBrush}"
+                         Text="{Binding ArgumentsLabel}"
+                         AutomationProperties.AutomationId="turn-bar-args-label" />
+              <Border Background="{DynamicResource SurfaceSubtleBrush}"
+                      BorderThickness="1"
+                      BorderBrush="{DynamicResource BorderBrush}"
+                      CornerRadius="{StaticResource RadiusSm}"
+                      Padding="8,6">
+                <views:SelectableBlock Text="{Binding ArgumentsText}"
+                                       TextWrapping="Wrap"
+                                       FontFamily="{DynamicResource FontMono}"
+                                       FontSize="11.5"
+                                       LineHeight="17"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+              </Border>
+            </StackPanel>
+            <StackPanel Spacing="4" IsVisible="{Binding HasOutput}">
+              <TextBlock FontFamily="{DynamicResource FontMono}"
+                         FontSize="10"
+                         Foreground="{DynamicResource TextSecondaryBrush}"
+                         Text="{Binding OutputLabel}" />
+              <Border Background="{DynamicResource SurfaceSubtleBrush}"
+                      BorderThickness="1"
+                      BorderBrush="{DynamicResource BorderBrush}"
+                      CornerRadius="{StaticResource RadiusSm}"
+                      Padding="8,6">
+                <ScrollViewer MaxHeight="{Binding Selected.Tool.ResultMaxHeight}"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto">
+                  <views:SelectableBlock Text="{Binding OutputText}"
+                                         TextWrapping="Wrap"
+                                         FontFamily="{DynamicResource FontMono}"
+                                         FontSize="11.5"
+                                         LineHeight="17"
+                                         Foreground="{DynamicResource TextSecondaryBrush}"
+                                         AutomationProperties.AutomationId="turn-bar-output" />
+                </ScrollViewer>
+              </Border>
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Classes="link"
+                        IsVisible="{Binding Selected.Tool.CanExpandResult}"
+                        Command="{Binding Selected.Tool.ToggleResultCommand}"
+                        Content="{Binding [turn.expandAll], Source={x:Static loc:Loc.Instance}}"
+                        AutomationProperties.AutomationId="turn-bar-expand-result" />
+                <Button Classes="link"
+                        IsVisible="{Binding Selected.Tool.HasArtifact}"
+                        Command="{Binding Selected.Tool.OpenArtifactCommand}"
+                        Content="{Binding Selected.Tool.OpenArtifactLabel}"
+                        AutomationProperties.AutomationId="turn-bar-open-artifact" />
+                <Button Classes="link"
+                        IsVisible="{Binding Selected.Tool.HasTarget}"
+                        Tag="{Binding Selected.Tool.TargetPath}"
+                        Content="{Binding Selected.Tool.TargetPath}"
+                        AutomationProperties.AutomationId="turn-bar-open-file" />
+                <views:CopyTextButton DataContext="{Binding Selected.Tool}"
+                                      Classes="link"
+                                      AutomationProperties.AutomationId="turn-bar-copy-result" />
+              </StackPanel>
+            </StackPanel>
+            <!-- A finished script's ledger: the calls that did not succeed first, then the rest merged per tool. -->
+            <StackPanel Spacing="4" IsVisible="{Binding HasScriptCalls}" IsHitTestVisible="False">
+              <TextBlock FontFamily="{DynamicResource FontMono}"
+                         FontSize="10"
+                         Foreground="{DynamicResource TextSecondaryBrush}"
+                         Text="{Binding LedgerLabel}" />
+              <Border Background="{DynamicResource SurfaceSubtleBrush}"
+                      BorderThickness="1"
+                      BorderBrush="{DynamicResource BorderBrush}"
+                      CornerRadius="{StaticResource RadiusSm}"
+                      Padding="8,6">
+                <StackPanel Spacing="3">
+                  <ItemsControl ItemsSource="{Binding FailedCalls}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:ScriptCallRow">
+                        <TextBlock FontSize="11.5"
+                                   Foreground="{DynamicResource StatusErrorBrush}"
+                                   TextWrapping="Wrap"
+                                   Text="{Binding Summary}" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <ItemsControl ItemsSource="{Binding CallGroups}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:ScriptCallGroup">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <TextBlock FontFamily="{DynamicResource FontMono}"
+                                     FontSize="11.5"
+                                     Foreground="{DynamicResource TextSecondaryBrush}"
+                                     Text="{Binding Tool}" />
+                          <TextBlock FontFamily="{DynamicResource FontMono}"
+                                     FontSize="11"
+                                     Foreground="{DynamicResource TextMutedBrush}"
+                                     Text="{Binding CountText}" />
+                          <ItemsControl ItemsSource="{Binding Targets}">
+                            <ItemsControl.ItemsPanel>
+                              <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal" />
+                              </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="vm:ScriptTarget">
+                                <Panel Margin="0,0,6,0">
+                                  <TextBlock FontSize="11.5"
+                                             IsVisible="{Binding IsText}"
+                                             Foreground="{DynamicResource TextSecondaryBrush}"
+                                             Text="{Binding Text}"
+                                             TextTrimming="CharacterEllipsis" />
+                                  <Button Classes="link"
+                                          IsVisible="{Binding IsFile}"
+                                          Tag="{Binding Path}"
+                                          Content="{Binding Text}"
+                                          FontSize="11.5"
+                                          ToolTip.Tip="{Binding ToolTip}" />
+                                </Panel>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <TextBlock FontSize="11.5"
+                             Foreground="{DynamicResource TextMutedBrush}"
+                             IsVisible="{Binding HasUnlistedCalls}"
+                             Text="{Binding UnlistedText}" />
+                </StackPanel>
+              </Border>
+            </StackPanel>
+
+            <!-- The files the script changed, as plain paths: the drawer is a report here, not a navigation surface. -->
+            <StackPanel Spacing="4" IsVisible="{Binding HasChangedFiles}">
+              <TextBlock FontFamily="{DynamicResource FontMono}"
+                         FontSize="10"
+                         Foreground="{DynamicResource TextSecondaryBrush}"
+                         Text="{Binding ChangedLabel}" />
+              <ItemsControl ItemsSource="{Binding ChangedFiles}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <WrapPanel Orientation="Horizontal" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ScriptTarget">
+                    <Button Classes="link"
+                            Tag="{Binding Path}"
+                            Content="{Binding Text}"
+                            FontFamily="{DynamicResource FontMono}"
+                            FontSize="11.5"
+                            Margin="0,0,8,0"
+                            ToolTip.Tip="{Binding ToolTip}" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <!-- A replayed ask_user call is the question card itself, not a tool body. -->
+            <Panel IsVisible="{Binding IsQuestion}">
+              <views:QuestionCardView DataContext="{Binding Selected.Tool}" />
+            </Panel>
+            <ItemsControl ItemsSource="{Binding Selected.Tool.Images}" IsVisible="{Binding HasImages}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel Orientation="Horizontal" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ToolImageViewModel">
+                  <Border Margin="0,0,6,6"
+                          CornerRadius="4"
+                          BorderThickness="1"
+                          BorderBrush="{DynamicResource BorderBrush}"
+                          ClipToBounds="True">
+                    <Image Width="84" Height="64" Stretch="UniformToFill" Source="{Binding Thumbnail}" />
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+
+          <!-- A merged run: one row per step, with its own length drawn against the longest one. -->
+          <ItemsControl ItemsSource="{Binding ClusterSteps}" IsVisible="{Binding IsCluster}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:TurnStepViewModel">
+                <Button Classes="ghost"
+                        HorizontalContentAlignment="Stretch"
+                        Command="{Binding OpenCommand}"
+                        AutomationProperties.AutomationId="turn-bar-cluster-row">
+                  <Grid ColumnDefinitions="34,96,70,54,*" Margin="0,1">
+                    <TextBlock FontFamily="{DynamicResource FontMono}"
+                               FontSize="11"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               Text="{Binding IndexText}" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                      <Panel Width="7" Height="7" VerticalAlignment="Center">
+                        <Border CornerRadius="999" Background="{DynamicResource TextMutedBrush}" IsVisible="{Binding IsThinking}" />
+                        <Border CornerRadius="999" Background="{DynamicResource StatusSuccessBrush}" IsVisible="{Binding IsSuccessful}" />
+                        <Border CornerRadius="999" Background="{DynamicResource StatusErrorBrush}" IsVisible="{Binding IsError}" />
+                      </Panel>
+                      <TextBlock FontFamily="{DynamicResource FontMono}"
+                                 FontSize="11.5"
+                                 Text="{Binding Label}"
+                                 TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <Border Grid.Column="2"
+                            Height="6"
+                            VerticalAlignment="Center"
+                            CornerRadius="3"
+                            Background="{DynamicResource SurfaceSubtleBrush}">
+                      <Border HorizontalAlignment="Left"
+                              Width="{Binding ShareWidth}"
+                              CornerRadius="3"
+                              Background="{DynamicResource StatusSuccessBrush}" />
+                    </Border>
+                    <TextBlock Grid.Column="3"
+                               FontFamily="{DynamicResource FontMono}"
+                               FontSize="11"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Text="{Binding DurationText}" />
+                    <TextBlock Grid.Column="4"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Text="{Binding Summary}"
+                               TextTrimming="CharacterEllipsis" />
+                  </Grid>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </ScrollViewer>
+    </StackPanel>
+  </Border>
+</UserControl>

@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.Localization;
@@ -278,7 +278,15 @@ internal static class TranscriptReplay
             }
         }
 
-        transcript.EndTurn(null, null);
+        // The page closes on its own last message: a call whose result the window cut off keeps a length inside its turn.
+        transcript.EndTurn(null, null, messages.Count > 0 ? messages[^1].At : null, replayed: true);
+
+        // Every replayed card gets the live shape's stages, stored step list or not: adjacent bars are one stage, empty ones
+        // are dropped. Without this a page with no steps_json kept the per-message bars the replay used to cut.
+        foreach (var round in transcript.Rounds)
+        {
+            round.Card?.CollapseReplayBars();
+        }
 
         // A span that skipped a missing row and holds more than one opening message cannot say which turn its row
         // ended: the row stays unclaimed (its divider reads "—") rather than stamping another turn's card — an
@@ -395,13 +403,13 @@ internal static class TranscriptReplay
                     switch (block)
                     {
                         case TextBlock piece when piece.Text.Length > 0:
-                            card.AppendText(piece.Text);
+                            card.AppendText(piece.Text, stored.At);
                             break;
                         case ThinkingBlock thinking when thinking.Text.Length > 0:
-                            card.AppendThinking(thinking.Text);
+                            card.AppendThinking(thinking.Text, stored.At);
                             break;
                         case ToolCallBlock call:
-                            card.AddTool(new ToolCall(call.Id, call.Name, call.ArgumentsJson));
+                            card.AddTool(new ToolCall(call.Id, call.Name, call.ArgumentsJson), stored.At);
                             break;
                     }
                 }
@@ -420,11 +428,14 @@ internal static class TranscriptReplay
                     {
                         target.CompleteTool(
                             new ToolCall(result.CallId, string.Empty, string.Empty),
-                            new ToolResult(result.Blocks, result.IsError));
+                            new ToolResult(result.Blocks, result.IsError),
+                            stored.At);
                     }
                 }
 
-                target.Finish(null, null);
+                // A tool message closes its call, never the turn: a turn that ran nine calls ends on the last one, and the
+                // next assistant message belongs to the same card. Finishing here cut every stage off its neighbours and
+                // closed the following calls as failures.
                 return ReplayMessage.Joined;
             default:
                 return ReplayMessage.None;
