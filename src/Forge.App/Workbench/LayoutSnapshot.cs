@@ -150,6 +150,7 @@ internal sealed class OpenTabsSnapshot : IJsonOnSerializing
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Default, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(LayoutSnapshot))]
 [JsonSerializable(typeof(OpenTabsSnapshot))]
+[JsonSerializable(typeof(ChangesState))]
 internal sealed partial class WorkbenchJsonContext : JsonSerializerContext
 {
 }

@@ -1520,12 +1520,18 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
     /// <summary>The thread the document was built on (the UI thread); a language notification from another one is not ours.</summary>
     private readonly int uiThread = Environment.CurrentManagedThreadId;
 
-    public ChangesViewModel(GitCli git, ITurnCheckpointStore checkpoints, Action<string>? openFile = null, INotifications? notifications = null)
+    public ChangesViewModel(
+        GitCli git,
+        ITurnCheckpointStore checkpoints,
+        Action<string>? openFile = null,
+        INotifications? notifications = null,
+        Forge.App.Workbench.ChangesStateStore? states = null)
     {
         this.git = git;
         this.checkpoints = checkpoints;
         this.openFile = openFile;
         this.notifications = notifications;
+        this.states = states;
         // One picker instance hosts both the compare-base flyout and (through the dialog service) the new-branch dialog;
         // picking another base reloads the diff only where the scope compares against a branch.
         picker = new BranchPickerViewModel(
@@ -1620,6 +1626,7 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
     public void Attach(PanelContext panelContext)
     {
         var changed = !string.Equals(context.SessionId, panelContext.SessionId, StringComparison.Ordinal);
+        var moved = !string.Equals(context.WorkingDirectory, panelContext.WorkingDirectory, StringComparison.Ordinal);
         context = panelContext;
         OnPropertyChanged(nameof(Context));
         if (changed)
@@ -1633,6 +1640,11 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
             ClearCommitChoices();
             ClearReviewGuide();
             Volatile.Write(ref uncommittedFingerprint, null);
+        }
+
+        if (moved)
+        {
+            RestoreState(panelContext.WorkingDirectory);
         }
 
         _ = LoadAsync(CancellationToken.None);

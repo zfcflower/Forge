@@ -37,6 +37,7 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
     private readonly RegionModel?[] dragRegions = new RegionModel?[RegionCount];
 
     private readonly int uiThread = Environment.CurrentManagedThreadId;
+    private string? changesTabTitle;
     private double windowWidth;
     private double previewWidth = WorkbenchMetrics.DefaultPreviewWidth;
 
@@ -196,7 +197,27 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
         RefreshFixedTabTitle(WorkbenchIds.TodoTab, ShellStrings.WorkbenchTodo);
         RefreshFixedTabTitle(WorkbenchIds.ReviewTab, ShellStrings.WorkbenchReview);
         RefreshFixedTabTitle(WorkbenchIds.SpecsTab, ShellStrings.WorkbenchSpecTree);
-        RefreshFixedTabTitle(WorkbenchIds.ChangesTab, ShellStrings.WorkbenchChanges);
+        RefreshFixedTabTitle(WorkbenchIds.ChangesTab, changesTabTitle ?? ShellStrings.WorkbenchChanges);
+    }
+
+    /// <summary>
+    /// What the fixed changes tab is called right now, scope included (<c>forge-app-ui/R10</c>): the document names the range it
+    /// lists, so the tab says which one the reader is looking at. Kept here rather than on the tab, because a language switch
+    /// rebuilds every fixed title from this file and would otherwise put the plain name back.
+    /// </summary>
+    public string? ChangesTabTitle
+    {
+        get => changesTabTitle;
+        set
+        {
+            if (string.Equals(changesTabTitle, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            changesTabTitle = value;
+            RefreshFixedTabTitle(WorkbenchIds.ChangesTab, value ?? ShellStrings.WorkbenchChanges);
+        }
     }
 
     /// <summary>The tabs the inspector's files/artifacts group holds, in order: its title bar is the strip, the window's name this.</summary>

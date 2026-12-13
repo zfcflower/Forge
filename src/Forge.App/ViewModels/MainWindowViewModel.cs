@@ -303,7 +303,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             composition.Git,
             composition.TurnCheckpoints,
             path => OpenFile(path, newTab: false),
-            composition.Notifications);
+            composition.Notifications,
+            new ChangesStateStore(composition.UiState));
+        Changes.PropertyChanged += OnChangesPropertyChanged;
         Changes.ConfigureReview(
             CreateReviewServices(),
             (title, message, confirm, cancel) => dialogs is null
@@ -376,7 +378,10 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         AddProjectCommand = new AsyncRelayCommand(AddProjectAsync, () => !disposed, OnCommandFailed);
         Home = CreateHome();
         Projects.ProjectFocused = project => Home.Follow(project.Id);
-        Workbench = new WorkbenchLayout(Projects, Files, Artifacts, Todos, Reviews, Specs, GeneralChats, Home);
+        Workbench = new WorkbenchLayout(Projects, Files, Artifacts, Todos, Reviews, Specs, GeneralChats, Home)
+        {
+            ChangesTabTitle = Changes.TabTitle,
+        };
         Workbench.MainTabs.PropertyChanged += OnMainTabsChanged;
         terminals = new TerminalWorkbench(
             Workbench,
@@ -3337,6 +3342,18 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>
+    /// The fixed changes tab's name carries the range the document lists (<c>forge-app-ui/R10</c>): one tab shows different
+    /// comparisons, so the tab is the only place outside the panel that says which one is in front.
+    /// </summary>
+    private void OnChangesPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (string.Equals(e.PropertyName, nameof(ChangesViewModel.ScopeLabel), StringComparison.Ordinal))
+        {
+            Workbench.ChangesTabTitle = Changes.TabTitle;
+        }
+    }
+
+    /// <summary>
     /// The files panel's git row feeds the composer's strip: the branch in the title row and the ahead/behind markers. The
     /// CI marker went away with the Git panel — a pull request is a conversation topic now, not a status readout.
     /// </summary>
@@ -3809,7 +3826,7 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
             WorkbenchIds.ChangesTab,
             TabKind.Changes,
             Changes,
-            ShellStrings.WorkbenchChanges,
+            Changes.TabTitle,
             activate: activate,
             closable: false);
     }

@@ -2989,6 +2989,9 @@ Try again once it is idle.</value>
   <data name="files.archive.confirm" feature="inspector" xml:space="preserve">
     <value>Archive anyway</value>
   </data>
+  <data name="changes.tab.scoped" feature="inspector" xml:space="preserve">
+    <value>{0} · {1}</value>
+  </data>
   <data name="changes.all" feature="inspector" xml:space="preserve">
     <value>All changes</value>
   </data>
