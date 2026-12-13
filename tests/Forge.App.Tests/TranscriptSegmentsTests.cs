@@ -65,6 +65,69 @@ public sealed class TranscriptSegmentsTests
         AssertMirrors(transcript, "a round after the clear");
     }
 
+    /// <summary>
+    /// A round of sixty steps is far taller than the list: what is realized is the screen's worth of rows around the viewport,
+    /// not the round's one item. Each round is cut into segments of a few rows for exactly that, so the seams between them have
+    /// to keep saying where the round goes on.
+    /// </summary>
+    // forge-app-sessions/R1
+    [Fact]
+    public Task A_long_round_is_realized_a_screen_at_a_time_and_its_axis_runs_across_the_seams() => SharedUi.RunAsync(() =>
+    {
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        transcript.AddUserMessage("work through the files", At);
+        var card = transcript.BeginTurn(At);
+        for (var step = 0; step < 60; step++)
+        {
+            Step(card, step);
+        }
+
+        card.Finish(TimeSpan.FromSeconds(3), null);
+        var rows = transcript.FlatRows().Count;
+
+        var list = new TranscriptListBox
+        {
+            Padding = new Thickness(12),
+            SelectionMode = SelectionMode.Single,
+            AutoScrollToSelectedItem = false,
+            ItemsSource = transcript.Segments,
+            ItemsPanel = new ItemsPanelTemplate
+            {
+                Content = new Func<IServiceProvider?, TemplateResult<Control>?>(_ => new TemplateResult<Control>(new TranscriptStackPanel(), new NameScope())),
+            },
+        };
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+        var window = new Window { Width = 800, Height = 600, Content = new Grid { Children = { list } } };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window);
+            var scroller = list.GetVisualDescendants().OfType<ScrollViewer>().First();
+            scroller.Offset = new Vector(0, (scroller.Extent.Height - scroller.Viewport.Height) / 2);
+            SharedUi.Settle(window);
+
+            // One item per round would realize every row of the round as soon as any of it showed.
+            var realized = list.GetRealizedContainers()
+                .Select(container => list.ItemFromContainer(container))
+                .OfType<TranscriptSegmentViewModel>()
+                .ToArray();
+            var realizedRows = realized.Sum(segment => segment.Rows.Count);
+            Assert.True(
+                realizedRows > 0 && realizedRows < rows / 2,
+                $"{realizedRows} of the round's {rows} rows are realized in the middle of it");
+
+            // The screen falls in the middle of the round, so the seams it crosses must say the round continues.
+            Assert.True(realized.Length > 1, "the viewport realized one segment only, so no seam was checked");
+            Assert.Contains(realized, segment => segment.ContinuesAbove && segment.ContinuesBelow);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        return Task.CompletedTask;
+    });
+
     /// <summary>One agentic step: a thought, a line of reply and a call with its result.</summary>
     private static void Step(TurnCardViewModel card, int step)
     {

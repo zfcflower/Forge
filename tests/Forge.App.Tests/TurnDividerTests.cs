@@ -21,33 +21,35 @@ public sealed class TurnDividerTests
     // ---------------------------------------------------------------- subtitle
 
     [Fact]
-    public void The_first_user_message_omits_the_gap_segment()
+    public void The_first_round_s_meta_line_omits_the_gap_segment()
     {
         var transcript = MainTranscript();
         transcript.AddUserMessage("hi", At0);
+        transcript.BeginTurn(At0);
 
         var message = Assert.IsType<UserMessageViewModel>(transcript.FlatRows()[0]);
-        Assert.True(message.HasRound);
-        Assert.NotNull(message.RoundText);
-        // The round marker rides the meta line; the first round has no gap segment, so the meta text is the bare clock.
-        Assert.Equal(message.Time, message.MetaText.TrimStart(' ', '·'));
+        // The round marker and the clock ride the process block's one meta line; nothing preceded the first round, so no gap
+        // sits between them.
+        var meta = Assert.IsType<TurnMetaViewModel>(transcript.Rounds[0].Rows[1]);
+        Assert.StartsWith(message.RoundText + " · " + message.Time, meta.Text, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void The_second_user_message_names_its_round_and_the_gap()
+    public void The_second_round_s_meta_line_names_its_round_and_the_gap()
     {
         var transcript = MainTranscript();
         transcript.AddUserMessage("hi", At0);
         transcript.BeginTurn(At0);
         transcript.EndTurn(TimeSpan.FromSeconds(3), null);
         transcript.AddUserMessage("again", At1);
+        transcript.BeginTurn(At1);
 
-        var message = Assert.IsType<UserMessageViewModel>(transcript.FlatRows()[^1]);
+        var message = Assert.IsType<UserMessageViewModel>(transcript.Rounds[^1].Rows[0]);
         Assert.Equal(2, message.Round);
-        Assert.NotNull(message.RoundText);
-        // Round marker, then the gap, then the clock — two separators on the meta line, the clock at its end.
-        Assert.Equal(2, message.MetaText.Count(c => c == '·'));
-        Assert.EndsWith(message.Time, message.MetaText, StringComparison.Ordinal);
+        Assert.StartsWith(
+            message.RoundText + " · " + SessionStrings.TurnUserGap(TextFormat.Elapsed(At1 - At0)) + " · " + message.Time,
+            Assert.IsType<TurnMetaViewModel>(transcript.Rounds[^1].Rows[1]).Text,
+            StringComparison.Ordinal);
     }
 
     [Fact]

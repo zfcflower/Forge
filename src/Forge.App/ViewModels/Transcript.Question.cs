@@ -83,7 +83,6 @@ internal sealed partial class ToolRowViewModel
         OnPropertyChanged(nameof(QuestionBody));
         OnPropertyChanged(nameof(QuestionItems));
         OnPropertyChanged(nameof(QuestionStatusText));
-        OnPropertyChanged(nameof(CardBody));
     }
 
     /// <summary>

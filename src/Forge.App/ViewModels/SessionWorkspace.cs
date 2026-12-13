@@ -3411,7 +3411,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
                 break;
             case AgentToolRunning running:
-                // The user said yes: the same row stops waiting and picks up its live state (tail, stop, elapsed).
+                // The user said yes: the same row stops waiting and picks up its live state (tail, elapsed).
                 if (Card(running.AgentId)?.RowOf(running.Call.Id) is { } runningRow)
                 {
                     runningRow.SetAwaitingApproval(false);

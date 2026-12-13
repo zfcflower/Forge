@@ -49,6 +49,7 @@ internal static partial class TranscriptScenarios
         yield return Scroll(LongTurns, "pinned", "long");
 
         yield return PanelFields();
+        yield return BarLayout();
 
         foreach (var scenario in AnchorScenarios().Concat(FrameScenarios()))
         {
@@ -60,6 +61,45 @@ internal static partial class TranscriptScenarios
             yield return scenario;
         }
     }
+
+    /// <summary>
+    /// The duration bar's LOD, priced per repaint: a running turn redraws its bar every 33 ms, and each redraw lays the whole
+    /// step list out again (the active step grew, the rest shrank). 120 steps is the turn the layout's own rules are sized for.
+    /// One call here is one repaint's geometry, and its allocation is what that repaint hands the GC.
+    /// </summary>
+    private static BenchScenario BarLayout() =>
+        new(
+            "transcript.steps.bar-layout",
+            "transcript",
+            Heavy: false,
+            PrepareAsync: _ =>
+            {
+                var durations = new double[120];
+                var flags = new byte[120];
+                for (var index = 0; index < durations.Length; index++)
+                {
+                    durations[index] = index % 7 == 0 ? 2400 : 90 + index;
+                }
+
+                flags[^2] = TurnBarLayout.FlagError;
+                flags[^1] = TurnBarLayout.FlagActive;
+                var slots = new TurnBarSlot[120];
+                var count = TurnBarLayout.Compute(durations, flags, 720, slots);
+                // The result is built once: an interpolated observation per call would be the benchmark's own allocation,
+                // and this row is read for the layout's bytes, which must be zero.
+                var result = new OpResult(Items: count, Observation: $"{count} slots for 120 steps at 720 DIP");
+                return Task.FromResult(new BenchCase
+                {
+                    Warmup = 200,
+                    Iterations = 500,
+                    Note = "one LOD pass for a 120-step bar, the work of one 33 ms repaint",
+                    Run = _ =>
+                    {
+                        TurnBarLayout.Compute(durations, flags, 720, slots);
+                        return Task.FromResult(result);
+                    },
+                });
+            });
 
     /// <summary>Fails when an Avalonia upgrade has taken away the private fields <see cref="TranscriptStackPanel"/> steers by.</summary>
     private static BenchScenario PanelFields() =>

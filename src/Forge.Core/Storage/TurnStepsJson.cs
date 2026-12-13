@@ -21,12 +21,16 @@ public enum TurnStepStatus
 }
 
 /// <summary>
-/// One step of a turn as the transcript draws it: what ran, how long it took, and — for a tool call — which call it was,
-/// so a replay can hand the step the arguments and result the stored messages already carry. Times are milliseconds from
-/// the turn's start, which is the one origin both the live card and its stored row agree on.
+/// One step of a turn as the transcript draws it: what ran, how long it took, which segment of the turn it belonged to and —
+/// for a tool call — which call it was, so a replay can hand the step the arguments and result the stored messages already
+/// carry. Times are milliseconds from the turn's start, which is the one origin both the live card and its stored row agree on.
 /// <para>The durations are measured where the events land (the App's frame coalescer), so a step is a fact of the turn,
 /// not something a reader re-derives from message timestamps: a read-only batch runs concurrently and its calls share
 /// one interval, which no per-message arithmetic can split.</para>
+/// <para><see cref="Stage"/> is the segment (1-based, in the order the turn drew them) the step sat in. The replay cuts its
+/// own segments from the stored messages, which is not always the same cut (a message the page lost carries no call), so the
+/// segment is what puts every step back in the card it was drawn in; zero means the row predates the key and the reader falls
+/// back to the order the messages imply.</para>
 /// </summary>
 public sealed record TurnStepRecord(
     TurnStepKind Kind,
@@ -34,7 +38,8 @@ public sealed record TurnStepRecord(
     string CallId,
     int StartMs,
     int EndMs,
-    TurnStepStatus Status)
+    TurnStepStatus Status,
+    int Stage = 0)
 {
     /// <summary>How long the step took; never negative, whatever a clock did in between.</summary>
     public TimeSpan Duration => TimeSpan.FromMilliseconds(Math.Max(0, EndMs - StartMs));
@@ -42,10 +47,10 @@ public sealed record TurnStepRecord(
 
 /// <summary>
 /// The compact text a turn's steps are stored in (<c>turn_metrics.steps_json</c>): an array of objects with one-letter
-/// keys — <c>k</c> kind (<c>t</c> tool, <c>x</c> thinking), <c>n</c> name, <c>c</c> call id, <c>s</c>/<c>e</c> start and
-/// end in milliseconds, <c>r</c> outcome (<c>ok</c>/<c>err</c>/<c>deny</c>). Hand-written rather than serializer-based:
-/// the App is AOT-published, the shape is six fields, and the reader must tolerate a row a newer or older build wrote
-/// instead of failing the whole page.
+/// keys — <c>k</c> kind (<c>t</c> tool, <c>x</c> thinking), <c>n</c> name, <c>c</c> call id, <c>g</c> the segment it belonged
+/// to (written only when known), <c>s</c>/<c>e</c> start and end in milliseconds, <c>r</c> outcome
+/// (<c>ok</c>/<c>err</c>/<c>deny</c>). Hand-written rather than serializer-based: the App is AOT-published, the shape is a
+/// handful of fields, and the reader must tolerate a row a newer or older build wrote instead of failing the whole page.
 /// </summary>
 public static class TurnStepsJson
 {
@@ -73,6 +78,11 @@ public static class TurnStepsJson
                 if (step.CallId.Length > 0)
                 {
                     writer.WriteString("c", step.CallId);
+                }
+
+                if (step.Stage > 0)
+                {
+                    writer.WriteNumber("g", step.Stage);
                 }
 
                 writer.WriteNumber("s", step.StartMs);
@@ -132,7 +142,8 @@ public static class TurnStepsJson
                     Text(element, "c"),
                     (int)Number(element, "s"),
                     (int)Number(element, "e"),
-                    status));
+                    status,
+                    (int)Number(element, "g")));
             }
 
             return steps;

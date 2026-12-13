@@ -179,7 +179,7 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
     // ------------------------------------------------------------------ what the card does with it
 
     [Fact]
-    public Task A_waiting_card_wears_a_still_clock_and_has_no_live_state() => SharedUi.RunAsync(async () =>
+    public Task A_call_waiting_for_the_user_is_not_running_and_has_no_live_state() => SharedUi.RunAsync(async () =>
     {
         var session = await SessionAsync();
         try
@@ -192,20 +192,19 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
             var row = Assert.Single(ToolRows(session));
             Assert.True(row.IsAwaitingApproval);
             Assert.False(row.IsRunning, "a call waiting for the user is not running");
-            Assert.False(row.IsSucceeded, "nor has it succeeded");
-            Assert.False(row.ShowStatusText);
+            Assert.Null(row.Result);
             Assert.Null(row.Live);
-            Assert.Equal(SessionStrings.ToolAwaitingApprovalText().Resolve(), row.CardBody);
+            // The segment is open, not finished: the bar draws it as the running one until the gate lets the call through.
+            Assert.True(Assert.Single(Assert.Single(Blocks(session).OfType<TurnBarViewModel>()).Steps).IsRunning);
 
             session.OnAgentEvent(new AgentToolRunning("root", call));
             Dispatcher.UIThread.RunJobs();
 
             Assert.False(row.IsAwaitingApproval);
             Assert.True(row.IsRunning);
-            // The live entry (tail, stop, elapsed) is only created for a session that actually runs; this one has no runtime,
+            // The live entry (tail, elapsed) is only created for a session that actually runs; this one has no runtime,
             // which is why the waiting phase's null stays null here - what moved is the state, not the tracking rule.
-            Assert.Equal(row.Headline, row.CardBody);
-            Assert.NotEqual(SessionStrings.ToolAwaitingApprovalText().Resolve(), row.CardBody);
+            Assert.Null(row.Live);
             Assert.Same(row, Assert.Single(ToolRows(session)));
         }
         finally
@@ -230,7 +229,6 @@ public sealed class ToolApprovalLifecycleTests : IDisposable
             Assert.False(row.IsAwaitingApproval);
             Assert.False(row.IsRunning);
             Assert.True(row.IsError);
-            Assert.False(row.IsSucceeded);
             Assert.Equal(SessionStrings.ToolDeniedText("shell").Resolve(), row.Result);
             var blocks = Blocks(session);
             var bar = Assert.Single(blocks.OfType<TurnBarViewModel>());

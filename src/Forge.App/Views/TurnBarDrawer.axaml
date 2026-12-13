@@ -116,6 +116,33 @@
                                        Foreground="{DynamicResource TextSecondaryBrush}" />
               </Border>
             </StackPanel>
+            <!-- A running script: its calls as they end, above the tail it is still producing. -->
+            <StackPanel Spacing="4" IsVisible="{Binding Selected.Tool.HasLiveCalls}">
+              <TextBlock FontFamily="{DynamicResource FontMono}"
+                         FontSize="10"
+                         Foreground="{DynamicResource TextSecondaryBrush}"
+                         Text="{Binding [turn.scriptLiveCalls], Source={x:Static loc:Loc.Instance}}" />
+              <ItemsControl ItemsSource="{Binding Selected.Tool.LiveCalls}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ScriptCallRow">
+                    <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,1">
+                      <TextBlock FontFamily="{DynamicResource FontMono}"
+                                 FontSize="11"
+                                 Foreground="{DynamicResource TextSecondaryBrush}"
+                                 Text="{Binding Glyph}" />
+                      <TextBlock FontFamily="{DynamicResource FontMono}"
+                                 FontSize="11.5"
+                                 Text="{Binding Name}" />
+                      <TextBlock FontSize="11.5"
+                                 Foreground="{DynamicResource TextSecondaryBrush}"
+                                 Text="{Binding Summary}"
+                                 TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
             <StackPanel Spacing="4" IsVisible="{Binding HasOutput}">
               <TextBlock FontFamily="{DynamicResource FontMono}"
                          FontSize="10"
@@ -160,7 +187,7 @@
               </StackPanel>
             </StackPanel>
             <!-- A finished script's ledger: the calls that did not succeed first, then the rest merged per tool. -->
-            <StackPanel Spacing="4" IsVisible="{Binding HasScriptCalls}" IsHitTestVisible="False">
+            <StackPanel Spacing="4" IsVisible="{Binding HasScriptCalls}">
               <TextBlock FontFamily="{DynamicResource FontMono}"
                          FontSize="10"
                          Foreground="{DynamicResource TextSecondaryBrush}"

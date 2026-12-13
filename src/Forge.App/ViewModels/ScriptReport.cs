@@ -63,7 +63,6 @@ internal sealed record ScriptReport(
     string Body,
     IReadOnlyList<ScriptCallRow> Calls,
     int CallsTotal,
-    int CallsNotOk,
     IReadOnlyList<string> Changed,
     int ChangedTotal)
 {
@@ -102,16 +101,6 @@ internal sealed record ScriptReport(
                 ])),
     ];
 
-    /// <summary>How many distinct files the script read (successful <c>read</c> calls among the listed ones).</summary>
-    public int ReadFiles => Calls.Where(static call => call.IsOk && call.Name == "read")
-        .Select(static call => call.Summary)
-        .Where(static summary => summary.Length > 0)
-        .Distinct(StringComparer.Ordinal)
-        .Count();
-
-    /// <summary>How many shell commands the script ran (listed <c>shell</c> calls, whatever their outcome).</summary>
-    public int Commands => Calls.Count(static call => call.Name == "shell");
-
     /// <summary>How many calls the ledger counted but did not list.</summary>
     public int Unlisted => CallsTotal - Calls.Count;
 
@@ -140,18 +129,16 @@ internal sealed record ScriptReport(
 
         IReadOnlyList<ScriptCallRow> calls = [];
         var callsTotal = 0;
-        var callsNotOk = 0;
         if (CallsHeader(lines, 0, end) is { } callsAt
             && Block(lines, callsAt.Index + 1, end, Call) is { } rows)
         {
             calls = rows;
             callsTotal = callsAt.Total;
-            callsNotOk = callsAt.NotOk;
             end = Before(lines, callsAt.Index);
         }
 
         var body = string.Join('\n', lines, 0, end).TrimEnd();
-        return new ScriptReport(body, calls, callsTotal, callsNotOk, changed, changedTotal);
+        return new ScriptReport(body, calls, callsTotal, changed, changedTotal);
     }
 
     /// <summary>The index a block ends before: its own header, with the blank lines that separate it from the block above
@@ -168,10 +155,11 @@ internal sealed record ScriptReport(
     }
 
     /// <summary>
-    /// The calls ledger's header fact (<c>[--- calls 4 total · 1 failed · 1 denied ---]</c>): the total first, then one count per
-    /// outcome that happened, which is how the ledger writes it.
+    /// The calls ledger's header fact (<c>[--- calls 4 total · 1 failed · 1 denied ---]</c>): the total, then one count per
+    /// outcome that happened. The per-outcome counts are only checked for shape - every failure already has its own row in
+    /// <see cref="Failed"/> - so the sum is not carried.
     /// </summary>
-    private static (int Index, int Total, int NotOk)? CallsHeader(string[] lines, int from, int to)
+    private static (int Index, int Total)? CallsHeader(string[] lines, int from, int to)
     {
         const string TotalWord = " total";
         for (var index = to - 1; index >= from; index--)
@@ -188,7 +176,6 @@ internal sealed record ScriptReport(
                 continue;
             }
 
-            var notOk = 0;
             var readable = true;
             var counts = rest[(afterTotal + TotalWord.Length)..];
             if (counts.Length > 0)
@@ -203,21 +190,19 @@ internal sealed record ScriptReport(
                     foreach (var part in counts[HarnessMarkers.FactSeparator.Length..].ToString()
                                  .Split(HarnessMarkers.FactSeparator, StringSplitOptions.None))
                     {
-                        var (count, length) = LeadingCount(part);
+                        var (_, length) = LeadingCount(part);
                         if (length == 0 || length >= part.Length || part[length] != ' ')
                         {
                             readable = false;
                             break;
                         }
-
-                        notOk += count;
                     }
                 }
             }
 
             if (readable)
             {
-                return (index, total, notOk);
+                return (index, total);
             }
         }
 

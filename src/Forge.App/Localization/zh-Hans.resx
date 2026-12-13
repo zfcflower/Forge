@@ -6765,12 +6765,6 @@
     <value>字符数是发给模型的文本长度;token 为估算(约四个字符一个),不是模型的真实计数</value>
   </data>
 
-  <data name="resources.agent.root" feature="resourceInspector" xml:space="preserve">
-    <value>主 Agent</value>
-  </data>
-  <data name="resources.agent.child" feature="resourceInspector" xml:space="preserve">
-    <value>子 Agent</value>
-  </data>
   <data name="resources.settings.tailLines" feature="resourceInspector" xml:space="preserve">
     <value>输出尾部行数</value>
   </data>
@@ -7072,40 +7066,13 @@
   <data name="turn.working" feature="session" xml:space="preserve">
     <value>正在处理下一步…</value>
   </data>
-  <data name="turn.scriptStatCalls" feature="session" xml:space="preserve">
-    <value>调用 {0}</value>
-  </data>
-  <data name="turn.scriptStatFailed" feature="session" xml:space="preserve">
-    <value>未成功 {0}</value>
-  </data>
-  <data name="turn.scriptStatReads" feature="session" xml:space="preserve">
-    <value>读 {0} 个文件</value>
-  </data>
-  <data name="turn.scriptStatCommands" feature="session" xml:space="preserve">
-    <value>命令 {0}</value>
-  </data>
-  <data name="turn.scriptStatChanged" feature="session" xml:space="preserve">
-    <value>改动 {0} 个文件</value>
-  </data>
-  <data name="turn.scriptFold" feature="session" xml:space="preserve">
-    <value>脚本 · {0} 行</value>
-  </data>
-  <data name="turn.scriptReturnFold" feature="session" xml:space="preserve">
-    <value>脚本的返回 · {0} 行</value>
+  <data name="turn.scriptLiveCalls" feature="turn" xml:space="preserve">
+    <value>已完成的调用</value>
   </data>
   <data name="turn.scriptUnlisted" feature="session" xml:space="preserve">
     <value>另有 {0} 个调用未列出</value>
   </data>
 
-  <data name="turn.toolShowMore" feature="session" xml:space="preserve">
-    <value>展开全部</value>
-  </data>
-  <data name="turn.toolShowLess" feature="session" xml:space="preserve">
-    <value>收起</value>
-  </data>
-  <data name="turn.toolResultCut" feature="session" xml:space="preserve">
-    <value>仅显示前 {0} 个字符（共 {1} 个），复制可得完整输出</value>
-  </data>
   <data name="turn.toolOpenFullResult" feature="session" xml:space="preserve">
     <value>打开完整输出</value>
   </data>
@@ -7183,9 +7150,6 @@
   </data>
   <data name="tool.denied" feature="session" xml:space="preserve">
     <value>已拒绝：{0}</value>
-  </data>
-  <data name="tool.awaitingApproval" feature="session" xml:space="preserve">
-    <value>等待审批</value>
   </data>
   <data name="turn.compacted" feature="session" xml:space="preserve">
     <value>已压缩上下文：{0} → {1} tokens</value>

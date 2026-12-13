@@ -42,14 +42,17 @@ public sealed class ToolCardStartTests : IDisposable
             Dispatcher.UIThread.RunJobs();
             var row = Assert.Single(ToolRows(session));
             Assert.True(row.IsRunning);
-            Assert.False(row.IsSucceeded);
+            Assert.Null(row.Result);
+            Assert.Equal("read", Step(session).Label);
+            Assert.True(Step(session).IsRunning);
 
             session.OnAgentEvent(new AgentToolFinished("root", call, new ToolResult("file contents")));
             Dispatcher.UIThread.RunJobs();
 
             Assert.Same(row, Assert.Single(ToolRows(session)));
             Assert.False(row.IsRunning);
-            Assert.True(row.IsSucceeded);
+            Assert.Equal("file contents", row.Result);
+            Assert.Equal(TurnStepStatus.Ok, Step(session).Status);
         }
         finally
         {
@@ -69,6 +72,14 @@ public sealed class ToolCardStartTests : IDisposable
             store: TempDirectories.Sessions(directory),
             new ProviderServices(Path.Combine(directory, "settings.json"), directory, http));
     }
+
+    /// <summary>The one step a bar holds for the call, so the test can read the segment's own state.</summary>
+    private static TurnStepViewModel Step(SessionWorkspaceViewModel session) =>
+        Assert.Single(session.Transcript.Rounds
+            .Select(round => round.Card)
+            .OfType<TurnCardViewModel>()
+            .SelectMany(card => card.Blocks.OfType<TurnBarViewModel>())
+            .SelectMany(bar => bar.Steps));
 
     /// <summary>Every tool row the transcript holds right now, in the order the rounds and their cards keep them.</summary>
     private static List<ToolRowViewModel> ToolRows(SessionWorkspaceViewModel session)
