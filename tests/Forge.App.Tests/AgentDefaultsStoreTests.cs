@@ -89,4 +89,29 @@ public sealed class AgentDefaultsStoreTests : IDisposable
 
         Assert.Equal(new ModelSettings("glm-5.3", ThinkingEffort.Low, 5_000, "opencode"), resolved);
     }
+
+    /// <summary>
+    /// A saved default is announced only after the map holds it: the listener is what re-applies the value to live hosts, and
+    /// it must never read the previous entry. Clearing a row is a change too (the kind falls back to the inherited default).
+    /// </summary>
+    [Fact]
+    public void A_saved_default_is_announced_after_it_is_readable()
+    {
+        var store = Store("{}");
+        var announced = 0;
+        AgentDefault? readable = null;
+        store.Changed += (_, _) =>
+        {
+            announced++;
+            readable = store.Get("scout");
+        };
+
+        store.Save("scout", new AgentDefault(null, "model-x", ThinkingEffort.High));
+        Assert.Equal(1, announced);
+        Assert.Equal(new AgentDefault(null, "model-x", ThinkingEffort.High), readable);
+
+        store.Save("scout", null);
+        Assert.Equal(2, announced);
+        Assert.Null(readable);
+    }
 }

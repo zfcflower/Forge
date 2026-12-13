@@ -450,6 +450,18 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     private AgentHost? builtHost;
     private ExtensionHostClient? listenedClient;
 
+    /// <summary>
+    /// The decorated kind definitions the current host was built from: the base a settings-page model refresh edits, so the
+    /// rules that produced a model (a template's explicit choice, or the inherited settings default) survive the edit.
+    /// </summary>
+    private IReadOnlyList<AgentDefinition>? builtAgentDefinitions;
+
+    /// <summary>
+    /// The kinds whose model comes from the settings page (`ModelSettings("default", …)` in their template), with the template
+    /// id the defaults are keyed by and whether the template pinned its thinking step. Read by <see cref="RefreshAgentModels"/>.
+    /// </summary>
+    private IReadOnlyDictionary<string, AgentModelDefault>? builtAgentModelRules;
+
     /// <summary>Watches the files the prompt snapshot was built from; replaced by every host build.</summary>
     private PromptSourceWatcher? promptWatcher;
 
@@ -2104,6 +2116,57 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     private SubAgentLimits CurrentSubAgentLimits() => services.SubAgents?.Invoke() ?? SubAgentLimits.Default;
 
     /// <summary>
+    /// Re-applies the settings page's agent models and thinking steps to this runtime's live host, so the next spawn or review
+    /// uses them without a host rebuild. A child already running keeps the definition it started with, and the tool surface - bytes
+    /// of the cached prefix - is not touched; a runtime whose host was not built yet needs nothing, since its build reads the
+    /// current values. Values that did not move keep their definition instance, so a save that changes one kind costs one kind.
+    /// </summary>
+    internal void RefreshAgentModels()
+    {
+        AgentHost? live;
+        IReadOnlyList<AgentDefinition>? definitions;
+        IReadOnlyDictionary<string, AgentModelDefault>? rules;
+        lock (gate)
+        {
+            live = disposed ? null : builtHost;
+            definitions = builtAgentDefinitions;
+            rules = builtAgentModelRules;
+        }
+
+        if (live is null || definitions is null || rules is null || services.AgentDefaults is not { } resolve)
+        {
+            return;
+        }
+
+        var refreshed = new AgentDefinition[definitions.Count];
+        var changed = false;
+        for (var index = 0; index < definitions.Count; index++)
+        {
+            var definition = definitions[index];
+            refreshed[index] = definition;
+            if (!rules.TryGetValue(definition.Name, out var rule) || resolve(rule.TemplateId) is not { } configured)
+            {
+                continue;
+            }
+
+            // A template that pinned its thinking keeps that step; the settings default then only picks model and provider.
+            var model = rule.ExplicitThinking ? configured with { Thinking = definition.Model.Thinking } : configured;
+            if (model.Equals(definition.Model))
+            {
+                continue;
+            }
+
+            refreshed[index] = definition with { Model = model };
+            changed = true;
+        }
+
+        if (changed)
+        {
+            live.SetAgentDefinitions(refreshed);
+        }
+    }
+
+    /// <summary>
     /// Brings the web tools <paramref name="target"/> holds in line with the web settings: when the names the factory
     /// offers now differ from the held ones (<c>web_search</c> appearing because a backend became usable, or vanishing
     /// because it no longer is), the external set is collected afresh and published. Otherwise nothing is published, so
@@ -2481,6 +2544,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         var artifactLimits = services.ArtifactLimits?.Invoke()
                              ?? (defaults.Budget.InlineChars, defaults.Budget.PreviewChars);
         var toolSegments = BuildTools();
+        var agentDefinitions = DecorateAgents(ResolveAgentDefaults(templates), skills);
         var built = new AgentHost(
             new AgentHostOptions
             {
@@ -2524,7 +2588,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 // event once to the tab that owns it.
                 SessionEvents = OnSessionOwnedEvent,
                 Templates = templates,
-                Agents = DecorateAgents(ResolveAgentDefaults(templates), skills),
+                Agents = agentDefinitions,
                 SpawnModels = services.SpawnModels,
                 // The shell's per-request line: never part of the cached prefix or the history.
                 DynamicContext = DynamicContext,
@@ -2562,6 +2626,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
         // From here on a plugin or workflow run of this session can call tools through this session's tool set and handler.
         builtHost = built;
+        builtAgentDefinitions = agentDefinitions;
+        builtAgentModelRules = AgentModelDefaults(templates);
         services.ToolRouter?.Register(SessionId, this);
         return built;
     }
@@ -2745,6 +2811,29 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
 
         return resolved;
+    }
+
+    /// <summary>
+    /// Which kinds take their model from the settings page: the templates that left <c>ModelSettings("default", …)</c> in place,
+    /// keyed by the kind's name with the template id the defaults are stored under, plus whether the template pinned its thinking
+    /// step (a pinned step survives a settings change, as it does at build time). A template with an explicit model is absent and
+    /// is never touched by <see cref="RefreshAgentModels"/>.
+    /// </summary>
+    private static Dictionary<string, AgentModelDefault> AgentModelDefaults(PromptTemplateSet templates)
+    {
+        var rules = new Dictionary<string, AgentModelDefault>(templates.ResolvedAgents.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, definition, explicitThinking) in templates.ResolvedAgents)
+        {
+            // The root agent's model is resolved when the host is built (a changed Main row reaches a new session / a hot
+            // reload, not a running root); refreshing it here would make the catalog disagree with the running root.
+            if (!string.Equals(id, AgentIds.Main, StringComparison.Ordinal)
+                && string.Equals(definition.Model.Model, AgentCatalogue.ConfiguredModelPlaceholder, StringComparison.OrdinalIgnoreCase))
+            {
+                rules[definition.Name] = new AgentModelDefault(id, explicitThinking);
+            }
+        }
+
+        return rules;
     }
 
     /// <summary>
@@ -3423,9 +3512,14 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 }
 
 /// <summary>Stands in for a provider when none is configured, so a turn fails with one clear sentence instead of a null.</summary>
-
 /// <summary>The root agent instance's cumulative usage and model-streaming time, with the instance they belong to (a rebuilt root is a different one, counting from zero) and the seq of the last message that instance persisted — the turn's exact stream position, 0 when nothing did.</summary>
 internal readonly record struct RootCounters(TokenUsage Usage, TimeSpan Stream, object? Instance, long LastSeq = 0)
 {
     public static RootCounters None { get; } = new(TokenUsage.Empty, TimeSpan.Zero, null);
 }
+
+/// <summary>
+/// How one kind takes its model from the settings page: the template id its <c>agents</c> entry is keyed by, and whether the
+/// template pinned its thinking step (a pinned step survives a settings change, as it does at build time).
+/// </summary>
+internal readonly record struct AgentModelDefault(string TemplateId, bool ExplicitThinking);

@@ -245,7 +245,7 @@ public sealed record AgentHostOptions
 public sealed class AgentHost : IDisposable
 {
     private readonly AgentOptions options;
-    private readonly AgentCatalog catalog;
+    private AgentCatalog catalog;
     private readonly PromptLayers layers;
     private readonly IPromptComposer composer;
     private readonly SubAgentScheduler scheduler;
@@ -490,7 +490,26 @@ public sealed class AgentHost : IDisposable
         loop.CurrentCompaction = policy;
     }
 
-    public AgentCatalog Catalog => catalog;
+    /// <summary>
+    /// The kind definitions future spawns and resumes resolve. A changed agent default (its model or thinking step) is applied
+    /// through <see cref="SetAgentDefinitions"/> so the next spawn runs it without a host rebuild; the tool definitions, which
+    /// are bytes of the cached prefix, are not touched by that swap.
+    /// </summary>
+    public AgentCatalog Catalog => Volatile.Read(ref catalog);
+
+    /// <summary>
+    /// Replaces the kind definitions future spawns and resumes resolve. Running instances keep the definition they started
+    /// with (a continued conversation keeps its model, like <c>resumeId</c>), and the tool surface is untouched: only the model
+    /// a kind runs next is expected to move, so the cached prompt prefix does not change. Called by the app when the settings
+    /// page saves an agent default; a spawn reads one whole catalog, never a half-applied set.
+    /// </summary>
+    public void SetAgentDefinitions(IReadOnlyList<AgentDefinition> agents)
+    {
+        ArgumentNullException.ThrowIfNull(agents);
+        var replacement = new AgentCatalog(agents);
+        Volatile.Write(ref catalog, replacement);
+        scheduler.SetCatalog(replacement);
+    }
 
     public SubAgentScheduler SubAgents => scheduler;
 
@@ -1018,7 +1037,7 @@ public sealed class AgentHost : IDisposable
     public AgentInstance CreateRoot(string sessionId, string workingDirectory, string kind, string id = "root")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(kind);
-        return CreateRoot(sessionId, workingDirectory, catalog.Get(kind), id);
+        return CreateRoot(sessionId, workingDirectory, Catalog.Get(kind), id);
     }
 
     /// <summary>The prompt of one agent of this tree: the host's layers and role, through the host's own composer.</summary>

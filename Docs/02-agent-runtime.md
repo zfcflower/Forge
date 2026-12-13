@@ -43,7 +43,7 @@
 | | `set_title` | 写 | 仅在会话首轮可命名；用户改名永久优先，只写 `sessions.title_source`，不动分支与目录 |
 | | `ask_user` | 只读 | 仅在宿主提供问题处理器时注册；问题卡（关于/选项/自由文本/选项补充）；支持多选 min/max |
 | | `skill` | 只读 | 按名返回 `SKILL.md` 全文（没有私有截断；超内联预算由循环转存 artifact）；名字只在本会话发现的四个技能根里解析 |
-| Agent | `spawn_agent` | 只读 | 派生内置 Scout/Worker/Plan/Reviewer 或用户 Agent；`<kind>-<n>` 登记；深度上限 2；没有 `tools` 列表的用户 Agent 会被拒绝派生（返回错误并引导模型问用户选角色）；不能关闭子 Agent 时用它停；可选 `model`/`provider`/`thinking` 只作用于这一次派生（`models` 给确切 id，多命中列候选绝不猜），不写设置，与 `resumeId` 互斥；**一律立即返回「已启动、尚无报告」并让子 Agent 在后台继续跑**，父回合不再被堵住（同一个回合里可以继续 spawn 或干别的，回合结束后用户也能给它新任务），子 Agent 结束时以回执消息回到父会话（父在跑回合就折进那一轮：下一批工具边界读到，或回合收尾前补的一轮里读到；父空闲就把回执当成下一轮的任务立刻跑起来——代码与 SPEC 都是这条；模型派生的子 Agent 没有标签，回报直接进它自己的实例；没有 App 接缝时父实例内存与 store 照写）；后台子 run 不链在发起它的那次调用/回合上，只能由 `subagent_stop` 或父会话的停止（按调度器的登记表停，不看可能还没刷新的子 Agent 行）结束，状态行带真实停止原因；传 `kind: "Reviewer"` 不裸派只读子 Agent，而是走评审管线：带 `review.stepId` 评该步骤（启动前绑工作树指纹，步骤门禁只认它），不带 `review` 评分支（任务文本作意图）；`review` 还接受 `base`/`paths`/`focus`，`stepId` 与 `base` 互斥；宿主没有评审管线时该调用以解释性错误拒绝（契约见 `forge-core-sessions` R8） |
+| Agent | `spawn_agent` | 只读 | 派生内置 Scout/Worker/Plan/Reviewer 或用户 Agent；`<kind>-<n>` 登记；深度上限 2；没有 `tools` 列表的用户 Agent 会被拒绝派生（返回错误并引导模型问用户选角色）；不能关闭子 Agent 时用它停；可选 `model`/`provider`/`thinking` 只作用于这一次派生（`models` 给确切 id，多命中列候选绝不猜），不写设置，与 `resumeId` 互斥（Reviewer 同样可用，见 2.7）；不带覆盖时种类当次用的模型/推理强度在每次 spawn 现读设置页当前值；**一律立即返回「已启动、尚无报告」并让子 Agent 在后台继续跑**，父回合不再被堵住（同一个回合里可以继续 spawn 或干别的，回合结束后用户也能给它新任务），子 Agent 结束时以回执消息回到父会话（父在跑回合就折进那一轮：下一批工具边界读到，或回合收尾前补的一轮里读到；父空闲就把回执当成下一轮的任务立刻跑起来——代码与 SPEC 都是这条；模型派生的子 Agent 没有标签，回报直接进它自己的实例；没有 App 接缝时父实例内存与 store 照写）；后台子 run 不链在发起它的那次调用/回合上，只能由 `subagent_stop` 或父会话的停止（按调度器的登记表停，不看可能还没刷新的子 Agent 行）结束，状态行带真实停止原因；传 `kind: "Reviewer"` 不裸派只读子 Agent，而是走评审管线：带 `review.stepId` 评该步骤（启动前绑工作树指纹，步骤门禁只认它），不带 `review` 评分支（任务文本作意图）；`review` 还接受 `base`/`paths`/`focus`，`stepId` 与 `base` 互斥；宿主没有评审管线时该调用以解释性错误拒绝（契约见 `forge-core-sessions` R8） |
 | | `subagent_steer` | 只读 | 在工具批次边界重定向子 Agent（已发调用跑完，未开始的补 `skipped`） |
 | | `subagent_followup` | 只读 | 子 Agent 本应结束时注入后续指令并继续 |
 | | `subagent_stop` | 只读 | 只取消该子 Agent，待决工具补 `Cancelled.`，父收到非错误结果 |
@@ -144,6 +144,7 @@
 - 结论到达时写入台账；App 经 `StepReviewLedgerStore` 持久化到 `reviews.db.step_review_verdicts`（见 2.7）。
 - 结论落 `reviews.db` 的 `review_conclusions`：session、工作目录、`stepId` 或 `base`、HEAD、结论态、Reviewer 原文（截 8000 字符）。结论态五值固定：`0 Unstructured / 1 Approve / 2 RequestChanges / 3 Stopped / 4 Failed`，`Stopped` 与 `Failed` 都不是通过。
 - 评审没有“方式”开关：Agent 发起的评审走独立的 Reviewer 会话，人也可以在评审面板里评审并批准；自动重评由一个开关（`reviewAutoRereview`）决定。
+- 模型与推理强度：Reviewer 用 `agents.reviewer` 的当前值，每次评审启动现读（设置页保存后下一次评审生效；评审已经跑起来就保持启动时的模型）；`spawn_agent` 的 `model`/`provider`/`thinking` 对 Reviewer 与其它种类同规则——覆盖这一次、与 `resumeId` 互斥、带覆盖不参与复用。
 - 评审与作者自评互不影响：Reviewer 的 `git_diff` 记在它自己的子会话上（`GitReviewLedger` 按 session + worktree 分键），所以一次评审既不会替作者满足任何门禁，也不会被当成作者自评。
 - 评审者与其他子 Agent 同规则复用：同一会话里上一次评审已结束（1 小时内）、类型相同且任务文本与它读过的变更集足够相似时，步骤评审续跑同一个 Reviewer 而不是新开一个。它自己的提示词要求按本次 package 判断，所以上一次的 `verdict:` 行不是这一次的结论；不变量只剩“结论只认它本次最后一条 `verdict:` 行”。
 

@@ -113,6 +113,92 @@ public sealed class SpawnReviewerRoutingTests
     }
 
     /// <summary>
+    /// A Reviewer takes a per-spawn model override like every kind: the caller's instruction wins over the kind's configured
+    /// settings and the review runs on it. The baseline the resolver reads is the scheduler's current definition, so a
+    /// thinking-only override keeps the model the settings page carries now.
+    /// </summary>
+    [Fact]
+    public async Task A_reviewer_spawn_runs_the_model_the_caller_names_and_resolves_against_the_current_kind()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+        SpawnModelRequest? asked = null;
+        var picked = new ModelSettings("picked", ThinkingEffort.High, null, "probe");
+        var tool = new SpawnAgentTool(
+            scheduler,
+            scheduler.Kinds,
+            request =>
+            {
+                asked = request;
+                return SpawnModelChoice.Resolved(picked);
+            },
+            reviewRunner: new ReviewRunner(scheduler, new ChangeSets()),
+            reviewArguments: true);
+
+        var pool = new AgentSlotPool(2);
+        using var permit = pool.TryAcquire();
+        Assert.NotNull(permit);
+        using var scope = AgentScope.Enter(new Sink(), "main", permit!);
+        var result = await tool.InvokeAsync(
+            new ToolCall("spawn", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check the badge fix.","model":"picked","thinking":"high"}"""),
+            new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" },
+            ct);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Contains("Review started", result.Content, StringComparison.Ordinal);
+        Assert.NotNull(asked);
+        Assert.Equal("m", asked.Current.Model);
+        var reviewer = Assert.Single(scheduler.Instances);
+        Assert.Equal(picked, reviewer.Definition.Model);
+
+        reply.SetResult("verdict: approve");
+        await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+    }
+
+    /// <summary>
+    /// A saved Reviewer default reaches the next review without a host rebuild: the runner reads the scheduler's current
+    /// definition at start. A reviewer that ran the old model is not continued - a continued instance keeps its model - so the
+    /// changed model also splits the reuse pool.
+    /// </summary>
+    [Fact]
+    public async Task A_review_after_a_settings_change_uses_the_new_model_and_a_new_reviewer()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var runner = new ReviewRunner(scheduler, new ChangeSets());
+        var delivered = new SemaphoreSlim(0);
+        scheduler.BackgroundReports = _ =>
+        {
+            delivered.Release();
+            return ValueTask.CompletedTask;
+        };
+
+        var context = new ToolContext(Session, "wd") { AgentId = "main" };
+        var first = await runner.RunAsync(ReviewRunner.BranchReview(context, "main", new Sink(), intent: "review the badge"), ct);
+        Assert.Equal(ReviewRunStatus.Started, first.Status);
+        reply.SetResult("verdict: approve");
+        await delivered.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+        // The settings page moves the Reviewer to another model: the next review reads it when it starts.
+        scheduler.SetCatalog(new AgentCatalog([new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m2"), ["read"])]));
+        var second = await runner.RunAsync(ReviewRunner.BranchReview(context, "main", new Sink(), intent: "review the badge"), ct);
+        Assert.Equal(ReviewRunStatus.Started, second.Status);
+        await delivered.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+        Assert.Equal(2, scheduler.Instances.Count);
+        var models = scheduler.Instances.Select(static instance => instance.Definition.Model.Model).OrderBy(static model => model, StringComparer.Ordinal).ToArray();
+        Assert.Equal(["m", "m2"], models);
+    }
+
+    /// <summary>
     /// A review request on any other kind is refused instead of silently dropped: a Worker must not run a review nobody asked
     /// for, and a caller that sent <c>review</c> must learn its delegation never happened.
     /// </summary>
