@@ -102,9 +102,22 @@
                                  Classes.active-session="{Binding IsActiveSession}"
                                  Data="{Binding Icon}"
                                  Margin="6,0,4,0" />
-                  <Grid Grid.Column="2" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto" VerticalAlignment="Center">
+                  <Grid Grid.Column="2" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto,Auto" VerticalAlignment="Center">
+                    <!-- The session's agent is waiting for the user's answer: the mark leads the name, in the brand colour,
+                         and the words stay in its tooltip. It sits before the unread dot, so a row that is both asking and
+                         unread reads "asked, then answered" left to right. -->
+                    <wc:FluentIcon Grid.Column="0"
+                                   Classes="row-question"
+                                   Data="{StaticResource IconQuestionCircle}"
+                                   Width="12"
+                                   Height="12"
+                                   Margin="0,0,4,0"
+                                   IsVisible="{Binding HasQuestion}"
+                                   ToolTip.Tip="{Binding [questions.notify.title], Source={x:Static loc:Loc.Instance}}"
+                                   AutomationProperties.AutomationId="tree-row-question" />
                     <!-- A project's own name is the heading of its subtree, so it reads one weight above the rows under it. -->
-                    <TextBlock Text="{Binding Title}"
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding Title}"
                                Classes.project-name="{Binding IsProject}"
                                Classes.branch-name="{Binding IsWorktree}"
                                TextWrapping="NoWrap"
@@ -112,7 +125,7 @@
                                TextTrimming="CharacterEllipsis"
                                Margin="0,0,6,0" />
                     <!-- A fork workspace names its source branch after the title (5.4 rule 6), in the muted caption style. -->
-                    <TextBlock Grid.Column="1"
+                    <TextBlock Grid.Column="2"
                                Classes="caption"
                                Text="{Binding ForkLabel}"
                                IsVisible="{Binding HasForkLabel}"
@@ -121,7 +134,7 @@
                                TextTrimming="CharacterEllipsis"
                                Margin="0,0,6,0" />
                     <!-- Recycled / directory missing / removed (lifecycle 5.1, 5.3), in the same muted caption style. -->
-                    <TextBlock Grid.Column="2"
+                    <TextBlock Grid.Column="3"
                                Classes="caption"
                                Text="{Binding RowMarkText}"
                                IsVisible="{Binding HasRowMark}"
@@ -129,7 +142,7 @@
                                VerticalAlignment="Center"
                                Margin="0,0,6,0" />
                     <!-- A sparse checkout (7.9), read-only: the mark only says so. -->
-                    <TextBlock Grid.Column="3"
+                    <TextBlock Grid.Column="4"
                                Classes="caption"
                                Text="{Binding SparseLabel}"
                                IsVisible="{Binding IsSparse}"
@@ -137,7 +150,7 @@
                                VerticalAlignment="Center"
                                Margin="0,0,6,0" />
                     <!-- Created by an automation: a small bolt, the same glyph as the title-bar entry. -->
-                    <wc:FluentIcon Grid.Column="4"
+                    <wc:FluentIcon Grid.Column="5"
                                    Data="{StaticResource IconBolt}"
                                    Width="11"
                                    Height="11"
@@ -147,7 +160,7 @@
                                    ToolTip.Tip="{Binding [automations.session.createdBy], Source={x:Static loc:Loc.Instance}}" />
                     <!-- A running session's dot is centred on the same 11 px-from-the-edge point as a branch row's trailing
                          button, so the two columns line up; the row keeps its 24 px surface. -->
-                    <Panel Grid.Column="5"
+                    <Panel Grid.Column="6"
                            Width="22"
                            VerticalAlignment="Stretch"
                            IsVisible="{Binding ShowsRunningDot}">
@@ -157,7 +170,7 @@
                     </Panel>
                     <!-- A repository project without a remote: one click pairs it with one (a URL, or a new GitHub repository
                          through gh); the button is gone once a remote exists. -->
-                    <Button Grid.Column="6"
+                    <Button Grid.Column="7"
                             MinHeight="0"
                             MinWidth="0"
                             Classes="ghost icon tree-tool"

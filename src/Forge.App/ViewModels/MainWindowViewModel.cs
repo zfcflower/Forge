@@ -186,6 +186,12 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     private readonly DispatcherTimer layoutSaveTimer;
     private readonly TerminalWorkbench terminals;
     private readonly QuestionWorkbench? questionPanels;
+
+    /// <summary>The queue this window mirrors into the trees; null when the shell runs without an approval layer.</summary>
+    private readonly ApprovalQueue? questionQueue;
+
+    /// <summary>Sessions the trees currently draw as "asking", so a queue change only touches the rows that moved.</summary>
+    private readonly HashSet<string> askingSessions = new(StringComparer.Ordinal);
     private readonly WorkspaceDiagnostics? problemsDiagnostics;
     private PanelToolButton newTerminalButton;
     private ReviewStore reviews;
@@ -379,6 +385,13 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         if (ApprovalServices.Current is { } questionServices)
         {
             questionPanels = new QuestionWorkbench(Workbench, questionServices.Queue, () => RevealBottomGroup(activeSession));
+            // A pending question is a state of the session that asked it, not only of the tab it is docked in: the trees mark
+            // that session's row, so a question waiting behind another tab is still findable from the left column.
+            questionQueue = questionServices.Queue;
+            questionQueue.Questions.CollectionChanged += OnQuestionsChanged;
+            Projects.IsSessionQuestion = IsSessionQuestion;
+            GeneralChats.IsSessionQuestion = IsSessionQuestion;
+            SyncQuestions();
         }
 
         newTerminalButton = CreateNewTerminalButton();
@@ -753,6 +766,44 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     {
         GeneralChats.MarkSessionUnread(sessionId, unread);
         Projects.MarkSessionUnread(sessionId, unread);
+    }
+
+    /// <summary>Whether a pending question card belongs to <paramref name="sessionId"/>; read by a tree when it applies a row.</summary>
+    private bool IsSessionQuestion(string sessionId) =>
+        questionQueue is { } queue
+        && queue.Questions.Any(card => string.Equals(card.SessionId, sessionId, StringComparison.Ordinal));
+
+    /// <summary>A question card came or went: the trees follow the sessions that started or stopped asking.</summary>
+    private void OnQuestionsChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncQuestions();
+
+    /// <summary>
+    /// Mirrors the queue's question cards onto the session rows. The queue shows at most one card per session, so the set of
+    /// asking sessions is the diff to apply - a row is written only when its own answer changed, and the approval queue is the
+    /// one owner of the fact.
+    /// </summary>
+    private void SyncQuestions()
+    {
+        var asking = questionQueue is { } queue
+            ? queue.Questions.Select(static card => card.SessionId).ToHashSet(StringComparer.Ordinal)
+            : [];
+        foreach (var sessionId in askingSessions.Where(id => !asking.Contains(id)).ToArray())
+        {
+            SetTreeQuestion(sessionId, isAsking: false);
+        }
+
+        foreach (var sessionId in asking.Where(id => !askingSessions.Contains(id)))
+        {
+            SetTreeQuestion(sessionId, isAsking: true);
+        }
+
+        askingSessions.Clear();
+        askingSessions.UnionWith(asking);
+    }
+
+    private void SetTreeQuestion(string sessionId, bool isAsking)
+    {
+        GeneralChats.MarkQuestion(sessionId, isAsking);
+        Projects.MarkQuestion(sessionId, isAsking);
     }
 
     private void SetTreesActiveSession(string? sessionId)
@@ -4136,6 +4187,11 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
     /// </summary>
     private void ShutdownTerminals()
     {
+        if (questionQueue is { } queue)
+        {
+            queue.Questions.CollectionChanged -= OnQuestionsChanged;
+        }
+
         questionPanels?.Dispose();
         try
         {
