@@ -4,9 +4,9 @@ using Forge.Abstractions;
 namespace Forge.Workspace;
 
 /// <summary>
-/// The one git write a session may make on its own behalf: commit the work its own turns produced. Offered only to a session
-/// the user drives under a root (the host's user-session tools), never to the root itself (step commits and the git dock own
-/// that) and never to a model-spawned child.
+/// The one git write a session may make on its own behalf: commit the work its own turns produced. Offered to the root and to
+/// a session the user drives under it, never to a model-spawned child (its work is committed by the session that dispatched
+/// it).
 /// <para>The change set is the session's own: when the scope is <see cref="SessionCommitScopeKind.Own"/> only the paths its turns
 /// changed are committed, with <see cref="GitCli.CommitPathsAsync"/>'s pathspec-limited semantics - anything else that happens
 /// to be staged in the shared worktree stays staged and out of the commit. A file it shares with another session is committed

@@ -12,7 +12,7 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class GitHeadReadTests : IDisposable
 {
-    private readonly string root = TempDirectories.Create("forge-git-head-");
+    private readonly string root = TempDirectories.CreateOutsideRepository("forge-git-head-");
 
     public GitHeadReadTests() => Directory.CreateDirectory(root);
 

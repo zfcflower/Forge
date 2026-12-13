@@ -98,8 +98,9 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     private bool commitWrites = true;
 
     /// <summary>
-    /// True when the attached session shares its worktree with its root and may commit only its own paths: the dock then counts,
-    /// shows and commits that path set instead of everything uncommitted in the worktree. Set from the context, resolved by
+    /// True when the dock commits only the attached session's own paths: it then counts, shows and commits that path set instead
+    /// of everything uncommitted in the worktree, so a session never sweeps another's work. True for the root and for a session
+    /// the user opened under it, whose changes are one worktree's turns apart - set from the context, resolved by
     /// <see cref="ISessionCommitScopeSource"/> on every change read.
     /// </summary>
     private bool ownScoped;
@@ -1042,15 +1043,33 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         this.context = context;
         fullWrites = context.GitWrites;
         commitWrites = context.GitCommits;
-        var scoped = !context.GitWrites && context.GitCommits && commitScopes is not null;
-        if (scoped != ownScoped)
+        // What a session may commit is resolved from its own turns, so another session's answer - the resolved paths, the
+        // change list read through them, the pick, the scope a form froze - belongs to that session and is forgotten here.
+        // The branch, the remote and the pull request are the worktree's and stay.
+        var sessionChanged = !string.Equals(previous.SessionId, context.SessionId, StringComparison.Ordinal);
+        var scoped = context.GitCommits && commitScopes is not null;
+        if (sessionChanged || scoped != ownScoped)
         {
-            ownScoped = scoped;
             ownPaths = null;
+            frozenScope = null;
         }
-        if (previous.GitWrites != context.GitWrites || previous.GitCommits != context.GitCommits)
+
+        if (sessionChanged && (scoped || ownScoped))
         {
-            // Root and agent-session tabs of one worktree share every read; only the write policy differs.
+            CancelRead();
+            changes = [];
+            picked = [];
+            dockMode = DockMode.Idle;
+            commitMessage = string.Empty;
+            OnPropertyChanged(nameof(CommitMessage));
+        }
+
+        ownScoped = scoped;
+
+        if (previous.GitWrites != context.GitWrites || previous.GitCommits != context.GitCommits || sessionChanged)
+        {
+            // Root and agent-session tabs of one worktree share the branch, the remote and the pull request; only the write
+            // policy and the scope of the change list differ.
             dockMode = DockMode.Idle;
             frozenScope = null;
             RaiseTexts();
@@ -1058,7 +1077,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         }
 
         // The row reads the workspace's git state, not the session's: switching to another session of the same worktree (a
-        // restore, a promoted session, the root and its agent session) keeps the reads and only the write policy changes.
+        // restore, a promoted session, the root and its agent session) keeps the branch reads; the change list is per session
+        // whenever a scope is resolved, and is read again below.
         var active = HasContext;
         var changed = !string.Equals(previous.WorkingDirectory, context.WorkingDirectory, StringComparison.Ordinal);
         if (changed)
@@ -1080,7 +1100,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             Clear();
         }
 
-        if (active && changed)
+        if (active && (changed || sessionChanged))
         {
             RequestRefresh();
         }
@@ -1221,7 +1241,10 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         RefreshBusy();
         try
         {
-            var read = await Task.Run(() => ReadSnapshotAsync(workingDirectory, source.Token), source.Token)
+            // The session's own paths are resolved on the UI thread (the scope source is the app's), then the read runs
+            // off it: a snapshot of the whole worktree would count another session's changes as this tab's.
+            var own = ownScoped ? await OwnPathsAsync(context.SessionId, source.Token).ConfigureAwait(true) : null;
+            var read = await Task.Run(() => ReadSnapshotAsync(workingDirectory, own, source.Token), source.Token)
                 .ConfigureAwait(true);
             var request = await Task.Run(() => ReadPullRequestAsync(workingDirectory, source.Token), source.Token)
                 .ConfigureAwait(true);
@@ -1302,8 +1325,11 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Reads branch state, remotes and the in-progress operation; runs on a pool thread.</summary>
-    private async Task<GitSnapshot> ReadSnapshotAsync(string workingDirectory, CancellationToken ct)
+    /// <summary>
+    /// Reads branch state, remotes and the in-progress operation; runs on a pool thread. <paramref name="own"/> is the
+    /// session's own change set (null: the whole worktree), so the dock counts and commits the same paths.
+    /// </summary>
+    private async Task<GitSnapshot> ReadSnapshotAsync(string workingDirectory, IReadOnlyList<string>? own, CancellationToken ct)
     {
         if (!await git.IsRepositoryAsync(workingDirectory, ct).ConfigureAwait(false))
         {
@@ -1314,7 +1340,9 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         var remotes = await git.GetRemotesAsync(workingDirectory, ct).ConfigureAwait(false);
         var conflicts = await git.GetConflictStateAsync(workingDirectory, ct).ConfigureAwait(false);
         var defaultBranch = StripRemotePrefix(await git.GetDefaultBranchAsync(workingDirectory, ct).ConfigureAwait(false));
-        var dirty = await git.GetStatusAsync(workingDirectory, ct).ConfigureAwait(false);
+        var dirty = own is null
+            ? await git.GetStatusAsync(workingDirectory, ct).ConfigureAwait(false)
+            : await git.GetStatusAsync(workingDirectory, own, ct).ConfigureAwait(false);
         return new GitSnapshot(status, remotes, conflicts, defaultBranch, dirty);
     }
 

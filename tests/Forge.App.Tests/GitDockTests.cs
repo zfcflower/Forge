@@ -295,7 +295,8 @@ public sealed class GitDockTests : IDisposable
         Assert.False(sync.BeginCommitCommand.CanExecute(null));
 
         sync.Attach(root);
-        Assert.True(sync.ShowsDock);
+        // The root's own scope is resolved again on attach: its change list comes back with that read.
+        await UntilAsync(sync, () => sync.ShowsDock && !sync.IsBusy);
         Assert.True(sync.BeginCommitCommand.CanExecute(null));
     });
 
@@ -324,6 +325,53 @@ public sealed class GitDockTests : IDisposable
 
         Assert.False(sync.ShowsDock);
         Assert.False(sync.BeginCommitCommand.CanExecute(null));
+    });
+
+    // forge-core-sessions/R3
+    [Fact]
+    public Task The_root_tab_commits_only_the_paths_its_own_turns_changed() => SharedUi.RunAsync(async () =>
+    {
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "two");
+        File.WriteAllText(Path.Combine(repo, "b.txt"), "another session's work");
+        var toasts = new RecordingNotifications();
+        using var sync = NewSync([], notifications: toasts, commitScopes: new FixedCommitScopes(Forge.Abstractions.SessionCommitScope.Own(repo, ["a.txt"])));
+        sync.Attach(new PanelContext("session", repo, null));
+        await UntilAsync(sync, () => sync.HasChanges && !sync.IsBusy);
+
+        // The dock counts the session's own paths, not the worktree: b.txt belongs to whoever else wrote it.
+        Assert.Equal(1, sync.ChangedCount);
+
+        sync.BeginCommitCommand.Execute(null);
+        await UntilAsync(sync, () => sync.IsComposing && !sync.IsBusy);
+        sync.CommitMessage = "feat: only mine";
+        sync.CommitCommand.Execute(null);
+        await UntilAsync(sync, () => toasts.Shown.Count == 1 && !sync.IsBusy);
+
+        var log = await git.RunAsync(repo, ["log", "-1", "--format=%s"], TestContext.Current.CancellationToken);
+        Assert.Equal("feat: only mine", log.StandardOutput.Trim());
+        var status = await git.RunAsync(repo, ["status", "--porcelain"], TestContext.Current.CancellationToken);
+        Assert.Equal("?? b.txt", status.StandardOutput.Trim());
+    });
+
+    // forge-core-sessions/R3
+    [Fact]
+    public Task The_root_tab_discards_only_the_paths_its_own_turns_changed() => SharedUi.RunAsync(async () =>
+    {
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "two");
+        File.WriteAllText(Path.Combine(repo, "b.txt"), "another session's work");
+        var trashed = new List<string>();
+        using var sync = NewSync(trashed, commitScopes: new FixedCommitScopes(Forge.Abstractions.SessionCommitScope.Own(repo, ["a.txt"])));
+        sync.Attach(new PanelContext("session", repo, null));
+        await UntilAsync(sync, () => !sync.IsBusy);
+        Assert.Equal(1, sync.ChangedCount);
+
+        sync.BeginDiscardCommand.Execute(null);
+        sync.DiscardCommand.Execute(null);
+        await UntilAsync(sync, () => sync.IsIdle && !sync.IsBusy);
+
+        Assert.Equal("one", File.ReadAllText(Path.Combine(repo, "a.txt")));
+        Assert.Equal("another session's work", File.ReadAllText(Path.Combine(repo, "b.txt")));
+        Assert.Empty(trashed);
     });
 
     [Fact]

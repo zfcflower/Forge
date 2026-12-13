@@ -21,7 +21,7 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class FileTreeViewTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("forge-file-tree-").FullName;
+    private readonly string root = TempDirectories.CreateOutsideRepository("forge-file-tree-");
 
     /// <summary>The one tree built over a real repository: git objects are read-only, so <see cref="TempDirectories"/> owns
     /// that directory's removal (it clears the attribute and retries, which <see cref="Directory.Delete(string, bool)"/> does not).</summary>

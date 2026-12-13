@@ -110,8 +110,9 @@ public sealed class ToolRegistry : IToolRegistry
     /// <c>message_session</c>: the root and the sessions the user drives hold it (someone is there to answer), and a model-spawned
     /// child does not - nobody is in front of the window, so its blocker belongs in the report to its caller. A session the user drives
     /// (<paramref name="userSession"/>) also keeps <c>todo</c>, <c>set_title</c> and <c>git_commit</c>: the checklist is how the work
-    /// is shown to them, the tab is the model's own to name, and its work is its own to commit. Anyone else loses <c>git_commit</c>
-    /// even when the registry holds it: a root commits through its steps, a model-spawned child through its parent.</para>
+    /// is shown to them, the tab is the model's own to name, and its work is its own to commit. The root holds <c>git_commit</c> too,
+    /// and only over the paths its own turns changed, so a session without a checklist can still land its work; a model-spawned
+    /// child never holds it - its work is committed by the session that dispatched it.</para>
     /// </summary>
     public ToolRegistry Select(
         IReadOnlyList<string>? toolNames,
@@ -135,7 +136,7 @@ public sealed class ToolRegistry : IToolRegistry
                     && (isRoot || !IsExtensionTool(tool.Definition.Name))
                     && (canMessage || !IsSessionMessageTool(tool.Definition.Name))
                     && (isRoot || userSession || !IsConversationTool(tool.Definition.Name))
-                    && (userSession || !IsUserSessionTool(tool.Definition.Name)))
+                    && (isRoot || userSession || !IsCommitTool(tool.Definition.Name)))
                 {
                     selected.Add(tool);
                 }
@@ -170,6 +171,14 @@ public sealed class ToolRegistry : IToolRegistry
                 allowed.UnionWith(UserSessionTools);
             }
 
+            if (isRoot)
+            {
+                // The root commits through the same tool, over its own turns' paths; it holds no checklist of its own to ride
+                // with it. Like the retrieval tools this is allow-list-proof: the root is always the session in front of the
+                // user with a worktree to commit into, so a list that names other tools narrows the work, not the commit.
+                allowed.Add(GitToolNames.Commit);
+            }
+
             foreach (var tool in Tools)
             {
                 var name = tool.Definition.Name;
@@ -177,7 +186,7 @@ public sealed class ToolRegistry : IToolRegistry
                     && (isRoot || !IsExtensionTool(name))
                     && (canMessage || !IsSessionMessageTool(name))
                     && (isRoot || userSession || !IsConversationTool(name))
-                    && (userSession || !IsUserSessionTool(name)))
+                    && (isRoot || userSession || !IsCommitTool(name)))
                 {
                     selected.Add(tool);
                 }
@@ -276,11 +285,11 @@ public sealed class ToolRegistry : IToolRegistry
         string.Equals(name, AskUserTool.Name, StringComparison.Ordinal);
 
     /// <summary>
-    /// Tools only a session the user drives may be offered: <c>git_commit</c> commits the session's own turns' paths, and a
-    /// root already commits through its steps, while a model-spawned child shares its parent's worktree and must never commit
-    /// into it. It is dropped for both, even when the registry holds it and their allow-list is unrestricted.
+    /// <c>git_commit</c> commits only the calling session's own turns' paths, so it belongs to the sessions that own their work:
+    /// the root and the sessions the user drives. A model-spawned child shares its parent's worktree, and the session that
+    /// dispatched it owns those changes, so the child loses the tool even when the registry holds it and an allow-list names it.
     /// </summary>
-    private static bool IsUserSessionTool(string name) =>
+    private static bool IsCommitTool(string name) =>
         string.Equals(name, GitToolNames.Commit, StringComparison.Ordinal);
 
     private static bool IsExtensionTool(string name) =>

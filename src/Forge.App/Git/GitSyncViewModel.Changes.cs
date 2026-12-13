@@ -149,12 +149,18 @@ internal sealed partial class GitSyncViewModel
     }
 
     /// <summary>
+    /// Whether the verbs act on pathspecs rather than the whole tree: the tree's pick narrowed the scope, or the session owns
+    /// only the paths its own turns changed (which is every session the dock serves - see <see cref="ownScoped"/>).
+    /// </summary>
+    private bool PathScoped => ownScoped || IsPartial;
+
+    /// <summary>
     /// The scope as pathspecs, or null when it is the whole tree: the files themselves, and apart from them the old side of
     /// every rename - already staged, so it can be committed but not added.
     /// </summary>
     private (List<string> Paths, List<string> Renamed)? ScopePaths()
     {
-        if (!IsPartial)
+        if (!PathScoped)
         {
             return null;
         }
@@ -175,7 +181,7 @@ internal sealed partial class GitSyncViewModel
     /// A rename cannot be stashed on its own: git rejects the old path ("did not match") after it already started, and the
     /// new path alone would leave the other half behind. The whole tree can always be stashed.
     /// </summary>
-    private bool CanStash() => CanWriteChanges() && !(IsPartial && Scope.Any(static entry => entry.Kind == GitStatusKind.Renamed));
+    private bool CanStash() => CanWriteChanges() && !(PathScoped && Scope.Any(static entry => entry.Kind == GitStatusKind.Renamed));
 
     /// <summary>Files a reset cannot bring back: untracked, staged as new, intent-to-add, or the target of a rename or copy.</summary>
     private int NewFileCount => Scope.Count(IsNewFile);
@@ -635,9 +641,9 @@ internal sealed partial class GitSyncViewModel
     }
 
     /// <summary>
-    /// Throws away every change. New files (untracked, or staged as new) go to the trash first because a reset cannot return
-    /// them; tracked files are reset to HEAD afterwards. The status is read again here, not taken from the dock, so what is
-    /// discarded is what is on disk now.
+    /// Throws away the scope's changes - every change when nothing narrows it, the session's own paths otherwise. New files
+    /// (untracked, or staged as new) go to the trash first because a reset cannot return them; tracked files are reset to HEAD
+    /// afterwards. The status is read again here, not taken from the dock, so what is discarded is what is on disk now.
     /// </summary>
     private async Task DiscardAsync()
     {
@@ -648,7 +654,8 @@ internal sealed partial class GitSyncViewModel
 
         var move = trash;
         var state = current;
-        var chosen = IsPartial ? Scope.Select(static entry => entry.Path).ToHashSet(StringComparer.Ordinal) : null;
+        // A session's own scope discards its own paths only: the rest of the worktree may be another session's work.
+        var chosen = PathScoped ? Scope.Select(static entry => entry.Path).ToHashSet(StringComparer.Ordinal) : null;
         await RunOperationAsync(async (directory, token) =>
             {
                 var root = await RootOfAsync(directory, token).ConfigureAwait(false);
@@ -714,7 +721,7 @@ internal sealed partial class GitSyncViewModel
             StashCommand,
             CanStash,
             () => IsPartial ? GitStrings.GitDockStashSelected(ScopeCount) : GitStrings.GitDockStash,
-            () => !HasChanges ? GitStrings.GitDockNoChanges : IsPartial && Scope.Any(static entry => entry.Kind == GitStatusKind.Renamed) ? GitStrings.GitDockStashRename : string.Empty));
+            () => !HasChanges ? GitStrings.GitDockNoChanges : PathScoped && Scope.Any(static entry => entry.Kind == GitStatusKind.Renamed) ? GitStrings.GitDockStashRename : string.Empty));
         ShipActions.Add(new ShipActionViewModel(
             "discard",
             BeginDiscardCommand,
