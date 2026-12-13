@@ -14,6 +14,13 @@ public enum TurnLedgerStatus
     /// <summary>The model answered without asking for another tool: the reply is its own ending.</summary>
     Settled,
 
+    /// <summary>
+    /// The model ended its turn waiting for user input or plan approval (an unresolved <c>ask_user</c> discussion,
+    /// dismissed questions, a pending <c>PlanApproval</c> gate, or a plain-text question): kept in the open tail until a
+    /// later turn settles normally.
+    /// </summary>
+    AwaitingInput,
+
     /// <summary>The user stopped the turn; the reply is what it had said so far.</summary>
     Cancelled,
 

@@ -194,6 +194,7 @@ public sealed class SqliteTurnLedgerStoreTests : IDisposable
     }
 
     [Theory]
+    [InlineData(TurnLedgerStatus.AwaitingInput)]
     [InlineData(TurnLedgerStatus.Cancelled)]
     [InlineData(TurnLedgerStatus.Failed)]
     [InlineData(TurnLedgerStatus.Limit)]
@@ -205,6 +206,40 @@ public sealed class SqliteTurnLedgerStoreTests : IDisposable
         await store.CompleteAsync(Completion(1) with { Status = status }, CancellationToken.None);
 
         Assert.Equal(status, Assert.Single(await store.ListRangeAsync(Session, 1, null, int.MaxValue, CancellationToken.None)).Status);
+    }
+
+    [Fact]
+    public async Task Awaiting_input_round_trips_ask_user_message_previews_and_clears_them_when_folded()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteTurnLedgerStore(dir);
+        var askSummary = new TurnMessage(
+            8,
+            "ask_user: Auth: (discussion requested, reason: unclear) clarify; Scope: " + new string('a', 129) + "…");
+        var steer = new TurnMessage(10, "steer: use the other parser");
+        var completion = new TurnLedgerCompletion(
+            Session,
+            1,
+            TurnLedgerStatus.AwaitingInput,
+            "Can you clarify the scope?",
+            new TurnEvidence([], [], [], [askSummary, steer], 4, 12),
+            12,
+            new DateTimeOffset(2026, 1, 2, 3, 4, 40, TimeSpan.Zero));
+
+        await store.BeginAsync(Begin(1), ct);
+        await store.CompleteAsync(completion, ct);
+
+        var fetched = await store.GetAsync(Session, 1, ct);
+        Assert.NotNull(fetched);
+        Assert.Equal(TurnLedgerStatus.AwaitingInput, fetched.Status);
+        Assert.Equal([askSummary, steer], fetched.Messages);
+
+        var liveUnfolded = await store.ListLiveAsync(Session, ct);
+        Assert.Equal([askSummary, steer], Assert.Single(liveUnfolded).Messages);
+
+        await store.MarkFoldedAsync(Session, 1, ct);
+        var liveFolded = await store.ListLiveAsync(Session, ct);
+        Assert.Empty(Assert.Single(liveFolded).Messages);
     }
 
     [Fact]
