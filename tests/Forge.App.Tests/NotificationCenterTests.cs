@@ -58,22 +58,61 @@ public sealed class NotificationCenterTests
         var clock = new FakeClock();
         using var center = NewCenter(clock);
 
-        await center.NotifyAsync(NotificationLevel.Error, LocText.Literal("Git"), LocText.Literal("fatal"), "git-op:/w", TestContext.Current.CancellationToken).ConfigureAwait(true);
+        await center.NotifyAsync(NotificationLevel.Error, LocText.Literal("Git"), LocText.Literal("fatal"), "git-op:/w", action: null, TestContext.Current.CancellationToken).ConfigureAwait(true);
         clock.Advance(TimeSpan.FromMinutes(5));
-        await center.NotifyAsync(NotificationLevel.Error, LocText.Literal("Git"), LocText.Literal("fatal"), "git-op:/w", TestContext.Current.CancellationToken).ConfigureAwait(true);
+        await center.NotifyAsync(NotificationLevel.Error, LocText.Literal("Git"), LocText.Literal("fatal"), "git-op:/w", action: null, TestContext.Current.CancellationToken).ConfigureAwait(true);
 
         var item = Assert.Single(center.Items);
         Assert.Equal(2, item.Count);
         Assert.False(item.IsLeaving);
     }
 
+    // forge-app-ui/R9
+    [Fact]
+    public async Task A_toast_with_an_action_stays_eight_seconds_and_the_action_runs_once()
+    {
+        var clock = new FakeClock();
+        using var center = NewCenter(clock);
+        var ran = 0;
+
+        await center.NotifyAsync(
+                NotificationLevel.Success,
+                LocText.Literal("Reverted"),
+                LocText.Literal("src/a.cs"),
+                key: null,
+                action: new NotificationAction(LocText.Literal("Undo"), () => ran++),
+                ct: TestContext.Current.CancellationToken)
+            .ConfigureAwait(true);
+
+        var item = Assert.Single(center.Items);
+        Assert.True(item.HasAction);
+        Assert.True(item.IsInteractive);
+        Assert.Equal("Undo", item.ActionLabel);
+
+        // The decision window is longer than the level's own stay, and the toast still goes away on its own.
+        clock.Advance(NotificationCenter.ActionDuration - TimeSpan.FromMilliseconds(1));
+        Assert.False(item.IsLeaving);
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.True(item.IsLeaving);
+
+        // Pressing it runs the action once and closes the toast with it.
+        item.ActionCommand.Execute(null);
+        Assert.Equal(1, ran);
+        Assert.True(item.IsLeaving);
+    }
+
     [Fact]
     public void An_error_level_has_no_stay()
     {
-        Assert.Null(NotificationCenter.StayOf(NotificationLevel.Error));
-        Assert.Equal(NotificationCenter.InfoDuration, NotificationCenter.StayOf(NotificationLevel.Info));
-        Assert.Equal(NotificationCenter.SuccessDuration, NotificationCenter.StayOf(NotificationLevel.Success));
-        Assert.Equal(NotificationCenter.WarningDuration, NotificationCenter.StayOf(NotificationLevel.Warning));
+        Assert.Null(NotificationCenter.StayOf(NotificationLevel.Error, hasAction: false));
+        Assert.Equal(NotificationCenter.InfoDuration, NotificationCenter.StayOf(NotificationLevel.Info, hasAction: false));
+        Assert.Equal(NotificationCenter.SuccessDuration, NotificationCenter.StayOf(NotificationLevel.Success, hasAction: false));
+        Assert.Equal(NotificationCenter.WarningDuration, NotificationCenter.StayOf(NotificationLevel.Warning, hasAction: false));
+
+        // A toast that offers a button outlives its level: what it asks for is a decision, not a glance. An error keeps its
+        // own rule - it waits for the user however it is dressed, an action on it only adds a button to that wait.
+        Assert.Equal(NotificationCenter.ActionDuration, NotificationCenter.StayOf(NotificationLevel.Success, hasAction: true));
+        Assert.Null(NotificationCenter.StayOf(NotificationLevel.Error, hasAction: true));
     }
 
     private static NotificationCenter NewCenter(FakeClock clock) =>

@@ -992,7 +992,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
     {
         public List<string> Bodies { get; } = [];
 
-        public Task NotifyAsync(NotificationLevel level, LocText title, LocText body, string? key = null, CancellationToken ct = default)
+        public Task NotifyAsync(NotificationLevel level, LocText title, LocText body, string? key = null, NotificationAction? action = null, CancellationToken ct = default)
         {
             Bodies.Add(body.Resolve());
             onNotified?.Invoke();

@@ -6,6 +6,7 @@ using Forge.App.ViewModels.Preview;
 using Forge.App.Review;
 using Forge.Workspace;
 using Forge.App.Logging;
+using Forge.App.Notifications;
 using ZLogger;
 
 namespace Forge.App.ViewModels;
@@ -68,6 +69,7 @@ internal sealed partial class ChangesViewModel
     private IReadOnlyList<IDiffFileItem> visibleFiles = [];
     private DiffReviewContext? reviewContext;
     private bool isReverting;
+    private int revertSequence;
     private bool filesRevertable;
     private Task persistTail = Task.CompletedTask;
     private int marksLoadsInFlight;
@@ -837,11 +839,15 @@ internal sealed partial class ChangesViewModel
     {
         if (file.CanRevert)
         {
-            _ = RunRevertAsync(root => ChangeBlockReverter.RevertBlockAsync(root, file.Diff, block.Block));
+            _ = RunRevertAsync(file.Path, root => ChangeBlockReverter.RevertBlockAsync(root, file.Diff, block.Block));
         }
     }
 
-    internal async void RevertFile(FileDiffViewModel file)
+    /// <summary>
+    /// Reverts the whole file, confirming first. Returns the work rather than being an <c>async void</c>: the command discards
+    /// it, a test (and anything that has to wait for the file to be written) awaits it.
+    /// </summary>
+    internal async Task RevertFileAsync(FileDiffViewModel file)
     {
         if (!file.CanRevert)
         {
@@ -872,10 +878,10 @@ internal sealed partial class ChangesViewModel
             }
         }
 
-        await RunRevertAsync(root => ChangeBlockReverter.RevertFileAsync(root, file.Diff)).ConfigureAwait(true);
+        await RunRevertAsync(file.Path, root => ChangeBlockReverter.RevertFileAsync(root, file.Diff)).ConfigureAwait(true);
     }
 
-    private async Task RunRevertAsync(Func<string, Task<RevertResult>> revert)
+    internal async Task RunRevertAsync(string path, Func<string, Task<RevertResult>> revert)
     {
         if (isReverting || repositoryRoot.Length == 0)
         {
@@ -893,6 +899,11 @@ internal sealed partial class ChangesViewModel
                 return;
             }
 
+            if (result.Receipt is { } receipt)
+            {
+                OfferUndo(path, receipt);
+            }
+
             await LoadAsync(reloadChoices: false, ct: CancellationToken.None).ConfigureAwait(true);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -904,6 +915,70 @@ internal sealed partial class ChangesViewModel
             isReverting = false;
         }
     }
+
+    /// <summary>
+    /// Says that the revert happened and offers to take it back (<c>forge-app-ui/R9</c>): the undo lives on the toast that
+    /// reports the write, because it is the write's own receipt and expires with the offer. Nothing goes on the status line -
+    /// a successful revert is done, and its sentence already has a place.
+    /// </summary>
+    private void OfferUndo(string path, RevertReceipt receipt)
+    {
+        if (notifications is null)
+        {
+            return;
+        }
+
+        // One key per receipt: a second revert of the same file is a second thing to undo, and collapsing the two onto one
+        // toast would leave the first state unreachable while claiming otherwise.
+        var sequence = Interlocked.Increment(ref revertSequence);
+        notifications.Notify(
+            NotificationLevel.Success,
+            new LocText(ChangesReviewStrings.Keys.ChangesReviewRevertedTitle),
+            LocText.Literal(path),
+            "revert:" + path + "#" + sequence.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            new NotificationAction(new LocText(ChangesReviewStrings.Keys.ChangesReviewUndo), () => _ = UndoRevertAsync(receipt)));
+    }
+
+    /// <summary>Takes back one revert, but only while the file still is what that revert left behind.</summary>
+    internal async Task UndoRevertAsync(RevertReceipt receipt)
+    {
+        if (isReverting)
+        {
+            return;
+        }
+
+        isReverting = true;
+        try
+        {
+            var outcome = await Task.Run(() => ChangeBlockReverter.UndoAsync(receipt)).ConfigureAwait(true);
+            if (outcome != UndoOutcome.Restored)
+            {
+                ReportUndoFailed(new LocText(ChangesReviewStrings.Keys.ChangesReviewUndoFailed));
+                return;
+            }
+
+            await LoadAsync(reloadChoices: false, ct: CancellationToken.None).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            ReportUndoFailed(LocText.Literal(exception.Message));
+        }
+        finally
+        {
+            isReverting = false;
+        }
+    }
+
+    /// <summary>
+    /// A refused or failed undo is an error the user asked for by pressing undo: it is reported as one (sticky), because the file
+    /// was not restored and nothing else on screen says so.
+    /// </summary>
+    private void ReportUndoFailed(LocText reason) =>
+        notifications.Notify(
+            NotificationLevel.Error,
+            new LocText(ChangesReviewStrings.Keys.ChangesReviewUndoTitle),
+            reason,
+            "revert-undo:" + repositoryRoot);
 }
 
 /// <summary>

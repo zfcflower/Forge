@@ -223,7 +223,7 @@ internal sealed partial class FileDiffViewModel : ObservableObject, IDiffFileIte
         // its context the first time something needs it (an opened stretch, a Markdown preview).
         hasFullContext = !diff.IsBinary && !diff.IsTruncated &&
             diff.Status is FileDiffStatus.Added or FileDiffStatus.Deleted;
-        RevertFileCommand = new RelayCommand(() => owner?.RevertFile(this), () => owner is not null && CanRevert);
+        RevertFileCommand = new RelayCommand(() => _ = owner?.RevertFileAsync(this), () => owner is not null && CanRevert);
         OpenInEditorCommand = new RelayCommand(() => owner?.OpenInEditor(this), () => owner is not null && Diff.Status != FileDiffStatus.Deleted);
         CopyPathCommand = new RelayCommand(() => owner?.RequestCopyPath(this), () => owner is not null);
         ToggleCollapsedCommand = new RelayCommand(() => IsCollapsed = !IsCollapsed);

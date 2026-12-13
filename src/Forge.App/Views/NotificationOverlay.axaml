@@ -41,7 +41,7 @@
                 Classes.error="{Binding IsError}"
                 Classes.entering="{Binding !IsLeaving}"
                 Classes.leaving="{Binding IsLeaving}"
-                IsHitTestVisible="{Binding IsSticky}"
+                IsHitTestVisible="{Binding IsInteractive}"
                 AutomationProperties.AutomationId="notification-toast">
           <!-- The clip host (see Resources/ToastStyles.axaml): the level bar is full height against the card's left edge, so
                it has to be cut by the corner radius — and the card itself cannot clip, or the shadow goes with it. -->
@@ -90,6 +90,15 @@
                            MaxLines="4"
                            TextTrimming="CharacterEllipsis"
                            AutomationProperties.AutomationId="notification-body" />
+                <!-- The toast's one button: what an undo looks like. It runs once and the toast goes with it. -->
+                <Button Classes="toast-action"
+                        HorizontalAlignment="Left"
+                        Margin="0,4,0,0"
+                        IsVisible="{Binding HasAction}"
+                        Content="{Binding ActionLabel}"
+                        Command="{Binding ActionCommand}"
+                        AutomationProperties.AutomationId="notification-action"
+                        AutomationProperties.Name="{Binding ActionLabel}" />
               </StackPanel>
             </Grid>
           </Border>

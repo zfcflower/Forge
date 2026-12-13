@@ -87,7 +87,7 @@ public sealed class GitDockTests : IDisposable
     {
         public List<(string Title, NotificationLevel Level, string Body, string? Key)> Shown { get; } = [];
 
-        public Task NotifyAsync(NotificationLevel level, LocText title, LocText body, string? key = null, CancellationToken ct = default)
+        public Task NotifyAsync(NotificationLevel level, LocText title, LocText body, string? key = null, NotificationAction? action = null, CancellationToken ct = default)
         {
             Shown.Add((title.Resolve(), level, body.Resolve(), key));
             return Task.CompletedTask;

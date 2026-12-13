@@ -21,11 +21,17 @@ internal interface INotifications
     /// Identity for de-duplication: two notifications with the same key are one toast that counts its repeats. Defaults to
     /// the level and the resolved title and body, so an identical sentence collapses without the caller doing anything.
     /// </param>
+    /// <param name="action">
+    /// An optional button on the toast (see <see cref="NotificationAction"/>). A toast carrying one stays longer than its level
+    /// would and takes the pointer, because it is something to press. A desktop notification cannot carry one: when the app is
+    /// in the background the action is dropped with the toast.
+    /// </param>
     /// <param name="ct">Cancels the desktop notification; a cancelled call shows nothing.</param>
     Task NotifyAsync(
         NotificationLevel level,
         LocText title,
         LocText body,
         string? key = null,
+        NotificationAction? action = null,
         CancellationToken ct = default);
 }

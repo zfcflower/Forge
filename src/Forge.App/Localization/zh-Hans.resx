@@ -1055,6 +1055,18 @@
   <data name="changes.review.revert.missing" feature="changesReview" xml:space="preserve">
     <value>无法撤销：文件已不存在。</value>
   </data>
+  <data name="changes.review.reverted.title" feature="changesReview" xml:space="preserve">
+    <value>已还原</value>
+  </data>
+  <data name="changes.review.undo" feature="changesReview" xml:space="preserve">
+    <value>撤销</value>
+  </data>
+  <data name="changes.review.undo.failed" feature="changesReview" xml:space="preserve">
+    <value>无法撤销：还原之后文件又变了。</value>
+  </data>
+  <data name="changes.review.undo.title" feature="changesReview" xml:space="preserve">
+    <value>撤销失败</value>
+  </data>
 
   <data name="chat.settings.sendToolImages" feature="chat" xml:space="preserve">
     <value>把工具图片发送给模型</value>
