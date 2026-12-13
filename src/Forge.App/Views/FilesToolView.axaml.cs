@@ -27,6 +27,7 @@ public partial class FilesToolView : UserControl
         ChangedDiffList.AddHandler(InputElement.PointerPressedEvent, OnRowPressed, RoutingStrategies.Tunnel);
         ChangedDiffList.AddHandler(InputElement.KeyDownEvent, OnRowKeyDown, RoutingStrategies.Tunnel);
         ChangedDiffList.AddHandler(ContextRequestedEvent, OnChangedContext, RoutingStrategies.Bubble, handledEventsToo: true);
+        ChangedDiffList.AddHandler(InputElement.DoubleTappedEvent, OnChangedDoubleTapped, RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
     private static ChangedTreeNodeViewModel? NodeOf(object? source)
@@ -101,53 +102,56 @@ public partial class FilesToolView : UserControl
     }
 
     /// <summary>
-    /// The right-click menu of a changed row: the dock's three writes on the picked files. A row outside the pick becomes the
-    /// pick first, so the menu always acts on what was clicked.
+    /// The right-click menu of a changed row: the row's own verbs, then (where the dock can act) its writes on the picked files.
+    /// A row outside the pick becomes the pick first, so the writes always act on what was clicked.
     /// </summary>
     private void OnChangedContext(object? sender, ContextRequestedEventArgs e)
     {
-        if (DataContext is not FilesPanelViewModel { Git: { } git } panel || !panel.CanPick || NodeOf(e.Source) is not { } node)
+        if (DataContext is not FilesPanelViewModel panel || NodeOf(e.Source) is not { } node)
         {
             return;
         }
 
         var tree = panel.ChangedTreeForPicking;
-        tree.EnsurePicked(node);
+        if (panel.CanPick)
+        {
+            tree.EnsurePicked(node);
+        }
+
         var menu = new MenuFlyout { Placement = PlacementMode.Pointer };
-        var partial = git.IsPartial;
-        menu.Items.Add(PickEntry("changed-menu-pick-viewed", GitStrings.GitDockPickViewed, tree, viewed: true, panel.CanPickByViewed));
-        menu.Items.Add(PickEntry("changed-menu-pick-unviewed", GitStrings.GitDockPickUnviewed, tree, viewed: false, panel.CanPickByViewed));
-        menu.Items.Add(new Separator());
-        menu.Items.Add(MenuEntry(
-            "changed-menu-commit",
-            partial ? GitStrings.GitDockCommitSelected(git.ScopeCount) : GitStrings.GitDockCommit,
-            git.BeginCommitCommand));
-        menu.Items.Add(MenuEntry(
-            "changed-menu-stash",
-            partial ? GitStrings.GitDockStashSelected(git.ScopeCount) : GitStrings.GitDockStash,
-            git.StashCommand));
-        menu.Items.Add(MenuEntry(
-            "changed-menu-discard",
-            partial ? GitStrings.GitDockDiscardSelected(git.ScopeCount) : GitStrings.GitDockDiscard,
-            git.BeginDiscardCommand));
+        foreach (var item in ChangedRowMenu.Build(
+                     node,
+                     panel.CanPick,
+                     panel.CanPickByViewed,
+                     panel.Git,
+                     tree,
+                     key => Loc.Instance[key],
+                     Copy,
+                     panel.OpenChangedInNewTab))
+        {
+            menu.Items.Add(item);
+        }
+
         menu.ShowAt(ChangedDiffList, true);
         e.Handled = true;
     }
 
-    private static MenuItem PickEntry(string id, string header, ChangedFileTree tree, bool viewed, bool marksReady)
+    /// <summary>
+    /// A double click opens the file the row points at in an editor tab of its own. A single click stays what it was - the row in
+    /// the changes document - so the two gestures answer two different questions (<c>forge-app-ui/R8</c>).
+    /// </summary>
+    private void OnChangedDoubleTapped(object? sender, TappedEventArgs e)
     {
-        var item = new MenuItem { Header = header, IsEnabled = marksReady && tree.CountViewed(viewed) > 0 };
-        item.Click += (_, _) => tree.PickViewed(viewed);
-        AutomationProperties.SetAutomationId(item, id);
-        return item;
+        if (DataContext is not FilesPanelViewModel panel || NodeOf(e.Source) is not { File: not null } node)
+        {
+            return;
+        }
+
+        panel.OpenChangedInNewTab(node);
+        e.Handled = true;
     }
 
-    private static MenuItem MenuEntry(string id, string header, System.Windows.Input.ICommand command)
-    {
-        var item = new MenuItem { Header = header, Command = command };
-        AutomationProperties.SetAutomationId(item, id);
-        return item;
-    }
+    private void Copy(string text) => ClipboardText.Copy(this, text);
 
     /// <summary>
     /// Activates the row that was tapped anywhere outside the row's own buttons (a file opens, a folder folds), and leaves

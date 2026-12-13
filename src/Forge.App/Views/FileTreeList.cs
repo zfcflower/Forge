@@ -5,15 +5,12 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
-using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using Forge.App.Localization;
-using Forge.App.Logging;
 using Forge.App.ViewModels;
 using Forge.App.Workbench.Controls;
-using ZLogger;
 
 namespace Forge.App.Views;
 
@@ -116,24 +113,5 @@ internal sealed class FileTreeList : ListBox
         return null;
     }
 
-    private void Copy(string text)
-    {
-        if (text.Length > 0 && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
-        {
-            _ = CopyAsync(clipboard, text);
-        }
-    }
-
-    private static async Task CopyAsync(IClipboard clipboard, string text)
-    {
-        try
-        {
-            await clipboard.SetTextAsync(text).ConfigureAwait(true);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            AppLogs.Session.ZLogWarning($"copy failed: {exception.Message}");
-        }
-    }
-
+    private void Copy(string text) => ClipboardText.Copy(this, text);
 }
