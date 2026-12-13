@@ -34,8 +34,20 @@ internal sealed partial class ChangesViewModel
 
     private async Task RestoreStateAsync(string workDirectory, int generation)
     {
-        var state = await states!.ReadAsync(workDirectory, CancellationToken.None).ConfigureAwait(true);
+        if (states is not { } store)
+        {
+            return;
+        }
+
+        var state = await store.ReadAsync(workDirectory, CancellationToken.None).ConfigureAwait(true);
         if (state is null || generation != Volatile.Read(ref stateGeneration))
+        {
+            return;
+        }
+
+        // A reader who already picked a range while this read was in flight keeps it: the saved state is what to come back to,
+        // not something that overrides a choice made a moment ago.
+        if (scope != ChangeScope.Uncommitted || Volatile.Read(ref selectedCommit) is not null)
         {
             return;
         }

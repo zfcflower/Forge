@@ -54,8 +54,8 @@ internal sealed class NotificationItemViewModel : ObservableObject
     public NotificationLevel Level { get; }
 
     /// <summary>
-    /// True when this toast has no stay at all and waits for the user: only such a card takes the pointer, so the other
-    /// toasts never stand between the pointer and the workbench under them.
+    /// True when this toast has no stay at all and waits for its own × to be closed (an error). Together with
+    /// <see cref="HasAction"/> it decides whether the card takes the pointer at all (see <see cref="IsInteractive"/>).
     /// </summary>
     public bool IsSticky => NotificationCenter.StayOf(Level, HasAction) is null;
 
