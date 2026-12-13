@@ -135,7 +135,7 @@
 
 ### 评审入口（`spawn_agent` 的 Reviewer）
 
-- **后台派生，与 `spawn_agent` 同一条路**（`kind: "Reviewer"` 是唯一的评审入口：带 `review.stepId` 评步骤、不带 `review` 评分支，两种目标共用一个 `ReviewRunner`，见 `forge-core-sessions` R8）：调用立即返回“评审已启动”+ Reviewer 的 `agentId`/子会话；Reviewer 继续跑，结论与发现稍后以回执消息回到父会话（回执的报告段就是下面那串结论行、`reviewed:` 行、下一步与原文）。启动它的那次工具调用不再等到结论。
+- **后台派生，与其它子 Agent 同一条路**（`kind: "Reviewer"` 是唯一的评审入口：带 `review.stepId` 评步骤、不带 `review` 评分支，两种目标共用一个 `ReviewRunner`，见 `forge-core-sessions` R8）：调用立即返回“评审已启动”+ Reviewer 的 `agentId`/子会话；Reviewer 继续跑，结论与发现稍后以回执消息回到父会话（回执的报告段就是下面那串结论行、`reviewed:` 行、下一步与原文）。启动它的那次工具调用不再等到结论。
 - **带 `review.stepId` 时在启动前记一条“评审中”**：报告到达前步骤门禁拒绝标 done，说的是“它的评审还在跑，等回执”，而不是“还没有评审结论”（后者会让模型对同一份内容再发起一次评审）。启动失败或被停都会清掉这条标记；步骤在评审期间被 Forget（离开 done / 重开 / 删除）时它也随之失效，那次报告即使写完了也不再记账——旧评审不能冒充重开后的评审。
 - 两种目标：带 `review.stepId` 评该步骤自己的提交（`commit^..commit`，根提交对空树），`task` 是该次评审的意图（步骤标题/摘要/验证作为步骤记录另行进包）；不带 `review.stepId` 评 `review.base`（默认仓库默认分支的 merge-base）+ 未提交与未跟踪的树，`task` 作意图。`review.stepId` 与 `review.base` 同时给是错误；已知参数的 JSON 类型不对也是错误。`review.paths` 收窄变更集（带 `stepId` 时不绑指纹，门禁不接受），`review.focus` 指定关注点。
 - 评审包一次渲染：意图、步骤记录、分支/HEAD/基准/计数/提交清单/文件清单、diff、焦点、最后一句指针。上限默认 diff 48000 字符、提交清单 50 行、文件清单 200 行、每个文本字段 2000 字符，可在 `git` 分区调（1000–500000 / 5–500 / 20–2000 / 200–20000）；截断时提示按 `git_diff {"base": …}` 读其余，收窄过的变更集自述“只看这些路径”。
