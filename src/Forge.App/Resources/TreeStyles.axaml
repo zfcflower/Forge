@@ -67,6 +67,12 @@
 
   <!-- A tree row's icon is the same size as the text beside it: rows set no font size of their own, so the icon follows the
        13px row text, and the one heavier row (a project's own name, 14px) says so with the project-icon class. -->
+  <!-- A session whose agent is waiting for an answer: the one brand-coloured mark in a tree row, because it asks the reader
+       for something instead of reporting a state. -->
+  <Style Selector="wc|FluentIcon.row-question">
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+  </Style>
+
   <Style Selector="wc|FluentIcon.tree-icon">
     <Setter Property="Width" Value="13" />
     <Setter Property="Height" Value="13" />

@@ -154,6 +154,7 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     private bool automationSession;
     private bool isConflicted;
     private bool isUnread;
+    private bool hasQuestion;
     private TreeRowMark rowMark;
 
     public TreeNodeViewModel(TreeNodeKind kind)
@@ -274,6 +275,17 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     {
         get => isUnread;
         set => SetAndNotify(ref isUnread, value, nameof(Title));
+    }
+
+    /// <summary>
+    /// The row's agent is waiting for the user's answer (`ask_user`): a mark in front of its name, so a question docked behind
+    /// another tab is still visible from the tree. Written in place by the shell from the approval queue, and re-read from it on
+    /// every rebuild.
+    /// </summary>
+    public bool HasQuestion
+    {
+        get => hasQuestion;
+        set => Set(ref hasQuestion, value);
     }
 
     /// <summary>
@@ -967,6 +979,12 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     /// <summary>Whether a session has a reply the user has not looked at; read when a row is applied (UI thread).</summary>
     public Func<string, bool>? IsSessionUnread { get; set; }
 
+    /// <summary>
+    /// Whether a session's agent is waiting for the user's answer; read when a row is applied (UI thread), like the unread mark,
+    /// so a rebuild keeps the question icon on the row it belongs to.
+    /// </summary>
+    public Func<string, bool>? IsSessionQuestion { get; set; }
+
     /// <summary>A session was renamed: the shell renames the open tab of it too, wherever that tab is.</summary>
     public Action<string, string>? SessionRenamed { get; set; }
 
@@ -1177,6 +1195,22 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         }
 
         RefreshRunStates();
+    }
+
+    /// <summary>
+    /// A session's row carries (or drops) the "agent is asking" mark in place: the shell mirrors the approval queue's question
+    /// cards here, so the row follows a card being asked and answered without waiting for a tree read.
+    /// </summary>
+    public void MarkQuestion(string sessionId, bool isAsking)
+    {
+        foreach (var node in Enumerate(Sections))
+        {
+            if (node.Kind is TreeNodeKind.Session or TreeNodeKind.AgentSession
+                && string.Equals(node.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                node.HasQuestion = isAsking;
+            }
+        }
     }
 
     /// <summary>
@@ -2318,6 +2352,9 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         // ended agent-session turn and a receipt another session delivered to a root raise the same one.
         node.IsUnread = plan.Kind is TreeNodeKind.AgentSession or TreeNodeKind.Session
                         && IsSessionUnread?.Invoke(plan.Session?.Id ?? string.Empty) == true;
+        // The question icon is the same kind of state: the shell's approval queue holds it, the row only draws it.
+        node.HasQuestion = plan.Kind is TreeNodeKind.AgentSession or TreeNodeKind.Session
+                           && IsSessionQuestion?.Invoke(plan.Session?.Id ?? string.Empty) == true;
         node.IsActiveSession = plan.Kind is TreeNodeKind.Session or TreeNodeKind.AgentSession
             && string.Equals(node.SessionId, activeSessionId, StringComparison.Ordinal);
         node.IsActiveAgent = node.IsAgent && string.Equals(plan.AgentId, activeAgentId, StringComparison.Ordinal);
