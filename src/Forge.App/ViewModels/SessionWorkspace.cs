@@ -236,6 +236,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// holds without a lock. The window never reopens, so the counter never has to be reset.</summary>
     private int namingRequests;
 
+    /// <summary>
+    /// Naming nudges already sent to each model-spawned child this tab hosts, by child session id. A child runs under this tab's
+    /// runtime rather than its own view, so its budget is kept beside the root's instead of in its own (there is none) - and it is
+    /// per child, because two children running at once must not spend one counter.
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> childNamingRequests = new(StringComparer.Ordinal);
+
     /// <summary>The card of the turn now running (or just ended). The root's usage lands on the card the turn used, not on
     /// whatever <c>Transcript.Current</c> happens to be when the coalescer's Background flush arrives — a quick next
     /// message would otherwise hand the previous turn's tokens to the new card.</summary>
@@ -687,6 +694,18 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>The one line that opens this session's naming window, while it is open (see <see cref="DynamicContext"/>).</summary>
     private string? NamingNudge(string agentId)
     {
+        // A model-spawned child holds set_title too, and its window is opened by the runtime when its run starts: the line asking
+        // for the name rides that child's own requests. It has no existing title to quote back - the store's default names it
+        // after its kind and task.
+        if (!string.Equals(agentId, "root", StringComparison.Ordinal)
+            && runtime?.ChildSessionOf(agentId) is { } childSession
+            && runtime.CanNameSession(childSession))
+        {
+            return childNamingRequests.AddOrUpdate(childSession, 1, static (_, sent) => sent + 1) <= 2
+                ? SessionTitles.Nudge(null)
+                : null;
+        }
+
         if (agentSession is null)
         {
             if (automationTurn
@@ -1107,11 +1126,25 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             {
                 // One runtime hosts the root and its user sessions: a view relabels only its own session (its child's id is
                 // known from the run's start event, before the write).
-                if (!disposed
-                    && (string.Equals(sessionId, SessionId, StringComparison.Ordinal)
-                        || string.Equals(sessionId, Volatile.Read(ref agentNamingSessionId), StringComparison.Ordinal)))
+                if (disposed)
+                {
+                    return;
+                }
+
+                if (string.Equals(sessionId, SessionId, StringComparison.Ordinal)
+                    || string.Equals(sessionId, Volatile.Read(ref agentNamingSessionId), StringComparison.Ordinal))
                 {
                     Rename(title, source);
+                    return;
+                }
+
+                // A model-spawned child's own name: its row, its tab and the tree all read the one display name, so the landed
+                // title goes to the child and the tree replans its agent rows around it.
+                var named = subAgents.FirstOrDefault(agent => string.Equals(agent.ChildSessionId, sessionId, StringComparison.Ordinal));
+                if (named is not null)
+                {
+                    named.NoteTitle(title);
+                    AgentTreeChanged?.Invoke();
                 }
             });
 
@@ -4644,16 +4677,46 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
     public bool CanStop => status == SubAgentStatus.Running && !isStopRequested;
 
     /// <summary>
-    /// The name the tab and the breadcrumb share. A live child's id is Core's kind-prefixed counter ("Worker-3"): it
-    /// already says what it is and stays the word the model resumes it by, so the id alone - the task text moved to the
-    /// tab's and the breadcrumb's hover. A kind Core had to sanitize lost its name in the id, so the kind rides along in
-    /// the kind·id form. A stored row's live id died with the process that issued it and can never be resumed again:
-    /// showing it would be a number that means nothing, so the kind alone names it.
+    /// The name this child's model wrote through <c>set_title</c>; empty until it does. A child names itself exactly like a
+    /// session does - in its own first run, once - and the name rides every readout the row has.
+    /// </summary>
+    private string writtenName = string.Empty;
+
+    /// <summary>
+    /// Applies a name the model wrote for this child. The tab, the breadcrumb, the tree row (through
+    /// <see cref="SnapshotOf"/>) and the finished menu all read <see cref="DisplayName"/>, so one write moves them together.
+    /// </summary>
+    internal void NoteTitle(string title)
+    {
+        if (string.Equals(writtenName, title, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        writtenName = title;
+        OnPropertyChanged(nameof(DisplayName));
+        OnPropertyChanged(nameof(TabTitle));
+        OnPropertyChanged(nameof(BreadcrumbName));
+        OnPropertyChanged(nameof(HistoryName));
+        OnPropertyChanged(nameof(HistoryToolTip));
+    }
+
+    /// <summary>
+    /// The name the tab and the breadcrumb share: the model's own name once it wrote one, else the id Core issued
+    /// ("Worker-3") - which already says what it is and stays the word the model resumes it by, with the task text on the
+    /// hover. A kind Core had to sanitize lost its name in the id, so the kind rides along in the kind·id form. A stored row's
+    /// live id died with the process that issued it and can never be resumed again: showing it would be a number that means
+    /// nothing, so the kind alone names it.
     /// </summary>
     public string DisplayName
     {
         get
         {
+            if (writtenName.Length > 0)
+            {
+                return writtenName;
+            }
+
             // A row replayed from the store now carries the agent id the store kept, so it is named exactly like the tab it
             // was before the restart - the parent can name it again by that same id.
             if (AgentId.Length == 0 || string.Equals(AgentId, ChildSessionId, StringComparison.Ordinal))
@@ -4945,6 +5008,11 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
             FromStoredRow = true,
             Thinking = state?.Model.Thinking,
         };
+        // A name the model wrote before the restart is still this row's name: the store kept it with its source.
+        if (session.TitleSource == SessionTitleSource.Agent)
+        {
+            agent.NoteTitle(session.Title);
+        }
         var at = state?.FinishedAt ?? session.LastActiveAt;
         if (status is { } known)
         {
