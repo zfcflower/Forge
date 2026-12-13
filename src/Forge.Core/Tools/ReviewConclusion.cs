@@ -1,7 +1,7 @@
 namespace Forge.Core.Tools;
 
 /// <summary>
-/// How one <c>request_review</c> ended, as it is recorded (wave W17b). Only a review that actually reached the reviewer is
+/// How one review ended, as it is recorded (wave W17b). Only a review that actually reached the reviewer is
 /// recorded; the argument, change-set and "nothing to review" outcomes are answers to the caller and leave no row, because
 /// no review happened. <see cref="Stopped"/> and <see cref="Failed"/> exist so a stored history never reads as if a review
 /// had approved: neither of them is an approval, exactly like <see cref="ReviewVerdict.Unstructured"/>.
@@ -64,7 +64,7 @@ public sealed record ReviewConclusion(
     DateTimeOffset CreatedAt);
 
 /// <summary>
-/// Where <c>request_review</c> records its conclusions (wave W17b): Core owns the contract, the host application writes the
+/// Where the review pipeline records its conclusions (wave W17b): Core owns the contract, the host application writes the
 /// rows (the same split as <see cref="IReviewChangeSetSource"/>, which reads git for it). Null means the tool records
 /// nothing and behaves exactly as it did before conclusions were stored.
 /// <para>Both members are expected to throw only on cancellation: the tool treats a failing store as "not recorded" and

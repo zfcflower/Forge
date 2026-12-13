@@ -553,7 +553,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
                 BindToTree = true,
                 Context = new ToolContext(Session, "wd"),
                 ParentAgentId = "main",
-                Sink = new Sink(),
+                Sink = NoOpAgentEventSink.Instance,
             },
             ct);
 
@@ -596,7 +596,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
                 BindToTree = true,
                 Context = new ToolContext(Session, "wd"),
                 ParentAgentId = "main",
-                Sink = new Sink(),
+                Sink = NoOpAgentEventSink.Instance,
             },
             ct);
 
@@ -656,13 +656,6 @@ public sealed class ReviewRoundClosingTests : IDisposable
             return new AgentRunResult(text, TokenUsage.Empty, StopReason.EndTurn);
         };
         return scheduler;
-    }
-
-    private sealed class Sink : IAgentEventSink
-    {
-        public void Emit(AgentEvent value)
-        {
-        }
     }
 
     private sealed class FixedProbe(string tree) : IStepChangeProbe

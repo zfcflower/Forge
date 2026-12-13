@@ -84,8 +84,8 @@
 - 失败（钩子拒绝、冲突中、游离 HEAD）不回滚 done：工具结果与 TODO 行显示失败原因并提供“重试提交”；失败后把 index 复位到 HEAD（mixed reset，不动工作区），被拒改动回到未暂存。
 - 晚取消（提交对象与 ref 已存在、只差慢 `post-commit` 钩子）时重读 HEAD，前进了就把新 sha 记到该步骤并报已提交。
 - 同一 worktree 的提交按路径门串行，不同 worktree 并行。
-- 提交成功后若开了“修完提交后自动重评”，把带 `stepId` 的 `request_review` 请求交给该会话（不是第二步提交，用户不会看到第二个回合抢占）。没有“评审方式”开关：谁发起谁评审。
-- **根会话与用户手动开的 Agent 会话都提交自己的路径**：它们共享同一个 worktree，所以提交范围由「会话改动边界」决定——只有自己 `turn_checkpoints` 里各轮改过的路径，`git_commit` 工具、步骤提交与 Git dock 的提交都读这一组路径，根标签上的 dock 也不再是整树；`git commit --only` 语义，别的已暂存内容留在暂存里不进提交；步骤门禁、`request_review` 的变更集与 `git_commit` 工具读同一组路径，别人的改动既不进它的提交也不让它按评审的指纹过期。同一文件也被根改过时，提交带走的是文件现在的字节（一个工作树分不开一个文件）。**模型派生的子 Agent 仍不提交**，改动留在工作树里由根会话的下一次步骤提交带走。Agent 会话没有推送与分支写（`git_sync`/`git_branch`），PR 也只从根会话所在的 Git dock 打开。
+- 提交成功后若开了“修完提交后自动重评”，把带 `review.stepId` 的评审请求（`spawn_agent` 的 Reviewer）交给该会话（不是第二步提交，用户不会看到第二个回合抢占）。没有“评审方式”开关：谁发起谁评审。
+- **根会话与用户手动开的 Agent 会话都提交自己的路径**：它们共享同一个 worktree，所以提交范围由「会话改动边界」决定——只有自己 `turn_checkpoints` 里各轮改过的路径，`git_commit` 工具、步骤提交与 Git dock 的提交都读这一组路径，根标签上的 dock 也不再是整树；`git commit --only` 语义，别的已暂存内容留在暂存里不进提交；步骤门禁、评审的变更集与 `git_commit` 工具读同一组路径，别人的改动既不进它的提交也不让它按评审的指纹过期。同一文件也被根改过时，提交带走的是文件现在的字节（一个工作树分不开一个文件）。**模型派生的子 Agent 仍不提交**，改动留在工作树里由根会话的下一次步骤提交带走。Agent 会话没有推送与分支写（`git_sync`/`git_branch`），PR 也只从根会话所在的 Git dock 打开。
 
 ## 4.6 PR:App 的一次性 `gh`,没有 Agent 工具
 
@@ -125,4 +125,4 @@ Agent 侧的 PR 工作(读 diff、看检查、回评审意见)不走任何 Forge
 - 克隆超时（`projects` 分区，10–3600 秒，默认 120）：总有超时，`ProjectCreationService.CloneTimeout` 直接把秒数交给 git；旧文件里的 0（过去的“不限”）按新默认 120 秒读。
 - 三条项目创建分支（已有文件夹 / 克隆仓库 / 新建项目）共用同一个注册尾；已有文件夹不是仓库时问一句 `git init`。
 
-相关文档：[01-sessions-and-workspaces.md](01-sessions-and-workspaces.md)（worktree 生命周期与移除）、[02-agent-runtime.md](02-agent-runtime.md)（步骤完成门禁与 `request_review`）、[07-workbench-ui.md](07-workbench-ui.md)（文件面板与预览列）、[12-storage-and-data.md](12-storage-and-data.md)（`reviews.db`）。
+相关文档：[01-sessions-and-workspaces.md](01-sessions-and-workspaces.md)（worktree 生命周期与移除）、[02-agent-runtime.md](02-agent-runtime.md)（步骤完成门禁与 `spawn_agent` 的 Reviewer 评审）、[07-workbench-ui.md](07-workbench-ui.md)（文件面板与预览列）、[12-storage-and-data.md](12-storage-and-data.md)（`reviews.db`）。

@@ -9,7 +9,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// <c>request_review</c> starts its Reviewer in the background like <c>spawn_agent</c> does: the call returns while the reviewer
+/// A step review started through <c>spawn_agent</c>'s Reviewer kind runs in the background: the call returns while the reviewer
 /// is still reading, the step it reviews cannot be marked done meanwhile (the gate says the review is still running instead of
 /// "there is no verdict", which would start a second review of the same content), and the verdict is recorded in the ledger
 /// the gate reads when the report lands. What a review leaves behind - the ledger entry, the conclusion, the pending mark - is
@@ -38,7 +38,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         var ledger = new StepReviewLedger();
         var probe = new FixedProbe("T1");
         var gate = new StepGate(ledger, probe);
-        var tool = new RequestReviewTool(new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe));
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe));
 
         var started = await Review(tool, step.Id, ct);
 
@@ -113,7 +113,7 @@ public sealed class ReviewBackgroundTests : IDisposable
             null,
             new AgentOptions { MaxSubAgentDepth = 2 });
         var ledger = new StepReviewLedger();
-        var tool = new RequestReviewTool(new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger));
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger));
 
         var result = await Review(tool, step.Id, ct);
 
@@ -133,7 +133,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         var scheduler = Scheduler(reply);
         var ledger = new StepReviewLedger();
         var probe = new FixedProbe("T1");
-        var tool = new RequestReviewTool(new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe));
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe));
         var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
         scheduler.BackgroundReports = report =>
         {
@@ -163,7 +163,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         var ledger = new StepReviewLedger();
         var probe = new MutableProbe("T1");
         var gate = new StepGate(ledger, probe);
-        var tool = new RequestReviewTool(new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe));
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe));
         var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         scheduler.BackgroundReports = _ =>
         {
@@ -180,7 +180,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         Assert.False(refused.Allowed);
         Assert.Contains("its review is still running", refused.Reason, StringComparison.Ordinal);
         Assert.Contains("changed since", refused.NextStep, StringComparison.Ordinal);
-        Assert.Contains("request_review", refused.NextStep, StringComparison.Ordinal);
+        Assert.Contains("spawn_agent", refused.NextStep, StringComparison.Ordinal);
 
         reply.SetResult("verdict: approve");
         await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
@@ -197,7 +197,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         var ledger = new StepReviewLedger();
         var probe = new FixedProbe("T1");
         var gate = new StepGate(ledger, probe);
-        var tool = new RequestReviewTool(new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe));
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe));
         var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
         scheduler.BackgroundReports = report =>
         {
@@ -235,14 +235,14 @@ public sealed class ReviewBackgroundTests : IDisposable
             reported.TrySetResult();
             return ValueTask.CompletedTask;
         };
-        var tool = new RequestReviewTool(new ReviewRunner(scheduler, new ChangeSets(), todos));
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos));
 
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
         Assert.NotNull(permit);
-        using var scope = AgentScope.Enter(new Sink(), "main", permit!);
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
         var started = await tool.InvokeAsync(
-            new ToolCall("r1", RequestReviewTool.Name, """{"stepId":null,"intent":"Check change","base":null,"paths":null,"focus":null}"""),
+            new ToolCall("r1", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check change","review":{"stepId":null,"base":null,"paths":null,"focus":null}}"""),
             new ToolContext(Session, dir) { AgentId = "main" },
             ct);
 
@@ -252,16 +252,19 @@ public sealed class ReviewBackgroundTests : IDisposable
         await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
     }
 
-    private static async Task<ToolResult> Review(RequestReviewTool tool, string stepId, CancellationToken ct)
+    private static SpawnAgentTool Tool(SubAgentScheduler scheduler, ReviewRunner runner) =>
+        new(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, reviewArguments: true);
+
+    private static async Task<ToolResult> Review(SpawnAgentTool tool, string stepId, CancellationToken ct)
     {
         // One permit for the parent turn and one for the background reviewer: the parent keeps its own while the child runs.
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
         Assert.NotNull(permit);
-        using var scope = AgentScope.Enter(new Sink(), "main", permit!);
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
         var context = new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" };
         return await tool.InvokeAsync(
-            new ToolCall("review", RequestReviewTool.Name, $$"""{"stepId":"{{stepId}}"}"""),
+            new ToolCall("review", SpawnAgentTool.Name, "{\"kind\":\"Reviewer\",\"task\":\"Finish the badge fix\",\"review\":{\"stepId\":\"" + stepId + "\"}}"),
             context,
             ct);
     }
@@ -283,13 +286,6 @@ public sealed class ReviewBackgroundTests : IDisposable
             return new AgentRunResult(text, TokenUsage.Empty, StopReason.EndTurn);
         };
         return scheduler;
-    }
-
-    private sealed class Sink : IAgentEventSink
-    {
-        public void Emit(AgentEvent value)
-        {
-        }
     }
 
     /// <summary>A worktree with one uncommitted change, whose fingerprint is fixed so a verdict can be bound to it.</summary>

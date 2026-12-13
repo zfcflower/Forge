@@ -13,7 +13,7 @@ Subject: the test suite, never product behavior. Find untested contracts, prove 
 
 ## Hard constraints
 
-- **No observable behavior changes.** Behavior-preserving refactors needed for testability stay in scope (through `todo` + `request_review`); any confirmed product defect ends this workflow and hands off to `brainstorming` with the failing test as evidence.
+- **No observable behavior changes.** Behavior-preserving refactors needed for testability stay in scope (through `todo` + the Reviewer step review); any confirmed product defect ends this workflow and hands off to `brainstorming` with the failing test as evidence.
 - **No new tooling.** Never add test frameworks, runners, packages, linters, or coverage tools. Use only the repository's existing test command.
 - **No vanity metrics.** Never report coverage percentages or mutation scores; report concrete contract gaps and the tests closing them.
 - **No workspace mutation for probes.** Never edit the session's workspace to run a probe; use a sibling git worktree and remove it afterwards.
@@ -54,8 +54,8 @@ If the project cannot build or tests cannot run in isolation, skip probes and la
 
 - Write one focused test per gap group, matching repository framework, assertions, fixtures, and existing property-test libraries.
 - Derive expected values from specs, docs, hand calculation, or an independent model — **never** from current code output.
-- Execute edits through `todo` steps and `request_review` like any other code change.
-- When confirmed gaps span disjoint test files, spawn one `Worker` per independent file in parallel inside the `todo` step (have concurrent Workers skip shared full builds/tests that contend on build outputs), wait for every report, and verify the combined run before `request_review`.
+- Execute edits through `todo` steps and the Reviewer step review like any other code change.
+- When confirmed gaps span disjoint test files, spawn one `Worker` per independent file in parallel inside the `todo` step (have concurrent Workers skip shared full builds/tests that contend on build outputs), wait for every report, and verify the combined run before the step review.
 
 ## 5. Stop conditions (exactly one)
 

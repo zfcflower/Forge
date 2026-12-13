@@ -15,7 +15,7 @@ namespace Forge.App.Agents;
 /// <c>SessionToolCallRouter.ApproveAsync</c> like a direct one, so the surface is no approval bypass. Not candidates: the git
 /// write tools, the extension authoring tools, and the harness's own tools (the retrieval tools,
 /// <c>ask_user</c>, <c>todo</c>, <c>set_title</c>, <c>skill</c>, <c>models</c>, <c>spawn_agent</c> and its controls,
-/// <c>message_session</c>, <c>request_review</c>, the spec tools), which stay direct calls.
+/// <c>message_session</c>, the spec tools), which stay direct calls.
 /// </para>
 /// <para>
 /// The plugin tools are taken wholesale, write and execute ones included, which is the behaviour scripts already had: a

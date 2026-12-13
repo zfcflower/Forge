@@ -33,7 +33,7 @@ public sealed record ReviewRunResult(
 /// <summary>
 /// One review a caller has already settled: what it is about, which change set to read, whose report it is and where the
 /// reviewer's events go. The runner adds what its callers must not each decide (the delta base, the worktree fingerprint, the
-/// ledger's pending mark), so <c>request_review</c> and the host's starter cannot drift apart.
+/// ledger's pending mark), so a model's review and the host's starter cannot drift apart.
 /// </summary>
 public sealed record ReviewRunRequest
 {
@@ -66,14 +66,21 @@ public sealed record ReviewRunRequest
     /// started at all - so a caller that allows one review per working directory can release its slot. Null counts nothing.
     /// </summary>
     public Action? OnEnded { get; init; }
+
+    /// <summary>
+    /// The model and thinking step this one review runs on, when its caller names one (a <c>spawn_agent</c> override). Null
+    /// keeps the Reviewer kind's definition, which the scheduler resolves from the host's current definitions - so a settings
+    /// change reaches the next review without a rebuild. A review with an override never reuses an earlier reviewer.
+    /// </summary>
+    public ModelSettings? Model { get; init; }
 }
 
 /// <summary>
 /// One review from change set to verdict, beyond what its caller settles: renders the package, starts the read-only
 /// <c>Reviewer</c> in the background, and when the report arrives parses it, stores the findings, records the ledger entry and
-/// the conclusion, and hands the parent a shaped report. It is the same run whether a model asked for it (<c>request_review</c>)
-/// or a person did (the host's <c>StartReviewAsync</c>) - the difference stays in the callers, which is what keeps one review
-/// tool from growing a second, slightly different copy of this.
+/// the conclusion, and hands the parent a shaped report. It is the same run whether a model asked for it (<c>spawn_agent</c>'s
+/// Reviewer kind) or a person did (the host's starter) - the difference stays in the callers, which is what keeps the review
+/// entry from growing a second, slightly different copy of this.
 /// <para>A review started from a tool call belongs to the session's background, not to the turn: nothing here is linked to the
 /// caller's token once the reviewer is read, and the report arrives through
 /// <see cref="SubAgentScheduler.BackgroundReports"/> whenever the reviewer ends.</para>
@@ -146,14 +153,13 @@ public sealed class ReviewRunner
 
     /// <summary>
     /// The request a review of the session's current work runs with: the branch plus the uncommitted tree, no step, so no
-    /// ledger entry and no gate to answer. It is the one construction path both model-facing ways of starting such a
-    /// review share - <c>request_review</c> without <c>stepId</c> and a <c>spawn_agent</c> that names the reviewer kind -
-    /// so the two cannot drift into reading different change sets or recording different conclusions.
+    /// ledger entry and no gate to answer. <c>spawn_agent</c> builds it when its Reviewer kind carries no <c>review.stepId</c>,
+    /// so a model's branch review reads one change set through one construction path.
     /// </summary>
     /// <param name="context">The session asking for the review; the change set is read in its working directory.</param>
     /// <param name="parentAgentId">The agent the reviewer is spawned under, which is what its report names as the parent.</param>
     /// <param name="sink">Fallback destination of the reviewer's events; the host's session seam takes them first when it has one.</param>
-    /// <param name="intent">What the change is supposed to do: the tool's <c>intent</c> argument, or the task text a spawn handed over.</param>
+    /// <param name="intent">What the change is supposed to do: the tool's <c>task</c> argument.</param>
     /// <param name="focus">What the caller wants concentrated on; null leaves the reviewer undirected.</param>
     /// <param name="againstBase">Commit or ref to review against; null means the repository's default branch.</param>
     /// <param name="paths">Limits the change set to these paths; null or empty means the whole change set.</param>
@@ -182,7 +188,7 @@ public sealed class ReviewRunner
             },
             Step = null,
             // A review without a step binds nothing: there is no gate to answer, so the worktree fingerprint the step
-            // path takes would be a probe nobody reads. This is the binding rule of request_review's no-step path.
+            // path takes would be a probe nobody reads.
             BindToTree = false,
             Context = context,
             ParentAgentId = parentAgentId,
@@ -191,9 +197,56 @@ public sealed class ReviewRunner
     }
 
     /// <summary>
+    /// The request a review of one checklist step runs with: the step's own commit when it has one, otherwise the branch
+    /// plus the uncommitted tree, with the step itself so the runner reserves its pending mark, reads the delta since the
+    /// last review and records the verdict the completion gate reads. <paramref name="paths"/> narrows the change set and
+    /// therefore drops the worktree binding: a review that saw part of the tree cannot certify all of it.
+    /// </summary>
+    /// <param name="context">The session asking for the review; the change set is read in its working directory.</param>
+    /// <param name="parentAgentId">The agent the reviewer is spawned under, which is what its report names as the parent.</param>
+    /// <param name="sink">Fallback destination of the reviewer's events; the host's session seam takes them first when it has one.</param>
+    /// <param name="step">The checklist step being reviewed; its id keys the ledger entry and the findings.</param>
+    /// <param name="intent">What the caller says the step is supposed to do; null falls back to the step's title.</param>
+    /// <param name="focus">What the caller wants concentrated on; null leaves the reviewer undirected.</param>
+    /// <param name="paths">Limits the change set to these paths; null or empty means the whole step change set.</param>
+    public static ReviewRunRequest StepReview(
+        ToolContext context,
+        string parentAgentId,
+        IAgentEventSink sink,
+        TodoItem step,
+        string? intent = null,
+        string? focus = null,
+        IReadOnlyList<string>? paths = null)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentException.ThrowIfNullOrWhiteSpace(parentAgentId);
+        ArgumentNullException.ThrowIfNull(sink);
+        ArgumentNullException.ThrowIfNull(step);
+        var narrowed = paths ?? [];
+        return new ReviewRunRequest
+        {
+            Brief = StepBrief(step, focus, intent),
+            ChangeSet = new ReviewChangeSetRequest
+            {
+                WorkingDirectory = context.WorkingDirectory,
+                SessionId = context.SessionId,
+                Commit = step.CommitId,
+                Paths = narrowed,
+            },
+            Step = step,
+            // Only a review of the whole worktree can certify it: a path-filtered review saw part of the content, so its
+            // verdict carries no fingerprint and the completion gate never accepts it.
+            BindToTree = narrowed.Count == 0,
+            Context = context,
+            ParentAgentId = parentAgentId,
+            Sink = sink,
+        };
+    }
+
+    /// <summary>
     /// The line a model reads while a review it started runs: which reviewer is reading what, that the verdict arrives
-    /// later as a session-reply message, and how to stop it. One text for both ways a model starts a review, so neither
-    /// caller's wording can drift from the other's; the step's own two lines stay with the caller that knows the step.
+    /// later as a session-reply message, and how to stop it. The step's own two lines are appended by the caller that knows
+    /// the step.
     /// </summary>
     public string StartText(ReviewRunResult started, TodoItem? step)
     {
@@ -343,6 +396,8 @@ public sealed class ReviewRunner
                         request.ParentAgentId,
                         shapeReport: outcome => ReviewReportAsync(
                             context, request.Step, changeSet, package, tree, token, outcome, ended),
+
+                        model: request.Model,
 
                         // The slot goes back on the scheduler's own completion path too: a run cancelled before it shaped a
                         // report never reaches the hook above, and a caller counting "one review per directory" would sit on a

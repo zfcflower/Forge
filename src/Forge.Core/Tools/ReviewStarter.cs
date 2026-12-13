@@ -59,7 +59,7 @@ public sealed record ReviewStartResult(
 
 /// <summary>
 /// Starting a review of one checklist step from outside an agent turn: what the review panel's "review this step" needs, and
-/// what an automatic re-review after a fix runs. It runs the same <see cref="ReviewRunner"/> <c>request_review</c> runs, so the
+/// what an automatic re-review after a fix runs. It runs the same <see cref="ReviewRunner"/> a model's Reviewer spawn runs, so the
 /// package, the verdict, the findings and the ledger entry are the ones a review started by a model leaves behind; only the
 /// caller differs - and the report lands in the session as a reply message instead of in a tool result.
 /// </summary>
@@ -86,7 +86,7 @@ public interface IReviewStarter
 /// because no agent asked. The reviewer's events therefore have no turn channel: the scheduler routes a background child to the
 /// session seam (<c>AgentHostOptions.SessionEvents</c>) when the host has one, which is what the window watches, and the sink
 /// handed over below is only the fallback nobody reaches on such a host.</para>
-/// <para>"One at a time" is counted per working directory, in memory, and only for reviews started here: <c>request_review</c>
+/// <para>"One at a time" is counted per working directory, in memory, and only for reviews started here: a model's Reviewer
 /// has its own pending mark and gate, and a model asking twice is the gate's business, not this count's. The count is released
 /// by the runner the moment a review is over (its report shaped, or it never started), so a review that ends never blocks the
 /// next one - and a process that dies loses the count with the reviews it stood for.</para>
@@ -97,7 +97,7 @@ public sealed class ReviewStarter : IReviewStarter
     private readonly SubAgentScheduler scheduler;
     private readonly ConcurrentDictionary<string, int> running;
 
-    /// <param name="runner">The one review pipeline <c>request_review</c> uses too.</param>
+    /// <param name="runner">The one review pipeline a model's Reviewer spawn uses too.</param>
     /// <param name="scheduler">Names the agent a review's report is filed under (its own session's, or the root's).</param>
     public ReviewStarter(ReviewRunner runner, SubAgentScheduler scheduler)
     {

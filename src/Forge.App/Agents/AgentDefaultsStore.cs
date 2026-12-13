@@ -195,7 +195,17 @@ internal sealed class AgentDefaultsStore
                 defaults[agentId] = normalized;
             }
         }
+
+        // Outside the lock, so a subscriber that reads the store back cannot deadlock; a save is rare enough that the event's
+        // cost never touches a model request.
+        Changed?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>
+    /// Raised after a saved entry became the map's current value: the app re-applies agent models to the live hosts, so the next
+    /// spawn or review of an open session uses what the settings page just saved.
+    /// </summary>
+    public event EventHandler? Changed;
 
     /// <summary>
     /// The model settings an agent runs with: its own entry, else the Worker's, else the first model of the first connected

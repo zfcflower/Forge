@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Text;
 using Forge.App.Prerequisites;
 using Forge.App.Services;
 using Xunit;
@@ -59,12 +60,24 @@ public sealed class DependencyCatalogTests : IDisposable
         Assert.Equal("11.0.0", snapshot.Runtime("win-x64")!.Version);
     }
 
+    /// <summary>
+    /// The dependency catalog compiled into this build must be a schema-1 catalog. <see cref="DependencySource.Snapshot"/> logs a
+    /// warning and degrades to an empty catalog when it is missing or unparsable, so no assertion on its result can see the
+    /// defect - this reads the embedded bytes and runs the same parser, which is the only place a broken build input fails.
+    /// </summary>
     [Fact]
-    public void The_snapshot_shipped_in_the_app_parses()
+    public void The_snapshot_shipped_in_the_app_parses_as_a_catalog()
     {
-        var snapshot = DependencySource.Snapshot();
+        var assembly = typeof(DependencySource).Assembly;
+        var name = Assert.Single(
+            assembly.GetManifestResourceNames(),
+            static resource => resource.EndsWith("deps.snapshot.json", StringComparison.Ordinal));
+        var resource = assembly.GetManifestResourceStream(name);
+        Assert.NotNull(resource);
+        using var reader = new StreamReader(resource, Encoding.UTF8);
 
-        Assert.NotNull(snapshot);
+        // Parse enforces the file's shape: an invalid JSON document, a missing schema, or any version but 1 comes back null.
+        Assert.NotNull(DependencyCatalog.Parse(reader.ReadToEnd()));
     }
 
     [Fact]

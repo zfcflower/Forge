@@ -591,8 +591,8 @@ internal sealed class AppPreferences : ObservableObject
     /// is built, so a change applies to the next host and never rewrites a cached prefix mid-turn.
     /// </summary>
     /// <summary>
-    /// Whether the agent is offered <c>request_review</c> (it may start an independent review on its own). Read when a
-    /// session's agent host is built; without the tool the step gate below cannot exist either.
+    /// Whether the agent is offered the review arguments of <c>spawn_agent</c> (it may start an independent review on its
+    /// own). Read when a session's agent host is built; without them the step gate below cannot exist either.
     /// </summary>
     public bool ReviewToolEnabled { get => reviewToolEnabled; set => Set(ref reviewToolEnabled, value); }
 
@@ -699,28 +699,28 @@ internal sealed class AppPreferences : ObservableObject
         set => Set(ref filesImagePreviewMaxMegabytes, Math.Clamp(value, MinFilesImagePreviewMaxMegabytes, MaxFilesImagePreviewMaxMegabytes));
     }
 
-    /// <summary>Characters of diff a review package carries before it cuts and says so (request_review; read for each review). Clamped to [<see cref="MinGitReviewDiffMaxChars"/>, <see cref="MaxGitReviewDiffMaxChars"/>].</summary>
+    /// <summary>Characters of diff a review package carries before it cuts and says so (the review package; read for each review). Clamped to [<see cref="MinGitReviewDiffMaxChars"/>, <see cref="MaxGitReviewDiffMaxChars"/>].</summary>
     public int GitReviewDiffMaxChars
     {
         get => gitReviewDiffMaxChars;
         set => Set(ref gitReviewDiffMaxChars, Math.Clamp(value, MinGitReviewDiffMaxChars, MaxGitReviewDiffMaxChars));
     }
 
-    /// <summary>Commit lines a review package lists (request_review; read for each review). Clamped to [<see cref="MinGitReviewMaxCommits"/>, <see cref="MaxGitReviewMaxCommits"/>].</summary>
+    /// <summary>Commit lines a review package lists (the review package; read for each review). Clamped to [<see cref="MinGitReviewMaxCommits"/>, <see cref="MaxGitReviewMaxCommits"/>].</summary>
     public int GitReviewMaxCommits
     {
         get => gitReviewMaxCommits;
         set => Set(ref gitReviewMaxCommits, Math.Clamp(value, MinGitReviewMaxCommits, MaxGitReviewMaxCommits));
     }
 
-    /// <summary>File lines a review package lists (request_review; read for each review). Clamped to [<see cref="MinGitReviewMaxFiles"/>, <see cref="MaxGitReviewMaxFiles"/>].</summary>
+    /// <summary>File lines a review package lists (the review package; read for each review). Clamped to [<see cref="MinGitReviewMaxFiles"/>, <see cref="MaxGitReviewMaxFiles"/>].</summary>
     public int GitReviewMaxFiles
     {
         get => gitReviewMaxFiles;
         set => Set(ref gitReviewMaxFiles, Math.Clamp(value, MinGitReviewMaxFiles, MaxGitReviewMaxFiles));
     }
 
-    /// <summary>Characters kept of each intent, step text, focus, commit subject and the narrowed-to path list in a review package (request_review; read for each review). Clamped to [<see cref="MinGitReviewFieldMaxChars"/>, <see cref="MaxGitReviewFieldMaxChars"/>].</summary>
+    /// <summary>Characters kept of each intent, step text, focus, commit subject and the narrowed-to path list in a review package (the review package; read for each review). Clamped to [<see cref="MinGitReviewFieldMaxChars"/>, <see cref="MaxGitReviewFieldMaxChars"/>].</summary>
     public int GitReviewFieldMaxChars
     {
         get => gitReviewFieldMaxChars;

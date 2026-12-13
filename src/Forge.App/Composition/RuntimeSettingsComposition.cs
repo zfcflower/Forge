@@ -33,6 +33,14 @@ internal static class RuntimeSettingsComposition
             }
         };
 
+        // A saved agent default (its model or thinking step) reaches the next spawn or review of every open session now: the
+        // pipeline re-reads it, so an already-built host does not keep the model it was built with. A host built later reads the
+        // current value anyway, and a child already running keeps the model it started with.
+        if (composition.AgentDefaultsStore is { } agentDefaults)
+        {
+            agentDefaults.Changed += (_, _) => composition.Runtimes.RefreshAgentModels();
+        }
+
         // The model defaults (context window, compaction, per-agent models) moved here from the provider page: none of the
         // three describes a provider, and the agent rows name a model of any connected one.
         var modelDefaults = new ModelDefaultsSettingsViewModel(
