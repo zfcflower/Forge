@@ -4519,6 +4519,12 @@ Try again once it is idle.</value>
   <data name="notifications.title.approval" feature="notifications" xml:space="preserve">
     <value>Waiting for your approval</value>
   </data>
+  <data name="notifications.title.turnDone" feature="notifications" xml:space="preserve">
+    <value>Turn finished</value>
+  </data>
+  <data name="notifications.body.turnDone" feature="notifications" xml:space="preserve">
+    <value>{0} · this turn has ended</value>
+  </data>
   <data name="notifications.title.turnFailed" feature="notifications" xml:space="preserve">
     <value>Turn failed</value>
   </data>

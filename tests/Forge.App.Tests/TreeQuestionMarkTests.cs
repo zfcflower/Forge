@@ -87,7 +87,7 @@ public sealed class TreeQuestionMarkTests
                 var title = Assert.Single(
                     askingRow.GetVisualDescendants().OfType<TextBlock>(),
                     block => block.Text == SessionRows(tree)[asking.Id].Title
-                             && Grid.GetColumn(block) == 1
+                             && Grid.GetColumn(block) == 2
                              && block.IsEffectivelyVisible);
                 var iconRight = askingIcon.TranslatePoint(new Point(askingIcon.Bounds.Width, 0), list)!.Value.X;
                 var titleLeft = title.TranslatePoint(default, list)!.Value.X;

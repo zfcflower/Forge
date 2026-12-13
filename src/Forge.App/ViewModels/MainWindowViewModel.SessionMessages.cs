@@ -389,31 +389,16 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             // A tab that is not open is opened first (through the delivery path's own rule: Active only, the session the user is
             // looking at put back in front) and then takes the same route, so a background child's report becomes a visible new
             // turn of the session that sent the work instead of a row nobody is told about.
-            // Whether the user is looking at the transcript this reply lands in, read before the delivery may open and
-            // activate the initiator's tab. With no tab yet, the open leaves that tab in front exactly when nobody was in
-            // front to put back; otherwise the session the user is in returns and the reply lands behind it.
-            var shownBefore = ActiveSession is null;
-            if (sessions.TryGetValue(initiatorSessionId, out var initiator))
-            {
-                shownBefore = IsOnScreen(initiator);
-            }
-
             await DeliverReceiptAsync(
                     initiatorSessionId,
                     text,
                     fromSessionId,
                     id => sessions.TryGetValue(id, out var open) ? open : null,
                     FindOrOpenSessionForDeliveryAsync,
-                    row =>
-                    {
-                        // A reply that landed in a transcript the user is not looking at carries the unread mark; the one
-                        // on screen needs nothing - the transcript it went into is right there.
-                        if (!shownBefore)
-                        {
-                            row.HasUnread = true;
-                            SetSessionUnread(row.SessionId, unread: true);
-                        }
-                    },
+                    // A landed reply raises no mark of its own: the unread mark belongs to a whole turn's end, and a
+                    // background child's report is one part of the turn that sent it - that turn marks its own end, so a
+                    // receipt arriving mid-turn must not light the row while the work it reports on is still running.
+                    _ => { },
                     // No tab this window can open (archived, removed, unreadable, or a window already closing): the row in the store
                     // is what a later reopen replays as the receipt it is. A store that refuses it throws, and the messenger keeps the
                     // receipt itself - that is the one outcome where answering "kept" would lose it for good.

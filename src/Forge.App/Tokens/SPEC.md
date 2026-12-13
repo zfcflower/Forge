@@ -98,8 +98,9 @@ parent: forge-app
 | `StatusErrorBrush` | `#AD0707` | `#F48771` | 失败、危险操作、删除 |
 | `StatusInfoBrush` | `#0F5FA8` | `#5FB3D9` | 提示、information 级诊断 |
 | `AccentWarmBrush` | `#9E6208` | `#D9A65A` | 暖色强调:自动化入口的闪电图标 |
+| `StatusUnreadBrush` | `#7A3FD4` | `#C4A0FF` | 未读:会话整轮结束时用户不在看它,树行名称前的圆点 |
 
-四种状态色彼此独立,不借品牌色表达状态。“已停止”这类中性偏负面的状态用 `StatusWarningBrush`(白底 6.24:1),不用 `AccentWarmBrush`。`StatusInfoBrush` 取与品牌同色系的 `#0F5FA8`,不引第二套蓝。
+四种状态色彼此独立,不借品牌色表达状态。`StatusUnreadBrush` 是第五种颜色、只属于「未读」这一件事:它既不表示这一轮的结局,也不借品牌色——未读不是运行状态。“已停止”这类中性偏负面的状态用 `StatusWarningBrush`(白底 6.24:1),不用 `AccentWarmBrush`。`StatusInfoBrush` 取与品牌同色系的 `#0F5FA8`,不引第二套蓝。
 
 ### 交互色
 

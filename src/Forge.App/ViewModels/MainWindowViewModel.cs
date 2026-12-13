@@ -2513,6 +2513,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     private void OnTurnCompleted(SessionWorkspaceViewModel session)
     {
         SetTreeRunning(session.SessionId, false);
+        NoteTurnEndedForReader(session);
         NotifyAutomationsTurnCompleted(session);
         if (!openTabs.Contains(session.SessionId))
         {
@@ -2524,6 +2525,28 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         HeapReadout.Row("turn-completed");
         HeapSettle.OnQuietMoment("turn-completed");
         _ = RefreshAfterTurnAsync(session);
+    }
+
+    /// <summary>
+    /// A session's whole turn ended. If the user was not looking at that transcript, the row carries the unread mark and one
+    /// toast says the answer is waiting - the turn is the unit both belong to: a sub-agent finishing, a receipt landing or any
+    /// other part of a running turn raises neither. A turn that failed or was stopped is left alone: its reason already
+    /// arrived as its own red notification, and there is no answer to read.
+    /// </summary>
+    private void NoteTurnEndedForReader(SessionWorkspaceViewModel session)
+    {
+        if (session.LastTurnFailed || IsOnScreen(session))
+        {
+            return;
+        }
+
+        session.HasUnread = true;
+        SetSessionUnread(session.SessionId, unread: true);
+        composition.Notifications.Notify(
+            NotificationLevel.Success,
+            NotificationsStrings.NotificationsTitleTurnDoneText(),
+            NotificationsStrings.NotificationsBodyTurnDoneText(session.Title),
+            "turn-done:" + session.SessionId);
     }
 
     /// <summary>A tab closed while its turn ran keeps running; once the turn ends nothing references it any more.</summary>
