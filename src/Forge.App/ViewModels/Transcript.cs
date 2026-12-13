@@ -158,56 +158,12 @@ internal sealed class UserMessageViewModel : TranscriptItemViewModel, ICopyableT
         + (GapSincePrevious is { } gap ? SessionStrings.TurnUserGap(TextFormat.Elapsed(gap)) + " · " : string.Empty)
         + Time;
 
-    /// <summary>
-    /// The turn this message opened, when the transcript shows a sub-agent's rounds. Such a round has no header row of its
-    /// own, so the task bubble that opened it carries the round's model line: the model that ran it and its live clock.
-    /// A main-session message stays null - its round's numbers belong to the round-end row, and its meta line already names
-    /// the round.
-    /// </summary>
-    private TurnCardViewModel? turn;
-
-    /// <summary>Hangs this message on the turn it opened; only a sub-agent transcript calls it, when the round's card begins.</summary>
-    internal void AttachTurn(TurnCardViewModel card)
-    {
-        turn = card;
-        RefreshTurnHeader();
-    }
-
-    /// <summary>True for the message row of a sub-agent round: that row draws the round's model line above the bubble.</summary>
-    public bool HasTurnHeader => turn is not null;
-
-    /// <summary>
-    /// <c>probe/kimi-k2:high · 运行中 1m 20s</c>: the model running this round and how long it has been running, above the
-    /// task bubble. The reference is the round-end row's own (provider/model:effort, whichever half is unknown left out), and
-    /// the clock is the round's wall clock - live while it runs, frozen at the time the round took once it ends.
-    /// </summary>
-    public string TurnHeader => turn is null
-        ? string.Empty
-        : SessionStrings.TurnHeaderLine(
-            turn.DividerModelText,
-            turn.TurnClock is { } clock ? TextFormat.Elapsed(clock) : TextFormat.None,
-            turn.IsRunning);
-
-    /// <summary>Lets the model line re-read the card: the model arrived, the clock ticked, or the round ended.</summary>
-    internal void RefreshTurnHeader()
-    {
-        // A main-session message never carries the line: nothing to re-read, so the root's turns pay no notifications here.
-        if (turn is null)
-        {
-            return;
-        }
-
-        OnPropertyChanged(nameof(HasTurnHeader));
-        OnPropertyChanged(nameof(TurnHeader));
-    }
-
     string ICopyableText.CopyText => Text;
 
     public override void RefreshText()
     {
         OnPropertyChanged(nameof(RoundText));
         OnPropertyChanged(nameof(MetaText));
-        RefreshTurnHeader();
         foreach (var file in Files)
         {
             file.RefreshText();
@@ -918,7 +874,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         modelName = model;
         effort = level;
         dividerRow?.RefreshText();
-        RefreshTurnHeader();
+        Owner?.RoundHeaderChanged();
     }
 
     /// <summary>Adds what one <c>AgentTurnCompleted</c> streamed since the previous one (the event carries the instance's
@@ -1022,7 +978,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         effort ??= metric.Effort;
         seededError ??= metric.Error;
         dividerRow?.RefreshText();
-        RefreshTurnHeader();
+        Owner?.RoundHeaderChanged();
     }
 
     /// <summary>
@@ -1246,7 +1202,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         Owner?.FootnoteChanged(this);
         Owner?.DividerChanged(this);
         RefreshRetry();
-        RefreshTurnHeader();
+        Owner?.RoundHeaderChanged();
         NotifyWorking();
         foreach (var row in toolRows.Values)
         {
@@ -1289,15 +1245,12 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         }
     }
 
-    /// <summary>Lets the model line above this round's task bubble re-read the card; a message row without one ignores it.</summary>
-    internal void RefreshTurnHeader() => UserMessage?.RefreshTurnHeader();
-
     /// <summary>The one-second clock of a running round's model line: a finished round stops re-reading its frozen time.</summary>
     internal void TickTurnClock()
     {
         if (isRunning)
         {
-            RefreshTurnHeader();
+            Owner?.RoundHeaderChanged();
         }
     }
 
@@ -1693,6 +1646,28 @@ internal sealed class TranscriptViewModel : ObservableObject
     internal void TickTurnClock() => current?.TickTurnClock();
 
     /// <summary>
+    /// <c>probe/kimi-k2:high · 运行中 1m 20s</c>: the model running the round this transcript is on, and that round's own clock.
+    /// It is the line a sub-agent round used to draw above its task bubble; the sub-agent panel now draws it in the floating
+    /// status row instead, so the transcript owns the text and the panel only shows it. Empty until a round exists.
+    /// </summary>
+    internal string RoundHeader => current is { } card
+        ? SessionStrings.TurnHeaderLine(
+            card.DividerModelText,
+            card.TurnClock is { } clock ? TextFormat.Elapsed(clock) : TextFormat.None,
+            card.IsRunning)
+        : string.Empty;
+
+    /// <summary>True once a round exists, so the status row knows whether the left half of it has anything to say.</summary>
+    internal bool HasRoundHeader => current is not null;
+
+    /// <summary>Lets the status row re-read the model line: a round began or ended, the model arrived, or the clock ticked.</summary>
+    internal void RoundHeaderChanged()
+    {
+        OnPropertyChanged(nameof(RoundHeader));
+        OnPropertyChanged(nameof(HasRoundHeader));
+    }
+
+    /// <summary>
     /// Formats a turn's cost for the divider tooltip, or null when it cannot be priced. The transcript owns no pricing:
     /// the session plugs its model-metadata lookup in when it opens the session, and a transcript without one shows "—".
     /// </summary>
@@ -1802,6 +1777,8 @@ internal sealed class TranscriptViewModel : ObservableObject
 
         current = card;
         card.Owner = this;
+        // A new round is what the panel's status row names: its model and its clock start here.
+        RoundHeaderChanged();
 
         // The turn that was current until now stopped being retryable the moment a newer one started; its button and
         // retained prompt payload go with it, and nothing else will touch that row again.
@@ -1824,12 +1801,6 @@ internal sealed class TranscriptViewModel : ObservableObject
         {
             pendingUserMessage = null;
             card.UserMessage = user;
-            // A sub-agent's round draws no header row of its own: the task bubble that opened it carries the round's model
-            // line instead. A main-session message stays unattached - its round-end row already says what ran it.
-            if (CollapseOlderTurns)
-            {
-                user.AttachTurn(card);
-            }
         }
 
         items.Add(card);

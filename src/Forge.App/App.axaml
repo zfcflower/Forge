@@ -231,15 +231,6 @@
       <Grid ColumnDefinitions="Auto,*">
         <views:TimelineGutter Kind="User" />
         <StackPanel Grid.Column="1" Margin="0,4,0,10" HorizontalAlignment="Left" Spacing="2">
-        <!-- A sub-agent round has no header row: the task bubble that opened it carries the round's model line instead -
-             which model runs it and how long it has been running (frozen at the time it took once the round ends). Only
-             these rows are attached to a turn, so a main-session message never draws the line. -->
-        <TextBlock Classes="caption"
-                   Margin="0,0,0,2"
-                   IsVisible="{Binding HasTurnHeader}"
-                   TextTrimming="CharacterEllipsis"
-                   Text="{Binding TurnHeader}"
-                   AutomationProperties.AutomationId="turn-header" />
         <!-- Attached images: small thumbnails above the bubble, aligned with it. -->
         <ItemsControl ItemsSource="{Binding Images}"
                       IsVisible="{Binding HasImages}"
