@@ -188,6 +188,26 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
     }
 
     /// <summary>
+    /// The sentence a tool answers with when the request it was about to send is one its server never declared. An undeclared
+    /// capability comes back from the client as an empty result, and rendering that as the answer tells the model the file
+    /// declares no symbols, this place has no definition, nothing uses this name — a false statement about the code, where the
+    /// truth is a statement about the server. One helper, so the five tools cannot each invent a wording.
+    /// </summary>
+    /// <param name="session">The session that was about to be asked; its language names whose server this is.</param>
+    /// <param name="capability">The protocol method, spelled as <c>initialize</c> declares it.</param>
+    /// <param name="consequence">What this tool cannot do, as the tail of the sentence (no trailing period).</param>
+    protected static string Unsupported(LanguageSession session, string capability, string consequence) =>
+        $"{(session.LanguageId is { Length: > 0 } language ? $"the {language} language server" : "this file's language server")} "
+        + $"does not implement {capability}, so it cannot {consequence}.";
+
+    /// <summary>
+    /// The answer as produced, plus one fact line naming the language that answered — only when more than one language in the
+    /// workspace has a server, because a lone server's name says nothing the caller did not already know.
+    /// </summary>
+    protected static ToolResult Sourced(ToolResult answer, string languageId, bool several) =>
+        several ? new ToolResult($"{answer.Content}\n{HarnessMarkers.Fact($"from {languageId}")}") : answer;
+
+    /// <summary>
     /// Gives a server a document to answer about and hands it to <paramref name="ask"/>, always about the file as it is on
     /// disk. A document for that path that the session already holds — one this family opened earlier, or the editor's own —
     /// carries the text it was opened with, and the file may have changed since, so its content is compared with the disk
@@ -454,7 +474,7 @@ internal sealed class FileOutlineTool(LanguageSessionPool pool, Func<ToolOptions
         "file_outline",
         "List the symbols one file declares — names, kind and line numbers, indented by nesting — without reading the file. "
         + "Use it before reading a long file to pick the part worth reading (not a content search; use `grep` for text, "
-        + "`find_symbol` for a name across the workspace). The answer comes from the file's language server, so it is exact "
+        + "`find_symbol` for where a name is declared). The answer comes from the file's language server, so it is exact "
         + "about which symbol contains which.",
         """{"type":"object","properties":{"path":{"type":"string","description":"File to outline: workspace-relative or absolute."}},"required":["path"],"additionalProperties":false}""")
 {
@@ -464,12 +484,28 @@ internal sealed class FileOutlineTool(LanguageSessionPool pool, Func<ToolOptions
         var path = ResolveFile(arguments, context);
         var requested = Display(workspace, path);
 
+        var failure = (string?)null;
+
         var (symbols, reason) = await WithDocumentAsync(
             Pool,
             workspace,
             path,
-            (session, document) => session.RequestDocumentSymbolsAsync(document, ct),
+            (session, document) =>
+            {
+                if (session.Client?.Capabilities is { SupportsDocumentSymbols: false })
+                {
+                    failure = Unsupported(session, "textDocument/documentSymbol", $"outline '{requested}'");
+                    return Task.FromResult<IReadOnlyList<DocumentSymbol>?>([]);
+                }
+
+                return session.RequestDocumentSymbolsAsync(document, ct);
+            },
             ct).ConfigureAwait(false);
+
+        if (failure is not null)
+        {
+            return new ToolResult($"file_outline: {failure}", IsError: true);
+        }
 
         if (symbols is null)
         {
@@ -482,7 +518,7 @@ internal sealed class FileOutlineTool(LanguageSessionPool pool, Func<ToolOptions
             Append(lines, symbol, depth: 0);
         }
 
-        return Lines(lines, lines.Count, $"{requested}: no symbols. The server may not support outlines for this language.");
+        return Lines(lines, lines.Count, $"{requested}: no symbols. The server returned an empty outline for this file.");
 
         void Append(List<string> into, DocumentSymbol symbol, int depth)
         {
@@ -505,29 +541,101 @@ internal sealed class FileOutlineTool(LanguageSessionPool pool, Func<ToolOptions
 }
 
 /// <summary>
-/// <c>find_symbol</c>: where a name is declared, across the whole workspace — exact symbols with their kind and container,
-/// not the same-named strings <c>grep</c> also reports.
+/// <c>find_symbol</c>: where a name is declared, as one language server sees the workspace — exact symbols with their kind
+/// and container, not the same-named strings <c>grep</c> also reports.
 /// </summary>
 internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions> options)
     : CodeTool(
         pool,
         options,
         "find_symbol",
-        "Find declarations by name across the whole workspace: `path:line:col kind name (in container)`. Use it when you know "
-        + "what something is called and want its definition (not a content search; use `grep` for text, `read` to see a body). "
-        + "The match is the language server's, so a method and a same-named field are told apart.",
-        """{"type":"object","properties":{"query":{"type":"string","description":"Symbol name, or a prefix of one."}},"required":["query"],"additionalProperties":false}""")
+        "Find declarations by name: `path:line:col kind name (in container)`. One language server answers each call — `language` "
+        + "picks it by registry id, and omitted it is the workspace's first language whose server starts — so the answer names "
+        + "that language when the workspace has more than one. Use it when you know what something is called and want its definition "
+        + "(not a content search; use `grep` for text, `read` to see a body). The match is the server's own, so a method and a "
+        + "same-named field are told apart.",
+        """{"type":"object","properties":{"query":{"type":"string","description":"Symbol name, or a prefix of one."},"language":{"type":"string","description":"Optional language server to ask, by registry id (for example `csharp`, `typescript`); omit it to ask the workspace's languages in id order and use the first server that starts."}},"required":["query"],"additionalProperties":false}""")
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
     {
         var workspace = Workspace(context);
         var query = ToolJson.RequiredString(arguments, "query").Trim();
 
-        // The question is about the workspace, not a document, so no file is opened: the server indexes on its own.
-        var (session, reason) = await SessionForAsync(Pool, workspace, ct).ConfigureAwait(false);
-        if (session is null)
+        // One language answers, never all of them: a merge of several servers' answers would be a list nobody can attribute a
+        // line to, and the ids are what the caller passes to ask another. The registry is ordered by id so the default is a
+        // fact about the ids rather than about the order a dictionary happened to enumerate in.
+        var registry = await Pool.GetRegistryAsync(workspace, ct).ConfigureAwait(false);
+        var served = Served(registry);
+        if (served.Count == 0)
         {
-            return new ToolResult(reason!, IsError: true);
+            return new ToolResult(
+                "no language server is available in this workspace, so a symbol cannot be found by name. "
+                + "`grep` for the name, or check .forge/languages.json.",
+                IsError: true);
+        }
+
+        // Absent, null and blank all mean "not given" (forge-io/R4): a model that fills an unused optional string with "" or
+        // "   " is saying nothing, not naming a language, so it takes the same default as an omitted property instead of
+        // failing on an error that teaches it nothing about the value it meant to pass.
+        var requested = ToolJson.OptionalString(arguments, "language") is { } given && !string.IsNullOrWhiteSpace(given)
+            ? given.Trim()
+            : null;
+        var chosen = requested is null
+            ? null
+            : served.FirstOrDefault(candidate => string.Equals(candidate.Id, requested, StringComparison.OrdinalIgnoreCase))
+                ?? throw new ToolArgumentException(
+                    $"'{requested}' is not a language with a server in this workspace; the ids that have one are "
+                    + $"{Ids(served)}. Omit 'language' to ask the first of them.");
+
+        // The question is about the workspace, not a document, so no file is opened: the server indexes on its own. One
+        // language answers — but an omitted `language` tries the candidates in id order until one of them starts, because
+        // which executables this machine has is not something the caller can know: answering "the C# server did not start"
+        // to a bare query on a TypeScript-only machine would hide the server that would have answered it. A named language
+        // is asked once and its failure is the answer, so the walk is only ever the default's.
+        var failed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        (LanguageDefinition Language, LanguageSession Session)? picked = null;
+        if (chosen is not null)
+        {
+            if (await Pool.GetSessionAsync(chosen, workspace, ct).ConfigureAwait(false) is { } started)
+            {
+                picked = (chosen, started);
+            }
+        }
+        else
+        {
+            foreach (var candidate in served)
+            {
+                if (await Pool.GetSessionAsync(candidate, workspace, ct).ConfigureAwait(false) is { } started)
+                {
+                    picked = (candidate, started);
+                    break;
+                }
+
+                failed.Add(candidate.Id);
+            }
+        }
+
+        if (picked is not { } asking)
+        {
+            return new ToolResult(StartFailure(served, chosen), IsError: true);
+        }
+
+        var (language, session) = asking;
+
+        // A candidate that just failed to start is not one the caller can "also ask": offering it would buy a round trip
+        // that returns the sentence the default already ruled it out with.
+        var others = served
+            .Where(candidate => !failed.Contains(candidate.Id)
+                && !string.Equals(candidate.Id, language.Id, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        // The tool's own verdict carries the tool's name, the way the position tools' `failure` does; what the machine or the
+        // server answers — no server here, none of them started, the server's own silence — stays unadorned, again as there.
+        if (session.Client?.Capabilities is { SupportsWorkspaceSymbol: false })
+        {
+            return new ToolResult(
+                $"find_symbol: {Unsupported(session, "workspace/symbol", "find a symbol by name")}{Asked(others)}",
+                IsError: true);
         }
 
         var symbols = await session.RequestWorkspaceSymbolsAsync(query, ct).ConfigureAwait(false);
@@ -548,40 +656,44 @@ internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions>
             lines.Add($"{where} {Kind(symbol.Kind)} {symbol.Name}{container}");
         }
 
-        return Lines(
-            lines,
-            lines.Count,
-            $"no declaration of '{query}' in this workspace. The server may index only the projects it loaded; `grep` for the name as a fallback.");
+        return Sourced(
+            Lines(
+                lines,
+                lines.Count,
+                $"no declaration of '{query}' in this workspace, as the {language.Id} language server sees it: it may index only the "
+                + $"projects it loaded; `grep` for the name as a fallback.{Asked(others)}"),
+            language.Id,
+            // Attribution is about the workspace, not about who was reachable: the workspace has more than one server, so a
+            // line the caller cannot attribute reads as the whole workspace's answer. Asking the default is what may fail a
+            // candidate; that does not make the answer unattributed.
+            served.Count > 1);
     }
+
+    /// <summary>The languages of a registry that a server serves, in id order — the candidates this tool can ask.</summary>
+    private static List<LanguageDefinition> Served(LanguageRegistry registry) =>
+        [.. registry.Languages.Where(static language => language.Server is not null).OrderBy(static language => language.Id, StringComparer.Ordinal)];
+
+    /// <summary>The ids of those languages, comma separated, for the sentence that tells the caller what it may pass.</summary>
+    private static string Ids(IEnumerable<LanguageDefinition> languages) => string.Join(", ", languages.Select(static language => language.Id));
 
     /// <summary>
-    /// The workspace's server for this question. There is no file to detect a language from, so the registry's first language
-    /// with a server answers: a workspace with several is served by the project's own server for symbol search, which is what
-    /// the editor's "go to symbol" does too.
+    /// Why no server answered. For a named language that is one command; for the default, every candidate the call tried,
+    /// because "one of them did not start" leaves the caller unable to tell which executable this machine is missing.
     /// </summary>
-    private static async Task<(LanguageSession? Session, string? Reason)> SessionForAsync(
-        LanguageSessionPool pool,
-        string workspace,
-        CancellationToken ct)
-    {
-        var registry = await pool.GetRegistryAsync(workspace, ct).ConfigureAwait(false);
-        foreach (var language in registry.Languages)
-        {
-            if (language.Server is null)
-            {
-                continue;
-            }
+    private static string StartFailure(IReadOnlyCollection<LanguageDefinition> served, LanguageDefinition? chosen) =>
+        chosen is not null
+            ? $"the language server for '{chosen.DisplayName ?? chosen.Id}' could not be started ({chosen.Server!.Command}); "
+                + "`shell` a build if you need a compile result instead."
+            : "no language server in this workspace could be started, so a symbol cannot be found by name. Tried: "
+                + $"{string.Join(", ", served.Select(static language => $"{language.Id} ({language.Server!.Command})"))}. "
+                + "`grep` for the name, or install one and check .forge/languages.json.";
 
-            var session = await pool.GetSessionAsync(language, workspace, ct).ConfigureAwait(false);
-            if (session is not null)
-            {
-                return (session, null);
-            }
-        }
-
-        return (null, "no language server is available in this workspace, so a symbol cannot be found by name. "
-            + "`grep` for the name, or check .forge/languages.json.");
-    }
+    /// <summary>
+    /// The tail naming the other languages a caller could ask, empty when this one is all the workspace has: without it the
+    /// caller reads one server's silence as the workspace's.
+    /// </summary>
+    private static string Asked(IReadOnlyCollection<LanguageDefinition> others) =>
+        others.Count == 0 ? string.Empty : $" Also served here: {Ids(others)}; pass `language` to ask one of them.";
 }
 
 /// <summary>
@@ -595,7 +707,7 @@ internal sealed class GotoDefinitionTool(LanguageSessionPool pool, Func<ToolOpti
         "goto_definition",
         "Find where the symbol at a place is defined: `path:line:col` of its declaration. Name the identifier as it is written "
         + "on that line (the column is found for you). Use it to learn what an unfamiliar call or type actually is; "
-        + "`find_references` is the opposite question (who uses it), `find_symbol` searches by name across the workspace.",
+        + "`find_references` is the opposite question (who uses it), `find_symbol` searches by name in one language.",
         PositionSchema)
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
@@ -612,6 +724,12 @@ internal sealed class GotoDefinitionTool(LanguageSessionPool pool, Func<ToolOpti
             path,
             async (session, document) =>
             {
+                if (session.Client?.Capabilities is { SupportsDefinition: false })
+                {
+                    failure = Unsupported(session, "textDocument/definition", $"say where '{symbol}' is defined");
+                    return [];
+                }
+
                 try
                 {
                     located = Locate(document.Snapshot, line, symbol, requested, column);
@@ -659,7 +777,8 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
         pool,
         options,
         "find_references",
-        "List every place the symbol at a place is used, one `path:line:col` per reference, sorted by file and line. Name the identifier "
+        "List every place the symbol at a place is used — the uses and the declaration itself (`includeDeclaration: true` is what "
+        + "this tool sends) — one `path:line:col` per reference, sorted by file and line. Name the identifier "
         + "as written on that line (the column is found for you). Use it before changing a signature or a contract to see who "
         + "it breaks; `goto_definition` is the opposite question (where it is declared), and the answer is the server's own "
         + "binding, not a same-name text match.",
@@ -679,6 +798,12 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
             path,
             async (session, document) =>
             {
+                if (session.Client?.Capabilities is { SupportsReferences: false })
+                {
+                    failure = Unsupported(session, "textDocument/references", $"list what uses '{symbol}'");
+                    return [];
+                }
+
                 int offset;
                 try
                 {
@@ -731,7 +856,8 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
         return Lines(
             lines,
             lines.Count,
-            $"no references to '{symbol}' at {requested}:{line}:{at}. A symbol that is only declared has none.");
+            $"no references to '{symbol}' at {requested}:{line}:{at}, and the declaration itself was included in the request. "
+            + "The server answers only for a symbol it has bound; `find_symbol` or `grep` may still locate it.");
     }
 }
 
@@ -765,6 +891,12 @@ internal sealed class HoverTool(LanguageSessionPool pool, Func<ToolOptions> opti
             path,
             async (session, document) =>
             {
+                if (session.Client?.Capabilities is { SupportsHover: false })
+                {
+                    failure = Unsupported(session, "textDocument/hover", $"say what '{symbol}' is");
+                    return null;
+                }
+
                 try
                 {
                     located = Locate(document.Snapshot, line, symbol, requested, column);

@@ -320,7 +320,12 @@ public sealed class RepoMapTool : ToolBase
             ? relativePath.Length == 0 ? anchor : Path.Combine(anchor, relativePath.Replace('/', Path.DirectorySeparatorChar))
             : relativePath.Length == 0 ? "." : relativePath;
 
-    private static bool IsBuildEntry(string fileName)
+    /// <summary>
+    /// Whether a file name marks a build entry point: a solution or project file, or one of the manifests above. The map
+    /// lists what this returns true for, and the shell asks the same question about a workspace's root to decide whether it
+    /// is looking at a code project — one list, so the two cannot drift.
+    /// </summary>
+    public static bool IsBuildEntry(string fileName)
     {
         foreach (var known in BuildFileNames)
         {

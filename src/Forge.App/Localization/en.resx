@@ -2666,7 +2666,7 @@ Try again once it is idle.</value>
     <value>Language server unavailable: {0}</value>
   </data>
   <data name="files.editorLsp.none" feature="inspector" xml:space="preserve">
-    <value>No language server is available for this file: PATH, the VS Code/Cursor extension and installation folders were checked, nothing serves this language and languages.json configures none. Forge never downloads or installs a language server.</value>
+    <value>No language server is available for this file: PATH, the global npm folders and the VS Code/Cursor extension and installation folders were checked, nothing serves this language and languages.json configures none. Forge never downloads or installs a language server.</value>
   </data>
   <data name="files.editorLsp.noResponse" feature="inspector" xml:space="preserve">
     <value>The language server did not respond.</value>
@@ -2888,10 +2888,10 @@ Try again once it is idle.</value>
     <value>Reload</value>
   </data>
   <data name="files.lsp.fallback.title" feature="inspector" xml:space="preserve">
-    <value>Using the discovered language server</value>
+    <value>Using the configured language server</value>
   </data>
   <data name="files.lsp.fallback.body" feature="inspector" xml:space="preserve">
-    <value>The server {1} configured for {0} in languages.json could not start ({2}); {3} (from {4}) is used instead.</value>
+    <value>The server discovered for {0}, {1}, could not start ({2}); {3} is used instead.</value>
   </data>
   <data name="files.lsp.config.title" feature="inspector" xml:space="preserve">
     <value>languages.json has a problem</value>
@@ -4575,6 +4575,12 @@ Try again once it is idle.</value>
   </data>
   <data name="notifications.title.editorFailed" feature="notifications" xml:space="preserve">
     <value>Editor failed</value>
+  </data>
+  <data name="notifications.title.lspMissing" feature="notifications" xml:space="preserve">
+    <value>No language server found</value>
+  </data>
+  <data name="notifications.body.lspMissing" feature="notifications" xml:space="preserve">
+    <value>This is a code project, but no language server is installed on this machine, so completion, error marks, go-to-definition and the code-intelligence tools do nothing here. Point Forge at one in .forge/languages.json, or install a known server — for example csharp-ls for C#, pyright-langserver for Python, gopls for Go, rust-analyzer for Rust.</value>
   </data>
   <data name="notifications.title.artifactMissing" feature="notifications" xml:space="preserve">
     <value>The full output is gone</value>

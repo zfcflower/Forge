@@ -27,18 +27,18 @@
 
 ### 服务器来源（有界、离线）
 
-1. PATH 上的已知命令：`roslyn-language-server` / `csharp-ls` / `OmniSharp`、`typescript-language-server`、`vscode-{json,css,html}-language-server`、`pyright-langserver` / `pylsp`、`gopls`、`rust-analyzer`、`clangd`、`bash-language-server`、`yaml-language-server`、`lua-language-server`。
+1. PATH 上的已知命令：`roslyn-language-server` / `csharp-ls` / `OmniSharp`、`typescript-language-server`、`vscode-{json,css,html}-language-server`、`pyright-langserver` / `pylsp`、`gopls`、`rust-analyzer`、`clangd`、`bash-language-server`、`yaml-language-server`、`lua-language-server`。同一个查找还会看 npm 全局安装目录（`NPM_CONFIG_PREFIX`，否则 Windows 的 `%APPDATA%\npm`、Unix 的 `/usr/local/bin`、`~/.npm-global/bin`、`~/.local/bin`），因为 `npm install -g` 装好的服务器常常不在启动 Forge 的进程的 PATH 里；不运行 npm 去问 prefix。这样找到的来源标为 `npm`，其余仍标 `PATH`。
 2. VS Code / Cursor 扩展目录（`ms-dotnettools.csharp-*` 的 Roslyn LSP、`.roslyn` 同名片、`omnisharp/OmniSharp`），每个扩展最多看 32 个版本、按版本号取最新。
 3. VS Code 安装目录自带的 JSON/CSS/HTML 服务（用 `node` 跑 `*ServerMain.js`），按根 / `resources/app` / `<版本>/resources/app` 三种布局展开。
 
 - 只做存在性检查：不下载、不安装、不执行探测命令；不存在的目录直接跳过。
-- 命中后静默使用，并在编辑器状态行写明“语言服务:<服务器名>(来源)”；找不到时说明已查过 PATH 与 VS Code 扩展/安装目录。
-- 用户在 `languages.json` 里写了的优先，发现的服务器只补缺与兜底（规则见下条与 Editor SPEC“用户配置优先”）；未配置的语言继承发现结果与扩展名表。
+- 命中后静默使用，并在编辑器状态行写明“语言服务:<服务器名>(来源)”；找不到时说明已查过 PATH、npm 全局安装目录与 VS Code 扩展/安装目录。
+- 发现的服务器优先：`languages.json` 里写的 `server` 退为它的回退，只在发现的那个起不来时才换上并弹 Toast；用户写的其余字段照旧生效（发现结果只补用户没说的部分，规则见下条与 Editor SPEC“发现优先，用户配置兜底”）；未配置的语言继承发现结果与扩展名表。
 - 带注释的 JSON 用独立 `jsonc` 语言（`.jsonc`、`tsconfig.json`/`jsconfig.json`/`devcontainer.json`、`.vscode` 下任意 `.json`）。
-- TypeScript/JavaScript 带 `initializationOptions.tsserver.path`（npm 全局 → npm prefix → 编辑器自带），找不到就不带；另带 `settings.implicitProjectConfiguration.checkJs = true`（经 `workspace/didChangeConfiguration` 推送），否则普通 JS 只报语法错。`languages.json` 里写了的优先：只写 `settings`/扩展名等（不提 `server`）时仍用发现的服务器，`settings` 按键深合并、用户的值赢；写了 `server` 就先用它，发现的服务器作为回退，只在它启动失败时换上并弹 Toast；`"server": null` 或 `disabled` 是明确的“不用”，不会被发现结果顶回来；`server` 段本身写错（无 `command`、`env` 非字符串）按配置有误处理，同样用发现的服务器，并弹 Toast 列出错误。
+- TypeScript/JavaScript 带 `initializationOptions.tsserver.path`（npm 全局 → npm prefix → 编辑器自带），找不到就不带；另带 `settings.implicitProjectConfiguration.checkJs = true`（经 `workspace/didChangeConfiguration` 推送），否则普通 JS 只报语法错。`languages.json` 里的字段照旧生效：只写 `settings`/扩展名等（不提 `server`）时直接用发现的服务器，`settings` 按键深合并、用户的值赢；写了 `server` 时发现的那个在前、写的那个是回退，只在发现的那个启动失败时换上并弹 Toast；`"server": null` 只表示没有可回退的服务器，不阻止发现结果；`disabled` 是明确的“不用”，发现结果不会把它拉回来；`server` 段本身写错（无 `command`、`env` 非字符串）按配置有误处理，认写的那个，并弹 Toast 列出错误。
 - Roslyn 连上后由客户端发 `solution/open`（根目录的 `.slnx`/`.sln`）或 `project/open`（无解决方案时的 `.csproj`，上限见 Editor SPEC“客户端持有的服务器设置”），否则 `.cs` 停在“杂项文件”，没有诊断/悬停/跳转；同时声明 `window.workDoneProgress` 与 `workspace.diagnostics.refreshSupport`。
 - 客户端声明 `workspace.didChangeWatchedFiles.dynamicRegistration`：服务器 `client/registerCapability` 登记的 glob（相对工作区根，或绝对路径如包目录）由 `WorkspaceWatcher` 监视，150 ms 合并后用 `workspace/didChangeWatchedFiles` 报告；登记与服务器日志都在握手前就可能到达，所以经 `LspClientOptions` 的回调交付，不等调用方拿到客户端。
-- 没有服务器的已知语言文件：编辑器顶部横幅写出语言与安装命令（`LanguageServerHints`，只是建议，Forge 不下载安装），可关闭，关闭后同语言不再提示直到重启；服务器配了但起不来也在横幅里说明原因。一次性事件（回退到发现的服务器、`languages.json` 有误）用 Toast。
+- 没有服务器的已知语言文件：编辑器顶部横幅写出语言与安装命令（`LanguageServerHints`，只是建议，Forge 不下载安装），可关闭，关闭后同语言不再提示直到重启；服务器配了但起不来也在横幅里说明原因。一次性事件（回退到配置的服务器、`languages.json` 有误）用 Toast。启动工作区的语言表里没有一个**本机存在**的语言服务器程序、而根目录是代码项目时，启动即一条 Toast（key `lsp-missing`）：那种“编辑器就是不聪明”的失败没有别的入口会说。判据问的是磁盘（命令在本机解析得到才算），读的是**启动工作区的语言表**——内置默认 + 全局 `languages.json` + 该工作区 `.forge/languages.json` + 发现的服务器——并把发现失败后的 `Fallback` 一并算进去；这张表按提示现合、不进服务器池的缓存，所以照着 Toast 写好配置后打开文件即生效，不必重启；同一份合成顺带报出该文件自身的解析错误，所以坏配置在启动时就有 Toast，不必等打开文件。判据只证明**程序存在**（不做启动探测），所以“装了但起不来”不会触发这条；它也只覆盖启动工作区。判据细节与代码项目的名单见 Editor SPEC「顶部横幅与 Toast」。
 - 服务器状态、`window/logMessage` 与 stderr 写入应用日志（`editor` 类别，前缀 `lsp`；服务器日志与 stderr 另带 `[语言]`，stderr 每会话只记前 200 行，完整的近期行在崩溃报告里）。
 - 不使用 Pylance（许可只允许在 VS Code 内使用）。
 

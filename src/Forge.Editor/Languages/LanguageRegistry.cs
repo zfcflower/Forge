@@ -19,9 +19,8 @@ public sealed class LanguageRegistry
     private readonly List<(string Extension, LanguageDefinition Language)> _byExtension = [];
     private readonly List<string> _loadErrors = [];
     private readonly HashSet<string> _configured = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _serverPinned = new(StringComparer.OrdinalIgnoreCase);
 
-    private LanguageRegistry(IEnumerable<LanguageDefinition> languages, IEnumerable<string>? configured = null, IEnumerable<string>? serverPinned = null)
+    private LanguageRegistry(IEnumerable<LanguageDefinition> languages, IEnumerable<string>? configured = null)
     {
         foreach (var language in languages)
         {
@@ -33,27 +32,17 @@ public sealed class LanguageRegistry
             _configured.Add(id);
         }
 
-        foreach (var id in serverPinned ?? [])
-        {
-            _serverPinned.Add(id);
-        }
-
         BuildIndexes();
     }
 
     /// <summary>
-    /// Languages the user configured in <c>languages.json</c> (user or workspace), including ones configured down to "no
-    /// server": automatic discovery must never override an explicit choice.
-    /// </summary>
-    public IReadOnlyCollection<string> ConfiguredLanguageIds => _configured;
-
-    /// <summary>
-    /// Returns a registry where each discovered server serves its language. A language the user configured keeps what the user
-    /// wrote: a <c>server</c> they named is used first and the discovered one becomes its <see cref="LanguageDefinition.Fallback"/>
-    /// (taken only when the configured one cannot start), an explicit "no server" stays none, and an entry that says nothing
-    /// about the server (just <c>settings</c>, extensions…) gets the discovered server with the user's values layered on top.
-    /// A language the registry did not know at all is added with the extensions and file names discovery carries, so a
-    /// server found for an unconfigured language still opens for the right files.
+    /// Returns a registry where each server found on this machine serves its language, whatever the user wrote: a working
+    /// discovery beats configuration, because it is the server that exists here and has to be started for the editor to have
+    /// any language feature at all. What the user wrote still decides the rest — extensions, file names, <c>settings</c>,
+    /// <c>initializationOptions</c>, a <c>disabled</c> entry stays gone — and a <c>server</c> they named becomes the
+    /// <see cref="LanguageDefinition.Fallback"/>, taken only when the discovered one cannot start, so a deliberate choice is
+    /// never lost, merely second in line. A language the registry did not know at all is added with the extensions and file
+    /// names discovery carries, so a server found for an unconfigured language still opens for the right files.
     /// </summary>
     public LanguageRegistry WithDiscoveredServers(IReadOnlyList<DiscoveredLanguageServer> servers)
     {
@@ -85,23 +74,23 @@ public sealed class LanguageRegistry
                     continue;
                 }
 
-                // What the language is (its files, its name) comes from discovery wherever the user did not say; which server
-                // serves it is the user's if they named one.
+                // What the language is (its files, its name) comes from discovery wherever the user did not say. Which server
+                // serves it is discovery's when it found one — that is the server that exists here — and the one the user named
+                // waits behind it, so a deliberate choice still runs whenever the discovered one cannot start.
                 var inherited = existing with
                 {
                     Extensions = existing.Extensions.Count > 0 ? existing.Extensions : server.Extensions,
                     FileNames = existing.FileNames.Count > 0 ? existing.FileNames : server.FileNames,
                     DisplayName = existing.DisplayName ?? discovered.DisplayName,
                 };
-                languages[server.LanguageId] = _serverPinned.Contains(server.LanguageId)
-                    ? inherited.Server is null ? inherited : inherited with { Fallback = discovered }
-                    : inherited with
-                    {
-                        Server = server.Server,
-                        ServerOrigin = server.Origin,
-                        InitializationOptions = MergeSettings(server.InitializationOptions, existing.InitializationOptions),
-                        Settings = MergeSettings(server.Settings, existing.Settings),
-                    };
+                languages[server.LanguageId] = inherited with
+                {
+                    Server = server.Server,
+                    ServerOrigin = server.Origin,
+                    InitializationOptions = MergeSettings(server.InitializationOptions, existing.InitializationOptions),
+                    Settings = MergeSettings(server.Settings, existing.Settings),
+                    Fallback = inherited.Server is null ? null : inherited with { Fallback = null },
+                };
                 continue;
             }
 
@@ -118,7 +107,7 @@ public sealed class LanguageRegistry
                 };
         }
 
-        var merged = new LanguageRegistry(languages.Values, _configured, _serverPinned);
+        var merged = new LanguageRegistry(languages.Values, _configured);
         merged._loadErrors.AddRange(_loadErrors);
         return merged;
     }
@@ -278,15 +267,14 @@ public sealed class LanguageRegistry
         };
         var errors = new List<string>();
         var configured = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var pinned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        await ApplyFileAsync(userConfigPath ?? UserConfigPath, languages, errors, configured, pinned, ct).ConfigureAwait(false);
+        await ApplyFileAsync(userConfigPath ?? UserConfigPath, languages, errors, configured, ct).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(workspacePath))
         {
-            await ApplyFileAsync(WorkspaceConfigPath(workspacePath), languages, errors, configured, pinned, ct).ConfigureAwait(false);
+            await ApplyFileAsync(WorkspaceConfigPath(workspacePath), languages, errors, configured, ct).ConfigureAwait(false);
         }
 
-        var registry = new LanguageRegistry(languages.Values, configured, pinned);
+        var registry = new LanguageRegistry(languages.Values, configured);
         registry._loadErrors.AddRange(errors);
         return registry;
     }
@@ -296,8 +284,7 @@ public sealed class LanguageRegistry
         JsonNode? root,
         IDictionary<string, LanguageDefinition> languages,
         ICollection<string> errors,
-        ICollection<string>? configured = null,
-        ICollection<string>? serverPinned = null)
+        ICollection<string>? configured = null)
     {
         ArgumentNullException.ThrowIfNull(languages);
         ArgumentNullException.ThrowIfNull(errors);
@@ -343,7 +330,6 @@ public sealed class LanguageRegistry
             else if (serverNode is null)
             {
                 server = null;
-                serverPinned?.Add(id);
             }
             else if (serverNode is JsonObject serverObject && serverObject["command"] is JsonValue commandValue &&
                      commandValue.TryGetValue<string>(out var command) && !string.IsNullOrWhiteSpace(command))
@@ -379,10 +365,6 @@ public sealed class LanguageRegistry
                 server = environmentValid
                     ? new LanguageServerConfig(command, arguments, environment)
                     : existing?.Server;
-                if (environmentValid)
-                {
-                    serverPinned?.Add(id);
-                }
             }
             else
             {
@@ -399,7 +381,6 @@ public sealed class LanguageRegistry
         IDictionary<string, LanguageDefinition> languages,
         ICollection<string> errors,
         ICollection<string> configured,
-        ICollection<string> serverPinned,
         CancellationToken ct)
     {
         if (!File.Exists(path))
@@ -411,7 +392,7 @@ public sealed class LanguageRegistry
         {
             await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 16 * 1024, useAsync: true);
             var node = await JsonNode.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
-            ApplyJson(node, languages, errors, configured, serverPinned);
+            ApplyJson(node, languages, errors, configured);
         }
         catch (OperationCanceledException)
         {

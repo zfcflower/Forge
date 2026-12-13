@@ -69,6 +69,39 @@ public sealed class PromptAndToolSetTests
         Assert.DoesNotContain("read/ls/find/grep", BuiltInPrompts.System, StringComparison.OrdinalIgnoreCase);
     }
 
+    // forge-app-agents/R4, forge-app-agents/「工具面」
+    [Theory]
+    [InlineData("Scout")]
+    [InlineData("Plan")]
+    [InlineData("Reviewer")]
+    public void A_read_only_kind_routes_caller_questions_to_find_references(string name)
+    {
+        // All three hold find_references, yet their prompts used to send caller scans into a run_code script, where the five
+        // code tools are not callable at all - the model followed the prompt and grepped instead. A prompt naming the tool is
+        // what keeps the routing intact; dropping it silently makes the tool unreachable in practice.
+        var kind = Assert.Single(BuiltInAgents.All, kind => kind.Name == name);
+
+        Assert.Contains("find_references", kind.Prompt, StringComparison.Ordinal);
+    }
+
+    // forge-app-agents/「工具面」
+    [Fact]
+    public void The_editing_kind_routes_a_type_or_a_definition_to_its_own_tool()
+    {
+        // Worker is the only kind that edits, so hover and goto_definition save it the most: "what does this parameter take"
+        // and "where is this declared" were whole-file reads before those tools existed. It held all five from the start
+        // while its prompt named none, which left the model to discover them from the schema alone - the same unreachable-
+        // in-practice shape the caller-scan routing had. file_outline and find_references are pinned too: one bullet, one
+        // route each, so a reword cannot drop a tool back out.
+        var worker = Assert.Single(BuiltInAgents.All, kind => kind.Name == "Worker");
+
+        Assert.Contains("file_outline", worker.Prompt, StringComparison.Ordinal);
+        Assert.Contains("find_symbol", worker.Prompt, StringComparison.Ordinal);
+        Assert.Contains("find_references", worker.Prompt, StringComparison.Ordinal);
+        Assert.Contains("`hover`", worker.Prompt, StringComparison.Ordinal);
+        Assert.Contains("goto_definition", worker.Prompt, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_scripting_rule_leaves_no_exception_for_the_projects_own_language()
     {

@@ -14,8 +14,8 @@ public sealed record LanguageServerConfig(
 
 /// <summary>
 /// One language: the file patterns that select it and the server that serves it. A definition without a server is a
-/// language the editor highlights lexically only. <see cref="Fallback"/> is the discovered definition of the same language:
-/// a server the user configured is tried first, and the fallback only when it cannot start.
+/// language the editor highlights lexically only. <see cref="Fallback"/> is the same language as the user configured it: a
+/// discovered server is tried first, and the configured one only when it cannot start.
 /// </summary>
 public sealed record LanguageDefinition(
     string Id,

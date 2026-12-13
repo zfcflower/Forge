@@ -18,13 +18,16 @@ public sealed record DiscoveredLanguageServer(
 public sealed record LanguageServerDiscoveryOptions(
     IReadOnlyList<string> ExtensionRoots,
     IReadOnlyList<string> InstallationRoots,
-    Func<string, string?>? PathResolver = null)
+    Func<string, string?>? PathResolver = null,
+    IReadOnlyList<string>? CommandRoots = null)
 {
     /// <summary>
-    /// The real search space: VS Code / Cursor extension and application folders of the current user, plus <c>PATH</c>.
-    /// Nothing is downloaded, started or modified — discovery only decides whether a command exists.
+    /// The real search space: VS Code / Cursor extension and application folders of the current user, the folders a global
+    /// npm install writes commands to, plus <c>PATH</c>. Nothing is downloaded, started or modified — discovery only decides
+    /// whether a command exists.
     /// </summary>
-    public static LanguageServerDiscoveryOptions Default => new(DefaultExtensionRoots(), DefaultInstallationRoots());
+    public static LanguageServerDiscoveryOptions Default =>
+        new(DefaultExtensionRoots(), DefaultInstallationRoots(), CommandRoots: DefaultCommandRoots());
 
     private static IReadOnlyList<string> DefaultExtensionRoots()
     {
@@ -42,6 +45,46 @@ public sealed record LanguageServerDiscoveryOptions(
             Path.Combine(home, ".vscode-oss", "extensions"),
             Path.Combine(home, ".cursor", "extensions"),
         ];
+    }
+
+    /// <summary>
+    /// The folders a global npm install writes commands to, probed in addition to <c>PATH</c>. A server installed with
+    /// <c>npm install -g</c> is routinely missing from the <c>PATH</c> of the process that started Forge — a desktop launcher
+    /// inherits a shorter <c>PATH</c> than a login shell, and a terminal opened before the install keeps the old one — which
+    /// is the only reason such a server would go unseen. npm is never run to ask for its prefix: it is either named by
+    /// <c>NPM_CONFIG_PREFIX</c> or one of the layouts npm defaults to.
+    /// </summary>
+    private static IReadOnlyList<string> DefaultCommandRoots()
+    {
+        var roots = new List<string>(4);
+        var windows = OperatingSystem.IsWindows();
+        var prefix = Environment.GetEnvironmentVariable("NPM_CONFIG_PREFIX");
+        if (!string.IsNullOrWhiteSpace(prefix))
+        {
+            roots.Add(windows ? prefix : Path.Combine(prefix, "bin"));
+        }
+
+        if (windows)
+        {
+            // npm's Windows default: the global prefix is %APPDATA%\npm and the shims sit directly in it.
+            var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            if (!string.IsNullOrEmpty(appData))
+            {
+                roots.Add(Path.Combine(appData, "npm"));
+            }
+
+            return roots;
+        }
+
+        roots.Add("/usr/local/bin");
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrEmpty(home))
+        {
+            roots.Add(Path.Combine(home, ".npm-global", "bin"));
+            roots.Add(Path.Combine(home, ".local", "bin"));
+        }
+
+        return roots;
     }
 
     /// <summary>
@@ -101,7 +144,7 @@ public static class LanguageServerDiscovery
 
         foreach (var candidate in PathCandidates)
         {
-            if (taken.Contains(candidate.LanguageId) || resolve(candidate.Command) is not { } path)
+            if (taken.Contains(candidate.LanguageId) || Locate(candidate.Command) is not { } launch)
             {
                 continue;
             }
@@ -111,14 +154,57 @@ public static class LanguageServerDiscovery
                 candidate.LanguageId,
                 candidate.Extensions,
                 candidate.FileNames,
-                new LanguageServerConfig(path, candidate.Arguments, new Dictionary<string, string>()),
-                "PATH"));
+                new LanguageServerConfig(launch.Path, candidate.Arguments, new Dictionary<string, string>()),
+                launch.Origin));
         }
 
         DiscoverExtensionServers(search, resolve, found, taken);
         DiscoverApplicationServers(search, resolve, found, taken);
         AttachTypeScriptDefaults(search, resolve, found);
         return found;
+
+        // PATH first, then the folders a global npm install writes to: a server that is installed but missing from this
+        // process's PATH is the common case on a desktop launcher, and it is still a server that works.
+        (string Path, string Origin)? Locate(string command)
+        {
+            if (resolve(command) is { } onPath)
+            {
+                return (onPath, "PATH");
+            }
+
+            foreach (var root in search.CommandRoots ?? [])
+            {
+                foreach (var name in CommandNames(command))
+                {
+                    var file = System.IO.Path.Combine(root, name);
+                    if (File.Exists(file))
+                    {
+                        return (file, "npm");
+                    }
+                }
+            }
+
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The names one command can exist under in a folder npm writes to. A global npm install writes a shim named after the
+    /// package's bin — extensionless on POSIX, plus <c>.cmd</c>/<c>.ps1</c> shims on Windows — and only the names listed here
+    /// can be started; the order matches <see cref="LanguageServerProcess.ResolveExecutable"/>'s, so both lookups over the
+    /// same folder pick the same file. The <c>.ps1</c> shim is deliberately absent: it is not a launchable executable here.
+    /// </summary>
+    private static IEnumerable<string> CommandNames(string command)
+    {
+        yield return command;
+        if (!OperatingSystem.IsWindows())
+        {
+            yield break;
+        }
+
+        yield return command + ".exe";
+        yield return command + ".cmd";
+        yield return command + ".bat";
     }
 
     /// <summary>
