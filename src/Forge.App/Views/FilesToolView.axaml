@@ -87,10 +87,16 @@
                              Text="{Binding RemovedText}"
                              IsVisible="{Binding ShowCounts}"
                              AutomationProperties.AutomationId="changed-removed" />
-                  <TextBlock Classes="mono change-count"
-                             Text="{Binding FileCountText}"
-                             IsVisible="{Binding IsDirectory}"
-                             AutomationProperties.AutomationId="changed-folder-count" />
+                  <!-- A folded folder is the only thing the reader sees of what is inside it, so it states the totals in the
+                       same two slots; once it is open its own rows carry the numbers. -->
+                  <TextBlock Classes="mono change-added"
+                             Text="{Binding AggregateAddedText}"
+                             IsVisible="{Binding ShowsAggregate}"
+                             AutomationProperties.AutomationId="changed-folder-added" />
+                  <TextBlock Classes="mono change-removed"
+                             Text="{Binding AggregateRemovedText}"
+                             IsVisible="{Binding ShowsAggregate}"
+                             AutomationProperties.AutomationId="changed-folder-removed" />
                   <TextBlock Classes="mono change-status"
                              Classes.st-added="{Binding IsStatusAdded}"
                              Classes.st-modified="{Binding IsStatusModified}"

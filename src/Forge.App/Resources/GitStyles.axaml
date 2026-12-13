@@ -219,9 +219,4 @@
     <Setter Property="Foreground" Value="{DynamicResource StatusInfoBrush}" />
   </Style>
 
-  <!-- A folder's right edge: how many changed files it holds. -->
-  <Style Selector="TextBlock.change-count">
-    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-  </Style>
-
 </Styles>
