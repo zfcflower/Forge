@@ -6,11 +6,10 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The model line above a sub-agent round's task bubble (forge-app-sessions「转录与渲染」): a child's round draws no header row
-/// of its own, so the message row that opened it says which model ran the round and how long it has been running. The line
-/// appears with the round (a task waiting for a run slot has no model yet) and freezes on the round's own wall clock when the
-/// round ends - the number its round-end row prints as "耗时". A main-session round has no such line: its round-end row already
-/// carries the model, and the message row has no turn attached at all.
+/// The model line of a sub-agent round (forge-app-sessions「转录与渲染」): the panel's floating status row names the model that ran
+/// the round the transcript is on, and how long that round has been running — it appears with the round (a task waiting for a run
+/// slot has run nothing) and freezes on the round's own wall clock when the round ends, the number its round-end row prints as
+/// "耗时". The round itself no longer repeats it above the task bubble.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class SubAgentTurnHeaderTests
@@ -42,41 +41,25 @@ public sealed class SubAgentTurnHeaderTests
             Thinking = ThinkingEffort.High,
         };
         var transcript = agent.Transcript;
-        var task = transcript.AddUserMessage("find the tests that depend on the clock", At);
+        transcript.AddUserMessage("find the tests that depend on the clock", At);
 
         // The line belongs to the round, not to the task: a child still queued for a slot has run nothing yet.
-        Assert.False(task.HasTurnHeader);
-        Assert.Equal(string.Empty, task.TurnHeader);
+        Assert.False(transcript.HasRoundHeader);
+        Assert.Equal(string.Empty, transcript.RoundHeader);
 
         var card = transcript.BeginTurn(At, closePrevious: true);
 
         // The reference is the round-end row's own (provider/model:step, the step a live child now carries from its start
         // event), followed by the round's live clock.
-        Assert.True(task.HasTurnHeader);
-        Assert.StartsWith("probe/child-model:high · ", task.TurnHeader, StringComparison.Ordinal);
-        Assert.Contains(RunningWord, task.TurnHeader, StringComparison.Ordinal);
+        Assert.True(transcript.HasRoundHeader);
+        Assert.StartsWith("probe/child-model:high · ", transcript.RoundHeader, StringComparison.Ordinal);
+        Assert.Contains(RunningWord, transcript.RoundHeader, StringComparison.Ordinal);
 
         card.Finish(TimeSpan.FromSeconds(2), null);
 
         // Frozen on the round's wall clock, the same number the round-end row shows, and no longer worded as running.
-        Assert.Contains(ElapsedWord, task.TurnHeader, StringComparison.Ordinal);
-        Assert.Contains(TextFormat.Elapsed(TimeSpan.FromSeconds(2)), task.TurnHeader, StringComparison.Ordinal);
-        Assert.DoesNotContain(RunningWord, task.TurnHeader, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    // forge-app-sessions/R10
-    public void A_main_session_message_carries_no_model_line()
-    {
-        // The root's rounds keep their numbers on the meta line and their model on the round-end row; the message row must not
-        // grow a second copy of it just because a card followed the message.
-        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
-        var message = transcript.AddUserMessage("look at the failing build", At);
-        var card = transcript.BeginTurn(At);
-
-        card.Finish(TimeSpan.FromSeconds(1), null);
-
-        Assert.False(message.HasTurnHeader);
-        Assert.Equal(string.Empty, message.TurnHeader);
+        Assert.Contains(ElapsedWord, transcript.RoundHeader, StringComparison.Ordinal);
+        Assert.Contains(TextFormat.Elapsed(TimeSpan.FromSeconds(2)), transcript.RoundHeader, StringComparison.Ordinal);
+        Assert.DoesNotContain(RunningWord, transcript.RoundHeader, StringComparison.Ordinal);
     }
 }

@@ -27,14 +27,29 @@ public partial class InstrumentReadingsView : UserControl
     /// <summary>The readings this control currently listens to; null between a detach and the next attach.</summary>
     private SessionInstrumentsViewModel? readings;
 
+    /// <summary>Which of the four readings this host shows; the composer strip takes them all.</summary>
+    public static readonly StyledProperty<InstrumentReading> ReadsProperty =
+        AvaloniaProperty.Register<InstrumentReadingsView, InstrumentReading>(nameof(Reads), InstrumentReading.All);
+
     static InstrumentReadingsView()
     {
         // The host's half of the line (click to compact, or a child's read-only gauge) is set in XAML and can change with it.
         CompactCommandProperty.Changed.AddClassHandler<InstrumentReadingsView>(static (view, _) => view.SyncGaugeTip());
+        ReadsProperty.Changed.AddClassHandler<InstrumentReadingsView>(static (view, _) => view.ApplyReads());
     }
 
     [GeneratedStyledProperty]
     public partial ICommand? CompactCommand { get; set; }
+
+    /// <summary>
+    /// The readings this host shows. The parts are one control so a reading has one rendering; a host that wants a subset says
+    /// so here instead of copying the markup and letting the copies drift.
+    /// </summary>
+    public InstrumentReading Reads
+    {
+        get => GetValue(ReadsProperty);
+        set => SetValue(ReadsProperty, value);
+    }
 
     public InstrumentReadingsView()
     {
@@ -43,6 +58,17 @@ public partial class InstrumentReadingsView : UserControl
         InitializeComponent();
         ToolTip.SetTip(Gauge, gaugeTip);
         SyncGaugeTip();
+        ApplyReads();
+    }
+
+    /// <summary>Hides the sections this host did not ask for; a hidden section takes no room in the row's spacing either.</summary>
+    private void ApplyReads()
+    {
+        var reads = Reads;
+        QuotaSection.IsVisible = reads.HasFlag(InstrumentReading.Quota);
+        CacheSection.IsVisible = reads.HasFlag(InstrumentReading.Cache);
+        UsageSection.IsVisible = reads.HasFlag(InstrumentReading.Usage);
+        ContextSection.IsVisible = reads.HasFlag(InstrumentReading.Context);
     }
 
     /// <summary>The gauge's whole hover line: the reading's own numbers, then what a click does on this host.</summary>
@@ -108,4 +134,17 @@ public partial class InstrumentReadingsView : UserControl
             SyncGaugeTip();
         }
     }
+}
+
+/// <summary>Which readings an <see cref="InstrumentReadingsView"/> shows; hosts pick a subset (a breadcrumb its quota, a status row
+/// the turn's numbers), the composer strip all of them.</summary>
+[Flags]
+public enum InstrumentReading
+{
+    None = 0,
+    Quota = 1,
+    Cache = 2,
+    Usage = 4,
+    Context = 8,
+    All = Quota | Cache | Usage | Context,
 }
