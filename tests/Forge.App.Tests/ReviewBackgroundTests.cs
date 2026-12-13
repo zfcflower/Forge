@@ -240,7 +240,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
         Assert.NotNull(permit);
-        using var scope = AgentScope.Enter(new Sink(), "main", permit!);
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
         var started = await tool.InvokeAsync(
             new ToolCall("r1", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check change","review":{"stepId":null,"base":null,"paths":null,"focus":null}}"""),
             new ToolContext(Session, dir) { AgentId = "main" },
@@ -261,7 +261,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
         Assert.NotNull(permit);
-        using var scope = AgentScope.Enter(new Sink(), "main", permit!);
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
         var context = new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" };
         return await tool.InvokeAsync(
             new ToolCall("review", SpawnAgentTool.Name, "{\"kind\":\"Reviewer\",\"task\":\"Finish the badge fix\",\"review\":{\"stepId\":\"" + stepId + "\"}}"),
@@ -286,13 +286,6 @@ public sealed class ReviewBackgroundTests : IDisposable
             return new AgentRunResult(text, TokenUsage.Empty, StopReason.EndTurn);
         };
         return scheduler;
-    }
-
-    private sealed class Sink : IAgentEventSink
-    {
-        public void Emit(AgentEvent value)
-        {
-        }
     }
 
     /// <summary>A worktree with one uncommitted change, whose fingerprint is fixed so a verdict can be bound to it.</summary>

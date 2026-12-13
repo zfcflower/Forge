@@ -396,32 +396,6 @@ public sealed class BackgroundSpawnTests : IDisposable
             store.Dispose();
         });
 
-    /// <summary>
-    /// Whether a request carries the child's task anywhere in its user messages. A child's run now appends its own dynamic line
-    /// (the naming nudge and the clock) as a trailing user message, so the task is no longer the last one - reading only that
-    /// would hand the child's request to the parent's script and end the child before it ever runs.
-    /// </summary>
-    private static bool CarriesChildTask(ChatRequest request)
-    {
-        foreach (var message in request.Messages)
-        {
-            if (message.Role != MessageRole.User)
-            {
-                continue;
-            }
-
-            foreach (var block in message.Content)
-            {
-                if (block is TextBlock text && text.Text.Contains("CHILD TASK", StringComparison.Ordinal))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
     /// <summary>Waits for the tab's first turn to close, pumping the dispatcher meanwhile.</summary>
 
     private static async Task<TurnCardViewModel> WaitForTurnEndAsync(SessionWorkspaceViewModel tab, TaskCompletionSource done)
@@ -484,7 +458,7 @@ public sealed class BackgroundSpawnTests : IDisposable
             ChatRequest request,
             [EnumeratorCancellation] CancellationToken ct)
         {
-            if (CarriesChildTask(request))
+            if (TestRequests.Carries(request, "CHILD TASK"))
             {
                 await release.Task.WaitAsync(ct);
                 yield return new TextDelta("child report: the analysis is done");

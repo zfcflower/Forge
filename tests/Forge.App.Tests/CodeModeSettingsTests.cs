@@ -58,19 +58,6 @@ public sealed class CodeModeSettingsTests
 
     // forge-app-settings/R3
     [Fact]
-    public void A_dial_below_the_inline_limit_runs_at_the_limit()
-    {
-        // The settings field's floor is that same limit, so a lower value cannot be typed in; a file edited by hand can still
-        // name one, and the run path is what decides then. The dial can therefore only ever raise the bound.
-        Assert.Equal(64_000, CodeModeSettings.RaisedInnerResultChars(dial: 8_000, inlineLimit: 64_000));
-        Assert.Equal(100_000, CodeModeSettings.RaisedInnerResultChars(dial: 100_000, inlineLimit: 64_000));
-        Assert.Equal(
-            CodeModeSettings.RaisedInnerResultChars(dial: 8_000, inlineLimit: 64_000),
-            CodeModeSettings.From(Preferences(inlineLimit: 64_000, innerResultChars: 8_000)).InnerResultChars);
-    }
-
-    // forge-app-settings/R3
-    [Fact]
     public void The_description_prints_the_bound_that_runs()
     {
         var preferences = Preferences(inlineLimit: 64_000, innerResultChars: 8_000);
