@@ -302,7 +302,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         Changes = new ChangesViewModel(
             composition.Git,
             composition.TurnCheckpoints,
-            path => OpenFile(path, newTab: false));
+            path => OpenFile(path, newTab: false),
+            composition.Notifications);
         Changes.ConfigureReview(
             CreateReviewServices(),
             (title, message, confirm, cancel) => dialogs is null
