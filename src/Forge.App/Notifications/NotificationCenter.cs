@@ -37,6 +37,12 @@ internal sealed class NotificationCenter : INotifications, IDisposable
     internal static readonly TimeSpan SuccessDuration = TimeSpan.FromSeconds(4);
     internal static readonly TimeSpan WarningDuration = TimeSpan.FromSeconds(6);
 
+    /// <summary>
+    /// How long a toast that carries an action stays. Longer than any plain level: the button is the whole point of that toast,
+    /// and four seconds is not a decision window for an undo.
+    /// </summary>
+    internal static readonly TimeSpan ActionDuration = TimeSpan.FromSeconds(8);
+
     /// <summary>Time an item is faded and slid out by the view before it is removed; also the reflow window of the rest.</summary>
     internal static readonly TimeSpan ExitDelay = TimeSpan.FromMilliseconds(180);
 
@@ -100,13 +106,15 @@ internal sealed class NotificationCenter : INotifications, IDisposable
 
     /// <summary>
     /// How long a toast of this level stays on screen; <c>null</c> means it never leaves by itself — an error waits for the
-    /// user to close it, because it is often the only record of a failure that nothing else on screen shows.
+    /// user to close it, because it is often the only record of a failure that nothing else on screen shows, and an action on
+    /// one only adds a button to that wait. Any other level with an action outlives itself: what it asks for is a decision.
     /// </summary>
-    internal static TimeSpan? StayOf(NotificationLevel level) => level switch
+    internal static TimeSpan? StayOf(NotificationLevel level, bool hasAction) => level switch
     {
+        NotificationLevel.Error => null,
+        _ when hasAction => ActionDuration,
         NotificationLevel.Success => SuccessDuration,
         NotificationLevel.Warning => WarningDuration,
-        NotificationLevel.Error => null,
         _ => InfoDuration,
     };
 
@@ -119,6 +127,7 @@ internal sealed class NotificationCenter : INotifications, IDisposable
         LocText title,
         LocText body,
         string? key = null,
+        NotificationAction? action = null,
         CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -138,7 +147,7 @@ internal sealed class NotificationCenter : INotifications, IDisposable
         {
             if (!IsDisposed)
             {
-                Show(level, title, body, identity);
+                Show(level, title, body, identity, action);
             }
         });
         return Task.CompletedTask;
@@ -167,7 +176,7 @@ internal sealed class NotificationCenter : INotifications, IDisposable
     }
 
     /// <summary>UI thread: shows the toast, or counts and refreshes the one already carrying this identity.</summary>
-    private void Show(NotificationLevel level, LocText title, LocText body, string identity)
+    private void Show(NotificationLevel level, LocText title, LocText body, string identity, NotificationAction? action)
     {
         if (entries.TryGetValue(identity, out var existing))
         {
@@ -175,7 +184,7 @@ internal sealed class NotificationCenter : INotifications, IDisposable
             return;
         }
 
-        var entry = new Entry(new NotificationItemViewModel(level, title, body, identity, Dismiss));
+        var entry = new Entry(new NotificationItemViewModel(level, title, body, identity, action, Dismiss));
         entries.Add(identity, entry);
 
         // Newest on top: the items below are pushed down by the stack, which animates the move.
@@ -214,7 +223,7 @@ internal sealed class NotificationCenter : INotifications, IDisposable
         var version = ++entry.Version;
         entry.Timer?.Dispose();
         entry.Timer = null;
-        if (StayOf(entry.Item.Level) is not { } stay)
+        if (StayOf(entry.Item.Level, entry.Item.HasAction) is not { } stay)
         {
             return;
         }

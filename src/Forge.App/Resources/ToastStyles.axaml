@@ -112,6 +112,31 @@
     <Setter Property="Background" Value="{DynamicResource IconButtonPressedBrush}" />
   </Style>
 
+  <!-- The toast's one button (an undo): the quiet text tier, brand ink, sized like the toast's own text rather than like a
+       toolbar button - it is an offer, not the row's action. -->
+  <Style Selector="Button.toast-action">
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="6,2" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Button.toast-action:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+    <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+  </Style>
+
+  <Style Selector="Button.toast-action:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+    <Setter Property="Background" Value="{DynamicResource IconButtonPressedBrush}" />
+  </Style>
+
   <!-- The ×N badge of a notification that arrived again while it was already on screen. -->
   <Style Selector="Border.toast-count">
     <Setter Property="MinWidth" Value="18" />

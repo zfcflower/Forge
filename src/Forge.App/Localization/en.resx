@@ -1071,6 +1071,18 @@
   <data name="changes.review.revert.missing" feature="changesReview" xml:space="preserve">
     <value>Cannot revert: the file no longer exists.</value>
   </data>
+  <data name="changes.review.reverted.title" feature="changesReview" xml:space="preserve">
+    <value>Reverted</value>
+  </data>
+  <data name="changes.review.undo" feature="changesReview" xml:space="preserve">
+    <value>Undo</value>
+  </data>
+  <data name="changes.review.undo.failed" feature="changesReview" xml:space="preserve">
+    <value>Cannot undo: the file changed after the revert.</value>
+  </data>
+  <data name="changes.review.undo.title" feature="changesReview" xml:space="preserve">
+    <value>Could not undo</value>
+  </data>
   <data name="chat.settings.sendToolImages" feature="chat" xml:space="preserve">
     <value>Send tool images to the model</value>
   </data>

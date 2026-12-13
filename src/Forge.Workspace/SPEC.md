@@ -23,6 +23,7 @@ Git 与 Worktree、统一 Diff、规格树(spec-graph)、评审意见存储。�
 - **R13** `spec_validate` 在图结构之外还校验 module/submodule 的 `## Rules`:缺失、不是首个二级节、行不是 `- **R<n>** `、编号重复、整节超过 1500 字符,都作为问题报出。
 - **R14** 评审意见、文件标记与评审指南的写事务提交后发一次 `ReviewStore.Changed`(同一批写只发一次);面板、浮层与计划行据此重读,不按行发事件。
 - **R15** 评审级意见(`kind=Review`,无路径、无行号、无锚点)与行意见同权参与阻塞;归档只写 `archived_at` 不删行,批量删除只删 `draft`。
+- **R16** 还原(块或整文件)返回它的 receipt(写前/写后字节,缺失即 null);撤销只在当前文件仍等于写后状态时写回写前状态,否则拒绝且不动文件。
 
 ## 边界
 
@@ -56,6 +57,8 @@ Git 与 Worktree、统一 Diff、规格树(spec-graph)、评审意见存储。�
 **Worktree 并发创建。** slug/分支/路径分配是检查后动作:进程内按规范化仓库根(OS 比较器)取引用计数门串行“列分支 → 挑后缀 → `worktree add -b`”,最后一个持有者/等待者释放时移除;跨进程冲突(`already exists`/`cannot lock ref` 或目标路径已存在)重读分支取下一后缀重试,上限 20,耗尽时抛带最后一次 git 失败详情的 `GitException`。
 
 **按轮次改动。** `SnapshotTreeAsync` 把本 worktree 真实索引复制到 `<系统临时目录>/forge-snapshot-<pid>-<guid>.index`,以 `GIT_INDEX_FILE` + `GIT_OPTIONAL_LOCKS=0` 执行 `add --all` + `write-tree`,`finally` 删除副本:用户索引、HEAD、分支、refs、stash 不变,唯一副作用是未引用对象(gc 回收);同内容同哈希。文件名带进程号:`dotnet test` 并行跑多个测试程序集、共用同一个系统临时目录,按进程归属才能断言本进程无残留。本仓约 70 ms,一万文件约 80–120 ms。轮次改动 = 相邻两棵树的 diff(`GetTreeDiffAsync`/`GetTreeDiffTextAsync`/`GetTreeChangesAsync`)。每轮改动文件数**不入 `turn_metrics`**:树对树 diff 是权威,UI 按 `(session_id, turn)` join 懒算(git-only,General 会话无此读数,不落库不复制)。
+
+**还原可撤销(`ChangeBlockReverter`,forge-workspace/R16)。** 一次还原就是把工作区文件改回基线侧,而它自己有两条不可靠之处:读者可能撤错了块,且 agent 可能正在同一次会话里写同一个文件。因此每条写路径(块/整文件改写、删除新增文件、重建删除文件)在写后把两侧状态一起交回:`RevertReceipt(FullPath, Before, After)`,缺失的一侧用 `null`——删除新增文件的「写后」就是不存在,重建删除文件的「写前」也是不存在,所以"存在与否"要记下来而不是推断。撤销(`UndoAsync`)先读当前字节与 `After` 逐字节比较,不等就是 `UndoOutcome.FileChanged` 并且**一个字节都不写**:那时文件已经属于别人的工作,覆盖它等于销毁一份没有任何别处记录的内容。两侧任一超过 `MaxUndoBytes`(4 MiB)时不返回 receipt——还原照做,只是不提供撤销,而不是把几 MB 挂在界面里等一个可能永远不来的点击。receipt 不落库:它是这次写的凭据,跟着报告它的那条通知一起消失。
 
 **规格只读。** `SpecGraph` 只读索引(按文件大小 + 修改时间发现变化),不创建、不改写、不删除规格文件;规格由 Agent 经 `edit`/`write` 修改。索引范围是工作区根下的 `.md`,跳过规则与其他遍历**同一条**(见 `forge-io`):工作区自己的 `.gitignore` 加上`ToolOptions.IgnoredDirectories` 这份用户偏好(缺省含 `bin`/`obj`/`.forge`/`.forge-worktrees` 等);带 `ReparsePoint` 的目录与文件永不跟随,所以 `.forge/context/`(种了 `*` 的 `.gitignore`)里带 `id` frontmatter 的规格副本不会变成第二个节点。
 

@@ -16,6 +16,7 @@ internal sealed class NotificationItemViewModel : ObservableObject
 {
     private readonly LocText title;
     private readonly LocText body;
+    private readonly NotificationAction? action;
     private int count = 1;
     private bool isLeaving;
 
@@ -23,12 +24,14 @@ internal sealed class NotificationItemViewModel : ObservableObject
     /// <param name="title">Bold first line.</param>
     /// <param name="body">Text under the title.</param>
     /// <param name="key">De-duplication identity, already resolved by the center.</param>
+    /// <param name="action">The one button this toast offers, or null for a toast that only says something.</param>
     /// <param name="dismiss">Closes this toast; called by the × on a toast that never leaves by itself.</param>
     public NotificationItemViewModel(
         NotificationLevel level,
         LocText title,
         LocText body,
         string key,
+        NotificationAction? action,
         Action<NotificationItemViewModel> dismiss)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -37,8 +40,15 @@ internal sealed class NotificationItemViewModel : ObservableObject
         Level = level;
         this.title = title;
         this.body = body;
+        this.action = action;
         Key = key;
         DismissCommand = new RelayCommand(() => dismiss(this));
+        ActionCommand = new RelayCommand(() =>
+        {
+            // The button means "do that" once: the toast goes with it, whatever the action did.
+            action?.Invoke();
+            dismiss(this);
+        });
     }
 
     public NotificationLevel Level { get; }
@@ -47,7 +57,22 @@ internal sealed class NotificationItemViewModel : ObservableObject
     /// True when this toast has no stay at all and waits for the user: only such a card takes the pointer, so the other
     /// toasts never stand between the pointer and the workbench under them.
     /// </summary>
-    public bool IsSticky => NotificationCenter.StayOf(Level) is null;
+    public bool IsSticky => NotificationCenter.StayOf(Level, HasAction) is null;
+
+    /// <summary>Whether this toast offers a button (see <see cref="NotificationAction"/>).</summary>
+    public bool HasAction => action is not null;
+
+    /// <summary>The button's text, resolved now.</summary>
+    public string ActionLabel => action is null || action.Label.IsEmpty ? string.Empty : action.Label.Resolve();
+
+    /// <summary>Runs <see cref="NotificationAction.Invoke"/> and closes this toast.</summary>
+    public RelayCommand ActionCommand { get; }
+
+    /// <summary>
+    /// Whether the card takes the pointer: a toast that waits for its own × or that the user has to press. Every other toast
+    /// stays out of the pointer's way - otherwise a 380 px band would sit between the pointer and the workbench under it.
+    /// </summary>
+    public bool IsInteractive => IsSticky || HasAction;
 
     /// <summary>Closes this toast; bound by the × the sticky card shows.</summary>
     public RelayCommand DismissCommand { get; }
@@ -109,5 +134,6 @@ internal sealed class NotificationItemViewModel : ObservableObject
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Body));
         OnPropertyChanged(nameof(LevelText));
+        OnPropertyChanged(nameof(ActionLabel));
     }
 }

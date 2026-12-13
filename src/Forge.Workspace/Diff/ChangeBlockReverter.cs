@@ -13,7 +13,23 @@ public enum RevertOutcome
     Missing = 3,
 }
 
-public sealed record RevertResult(RevertOutcome Outcome, string? Detail = null)
+/// <summary>
+/// What one revert wrote, kept so it can be taken back: the file's bytes before the write and the bytes it left behind. A
+/// <c>null</c> side means the file did not exist in that state (the revert of an added file deletes it, the revert of a deleted
+/// one recreates it), which is why absence is recorded rather than inferred.
+/// </summary>
+public sealed record RevertReceipt(string FullPath, byte[]? Before, byte[]? After);
+
+/// <summary>Why an undo stopped; <see cref="Restored"/> is the only outcome that wrote anything.</summary>
+public enum UndoOutcome
+{
+    Restored = 0,
+
+    /// <summary>The file is no longer what the revert left there (someone edited, deleted or recreated it since).</summary>
+    FileChanged = 1,
+}
+
+public sealed record RevertResult(RevertOutcome Outcome, string? Detail = null, RevertReceipt? Receipt = null)
 {
     public bool Succeeded => Outcome == RevertOutcome.Reverted;
 }
@@ -28,6 +44,12 @@ public sealed record RevertResult(RevertOutcome Outcome, string? Detail = null)
 public static class ChangeBlockReverter
 {
     private const int ContextLimit = 3;
+
+    /// <summary>
+    /// Largest file a revert keeps undoable. The receipt holds both sides in memory for as long as the toast offering the undo
+    /// lives, so a pathological file gets reverted without one rather than pinning megabytes: the revert itself still works.
+    /// </summary>
+    public const int MaxUndoBytes = 4 * 1024 * 1024;
 
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
@@ -146,8 +168,9 @@ public static class ChangeBlockReverter
             file.Replace(edit.Start, edit.End, edit.Replacement, edit.FinalNoEol);
         }
 
-        await AtomicFile.WriteAllBytesAsync(path, file.ToBytes(), cancellationToken: ct).ConfigureAwait(false);
-        return new RevertResult(RevertOutcome.Reverted);
+        var written = file.ToBytes();
+        await AtomicFile.WriteAllBytesAsync(path, written, cancellationToken: ct).ConfigureAwait(false);
+        return new RevertResult(RevertOutcome.Reverted, Receipt: ReceiptOf(path, bytes, written));
     }
 
     private static RevertResult DeleteAdded(string repositoryRoot, FileDiff diff)
@@ -197,7 +220,7 @@ public static class ChangeBlockReverter
         }
 
         File.Delete(path);
-        return new RevertResult(RevertOutcome.Reverted);
+        return new RevertResult(RevertOutcome.Reverted, Receipt: ReceiptOf(path, bytes, null));
     }
 
     private static async Task<RevertResult> RecreateDeletedAsync(string repositoryRoot, FileDiff diff, CancellationToken ct)
@@ -257,9 +280,45 @@ public static class ChangeBlockReverter
             }
         }
 
-        await AtomicFile.WriteAllBytesAsync(path, StrictUtf8.GetBytes(builder.ToString()), cancellationToken: ct).ConfigureAwait(false);
-        return new RevertResult(RevertOutcome.Reverted);
+        var written = StrictUtf8.GetBytes(builder.ToString());
+        await AtomicFile.WriteAllBytesAsync(path, written, cancellationToken: ct).ConfigureAwait(false);
+        return new RevertResult(RevertOutcome.Reverted, Receipt: ReceiptOf(path, null, written));
     }
+
+    /// <summary>
+    /// Takes a revert back: it writes the bytes the file had before the revert, but only while the file still is what that
+    /// revert left there. The check is the whole point - a file an agent has written to since is not the file the reader meant to
+    /// restore, and overwriting it would destroy work nothing else recorded.
+    /// </summary>
+    public static async Task<UndoOutcome> UndoAsync(RevertReceipt receipt, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        if (!SameState(AtomicFile.ReadAllBytesShared(receipt.FullPath, cancellationToken: ct), receipt.After))
+        {
+            return UndoOutcome.FileChanged;
+        }
+
+        if (receipt.Before is not { } before)
+        {
+            File.Delete(receipt.FullPath);
+            return UndoOutcome.Restored;
+        }
+
+        await AtomicFile.WriteAllBytesAsync(receipt.FullPath, before, cancellationToken: ct).ConfigureAwait(false);
+        return UndoOutcome.Restored;
+    }
+
+    /// <summary>The receipt of one revert, or null when either side is too large to hold on to (see <see cref="MaxUndoBytes"/>).</summary>
+    private static RevertReceipt? ReceiptOf(string fullPath, byte[]? before, byte[]? after) =>
+        before is { Length: > MaxUndoBytes } || after is { Length: > MaxUndoBytes }
+            ? null
+            : new RevertReceipt(fullPath, before, after);
+
+    /// <summary>Whether the file is byte for byte what the revert left, absence included.</summary>
+    private static bool SameState(byte[]? current, byte[]? recorded) =>
+        current is null || recorded is null
+            ? current is null && recorded is null
+            : current.AsSpan().SequenceEqual(recorded);
 
     private static Edit? Plan(TextFile file, FileDiff diff, ChangeBlock block)
     {
