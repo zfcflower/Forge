@@ -1037,6 +1037,7 @@ public sealed class ManagedContextTests : IDisposable
 
     [Theory]
     [InlineData(TurnLedgerStatus.Settled, null)]
+    [InlineData(TurnLedgerStatus.AwaitingInput, null)]
     [InlineData(TurnLedgerStatus.Cancelled, "cancelled")]
     [InlineData(TurnLedgerStatus.Failed, "failed")]
     [InlineData(TurnLedgerStatus.Limit, "limit")]
@@ -1335,6 +1336,426 @@ public sealed class ManagedContextTests : IDisposable
         using var receipt2Doc = System.Text.Json.JsonDocument.Parse(turn2Receipt);
         Assert.False(receipt2Doc.RootElement.TryGetProperty("failed_calls", out _));
         Assert.Matches(@"^\d{1,3}%$", receipt2Doc.RootElement.GetProperty("ctx").GetString());
+    }
+
+    [Fact]
+    public async Task Ask_user_discussion_keeps_open_tail_across_turns_and_preserves_qa_summary_once_settled()
+    {
+        var store = new NumberedStore();
+        var ledger = new SeededLedger();
+        const string askArgs = """
+            {"questions":[
+              {"id":"q1","header":"Auth","question":"Which auth?","about":"Pick auth","options":[{"label":"JWT"},{"label":"Session"}]},
+              {"id":"q2","header":"Cache","question":"Which cache?","about":"Pick cache","options":[{"label":"Memory"},{"label":"Redis"}]}
+            ]}
+            """;
+        var questionHandler = new StubQuestionHandler(new UserQuestionResponse(
+            UserQuestionOutcome.Answered,
+            [
+                new UserQuestionAnswer("q1", ["JWT"], null, false, Notes: [new UserQuestionOptionNote("JWT", "RS256")]),
+                new UserQuestionAnswer("q2", [], null, false, Discussion: new UserQuestionDiscussion(UserQuestionDiscussReason.NeedsContext, "Need latency numbers")),
+            ]));
+        var provider = new ScriptedProvider(step => step switch
+        {
+            1 => WithCall("read", """{"path":"src/Auth.cs"}"""),
+            2 => WithCall(AskUserTool.Name, askArgs),
+            3 => Says("Memory cache is in-process (sub-ms); Redis adds a network hop."),
+            4 => Says("Implemented JWT with Memory cache."),
+            _ => Says("All done."),
+        });
+
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new StubReadTool()],
+            Store = store,
+            TurnLedger = ledger,
+            QuestionHandler = questionHandler,
+            Layers = new PromptLayers("system", null, null),
+        });
+        var root = host.CreateRoot("s-ask-discuss", workspace);
+
+        // Turn 1: reads src/Auth.cs, asks user, user picks JWT + requests discussion on Cache → model explains without ending with '?'.
+        await RunTurnAsync(host, root, "configure auth and cache");
+        Assert.Equal(TurnLedgerStatus.AwaitingInput, ledger.Rows[0].Status);
+
+        // Turn 2: user replies to the discussion; Turn 1 must remain verbatim in the open tail (read result + ask_user result intact).
+        await RunTurnAsync(host, root, "use Memory cache then");
+        var turn2Messages = RequestOf(provider, 3).Messages;
+        Assert.Contains(turn2Messages, static m => FlatWithBlocks(m).Contains("tool says hi from the raw exchange", StringComparison.Ordinal));
+        Assert.Contains(turn2Messages, static m => FlatWithBlocks(m).Contains("Auth: JWT", StringComparison.Ordinal));
+        Assert.Equal(TurnLedgerStatus.Settled, ledger.Rows[1].Status);
+
+        // Turn 3: both Turn 1 and Turn 2 are now closed into entries; Turn 1's receipt retains the ask_user decision summary.
+        await RunTurnAsync(host, root, "summarize");
+        var turn3Messages = RequestOf(provider, 4).Messages;
+        Assert.DoesNotContain(turn3Messages, static m => FlatWithBlocks(m).Contains("tool says hi from the raw exchange", StringComparison.Ordinal));
+        var receipt1Text = Assert.IsType<ToolResultBlock>(Assert.Single(turn3Messages[4].Content)).Content;
+        using var receipt1 = System.Text.Json.JsonDocument.Parse(receipt1Text);
+        var qa = Assert.Single(receipt1.RootElement.GetProperty("messages").EnumerateArray());
+        Assert.Equal(
+            "ask_user: Auth: JWT; note JWT: RS256; Cache: (discussion requested, reason: the user needs more context) Need latency numbers",
+            qa.GetProperty("text").GetString());
+        Assert.True(qa.GetProperty("seq").GetInt64() > 0);
+    }
+
+    [Fact]
+    public async Task Plain_text_questions_stay_in_open_tail_up_to_cap_survive_reload_and_close_after_settlement()
+    {
+        var store = new NumberedStore();
+        var ledger = new SeededLedger();
+        var provider = new ScriptedProvider(step => step switch
+        {
+            1 => WithCall("read", """{"path":"src/Config.cs"}"""),
+            2 => Says("Which database driver should I target?"),
+            3 => Says("Should pooling be enabled by default？"),
+            4 => Says("Use TLS in local dev too?"),
+            5 => Says("Need a custom timeout?"),
+            6 => Says("Configured PostgreSQL with pooling."),
+            _ => Says("Checked."),
+        });
+
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new StubReadTool()],
+            Store = store,
+            TurnLedger = ledger,
+            Layers = new PromptLayers("system", null, null),
+        });
+        var root = host.CreateRoot("s-plain-q", workspace);
+
+        // 4 consecutive plain-text questions: during Turn 4 only 3 prior rows exist so Turn 1 is still open;
+        // once Turn 4 settles, ClosedCount caps trailing open questions at 3, closing Turn 1.
+        await RunTurnAsync(host, root, "t1");
+        await RunTurnAsync(host, root, "t2");
+        await RunTurnAsync(host, root, "t3");
+        await RunTurnAsync(host, root, "t4");
+        Assert.All(ledger.Rows, static row => Assert.Equal(TurnLedgerStatus.AwaitingInput, row.Status));
+        Assert.Equal(1, ManagedContext.ClosedCount(ledger.Rows));
+        Assert.Contains(RequestOf(provider, 4).Messages, static m => FlatWithBlocks(m).Contains("tool says hi from the raw exchange", StringComparison.Ordinal));
+
+        // After Turn 4 settles, both SessionHistory.LoadAsync and live Turn 5 see Turn 1 closed and Turns 2..4 open.
+        var reloaded = await SessionHistory.LoadAsync(store, "s-plain-q", TestContext.Current.CancellationToken, ledger);
+        Assert.DoesNotContain(reloaded, static m => FlatWithBlocks(m.Message).Contains("tool says hi from the raw exchange", StringComparison.Ordinal));
+        Assert.Contains(reloaded, static m => Flat(m.Message) == "Should pooling be enabled by default？");
+
+        // Turn 5 settles normally -> Turn 6 sees all 5 prior turns closed into compact entries.
+        await RunTurnAsync(host, root, "t5 go");
+        var turn5Live = RequestOf(provider, 5).Messages;
+        Assert.DoesNotContain(turn5Live, static m => FlatWithBlocks(m).Contains("tool says hi from the raw exchange", StringComparison.Ordinal));
+        Assert.Contains(turn5Live, static m => Flat(m) == "Should pooling be enabled by default？");
+        Assert.Equal(TurnLedgerStatus.Settled, ledger.Rows[4].Status);
+        await RunTurnAsync(host, root, "t6");
+        var turn6Messages = RequestOf(provider, 6).Messages;
+        Assert.Equal(22, turn6Messages.Count);
+        Assert.Equal("Need a custom timeout?", Flat(turn6Messages[14]));
+        Assert.Contains("\"turn\":4", FlatWithBlocks(turn6Messages[16]), StringComparison.Ordinal);
+        Assert.Equal(5, ManagedContext.ClosedCount(ledger.Rows[..5]));
+    }
+
+    [Fact]
+    public async Task Dismissed_and_discussed_ask_user_await_input_unless_followed_by_non_readonly_work()
+    {
+        var store = new NumberedStore();
+        var ledger = new SeededLedger();
+        const string askArgs = """
+            {"questions":[{"id":"q1","header":"Mode","question":"Pick mode","about":"Choose","options":[{"label":"Fast"},{"label":"Safe"}]}]}
+            """;
+        var responses = new Queue<UserQuestionResponse>([
+            UserQuestionResponse.Declined,
+            UserQuestionResponse.Declined,
+            new UserQuestionResponse(
+                UserQuestionOutcome.Answered,
+                [new UserQuestionAnswer("q1", [], null, false, Discussion: new UserQuestionDiscussion(UserQuestionDiscussReason.NeedsContext, "explain"))]),
+        ]);
+        var provider = new ScriptedProvider(step => step switch
+        {
+            1 => WithCall("read", """{"path":"src/Mode.cs"}"""),
+            2 => WithCall(AskUserTool.Name, askArgs),
+            3 => Says("Please tell me which mode you prefer."),
+            4 => WithCall(AskUserTool.Name, askArgs),
+            5 => WithCall("write_stub", "{}"),
+            6 => Says("Applied fallback mode."),
+            7 => WithCall(AskUserTool.Name, askArgs),
+            8 => WithCall("write_stub", "{}"),
+            _ => Says("Implemented after discussion."),
+        });
+
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new StubReadTool(), new StubWriteTool()],
+            ApprovalHandler = new AllowAllApprovalHandler(),
+            Store = store,
+            TurnLedger = ledger,
+            QuestionHandler = new QueueQuestionHandler(responses),
+            Layers = new PromptLayers("system", null, null),
+        });
+        var root = host.CreateRoot("s-dismiss-await", workspace);
+
+        // Turn 1: declined ask_user + read-only tool + declarative reply -> AwaitingInput.
+        await RunTurnAsync(host, root, "turn 1");
+        Assert.Equal(TurnLedgerStatus.AwaitingInput, ledger.Rows[0].Status);
+
+        // Turn 2: Turn 1 read remains verbatim; declined ask_user followed by write_stub -> Settled.
+        await RunTurnAsync(host, root, "turn 2");
+        Assert.Contains(RequestOf(provider, 3).Messages, static m => FlatWithBlocks(m).Contains("tool says hi from the raw exchange", StringComparison.Ordinal));
+        Assert.Equal(TurnLedgerStatus.Settled, ledger.Rows[1].Status);
+
+        // Turn 3: ask_user discussion followed by write_stub in the same turn clears awaiting -> Settled.
+        await RunTurnAsync(host, root, "turn 3");
+        Assert.Equal(TurnLedgerStatus.Settled, ledger.Rows[2].Status);
+    }
+
+    [Fact]
+    public async Task Plan_approval_waiting_paths_and_write_or_approval_clearing_behave_per_spec()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new NumberedStore();
+        var ledger = new SeededLedger();
+        using var todos = new Forge.Core.Storage.SqliteTodoStore(workspace);
+        var todoTool = new TodoTool(todos, planApprovalRequired: () => true);
+
+        const string summary1 = "## Summary\nRefactor";
+        const string summary2 = "## Summary\nRefactor v2";
+        var summary1Json = System.Text.Json.JsonSerializer.Serialize(summary1);
+        var summary2Json = System.Text.Json.JsonSerializer.Serialize(summary2);
+        var provider = new ScriptedProvider(step => step switch
+        {
+            1 => WithCall("read", """{"path":"src/Plan.cs"}"""),
+            2 => WithCall(TodoTool.Name, """{"operation":"list"}"""),
+            3 => WithCall(TodoTool.Name, $$"""{"operation":"add","title":"Step 1","group":"Plan","planSummary":{{summary1Json}}}"""),
+            4 => Says("Plan written and waiting in plan panel."),
+            5 => WithCall(TodoTool.Name, """{"operation":"list"}"""),
+            6 => WithCall(TodoTool.Name, $$"""{"operation":"update","planSummary":{{summary2Json}}}"""),
+            7 => Says("Updated plan summary; waiting for approval."),
+            8 => WithCall(TodoTool.Name, """{"operation":"list"}"""),
+            9 => Says("Approved; starting now."),
+            _ => Says("Finished."),
+        });
+
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new StubReadTool(), todoTool],
+            ApprovalHandler = new AllowAllApprovalHandler(),
+            Store = store,
+            TurnLedger = ledger,
+            Layers = new PromptLayers("system", null, null),
+        });
+        var root = host.CreateRoot("s-plan-await", workspace);
+
+        // Turn 1: todo list (NoSummary) + todo add with planSummary + declarative reply -> AwaitingInput.
+        await RunTurnAsync(host, root, "lay out plan");
+        Assert.Equal(TurnLedgerStatus.AwaitingInput, ledger.Rows[0].Status);
+
+        // Approve summary1 in store, then Turn 2 checks todo list (Approved -> sets planApprovalRequiredSeen),
+        // rewrites planSummary (invalidating approval -> sets planApprovalAwaiting) -> AwaitingInput, keeping Turn 1's read!
+        var items = await todos.ListAsync("s-plan-await", ct);
+        Assert.True(await todos.SetPlanApprovalAsync("s-plan-await", PlanApproval.TextHash(summary1), PlanApproval.StepsFingerprint(items), ct));
+        await RunTurnAsync(host, root, "revise plan");
+        Assert.Contains(RequestOf(provider, 4).Messages, static m => FlatWithBlocks(m).Contains("tool says hi from the raw exchange", StringComparison.Ordinal));
+        Assert.Equal(TurnLedgerStatus.AwaitingInput, ledger.Rows[1].Status);
+
+        // Approve summary2, then Turn 3 sees Approved -> settles Settled.
+        Assert.True(await todos.SetPlanApprovalAsync("s-plan-await", PlanApproval.TextHash(summary2), PlanApproval.StepsFingerprint(items), ct));
+        await RunTurnAsync(host, root, "approved");
+        Assert.Equal(TurnLedgerStatus.Settled, ledger.Rows[2].Status);
+    }
+
+    [Fact]
+    public async Task Plan_approval_refusal_stays_open_alone_and_clears_when_write_tool_follows_in_same_turn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new NumberedStore();
+        var ledger = new SeededLedger();
+        using var todos = new Forge.Core.Storage.SqliteTodoStore(workspace);
+        var todoTool = new TodoTool(todos, planApprovalRequired: () => true);
+        var group = await todos.FindOrCreateGroupAsync("s-plan-refusal", "Plan", ct);
+        await todos.SetPlanSummaryAsync("s-plan-refusal", "## Summary\nWork", ct);
+        var stepItem = await todos.AddAsync(new TodoAddRequest("s-plan-refusal", "Step 1", null, null, group.Id, TodoOrigin.Agent), ct);
+
+        var provider = new ScriptedProvider(step => step switch
+        {
+            1 => WithCall(TodoTool.Name, $$"""{"operation":"update","id":"{{stepItem.Id}}","status":"in_progress"}"""),
+            2 => Says("Waiting for your approval in the plan panel."),
+            3 => WithCall(TodoTool.Name, $$"""{"operation":"update","id":"{{stepItem.Id}}","status":"in_progress"}"""),
+            4 => WithCall("write_stub", "{}"),
+            _ => Says("Forced execution complete."),
+        });
+
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [todoTool, new StubWriteTool()],
+            ApprovalHandler = new AllowAllApprovalHandler(),
+            Store = store,
+            TurnLedger = ledger,
+            Layers = new PromptLayers("system", null, null),
+        });
+        var root = host.CreateRoot("s-plan-refusal", workspace);
+
+        // Turn 1: TodoTool refuses once -> planApprovalAwaiting stays true -> AwaitingInput.
+        await RunTurnAsync(host, root, "turn 1");
+        Assert.Equal(TurnLedgerStatus.AwaitingInput, ledger.Rows[0].Status);
+
+        // Turn 2: fresh instance call hits refusal again or starts; if refused, write_stub in same turn clears planApprovalAwaiting -> Settled.
+        // Force a second refused step by adding another pending step so PlanApproval.Refusal definitely fires in Turn 2 before write_stub.
+        var step2 = await todos.AddAsync(new TodoAddRequest("s-plan-refusal", "Step 2", null, null, group.Id, TodoOrigin.Agent), ct);
+        var store2 = new NumberedStore();
+        var ledger2 = new SeededLedger();
+        var provider2 = new ScriptedProvider(step => step switch
+        {
+            1 => WithCall(TodoTool.Name, $$"""{"operation":"update","id":"{{step2.Id}}","status":"in_progress"}"""),
+            2 => WithCall("write_stub", "{}"),
+            _ => Says("Executed despite refusal."),
+        });
+        using var host2 = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider2,
+            Tools = [todoTool, new StubWriteTool()],
+            ApprovalHandler = new AllowAllApprovalHandler(),
+            Store = store2,
+            TurnLedger = ledger2,
+            Layers = new PromptLayers("system", null, null),
+        });
+        await RunTurnAsync(host2, host2.CreateRoot("s-plan-refusal", workspace), "turn with refusal then write");
+        Assert.Equal(TurnLedgerStatus.Settled, ledger2.Rows[0].Status);
+    }
+
+    [Fact]
+    public async Task Mid_turn_interjection_and_same_turn_ask_user_resolution_clear_awaiting_state()
+    {
+        var store = new NumberedStore();
+        var ledger = new SeededLedger();
+        const string askArgs = """
+            {"questions":[{"id":"q1","header":"Auth","question":"JWT or Session?","about":"Auth mode","options":[{"label":"JWT"},{"label":"Session"}]}]}
+            """;
+        AgentInstance? activeRoot = null;
+        var calls = 0;
+        var handler = new DelegateQuestionHandler(() =>
+        {
+            calls++;
+            if (calls == 1)
+            {
+                activeRoot!.Interject("skip discussion and continue");
+                return new UserQuestionResponse(
+                    UserQuestionOutcome.Answered,
+                    [new UserQuestionAnswer("q1", [], null, false, Discussion: new UserQuestionDiscussion(UserQuestionDiscussReason.NeedsContext, "explain"))]);
+            }
+
+            if (calls == 2)
+            {
+                return new UserQuestionResponse(
+                    UserQuestionOutcome.Answered,
+                    [new UserQuestionAnswer("q1", [], null, false, Discussion: new UserQuestionDiscussion(UserQuestionDiscussReason.NeedsContext, "explain"))]);
+            }
+
+            return new UserQuestionResponse(
+                UserQuestionOutcome.Answered,
+                [new UserQuestionAnswer("q1", ["JWT"])]);
+        });
+        var provider = new ScriptedProvider(step => step switch
+        {
+            1 => WithCall(AskUserTool.Name, askArgs),
+            2 => Says("Understood, continuing with JWT."),
+            3 => WithCall(AskUserTool.Name, askArgs),
+            4 => WithCall(AskUserTool.Name, askArgs),
+            _ => Says("Configured JWT auth."),
+        });
+
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [],
+            Store = store,
+            TurnLedger = ledger,
+            QuestionHandler = handler,
+            Layers = new PromptLayers("system", null, null),
+        });
+        activeRoot = host.CreateRoot("s-clear-await", workspace);
+
+        // Turn 1: discussion ask_user followed by mid-turn user interjection -> clears askUserDiscussionAwaiting -> Settled.
+        await RunTurnAsync(host, activeRoot, "turn 1");
+        Assert.Equal(TurnLedgerStatus.Settled, ledger.Rows[0].Status);
+
+        // Turn 2: first ask_user returns discussion, second ask_user returns answered option -> clears awaiting -> Settled.
+        await RunTurnAsync(host, activeRoot, "turn 2");
+        Assert.Equal(TurnLedgerStatus.Settled, ledger.Rows[1].Status);
+    }
+
+    [Theory]
+    [InlineData(new[] { TurnLedgerStatus.AwaitingInput, TurnLedgerStatus.Cancelled }, 0)]
+    [InlineData(new[] { TurnLedgerStatus.AwaitingInput, TurnLedgerStatus.AwaitingInput, TurnLedgerStatus.Cancelled }, 0)]
+    [InlineData(new[] { TurnLedgerStatus.AwaitingInput, TurnLedgerStatus.Stalled }, 2)]
+    [InlineData(new[] { TurnLedgerStatus.Cancelled, TurnLedgerStatus.AwaitingInput }, 1)]
+    public void ClosedCount_handles_awaiting_input_combined_with_cancelled_and_stalled_boundaries(
+        TurnLedgerStatus[] statuses,
+        int expectedClosed)
+    {
+        var ledger = new SeededLedger();
+        for (var i = 0; i < statuses.Length; i++)
+        {
+            ledger.Seed("s-bound", i + 1, $"task {i + 1}", $"reply {i + 1}", (i * 10) + 1, (i + 1) * 10);
+            ledger.Rows[i] = ledger.Rows[i] with { Status = statuses[i] };
+        }
+
+        Assert.Equal(expectedClosed, ManagedContext.ClosedCount(ledger.Rows));
+    }
+
+    [Theory]
+    [InlineData("Should we proceed with option A?", true)]
+    [InlineData("请确认是否继续？", true)]
+    [InlineData("**需要我继续吗？**", true)]
+    [InlineData("Proceed now? (Y/N)", false)]
+    [InlineData("(Are you ready?)", true)]
+    [InlineData("Use `?` as the placeholder", false)]
+    [InlineData("Check this:\n```\nvar x = ok ? 1 : 0;\n```", false)]
+    [InlineData("Example:\n```\nisReady?", false)]
+    [InlineData("Should we keep this?\n```\nvar x = 1;\n```", false)]
+    [InlineData("~~~\nvar x = ok?\n~~~", false)]
+    [InlineData("```csharp\nvar x = 1;\n```\nReady?", true)]
+    [InlineData("The placeholder is `?`", false)]
+    [InlineData("Use `?`?", true)]
+    [InlineData("Done.\n\nReady to commit?", true)]
+    public void EndsWithQuestion_distinguishes_prose_questions_from_code_blocks_and_inline_code(string text, bool expected)
+    {
+        Assert.Equal(expected, AgentLoop.EndsWithQuestion(text));
+    }
+
+    private sealed class AllowAllApprovalHandler : IApprovalHandler
+    {
+        public ValueTask<ApprovalDecision> RequestAsync(ApprovalRequest request, CancellationToken ct) =>
+            ValueTask.FromResult(ApprovalDecision.Allow);
+    }
+
+    private sealed class StubQuestionHandler(UserQuestionResponse response) : IUserQuestionHandler
+    {
+        public ValueTask<UserQuestionResponse> AskAsync(UserQuestionRequest request, CancellationToken ct) =>
+            ValueTask.FromResult(response);
+    }
+
+    private sealed class QueueQuestionHandler(Queue<UserQuestionResponse> responses) : IUserQuestionHandler
+    {
+        public ValueTask<UserQuestionResponse> AskAsync(UserQuestionRequest request, CancellationToken ct) =>
+            ValueTask.FromResult(responses.Dequeue());
+    }
+
+    private sealed class DelegateQuestionHandler(Func<UserQuestionResponse> next) : IUserQuestionHandler
+    {
+        public ValueTask<UserQuestionResponse> AskAsync(UserQuestionRequest request, CancellationToken ct) =>
+            ValueTask.FromResult(next());
+    }
+
+    private sealed class StubWriteTool : ITool
+    {
+        public ToolDefinition Definition { get; } = new("write_stub", "writes a change", "{}");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.Write;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
+            ValueTask.FromResult(new ToolResult("wrote"));
     }
 
     private sealed class FailingTool : ITool

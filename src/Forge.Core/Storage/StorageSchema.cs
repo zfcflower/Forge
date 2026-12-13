@@ -35,6 +35,7 @@ internal static class StorageSchema
     /// later needs no schema step.</summary>
     public const string LedgerPending = "pending";
     public const string LedgerSettled = "settled";
+    public const string LedgerAwaitingInput = "awaiting_input";
     public const string LedgerCancelled = "cancelled";
     public const string LedgerFailed = "failed";
     public const string LedgerLimit = "limit";

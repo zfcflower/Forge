@@ -134,39 +134,182 @@ internal sealed class TurnLedgerEvidence
         AddFiles(changedFiles, normalized);
     }
 
-    /// <summary>How many other user messages one turn keeps a preview of, and how long a preview is.</summary>
+    /// <summary>How many other user messages and Q&amp;A summaries one turn keeps a preview of, and how long each preview is.</summary>
     public const int MaxMessages = 20;
 
     private const int PreviewChars = 80;
+    private const int AskUserPreviewChars = 200;
 
     /// <summary>
-    /// The user messages a turn held besides the one that opened it, from the turn's own range on: what was delivered while the
-    /// session was idle, and every interjection or steering line. Each is cut to a one-line preview - the whole message stays
-    /// in the store, and a cut preview is data in a receipt, not a past the model wrote. Read off the instance's memory, so
-    /// it costs no query.
+    /// The user messages a turn held besides the one that opened it (deliveries, interjections, steering) plus compact
+    /// summaries of non-skipped/non-dismissed <c>ask_user</c> answers in chronological <c>seq</c> order. Each is cut to a
+    /// one-line preview — the whole message stays in the store, and a cut preview is data in a receipt, not prose the model
+    /// wrote. Read off the instance's memory, so it costs no query.
     /// </summary>
     public static IReadOnlyList<TurnMessage> UserMessages(IReadOnlyList<AgentMessage> held, long fromSeq, long openingSeq)
     {
         ArgumentNullException.ThrowIfNull(held);
         List<TurnMessage>? found = null;
-        foreach (var entry in held)
+        for (var index = 0; index < held.Count; index++)
         {
-            if (entry.Seq <= 0 || entry.Seq < fromSeq || entry.Seq == openingSeq || entry.Message.Role != MessageRole.User)
+            var entry = held[index];
+            if (entry.Seq <= 0 || entry.Seq < fromSeq)
             {
                 continue;
             }
 
-            if (Preview(entry.Message) is { Length: > 0 } preview)
+            if (entry.Message.Role == MessageRole.User)
             {
-                (found ??= []).Add(new TurnMessage(entry.Seq, preview));
-                if (found.Count == MaxMessages)
+                if (entry.Seq == openingSeq)
                 {
-                    break;
+                    continue;
+                }
+
+                if (Preview(entry.Message) is { Length: > 0 } preview)
+                {
+                    (found ??= []).Add(new TurnMessage(entry.Seq, preview));
+                    if (found.Count == MaxMessages)
+                    {
+                        break;
+                    }
+                }
+
+                continue;
+            }
+
+            if (entry.Message.Role == MessageRole.Tool
+                && index > 0
+                && held[index - 1].Message.Role == MessageRole.Assistant
+                && HasAskUserCall(held[index - 1].Message))
+            {
+                var calls = held[index - 1].Message;
+                foreach (var block in entry.Message.Content)
+                {
+                    if (block is not ToolResultBlock { IsError: false } result
+                        || !IsAskUserResult(calls, result.CallId))
+                    {
+                        continue;
+                    }
+
+                    if (SummarizeAskUser(AskUserPayloadText(result)) is { Length: > 0 } summary)
+                    {
+                        (found ??= []).Add(new TurnMessage(entry.Seq, summary));
+                        if (found.Count == MaxMessages)
+                        {
+                            return found;
+                        }
+                    }
                 }
             }
         }
 
         return found ?? [];
+    }
+
+    private static bool HasAskUserCall(ChatMessage assistantMessage)
+    {
+        foreach (var block in assistantMessage.Content)
+        {
+            if (block is ToolCallBlock call && string.Equals(call.Name, AskUserTool.Name, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string AskUserPayloadText(ToolResultBlock result)
+    {
+        string? first = null;
+        System.Text.StringBuilder? joined = null;
+        foreach (var block in result.Blocks)
+        {
+            if (block is not TextBlock { Text: var raw }
+                || raw.AsSpan().TrimStart().StartsWith(HarnessMarkers.ReminderStart, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (first is null)
+            {
+                first = raw;
+            }
+            else
+            {
+                joined ??= new System.Text.StringBuilder(first.Length + raw.Length + 1).Append(first);
+                joined.Append('\n').Append(raw);
+            }
+        }
+
+        return joined?.ToString() ?? first ?? string.Empty;
+    }
+
+    private static bool IsAskUserResult(ChatMessage assistantMessage, string callId)
+    {
+        foreach (var block in assistantMessage.Content)
+        {
+            if (block is ToolCallBlock call
+                && string.Equals(call.Id, callId, StringComparison.Ordinal)
+                && string.Equals(call.Name, AskUserTool.Name, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Formats an <c>ask_user</c> tool result into a single-line preview capped at <see cref="AskUserPreviewChars"/>.</summary>
+    private static string? SummarizeAskUser(string raw)
+    {
+        var trimmed = raw.AsSpan().Trim();
+        if (trimmed.Length == 0
+            || trimmed.SequenceEqual("cancelled")
+            || trimmed.SequenceEqual(AskUserTool.DeclinedText))
+        {
+            return null;
+        }
+
+        var marker = AskUserTool.DiscussionInstruction.AsSpan().TrimStart();
+        var markerAt = trimmed.IndexOf(marker, StringComparison.Ordinal);
+        if (markerAt >= 0)
+        {
+            trimmed = trimmed[..markerAt].TrimEnd();
+            if (trimmed.Length == 0)
+            {
+                return null;
+            }
+        }
+
+        var text = new System.Text.StringBuilder(Math.Min(AskUserPreviewChars + 1, 10 + trimmed.Length));
+        text.Append("ask_user:");
+        var firstSegment = true;
+        var pos = 0;
+        while (pos < trimmed.Length)
+        {
+            var nl = trimmed[pos..].IndexOf('\n');
+            var line = (nl < 0 ? trimmed[pos..] : trimmed[pos..(pos + nl)]).Trim();
+            pos = nl < 0 ? trimmed.Length : pos + nl + 1;
+            if (line.Length == 0)
+            {
+                continue;
+            }
+
+            if (!AppendToken(text, firstSegment ? " " : "; ", AskUserPreviewChars))
+            {
+                return CapWithEllipsis(text);
+            }
+
+            firstSegment = false;
+            var pendingSpace = false;
+            if (!AppendNormalized(text, line, AskUserPreviewChars, ref pendingSpace))
+            {
+                return CapWithEllipsis(text);
+            }
+        }
+
+        return firstSegment ? null : text.ToString();
     }
 
     /// <summary>The first <see cref="PreviewChars"/> characters of a message's text on one line, never splitting a surrogate pair.</summary>
@@ -181,37 +324,67 @@ internal sealed class TurnLedgerEvidence
                 continue;
             }
 
-            foreach (var ch in raw)
+            if (!AppendNormalized(text, raw.AsSpan(), PreviewChars, ref pendingSpace))
             {
-                if (char.IsWhiteSpace(ch))
-                {
-                    pendingSpace = text.Length > 0;
-                    continue;
-                }
-
-                if (text.Length >= PreviewChars)
-                {
-                    if (char.IsHighSurrogate(text[^1]))
-                    {
-                        text.Length--;
-                    }
-
-                    return text.Append('…').ToString();
-                }
-
-                if (pendingSpace)
-                {
-                    text.Append(' ');
-                    pendingSpace = false;
-                }
-
-                text.Append(ch);
+                return CapWithEllipsis(text);
             }
 
             pendingSpace = text.Length > 0;
         }
 
         return text.ToString();
+    }
+
+    private static bool AppendNormalized(System.Text.StringBuilder text, ReadOnlySpan<char> raw, int maxChars, ref bool pendingSpace)
+    {
+        foreach (var ch in raw)
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                pendingSpace = text.Length > 0;
+                continue;
+            }
+
+            if (text.Length >= maxChars)
+            {
+                return false;
+            }
+
+            if (pendingSpace)
+            {
+                text.Append(' ');
+                pendingSpace = false;
+            }
+
+            text.Append(ch);
+        }
+
+        return true;
+    }
+
+    private static bool AppendToken(System.Text.StringBuilder text, string token, int maxChars)
+    {
+        foreach (var ch in token)
+        {
+            if (text.Length >= maxChars)
+            {
+                return false;
+            }
+
+            text.Append(ch);
+        }
+
+        return true;
+    }
+
+    private static string CapWithEllipsis(System.Text.StringBuilder text)
+    {
+        if (text.Length > 0 && char.IsHighSurrogate(text[^1]))
+        {
+            text.Length--;
+        }
+
+        return text.Append('…').ToString();
     }
 
     private static void AddFiles(SortedSet<string> into, List<string> paths)

@@ -214,8 +214,8 @@
 **回复是自由格式**：没有任何模板要模型遵守，答案就是它写的那段话；账本只记录这一轮的任务、回复、证据与 seq，从不评判回复的形状。不声明终结工具——工具面字节不变、无 JSON 参数开销，轮末判定用的就是既有的“assistant 消息无工具调用”。
 
 - **没有契约节**：模型回复是自由格式，稳定前缀里只有 `# System` → 全局/项目 Agent → `# Role`，账本不再往前缀里追加任何模板。
-- **答案不被改写**：回复原样交付（只 `Trim()`），不回退重生成；`TurnLedgerStatus` 只说明这一轮怎么结束（`settled`/`cancelled`/`failed`/`limit`/`stalled`），没有“模板校验状态”这一层。
-- **证据由 harness 生成**：每轮结束的收据是 `tool` 角色里的一条 JSON——`{"turn":3,"seq":"9-14","reads":[…],"writes":[…],"specs":[…],"messages":[…],"end":…}`。`turn` 是 `read_session`（`turns` scope）的 `fromTurn`，`seq` 是它（`messages` scope）的 `fromSeq`/`toSeq`（模型看不到也写不了 seq，整条由代码生成）；`reads`/`writes` 是读过与改过的文件（`writes` 含命令的工作树差异，口径见 [16](16-context-compaction.md) 与 forge-core「收据的键」）；`messages` 是轮内其它 user 消息的预览，`end` 只在这轮不是自己结束时出现。
+- **答案不被改写**：回复原样交付（只 `Trim()`），不回退重生成；`TurnLedgerStatus` 只说明这一轮怎么结束（`settled`/`awaiting_input`/`cancelled`/`failed`/`limit`/`stalled`），没有“模板校验状态”这一层。
+- **证据由 harness 生成**：每轮结束的收据是 `tool` 角色里的一条 JSON——`{"turn":3,"seq":"9-14","reads":[…],"writes":[…],"specs":[…],"messages":[…],"end":…}`。`turn` 是 `read_session`（`turns` scope）的 `fromTurn`，`seq` 是它（`messages` scope）的 `fromSeq`/`toSeq`（模型看不到也写不了 seq，整条由代码生成）；`reads`/`writes` 是读过与改过的文件（`writes` 含命令的工作树差异，口径见 [16](16-context-compaction.md) 与 forge-core-loop「收据的键」）；`messages` 是轮内其它 user 消息及非跳过/非忽略 `ask_user` 问答摘要的预览，`end` 只在这轮被中断/异常结束时出现（细节见 `forge-core-loop` 与 [16](16-context-compaction.md)）。
 - **账本不存判定**：进度状态的权威源是 TODO 面板的 `todos` 表；账本的状态只有"轮在跑/轮已结束"，再存一份进度或一个自评词只会与面板分叉。
 - **一轮一行**：轮开始写 `pending`，轮末原地 settle；`(session_id, turn_sequence)` 是主键。异常轮（取消、失败、无进展收尾）由 harness 按轮结局写终态，不要求模型配合。
 - **台账即上下文**：ledger 不再是旁路记录——模型的历史区就是它的渲染结果（见 2.5）。异常轮（取消/失败/limit/stalled）照旧交付答案，但它们的 entry 仍进上下文，那是模型那一轮实际说过的话。

@@ -98,6 +98,56 @@ public sealed class TurnLedgerEvidenceTests : IDisposable
     }
 
     [Fact]
+    public void User_messages_include_ask_user_summaries_in_chronological_order_and_skip_cancelled_or_declined()
+    {
+        var discussionBody =
+            "Auth: JWT\n"
+            + "  note JWT: use RS256\tkey\n"
+            + "Scope: (discussion requested, reason: the user needs more context) explain rotation"
+            + AskUserTool.DiscussionInstruction;
+        var longAnswer = "Mode: Custom\nDetails: " + new string('a', 260);
+        var declinedWithNote = new ToolResultBlock(
+            "q3",
+            [new TextBlock(AskUserTool.DeclinedText), new TextBlock(HarnessMarkers.Reminder("10m elapsed"))]);
+        var answeredWithNote = new ToolResultBlock(
+            "q6",
+            [new TextBlock("Confirm: Yes"), new TextBlock(HarnessMarkers.Reminder("10m elapsed"))]);
+        var held = new List<AgentMessage>
+        {
+            new(ChatMessage.User("open task"), 10),
+            new(new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("r1", "read", "{}")]), 11),
+            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("r1", "read result should be ignored")]), 12),
+            new(new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("q1", AskUserTool.Name, "{}")]), 13),
+            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("q1", discussionBody)]), 14),
+            new(ChatMessage.User("keep both routes"), 15),
+            new(new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("q2", AskUserTool.Name, "{}")]), 16),
+            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("q2", "cancelled")]), 17),
+            new(new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("q3", AskUserTool.Name, "{}")]), 18),
+            new(new ChatMessage(MessageRole.Tool, [declinedWithNote]), 19),
+            new(new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("q4", AskUserTool.Name, "{}")]), 20),
+            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("q4", "Auth: OAuth", IsError: true)]), 21),
+            new(new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("q5", AskUserTool.Name, "{}")]), 22),
+            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("q5", longAnswer)]), 23),
+            new(new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("q6", AskUserTool.Name, "{}")]), 24),
+            new(new ChatMessage(MessageRole.Tool, [answeredWithNote]), 25),
+        };
+
+        var messages = TurnLedgerEvidence.UserMessages(held, fromSeq: 10, openingSeq: 10);
+
+        Assert.Equal(4, messages.Count);
+        Assert.Equal(
+            new TurnMessage(
+                14,
+                "ask_user: Auth: JWT; note JWT: use RS256 key; Scope: (discussion requested, reason: the user needs more context) explain rotation"),
+            messages[0]);
+        Assert.Equal(new TurnMessage(15, "keep both routes"), messages[1]);
+        Assert.Equal(
+            new TurnMessage(23, "ask_user: Mode: Custom; Details: " + new string('a', 167) + "…"),
+            messages[2]);
+        Assert.Equal(new TurnMessage(25, "ask_user: Confirm: Yes"), messages[3]);
+    }
+
+    [Fact]
     public async Task A_read_result_from_the_real_tool_yields_the_spec_id_its_frontmatter_carries()
     {
         File.WriteAllText(

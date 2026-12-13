@@ -27,6 +27,9 @@ internal static class ManagedContext
     /// <summary>The newest turns are never folded: a task's immediate past stays readable without a lookup.</summary>
     public const int MinRecentEntries = 3;
 
+    /// <summary>Maximum consecutive trailing questioning turns kept verbatim in the open tail.</summary>
+    public const int MaxOpenQuestionTurns = 3;
+
     /// <summary>
     /// One finished turn as a tool reads it back: the task, the reply, then the receipt line. The request renders the same three
     /// parts as three messages plus the call that owns the receipt, so what a tool answers and what the model reads come from
@@ -264,13 +267,13 @@ internal static class ManagedContext
     }
 
     /// <summary>
-    /// How many of <paramref name="rows"/> (oldest first) the view renders or folds as entries. The rest is the open tail: the
-    /// turn in flight, and the one turn right before it when the harness cut that one off (cancelled, failed, or an old row's limit) instead
-    /// of it ending on its own. The open tail's raw exchange is carried verbatim, so the turn that continues a cut-off one
-    /// still holds every tool result it produced - an entry keeps only the file list, and a model reading only that redoes
-    /// the work. One cut-off turn at most: a run of them (a task the user keeps stopping and resuming) closes into entries
-    /// behind the newest, so what is carried stays one turn's worth. A stalled turn is closed - the harness ended it as going
-    /// nowhere, and its raw exchange is the searches that found nothing.
+    /// How many of <paramref name="rows"/> (oldest first) the view renders or folds as entries. The rest is the open tail:
+    /// an optional trailing in-flight turn (<see cref="TurnLedgerStatus.Pending"/>), an optional immediately preceding cut-off
+    /// turn (<see cref="TurnLedgerStatus.Cancelled"/>, <see cref="TurnLedgerStatus.Failed"/>, or old <see cref="TurnLedgerStatus.Limit"/>),
+    /// and up to <see cref="MaxOpenQuestionTurns"/> contiguous preceding questioning turns (<see cref="TurnLedgerStatus.AwaitingInput"/>).
+    /// The open tail's raw exchange is carried verbatim so a continuation still holds every tool result, question, and answer;
+    /// once a subsequent turn finishes normally (<see cref="TurnLedgerStatus.Settled"/>), the entire open tail closes into
+    /// entries. A stalled turn is always closed.
     /// </summary>
     public static int ClosedCount(IReadOnlyList<TurnLedgerEntry> rows)
     {
@@ -284,6 +287,13 @@ internal static class ManagedContext
         if (count > 0 && rows[count - 1].Status is TurnLedgerStatus.Cancelled or TurnLedgerStatus.Failed or TurnLedgerStatus.Limit)
         {
             count--;
+        }
+
+        var openQuestions = 0;
+        while (count > 0 && openQuestions < MaxOpenQuestionTurns && rows[count - 1].Status == TurnLedgerStatus.AwaitingInput)
+        {
+            count--;
+            openQuestions++;
         }
 
         return count;
@@ -359,7 +369,7 @@ internal static class ManagedContext
         + "was said before it was cut off, `reads` are the files opened (`readsMore`: how many more), `writes` the files "
         + "changed through the file tools or by a command whose run the harness watched (read-and-changed counts as changed; a "
         + "command's files come from the working tree and are best effort), `specs` the specs looked up, `messages` other user "
-        + "messages inside that turn (a delivered report, a steer) as cut previews to read whole with `read_session` at their "
+        + "messages inside that turn (a delivered report, a steer, or an ask_user answer) as cut previews to read whole with `read_session` at their "
         + "seq (`more`: how many were left out), `failed_calls` (only when > 0) how many tool calls errored or exited "
         + "non-zero during that turn, and `ctx` (when present) the settled context percentage of usable budget after that turn "
         + "(older turns fold near the compaction threshold). A `[--- compacted: ... ---]` block replaces older turns: their "
