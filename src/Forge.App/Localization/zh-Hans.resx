@@ -3009,6 +3009,12 @@
   <data name="changes.noChanges" feature="inspector" xml:space="preserve">
     <value>没有改动。</value>
   </data>
+  <data name="changes.panel.commitGone" feature="inspector" xml:space="preserve">
+    <value>那个 commit 已不在当前分支，已切到全部改动。</value>
+  </data>
+  <data name="changes.panel.turnGone" feature="inspector" xml:space="preserve">
+    <value>那一轮的快照已不在，已切到全部改动。</value>
+  </data>
 
 
 

@@ -1480,6 +1480,7 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
     private readonly GitCli git;
     private readonly ITurnCheckpointStore checkpoints;
     private readonly Action<string>? openFile;
+    private readonly INotifications? notifications;
     private readonly RangeObservableCollection<FileDiffViewModel> files = [];
     private PanelContext context = PanelContext.Empty;
     private ChangeScope scope = ChangeScope.Uncommitted;
@@ -1492,11 +1493,12 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
     /// <summary>The thread the document was built on (the UI thread); a language notification from another one is not ours.</summary>
     private readonly int uiThread = Environment.CurrentManagedThreadId;
 
-    public ChangesViewModel(GitCli git, ITurnCheckpointStore checkpoints, Action<string>? openFile = null)
+    public ChangesViewModel(GitCli git, ITurnCheckpointStore checkpoints, Action<string>? openFile = null, INotifications? notifications = null)
     {
         this.git = git;
         this.checkpoints = checkpoints;
         this.openFile = openFile;
+        this.notifications = notifications;
         // One picker instance hosts both the compare-base flyout and (through the dialog service) the new-branch dialog;
         // picking another base reloads the diff only where the scope compares against a branch.
         picker = new BranchPickerViewModel(
@@ -1636,6 +1638,11 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
         var current = Interlocked.Increment(ref generation);
         var source = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var previous = Interlocked.Exchange(ref loadSource, source);
+
+        // What this load was asked for: the catch below has to know which scope failed, and `scope` itself belongs to the
+        // reader and may have moved on while this read was in flight.
+        var attemptedScope = scope;
+        var workingDirectory = context.WorkingDirectory;
         try
         {
             previous?.Cancel();
@@ -1670,11 +1677,19 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
             }
 
             IsLoading = true;
-            var workingDirectory = panelContext.WorkingDirectory;
+            workingDirectory = panelContext.WorkingDirectory;
             picker.SetWorkingDirectory(workingDirectory);
             if (reloadChoices)
             {
-                await ReloadTurnsAsync(source.Token).ConfigureAwait(true);
+                if (await ReloadTurnsAsync(source.Token).ConfigureAwait(true)
+                    && current == Volatile.Read(ref generation)
+                    && scope == ChangeScope.ByTurn)
+                {
+                    // The turn whose snapshot this document was showing is gone from the store: say so and move to the scope
+                    // that still has something to read, rather than quietly showing the newest turn instead.
+                    AnnounceScopeGone(ChangeScope.ByTurn, workingDirectory);
+                    return;
+                }
 
                 // A load that a newer one has already replaced must not touch the shared picker: its read would bump the
                 // picker's generation and then be cancelled, so the newer load's answer would be discarded and the picker
@@ -1726,10 +1741,20 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException or GitException or UnauthorizedAccessException)
         {
-            if (current == Volatile.Read(ref generation))
+            if (current != Volatile.Read(ref generation))
             {
-                SetMessage(LocText.Literal(exception.Message));
+                return;
             }
+
+            // A scope naming an object git no longer has (a commit rebased away, a turn's tree pruned) is not an error to hand
+            // back as git's own sentence: the panel names it and opens the scope that still lists something.
+            if (await ScopeIsGoneAsync(attemptedScope, workingDirectory, source.Token).ConfigureAwait(true))
+            {
+                AnnounceScopeGone(attemptedScope, workingDirectory);
+                return;
+            }
+
+            SetMessage(LocText.Literal(exception.Message));
         }
         finally
         {
@@ -1743,14 +1768,74 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
         }
     }
 
-    private async Task ReloadTurnsAsync(CancellationToken ct)
+    /// <summary>
+    /// Whether the scope this load asked for names something git no longer has: the commit of a commit scope, or the two trees
+    /// of a turn scope. Asked of git directly (<c>rev-parse --verify</c>) rather than by reading the failure's wording: an
+    /// object that is gone is a fact, and git's sentence for it is not a contract.
+    /// </summary>
+    private async Task<bool> ScopeIsGoneAsync(ChangeScope attempted, string workingDirectory, CancellationToken ct)
+    {
+        if (workingDirectory.Length == 0 || !Directory.Exists(workingDirectory))
+        {
+            return false;
+        }
+
+        try
+        {
+            // The suffixes are what make the question answerable: a bare object id resolves by syntax even with the object
+            // itself deleted from the store, and `<id>^{commit}` / `<id>^{tree}` are the forms git only answers when it holds
+            // the object.
+            if (attempted == ChangeScope.Commit && Volatile.Read(ref selectedCommit) is { } commit)
+            {
+                return await git.RevParseAsync(workingDirectory, commit.Sha + "^{commit}", ct).ConfigureAwait(false) is null;
+            }
+
+            if (attempted == ChangeScope.ByTurn && selectedTurn is { } turn)
+            {
+                return turn.TreeAfter is { } after
+                    && turn.TreeBefore is { } before
+                    && (await git.RevParseAsync(workingDirectory, after + "^{tree}", ct).ConfigureAwait(false) is null
+                        || await git.RevParseAsync(workingDirectory, before + "^{tree}", ct).ConfigureAwait(false) is null);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or GitException or UnauthorizedAccessException)
+        {
+            // Asking whether it is gone must not itself fail the load: an unanswerable question means the failure keeps its
+            // own text.
+            return false;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The scope lost what it pointed at: move to 「全部改动」 - the one comparison that still lists something - and say why.
+    /// The sentence goes through the notification rather than the document's own line because the scope belongs to the panel:
+    /// the reader may be looking at the file list, not at this document.
+    /// </summary>
+    private void AnnounceScopeGone(ChangeScope gone, string workingDirectory)
+    {
+        notifications.Notify(
+            NotificationLevel.Info,
+            new LocText(gone == ChangeScope.ByTurn
+                ? InspectorStrings.Keys.ChangesPanelTurnGone
+                : InspectorStrings.Keys.ChangesPanelCommitGone),
+            default,
+            "changes-scope:" + workingDirectory);
+        SetScope(ChangeScope.All);
+    }
+
+    /// <param name="ct">Cancels the store read; the turn list only exists for a session.</param>
+    /// <returns>True when the turn this document was showing is no longer in the store (and another one took its place).</returns>
+    private async Task<bool> ReloadTurnsAsync(CancellationToken ct)
     {
         if (!context.HasSession)
         {
-            return;
+            return false;
         }
 
         var sessionId = context.SessionId;
+        var showing = selectedTurn?.Turn;
         var stored = await BackgroundRead.RunAsync(token => checkpoints.ListAsync(sessionId, token), ct).ConfigureAwait(true);
         var wanted = stored.Where(static checkpoint => checkpoint.Turn > 0 && checkpoint.TreeAfter is not null).Reverse().ToArray();
         for (var index = Turns.Count - 1; index >= 0; index--)
@@ -1779,10 +1864,13 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
         }
 
         OnPropertyChanged(nameof(HasNoTurns));
-        if (selectedTurn is null || Turns.All(turn => turn.Turn != selectedTurn.Turn))
+        var vanished = showing is { } turn && Turns.All(candidate => candidate.Turn != turn);
+        if (selectedTurn is null || vanished)
         {
             SetSelectedTurn(Turns.FirstOrDefault());
         }
+
+        return vanished;
     }
 
     private void SetMessage(LocText value)

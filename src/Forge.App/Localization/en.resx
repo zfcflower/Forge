@@ -2992,6 +2992,12 @@ Try again once it is idle.</value>
   <data name="changes.noChanges" feature="inspector" xml:space="preserve">
     <value>No changes.</value>
   </data>
+  <data name="changes.panel.commitGone" feature="inspector" xml:space="preserve">
+    <value>That commit is no longer on this branch. Switched to all changes.</value>
+  </data>
+  <data name="changes.panel.turnGone" feature="inspector" xml:space="preserve">
+    <value>That turn's snapshot is gone. Switched to all changes.</value>
+  </data>
   <data name="changes.previousFile" feature="inspector" xml:space="preserve">
     <value>Previous file</value>
   </data>
