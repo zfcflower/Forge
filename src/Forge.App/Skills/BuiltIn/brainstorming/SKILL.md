@@ -17,7 +17,7 @@ Agree on product behavior and design before touching source files so requirement
 2. **Design** — owning module/spec, minimal approach, verification.
 3. **Task spec & acceptance** — write `.forge/context/_work/TASK-<slug>.md` and get acceptance.
 4. **Plan** — load `skill {"name": "todos"}` and lay out steps.
-5. **Implement & review** — execute step by step, fanning independent pieces of a step out to parallel `Worker` sub-agents (see `todos`); review each code step with `request_review`.
+5. **Implement & review** — execute step by step, fanning independent pieces of a step out to parallel `Worker` sub-agents (see `todos`); review each code step through `spawn_agent` with `kind: "Reviewer"` and `review.stepId`.
 6. **Promote spec & ship** — load `skill {"name": "writing-specs"}`, move only durable standards into the owning spec, delete the task spec, then route to `shipping-a-pr` when delivering a PR.
 
 For proposal-only requests, stop after step 3 (write the accepted design where requested). Still resolve open user choices before writing the proposal — never dump unresolved choices at its end.

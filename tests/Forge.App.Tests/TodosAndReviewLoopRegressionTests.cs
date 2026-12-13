@@ -278,7 +278,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
                 BindToTree = false,
                 Context = new ToolContext(Session, Workspace),
                 ParentAgentId = "main",
-                Sink = new NoOpSink(),
+                Sink = NoOpAgentEventSink.Instance,
                 OnEnded = () => ended.TrySetResult(),
             },
             ct);
@@ -643,7 +643,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
                 BindToTree = true,
                 Context = new ToolContext(Session, Workspace),
                 ParentAgentId = "main",
-                Sink = new NoOpSink(),
+                Sink = NoOpAgentEventSink.Instance,
             },
             ct);
 
@@ -691,7 +691,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
                 BindToTree = true,
                 Context = new ToolContext(Session, Workspace),
                 ParentAgentId = "main",
-                Sink = new NoOpSink(),
+                Sink = NoOpAgentEventSink.Instance,
             },
             ct);
 
@@ -736,7 +736,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
                 BindToTree = true,
                 Context = new ToolContext(Session, Workspace),
                 ParentAgentId = "main",
-                Sink = new NoOpSink(),
+                Sink = NoOpAgentEventSink.Instance,
             },
             ct);
 
@@ -775,7 +775,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
             BindToTree = true,
             Context = new ToolContext(Session, Workspace),
             ParentAgentId = "main",
-            Sink = new NoOpSink(),
+            Sink = NoOpAgentEventSink.Instance,
         };
 
         var firstTask = runner.RunAsync(MakeRequest(), ct).AsTask();
@@ -907,13 +907,6 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
 
         public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
             ValueTask.FromResult(new ToolResult("ok"));
-    }
-
-    private sealed class NoOpSink : IAgentEventSink
-    {
-        public void Emit(AgentEvent value)
-        {
-        }
     }
 
     private sealed class FixedProbe(StepChangeState state, string? tree) : IStepChangeProbe

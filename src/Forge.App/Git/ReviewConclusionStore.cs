@@ -10,7 +10,7 @@ using StoredOutcome = Forge.Workspace.ReviewConclusionOutcome;
 namespace Forge.App.Git;
 
 /// <summary>
-/// The product side of <see cref="IReviewConclusionStore"/> (wave W17b): <c>request_review</c> hands each finished review to
+/// The product side of <see cref="IReviewConclusionStore"/> (wave W17b): the review pipeline hands each finished review to
 /// Core's injected interface, and this writes it into <c>reviews.db</c> through the same <see cref="ReviewStore"/> the review
 /// panels already use. The app keeps no SQL of its own (forge-app spec, boundary), and Workspace sits below Core, so the two
 /// record shapes are mapped here instead of being shared: the pair is deliberate duplication across a dependency edge, not a

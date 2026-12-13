@@ -10,16 +10,19 @@ namespace Forge.Core.Agents;
 /// then run concurrently, and the parent keeps its own parallelism permit while the child runs.
 /// <para>
 /// One kind is not a spawn at all: <c>Reviewer</c> is the review pipeline's own child, so a call that names it runs
-/// <see cref="ReviewRunner"/> — the same pipeline <c>request_review</c> runs, with the task as the review's intent —
-/// and never starts a bare read-only child whose text nobody would parse into a verdict, findings or a ledger entry.
-/// A host without a review pipeline (<see cref="ReviewRunner"/> null) refuses the kind outright.
+/// <see cref="ReviewRunner"/> and never starts a bare read-only child whose text nobody would parse into a verdict,
+/// findings or a ledger entry. With a <c>review.stepId</c> it reviews that checklist step and binds the verdict to the
+/// worktree fingerprint the completion gate reads; without one it reviews the branch. A host without a review pipeline
+/// (<see cref="ReviewRunner"/> null) refuses the kind outright, and a host whose review arguments are switched off still
+/// reviews the branch but refuses the <c>review</c> object.
 /// </para>
 /// <para>
 /// The optional <c>model</c>/<c>provider</c>/<c>thinking</c> arguments apply to this one spawn only. They are
 /// resolved by the host's <see cref="AgentHostOptions.SpawnModels"/> callback (the app owns the model catalogue),
 /// and they are absent from the tool's definition when that callback is missing, so a host without an app behind
 /// it keeps the old bytes. Nothing here writes settings: a saved default is changed in the settings page, not by a
-/// delegation.
+/// delegation. A Reviewer takes the same per-spawn override as every kind; without one it runs the settings its definition
+/// carries now (the host re-reads them, see <see cref="AgentHost.SetAgentDefinitions"/>).
 /// </para>
 /// </summary>
 public sealed class SpawnAgentTool : ITool
@@ -34,38 +37,77 @@ public sealed class SpawnAgentTool : ITool
     /// whose result nobody could read as a review.
     /// </summary>
     private const string NoPipelineText =
-        "spawn_agent cannot start a Reviewer on this host: it has no review pipeline, so the reviewer's text would never be parsed into a verdict and its findings would never be recorded. Use request_review where available, or spawn a Scout for read-only analysis instead.";
+        "spawn_agent cannot start a Reviewer on this host: it has no review pipeline, so the reviewer's text would never be parsed into a verdict and its findings would never be recorded. Spawn a Scout for read-only analysis instead.";
 
-    private const string BaseSchemaJson =
-        """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind to run, from the kinds listed in this tool's description."},"task":{"type":"string","description":"The complete, self-contained task for the sub-agent."},"resumeId":{"type":"string","description":"Id of a finished sub-agent of the same kind whose context should continue instead of starting fresh."}},"required":["kind","task"],"additionalProperties":false}""";
+    /// <summary>
+    /// The refusal of a <c>review</c> object on a host that has a pipeline but not the review arguments: the same reviewer
+    /// still reviews the branch, so the caller can drop the object instead of losing the review entirely.
+    /// </summary>
+    private const string ReviewArgumentsOffText =
+        "spawn_agent cannot take 'review' on this host: step reviews are switched off (preferences.reviewToolEnabled). A Reviewer can still review the branch, so drop 'review'; ask the user to enable reviews for step reviews.";
 
-    private const string OverrideSchemaJson =
-        """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind to run, from the kinds listed in this tool's description."},"task":{"type":"string","description":"The complete, self-contained task for the sub-agent."},"resumeId":{"type":"string","description":"Id of a finished sub-agent of the same kind whose context should continue instead of starting fresh."},"model":{"type":"string","description":"Model id for this spawn only, exactly as the models tool lists it. Omit to run on the agent's saved default; cannot be combined with resumeId."},"provider":{"type":"string","description":"Connected provider id or display name, to disambiguate a model more than one provider lists."},"thinking":{"type":"string","description":"Reasoning step for this spawn only (off, minimal, low, medium, high, xhigh, max); clamped down to one the model accepts."}},"required":["kind","task"],"additionalProperties":false}""";
+    /// <summary>The refusal of a <c>review</c> object on any kind but the Reviewer: a Worker must never run a review request.</summary>
+    private const string ReviewKindOnlyText =
+        "spawn_agent's 'review' object only applies to kind \"Reviewer\": drop it, or name the Reviewer to review the change set.";
+
+    private const string SchemaHead =
+        """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind to run, from the kinds listed in this tool's description."},"task":{"type":"string","description":"The complete, self-contained task for the sub-agent."},"resumeId":{"type":"string","description":"Id of a finished sub-agent of the same kind whose context should continue instead of starting fresh."}""";
+
+    private const string OverrideFields =
+        ""","model":{"type":"string","description":"Model id for this spawn only, exactly as the models tool lists it. Omit to run on the agent's saved default; cannot be combined with resumeId."},"provider":{"type":"string","description":"Connected provider id or display name, to disambiguate a model more than one provider lists."},"thinking":{"type":"string","description":"Reasoning step for this spawn only (off, minimal, low, medium, high, xhigh, max); clamped down to one the model accepts."}""";
+
+    private const string ReviewFields =
+        ""","review":{"type":"object","description":"What the Reviewer reads, beyond the task. Only with kind \"Reviewer\".","properties":{"stepId":{"type":"string","description":"Checklist step id from `todo`. Reviews that step's commit if already committed, otherwise the branch plus uncommitted working tree (or delta since the last review of that step); a review of it without `paths` binds the verdict to the current worktree, which `todo done` reads."},"base":{"type":"string","description":"Commit or ref to review against (default: repository's default branch). Cannot be combined with `stepId`; without `stepId` it scopes the branch review."},"paths":{"type":"array","items":{"type":"string"},"description":"Limit the review to these paths. With `stepId` the review does not bind to the worktree fingerprint and will not satisfy the step completion gate."},"focus":{"type":"string","description":"Specific areas for the reviewer to concentrate on."}},"additionalProperties":false}""";
+
+    private const string SchemaTail = """},"required":["kind","task"],"additionalProperties":false}""";
 
     private const string OverrideHelp =
         "\n\nModel override (this spawn only; never changes saved defaults): pass 'model' (exact id from `models`), optional 'provider' to disambiguate, and optional 'thinking' (clamped to model-supported steps). Cannot be combined with `resumeId`.";
 
+    private const string ReviewHelp =
+        "\n\nReviewer (`kind: \"Reviewer\"`) runs the review pipeline, never a bare read-only child. Without `review` it reviews the branch plus the uncommitted tree against the default branch, with `task` as the intent. "
+        + "The optional `review` object is the rest of the request: `stepId` reviews one checklist step (its own commit if committed, else the branch plus the uncommitted tree, and on re-review the delta since the prior review); `base` sets the commit or ref to review against and is rejected together with `stepId`; `paths` narrows the change set; `focus` directs the reviewer. "
+        + "A step review without `paths` binds its verdict to the current worktree, which is what a code-changing step needs before `todo done` (plus an `approve` and zero open blocking/major findings); with `paths` it does not satisfy that gate. "
+        + "A Reviewer takes the same `model`/`provider`/`thinking` overrides (it takes no `resumeId`); without one it runs the kind's current settings, read when the review starts.";
+
     private readonly SubAgentScheduler scheduler;
-    private readonly AgentDefinition[] kinds;
     private readonly Func<SpawnModelRequest, SpawnModelChoice>? spawnModels;
     private readonly ReviewRunner? reviewRunner;
+    private readonly bool reviewArguments;
 
+    /// <param name="scheduler">Runs the sub-agents, and the pipeline's Reviewer.</param>
+    /// <param name="kinds">The agent kinds this host can start; the tool's description lists them.</param>
+    /// <param name="spawnModels">Resolves the optional per-spawn model override; null keeps it out of the definition.</param>
+    /// <param name="reviewRunner">The review pipeline behind the Reviewer kind; null refuses the kind instead of starting it bare.</param>
+    /// <param name="reviewArguments">
+    /// Whether the <c>review</c> object is offered (the host's review tool setting). False keeps the Reviewer kind for branch
+    /// reviews but leaves the definition byte-identical to a host without step reviews.
+    /// </param>
     public SpawnAgentTool(
         SubAgentScheduler scheduler,
         IEnumerable<AgentDefinition> kinds,
         Func<SpawnModelRequest, SpawnModelChoice>? spawnModels,
-        ReviewRunner? reviewRunner)
+        ReviewRunner? reviewRunner,
+        bool reviewArguments)
     {
         ArgumentNullException.ThrowIfNull(scheduler);
         ArgumentNullException.ThrowIfNull(kinds);
+        if (reviewArguments && reviewRunner is null)
+        {
+            throw new ArgumentException("Review arguments need a review pipeline.", nameof(reviewArguments));
+        }
+
         this.scheduler = scheduler;
         this.spawnModels = spawnModels;
         this.reviewRunner = reviewRunner;
-        this.kinds = [.. kinds.OrderBy(static kind => kind.Name, StringComparer.Ordinal)];
+        this.reviewArguments = reviewArguments;
+        AgentDefinition[] listed = [.. kinds.OrderBy(static kind => kind.Name, StringComparer.Ordinal)];
         Definition = new ToolDefinition(
             Name,
-            Describe(this.kinds) + (spawnModels is null ? string.Empty : OverrideHelp),
-            spawnModels is null ? BaseSchemaJson : OverrideSchemaJson);
+            Describe(listed)
+                + (spawnModels is null ? string.Empty : OverrideHelp)
+                + (reviewArguments ? ReviewHelp : string.Empty),
+            Schema(spawnModels is not null, reviewArguments));
     }
 
     public ToolDefinition Definition { get; }
@@ -87,6 +129,7 @@ public sealed class SpawnAgentTool : ITool
         string? model;
         string? provider;
         string? thinking;
+        string? reviewJson;
         try
         {
             using var document = JsonDocument.Parse(call.ArgumentsJson);
@@ -107,6 +150,10 @@ public sealed class SpawnAgentTool : ITool
             model = StringArgument(root, "model");
             provider = StringArgument(root, "provider");
             thinking = StringArgument(root, "thinking");
+            // Kept as text: the review object is only read on the reviewer path, and the document is gone by then.
+            reviewJson = root.TryGetProperty("review", out var reviewElement) && reviewElement.ValueKind != JsonValueKind.Null
+                ? reviewElement.GetRawText()
+                : null;
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
@@ -128,8 +175,7 @@ public sealed class SpawnAgentTool : ITool
 
         // The reviewer kind is the review pipeline's own child, not a spawn: its text has to be parsed into a verdict, its
         // findings recorded and its report shaped by the pipeline, which is exactly what a bare read-only child would skip.
-        // The pipeline starts its own reviewer (with the model its kind defines), so a resume or a model override has no
-        // meaning here and is refused rather than silently dropped.
+        // A step review is the pipeline's step mode (the ledger, the fingerprint and the gate are the runner's business).
         if (string.Equals(kind, ReviewerKind, StringComparison.OrdinalIgnoreCase))
         {
             // The built-in Reviewer does not list this tool either, so this only catches an agent kind a user overrode that
@@ -152,69 +198,104 @@ public sealed class SpawnAgentTool : ITool
             if (resumeId is not null)
             {
                 return new ToolResult(
-                    "spawn_agent cannot resume a Reviewer: the kind runs the review pipeline, which starts its own reviewer. Use request_review for a step review, or spawn a fresh Reviewer without 'resumeId'.",
+                    "spawn_agent cannot resume a Reviewer: the kind runs the review pipeline, which starts its own reviewer. Start a fresh Reviewer without 'resumeId'.",
                     IsError: true);
             }
 
-            if (model is not null || provider is not null || thinking is not null)
+            // A Reviewer takes the same per-spawn override every kind does: the caller's instruction wins over the kind's
+            // configured settings, and the review runs on it. The pipeline decides how the review is read, not what it runs on.
+            if (!TryResolveOverride(kind, model, provider, thinking, resumeId, context, out var reviewModel, out _, out var overrideError))
             {
-                return new ToolResult(
-                    "spawn_agent cannot apply 'model', 'provider' or 'thinking' to a Reviewer: the kind runs the review pipeline, which starts its own reviewer with the model its agent definition defines. Drop the override, or use request_review.",
-                    IsError: true);
+                return overrideError!;
             }
 
-            var review = await reviewRunner
-                .RunAsync(
-                    ReviewRunner.BranchReview(context, scope.AgentId, scope.Sink, intent: task),
-                    ct)
+            var review = ReviewArguments.None;
+            if (reviewJson is not null)
+            {
+                if (!reviewArguments)
+                {
+                    return new ToolResult(ReviewArgumentsOffText, IsError: true);
+                }
+
+                if (!TryReadReview(reviewJson, out review, out var reviewError))
+                {
+                    return new ToolResult(reviewError!, IsError: true);
+                }
+            }
+
+            if (review.StepId is { } stepId)
+            {
+                if (review.Base is not null)
+                {
+                    return new ToolResult(
+                        "'review.stepId' and 'review.base' cannot be combined: a step review compares the step's own commit with its parent.",
+                        IsError: true);
+                }
+
+                var step = await reviewRunner
+                    .FindStepAsync(context.SessionId, stepId, ct)
+                    .ConfigureAwait(false);
+                if (step is null)
+                {
+                    return !reviewRunner.HasChecklist
+                        ? new ToolResult(
+                            "This session has no checklist, so 'review.stepId' cannot be resolved; drop it and review the branch instead.",
+                            IsError: true)
+                        : new ToolResult(
+                            $"No checklist step '{stepId}' in this session; 'review.stepId' must be the id of one of this session's steps as the todo tool lists them.",
+                            IsError: true);
+                }
+
+                var request = ReviewRunner.StepReview(
+                    context,
+                    scope.AgentId,
+                    scope.Sink,
+                    step,
+                    intent: task,
+                    focus: review.Focus,
+                    paths: review.Paths);
+                var started = await reviewRunner
+                    .RunAsync(reviewModel is null ? request : request with { Model = reviewModel }, ct)
+                    .ConfigureAwait(false);
+                return started.Status switch
+                {
+                    ReviewRunStatus.Started => new ToolResult(reviewRunner.StartText(started, step)),
+                    ReviewRunStatus.NothingToReview => new ToolResult(started.Text),
+                    _ => new ToolResult(started.Text, IsError: true),
+                };
+            }
+
+            var branchRequest = ReviewRunner.BranchReview(
+                context,
+                scope.AgentId,
+                scope.Sink,
+                intent: task,
+                focus: review.Focus,
+                againstBase: review.Base,
+                paths: review.Paths);
+            var branch = await reviewRunner
+                .RunAsync(reviewModel is null ? branchRequest : branchRequest with { Model = reviewModel }, ct)
                 .ConfigureAwait(false);
-            return review.Status switch
+            return branch.Status switch
             {
-                ReviewRunStatus.Started => new ToolResult(reviewRunner.StartText(review, step: null)),
-                ReviewRunStatus.NothingToReview => new ToolResult(review.Text),
-                _ => new ToolResult(review.Text, IsError: true),
+                ReviewRunStatus.Started => new ToolResult(reviewRunner.StartText(branch, step: null)),
+                ReviewRunStatus.NothingToReview => new ToolResult(branch.Text),
+                _ => new ToolResult(branch.Text, IsError: true),
             };
+        }
+
+        // Any other kind that carries a review request is a call whose intent nobody would honour: a Worker must not spend a
+        // turn reviewing, and silently dropping the object would report a delegation the caller never asked for.
+        if (reviewJson is not null)
+        {
+            return new ToolResult(ReviewKindOnlyText, IsError: true);
         }
 
         ModelSettings? resolved = null;
         string? note = null;
-        if (model is not null || provider is not null || thinking is not null)
+        if (!TryResolveOverride(kind, model, provider, thinking, resumeId, context, out resolved, out note, out var resolvedError))
         {
-            if (spawnModels is null)
-            {
-                return new ToolResult("spawn_agent on this host cannot resolve a model override; drop 'model', 'provider' and 'thinking'.", IsError: true);
-            }
-
-            if (resumeId is not null)
-            {
-                return new ToolResult(
-                    "spawn_agent cannot combine 'model', 'provider' or 'thinking' with 'resumeId': a resumed sub-agent keeps the model it started with. Start a new spawn instead.",
-                    IsError: true);
-            }
-
-            // The kind's current settings are the baseline (a model-only override keeps its thinking, a thinking-only
-            // override keeps its model). An unknown kind is left to the scheduler, whose message lists what exists.
-            if (kinds.FirstOrDefault(agent => string.Equals(agent.Name, kind, StringComparison.OrdinalIgnoreCase)) is { } definition)
-            {
-                var choice = spawnModels(new SpawnModelRequest(
-                    model,
-                    provider,
-                    thinking,
-                    definition.Model,
-                    context.Tools is { } tools && tools.TryGet("models", out _)));
-                if (choice.Error is { } error)
-                {
-                    return new ToolResult(error, IsError: true);
-                }
-
-                if (choice.Settings is null)
-                {
-                    return new ToolResult("spawn_agent could not resolve the model override.", IsError: true);
-                }
-
-                resolved = choice.Settings;
-                note = choice.Note;
-            }
+            return resolvedError!;
         }
 
         var outcome = await SpawnAsync(scope, kind, task, resumeId, context, resolved, ct).ConfigureAwait(false);
@@ -284,6 +365,175 @@ public sealed class SpawnAgentTool : ITool
             IsError: false);
     }
 
+    /// <summary>
+    /// Resolves a per-spawn model override, which wins over the kind's configured settings for every kind - the Reviewer
+    /// included. The baseline is the scheduler's <em>current</em> definition, so a thinking-only override keeps the model the
+    /// settings page carries now rather than the one the host was built with. An unknown kind is left to the scheduler, whose
+    /// refusal lists what exists.
+    /// </summary>
+    private bool TryResolveOverride(
+        string kind,
+        string? model,
+        string? provider,
+        string? thinking,
+        string? resumeId,
+        ToolContext context,
+        out ModelSettings? settings,
+        out string? note,
+        out ToolResult? error)
+    {
+        settings = null;
+        note = null;
+        error = null;
+        if (model is null && provider is null && thinking is null)
+        {
+            return true;
+        }
+
+        if (spawnModels is null)
+        {
+            error = new ToolResult("spawn_agent on this host cannot resolve a model override; drop 'model', 'provider' and 'thinking'.", IsError: true);
+            return false;
+        }
+
+        if (resumeId is not null)
+        {
+            error = new ToolResult(
+                "spawn_agent cannot combine 'model', 'provider' or 'thinking' with 'resumeId': a resumed sub-agent keeps the model it started with. Start a new spawn instead.",
+                IsError: true);
+            return false;
+        }
+
+        if (scheduler.Catalog.Find(kind) is not { } definition)
+        {
+            return true;
+        }
+
+        var choice = spawnModels(new SpawnModelRequest(
+            model,
+            provider,
+            thinking,
+            definition.Model,
+            context.Tools is { } tools && tools.TryGet("models", out _)));
+        if (choice.Error is { } refusal)
+        {
+            error = new ToolResult(refusal, IsError: true);
+            return false;
+        }
+
+        if (choice.Settings is null)
+        {
+            error = new ToolResult("spawn_agent could not resolve the model override.", IsError: true);
+            return false;
+        }
+
+        settings = choice.Settings;
+        note = choice.Note;
+        return true;
+    }
+
+    /// <summary>
+    /// Reads the <c>review</c> object, rejecting anything the review request does not know. Returns false and sets
+    /// <paramref name="error"/> on the first problem, so the caller reads one message instead of a list. Values of the wrong
+    /// JSON type are errors, never silent defaults: a malformed <c>stepId</c> must not turn into a branch review that looks like
+    /// the step review the caller asked for. Explicit JSON null counts as omitted.
+    /// </summary>
+    private static bool TryReadReview(string json, out ReviewArguments arguments, out string? error)
+    {
+        arguments = ReviewArguments.None;
+        error = null;
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(json);
+        }
+        catch (JsonException exception)
+        {
+            error = $"spawn_agent 'review' is invalid: {exception.Message}";
+            return false;
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                error = "spawn_agent 'review' must be a JSON object.";
+                return false;
+            }
+
+            foreach (var property in root.EnumerateObject())
+            {
+                if (!IsKnownReviewProperty(property.Name))
+                {
+                    error = $"spawn_agent 'review' got an unknown property '{property.Name}'; it takes base, focus, paths and stepId.";
+                    return false;
+                }
+
+                if (!string.Equals(property.Name, "paths", StringComparison.Ordinal)
+                    && property.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                {
+                    error = $"spawn_agent 'review.{property.Name}' must be a string.";
+                    return false;
+                }
+            }
+
+            IReadOnlyList<string> paths = [];
+            if (root.TryGetProperty("paths", out var pathsElement) && pathsElement.ValueKind != JsonValueKind.Null)
+            {
+                if (pathsElement.ValueKind != JsonValueKind.Array)
+                {
+                    error = "spawn_agent 'review.paths' must be an array of strings.";
+                    return false;
+                }
+
+                var list = new List<string>(pathsElement.GetArrayLength());
+                foreach (var element in pathsElement.EnumerateArray())
+                {
+                    if (element.ValueKind != JsonValueKind.String)
+                    {
+                        error = "spawn_agent 'review.paths' must be an array of strings.";
+                        return false;
+                    }
+
+                    var path = element.GetString();
+                    if (!string.IsNullOrWhiteSpace(path))
+                    {
+                        list.Add(path);
+                    }
+                }
+
+                paths = list;
+            }
+
+            arguments = new ReviewArguments(
+                Present(JsonArguments.OptionalString(root, "stepId")),
+                Present(JsonArguments.OptionalString(root, "base")),
+                Present(JsonArguments.OptionalString(root, "focus")),
+                paths);
+            return true;
+        }
+    }
+
+    private static bool IsKnownReviewProperty(string name) =>
+        string.Equals(name, "stepId", StringComparison.Ordinal)
+        || string.Equals(name, "base", StringComparison.Ordinal)
+        || string.Equals(name, "paths", StringComparison.Ordinal)
+        || string.Equals(name, "focus", StringComparison.Ordinal);
+
+    /// <summary>An argument the caller left out or left empty, so an all-whitespace string counts as absent.</summary>
+    private static string? Present(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    /// <summary>
+    /// The tool's schema: the fixed part, then the per-spawn model override when this host resolves one, then the review
+    /// object when this host offers step reviews. Composed from constants so a host with neither keeps the old bytes.
+    /// </summary>
+    private static string Schema(bool modelOverrides, bool review) =>
+        SchemaHead
+        + (modelOverrides ? OverrideFields : string.Empty)
+        + (review ? ReviewFields : string.Empty)
+        + SchemaTail;
+
     private static string Describe(IReadOnlyList<AgentDefinition> kinds)
     {
         var builder = new StringBuilder(256);
@@ -327,4 +577,10 @@ public sealed class SpawnAgentTool : ITool
         ThinkingEffort.Max => "max",
         _ => "off",
     };
+
+    /// <summary>The review request one <c>review</c> object carries; <see cref="None"/> is a branch review with no narrowing.</summary>
+    private sealed record ReviewArguments(string? StepId, string? Base, string? Focus, IReadOnlyList<string> Paths)
+    {
+        public static ReviewArguments None { get; } = new(null, null, null, []);
+    }
 }

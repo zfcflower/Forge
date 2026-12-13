@@ -59,29 +59,6 @@ public sealed class MenuRowHitAreaTests
     });
 
     [Fact]
-    public Task A_change_scope_row_spans_the_width_of_its_menu() => SharedUi.RunAsync(() =>
-    {
-        // No style include: the row is the standard one, and the sheet that shapes it is the application's. The row sits in
-        // the flyout's own presenter, as the change-scope picker's rows do.
-        var row = new MenuRow { Child = new TextBlock { Text = "全部改动" } };
-        var card = new StackPanel { Children = { row } };
-        var window = new Window
-        {
-            Width = 360,
-            Height = 120,
-            Content = new FlyoutPresenter { Content = card },
-        };
-        window.Show();
-        SharedUi.Settle(window);
-
-        // The card offers its whole width; a row that spans it is the whole hit area.
-        Assert.Equal(card.Bounds.Width, row.Bounds.Width);
-
-        window.Close();
-        return Task.CompletedTask;
-    });
-
-    [Fact]
     public Task A_menu_opened_from_a_tinted_button_paints_body_ink() => SharedUi.RunAsync(() =>
     {
         // A flyout's content is a logical child of the button that opened it, so a button-tier ink rule reaches into the

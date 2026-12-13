@@ -1,7 +1,7 @@
 ---
 name: shipping-a-pr
 workflow: true
-allowed-tools: git_sync git_diff git_log git_status request_review review_comments review_comment_resolve todo shell
+allowed-tools: git_sync git_diff git_log git_status spawn_agent review_comments review_comment_resolve todo shell
 description: >-
   Use when finished work has to become a pull request, or when an existing pull request needs tending: cutting the
   branch that can be shipped, bringing it up to date with its base, driving review findings and CI failures back into
@@ -77,7 +77,7 @@ A CI failure or a review finding is never answered on the pull request: Forge ha
 
 For each comment — a pull request thread read with `shell` (`gh pr view <n> --comments`), or a local comment from `review_comments` — read the code it points at and its context, then decide:
 
-- **apply**: the comment is right. Reopen the todo step it belongs to, fix it there, review the step again (`request_review`) and mark it done, which commits it. Publish with `git_sync`.
+- **apply**: the comment is right. Reopen the todo step it belongs to, fix it there, review the step again (`spawn_agent` with `kind: "Reviewer"` and `review.stepId`) and mark it done, which commits it. Publish with `git_sync`.
 - **push_back**: the comment is wrong, out of scope, or conflicts with a requirement. The reason is the code, the requirement, or the test that shows it.
 - **clarify**: you cannot judge without more information. There is nothing to change yet; the question belongs to the user, who posts it.
 

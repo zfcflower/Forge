@@ -12,7 +12,7 @@ namespace Forge.App.Git;
 
 /// <summary>
 /// The product side of Core's two review-finding seams: the step completion gate asks this what a step still has open
-/// (<see cref="IReviewFindings"/>) and <c>request_review</c> hands it the reviewer's structured findings to store
+/// (<see cref="IReviewFindings"/>) and the review pipeline hands it the reviewer's structured findings to store
 /// (<see cref="IReviewFindingWriter"/>). Both answer over the same <see cref="ReviewStore"/> the review panel and the two
 /// review overlays read, so a finding the reviewer reported is the very comment a person resolves in the panel, and the
 /// gate stops naming it the moment that row is closed - one row, one answer, no second copy to keep in step.
@@ -108,7 +108,7 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ISessionStore sessi
     /// <summary>
     /// The directory the session's review comments are filed under, from its stored row: the same value the review panel
     /// queries with (<c>SessionWorkspaceViewModel.WorkDir</c>). A session with no row has no scope to file under, and that is
-    /// reported as a failure - <c>request_review</c> turns it into the one sentence saying the findings were not recorded,
+    /// reported as a failure - the review pipeline turns it into the one sentence saying the findings were not recorded,
     /// which is truer than writing them where the panel would never look for them.
     /// </summary>
     private async Task<string> WorkspaceOfAsync(string sessionId, CancellationToken ct)

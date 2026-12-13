@@ -21,12 +21,11 @@
 | `ask_user` | 会话 | R | * | 问题卡（关于/选项/自由文本/选项补充/多选） |
 | `message_session` | 会话 | W | — | 根与用户驱动的会话之间的纯异步投递（无授权表，见 02 §2.3） |
 | `skill` | 会话 | R | — | 按名取技能全文（没有私有截断，超预算转 artifact） |
-| `spawn_agent` | Agent | R | * | 派生 Scout/Worker/Plan 或用户 Agent；可带这一次的模型与档位。`kind: "Reviewer"` 转进评审管线（见 `request_review`），不是裸派只读子 Agent |
+| `spawn_agent` | Agent | R | * | 派生 Scout/Worker/Plan 或用户 Agent；可带这一次的模型与档位（Reviewer 同样可用）。`kind: "Reviewer"` 转进评审管线（见 2.7），不是裸派只读子 Agent；`review.stepId` 评步骤并绑指纹 |
 | `models` | Agent | R | * | 列已连接模型与接受档位，隐藏模型不列，内置子 Agent 不持有 |
 | `subagent_steer` | Agent | R | — | 批次边界转向 |
 | `subagent_followup` | Agent | R | — | 结束时追加后续指令 |
 | `subagent_stop` | Agent | R | — | 只取消该子 Agent |
-| `request_review` | Agent | R | * | 派生 Reviewer，结论落库 |
 | `read_session` | 检索 | R | — | 按区间取回本会话的过去：`scope: turns` 取轮 entry 原文（折叠块的 `retrieve:` 行即用法），`messages`（默认）取被压缩的原始消息 |
 | `search_session` | 检索 | R | — | 全文检索本会话：`scope: turns` 查历史轮（给轮号、seq 范围与片段），`messages`（默认）查历史消息 |
 | `read_artifact` | 检索 | R | — | 读回超长输出 |

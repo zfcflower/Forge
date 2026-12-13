@@ -50,13 +50,13 @@
     <value>对话</value>
   </data>
   <data name="agents.review.intro" feature="agentSettings" xml:space="preserve">
-    <value>评审是让一个独立的评审会话检查 Agent 做完的改动。下面几项互相独立;步骤门禁(评审通过、验证非空才允许标为完成)只在提供评审工具时成立——工具关掉就没有结论可取,完成也不受门禁约束。</value>
+    <value>评审是让一个独立的评审会话检查 Agent 做完的改动。下面几项互相独立;步骤门禁(评审通过、验证非空才允许标为完成)只在提供步骤评审参数时成立——参数关掉就没有步骤结论可取,完成也不受门禁约束。</value>
   </data>
   <data name="agents.review.tool" feature="agentSettings" xml:space="preserve">
-    <value>提供评审工具</value>
+    <value>允许 Agent 发起步骤评审</value>
   </data>
   <data name="agents.review.toolHint" feature="agentSettings" xml:space="preserve">
-    <value>开：Agent 拿到 request_review 工具，可自行发起评审，有代码改动的步骤也必须在完成前拿到通过评审。关（默认）：不提供该工具，步骤闸门也随之失效（没有工具就无从拿到结论）。评审面板仍可评审这一步，你也可以手工批准。改后对新建会话生效，已开的会话保持原样。</value>
+    <value>开：Agent 拿到 spawn_agent 的 review 参数，可自行评审步骤，有代码改动的步骤也必须在完成前拿到通过评审。关（默认）：不提供该参数，步骤闸门也随之失效（没有参数就无从拿到步骤结论），但 Reviewer 仍可评审分支。评审面板仍可评审这一步，你也可以手工批准。改后对新建会话生效，已开的会话保持原样。</value>
   </data>
   <data name="agents.review.stepRequired" feature="agentSettings" xml:space="preserve">
     <value>完成步骤必须先评审通过</value>
@@ -1964,7 +1964,7 @@
     <value>评审包字段字符上限</value>
   </data>
   <data name="git.settings.reviewHint" feature="git" xml:space="preserve">
-    <value>request_review 交给评审者的材料上限：diff 字符数（1000–500000，超出会截断并注明）、列出的提交行数（5–500）、文件行数（20–2000），以及意图、步骤说明、关注点、提交标题与限定路径列表各自保留的字符数（200–20000）；改动对下一次评审生效。</value>
+    <value>评审交给 Reviewer 的材料上限：diff 字符数（1000–500000，超出会截断并注明）、列出的提交行数（5–500）、文件行数（20–2000），以及意图、步骤说明、关注点、提交标题与限定路径列表各自保留的字符数（200–20000）；改动对下一次评审生效。</value>
   </data>
   <data name="git.settings.platform" feature="git" xml:space="preserve">
     <value>托管平台</value>

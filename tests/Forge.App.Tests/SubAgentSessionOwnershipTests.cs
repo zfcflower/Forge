@@ -205,7 +205,7 @@ public sealed class SubAgentSessionOwnershipTests : IDisposable
             "Count the sand grains.",
             resumeId: null,
             new ToolContext("grandchild-parent-session", Directory.GetCurrentDirectory(), 1),
-            new Sink(),
+            NoOpAgentEventSink.Instance,
             parentId: rootChild.AgentId,
             CancellationToken.None,
             reuse: false);
@@ -454,13 +454,13 @@ public sealed class SubAgentSessionOwnershipTests : IDisposable
         Assert.False(child.IsError, child.Text);
 
         var slots = new AgentSlotPool(2);
-        using (AgentScope.Enter(new Sink(), "agent-a", slots.TryAcquire()!))
+        using (AgentScope.Enter(NoOpAgentEventSink.Instance, "agent-a", slots.TryAcquire()!))
         {
             // AlreadyFinished (not NotFound) is the proof the caller was recognised as this host's root.
             Assert.Equal(SubAgentControlResult.AlreadyFinished, scheduler.ModelControl.Stop(child.AgentId, "it is done"));
         }
 
-        using (AgentScope.Enter(new Sink(), "session-9", slots.TryAcquire()!))
+        using (AgentScope.Enter(NoOpAgentEventSink.Instance, "session-9", slots.TryAcquire()!))
         {
             Assert.Equal(SubAgentControlResult.NotFound, scheduler.ModelControl.Stop(child.AgentId, "not yours"));
         }
@@ -481,14 +481,7 @@ public sealed class SubAgentSessionOwnershipTests : IDisposable
         ToolContext context,
         string task,
         string? resumeId = null) =>
-        scheduler.SpawnAsync("Worker", task, resumeId, context, new Sink(), parentId, CancellationToken.None);
-
-    private sealed class Sink : IAgentEventSink
-    {
-        public void Emit(AgentEvent value)
-        {
-        }
-    }
+        scheduler.SpawnAsync("Worker", task, resumeId, context, NoOpAgentEventSink.Instance, parentId, CancellationToken.None);
 
     /// <summary>
     /// The root answers both of its turns; the agent session's first turn spawns a Worker, which answers at once so nothing is
@@ -502,8 +495,7 @@ public sealed class SubAgentSessionOwnershipTests : IDisposable
             ChatRequest request,
             [EnumeratorCancellation] CancellationToken ct)
         {
-            var text = LastUserText(request);
-            if (text.Contains("CHILD A TASK", StringComparison.Ordinal))
+            if (TestRequests.Carries(request, "CHILD A TASK"))
             {
                 await Task.Yield();
                 yield return new TextDelta("child A done");
@@ -517,7 +509,7 @@ public sealed class SubAgentSessionOwnershipTests : IDisposable
             // One spawn per turn: the loop's next request carries the tool result, not the task text, so anything already
             // answered is answered with text. Scripting a second spawn here would spawn (or resume) a child twice and read as a
             // duplicate event.
-            if (text.Contains("AGENT SESSION TASK", StringComparison.Ordinal) && !HasToolResult(request))
+            if (TestRequests.Carries(request, "AGENT SESSION TASK") && !HasToolResult(request))
             {
                 var call = new ToolCallBlock(
                     "spawn-a",
@@ -542,25 +534,5 @@ public sealed class SubAgentSessionOwnershipTests : IDisposable
         private static bool HasToolResult(ChatRequest request) =>
             request.Messages.Any(static message => message.Role == MessageRole.Tool);
 
-        private static string LastUserText(ChatRequest request)
-        {
-            for (var index = request.Messages.Count - 1; index >= 0; index--)
-            {
-                if (request.Messages[index].Role != MessageRole.User)
-                {
-                    continue;
-                }
-
-                foreach (var block in request.Messages[index].Content)
-                {
-                    if (block is TextBlock user)
-                    {
-                        return user.Text;
-                    }
-                }
-            }
-
-            return string.Empty;
-        }
     }
 }

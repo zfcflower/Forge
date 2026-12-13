@@ -166,16 +166,9 @@ public sealed class SubAgentRestartTests : IDisposable
             task,
             resumeId: null,
             new ToolContext(rootId, Directory.GetCurrentDirectory(), 0),
-            new Sink(),
+            NoOpAgentEventSink.Instance,
             rootId,
             CancellationToken.None);
-
-    private sealed class Sink : IAgentEventSink
-    {
-        public void Emit(AgentEvent value)
-        {
-        }
-    }
 
     private sealed class Clock : TimeProvider
     {

@@ -12,7 +12,7 @@ namespace Forge.App.Settings;
 /// restart; the range shown by the field is the range the preference setter clamps to, so the two cannot disagree.
 /// <para>The page is merged: it also holds the model defaults a conversation starts from (<see cref="Defaults"/>: the
 /// global context window, automatic compaction and the built-in agents' models), the review settings (the
-/// <c>request_review</c> tool, the step gate and the auto-fix loop) and the conversation display settings
+/// <c>spawn_agent</c> Reviewer's review arguments, the step gate and the auto-fix loop) and the conversation display settings
 /// (<see cref="Chat"/>, formerly the separate <c>chat</c> section).</para>
 /// </summary>
 internal sealed class AgentsSettingsSectionViewModel : ObservableObject, IReloadableSettingsSection, IDisposable
@@ -48,7 +48,7 @@ internal sealed class AgentsSettingsSectionViewModel : ObservableObject, IReload
     /// <summary>Largest auto-fix round cap the field offers.</summary>
     public int MaxReviewRounds => AppPreferences.MaxReviewAutoFixMaxRounds;
 
-    /// <summary>Whether the <c>request_review</c> tool exists for agents; read when a session's agent is built (new sessions).</summary>
+    /// <summary>Whether the review arguments exist for agents; read when a session's agent is built (new sessions).</summary>
     public bool ReviewToolEnabled
     {
         get => preferences.ReviewToolEnabled;

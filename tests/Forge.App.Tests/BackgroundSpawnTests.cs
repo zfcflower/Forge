@@ -397,27 +397,6 @@ public sealed class BackgroundSpawnTests : IDisposable
         });
 
     /// <summary>Waits for the tab's first turn to close, pumping the dispatcher meanwhile.</summary>
-    /// <summary>The last user message a request carries: what tells the parent's requests from the child's in these scripts.</summary>
-    private static string LastUserText(ChatRequest request)
-    {
-        for (var index = request.Messages.Count - 1; index >= 0; index--)
-        {
-            if (request.Messages[index].Role != MessageRole.User)
-            {
-                continue;
-            }
-
-            foreach (var block in request.Messages[index].Content)
-            {
-                if (block is TextBlock text)
-                {
-                    return text.Text;
-                }
-            }
-        }
-
-        return string.Empty;
-    }
 
     private static async Task<TurnCardViewModel> WaitForTurnEndAsync(SessionWorkspaceViewModel tab, TaskCompletionSource done)
     {
@@ -479,7 +458,7 @@ public sealed class BackgroundSpawnTests : IDisposable
             ChatRequest request,
             [EnumeratorCancellation] CancellationToken ct)
         {
-            if (LastUserText(request).Contains("CHILD TASK", StringComparison.Ordinal))
+            if (TestRequests.Carries(request, "CHILD TASK"))
             {
                 await release.Task.WaitAsync(ct);
                 yield return new TextDelta("child report: the analysis is done");

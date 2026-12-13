@@ -83,7 +83,7 @@ public interface IStepReviewStore
 }
 
 /// <summary>
-/// The review verdicts of one host, keyed by session and step. <c>request_review</c> starts a review in the background, marks it
+/// The review verdicts of one host, keyed by session and step. The review pipeline starts a review in the background, marks it
 /// <see cref="MarkReviewPending"/> while it runs, records its verdict when it ends, the gate reads that verdict when the step is
 /// marked done, and a step that leaves done forgets its entry, so its fix has to be reviewed again. Memory is the authority
 /// while the host runs. With a <see cref="IStepReviewStore"/> every change is
@@ -501,7 +501,7 @@ public sealed class StepGate
     private readonly Func<bool>? enabled;
     private readonly IReviewFindings? findings;
 
-    /// <param name="ledger">Where the step review verdicts live; shared with the host's <c>request_review</c> tool.</param>
+    /// <param name="ledger">Where the step review verdicts live; shared with the host's review entry.</param>
     /// <param name="probe">The git evidence source; null means this host has no gate.</param>
     /// <param name="enabled">Reads the "step completion requires a review" preference (<c>stepReviewRequired</c>) on every check; null means the gate is on whenever <paramref name="probe"/> is set.</param>
     /// <param name="findings">
@@ -521,7 +521,7 @@ public sealed class StepGate
         this.findings = findings;
     }
 
-    /// <summary>The verdicts this gate reads; the host hands the same instance to <c>request_review</c>.</summary>
+    /// <summary>The verdicts this gate reads; the host hands the same instance to the review entry.</summary>
     public StepReviewLedger Ledger { get; }
 
     /// <summary>
@@ -619,8 +619,8 @@ public sealed class StepGate
         await Ledger.EnsureLoadedAsync(step.SessionId, ct).ConfigureAwait(false);
         if (Ledger.TryGetReviewPending(step.SessionId, step.Id, out var running))
         {
-            // A review that is still running is not the same answer as "never reviewed": telling the model to call
-            // request_review now would start a second review of content the first one already covers.
+            // A review that is still running is not the same answer as "never reviewed": telling the model to review the
+            // step now would start a second review of content the first one already covers.
             var changedSince = running.Tree is { } started
                 && change.Tree is { } now
                 && !string.Equals(started, now, StringComparison.Ordinal);
@@ -628,7 +628,7 @@ public sealed class StepGate
                 false,
                 $"Step #{step.Id} cannot be marked done yet: {changeText}, and its review is still running.",
                 changedSince
-                    ? "That review was started against content that has changed since, so its verdict will not cover what is here now: wait for its session-reply message, then call request_review again with the same stepId against the current content."
+                    ? "That review was started against content that has changed since, so its verdict will not cover what is here now: wait for its session-reply message, then review the step again (spawn_agent with kind Reviewer and review.stepId) against the current content."
                     : "Wait for that review's session-reply message - it carries the verdict line - then act on what it reports and mark the step done again; do not start a second review of the same content.");
         }
 
@@ -638,7 +638,7 @@ public sealed class StepGate
             return new StepGateDecision(
                 false,
                 $"Step #{step.Id} cannot be marked done yet: {changeText}, and the step has no review verdict.",
-                "Call request_review with {\"stepId\":\"" + step.Id + "\"}, act on its findings, and mark the step done only once its verdict line reads verdict: approve.");
+                "Call spawn_agent with {\"kind\":\"Reviewer\",\"task\":\"<what this step is supposed to do>\",\"review\":{\"stepId\":\"" + step.Id + "\"}}, act on its findings, and mark the step done only once its verdict line reads verdict: approve.");
         }
 
         if (record.Verdict != ReviewVerdict.Approve)
@@ -646,7 +646,7 @@ public sealed class StepGate
             return new StepGateDecision(
                 false,
                 $"Step #{step.Id} cannot be marked done yet: {changeText}, and its last review is not an approval ({DescribeVerdict(record.Verdict)}).",
-                "Fix what that review reported in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings with review_comment_resolve, then call request_review with the same stepId again; only an approve verdict lets the step be done.");
+                "Fix what that review reported in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings with review_comment_resolve, then review the step again with spawn_agent (same review.stepId); only an approve verdict lets the step be done.");
         }
 
         if (record.Tree is null || change.Tree is null || !string.Equals(record.Tree, change.Tree, StringComparison.Ordinal))
@@ -655,7 +655,7 @@ public sealed class StepGate
                 false,
                 $"Step #{step.Id} cannot be marked done yet: {changeText}, and the worktree is no longer what its approving review saw"
                 + (record.Tree is null ? " (that review recorded no content fingerprint)." : " (the content changed after the review)."),
-                "Call request_review with the same stepId again so the review covers the current content, act on its findings, and mark the step done only once its verdict line reads verdict: approve.");
+                "Review the step again with spawn_agent (same review.stepId) so the review covers the current content, act on its findings, and mark the step done only once its verdict line reads verdict: approve.");
         }
 
         if (!IsVerified(verification))

@@ -195,7 +195,7 @@ public sealed class ReviewLedgerPersistenceTests : IDisposable
         tree = "T2";
         var refused = await Todo(tool, $$"""{"operation":"update","id":"{{item.Id}}","status":"done","verification":"build and tests pass"}""");
         Assert.True(refused.IsError);
-        Assert.Contains("request_review", refused.Content);
+        Assert.Contains("spawn_agent", refused.Content);
 
         ledger.Record(Session, item.Id, ReviewVerdict.Approve, "c1", "T2");
         var done = await Todo(tool, $$"""{"operation":"update","id":"{{item.Id}}","status":"done","verification":"build and tests pass"}""");
