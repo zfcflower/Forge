@@ -48,7 +48,7 @@ internal sealed record PanelContext(string SessionId, string WorkingDirectory, s
 
     /// <summary>
     /// Whether the git row offers the commit form. True wherever a commit can land at all: the root's tab and a session the
-    /// user opened under it, whose steps and <c>git_commit</c> tool commit only its own paths.
+    /// user opened under it, whose steps, <c>git_commit</c> tool and commit form all commit only its own paths.
     /// </summary>
     public bool GitCommits { get; init; } = true;
 }

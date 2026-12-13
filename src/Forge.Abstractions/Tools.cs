@@ -837,8 +837,8 @@ public interface IApprovalHandler
 public static class GitToolNames
 {
     /// <summary>
-    /// <c>git_commit</c>: the one git write a session the user drives under a root may make on its own behalf, over the paths
-    /// its own turns changed (see <see cref="ISessionCommitScopeSource"/>). Never shown to a root or a model-spawned child.
+    /// <c>git_commit</c>: the one git write the root, or a session the user drives under it, may make on its own behalf, over
+    /// the paths its own turns changed (see <see cref="ISessionCommitScopeSource"/>). Never shown to a model-spawned child.
     /// </summary>
     public const string Commit = "git_commit";
 }

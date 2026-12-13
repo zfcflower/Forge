@@ -26,6 +26,80 @@ internal static class TempDirectories
     internal static string Create(string prefix) =>
         WorkspacePath.ResolveRealPath(Directory.CreateTempSubdirectory(prefix).FullName);
 
+    /// <summary>
+    /// A scratch directory provably outside every git work tree, for the tests whose premise is "a folder git does not know".
+    /// <see cref="Create"/> follows the OS temp root, and a harness that points TEMP into the repository makes every scratch
+    /// directory part of that work tree: git then answers "inside a work tree" for a folder the test called plain, and a
+    /// listing through git finds nothing because the repository's own <c>.gitignore</c> covers the scratch files. The roots
+    /// are tried in order - the OS temp root, the enclosing repository's parent, the volume root - and the first one that is
+    /// both writable and outside a repository wins. None of them is a place to keep anything, only to run one test.
+    /// </summary>
+    internal static string CreateOutsideRepository(string prefix)
+    {
+        var attempts = new List<string>();
+        foreach (var candidate in RepositoryFreeRoots())
+        {
+            var directory = Path.Combine(candidate, prefix + Guid.NewGuid().ToString("n")[..12]);
+            try
+            {
+                Directory.CreateDirectory(directory);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+            {
+                attempts.Add($"{candidate} ({exception.Message})");
+                continue;
+            }
+
+            if (EnclosingRepository(directory) is null)
+            {
+                return WorkspacePath.ResolveRealPath(directory);
+            }
+
+            Directory.Delete(directory, recursive: true);
+            attempts.Add($"{candidate} (inside a git work tree)");
+        }
+
+        throw new InvalidOperationException(
+            $"no scratch directory outside a git work tree could be created, tried {string.Join(", ", attempts)}. " +
+            "A test that asks git about its scratch directory needs one that is not part of a repository.");
+    }
+
+    /// <summary>The roots <see cref="CreateOutsideRepository"/> tries, most ordinary first.</summary>
+    private static IEnumerable<string> RepositoryFreeRoots()
+    {
+        var temp = Path.GetFullPath(Path.GetTempPath());
+        yield return temp;
+
+        if (EnclosingRepository(temp) is { } repository && Path.GetDirectoryName(repository) is { Length: > 0 } parent)
+        {
+            yield return parent;
+        }
+
+        if (Path.GetPathRoot(temp) is { Length: > 0 } volume)
+        {
+            yield return volume;
+        }
+    }
+
+    /// <summary>
+    /// The directory git would stop at as the repository holding <paramref name="path"/>: the topmost ancestor with a
+    /// <c>.git</c> entry, because a nested repository does not make its own parent any less one. Null when there is none.
+    /// </summary>
+    private static string? EnclosingRepository(string path)
+    {
+        string? found = null;
+        for (var directory = new DirectoryInfo(path); directory is not null; directory = directory.Parent)
+        {
+            var marker = Path.Combine(directory.FullName, ".git");
+            if (Directory.Exists(marker) || File.Exists(marker))
+            {
+                found = directory.FullName;
+            }
+        }
+
+        return found;
+    }
+
     /// <summary>A session store on <paramref name="directory"/>, closed by <see cref="Delete"/>.</summary>
     internal static SqliteSessionStore Sessions(string directory) => Own(directory, new SqliteSessionStore(directory));
 

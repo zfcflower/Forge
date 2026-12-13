@@ -157,7 +157,7 @@ public sealed class SessionRoleRuntimeTests : IDisposable
 
     // forge-core-sessions/R3
     [Fact]
-    public void Git_commit_reaches_only_a_session_the_user_drives()
+    public void Git_commit_reaches_the_root_and_a_session_the_user_drives_but_never_a_model_child()
     {
         var registry = new ToolRegistry(
         [
@@ -168,11 +168,12 @@ public sealed class SessionRoleRuntimeTests : IDisposable
         var userSession = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false, userSession: true);
         Assert.Contains(GitToolNames.Commit, Names(userSession));
 
-        // A root commits through its steps and a model-spawned child through its parent: both lose git_commit even
-        // when the registry holds it and their allow-list is unrestricted.
+        // The root commits its own turns' paths with the same tool, checklist or not: its work is its own to commit.
         var root = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: true, canMessage: false);
-        Assert.DoesNotContain(GitToolNames.Commit, Names(root));
+        Assert.Contains(GitToolNames.Commit, Names(root));
 
+        // A model-spawned child's work belongs to the session that dispatched it, so the child loses git_commit even when
+        // the registry holds it and its allow-list is unrestricted.
         var modelChild = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false);
         Assert.DoesNotContain(GitToolNames.Commit, Names(modelChild));
 
@@ -182,6 +183,11 @@ public sealed class SessionRoleRuntimeTests : IDisposable
 
         var listedUser = registry.Select([GitToolNames.Commit], canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false, userSession: true);
         Assert.Contains(GitToolNames.Commit, Names(listedUser));
+
+        // The root's commit tool is allow-list-proof like the retrieval tools: a root whose list names something else keeps the
+        // one verb that commits its own turns' paths, because that list narrows its work and not where the work lands.
+        var narrowRoot = registry.Select(["read"], canSpawn: false, subAgentTools: [], isRoot: true, canMessage: false);
+        Assert.Contains(GitToolNames.Commit, Names(narrowRoot));
     }
 
     [Fact]

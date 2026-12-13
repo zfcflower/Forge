@@ -20,10 +20,9 @@ namespace Forge.App.Git;
 /// the session is not committable by its scope (a model-spawned sub-agent - it shares its parent's worktree, so the parent's
 /// own steps own those changes - or no worktree of its own: general <c>scratch/</c> sessions live inside the shared general
 /// repository and must never be committed into), the worktree directory is gone, or it is not a git repository. Root sessions
-/// and sessions opened by the user under a root commit by their own paths only, path-limited, so pre-existing WIP is neither
-/// swept into a step nor able to trigger one. A file another writer touches inside that turn's window is part of the turn's
-/// paths by construction (the boundary is the turn, not the writer - forge-core-sessions, "会话改动边界"). Both a commit
-/// attempt and the status read behind it use that same path set, so the two never disagree.
+/// and sessions opened by the user under a root commit by their own paths only, path-limited, so pre-existing WIP and another
+/// session's work in the same worktree are neither swept into a step nor able to trigger one. Both a commit attempt and the
+/// status read behind it use that same path set, so the two never disagree.
 /// <see cref="StepCommitOutcome.NoChanges"/>: <c>git status</c> (untracked files included) is empty, so no empty commit is
 /// made. <see cref="StepCommitOutcome.Failed"/>: a merge, rebase, cherry-pick or revert is in progress, HEAD is detached,
 /// or git refused the commit (a hook failed, no identity, ...); the reason is the tail of git's stderr. Otherwise
@@ -484,9 +483,9 @@ internal sealed class StepCommitter : IStepCommitter
     }
 
     /// <summary>
-    /// Puts back what a refused commit staged (a mixed <c>git reset</c>: working tree files stay as they are): the given
-    /// paths only when the commit was path-scoped, so the user's own staged files keep their state, the whole index
-    /// otherwise. Best effort: a failure is only traced.
+    /// Puts back what a refused commit staged: the given paths only when the commit was path-scoped (another session's staged
+    /// work and the user's own staged files keep their state), the whole index when the commit was the whole tree. Both are a
+    /// mixed reset, so working-tree files stay as they are. Best effort: a failure is only traced.
     /// </summary>
     private async Task UnstageAsync(string directory, IReadOnlyList<string> paths)
     {
