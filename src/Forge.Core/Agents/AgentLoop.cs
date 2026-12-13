@@ -241,6 +241,10 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // reminder comes at ten minutes, later ones at least ten minutes apart, for every agent kind.
         var nextElapsedReminder = TimeSpan.FromMinutes(ElapsedReminderMinutes);
         var recentBatches = new Queue<BatchCall[]>(RecentBatchCount + 1);
+        var askUserDiscussionAwaiting = false;
+        var askUserDeclinedAwaiting = false;
+        var planApprovalRequiredSeen = false;
+        var planApprovalAwaiting = false;
 
         try
         {
@@ -381,6 +385,9 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 {
                     if (await ContinueWithControlAsync(instance, control, sink, ct).ConfigureAwait(false))
                     {
+                        askUserDiscussionAwaiting = false;
+                        askUserDeclinedAwaiting = false;
+                        planApprovalAwaiting = false;
                         continue;
                     }
 
@@ -390,6 +397,9 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     // the turn going for one more round; only an empty inbox settles it.
                     if (await DeliverInterjectionsAsync(instance, sink).ConfigureAwait(false))
                     {
+                        askUserDiscussionAwaiting = false;
+                        askUserDeclinedAwaiting = false;
+                        planApprovalAwaiting = false;
                         continue;
                     }
 
@@ -409,9 +419,13 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     // The reply the model ended on is what the ledger keeps, exactly as the user saw it.
                     instance.LastReplyChars = answerText.Trim().Length;
                     settledReplyChars = true;
+                    var settleStatus =
+                        askUserDiscussionAwaiting || askUserDeclinedAwaiting || planApprovalAwaiting || EndsWithQuestion(answerText)
+                            ? TurnLedgerStatus.AwaitingInput
+                            : TurnLedgerStatus.Settled;
                     if (ledger is not null)
                     {
-                        await SettleLedgerAsync(ledger, instance, tools, answerText, lastSeq, TurnLedgerStatus.Settled, CancellationToken.None)
+                        await SettleLedgerAsync(ledger, instance, tools, answerText, lastSeq, settleStatus, CancellationToken.None)
                             .ConfigureAwait(false);
                     }
 
@@ -420,6 +434,14 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 }
 
                 var execution = await ExecuteToolsAsync(instance, tools, calls, control, repeats, sink, lastSeq, ct).ConfigureAwait(false);
+                UpdateAwaitingSignals(
+                    calls,
+                    execution.Results,
+                    tools.Current(),
+                    ref askUserDiscussionAwaiting,
+                    ref askUserDeclinedAwaiting,
+                    ref planApprovalRequiredSeen,
+                    ref planApprovalAwaiting);
                 // The turn's evidence grows with every batch the model ran, and it reads the batch's own results: the
                 // spec ids come out of the result text already in memory, so no file is ever opened for them. A batch
                 // that never returned (the turn was cancelled mid-run) pins nothing - its calls never happened.
@@ -494,7 +516,13 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     await PersistAsync(instance, ChatMessage.User(steering), null, ct).ConfigureAwait(false);
                 }
 
-                await DeliverInterjectionsAsync(instance, sink).ConfigureAwait(false);
+                var interjected = await DeliverInterjectionsAsync(instance, sink).ConfigureAwait(false);
+                if (execution.Steering is not null || interjected)
+                {
+                    askUserDiscussionAwaiting = false;
+                    askUserDeclinedAwaiting = false;
+                    planApprovalAwaiting = false;
+                }
 
                 if (noEvidenceLimit > 0 && noEvidenceTurns > noEvidenceLimit)
                 {
@@ -503,6 +531,9 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     if (await ContinueWithControlAsync(instance, control, sink, ct).ConfigureAwait(false))
                     {
                         noEvidenceTurns = 0;
+                        askUserDiscussionAwaiting = false;
+                        askUserDeclinedAwaiting = false;
+                        planApprovalAwaiting = false;
                     }
                     else
                     {
@@ -1255,6 +1286,203 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         }
     }
 
+    private static void UpdateAwaitingSignals(
+        ToolCallBlock[] calls,
+        ContentBlock[] results,
+        ToolRegistry registry,
+        ref bool askUserDiscussionAwaiting,
+        ref bool askUserDeclinedAwaiting,
+        ref bool planApprovalRequiredSeen,
+        ref bool planApprovalAwaiting)
+    {
+        for (var index = 0; index < calls.Length; index++)
+        {
+            var call = calls[index];
+            var result = index < results.Length ? results[index] as ToolResultBlock : null;
+            if (string.Equals(call.Name, AskUserTool.Name, StringComparison.Ordinal))
+            {
+                if (result is { IsError: false })
+                {
+                    var text = result.Text;
+                    if (text.Contains(AskUserTool.DiscussionInstruction, StringComparison.Ordinal))
+                    {
+                        askUserDiscussionAwaiting = true;
+                        askUserDeclinedAwaiting = false;
+                    }
+                    else if (string.Equals(text, AskUserTool.DeclinedText, StringComparison.Ordinal))
+                    {
+                        askUserDiscussionAwaiting = false;
+                        askUserDeclinedAwaiting = true;
+                    }
+                    else if (!string.Equals(text, "cancelled", StringComparison.Ordinal))
+                    {
+                        askUserDiscussionAwaiting = false;
+                        askUserDeclinedAwaiting = false;
+                    }
+                }
+
+                continue;
+            }
+
+            if (string.Equals(call.Name, TodoTool.Name, StringComparison.Ordinal))
+            {
+                if (result is not null)
+                {
+                    var text = result.Text;
+                    if (result.IsError)
+                    {
+                        if (string.Equals(text, PlanApproval.Refusal(PlanApprovalState.Pending), StringComparison.Ordinal)
+                            || string.Equals(text, PlanApproval.Refusal(PlanApprovalState.NoSummary), StringComparison.Ordinal))
+                        {
+                            planApprovalRequiredSeen = true;
+                            planApprovalAwaiting = true;
+                        }
+                    }
+                    else if (text.StartsWith(PlanApproval.Status(PlanApprovalState.Approved), StringComparison.Ordinal))
+                    {
+                        planApprovalRequiredSeen = true;
+                        planApprovalAwaiting = false;
+                    }
+                    else if (text.StartsWith("Updated #", StringComparison.Ordinal)
+                             && (text.Contains(" · in_progress", StringComparison.Ordinal)
+                                 || text.Contains(" · done", StringComparison.Ordinal)))
+                    {
+                        planApprovalAwaiting = false;
+                    }
+                    else if (text.StartsWith(PlanApproval.Status(PlanApprovalState.Pending), StringComparison.Ordinal))
+                    {
+                        planApprovalRequiredSeen = true;
+                        planApprovalAwaiting = true;
+                    }
+                    else if (text.StartsWith(PlanApproval.Status(PlanApprovalState.NoSummary), StringComparison.Ordinal))
+                    {
+                        planApprovalRequiredSeen = true;
+                    }
+                    else if (planApprovalRequiredSeen && text.Contains("Plan summary saved (", StringComparison.Ordinal))
+                    {
+                        planApprovalAwaiting = true;
+                    }
+                }
+
+                continue;
+            }
+
+            if ((askUserDiscussionAwaiting || askUserDeclinedAwaiting || planApprovalAwaiting) && !IsReadOnly(registry, call))
+            {
+                askUserDiscussionAwaiting = false;
+                askUserDeclinedAwaiting = false;
+                planApprovalAwaiting = false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Heuristic check for plain-text questions: inspects the final non-empty prose line (ignoring Markdown fenced code blocks)
+    /// and returns true when it ends with <c>?</c> or <c>？</c> (allowing trailing closing quotes, brackets, or emphasis).
+    /// </summary>
+    internal static bool EndsWithQuestion(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var span = text.AsSpan();
+        var pos = 0;
+        var inFence = false;
+        var fenceChar = '\0';
+        var fenceLen = 0;
+        var lastNonEmptyWasCode = false;
+        ReadOnlySpan<char> lastProseLine = default;
+
+        while (pos < span.Length)
+        {
+            var nl = span[pos..].IndexOf('\n');
+            var raw = nl < 0 ? span[pos..] : span[pos..(pos + nl)];
+            pos = nl < 0 ? span.Length : pos + nl + 1;
+
+            var trimmed = raw.Trim();
+            if (trimmed.Length == 0)
+            {
+                continue;
+            }
+
+            if (!inFence)
+            {
+                if (StartsFence(trimmed, out var ch, out var len))
+                {
+                    inFence = true;
+                    fenceChar = ch;
+                    fenceLen = len;
+                    lastNonEmptyWasCode = true;
+                    continue;
+                }
+
+                lastNonEmptyWasCode = false;
+                lastProseLine = trimmed;
+            }
+            else
+            {
+                lastNonEmptyWasCode = true;
+                if (ClosesFence(trimmed, fenceChar, fenceLen))
+                {
+                    inFence = false;
+                }
+            }
+        }
+
+        if (lastNonEmptyWasCode || lastProseLine.Length == 0)
+        {
+            return false;
+        }
+
+        var stripped = lastProseLine.TrimEnd("*_~\"'”’)]）】」』> ");
+        return stripped.Length > 0 && (stripped[^1] == '?' || stripped[^1] == '？');
+
+        static bool StartsFence(ReadOnlySpan<char> trimmed, out char ch, out int len)
+        {
+            ch = '\0';
+            len = 0;
+            if (trimmed.Length < 3 || (trimmed[0] != '`' && trimmed[0] != '~'))
+            {
+                return false;
+            }
+
+            var candidate = trimmed[0];
+            var count = 0;
+            while (count < trimmed.Length && trimmed[count] == candidate)
+            {
+                count++;
+            }
+
+            if (count < 3)
+            {
+                return false;
+            }
+
+            // CommonMark backtick info strings cannot contain backticks.
+            if (candidate == '`' && trimmed[count..].IndexOf('`') >= 0)
+            {
+                return false;
+            }
+
+            ch = candidate;
+            len = count;
+            return true;
+        }
+
+        static bool ClosesFence(ReadOnlySpan<char> trimmed, char ch, int minLen)
+        {
+            var count = 0;
+            while (count < trimmed.Length && trimmed[count] == ch)
+            {
+                count++;
+            }
+
+            return count >= minLen && trimmed[count..].IsWhiteSpace();
+        }
+    }
+
     private int? SettledContextPercent(
         AgentInstance instance,
         ToolSelection tools,
@@ -1412,7 +1640,13 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// (with no line, as far as it goes): at each step deterministically superseded results move out first, then remaining old
     /// big results and inputs, then its oldest exchange as a whole. Answers the new size, or null when nothing moved.
     /// </summary>
-    private (int? Size, int ElidedItems) ShrinkTurnUnder(AgentInstance instance, int toolTokens, int size, int? line, IReadOnlySet<long>? pinnedSeqs)
+    private (int? Size, int ElidedItems) ShrinkTurnUnder(
+        AgentInstance instance,
+        int toolTokens,
+        int size,
+        int? line,
+        IReadOnlySet<long>? pinnedSeqs,
+        bool protectAskUser = true)
     {
         int? moved = null;
         var elidedItems = 0;
@@ -1420,7 +1654,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         {
             foreach (var step in ElisionSteps)
             {
-                if (ShrinkTurn(instance, toolTokens, keep, step, pinnedSeqs, out var stepItems) is { } shrunk)
+                if (ShrinkTurn(instance, toolTokens, keep, step, pinnedSeqs, protectAskUser, out var stepItems) is { } shrunk)
                 {
                     moved = shrunk;
                     elidedItems += stepItems;
@@ -1539,7 +1773,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             }
             else
             {
-                tail = TurnResultElision.Restore(tail, collapsed, instance.TryTurnPins?.SnapshotExemptSeqs());
+                tail = TurnResultElision.Restore(tail, collapsed, out var reconciled, instance.TryTurnPins?.SnapshotExemptSeqs());
+                instance.Collapsed = reconciled;
             }
         }
 
@@ -1621,11 +1856,12 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
         var size = shrunk ?? after;
         // Hard overflow fallback: when the refusal stated no window (line is null, so we must shrink as far as possible) or
-        // honoring pinned seqs still did not fit the stated line (or moved nothing), break pin exemption so a pinned result
-        // can never lock the session into an unrecoverable 413.
-        if (pinned is { Count: > 0 } && (line is null || size >= before || size >= line))
+        // honoring pinned seqs / protected ask_user exchanges still did not fit the stated line (or moved nothing), drop all
+        // protections so nothing can lock the session into an unrecoverable 413.
+        if ((pinned is { Count: > 0 } || TurnResultElision.HasProtectedExchange(instance.Messages, instance.ManagedCount))
+            && (line is null || size >= before || size >= line))
         {
-            var (forced, forcedItems) = ShrinkTurnUnder(instance, toolTokens, size, line, pinnedSeqs: null);
+            var (forced, forcedItems) = ShrinkTurnUnder(instance, toolTokens, size, line, pinnedSeqs: null, protectAskUser: false);
             if (forced is { } forcedSize)
             {
                 shrunk = forcedSize;
@@ -1649,12 +1885,19 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// oldest exchange as a whole (see <see cref="TurnResultElision"/>) - keeping its newest <paramref name="keep"/> batches,
     /// and answers the new size, or null when there was nothing to move. The stored messages are not touched.
     /// </summary>
-    private int? ShrinkTurn(AgentInstance instance, int toolTokens, int keep, ElisionStep step, IReadOnlySet<long>? pinnedSeqs, out int elidedCount)
+    private int? ShrinkTurn(
+        AgentInstance instance,
+        int toolTokens,
+        int keep,
+        ElisionStep step,
+        IReadOnlySet<long>? pinnedSeqs,
+        bool protectAskUser,
+        out int elidedCount)
     {
         List<AgentMessage>? replaced;
         if (step == ElisionStep.Collapse)
         {
-            replaced = TurnResultElision.Collapse(instance.Messages, instance.ManagedCount, keep, instance.Collapsed, out var range, out elidedCount, pinnedSeqs);
+            replaced = TurnResultElision.Collapse(instance.Messages, instance.ManagedCount, keep, instance.Collapsed, out var range, out elidedCount, pinnedSeqs, protectAskUser);
             if (replaced is not null)
             {
                 instance.Collapsed = range;
@@ -1666,7 +1909,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         }
         else
         {
-            replaced = TurnResultElision.Apply(instance.Messages, instance.ManagedCount, keep, out elidedCount, pinnedSeqs);
+            replaced = TurnResultElision.Apply(instance.Messages, instance.ManagedCount, keep, out elidedCount, pinnedSeqs, protectAskUser);
         }
 
         if (replaced is null)

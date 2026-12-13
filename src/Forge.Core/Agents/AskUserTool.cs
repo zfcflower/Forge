@@ -269,6 +269,14 @@ public sealed class AskUserTool : ITool
             ? element.GetBoolean()
             : fallback;
 
+    internal const string DeclinedText =
+        "The user dismissed the questions without answering. Proceed on your best judgment, or ask in plain text if you cannot continue without an answer.";
+
+    internal const string DiscussionInstruction =
+        "\nThe user did not answer the question(s) marked for discussion. Discuss with the user in plain text first: address their note and reason, "
+        + "explain or add the context they need, and do not call ask_user again in the same message. Once that is cleared up, call ask_user again "
+        + "with only the unresolved question(s), reworded if they were unclear; keep the answers already given above.";
+
     private static ToolResult Format(UserQuestionResponse response, IReadOnlyList<UserQuestion> questions)
     {
         switch (response.Outcome)
@@ -276,8 +284,7 @@ public sealed class AskUserTool : ITool
             case UserQuestionOutcome.Cancelled:
                 return new ToolResult("cancelled");
             case UserQuestionOutcome.Declined:
-                return new ToolResult(
-                    "The user dismissed the questions without answering. Proceed on your best judgment, or ask in plain text if you cannot continue without an answer.");
+                return new ToolResult(DeclinedText);
         }
 
         var builder = new StringBuilder();
@@ -365,10 +372,7 @@ public sealed class AskUserTool : ITool
 
         if (discussing)
         {
-            builder.Append(
-                "\nThe user did not answer the question(s) marked for discussion. Discuss with the user in plain text first: address their note and reason, "
-                + "explain or add the context they need, and do not call ask_user again in the same message. Once that is cleared up, call ask_user again "
-                + "with only the unresolved question(s), reworded if they were unclear; keep the answers already given above.");
+            builder.Append(DiscussionInstruction);
         }
 
         return new ToolResult(builder.ToString());
