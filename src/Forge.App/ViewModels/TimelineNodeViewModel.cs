@@ -158,12 +158,11 @@ internal static class TimelineNodeMap
             // MCP: the search helper, plus every server tool by its naming separator (see KindForTool).
             [McpToolSearchTool.Name] = TimelineNodeKind.McpTool,
 
-            // Sub-agents and the review that runs one.
+            // Sub-agents (the Reviewer included: a review is a spawn of the Reviewer kind).
             [SpawnAgentTool.Name] = TimelineNodeKind.SubAgent,
             [SubAgentSteerTool.Name] = TimelineNodeKind.SubAgent,
             [SubAgentFollowUpTool.Name] = TimelineNodeKind.SubAgent,
             [SubAgentStopTool.Name] = TimelineNodeKind.SubAgent,
-            [RequestReviewTool.Name] = TimelineNodeKind.SubAgent,
 
             // The plan.
             [TodoTool.Name] = TimelineNodeKind.Plan,

@@ -88,7 +88,7 @@ internal sealed record AgentRuntimeServices(
     /// </summary>
     public IStepCommitter? StepCommitter { get; set; }
 
-    /// <summary>The git side of <c>request_review</c> (handed to <c>AgentHostOptions.Reviews</c>, which registers the tool). Null without the composition root: the session then has no review tool.</summary>
+    /// <summary>The git side of the review pipeline (handed to <c>AgentHostOptions.Reviews</c>, which offers the review arguments). Null without the composition root: the session then has no review at all.</summary>
     public IReviewChangeSetSource? Reviews { get; set; }
 
     /// <summary>
@@ -120,10 +120,10 @@ internal sealed record AgentRuntimeServices(
     public Func<bool>? PlanApprovalRequired { get; set; }
 
     /// <summary>
-    /// Whether the agent is offered <c>request_review</c> (<c>preferences.reviewToolEnabled</c>). Read when a host is built,
-    /// like the other tool-set decisions: the tool definition is bytes of the cached prefix. Without the tool the step gate
-    /// goes too (a gate would ask for a verdict nothing could earn), but the review pipeline stays: the panel still reviews a
-    /// step and a person still approves one. Null = on.
+    /// Whether the agent is offered the review arguments of <c>spawn_agent</c> (<c>preferences.reviewToolEnabled</c>). Read when
+    /// a host is built, like the other tool-set decisions: the tool definition is bytes of the cached prefix. Without them the
+    /// step gate goes too (a gate would ask for a verdict nothing could earn), but the review pipeline stays: the Reviewer kind
+    /// still reviews the branch, the panel still reviews a step and a person still approves one. Null = on.
     /// </summary>
     public Func<bool>? ReviewToolEnabled { get; set; }
 
@@ -143,7 +143,7 @@ internal sealed record AgentRuntimeServices(
     /// <summary>How much of a change set the review package carries, read per review from the settings (handed to <c>AgentHostOptions.ReviewLimits</c>). Null: the package defaults.</summary>
     public Func<ReviewPackageLimits>? ReviewLimits { get; set; }
 
-    /// <summary>Where <c>request_review</c> records each finished review (handed to <c>AgentHostOptions.ReviewConclusions</c>). Null: nothing is recorded.</summary>
+    /// <summary>Where the review pipeline records each finished review (handed to <c>AgentHostOptions.ReviewConclusions</c>). Null: nothing is recorded.</summary>
     public IReviewConclusionStore? ReviewConclusions { get; set; }
 
     /// <summary>
@@ -154,14 +154,14 @@ internal sealed record AgentRuntimeServices(
     public Forge.Core.Tools.IReviewFindings? ReviewFindings { get; set; }
 
     /// <summary>
-    /// Where <c>request_review</c> stores the reviewer's structured findings (handed to
+    /// Where the review pipeline stores the reviewer's structured findings (handed to
     /// <c>AgentHostOptions.ReviewFindingWriter</c>), so each one reaches the review panel and the gate. Null: findings are
-    /// not stored and the tool result says so.
+    /// not stored and the review report says so.
     /// </summary>
     public Forge.Core.Tools.IReviewFindingWriter? ReviewFindingWriter { get; set; }
 
     /// <summary>
-    /// Where <c>request_review</c> stores the reviewer's guide - its summary of the change and the order that makes it readable
+    /// Where the review pipeline stores the reviewer's guide - its summary of the change and the order that makes it readable
     /// (handed to <c>AgentHostOptions.ReviewGuideWriter</c>) - so the review panel and the changes view can show it when the
     /// review is reopened. Null: no guide is stored and the review is unchanged.
     /// </summary>
@@ -310,8 +310,7 @@ internal sealed record AgentRuntimeServices(
     /// The <c>agents</c> section's two dials: how many agents of a session tree may run at once, and whether a session may
     /// spawn sub-agents at all. Read when a host is built and again before every turn, so a change reaches a running session
     /// from its next turn: a raised cap lets agents that are already queued start at once, a lower one only stops new ones
-    /// from starting, and switching spawning off takes <c>spawn_agent</c> and <c>request_review</c> (it runs a Reviewer
-    /// sub-agent) out of the model's tool set while the control tools
+    /// from starting, and switching spawning off takes <c>spawn_agent</c> (and with it the Reviewer) out of the model's tool set while the control tools
     /// a parent already needs (steer, follow-up, stop) stay. Null = <see cref="SubAgentLimits.Default"/> (or
     /// a runtime assembled without the settings store).
     /// </summary>
@@ -909,8 +908,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
     /// <summary>
     /// Starts one review of a checklist step outside a turn (forge-core <see cref="ReviewStarter"/>): the Reviewer reads the
-    /// step's change set in the background and its report reaches this session as a reply, exactly as the one
-    /// <c>request_review</c> asks for leaves behind - no turn is started, nothing is queued, and the caller gets the three
+    /// step's change set in the background and its report reaches this session as a reply, exactly as the one a model's
+    /// Reviewer spawn leaves behind - no turn is started, nothing is queued, and the caller gets the three
     /// answers <see cref="ReviewStartResult"/> has.
     /// <para>The session's host is resolved first, building it (and resuming the root) when no turn has needed it yet - the
     /// same entry the automations use. A runtime that is gone answers <see cref="ReviewStartResult.Refused(string)"/> rather
@@ -2062,7 +2061,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
     /// <summary>
     /// Re-applies the user's tool switches. Whether the model may start a child is the allow-list's call (<c>spawn_agent</c>)
-    /// and the depth limit's, nothing else; <c>request_review</c> follows its own entry. Publishes a new tool set only when a
+    /// and the depth limit's, nothing else; the review arguments follow their own entry. Publishes a new tool set only when a
     /// switch moved.
     /// </summary>
     private void ApplyDisabledTools(AgentHost target)
@@ -2499,8 +2498,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 // A General session has no git tools and its repository is shared by every General session, so a review or a
                 // step gate there would diff and probe other sessions' changes.
                 Reviews = gitToolsOn ? services.Reviews : null,
-                // Whether the agent gets request_review is a separate decision: with the tool off the panel can still review a
-                // step and a person can still approve one, so the pipeline stays.
+                // Whether the agent gets the review arguments is a separate decision: with them off the panel can still review a
+                // step and a person can still approve one, and the Reviewer kind still reviews the branch.
                 AgentReview = gitToolsOn ? services.ReviewToolEnabled : null,
                 StepChanges = gitToolsOn ? services.StepChanges : null,
                 WorkingTree = services.WorkingTreeChanges,

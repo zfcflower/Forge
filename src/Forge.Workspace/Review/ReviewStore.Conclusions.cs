@@ -61,7 +61,7 @@ public sealed record NewReviewConclusion
 }
 
 /// <summary>
-/// The <c>review_conclusions</c> half of <c>reviews.db</c> (wave W17b): one row per finished <c>request_review</c>, so a
+/// The <c>review_conclusions</c> half of <c>reviews.db</c> (wave W17b): one row per finished review, so a
 /// verdict survives the turn that produced it. Rows belong to a session like the comments and marks do, so a session copy
 /// carries them over and a purge removes them.
 /// </summary>

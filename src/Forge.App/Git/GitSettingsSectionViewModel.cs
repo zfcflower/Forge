@@ -14,7 +14,7 @@ namespace Forge.App.Git;
 /// default <c>true</c> (a TODO item marked done commits that step; missing means the default);
 /// <c>gitReviewDiffMaxChars</c> = integer clamped to [1000, 500000], default 48000, <c>gitReviewMaxCommits</c> = [5, 500],
 /// default 50, <c>gitReviewMaxFiles</c> = [20, 2000], default 200 and <c>gitReviewFieldMaxChars</c> = [200, 20000],
-/// default 2000 (how much of a change set the review package for <c>request_review</c> carries, read for each review);
+/// default 2000 (how much of a change set the review package carries, read for each review);
 /// <c>reviewMode</c> = <c>"subagent"</c> (default) | <c>"manual"</c> (who reviews a step);
 /// <c>gitGhPath</c> = string, default empty meaning <c>gh</c> from PATH, trimmed (the command line tool the GitHub surface
 /// runs, edited as the "command line tool path" row of the hosting platform block).

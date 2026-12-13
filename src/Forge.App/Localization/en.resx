@@ -50,13 +50,13 @@
     <value>Chat</value>
   </data>
   <data name="agents.review.intro" feature="agentSettings" xml:space="preserve">
-    <value>A review has an independent reviewer session check what the agent changed. The settings below are independent; the step gate (an approving review plus a verification that is not "not verified") only exists while the review tool is offered - with the tool off there is nothing to earn a verdict with, so completion is not gated.</value>
+    <value>A review has an independent reviewer session check what the agent changed. The settings below are independent; the step gate (an approving review plus a verification that is not "not verified") only exists while the step review arguments are offered - with them off there is nothing to earn a step verdict with, so completion is not gated.</value>
   </data>
   <data name="agents.review.tool" feature="agentSettings" xml:space="preserve">
-    <value>Offer the review tool</value>
+    <value>Let agents run step reviews</value>
   </data>
   <data name="agents.review.toolHint" feature="agentSettings" xml:space="preserve">
-    <value>On: agents get the request_review tool and can start a review themselves, and a step with code changes needs an approving review before it can be finished. Off (default): the tool is not offered and that step gate stops applying (nothing to earn a verdict with). The review panel still reviews a step and you can still approve one by hand. Applies to new sessions; open sessions keep their tools.</value>
+    <value>On: agents get the review arguments of spawn_agent and can review a step themselves, and a step with code changes needs an approving review before it can be finished. Off (default): the arguments are not offered and that step gate stops applying (nothing to earn a step verdict with); a Reviewer can still review the branch. The review panel still reviews a step and you can still approve one by hand. Applies to new sessions; open sessions keep their tools.</value>
   </data>
   <data name="agents.review.stepRequired" feature="agentSettings" xml:space="preserve">
     <value>Require an approved review to finish a step</value>
@@ -1973,7 +1973,7 @@ Try again once it is idle.</value>
     <value>Review package field characters</value>
   </data>
   <data name="git.settings.reviewHint" feature="git" xml:space="preserve">
-    <value>Caps on what request_review hands the reviewer: diff characters (1000–500000, a longer diff is cut and says so), commit lines listed (5–500), file lines listed (20–2000), and the characters kept of the intent, step text, focus, commit subjects and the narrowed-to path list (200–20000); a change applies to the next review.</value>
+    <value>Caps on what the review hands the Reviewer: diff characters (1000–500000, a longer diff is cut and says so), commit lines listed (5–500), file lines listed (20–2000), and the characters kept of the intent, step text, focus, commit subjects and the narrowed-to path list (200–20000); a change applies to the next review.</value>
   </data>
   <data name="git.settings.platform" feature="git" xml:space="preserve">
     <value>Hosting platform</value>

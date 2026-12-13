@@ -512,7 +512,7 @@ public sealed record NewReviewFinding(
     string Body);
 
 /// <summary>
-/// Where <c>request_review</c> writes the reviewer's structured findings, so a finding exists as an ordinary review comment
+/// Where the review pipeline writes the reviewer's structured findings, so a finding exists as an ordinary review comment
 /// of the session before the verdict that reports it is recorded (<c>AgentHostOptions.ReviewFindingWriter</c>). Null means
 /// findings are not stored: the verdict is still recorded and the report says the findings were not.
 /// <para>The implementation may throw: the tool treats a failure as "not recorded" and still delivers the review, because
@@ -529,7 +529,7 @@ public interface IReviewFindingWriter
 }
 
 /// <summary>
-/// Where <c>request_review</c> stores the reviewer's guide (its summary and suggested reading order) for a step, so the next
+/// Where the review pipeline stores the reviewer's guide (its summary and suggested reading order) for a step, so the next
 /// person who opens the review sees what the change does and where to start instead of a bare list of findings. Null means
 /// no guide is kept - the review itself is unaffected.
 /// <para>The implementation may throw: a failure is reported back into the tool result and never fails the review.</para>

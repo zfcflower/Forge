@@ -42,7 +42,6 @@ internal static class ToolCatalog
         (SubAgentFollowUpTool.Name, ToolGroups.Agents),
         (SubAgentStopTool.Name, ToolGroups.Agents),
         (Forge.Abstractions.SessionReplies.ToolName, ToolGroups.Session),
-        (RequestReviewTool.Name, ToolGroups.Agents),
     ];
 
     /// <summary>
@@ -123,7 +122,7 @@ internal static class ToolCatalog
             }
         }
 
-        // The local review-comment tools belong with the review workflow (request_review is in the same group): they
+        // The local review-comment tools belong with the review workflow (the Reviewer is started through spawn_agent): they
         // answer the comments the review panel holds, not a hosting platform's threads.
         foreach (var tool in services.ReviewTools)
         {
