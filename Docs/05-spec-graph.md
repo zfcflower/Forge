@@ -42,6 +42,6 @@
 
 - 规格工具与文件工具同时可用：Agent 先 `grep` 找约束、用 `spec_get`/`spec_graph` 读节点与链接，再改代码，规格变更用 `edit`。
 - 规格与代码同仓：worktree 会话里的规格改动随分支走，合并/PR 后其他 worktree 才看得到（项目作用域的提示词模板同理，见 09）。
-- 评审包会把“与任务相关的规格”交给 Reviewer 阅读；`request_review` 的 Reviewer 可以读任意工作区文件与规格。
+- 评审包会把“与任务相关的规格”交给 Reviewer 阅读；`spawn_agent` 的 Reviewer 可以读任意工作区文件与规格。
 
 相关文档：[02-agent-runtime.md](02-agent-runtime.md)（评审与门禁）、[06-editor-and-code-intelligence.md](06-editor-and-code-intelligence.md)（打开规格文件）、[12-storage-and-data.md](12-storage-and-data.md)（写入路径）。
