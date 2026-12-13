@@ -101,23 +101,25 @@ public sealed record AgentHostOptions
     /// </summary>
     public Func<bool>? PlanApprovalRequired { get; init; }
 
-    /// <summary>The auto-fix loop settings <c>request_review</c> reads on every result; null = defaults. Only used together with <see cref="Reviews"/>.</summary>
+    /// <summary>The auto-fix loop settings the review pipeline reads on every result; null = defaults. Only used together with <see cref="Reviews"/>.</summary>
     public Func<ReviewFixPolicy>? ReviewFix { get; init; }
 
-    /// <summary>Registers the <c>request_review</c> tool when set; the app implements it over its git layer (Core has no git).</summary>
+    /// <summary>Provides the review pipeline when set; the app implements it over its git layer (Core has no git).</summary>
     /// <remarks>
     /// This is the whole review pipeline, not only the agent's way in: the host's <see cref="IReviewStarter"/> (the panel's
-    /// "review this step") and the step gate read it too, so a host whose agent is not offered the tool still reviews a step
-    /// when a person asks for it. Whether the model gets the tool is <see cref="AgentReview"/>.
+    /// "review this step"), the step gate and <c>spawn_agent</c>'s Reviewer kind read it too, so a host whose agent is not offered
+    /// the review arguments still reviews a step when a person asks for it. Whether the model gets the review arguments is
+    /// <see cref="AgentReview"/>.
     /// </remarks>
     public IReviewChangeSetSource? Reviews { get; init; }
 
     /// <summary>
-    /// Whether the agent is offered <c>request_review</c> (<c>preferences.reviewToolEnabled</c>), read once when the host is
-    /// built because the tool definition is bytes of the cached prefix. Null means on.
-    /// <para>The tool and the step gate are one decision: a gate asks for a verdict the agent would earn with exactly that
-    /// tool, so a host whose agent cannot earn one does not gate either - it would only make every code step impossible to
-    /// finish. The panel's own review and a person's approval keep working without the tool.</para>
+    /// Whether the agent is offered the review arguments of <c>spawn_agent</c> (<c>preferences.reviewToolEnabled</c>), read once
+    /// when the host is built because the tool definition is bytes of the cached prefix. Null means on.
+    /// <para>The review arguments and the step gate are one decision: a gate asks for a verdict the agent would earn with exactly
+    /// those arguments, so a host whose agent cannot earn one does not gate either - it would only make every code step impossible
+    /// to finish. Without them the Reviewer kind still reviews the branch, the panel's own review and a person's approval keep
+    /// working.</para>
     /// </summary>
     public Func<bool>? AgentReview { get; init; }
 
@@ -128,7 +130,7 @@ public sealed record AgentHostOptions
     public Func<ReviewPackageLimits>? ReviewLimits { get; init; }
 
     /// <summary>
-    /// Where <c>request_review</c> records each finished review (wave W17b); the app writes the rows into <c>reviews.db</c>.
+    /// Where the review pipeline records each finished review (wave W17b); the app writes the rows into <c>reviews.db</c>.
     /// Null (no store) records nothing and changes no tool result. Only used together with <see cref="Reviews"/>.
     /// </summary>
     public IReviewConclusionStore? ReviewConclusions { get; init; }
@@ -143,14 +145,14 @@ public sealed record AgentHostOptions
     public IReviewFindings? ReviewFindings { get; init; }
 
     /// <summary>
-    /// Where <c>request_review</c> writes the reviewer's structured findings, so each one exists as an ordinary review
+    /// Where the review pipeline writes the reviewer's structured findings, so each one exists as an ordinary review
     /// comment of the session (the review panel and <c>review_comments</c>) before the verdict that reports it is recorded.
     /// Null records no findings: the verdict is still recorded and the tool result says they were not.
     /// </summary>
     public IReviewFindingWriter? ReviewFindingWriter { get; init; }
 
     /// <summary>
-    /// Where <c>request_review</c> stores the reviewer's guide - its one-paragraph summary of the change and the order that
+    /// Where the review pipeline stores the reviewer's guide - its one-paragraph summary of the change and the order that
     /// makes it readable - so the next person who opens the review starts where the reviewer says. Null stores no guide; the
     /// verdict and the findings are unaffected.
     /// </summary>
@@ -253,9 +255,9 @@ public sealed class AgentHost : IDisposable
     private readonly SessionMessenger messenger;
 
     /// <summary>
-    /// The way in for a review a person starts (the review panel's "review this step"): the same reviewer <c>request_review</c>
+    /// The way in for a review a person starts (the review panel's "review this step"): the same reviewer the Reviewer kind
     /// starts, without an agent turn. Null when the host has no review change set source, which is also when it has no
-    /// <c>request_review</c> tool at all.
+    /// review arguments at all.
     /// </summary>
     private readonly ReviewStarter? reviewStarter;
     private readonly StepReviewLedger? stepLedger;
@@ -329,12 +331,12 @@ public sealed class AgentHost : IDisposable
         }
 
         StepReviewLedger? stepReviews = null;
-        // Whether the agent is offered request_review, read once: the tool definition is bytes of the cached prefix. A host
+        // Whether the agent is offered the review arguments, read once: the tool definition is bytes of the cached prefix. A host
         // without the pipeline has no tool either, whatever the preference says.
         var agentReview = options.Reviews is not null && (options.AgentReview?.Invoke() ?? true);
         if (options.Todos is { } todos)
         {
-            // One ledger per host: request_review writes a step's verdict into it and the gate reads it back, so both tools
+            // One ledger per host: the review pipeline writes a step's verdict into it and the gate reads it back, so both tools
             // must hold the same instance. Without a store it is in memory only, so a restarted host asks for new reviews.
             stepReviews = new StepReviewLedger(options.StepReviewStore);
             stepLedger = stepReviews;
@@ -383,8 +385,10 @@ public sealed class AgentHost : IDisposable
             reviewStarter = new ReviewStarter(runner, scheduler);
         }
 
-        // No pipeline, no runner: a spawned reviewer has nothing to run through and is refused rather than started bare.
-        builtIns.Add(new SpawnAgentTool(scheduler, catalog.All, options.SpawnModels, runner));
+        // No pipeline, no runner: a spawned reviewer has nothing to run through and is refused rather than started bare. The
+        // review arguments (step reviews, the gate) are a second, independent capability: with them off the Reviewer still
+        // reviews the branch, and the tool definition keeps the bytes of a host that never had them.
+        builtIns.Add(new SpawnAgentTool(scheduler, catalog.All, options.SpawnModels, runner, reviewArguments: agentReview));
         builtIns.Add(new SubAgentSteerTool(scheduler.ModelControl));
         builtIns.Add(new SubAgentFollowUpTool(scheduler.ModelControl));
         builtIns.Add(new SubAgentStopTool(scheduler.ModelControl));
@@ -408,13 +412,6 @@ public sealed class AgentHost : IDisposable
         scheduler.BackgroundReports = DeliverBackgroundReportAsync;
         // A user-driven session's leftovers belong to its tab, but only when a tab exists at all.
         scheduler.ExternalHandBack = () => messenger.HasEndpoint;
-
-        // The agent's own review tool, in the place of the fixed segment it has always occupied. Whether the model gets it is
-        // the allow-list's call (AgentReview), separate from whether the pipeline exists at all.
-        if (runner is { } built && agentReview)
-        {
-            builtIns.Add(new RequestReviewTool(built));
-        }
 
         // Dispatch-only: a turn's receipt exchange is in the model's history, so a call it copies must resolve. The tool is
         // never offered, and its definition therefore never reaches the prompt.
@@ -561,13 +558,13 @@ public sealed class AgentHost : IDisposable
 
     /// <summary>
     /// Host side of a step review started without an agent turn: the review panel's "review this step", and an automatic
-    /// re-review after a fix. It runs the same <see cref="ReviewRunner"/> <c>request_review</c> runs - the same package, the same
+    /// re-review after a fix. It runs the same <see cref="ReviewRunner"/> the Reviewer kind runs - the same package, the same
     /// delta base, the same ledger entry and findings - and returns as soon as the reviewer is reading; its report then arrives as
     /// a reply message in the session's conversation, exactly like a background child's.
     /// <para>One review at a time per working directory: a second start while one started this way is still running answers
-    /// <see cref="ReviewStartStatus.Busy"/>. A review a model starts through <c>request_review</c> is not counted here - it has its
+    /// <see cref="ReviewStartStatus.Busy"/>. A review a model starts through <c>spawn_agent</c> is not counted here - it has its
     /// own pending mark and the step completion gate.</para>
-    /// <para>A host without a review change set source has no <c>request_review</c> either, and refuses instead of throwing: the
+    /// <para>A host without a review change set source has no review arguments either, and refuses instead of throwing: the
     /// caller is a window whose button may still be there after a prompt reload dropped the seam.</para>
     /// </summary>
     /// <param name="sessionId">The session whose checklist the step belongs to; its report lands there.</param>

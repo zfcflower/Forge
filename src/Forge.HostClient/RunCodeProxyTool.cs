@@ -321,7 +321,7 @@ internal static class RunCodeDescription
     [
         "run_code", "read_artifact", "read_session", "search_session", "pin_context",
         "ask_user", "todo", "set_title", "skill", "models", "spawn_agent",
-        "subagent_steer", "subagent_followup", "subagent_stop", "message_session", "request_review",
+        "subagent_steer", "subagent_followup", "subagent_stop", "message_session",
     ];
 
     private static readonly int SurfaceWidth = WidestForm() + 2;

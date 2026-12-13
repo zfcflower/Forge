@@ -69,7 +69,7 @@ public sealed class StepGateTests
         ledger.Record(Session, "1", ReviewVerdict.Approve, "abc1234", "X");
         var decision = await Check(Gate(new StepChangeProbe(StepChangeState.Dirty, Tree: "Y"), ledger), Step("abc1234"));
         Assert.False(decision.Allowed);
-        Assert.Contains("request_review", decision.NextStep);
+        Assert.Contains("spawn_agent", decision.NextStep);
     }
 
     [Fact]
@@ -79,7 +79,7 @@ public sealed class StepGateTests
         ledger.Record(Session, "1", ReviewVerdict.Approve, "abc1234", null);
         var decision = await Check(Gate(new StepChangeProbe(StepChangeState.Dirty, Tree: "X"), ledger), Step("abc1234"));
         Assert.False(decision.Allowed);
-        Assert.Contains("request_review", decision.NextStep);
+        Assert.Contains("spawn_agent", decision.NextStep);
     }
 
     [Fact]
@@ -89,7 +89,7 @@ public sealed class StepGateTests
         ledger.Record(Session, "1", ReviewVerdict.Approve, "abc1234", "X");
         var decision = await Check(Gate(new StepChangeProbe(StepChangeState.Dirty), ledger), Step("abc1234"));
         Assert.False(decision.Allowed);
-        Assert.Contains("request_review", decision.NextStep);
+        Assert.Contains("spawn_agent", decision.NextStep);
     }
 
     [Fact]
@@ -104,7 +104,7 @@ public sealed class StepGateTests
     {
         var decision = await Check(Gate(new StepChangeProbe(StepChangeState.Clean, Tree: "NEW")), Step(baseline: "OLD"));
         Assert.False(decision.Allowed);
-        Assert.Contains("request_review", decision.NextStep);
+        Assert.Contains("spawn_agent", decision.NextStep);
     }
 
     [Fact]

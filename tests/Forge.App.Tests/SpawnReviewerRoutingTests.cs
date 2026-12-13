@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Forge.Abstractions;
 using Forge.Core.Agents;
 using Forge.Core.Prompts;
@@ -7,8 +8,8 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The two ways a model starts a review are one pipeline: <c>spawn_agent</c> of the reviewer kind runs the same
-/// <see cref="ReviewRunner"/> <c>request_review</c> runs, so its verdict is parsed, its conclusion recorded and its report
+/// The Reviewer kind of <c>spawn_agent</c> is the review pipeline's only entry: it runs the same <see cref="ReviewRunner"/> a
+/// person's review runs, so its verdict is parsed, its conclusion recorded and its report
 /// shaped — never a bare read-only child whose empty text would report as a completed run (forge-core-sessions/R8). A host
 /// without the pipeline refuses the kind instead of starting it bare, and a child of any kind that ends with no text is a
 /// failure the receipt names, not a completion with an empty report (forge-core-loop/R14). The shared construction path
@@ -21,7 +22,7 @@ public sealed class SpawnReviewerRoutingTests
     /// <summary>
     /// A spawn of the reviewer kind runs the review pipeline: the tool result is the review's own start line (the reviewer's
     /// id and what it is reading), a reviewer child is started through the scheduler, and when it answers, its verdict is
-    /// parsed and its conclusion recorded exactly as <c>request_review</c>'s would be. Nothing of the bare-spawn receipt —
+    /// parsed and its conclusion recorded. Nothing of the bare-spawn receipt —
     /// "still running, so there is no report yet", the steer/followup/stop pointer — may appear.
     /// </summary>
     [Fact]
@@ -32,7 +33,7 @@ public sealed class SpawnReviewerRoutingTests
         var scheduler = Scheduler(reply);
         var conclusions = new Conclusions();
         var runner = new ReviewRunner(scheduler, new ChangeSets(), conclusions: conclusions);
-        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner);
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, reviewArguments: true);
         var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
         scheduler.BackgroundReports = report =>
         {
@@ -51,7 +52,7 @@ public sealed class SpawnReviewerRoutingTests
             ct);
 
         // The reviewer was started through the scheduler like any review, and the tool answered with the review's own
-        // start line - the same text request_review answers with, agent id and change set included, no spawn receipt.
+        // start line - agent id and change set included, no spawn receipt.
         var reviewer = Assert.Single(scheduler.Instances);
         Assert.Equal("Reviewer", reviewer.Definition.Name);
         Assert.True(scheduler.HasLiveRuns);
@@ -66,7 +67,7 @@ public sealed class SpawnReviewerRoutingTests
         Assert.DoesNotContain("subagent_steer", result.Content, StringComparison.Ordinal);
 
         // The reviewer answers: its verdict is parsed out of its text and its conclusion recorded, the way the pipeline does
-        // for request_review. A spawned review has no step, so the conclusion carries none.
+        // for any review. A spawned branch review has no step, so the conclusion carries none.
         reply.SetResult("verdict: approve\n\nThe change does what the task says.");
         var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
         Assert.Equal(SessionReplyStatus.Completed, delivery.Status);
@@ -89,7 +90,7 @@ public sealed class SpawnReviewerRoutingTests
         var ct = TestContext.Current.CancellationToken;
         // The kind declares a usable tools list, so the refusal below can only be the missing pipeline - not the tools gate.
         var scheduler = Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously));
-        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: null);
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: null, reviewArguments: false);
 
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
@@ -103,13 +104,122 @@ public sealed class SpawnReviewerRoutingTests
         Assert.True(result.IsError, result.Content);
         Assert.Equal(
             "spawn_agent cannot start a Reviewer on this host: it has no review pipeline, so the reviewer's text would never "
-            + "be parsed into a verdict and its findings would never be recorded. Use request_review where available, or spawn "
-            + "a Scout for read-only analysis instead.",
+            + "be parsed into a verdict and its findings would never be recorded. Spawn a Scout for read-only analysis instead.",
             result.Content);
         Assert.Empty(scheduler.Instances);
 
         // The catalogue keeps the kind: the tool still describes it, and the review pipeline (or a later host with one) runs it.
         Assert.Contains("Reviewer:", tool.Definition.Description, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A review request on any other kind is refused instead of silently dropped: a Worker must not run a review nobody asked
+    /// for, and a caller that sent <c>review</c> must learn its delegation never happened.
+    /// </summary>
+    [Fact]
+    public async Task A_review_object_on_another_kind_is_refused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var scheduler = new SubAgentScheduler(
+            new AgentCatalog(
+            [
+                new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ["read"]),
+                new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ["read"]),
+            ]),
+            new PromptLayers(string.Empty, null, null),
+            new PromptComposer(),
+            null,
+            new AgentOptions { MaxSubAgentDepth = 2 });
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: new ReviewRunner(scheduler, new ChangeSets()), reviewArguments: true);
+
+        var pool = new AgentSlotPool(2);
+        using var permit = pool.TryAcquire();
+        Assert.NotNull(permit);
+        using var scope = AgentScope.Enter(new Sink(), "main", permit!);
+        var result = await tool.InvokeAsync(
+            new ToolCall("spawn", SpawnAgentTool.Name, """{"kind":"Worker","task":"Implement the badge","review":{"stepId":"1"}}"""),
+            new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" },
+            ct);
+
+        Assert.True(result.IsError, result.Content);
+        Assert.Equal(
+            "spawn_agent's 'review' object only applies to kind \"Reviewer\": drop it, or name the Reviewer to review the change set.",
+            result.Content);
+        Assert.Empty(scheduler.Instances);
+    }
+
+    /// <summary>
+    /// The review arguments are a host capability, not a constant: a host whose review arguments are switched off keeps the
+    /// Reviewer kind for branch reviews but must not offer (or accept) a <c>review</c> object. The definition is what a model
+    /// reads, so its schema is the observable answer.
+    /// </summary>
+    [Fact]
+    public async Task Review_arguments_are_offered_only_when_the_host_offers_them()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var scheduler = Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously));
+        var runner = new ReviewRunner(scheduler, new ChangeSets());
+        var off = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, reviewArguments: false);
+        var on = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, reviewArguments: true);
+
+        Assert.DoesNotContain("\"review\"", off.Definition.InputSchemaJson, StringComparison.Ordinal);
+        Assert.Contains("\"review\"", on.Definition.InputSchemaJson, StringComparison.Ordinal);
+        // The schema is composed from parts, so both shapes must still be valid JSON for every provider that forwards it raw.
+        using var offSchema = JsonDocument.Parse(off.Definition.InputSchemaJson);
+        using var onSchema = JsonDocument.Parse(on.Definition.InputSchemaJson);
+        Assert.Equal(JsonValueKind.Object, offSchema.RootElement.ValueKind);
+        Assert.Equal(JsonValueKind.Object, onSchema.RootElement.ValueKind);
+        Assert.True(onSchema.RootElement.GetProperty("properties").TryGetProperty("review", out _));
+        Assert.False(offSchema.RootElement.GetProperty("properties").TryGetProperty("review", out _));
+
+        var pool = new AgentSlotPool(2);
+        using var permit = pool.TryAcquire();
+        Assert.NotNull(permit);
+        using var scope = AgentScope.Enter(new Sink(), "main", permit!);
+        var result = await off.InvokeAsync(
+            new ToolCall("spawn", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check the step","review":{"stepId":"1"}}"""),
+            new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" },
+            ct);
+
+        Assert.True(result.IsError, result.Content);
+        Assert.Contains("step reviews are switched off", result.Content, StringComparison.Ordinal);
+        Assert.Empty(scheduler.Instances);
+    }
+
+    /// <summary>
+    /// A branch review from a spawn is not bound to a worktree fingerprint: it answers no completion gate, so taking one would
+    /// be a probe nobody reads (the binding rule lives in <see cref="ReviewRunner.BranchReview"/>). It runs with the review
+    /// arguments switched off too: the Reviewer kind is a pipeline capability, not a review-argument one.
+    /// </summary>
+    [Fact]
+    public async Task A_branch_review_from_a_spawn_binds_no_worktree_fingerprint()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var probe = new CountingProbe();
+        var runner = new ReviewRunner(scheduler, new ChangeSets(), changeProbe: probe);
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, reviewArguments: false);
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+
+        var pool = new AgentSlotPool(2);
+        using var permit = pool.TryAcquire();
+        Assert.NotNull(permit);
+        using var scope = AgentScope.Enter(new Sink(), "main", permit!);
+        var result = await tool.InvokeAsync(
+            new ToolCall("spawn", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check the badge fix in SubAgentView.axaml."}"""),
+            new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" },
+            ct);
+        Assert.False(result.IsError, result.Content);
+
+        reply.SetResult("verdict: approve");
+        await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        Assert.Equal(0, probe.Calls);
     }
 
     /// <summary>
@@ -205,6 +315,20 @@ public sealed class SpawnReviewerRoutingTests
                     +<TextBlock Text="7" TextAlignment="Center"/>
                     """,
             }));
+    }
+
+    /// <summary>A probe that records any use: a branch review must take no fingerprint at all.</summary>
+    private sealed class CountingProbe : IStepChangeProbe
+    {
+        private int calls;
+
+        public int Calls => Volatile.Read(ref calls);
+
+        public Task<StepChangeProbe> ProbeAsync(string sessionId, string workingDirectory, CancellationToken ct)
+        {
+            Interlocked.Increment(ref calls);
+            return Task.FromResult(new StepChangeProbe(StepChangeState.Dirty, "1 change", "T1"));
+        }
     }
 
     private sealed class Conclusions : IReviewConclusionStore

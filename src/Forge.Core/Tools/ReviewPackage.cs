@@ -136,7 +136,7 @@ public sealed record ReviewChangeSetResult(ReviewChangeSet? ChangeSet, string? E
 
 /// <summary>
 /// The only git capability Core holds for reviews. <c>Forge.Core</c> does not reference git: the app implements this over
-/// its own git layer and hands it to <c>AgentHostOptions.Reviews</c>, which is what registers <c>request_review</c>. A host
+/// its own git layer and hands it to <c>AgentHostOptions.Reviews</c>, which is what offers the review entry. A host
 /// without an implementation has no review tool, exactly as it has no <c>todo</c> tool without a store.
 /// </summary>
 public interface IReviewChangeSetSource

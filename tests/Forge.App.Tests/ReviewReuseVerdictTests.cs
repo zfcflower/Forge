@@ -7,7 +7,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// A review that continues an earlier one still has to earn its own verdict. <c>request_review</c> reads the verdict line out
+/// A review that continues an earlier one still has to earn its own verdict. The review report reads the verdict line out
 /// of the text this run produced, so a continued Reviewer that says nothing about a verdict this time leaves the review
 /// unstructured - never the approval its earlier run gave. That is the whole safety argument for letting reviewers into the
 /// reuse pool, where the earlier verdict sits in the continued conversation.
@@ -21,7 +21,7 @@ public sealed class ReviewReuseVerdictTests
         var replies = new Queue<string>(["verdict: approve", "Read the new diff again; nothing else stands out."]);
         var scheduler = Scheduler(replies);
         var conclusions = new Conclusions();
-        var tool = new RequestReviewTool(new ReviewRunner(scheduler, new ChangeSets(), conclusions: conclusions));
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: new ReviewRunner(scheduler, new ChangeSets(), conclusions: conclusions), reviewArguments: true);
 
         // A review runs in the background now, so each one is started and then waited for through its report: a second review
         // while the first is still reading would be a different reviewer and would make this case assert nothing.
@@ -39,10 +39,10 @@ public sealed class ReviewReuseVerdictTests
         using (AgentScope.Enter(new Sink(), "main", permit!))
         {
             var context = new ToolContext("session", "wd") { AgentId = "main", AgentName = "main" };
-            var arguments = """{"intent":"Check the badge fix in SubAgentView.axaml."}""";
-            Assert.False((await tool.InvokeAsync(new ToolCall("1", RequestReviewTool.Name, arguments), context, ct)).IsError);
+            var arguments = """{"kind":"Reviewer","task":"Check the badge fix in SubAgentView.axaml."}""";
+            Assert.False((await tool.InvokeAsync(new ToolCall("1", SpawnAgentTool.Name, arguments), context, ct)).IsError);
             await reports.NextAsync(ct);
-            Assert.False((await tool.InvokeAsync(new ToolCall("2", RequestReviewTool.Name, arguments), context, ct)).IsError);
+            Assert.False((await tool.InvokeAsync(new ToolCall("2", SpawnAgentTool.Name, arguments), context, ct)).IsError);
             await reports.NextAsync(ct);
         }
 
