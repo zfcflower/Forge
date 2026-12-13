@@ -304,9 +304,12 @@ internal static class RunCodeDescription
 {
     private static readonly (string Form, string Meaning)[] Surface =
     [
+        ("""await Tools.Call(new ReadRequest("a.cs", offset: 1, limit: 50))""", "strongly-typed non-throwing call returning ToolResult<string> (IsSuccess, Value, Error); parameter names/types checked at compile time and validated locally with zero allocation (also EditRequest, WriteRequest, GrepRequest, FindRequest, LsRequest, CopyRequest, MoveRequest, DeleteRequest, ShellRequest, RepoMapRequest, WebFetchRequest, WebSearchRequest, GitStatusRequest, GitLogRequest, GitFetchRequest, FileOutlineRequest, FindSymbolRequest, HoverRequest, GotoDefinitionRequest, FindReferencesRequest, SpecGetRequest, SpecGraphRequest, SpecValidateRequest)"),
+        ("""await Tools.WhenAll(calls)""", "await a batch of Tools.Call / Tools.TryCall tasks in parallel without throwing on individual failures"),
+        ("""await Tools.TryCall("name", new { arg = 1 })""", "non-throwing dynamic call returning ToolResult<string> (or TryCall<T>); use for MCP/plugin tools when partial failures are handled inline"),
         ("""await Tools.Call("name", new { arg = 1 })""", "the tool's own text back; throws ToolCallException when the call fails or is denied"),
         ("""await Tools.Call<T>("name", new { arg = 1 })""", "the result deserialized into T"),
-        ("await Edit(path, oldString, newString)", "a held tool as one line (`Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`WebFetch`/`WebSearch`), returning the tool's own text as a `string` - no result object, so no `.Content` to read: the tool's own schema argument names, positional and in schema order; the schema is in `Tools.Describe` or on the direct tool"),
+        ("await Edit(path, oldString, newString)", "a held tool as one line (`Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`RepoMap`/`WebFetch`/`WebSearch`/`GitStatus`/`GitLog`/`GitFetch`/`FileOutline`/`FindSymbol`/`Hover`/`GotoDefinition`/`FindReferences`/`SpecGet`/`SpecGraph`/`SpecValidate`), returning the tool's own text as a `string` - no result object, so no `.Content` to read: the tool's own schema argument names, positional and in schema order; `Copy`/`Move`/`Delete` accept a single path or `string[]`/`List<string>`"),
         ("Tools.List()", "the names this script may call"),
         ("""Tools.Describe("name")""", "one tool's side effect, description and schema, synchronous; the name is the one `Tools.List()` printed and the arguments are that schema's own property names - read them from the schema, never assume a casing"),
         ("Tools.Json<T>(jsonText)", "parse JSON text into T"),
@@ -349,11 +352,11 @@ internal static class RunCodeDescription
         }
 
         text.Append("  The last expression or a top-level `return` is the result; top-level `await`/`var` work. ")
-            .Append("A one-line helper exists for each held file and shell tool and for `WebFetch`/`WebSearch`, and every helper returns the tool's own text as a ")
+            .Append("A one-line helper and a `*Request` struct exist for every held built-in script tool (`Read`..`SpecValidate`), and every one-line helper returns the tool's own text as a ")
             .Append("`string`: `var hits = await Grep(pattern: \"x\", path: \"src\");` leaves the text in `hits` - never an object, so there is no `.Content` to read. ")
+            .Append("Prefer `await Tools.Call(new *Request(...))` with `Tools.WhenAll(...)` when fan-out/fault tolerance matters (`ToolResult<string>` never throws). ")
             .Append("Its arguments are the tool's own schema argument names verbatim, positional and in schema order, optional ones omitted. ")
-            .Append("Every other tool takes `Tools.Call` with the schema from `Tools.Describe` - `git_fetch`, `git_status`/`git_log` inside a chain (isolated, they are direct calls), MCP and plugin tools; ")
-            .Append("array arguments (`copy`/`move`/`delete` multi-source) go through `Tools.Call` the same way.\n\n");
+            .Append("MCP and plugin tools use `Tools.Call` or `Tools.TryCall` with the schema from `Tools.Describe`.\n\n");
         text.Append("Parallel: a helper starts its call the moment it is called, so independent calls belong in one round trip - start them, then await them together: ")
             .Append("`var hitsCall = Grep(pattern: \"x\", path: \"src\"); var listCall = Ls(path: \"src\"); await Task.WhenAll(hitsCall, listCall); var (hits, listing) = (await hitsCall, await listCall);`. ")
             .Append("`await` inside a `foreach` is one inner round trip per item, not a batch; `await Task.WhenAll(paths.Select(p => Read(path: p)))` is one round trip and keeps input order, so answer `i` belongs to `paths[i]`. ")
@@ -361,8 +364,8 @@ internal static class RunCodeDescription
             .Append("`Task<string>[] reads = [.. paths.Select(p => Read(path: p))]; try { await Task.WhenAll(reads); } catch (ToolCallException) { } var survived = reads.Where(t => t.IsCompletedSuccessfully).Select(t => t.Result).ToArray();`. ")
             .Append("A call that needs another call's answer stays serial - that is a chain, not a fan-out, and parallelizing it is a compile error in spirit and a wrong result in practice. ")
             .Append("The ceiling is the concurrent-inner-call number below: past it calls queue, they do not fail, and `Shell` commands serialize per workspace.\n");
-        text.Append("Runtime: C# 15 on .NET 11 - LINQ, collections, `Task.Run`/`Task.WhenAll`, `System.Text.Json` (`JsonSerializer`, `JsonNode`), `Regex`, `Path`/`Uri`. ")
-            .Append("No type declarations (`record`/`class`/`struct`): use tuples, dictionaries and anonymous types. ")
+        text.Append("Runtime: C# 15 on .NET 11 - LINQ, collections, `System.Collections.Concurrent`, `Task.Run`/`Task.WhenAll`, `System.Text.Json` (`JsonSerializer`, `JsonNode`), `Regex`, `Path`/`Uri`. ")
+            .Append("Top-level `record`/`class`/`struct`/`interface`/`enum`/`delegate` declarations are supported (lifted into the script entry type), alongside tuples and anonymous types. ")
             .Append("Blocked at compile time: file/network/process APIs, reflection, `Environment`/`AppContext`/`AppDomain`, assembly loading, `Console`, ")
             .Append("thread types (`Thread`, `ThreadPool`, `TaskFactory`), P/Invoke, `unsafe`, `#r`/`#load`.\n");
         text.Append("Limits: timeout default ")
@@ -380,11 +383,12 @@ internal static class RunCodeDescription
             .Append("`return` is the answer to this step; `Log` is the evidence along the way (the ledger records calls, never their text), so do not both log and return the same call. ")
             .Append("A script that answers nothing writes no `[--- result ---]` line at all: there is no `null` answer, the logged blocks are the whole result, and a run that also logged nothing answers with an empty result while the ledger still says it ran. ")
             .Append("The header names the call that produced the value (`call #3: grep src`, the same number the ledger prints) when x is a tool result, and otherwise echoes your argument as written (`expression: hits.Count`) - so `Log(hits)` shows `hits`, while `Log(await Grep(...))` shows the call: log the call, or name the variable after it, when a reader must tell two similar results apart. ")
+            .Append("The body depends only on the type: a `ToolResult<string>` prints the tool's own text, another `ToolResult<T>` prints `ok: <value>`, and a failure prints `Error: <reason>` - never a structure dump. ")
             .Append("A logged sequence is read only up to a fixed item cap, and its block then says `first N items · more not read`: an unbounded iterator still answers, and `Log(huge)` is not a way to see all of it - log a count, or `Take(n)`. The returned value is never cut this way.\n");
         text.Append("Errors/ledger: any compile or unhandled runtime error aborts the script, and every block already logged still arrives with it; failed or denied inner calls throw `ToolCallException` (catch to continue). ")
             .Append("A batch abandoned by such a throw keeps its own outcomes: `Task.WhenAll` waits for all of them, so read what survived before the exception ends the script. ")
             .Append("A run that calls tools ends with a `[--- calls N total · M failed · D denied · R refused ---]` fact line (the parts that did not happen are omitted) and one `#k name · outcome · subject — detail` line per call (failures always listed, up to 50 lines), then `[--- changed N files ---]` when the working tree changed. Cannot nest inside another script or plugin callback.\n");
-        text.Append("Never callable from a script: the harness's own tools (session, agent tree, code mode itself, retrieval), spec tools, `git_diff`, git write tools, review-comment tools and extension authoring tools.\n");
+        text.Append("Never callable from a script: the harness's own tools (session, agent tree, code mode itself, retrieval), `git_diff`, git write tools, review-comment tools and extension authoring tools.\n");
         return text.ToString();
     }
 

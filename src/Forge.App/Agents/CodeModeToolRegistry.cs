@@ -27,6 +27,8 @@ internal sealed class CodeModeToolRegistry(
     Func<CodeModeSettings> settings,
     Func<IReadOnlyList<string>>? disabledTools = null) : IToolRegistry
 {
+    private readonly Dictionary<string, ITool> byName = BuildMap(candidates);
+
     /// <summary>The callable tools right now, in the snapshot's order (the description sorts them by name itself).</summary>
     public IReadOnlyList<ITool> Tools
     {
@@ -60,25 +62,32 @@ internal sealed class CodeModeToolRegistry(
     /// </summary>
     public bool TryGet(string name, out ITool tool)
     {
-        if (!string.IsNullOrEmpty(name))
+        if (!string.IsNullOrEmpty(name) &&
+            byName.TryGetValue(name, out var candidate) &&
+            settings().Allows(name))
         {
-            foreach (var candidate in candidates)
+            if (disabledTools is null ||
+                disabledTools() is not { Count: > 0 } disabled ||
+                !IsSwitchedOff(disabled, name))
             {
-                if (string.Equals(candidate.Definition.Name, name, StringComparison.Ordinal))
-                {
-                    if (settings().Allows(name) && !IsSwitchedOff(disabledTools?.Invoke() ?? [], name))
-                    {
-                        tool = candidate;
-                        return true;
-                    }
-
-                    break;
-                }
+                tool = candidate;
+                return true;
             }
         }
 
         tool = null!;
         return false;
+    }
+
+    private static Dictionary<string, ITool> BuildMap(IReadOnlyList<ITool> candidates)
+    {
+        var map = new Dictionary<string, ITool>(candidates.Count, StringComparer.Ordinal);
+        foreach (var candidate in candidates)
+        {
+            map.TryAdd(candidate.Definition.Name, candidate);
+        }
+
+        return map;
     }
 
     /// <summary>Whether the user's switches turn <paramref name="name"/> off; names that may not be switched off are ignored,

@@ -11,11 +11,21 @@ public static class HostToolCalls
 {
     /// <summary>Sends one call and maps every failure that is not the caller's own cancellation to an error result.
     /// With <paramref name="labelDenied"/>, a remote error whose code mentions <c>denied</c> reads <c>denied: …</c>.</summary>
-    public static async Task<HostToolResult> CallAsync(
+    public static Task<HostToolResult> CallAsync(
         IIpcPeer peer,
         string runId,
         string name,
         JsonElement arguments,
+        bool labelDenied,
+        CancellationToken ct) =>
+        CallUtf8Async(peer, runId, name, ArgumentsUtf8(arguments), labelDenied, ct).AsTask();
+
+    /// <summary>Direct UTF-8 variant that skips intermediate <see cref="JsonElement"/> / DOM materialization.</summary>
+    public static async ValueTask<HostToolResult> CallUtf8Async(
+        IIpcPeer peer,
+        string runId,
+        string name,
+        ReadOnlyMemory<byte> argumentsUtf8,
         bool labelDenied,
         CancellationToken ct)
     {
@@ -23,7 +33,7 @@ public static class HostToolCalls
 
         try
         {
-            var request = new HostToolCallRequest(runId, name, ArgumentsUtf8(arguments));
+            var request = new HostToolCallRequest(runId, name, argumentsUtf8);
             var result = await peer
                 .RequestAsync<HostToolCallRequest, ToolResult>(ExtensionProtocol.HostToolCall, request, ct)
                 .ConfigureAwait(false);

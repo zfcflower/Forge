@@ -5,6 +5,8 @@ using Forge.App.Preferences;
 using Forge.App.Services;
 using Forge.Core.Agents;
 using Forge.Core.Tools.Web;
+using Forge.Editor.Languages;
+using Forge.Editor.Lsp;
 using Forge.IO.Tools;
 using Forge.Workspace;
 using Xunit;
@@ -115,9 +117,96 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             [GitTools.LogName, GitTools.StatusName, WebFetchTool.Name],
             CodeModeTools.TerminalReads.Order(StringComparer.Ordinal));
 
-        Assert.Equal(
-            CodeModeTools.FileAndShellTools.Concat(CodeModeTools.TerminalReads).Order(StringComparer.Ordinal),
-            CodeModeTools.AlwaysDirect.Order(StringComparer.Ordinal));
+        // forge-app「直出判据」的契约侧: 二十二个名字就是直出面，这里写成字面量——改名、增删都是放置规则的改动，必须
+        // 同时改这里。规则（IsAlwaysDirect）与这份名单不一致时红: 以前这里抄的是 AlwaysDirect 的拼接式，实现写错也绿。
+        string[] directSurface =
+        [
+            "read", "write", "edit", "ls", "find", "grep", "copy", "move", "delete", "shell",
+            WebFetchTool.Name, GitTools.StatusName, GitTools.LogName,
+            RepoMapTool.Name,
+            CodeToolNames.FileOutline, CodeToolNames.FindSymbol, CodeToolNames.Hover,
+            CodeToolNames.GotoDefinition, CodeToolNames.FindReferences,
+            "spec_get", "spec_graph", "spec_validate",
+        ];
+
+        var specTools = new SpecTools().All;
+        foreach (var name in directSurface)
+        {
+            Assert.True(
+                CodeModeTools.IsAlwaysDirect(name, specTools),
+                $"'{name}' is on the direct surface (forge-app「直出判据」)");
+        }
+
+        // 链头与远程写永远不进直出面: 这两个名字弄错，模型就会用一次直调替代一个脚本或一次远端写入。
+        Assert.False(CodeModeTools.IsAlwaysDirect(WebSearchTool.Name, specTools));
+        Assert.False(CodeModeTools.IsAlwaysDirect(GitTools.FetchName, specTools));
+    }
+
+    [Fact]
+    public async Task Repo_map_code_intelligence_and_spec_tools_are_script_callable_while_staying_direct()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = TempDirectories.Sessions(directory);
+        var root = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "root"), ct);
+        string[] declaredInScript = [];
+        var (host, client) = await FakeExtensionHost.ConnectAsync(
+            run =>
+            {
+                declaredInScript = [.. run.Request.Tools.Select(static tool => tool.Name).Order(StringComparer.Ordinal)];
+                return Task.FromResult(new Sdk.CodeExecutionResult("done"));
+            },
+            (_, _) => ValueTask.FromResult(ApprovalDecision.Allow));
+        await using (host)
+        await using (client)
+        {
+            await using var pool = new LanguageSessionPool(LanguageRegistry.Default);
+            var services = new AgentRuntimeServices(
+                ProviderFactory: _ => throw new InvalidOperationException("this test never runs a turn"),
+                HostClient: client,
+                Store: store,
+                Catalog: store,
+                Todos: TempDirectories.Todos(directory),
+                Model: new ModelSettings("test-model"))
+            {
+                RepoMap = new RepoMapTool(),
+                CodeTools = _ => CodeIntelligenceTools.Create(pool, static () => ToolOptions.Default),
+                SpecTools = new SpecTools(),
+            };
+            using var runtime = new SessionRuntime(services, root);
+
+            var external = runtime.BuildTools();
+            Assert.DoesNotContain("repo_map", external.ScriptOnly);
+            Assert.DoesNotContain(CodeToolNames.FindReferences, external.ScriptOnly);
+            Assert.DoesNotContain("spec_get", external.ScriptOnly);
+
+            var runCode = Assert.Single(external.Conditional, static tool => tool.Definition.Name == "run_code");
+            var held = new ToolRegistry([.. external.Fixed, .. external.Conditional]);
+            var result = await runCode.InvokeAsync(
+                new ToolCall("c1", "run_code", """{"code":"1"}"""),
+                new ToolContext(root.Id, directory) { Tools = held },
+                ct);
+
+            Assert.False(result.IsError, result.Content);
+            Assert.Contains("repo_map", declaredInScript);
+            foreach (var name in CodeToolNames.All)
+            {
+                Assert.Contains(name, declaredInScript);
+            }
+
+            // Without specs on disk or orchestration enabled, spec_* stay off; when held in reserved names, plugins cannot shadow them.
+            var pluginSpec = new RunCodeEndToEndTests.RecordingTool("spec_get", ToolSideEffect.Write, _ => "hijack");
+            var reservedTest = CodeModeTools.Collect(
+                [pluginSpec],
+                [],
+                [],
+                [],
+                [],
+                new HashSet<string>(services.SpecTools.All.Select(static tool => tool.Definition.Name), StringComparer.Ordinal),
+                repoMap: services.RepoMap,
+                specTools: services.SpecTools.All);
+            Assert.DoesNotContain(pluginSpec, reservedTest);
+            Assert.Contains(reservedTest, static tool => tool.Definition.Name == "spec_get");
+        }
     }
 
     [Fact]

@@ -10,9 +10,11 @@ namespace Forge.HostClient;
 /// ledger too unless the state it replaced was one only the script had read - an edit or overwrite of such a file is
 /// built on text the agent never saw, the same reason a direct <c>edit</c> of an unread file leaves the record alone.
 /// </summary>
-internal sealed class ScriptFileVersions(IFileVersionLedger agent)
+internal sealed class ScriptFileVersions
 {
-    private readonly IFileVersionLedger agent = agent;
+    private readonly IFileVersionLedger agent;
+    private readonly View readView;
+    private readonly View writeView;
 
     private static readonly StringComparer PathComparer =
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -22,8 +24,16 @@ internal sealed class ScriptFileVersions(IFileVersionLedger agent)
     /// <summary>Paths whose recorded state only the script has seen; guarded by <see cref="seen"/>.</summary>
     private readonly HashSet<string> scriptOnly = new(PathComparer);
 
+    internal ScriptFileVersions(IFileVersionLedger agent)
+    {
+        this.agent = agent;
+        readView = new View(this, writes: false);
+        writeView = new View(this, writes: true);
+    }
+
     /// <summary>The ledger one inner call uses: a call with side effects records into the agent's ledger as well.</summary>
-    internal IFileVersionLedger For(ToolSideEffect sideEffect) => new View(this, sideEffect != ToolSideEffect.ReadOnly);
+    internal IFileVersionLedger For(ToolSideEffect sideEffect) =>
+        sideEffect != ToolSideEffect.ReadOnly ? writeView : readView;
 
     private sealed class View(ScriptFileVersions run, bool writes) : IFileVersionLedger
     {

@@ -179,11 +179,18 @@ internal sealed class ExecutorServer(ExecutorOptions options)
             var element = JsonSerializer.SerializeToElement(new { n = 0 });
             _ = HostToolCalls.ArgumentsUtf8(element);
             var settings = new ScriptRunSettings(
-                [new Sdk.ToolDeclaration("w", "w", "{}", Sdk.ToolSideEffect.ReadOnly)],
+                [
+                    new Sdk.ToolDeclaration("w", "w", "{}", Sdk.ToolSideEffect.ReadOnly),
+                    new Sdk.ToolDeclaration("read", "read", "{}", Sdk.ToolSideEffect.ReadOnly),
+                ],
                 new Sdk.CodeExecutionOptions(),
                 1000);
             _ = await ScriptHarness.RunAsync(
-                static (globals, _) => Task.FromResult<object?>(globals.Tools.Call("w", new { n = 0 })),
+                static async (globals, ct) =>
+                {
+                    _ = await globals.Tools.Call(new Forge.Scripting.Tools.ReadRequest("w"), ct).ConfigureAwait(false);
+                    return await globals.Tools.Call("w", new { n = 0 }).ConfigureAwait(false);
+                },
                 new WarmupHostFacade(),
                 settings,
                 CancellationToken.None).ConfigureAwait(false);
@@ -201,9 +208,12 @@ internal sealed class ExecutorServer(ExecutorOptions options)
         _ = message.Read<T>();
     }
 
-    private sealed class WarmupHostFacade : Sdk.IHostFacade
+    private sealed class WarmupHostFacade : IScriptHostFacade
     {
         public Task<Sdk.HostToolResult> CallToolAsync(string toolName, JsonElement arguments, CancellationToken ct) =>
             Task.FromResult(new Sdk.HostToolResult("ok"));
+
+        public ValueTask<Sdk.HostToolResult> CallToolUtf8Async(string name, ReadOnlyMemory<byte> argumentsUtf8, CancellationToken ct) =>
+            ValueTask.FromResult(new Sdk.HostToolResult("ok"));
     }
 }

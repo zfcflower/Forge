@@ -35,6 +35,7 @@ internal static class CodeModeScenarios
         yield return EndToEnd(fixtures, cached: true);
         yield return EndToEnd(fixtures, cached: false);
         yield return EndToEndInner50(fixtures);
+        yield return EndToEndTypedInner50(fixtures);
     }
 
     /// <summary>
@@ -197,6 +198,41 @@ internal static class CodeModeScenarios
             };
         });
 
+    /// <summary>
+    /// Cached real script making 50 strongly-typed <c>Tools.Call(new ReadRequest(...))</c> calls across the full
+    /// <c>ScriptExecutor &lt;-&gt; ExtensionHost &lt;-&gt; HostClient</c> pipe chain.
+    /// </summary>
+    private static BenchScenario EndToEndTypedInner50(Fixtures fixtures) => new(
+        "codemode.e2e.typed-inner50",
+        "codemode",
+        Heavy: false,
+        PrepareAsync: async ct =>
+        {
+            var (client, runCode, context) = await StartRealHostAsync(fixtures, "typed50", ct).ConfigureAwait(false);
+            var call = new ToolCall(
+                "bench-typed50",
+                "run_code",
+                """{"code":"var total = 0; for (var i = 0; i < 50; i++) { var r = await Tools.Call(new ReadRequest(\"a.cs\", offset: i + 1, limit: 50)); if (r.IsSuccess) total += r.Value!.Length; } return total;"}""");
+            return new BenchCase
+            {
+                Warmup = 2,
+                Iterations = 10,
+                ProcessWideAllocation = true,
+                Cleanup = () => client.DisposeAsync(),
+                Note = "real ExtensionHost + ScriptExecutor, cached script with 50 typed Tools.Call(in ReadRequest) calls end-to-end",
+                Run = async token =>
+                {
+                    var result = await runCode.InvokeAsync(call, context, token).ConfigureAwait(false);
+                    if (result.IsError)
+                    {
+                        throw new InvalidOperationException("run_code failed: " + result.Content);
+                    }
+
+                    return new OpResult(Items: InnerCalls, Signature: result.Content.Length, Observation: $"chars={result.Content.Length}");
+                },
+            };
+        });
+
     private static async Task<(ExtensionHostClient Client, ITool RunCode, ToolContext Context)> StartRealHostAsync(
         Fixtures fixtures,
         string label,
@@ -231,7 +267,7 @@ internal static class CodeModeScenarios
                 PluginsDirectory = pluginsDir,
             });
         await client.StartAsync(ct).ConfigureAwait(false);
-        var tools = new Tools(new NoopTool());
+        var tools = new Tools(new NoopTool("noop"), new NoopTool("read"));
         var runCode = client.CreateRunCodeTool(tools);
         var context = new ToolContext("bench-" + label, fixtures.Workspace.Root)
         {
@@ -370,9 +406,9 @@ internal static class CodeModeScenarios
             });
         });
 
-    private sealed class NoopTool : ITool
+    private sealed class NoopTool(string name = "noop") : ITool
     {
-        public ToolDefinition Definition { get; } = new("noop", "does nothing", "{}");
+        public ToolDefinition Definition { get; } = new(name, "does nothing", "{}");
 
         public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
 

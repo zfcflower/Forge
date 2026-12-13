@@ -1,5 +1,6 @@
 using Forge.Abstractions;
 using Forge.Core.Tools.Web;
+using Forge.IO.Tools;
 using Forge.Mcp;
 using Forge.Workspace;
 
@@ -11,11 +12,11 @@ namespace Forge.App.Agents;
 /// without an extension host: the caller hands in the four sources it collected, and this decides.
 /// <para>
 /// Built-in tools: the file and shell tools (reads, <c>write</c>, <c>edit</c>, <c>copy</c>/<c>move</c>/<c>delete</c>,
-/// <c>shell</c>), the web tools and the read-only git tools except <c>git_diff</c>. Every inner call goes through
-/// <c>SessionToolCallRouter.ApproveAsync</c> like a direct one, so the surface is no approval bypass. Not candidates: the git
-/// write tools, the extension authoring tools, and the harness's own tools (the retrieval tools,
-/// <c>ask_user</c>, <c>todo</c>, <c>set_title</c>, <c>skill</c>, <c>models</c>, <c>spawn_agent</c> and its controls,
-/// <c>message_session</c>, the spec tools), which stay direct calls.
+/// <c>shell</c>), <c>repo_map</c>, the five code-intelligence tools, the spec tools, the web tools and the read-only git
+/// tools except <c>git_diff</c>. Every inner call goes through <c>SessionToolCallRouter.ApproveAsync</c> like a direct one,
+/// so the surface is no approval bypass. Not candidates: the git write tools, the extension authoring tools, and the
+/// harness's own tools (the retrieval tools, <c>ask_user</c>, <c>todo</c>, <c>set_title</c>, <c>skill</c>, <c>models</c>,
+/// <c>spawn_agent</c> and its controls, <c>message_session</c>), which stay direct calls.
 /// </para>
 /// <para>
 /// The plugin tools are taken wholesale, write and execute ones included, which is the behaviour scripts already had: a
@@ -36,28 +37,48 @@ internal static class CodeModeTools
     ];
 
     /// <summary>
-    /// The reads that end the step in one call: the answer is the product, not an index to read again. <c>git_status</c> and
-    /// <c>git_log</c> have no one-line helper, so inside a script they would cost a <c>Tools.Call</c> and a compiled literal to
-    /// fetch what one direct call returns. <c>web_search</c> stays script-only (a snippet list is a chain head) and so does
-    /// <c>git_fetch</c> (it moves the remote, which no turn reaches for in passing).
+    /// The reads that end the step in one call: the answer is the product, not an index to read again. <c>web_search</c>
+    /// stays script-only (a snippet list is a chain head) and so does <c>git_fetch</c> (it moves the remote, which no turn
+    /// reaches for in passing).
     /// </summary>
     internal static readonly string[] TerminalReads = [WebFetchTool.Name, GitTools.StatusName, GitTools.LogName];
 
     /// <summary>
-    /// The tools every agent sees directly, whether or not it holds <c>run_code</c>: <see cref="FileAndShellTools"/> plus
-    /// <see cref="TerminalReads"/>. One call ends one question; a script earns its place on several calls or on a chain, so an
-    /// index, a fan-out and a remote write are what stays inside a script. They stay callable from a script too: placement is
-    /// about what the model is offered, not about what it may reach.
+    /// The direct surface that needs nothing from the session: <see cref="FileAndShellTools"/>, <see cref="TerminalReads"/>,
+    /// <c>repo_map</c> and <see cref="CodeToolNames.All"/>. One call ends one question; a script earns its place on several
+    /// calls or on a chain, so an index, a fan-out and a remote write are what stays inside a script. They stay callable
+    /// from a script too: placement is about what the model is offered, not about what it may reach.
     /// </summary>
-    internal static readonly string[] AlwaysDirect = [.. FileAndShellTools, .. TerminalReads];
+    internal static readonly string[] AlwaysDirectCore =
+        [.. FileAndShellTools, .. TerminalReads, RepoMapTool.Name, .. CodeToolNames.All];
 
-    /// <summary>Whether a tool is offered directly even to an agent holding <c>run_code</c> (see <see cref="AlwaysDirect"/>).</summary>
-    internal static bool IsAlwaysDirect(string name) => Array.IndexOf(AlwaysDirect, name) >= 0;
+    /// <summary>
+    /// Whether a tool is offered directly even to an agent holding <c>run_code</c>: <see cref="AlwaysDirectCore"/> plus the
+    /// spec tools this session provides. A spec tool is a read-only lookup that ends in one call like the rest, but which
+    /// ones exist is the session's input (specs come and go), so they come in from the caller instead of a literal here.
+    /// </summary>
+    internal static bool IsAlwaysDirect(string name, IReadOnlyList<ITool> specTools)
+    {
+        if (Array.IndexOf(AlwaysDirectCore, name) >= 0)
+        {
+            return true;
+        }
+
+        for (var index = 0; index < specTools.Count; index++)
+        {
+            if (string.Equals(specTools[index].Definition.Name, name, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
     /// <summary>
     /// The script-facing candidates, in source order and without duplicate names (the registry keys by name, so the first
-    /// registration of a name wins: plugin tools, then file, web and MCP tools). That is the opposite of the session's own
-    /// registry, where a later registration of a name replaces an earlier one and Core built-ins come before plugins;
-    /// <paramref name="reservedNames"/> is what keeps the two from disagreeing about a name.
+    /// registration of a name wins: plugin tools, then file, repo_map, code-intelligence, spec, web, git and MCP tools).
+    /// That is the opposite of the session's own registry, where a later registration of a name replaces an earlier one and
+    /// Core built-ins come before plugins; <paramref name="reservedNames"/> is what keeps the two from disagreeing about a name.
     /// </summary>
     internal static List<ITool> Collect(
         IReadOnlyList<ITool> pluginTools,
@@ -65,7 +86,10 @@ internal static class CodeModeTools
         IReadOnlyList<ITool> webTools,
         IReadOnlyList<ITool> gitTools,
         IReadOnlyList<ITool> mcpTools,
-        IReadOnlySet<string>? reservedNames = null)
+        IReadOnlySet<string>? reservedNames = null,
+        ITool? repoMap = null,
+        IReadOnlyList<ITool>? codeTools = null,
+        IReadOnlyList<ITool>? specTools = null)
     {
         ArgumentNullException.ThrowIfNull(pluginTools);
         ArgumentNullException.ThrowIfNull(fileTools);
@@ -73,7 +97,8 @@ internal static class CodeModeTools
         ArgumentNullException.ThrowIfNull(gitTools);
         ArgumentNullException.ThrowIfNull(mcpTools);
 
-        var candidates = new List<ITool>(pluginTools.Count + fileTools.Count + webTools.Count + gitTools.Count + mcpTools.Count);
+        var extra = (repoMap is null ? 0 : 1) + (codeTools?.Count ?? 0) + (specTools?.Count ?? 0);
+        var candidates = new List<ITool>(pluginTools.Count + fileTools.Count + webTools.Count + gitTools.Count + mcpTools.Count + extra);
         var names = new HashSet<string>(candidates.Capacity, StringComparer.Ordinal);
         foreach (var tool in pluginTools)
         {
@@ -84,6 +109,21 @@ internal static class CodeModeTools
         }
 
         AppendAll(candidates, names, fileTools);
+        if (repoMap is not null)
+        {
+            Add(candidates, names, repoMap);
+        }
+
+        if (codeTools is not null)
+        {
+            AppendAll(candidates, names, codeTools);
+        }
+
+        if (specTools is not null)
+        {
+            AppendAll(candidates, names, specTools);
+        }
+
         AppendAll(candidates, names, webTools);
         foreach (var tool in gitTools)
         {

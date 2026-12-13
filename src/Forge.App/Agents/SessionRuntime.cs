@@ -2979,16 +2979,20 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             }
         }
 
+        IReadOnlyList<ITool> specTools = [];
         if (specToolsOn)
         {
-            conditional.AddRange(services.SpecTools.All);
+            specTools = services.SpecTools.All;
+            conditional.AddRange(specTools);
         }
 
         // The code-intelligence tools, for a workspace whose language has a server: five definitions that ask the editor's
         // pool a question a lexical search cannot. Empty rather than failing when nothing can answer.
+        IReadOnlyList<ITool> codeToolsList = [];
         if (services.CodeTools is { } codeTools)
         {
-            conditional.AddRange(codeTools(Session.WorkspacePath));
+            codeToolsList = codeTools(Session.WorkspacePath);
+            conditional.AddRange(codeToolsList);
         }
 
         if (gitToolsOn)
@@ -3050,7 +3054,16 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
         // The script surface is decided in one place, from the same sources this list is built from (see CodeModeTools).
         IReadOnlyList<ITool> gitTools = services.Git is { } gitForScripts && gitToolsOn ? gitForScripts.All : [];
-        var scriptTools = CodeModeTools.Collect(plugins, services.FileTools, web, gitTools, mcpTools, ReservedScriptNames(web));
+        var scriptTools = CodeModeTools.Collect(
+            plugins,
+            services.FileTools,
+            web,
+            gitTools,
+            mcpTools,
+            ReservedScriptNames(web),
+            services.RepoMap,
+            codeToolsList,
+            specTools);
 
         // A script needs something to call: with nothing to fan out over, run_code would be a prompt line that can only
         // compute. Its own surface is not part of the loop's tools, only the proxy holds it.
@@ -3077,8 +3090,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
     /// <summary>
     /// The tools an agent holding <c>run_code</c> reaches only through scripts: every script candidate the visible-tool list
-    /// admits, except the direct surface (<see cref="CodeModeTools.AlwaysDirect"/>: the ten file and shell tools plus the reads
-    /// that end the step in one call) - a step of its own is a direct call. Empty while scripts cannot run - the host starting, failed or absent, or run_code switched off - so the surface is
+    /// admits, except the direct surface (<see cref="CodeModeTools.IsAlwaysDirect"/>: the file and shell tools, the reads
+    /// that end the step in one call, <c>repo_map</c>, the code-intelligence tools and this session's spec tools) - a step of
+    /// its own is a direct call. Empty while scripts cannot run - the host starting, failed or absent, or run_code switched off - so the surface is
     /// then exactly the direct one.
     /// </summary>
     private IReadOnlySet<string> ScriptOnlyNames(IReadOnlyList<ITool> candidates)
@@ -3093,7 +3107,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         foreach (var tool in candidates)
         {
             var name = tool.Definition.Name;
-            if (!CodeModeTools.IsAlwaysDirect(name) && settings.Allows(name))
+            if (!CodeModeTools.IsAlwaysDirect(name, services.SpecTools.All) && settings.Allows(name))
             {
                 names.Add(name);
             }
@@ -3181,6 +3195,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // A plugin tool named `find_references` would run under the built-in's approval rule on the script surface while the
         // session resolves the built-in one, which is the mismatch this whole method exists to prevent.
         reserved.UnionWith(CodeIntelligenceTools.Names);
+        AddNames(reserved, services.SpecTools.All);
         AddNames(reserved, services.ReviewTools);
         AddNames(reserved, web);
         if (services.Git is { } git)

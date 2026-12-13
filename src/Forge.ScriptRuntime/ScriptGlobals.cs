@@ -1,6 +1,6 @@
 using System.Globalization;
-using System.Text.Json.Nodes;
 using Forge.Plugin.Sdk;
+using Forge.Scripting.Tools;
 using HarnessMarkers = Forge.Abstractions.HarnessMarkers;
 
 namespace Forge.Scripting;
@@ -62,57 +62,57 @@ public class ScriptGlobals
     /// (<c>expression: hits.Count</c>); see <see cref="ToolsFacade.CallLabel"/>. The two are labelled differently on purpose:
     /// the header carries a log number and a call number, and two bare numbers side by side read as one. Both are written as
     /// one bounded line, the same rule the call ledger follows.</summary>
-    private string Label(object? value, string? expression) =>
-        Tools.CallLabel(value) ?? "expression: " + Expression(expression);
+    private string Label(object? value, string? expression)
+    {
+        if (Tools.CallLabel(value) is { } direct)
+        {
+            return direct;
+        }
+
+        if (value is ToolResult<string> { IsSuccess: true, Value: { } inner } && Tools.CallLabel(inner) is { } typed)
+        {
+            return typed;
+        }
+
+        return "expression: " + Expression(expression);
+    }
 
     private static string Expression(string? expression) => string.IsNullOrWhiteSpace(expression)
         ? "(no expression)"
         : ToolCallSubject.OneLine(expression);
 
-    // The built-in tools as one-line calls, so a single edit in a script is no longer than the direct call it replaces:
-    // `await Edit("a.cs", "3", "5")`. Fixed text (no per-run generation), so the run_code description and the compile cache
-    // never vary with them; every parameter is the tool's schema argument name verbatim (forge-script-runtime R6). Every
-    // call takes every scalar argument of its tool's schema, in the schema's order; the array arguments (read's paths, the
-    // several sources of copy/move/delete) stay on Tools.Call. A subset or a reordering was a compile error per turn.
+    // Strongly-typed one-line helpers for every built-in script-callable tool (forge-script-runtime R6).
+    // Parameters match each tool's schema argument names and order verbatim, and route through Tools.InvokeBuiltInAsync
+    // so they share zero-DOM UTF-8 serialization and local validation with Tools.Call(in request).
 
     public Task<string> Read(string path, int? offset = null, int? limit = null, int? column = null) =>
-        Call("read", ("path", path), ("offset", offset), ("limit", limit), ("column", column));
+        Tools.InvokeBuiltInAsync(new ReadRequest(path, offset, limit, column));
 
     public Task<string> Edit(string path, string oldString, string newString, bool replaceAll = false) =>
-        Call("edit", ("path", path), ("oldString", oldString), ("newString", newString), ("replaceAll", replaceAll ? true : null));
+        Tools.InvokeBuiltInAsync(new EditRequest(path, oldString, newString, replaceAll));
 
     public Task<string> Write(string path, string content, bool append = false) =>
-        Call("write", ("path", path), ("content", content), ("append", append ? true : null));
+        Tools.InvokeBuiltInAsync(new WriteRequest(path, content, append));
 
-    public Task<string> Copy(string from, string to, bool overwrite = false) =>
-        Call("copy", ("from", from), ("to", to), ("overwrite", overwrite ? true : null));
+    public Task<string> Copy(StringOrArray from, string to, bool overwrite = false) =>
+        Tools.InvokeBuiltInAsync(new CopyRequest(from, to, overwrite));
 
-    public Task<string> Move(string from, string to, bool overwrite = false) =>
-        Call("move", ("from", from), ("to", to), ("overwrite", overwrite ? true : null));
+    public Task<string> Move(StringOrArray from, string to, bool overwrite = false) =>
+        Tools.InvokeBuiltInAsync(new MoveRequest(from, to, overwrite));
 
-    public Task<string> Delete(string path, bool recursive = false, bool includeIgnored = false) =>
-        Call("delete", ("path", path), ("recursive", recursive ? true : null), ("includeIgnored", includeIgnored ? true : null));
+    public Task<string> Delete(StringOrArray path, bool recursive = false, bool includeIgnored = false) =>
+        Tools.InvokeBuiltInAsync(new DeleteRequest(path, recursive, includeIgnored));
 
     public Task<string> Ls(string? path = null, int? totalChars = null, bool includeIgnored = false) =>
-        Call(
-            "ls",
-            ("path", path),
-            ("totalChars", totalChars),
-            ("includeIgnored", includeIgnored ? true : null));
+        Tools.InvokeBuiltInAsync(new LsRequest(path, totalChars, includeIgnored));
 
     public Task<string> Find(
-        string glob,
+        string? glob = null,
         string? path = null,
         int? depth = null,
         int? totalChars = null,
         bool includeIgnored = false) =>
-        Call(
-            "find",
-            ("glob", glob),
-            ("path", path),
-            ("depth", depth),
-            ("totalChars", totalChars),
-            ("includeIgnored", includeIgnored ? true : null));
+        Tools.InvokeBuiltInAsync(new FindRequest(glob, path, depth, totalChars, includeIgnored));
 
     public Task<string> Grep(
         string pattern,
@@ -125,51 +125,53 @@ public class ScriptGlobals
         bool filesOnly = false,
         int? totalChars = null,
         bool includeIgnored = false) =>
-        Call(
-            "grep",
-            ("pattern", pattern),
-            ("path", path),
-            ("glob", glob),
-            ("regex", regex ? true : null),
-            ("caseSensitive", caseSensitive),
-            ("context", context),
-            ("limit", limit),
-            ("filesOnly", filesOnly ? true : null),
-            ("totalChars", totalChars),
-            ("includeIgnored", includeIgnored ? true : null));
+        Tools.InvokeBuiltInAsync(
+            new GrepRequest(pattern, path, glob, regex, caseSensitive, context, limit, filesOnly, totalChars, includeIgnored));
 
     public Task<string> Shell(string command, int? timeoutSeconds = null, string? workdir = null) =>
-        Call("shell", ("command", command), ("timeoutSeconds", timeoutSeconds), ("workdir", workdir));
+        Tools.InvokeBuiltInAsync(new ShellRequest(command, timeoutSeconds, workdir));
 
-    public Task<string> WebFetch(string url, int? maxChars = null) => Call("web_fetch", ("url", url), ("maxChars", maxChars));
+    public Task<string> RepoMap(string? path = null, int? depth = null) =>
+        Tools.InvokeBuiltInAsync(new RepoMapRequest(path, depth));
 
-    public Task<string> WebSearch(string query, int? limit = null) => Call("web_search", ("query", query), ("limit", limit));
+    public Task<string> WebFetch(string url, int? maxChars = null) =>
+        Tools.InvokeBuiltInAsync(new WebFetchRequest(url, maxChars));
 
-    private Task<string> Call(string toolName, params (string Name, object? Value)[] arguments)
-    {
-        var json = new JsonObject();
-        foreach (var (name, value) in arguments)
-        {
-            switch (value)
-            {
-                case null:
-                    break;
-                case string text:
-                    json[name] = text;
-                    break;
-                case int number:
-                    json[name] = number;
-                    break;
-                case bool flag:
-                    json[name] = flag;
-                    break;
-                default:
-                    throw new ArgumentException($"'{name}' has an unsupported type {value.GetType().Name}.", nameof(arguments));
-            }
-        }
+    public Task<string> WebSearch(string query, int? limit = null) =>
+        Tools.InvokeBuiltInAsync(new WebSearchRequest(query, limit));
 
-        return Tools.Call(toolName, json);
-    }
+    public Task<string> GitStatus() =>
+        Tools.InvokeBuiltInAsync(new GitStatusRequest());
+
+    public Task<string> GitLog(string? revision = null, IReadOnlyList<string>? paths = null, bool patch = false, int? limit = null) =>
+        Tools.InvokeBuiltInAsync(new GitLogRequest(revision, paths, patch, limit));
+
+    public Task<string> GitFetch(string? remote = null) =>
+        Tools.InvokeBuiltInAsync(new GitFetchRequest(remote));
+
+    public Task<string> FileOutline(string path) =>
+        Tools.InvokeBuiltInAsync(new FileOutlineRequest(path));
+
+    public Task<string> FindSymbol(string query, string? language = null) =>
+        Tools.InvokeBuiltInAsync(new FindSymbolRequest(query, language));
+
+    public Task<string> Hover(string path, int line, string symbol, int? column = null) =>
+        Tools.InvokeBuiltInAsync(new HoverRequest(path, line, symbol, column));
+
+    public Task<string> GotoDefinition(string path, int line, string symbol, int? column = null) =>
+        Tools.InvokeBuiltInAsync(new GotoDefinitionRequest(path, line, symbol, column));
+
+    public Task<string> FindReferences(string path, int line, string symbol, int? column = null) =>
+        Tools.InvokeBuiltInAsync(new FindReferencesRequest(path, line, symbol, column));
+
+    public Task<string> SpecGet(string? id = null, string? path = null, string? section = null) =>
+        Tools.InvokeBuiltInAsync(new SpecGetRequest(id, path, section));
+
+    public Task<string> SpecGraph(string id, string? direction = null, string? edge = null, int? depth = null) =>
+        Tools.InvokeBuiltInAsync(new SpecGraphRequest(id, direction, edge, depth));
+
+    public Task<string> SpecValidate() =>
+        Tools.InvokeBuiltInAsync(new SpecValidateRequest());
 }
 
 /// <summary>

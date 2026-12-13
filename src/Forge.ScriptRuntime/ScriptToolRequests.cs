@@ -1,0 +1,971 @@
+using System.Collections;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+
+namespace Forge.Scripting.Tools;
+
+/// <summary>
+/// The part of a typed call's outcome every <see cref="ToolResult{T}"/> carries, so a log line can print any of them the
+/// same way instead of falling back to a structural JSON dump for the generic ones. Non-generic on purpose: the printer
+/// needs one type test, no reflection, and a script sees only <c>IsSuccess</c>/<c>Error</c> through it.
+/// </summary>
+public interface IToolResult
+{
+    bool IsSuccess { get; }
+
+    string? Error { get; }
+}
+
+/// <summary>
+/// Non-throwing outcome of a strongly-typed <c>Tools.Call</c> or <c>Tools.TryCall</c> inside a <c>run_code</c> script.
+/// Avoids exception stack-unwinding overhead when inner tool calls fail or fail validation.
+/// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1000:Do not declare static members on generic types",
+    Justification = "ToolResult<T>.Ok/Fail is the explicit typed result factory contract for Code Mode scripts.")]
+public readonly record struct ToolResult<T>(bool IsSuccess, T? Value, string? Error = null) : IToolResult
+{
+    public static ToolResult<T> Ok(T value) => new(true, value);
+
+    public static ToolResult<T> Fail(string error) => new(false, default, error);
+
+    /// <summary>Returns <see cref="Value"/> on success, otherwise <paramref name="fallback"/>.</summary>
+    public T ValueOr(T fallback) => IsSuccess && Value is not null ? Value : fallback;
+
+    /// <summary>Returns <see cref="Value"/> on success, or throws <see cref="ToolCallException"/> on failure.</summary>
+    public T ValueOrThrow(string? toolName = null) =>
+        IsSuccess ? Value! : throw new ToolCallException(toolName ?? string.Empty, Error ?? "Tool call failed.");
+
+    public override string ToString() =>
+        IsSuccess ? (Value?.ToString() ?? string.Empty) : "Error: " + (Error ?? "Tool call failed.");
+}
+
+/// <summary>
+/// Represents a schema parameter whose JSON type is <c>string | string[]</c> (used by <c>copy</c>, <c>move</c>, and
+/// <c>delete</c>), allowing both single paths and path arrays without method overload ambiguity.
+/// </summary>
+[CollectionBuilder(typeof(StringOrArray), nameof(Create))]
+public readonly struct StringOrArray : IEquatable<StringOrArray>, IEnumerable<string>
+{
+    private readonly string? single;
+    private readonly IReadOnlyList<string>? many;
+
+    private StringOrArray(string? single, IReadOnlyList<string>? many)
+    {
+        this.single = single;
+        this.many = many;
+    }
+
+    public bool IsEmpty => single is null && many is null;
+
+    public static StringOrArray Create(ReadOnlySpan<string> values) => FromArray(values.ToArray());
+
+    public static StringOrArray FromString(string value) => new(value, null);
+
+    public static StringOrArray FromArray(string[] values) => new(null, values);
+
+    public static StringOrArray FromList(List<string> values) => new(null, values);
+
+    public static StringOrArray FromReadOnlyList(IReadOnlyList<string> values) => new(null, values);
+
+    public static implicit operator StringOrArray(string value) => FromString(value);
+
+    public static implicit operator StringOrArray(string[] values) => FromArray(values);
+
+    public static implicit operator StringOrArray(List<string> values) => FromList(values);
+
+    internal string? Validate(string fieldName)
+    {
+        if (single is not null)
+        {
+            return string.IsNullOrWhiteSpace(single) ? $"{fieldName} must not be empty." : null;
+        }
+
+        if (many is null || many.Count == 0)
+        {
+            return $"{fieldName} must not be empty.";
+        }
+
+        for (var i = 0; i < many.Count; i++)
+        {
+            if (string.IsNullOrWhiteSpace(many[i]))
+            {
+                return $"{fieldName}[{i}] must not be empty.";
+            }
+        }
+
+        return null;
+    }
+
+    internal string? FirstSubject() =>
+        single ?? (many is { Count: > 0 } ? many[0] : null);
+
+    internal void WriteProperty(Utf8JsonWriter writer, ReadOnlySpan<byte> propertyName)
+    {
+        if (single is not null)
+        {
+            writer.WriteString(propertyName, single);
+            return;
+        }
+
+        if (many is not null)
+        {
+            writer.WriteStartArray(propertyName);
+            for (var i = 0; i < many.Count; i++)
+            {
+                writer.WriteStringValue(many[i]);
+            }
+
+            writer.WriteEndArray();
+        }
+    }
+
+    public IEnumerator<string> GetEnumerator()
+    {
+        if (single is not null)
+        {
+            yield return single;
+        }
+        else if (many is not null)
+        {
+            for (var i = 0; i < many.Count; i++)
+            {
+                yield return many[i];
+            }
+        }
+    }
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    public bool Equals(StringOrArray other)
+    {
+        if (single is not null || other.single is not null)
+        {
+            return string.Equals(single, other.single, StringComparison.Ordinal);
+        }
+
+        if (ReferenceEquals(many, other.many))
+        {
+            return true;
+        }
+
+        if (many is null || other.many is null || many.Count != other.many.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < many.Count; i++)
+        {
+            if (!string.Equals(many[i], other.many[i], StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public override bool Equals(object? obj) => obj is StringOrArray other && Equals(other);
+
+    public override int GetHashCode()
+    {
+        if (single is not null)
+        {
+            return StringComparer.Ordinal.GetHashCode(single);
+        }
+
+        if (many is null)
+        {
+            return 0;
+        }
+
+        var hash = new HashCode();
+        for (var i = 0; i < many.Count; i++)
+        {
+            hash.Add(many[i], StringComparer.Ordinal);
+        }
+
+        return hash.ToHashCode();
+    }
+
+    public static bool operator ==(StringOrArray left, StringOrArray right) => left.Equals(right);
+
+    public static bool operator !=(StringOrArray left, StringOrArray right) => !left.Equals(right);
+}
+
+/// <summary>
+/// Strongly-typed tool request contract for <c>Tools.Call</c>. Implementations are <c>readonly record struct</c>s
+/// that validate parameters with zero allocation and write UTF-8 JSON directly without reflection or DOM creation.
+/// </summary>
+public interface IScriptToolRequest
+{
+    static abstract string ToolName { get; }
+
+    static virtual int BuiltInSlot => -1;
+
+    string? Validate();
+
+    void WriteArguments(Utf8JsonWriter writer);
+
+    string? Subject => null;
+}
+
+internal static class BuiltInToolSlots
+{
+    internal const int Read = 0;
+    internal const int Write = 1;
+    internal const int Edit = 2;
+    internal const int Ls = 3;
+    internal const int Find = 4;
+    internal const int Grep = 5;
+    internal const int Copy = 6;
+    internal const int Move = 7;
+    internal const int Delete = 8;
+    internal const int Shell = 9;
+    internal const int RepoMap = 10;
+    internal const int WebFetch = 11;
+    internal const int WebSearch = 12;
+    internal const int GitStatus = 13;
+    internal const int GitLog = 14;
+    internal const int GitFetch = 15;
+    internal const int FileOutline = 16;
+    internal const int FindSymbol = 17;
+    internal const int Hover = 18;
+    internal const int GotoDefinition = 19;
+    internal const int FindReferences = 20;
+    internal const int SpecGet = 21;
+    internal const int SpecGraph = 22;
+    internal const int SpecValidate = 23;
+
+    public static int GetSlot(string toolName) => toolName switch
+    {
+        "read" => Read,
+        "write" => Write,
+        "edit" => Edit,
+        "ls" => Ls,
+        "find" => Find,
+        "grep" => Grep,
+        "copy" => Copy,
+        "move" => Move,
+        "delete" => Delete,
+        "shell" => Shell,
+        "repo_map" => RepoMap,
+        "web_fetch" => WebFetch,
+        "web_search" => WebSearch,
+        "git_status" => GitStatus,
+        "git_log" => GitLog,
+        "git_fetch" => GitFetch,
+        "file_outline" => FileOutline,
+        "find_symbol" => FindSymbol,
+        "hover" => Hover,
+        "goto_definition" => GotoDefinition,
+        "find_references" => FindReferences,
+        "spec_get" => SpecGet,
+        "spec_graph" => SpecGraph,
+        "spec_validate" => SpecValidate,
+        _ => -1,
+    };
+}
+
+internal static class RequestValidation
+{
+    public static string? PositiveInt(int? value, string name) =>
+        value is < 1 ? PositiveError(name) : null;
+
+    public static string? NonNegativeInt(int? value, string name) =>
+        value is < 0 ? NonNegativeError(name) : null;
+
+    private static string PositiveError(string name) => name switch
+    {
+        "offset" => "'offset' must be at least 1.",
+        "limit" => "'limit' must be at least 1.",
+        "depth" => "'depth' must be at least 1.",
+        "timeoutSeconds" => "'timeoutSeconds' must be at least 1.",
+        "column" => "'column' must be at least 1.",
+        _ => "argument must be at least 1.",
+    };
+
+    private static string NonNegativeError(string name) => name switch
+    {
+        "column" => "'column' must be at least 0.",
+        "context" => "'context' must be at least 0.",
+        "maxChars" => "'maxChars' must be at least 0.",
+        _ => "argument must be at least 0.",
+    };
+
+    public static string? Position(string path, int line, string symbol, int? column)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return "'path' must not be empty.";
+        }
+
+        if (line < 1)
+        {
+            return "'line' must be at least 1.";
+        }
+
+        if (string.IsNullOrWhiteSpace(symbol))
+        {
+            return "'symbol' must not be empty.";
+        }
+
+        return PositiveInt(column, "column");
+    }
+
+    public static void WritePosition(Utf8JsonWriter writer, string path, int line, string symbol, int? column)
+    {
+        writer.WriteString("path"u8, path);
+        writer.WriteNumber("line"u8, line);
+        writer.WriteString("symbol"u8, symbol);
+        if (column.HasValue)
+        {
+            writer.WriteNumber("column"u8, column.Value);
+        }
+    }
+}
+
+public readonly record struct ReadRequest(string path, int? offset = null, int? limit = null, int? column = null)
+    : IScriptToolRequest
+{
+    public static string ToolName => "read";
+    public static int BuiltInSlot => BuiltInToolSlots.Read;
+    public string? Subject => path;
+
+    public string? Validate()
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return "'path' must not be empty.";
+        }
+
+        return RequestValidation.PositiveInt(offset, "offset")
+            ?? RequestValidation.PositiveInt(limit, "limit")
+            ?? RequestValidation.NonNegativeInt(column, "column");
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("path"u8, path);
+        if (offset.HasValue)
+        {
+            writer.WriteNumber("offset"u8, offset.Value);
+        }
+
+        if (limit.HasValue)
+        {
+            writer.WriteNumber("limit"u8, limit.Value);
+        }
+
+        if (column.HasValue)
+        {
+            writer.WriteNumber("column"u8, column.Value);
+        }
+    }
+}
+
+public readonly record struct WriteRequest(string path, string content, bool append = false)
+    : IScriptToolRequest
+{
+    public static string ToolName => "write";
+    public static int BuiltInSlot => BuiltInToolSlots.Write;
+    public string? Subject => path;
+
+    public string? Validate()
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return "'path' must not be empty.";
+        }
+
+        return content is null ? "'content' must not be null." : null;
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("path"u8, path);
+        writer.WriteString("content"u8, content);
+        if (append)
+        {
+            writer.WriteBoolean("append"u8, true);
+        }
+    }
+}
+
+public readonly record struct EditRequest(string path, string oldString, string newString, bool replaceAll = false)
+    : IScriptToolRequest
+{
+    public static string ToolName => "edit";
+    public static int BuiltInSlot => BuiltInToolSlots.Edit;
+    public string? Subject => path;
+
+    public string? Validate()
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return "'path' must not be empty.";
+        }
+
+        if (string.IsNullOrEmpty(oldString))
+        {
+            return "'oldString' must not be empty.";
+        }
+
+        return newString is null ? "'newString' must not be null." : null;
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("path"u8, path);
+        writer.WriteString("oldString"u8, oldString);
+        writer.WriteString("newString"u8, newString);
+        if (replaceAll)
+        {
+            writer.WriteBoolean("replaceAll"u8, true);
+        }
+    }
+}
+
+public readonly record struct LsRequest(string? path = null, int? totalChars = null, bool includeIgnored = false)
+    : IScriptToolRequest
+{
+    public static string ToolName => "ls";
+    public static int BuiltInSlot => BuiltInToolSlots.Ls;
+    public string? Subject => path;
+
+    public string? Validate() => null;
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        if (path is not null)
+        {
+            writer.WriteString("path"u8, path);
+        }
+
+        if (totalChars.HasValue)
+        {
+            writer.WriteNumber("totalChars"u8, totalChars.Value);
+        }
+
+        if (includeIgnored)
+        {
+            writer.WriteBoolean("includeIgnored"u8, true);
+        }
+    }
+}
+
+public readonly record struct FindRequest(
+    string? glob = null,
+    string? path = null,
+    int? depth = null,
+    int? totalChars = null,
+    bool includeIgnored = false) : IScriptToolRequest
+{
+    public static string ToolName => "find";
+    public static int BuiltInSlot => BuiltInToolSlots.Find;
+    public string? Subject => path;
+
+    public string? Validate() => RequestValidation.PositiveInt(depth, "depth");
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        if (glob is not null)
+        {
+            writer.WriteString("glob"u8, glob);
+        }
+
+        if (path is not null)
+        {
+            writer.WriteString("path"u8, path);
+        }
+
+        if (depth.HasValue)
+        {
+            writer.WriteNumber("depth"u8, depth.Value);
+        }
+
+        if (totalChars.HasValue)
+        {
+            writer.WriteNumber("totalChars"u8, totalChars.Value);
+        }
+
+        if (includeIgnored)
+        {
+            writer.WriteBoolean("includeIgnored"u8, true);
+        }
+    }
+}
+
+public readonly record struct GrepRequest(
+    string pattern,
+    string? path = null,
+    string? glob = null,
+    bool regex = false,
+    bool? caseSensitive = null,
+    int? context = null,
+    int? limit = null,
+    bool filesOnly = false,
+    int? totalChars = null,
+    bool includeIgnored = false) : IScriptToolRequest
+{
+    public static string ToolName => "grep";
+    public static int BuiltInSlot => BuiltInToolSlots.Grep;
+    public string? Subject => path;
+
+    public string? Validate()
+    {
+        if (string.IsNullOrEmpty(pattern))
+        {
+            return "'pattern' must not be empty.";
+        }
+
+        return RequestValidation.NonNegativeInt(context, "context")
+            ?? RequestValidation.PositiveInt(limit, "limit");
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("pattern"u8, pattern);
+        if (path is not null)
+        {
+            writer.WriteString("path"u8, path);
+        }
+
+        if (glob is not null)
+        {
+            writer.WriteString("glob"u8, glob);
+        }
+
+        if (regex)
+        {
+            writer.WriteBoolean("regex"u8, true);
+        }
+
+        if (caseSensitive.HasValue)
+        {
+            writer.WriteBoolean("caseSensitive"u8, caseSensitive.Value);
+        }
+
+        if (context.HasValue)
+        {
+            writer.WriteNumber("context"u8, context.Value);
+        }
+
+        if (limit.HasValue)
+        {
+            writer.WriteNumber("limit"u8, limit.Value);
+        }
+
+        if (filesOnly)
+        {
+            writer.WriteBoolean("filesOnly"u8, true);
+        }
+
+        if (totalChars.HasValue)
+        {
+            writer.WriteNumber("totalChars"u8, totalChars.Value);
+        }
+
+        if (includeIgnored)
+        {
+            writer.WriteBoolean("includeIgnored"u8, true);
+        }
+    }
+}
+
+public readonly record struct CopyRequest(StringOrArray from, string to, bool overwrite = false)
+    : IScriptToolRequest
+{
+    public static string ToolName => "copy";
+    public static int BuiltInSlot => BuiltInToolSlots.Copy;
+    public string? Subject => to;
+
+    public string? Validate() =>
+        from.Validate("from") ?? (string.IsNullOrWhiteSpace(to) ? "'to' must not be empty." : null);
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        from.WriteProperty(writer, "from"u8);
+        writer.WriteString("to"u8, to);
+        if (overwrite)
+        {
+            writer.WriteBoolean("overwrite"u8, true);
+        }
+    }
+}
+
+public readonly record struct MoveRequest(StringOrArray from, string to, bool overwrite = false)
+    : IScriptToolRequest
+{
+    public static string ToolName => "move";
+    public static int BuiltInSlot => BuiltInToolSlots.Move;
+    public string? Subject => to;
+
+    public string? Validate() =>
+        from.Validate("from") ?? (string.IsNullOrWhiteSpace(to) ? "'to' must not be empty." : null);
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        from.WriteProperty(writer, "from"u8);
+        writer.WriteString("to"u8, to);
+        if (overwrite)
+        {
+            writer.WriteBoolean("overwrite"u8, true);
+        }
+    }
+}
+
+public readonly record struct DeleteRequest(StringOrArray path, bool recursive = false, bool includeIgnored = false)
+    : IScriptToolRequest
+{
+    public static string ToolName => "delete";
+    public static int BuiltInSlot => BuiltInToolSlots.Delete;
+    public string? Subject => path.FirstSubject();
+
+    public string? Validate() => path.Validate("path");
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        path.WriteProperty(writer, "path"u8);
+        if (recursive)
+        {
+            writer.WriteBoolean("recursive"u8, true);
+        }
+
+        if (includeIgnored)
+        {
+            writer.WriteBoolean("includeIgnored"u8, true);
+        }
+    }
+}
+
+public readonly record struct ShellRequest(string command, int? timeoutSeconds = null, string? workdir = null)
+    : IScriptToolRequest
+{
+    public static string ToolName => "shell";
+    public static int BuiltInSlot => BuiltInToolSlots.Shell;
+    public string? Subject => command;
+
+    public string? Validate() =>
+        string.IsNullOrWhiteSpace(command)
+            ? "'command' must not be empty."
+            : RequestValidation.PositiveInt(timeoutSeconds, "timeoutSeconds");
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("command"u8, command);
+        if (timeoutSeconds.HasValue)
+        {
+            writer.WriteNumber("timeoutSeconds"u8, timeoutSeconds.Value);
+        }
+
+        if (workdir is not null)
+        {
+            writer.WriteString("workdir"u8, workdir);
+        }
+    }
+}
+
+public readonly record struct RepoMapRequest(string? path = null, int? depth = null)
+    : IScriptToolRequest
+{
+    public static string ToolName => "repo_map";
+    public static int BuiltInSlot => BuiltInToolSlots.RepoMap;
+    public string? Subject => path;
+
+    public string? Validate() => RequestValidation.PositiveInt(depth, "depth");
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        if (path is not null)
+        {
+            writer.WriteString("path"u8, path);
+        }
+
+        if (depth.HasValue)
+        {
+            writer.WriteNumber("depth"u8, depth.Value);
+        }
+    }
+}
+
+public readonly record struct WebFetchRequest(string url, int? maxChars = null)
+    : IScriptToolRequest
+{
+    public static string ToolName => "web_fetch";
+    public static int BuiltInSlot => BuiltInToolSlots.WebFetch;
+    public string? Subject => url;
+
+    public string? Validate()
+    {
+        if (string.IsNullOrWhiteSpace(url) ||
+            !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return "'url' must be an absolute http or https URL.";
+        }
+
+        return RequestValidation.NonNegativeInt(maxChars, "maxChars");
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("url"u8, url);
+        if (maxChars.HasValue)
+        {
+            writer.WriteNumber("maxChars"u8, maxChars.Value);
+        }
+    }
+}
+
+public readonly record struct WebSearchRequest(string query, int? limit = null)
+    : IScriptToolRequest
+{
+    public static string ToolName => "web_search";
+    public static int BuiltInSlot => BuiltInToolSlots.WebSearch;
+    public string? Subject => query;
+
+    public string? Validate() =>
+        string.IsNullOrWhiteSpace(query)
+            ? "'query' must not be empty."
+            : RequestValidation.PositiveInt(limit, "limit");
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("query"u8, query);
+        if (limit.HasValue)
+        {
+            writer.WriteNumber("limit"u8, limit.Value);
+        }
+    }
+}
+
+public readonly record struct GitStatusRequest() : IScriptToolRequest
+{
+    public static string ToolName => "git_status";
+    public static int BuiltInSlot => BuiltInToolSlots.GitStatus;
+    public string? Subject => null;
+
+    public string? Validate() => null;
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+    }
+}
+
+public readonly record struct GitLogRequest(
+    string? revision = null,
+    IReadOnlyList<string>? paths = null,
+    bool patch = false,
+    int? limit = null) : IScriptToolRequest
+{
+    public static string ToolName => "git_log";
+    public static int BuiltInSlot => BuiltInToolSlots.GitLog;
+    public string? Subject => paths is { Count: > 0 } ? paths[0] : null;
+
+    public string? Validate() => RequestValidation.PositiveInt(limit, "limit");
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        if (revision is not null)
+        {
+            writer.WriteString("revision"u8, revision);
+        }
+
+        if (paths is not null)
+        {
+            writer.WriteStartArray("paths"u8);
+            for (var i = 0; i < paths.Count; i++)
+            {
+                writer.WriteStringValue(paths[i]);
+            }
+
+            writer.WriteEndArray();
+        }
+
+        if (patch)
+        {
+            writer.WriteBoolean("patch"u8, true);
+        }
+
+        if (limit.HasValue)
+        {
+            writer.WriteNumber("limit"u8, limit.Value);
+        }
+    }
+}
+
+public readonly record struct GitFetchRequest(string? remote = null) : IScriptToolRequest
+{
+    public static string ToolName => "git_fetch";
+    public static int BuiltInSlot => BuiltInToolSlots.GitFetch;
+    public string? Subject => null;
+
+    public string? Validate() => null;
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        if (remote is not null)
+        {
+            writer.WriteString("remote"u8, remote);
+        }
+    }
+}
+
+public readonly record struct FileOutlineRequest(string path) : IScriptToolRequest
+{
+    public static string ToolName => "file_outline";
+    public static int BuiltInSlot => BuiltInToolSlots.FileOutline;
+    public string? Subject => path;
+
+    public string? Validate() => string.IsNullOrWhiteSpace(path) ? "'path' must not be empty." : null;
+
+    public void WriteArguments(Utf8JsonWriter writer) => writer.WriteString("path"u8, path);
+}
+
+public readonly record struct FindSymbolRequest(string query, string? language = null) : IScriptToolRequest
+{
+    public static string ToolName => "find_symbol";
+    public static int BuiltInSlot => BuiltInToolSlots.FindSymbol;
+    public string? Subject => query;
+
+    public string? Validate() => string.IsNullOrWhiteSpace(query) ? "'query' must not be empty." : null;
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("query"u8, query);
+        if (language is not null)
+        {
+            writer.WriteString("language"u8, language);
+        }
+    }
+}
+
+public readonly record struct HoverRequest(string path, int line, string symbol, int? column = null)
+    : IScriptToolRequest
+{
+    public static string ToolName => "hover";
+    public static int BuiltInSlot => BuiltInToolSlots.Hover;
+    public string? Subject => path;
+
+    public string? Validate() => RequestValidation.Position(path, line, symbol, column);
+
+    public void WriteArguments(Utf8JsonWriter writer) => RequestValidation.WritePosition(writer, path, line, symbol, column);
+}
+
+public readonly record struct GotoDefinitionRequest(string path, int line, string symbol, int? column = null)
+    : IScriptToolRequest
+{
+    public static string ToolName => "goto_definition";
+    public static int BuiltInSlot => BuiltInToolSlots.GotoDefinition;
+    public string? Subject => path;
+
+    public string? Validate() => RequestValidation.Position(path, line, symbol, column);
+
+    public void WriteArguments(Utf8JsonWriter writer) => RequestValidation.WritePosition(writer, path, line, symbol, column);
+}
+
+public readonly record struct FindReferencesRequest(string path, int line, string symbol, int? column = null)
+    : IScriptToolRequest
+{
+    public static string ToolName => "find_references";
+    public static int BuiltInSlot => BuiltInToolSlots.FindReferences;
+    public string? Subject => path;
+
+    public string? Validate() => RequestValidation.Position(path, line, symbol, column);
+
+    public void WriteArguments(Utf8JsonWriter writer) => RequestValidation.WritePosition(writer, path, line, symbol, column);
+}
+
+public readonly record struct SpecGetRequest(string? id = null, string? path = null, string? section = null)
+    : IScriptToolRequest
+{
+    public static string ToolName => "spec_get";
+    public static int BuiltInSlot => BuiltInToolSlots.SpecGet;
+    public string? Subject => path;
+
+    public string? Validate() =>
+        string.IsNullOrWhiteSpace(id) == string.IsNullOrWhiteSpace(path)
+            ? "spec_get needs exactly one of 'id' or 'path'."
+            : null;
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        if (id is not null)
+        {
+            writer.WriteString("id"u8, id);
+        }
+
+        if (path is not null)
+        {
+            writer.WriteString("path"u8, path);
+        }
+
+        if (section is not null)
+        {
+            writer.WriteString("section"u8, section);
+        }
+    }
+}
+
+public readonly record struct SpecGraphRequest(
+    string id,
+    string? direction = null,
+    string? edge = null,
+    int? depth = null) : IScriptToolRequest
+{
+    public static string ToolName => "spec_graph";
+    public static int BuiltInSlot => BuiltInToolSlots.SpecGraph;
+    public string? Subject => null;
+
+    public string? Validate()
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return "'id' must not be empty.";
+        }
+
+        if (direction is not null && direction is not ("subtree" or "ancestors" or "neighbors"))
+        {
+            return "'direction' must be subtree, ancestors or neighbors.";
+        }
+
+        if (edge is not null && edge is not ("parent" or "depends-on" or "references" or "implements" or "covers"))
+        {
+            return "'edge' must be parent, depends-on, references, implements or covers.";
+        }
+
+        return RequestValidation.PositiveInt(depth, "depth");
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("id"u8, id);
+        if (direction is not null)
+        {
+            writer.WriteString("direction"u8, direction);
+        }
+
+        if (edge is not null)
+        {
+            writer.WriteString("edge"u8, edge);
+        }
+
+        if (depth.HasValue)
+        {
+            writer.WriteNumber("depth"u8, depth.Value);
+        }
+    }
+}
+
+public readonly record struct SpecValidateRequest() : IScriptToolRequest
+{
+    public static string ToolName => "spec_validate";
+    public static int BuiltInSlot => BuiltInToolSlots.SpecValidate;
+    public string? Subject => null;
+
+    public string? Validate() => null;
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+    }
+}
