@@ -3,21 +3,37 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Forge.App.Services;
 using Forge.App.ViewModels;
 
 namespace Forge.App.Views;
 
 /// <summary>
-/// The one drawer a segment opens: a step's arguments and output, a reasoning stretch, or a merged run's steps. Two things
+/// The one drawer a segment opens: a step's arguments and output, a reasoning stretch, or a merged run's steps. Three things
 /// live here rather than in the view model: the clock that keeps a running call's output fresh while the drawer is open (one
-/// timer, only while it is both running and visible, so a closed drawer costs nothing), and the click that opens a script's
-/// reported path in the editor - the target is carried as a plain string, and the row template cannot reach the launcher.
+/// timer, only while it is both running and visible, so a closed drawer costs nothing), the click that opens a script's
+/// reported path in the editor (the target is carried as a plain string, and the row template cannot reach the launcher), and
+/// the panel's height - a share of the transcript it was opened in, which the reader can trade against the transcript with the
+/// grip at the bottom.
 /// </summary>
 public partial class TurnBarDrawer : UserControl
 {
+    /// <summary>How much of the transcript the panel may cover: the reader keeps the turn above it in view.</summary>
+    private const double Share = 0.4;
+
+    /// <summary>The smallest useful panel: one header line and a few lines of output.</summary>
+    private const double MinimumBodyHeight = 120;
+
+    /// <summary>Used when the drawer is not hosted by a transcript (a preview, a test): the panel still keeps a ceiling.</summary>
+    private const double FallbackBodyHeight = 480;
+
     private DispatcherTimer? clock;
     private TurnBarViewModel? bar;
+    private ListBox? host;
+    private bool dragging;
+    private double dragStart;
+    private double dragOrigin;
 
     public TurnBarDrawer()
     {
@@ -32,7 +48,14 @@ public partial class TurnBarDrawer : UserControl
             {
                 bar.PropertyChanged -= OnBarChanged;
             }
+
+            Watch(null);
         };
+
+        DrawerGrip.PointerPressed += OnGripPressed;
+        DrawerGrip.PointerMoved += OnGripMoved;
+        DrawerGrip.PointerReleased += OnGripReleased;
+        DrawerGrip.PointerCaptureLost += (_, _) => dragging = false;
     }
 
     private void Hook()
@@ -48,7 +71,102 @@ public partial class TurnBarDrawer : UserControl
             bar.PropertyChanged += OnBarChanged;
         }
 
+        Watch(FindTranscript());
         EnsureClock();
+        ApplyCeiling();
+    }
+
+    /// <summary>The transcript list this drawer was opened in, or null in a host that has none.</summary>
+    private ListBox? FindTranscript()
+    {
+        for (var parent = Parent; parent is not null; parent = parent.Parent)
+        {
+            if (parent is ListBox list)
+            {
+                return list;
+            }
+        }
+
+        return TopLevel.GetTopLevel(this)?.GetVisualDescendants().OfType<ListBox>().FirstOrDefault();
+    }
+
+    /// <summary>Follows the host list's height: a window resize moves the ceiling with it.</summary>
+    private void Watch(ListBox? list)
+    {
+        if (ReferenceEquals(host, list))
+        {
+            return;
+        }
+
+        if (host is not null)
+        {
+            host.SizeChanged -= OnHostResized;
+        }
+
+        host = list;
+        if (host is not null)
+        {
+            host.SizeChanged += OnHostResized;
+        }
+    }
+
+    private void OnHostResized(object? sender, SizeChangedEventArgs e) => ApplyCeiling();
+
+    /// <summary>The most this panel may take: a share of the transcript, never less than one usable block.</summary>
+    private double Ceiling()
+    {
+        var available = host?.Bounds.Height ?? 0;
+        if (available <= 0.0 && TopLevel.GetTopLevel(this) is { } root)
+        {
+            available = root.ClientSize.Height;
+        }
+
+        return available > 0 ? Math.Max(MinimumBodyHeight, available * Share) : FallbackBodyHeight;
+    }
+
+    /// <summary>
+    /// Keeps the panel inside the ceiling. A height the reader dragged is kept as long as it fits: only a window that shrank
+    /// past it pulls it back down.
+    /// </summary>
+    private void ApplyCeiling() => DrawerBody.MaxHeight = Math.Min(DrawerBody.MaxHeight, Ceiling());
+
+    private void OnGripPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(DrawerGrip).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        dragging = true;
+        dragStart = e.GetPosition(this).Y;
+        dragOrigin = DrawerBody.Bounds.Height;
+        e.Pointer.Capture(DrawerGrip);
+        e.Handled = true;
+    }
+
+    private void OnGripMoved(object? sender, PointerEventArgs e)
+    {
+        if (!dragging)
+        {
+            return;
+        }
+
+        // The grip is the bottom edge: dragging it down makes the panel taller, up hands the height back to the transcript.
+        var wanted = dragOrigin + (e.GetPosition(this).Y - dragStart);
+        DrawerBody.MaxHeight = Math.Clamp(wanted, MinimumBodyHeight, Ceiling());
+        e.Handled = true;
+    }
+
+    private void OnGripReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!dragging)
+        {
+            return;
+        }
+
+        dragging = false;
+        e.Pointer.Capture(null);
+        e.Handled = true;
     }
 
     private void OnBarChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => EnsureClock();

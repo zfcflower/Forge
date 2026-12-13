@@ -501,15 +501,19 @@ public sealed class TranscriptRoundsTests
         Assert.Equal(QuestionsStrings.QuestionsTranscriptDismissed, dismissed.QuestionStatusText);
     }
 
+    /// <summary>
+    /// A long result is drawn whole: the panel owns the one scroll area and its height, so no block keeps a fold of its own
+    /// (the retired 200px cap plus "show all" is what used to split one result across two scrollbars).
+    /// </summary>
+    // forge-app-sessions/R21
     [Fact]
-    public void A_long_result_stays_capped_until_the_user_asks_for_all_of_it()
+    public void A_long_result_keeps_its_whole_text_for_the_panel_to_scroll()
     {
+        var text = string.Join(Environment.NewLine, Enumerable.Range(0, 40).Select(n => "line " + n));
         var row = new ToolRowViewModel("shell", "{\"command\":\"dir\"}");
-        row.Complete(new ToolResult([new TextBlock(string.Join('\n', Enumerable.Range(0, 40).Select(n => "line " + n)))]));
-        Assert.True(row.CanExpandResult);
-        Assert.Equal(200, row.ResultMaxHeight);
-        row.ToggleResultCommand.Execute(null);
-        Assert.True(double.IsPositiveInfinity(row.ResultMaxHeight));
+        row.Complete(new ToolResult([new TextBlock(text)]));
+        Assert.Equal(text, row.OutputBody);
+        Assert.Equal(text, row.CopyText);
     }
 
     // forge-app-sessions/R5/R16

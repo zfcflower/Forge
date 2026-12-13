@@ -83,9 +83,6 @@ public sealed class ScriptReportTests
         Assert.Equal(("read", RunLedger.MaxLines - 10), (row.ScriptCallGroups.Single().Tool, row.ScriptCallGroups.Single().Count));
         Assert.True(row.HasUnlistedCalls);
         Assert.Equal(SessionStrings.TurnScriptUnlisted("10"), row.UnlistedCallsText);
-
-        // A long result, but the open row of a script offers no "show all": the returned text scrolls in its own fold.
-        Assert.False(row.CanExpandResult);
     }
 
     [Fact]

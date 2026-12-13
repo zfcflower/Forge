@@ -599,6 +599,10 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         slotCount = Math.Clamp(count, 1, Math.Max(1, steps.Count - slotFirst));
         selected = steps[slotFirst];
         FillCluster();
+
+        // One panel in the whole transcript: opening a segment anywhere closes the drawer another segment left open, so the
+        // reader never has to find two of them or guess which one a second click belongs to.
+        Card.Owner?.CloseDrawers(except: this);
         RaiseDrawer();
     }
 
@@ -627,6 +631,15 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         slotCount = 0;
         clusterSteps.Clear();
         RaiseDrawer();
+    }
+
+    /// <summary>Closes the drawer only when one is open; the one-panel rule closes every other bar on every click.</summary>
+    internal void CloseIfOpen()
+    {
+        if (selected is not null)
+        {
+            Close();
+        }
     }
 
     private void FillCluster()
