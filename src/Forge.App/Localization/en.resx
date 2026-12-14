@@ -7126,9 +7126,6 @@ Try again once it is idle.</value>
   <data name="turn.noText" feature="session" xml:space="preserve">
     <value>(the model returned no text)</value>
   </data>
-  <data name="turn.copyMessage" feature="session" xml:space="preserve">
-    <value>Copy message</value>
-  </data>
   <data name="session.ledger" feature="session" xml:space="preserve">
     <value>Session ledger</value>
   </data>
@@ -8513,6 +8510,18 @@ This folder is not a git repository. Run git init here?</value>
   </data>
   <data name="turn.donePill" feature="turn" xml:space="preserve">
     <value>Done</value>
+  </data>
+  <data name="turn.failedPill" feature="turn" xml:space="preserve">
+    <value>Failed</value>
+  </data>
+  <data name="turn.closeDrawer" feature="turn" xml:space="preserve">
+    <value>Close segment</value>
+  </data>
+  <data name="turn.stoppedPill" feature="turn" xml:space="preserve">
+    <value>Stopped</value>
+  </data>
+  <data name="turn.limitPill" feature="turn" xml:space="preserve">
+    <value>Limit</value>
   </data>
   <data name="turn.runningPill" feature="turn" xml:space="preserve">
     <value>Running</value>

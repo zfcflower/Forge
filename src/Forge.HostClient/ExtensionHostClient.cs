@@ -1768,8 +1768,10 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
 
         try
         {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, run.Token);
-            var token = linked.Token;
+            using var linked = ct.CanBeCanceled && ct != run.Token
+                ? CancellationTokenSource.CreateLinkedTokenSource(ct, run.Token)
+                : null;
+            var token = linked?.Token ?? run.Token;
             try
             {
                 await run.Gate.WaitAsync(token).ConfigureAwait(false);
@@ -1790,18 +1792,27 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 }
 
                 ApprovalDecision decision;
-                // The script is not running while a card waits, so its budget pauses here: a card nobody clicks costs the
-                // user a decision, not the whole script. The wait is capped (see RunBudget) so the run still ends.
                 var budget = run.Budget;
-                budget?.Pause();
-                run.Context.Progress?.Invoke($"waiting for approval: {call.Name}");
+                var paused = false;
                 try
                 {
-                    decision = await approval(
-                            new ApprovalRequest(
-                                call.Name, call.ArgumentsJson, sideEffect, run.Context.WorkingDirectory, scope),
-                            token)
-                        .ConfigureAwait(false);
+                    var approvalTask = approval(
+                        new ApprovalRequest(
+                            call.Name, call.ArgumentsJson, sideEffect, run.Context.WorkingDirectory, scope),
+                        token);
+                    if (approvalTask.IsCompletedSuccessfully)
+                    {
+                        decision = approvalTask.Result;
+                    }
+                    else
+                    {
+                        // The script is not running while a card waits, so its budget pauses here: a card nobody clicks costs the
+                        // user a decision, not the whole script. The wait is capped (see RunBudget) so the run still ends.
+                        paused = true;
+                        budget?.Pause();
+                        run.Context.Progress?.Invoke($"waiting for approval: {call.Name}");
+                        decision = await approvalTask.ConfigureAwait(false);
+                    }
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
@@ -1820,8 +1831,11 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 }
                 finally
                 {
-                    budget?.Resume();
-                    run.Context.Progress?.Invoke(string.Empty);
+                    if (paused)
+                    {
+                        budget?.Resume();
+                        run.Context.Progress?.Invoke(string.Empty);
+                    }
                 }
 
                 if (decision != ApprovalDecision.Allow)
@@ -1846,22 +1860,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
                 // Derived from the run's own context so the nested call keeps what the calling agent holds (its tool set, its
                 // parallelism slot): shell and git decide by those, and a fresh context would make them fail closed. Only an
                 // outside call the user allowed may resolve paths outside the workspace.
-                var childContext = run.Context with
-                {
-                    AgentDepth = run.Depth + 1,
-
-                    // A script's inner call streams into the run_code call's own row (a build's live tail), the one
-                    // place the user is watching; a plugin's nested call has no row of its own to show it on.
-                    Progress = run.IsCode ? run.Context.Progress : null,
-                    InnerCalls = null,
-
-                    OutOfWorkspaceAllowed = scope == ToolCallScope.OutsideWorkspace,
-
-                    // A script's whole-file write is checked like a direct one, against the run's ledger: the agent's reads,
-                    // plus what this script read itself. The script's reads stay with the run (the agent never saw that text),
-                    // its writes reach the agent's ledger too (see ScriptFileVersions). A plugin's nested call checks nothing.
-                    FileVersions = run.FileVersions?.For(tool.SideEffect),
-                };
+                var childContext = run.ChildContextFor(tool.SideEffect, scope);
                 var previous = trustedCall.Value;
                 trustedCall.Value = new TrustedCall(run.RunId, run.Generation, run.Chain, childContext.AgentDepth);
                 ToolResult result;

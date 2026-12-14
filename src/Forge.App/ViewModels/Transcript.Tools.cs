@@ -15,7 +15,7 @@ namespace Forge.App.ViewModels;
 /// One tool call: "▸ name · argument summary · ✓" collapsed, full arguments and result when expanded.
 /// </summary>
 internal sealed partial class ToolRowViewModel(string name, string argumentsJson, string callId = "")
-    : TurnBlockViewModel, ICopyableText
+    : TurnBlockViewModel
 {
     private const int SummaryLimit = 160;
 
@@ -132,9 +132,6 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
             // Not JSON (a provider that streams something else): the row simply has no path to open.
         }
     }
-
-    /// <summary>The copy button's text: the whole result, not the cut one.</summary>
-    public string CopyText => Result ?? string.Empty;
 
     /// <summary>
     /// Whether the row offers the stored full output: the result names an artifact (the loop spilled it) and the shell can open

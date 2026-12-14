@@ -112,4 +112,57 @@ public sealed class ScriptSourceMappingTests
         Assert.False(compilation.Ok);
         Assert.Contains("line 3", compilation.Error, StringComparison.Ordinal);
     }
+
+    // forge-scripting/R8
+    [Fact]
+    public async Task Top_level_type_declarations_compile_anywhere_and_preserve_trailing_expression()
+    {
+        var topRecord = await CompileAsync(
+            """
+            record Hit(string Path, int Line);
+            var hit = Tools.Json<Hit>("{\"path\":\"a.cs\",\"line\":7}");
+            return $"{hit.Path}:{hit.Line}";
+            """);
+        Assert.True(topRecord.Ok, topRecord.Error);
+
+        var bottomRecordAndClass = await CompileAsync(
+            """
+            var x = new Pair("a.cs", Mode.Read);
+            x.Summary();
+            enum Mode { Read, Write }
+            record Pair(string Path, Mode Mode)
+            {
+                public string Summary() => $"{Path}:{Mode}";
+            }
+            """);
+        Assert.True(bottomRecordAndClass.Ok, bottomRecordAndClass.Error);
+    }
+
+    // forge-scripting/R8
+    [Fact]
+    public async Task Errors_and_banned_apis_inside_lifted_type_declarations_report_script_coordinates()
+    {
+        var compileError = await CompileAsync(
+            """
+            var x = 1;
+            record Bad(int N)
+            {
+                public int Broken() => "not-an-int";
+            }
+            """);
+        Assert.False(compileError.Ok);
+        Assert.Contains("line 4, column 28: CS0029", compileError.Error, StringComparison.Ordinal);
+
+        var bannedApi = await CompileAsync(
+            """
+            using System.IO;
+            class Helper
+            {
+                public static string Load() => File.ReadAllText("a.cs");
+            }
+            return Helper.Load();
+            """);
+        Assert.False(bannedApi.Ok);
+        Assert.Contains("line 4, column 36: banned API: System.IO.File.ReadAllText", bannedApi.Error, StringComparison.Ordinal);
+    }
 }

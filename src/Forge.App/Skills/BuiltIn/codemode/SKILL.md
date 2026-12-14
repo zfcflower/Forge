@@ -2,25 +2,28 @@
 name: codemode
 description: >-
   Use when one script replaces several round trips - chaining data-dependent tool calls (inventories, counts,
-  groupings, fan-outs, edit-then-build) or calling MCP and plugin tools, which may be offered only inside a script -
-  so only the answer enters conversation context. A call whose own answer ends the step is offered directly (the
-  file and shell tools, `web_fetch`, `git_status`, `git_log`): do not wrap one isolated call in a script. For
-  standalone programs on the machine (bulk file rewrites, data conversion, Roslyn refactors), use
+  groupings, fan-outs, edit-then-build) or calling script-only tools (`web_search`, `git_fetch`, MCP, and plugins) -
+  so only the answer enters conversation context. A call whose own answer ends the step is offered directly (file/shell
+  tools, `repo_map`, code-intelligence tools, `spec_*`, `web_fetch`, `git_status`, `git_log`): do not wrap one isolated
+  call in a script. For standalone machine programs (bulk rewrites, data conversion, Roslyn refactors), use
   `csharp-file-apps`. Does not apply if `run_code` is not in your tools.
 ---
 
 # CodeMode (`run_code`)
 
-`run_code` runs one C# script in a separate process and returns its final value once. Use it for **control flow across dependent tool calls** (loops, branches, filtering, aggregation) and for tools that are never direct (MCP, plugins). Placement is one rule: a call whose own answer ends the step is offered directly - the ten file and shell tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, `copy`, `move`, `delete`, `shell`) plus `web_fetch`, `git_status` and `git_log` - so a single isolated call stays a direct call; an index to read on, a remote write, and MCP and plugin tools are offered only inside a script.
+`run_code` runs one C# script in a separate process and returns its final value once. Use it for **control flow across dependent tool calls** (loops, branches, filtering, aggregation) and for **script-only tools** (`web_search`, `git_fetch`, MCP, and plugin tools).
+
+Placement rule:
+- **Always direct** (and also callable inside `run_code` for chains/batches): the 10 file and shell tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, `copy`, `move`, `delete`, `shell`), `repo_map`, the 5 code-intelligence tools (`file_outline`, `find_symbol`, `hover`, `goto_definition`, `find_references`), the 3 spec tools (`spec_get`, `spec_graph`, `spec_validate`), `web_fetch`, `git_status`, and `git_log`. Keep a single isolated call direct.
+- **Script-only when `run_code` is active**: `web_search`, `git_fetch`, MCP tools, and plugin tools (unless explicitly exposed direct in settings).
 
 ## Layer choice
 
 | Need | Use |
 |---|---|
-| Single isolated call | The direct tool; a one-call script only adds a compile |
-| One read whose answer ends the step (`web_fetch`, `git_status`, `git_log`) | The direct tool - a script would only add a compile and a literal |
-| An index to read on (`web_search`), or `git_fetch` | `run_code`: the snippet list is a chain head and fetching moves the remote |
-| MCP or plugin tool | One-line `run_code` (`await Tools.Call("name", new { … })`) - it has no direct form unless the settings list it |
+| Single isolated call (file/shell, `repo_map`, code-intelligence, `spec_*`, `web_fetch`, `git_status`, `git_log`) | The direct tool; a one-call script only adds a compile |
+| `web_search` or `git_fetch` | `run_code` (script-only when `run_code` is active) |
+| MCP or plugin tool | One-line `run_code` (`await Tools.Call("name", new { … })`) — no direct form unless settings expose it |
 | Dependent chain (search → read hits → edit → build) | One `run_code` script returning only what decides the next step |
 | Fact computed across many files | One `run_code` script returning the compact answer with `path:line` |
 | Standalone machine work (bulk rewrites, data transforms, Roslyn, external CLIs) | One-file C# app (skill `csharp-file-apps`) via `await Shell("dotnet run --file <path>")` |
@@ -29,16 +32,18 @@ Scripts have no direct filesystem, process, or network APIs — every effect goe
 
 ## Script surface
 
-Callable: **only tools your agent holds AND on the script surface** (file/shell tools, web, read-only git except `git_diff`, MCP, and plugin tools). `Tools.List()` is authoritative — calling anything outside it throws.
+Callable: **only tools your agent holds AND on the script surface** (file/shell tools, `repo_map`, code-intelligence tools `file_outline`/`find_symbol`/`hover`/`goto_definition`/`find_references`, spec tools `spec_get`/`spec_graph`/`spec_validate`, web, read-only git except `git_diff`, MCP, and plugin tools). `Tools.List()` is authoritative — calling anything outside it throws (or returns `IsSuccess == false` on `Tools.Call(in request)` / `Tools.TryCall`).
 
 Never callable inside `run_code` (always call directly if held):
 - Harness tools: `run_code`, `read_artifact`, `read_session`, `search_session`, `pin_context`, `ask_user`, `todo`, `set_title`, `skill`, `models`, `spawn_agent`, `subagent_steer`, `subagent_followup`, `subagent_stop`, `message_session`
-- `mcp_tool_search`, spec tools (`spec_get`, `spec_graph`, `spec_validate`), `git_diff`, git write tools, the review-comment tools, and extension authoring tools.
+- `mcp_tool_search`, `git_diff`, git write tools, the review-comment tools, and extension authoring tools.
 
-See `run_code`'s tool description for live limits and the one-line helpers. Every helper takes the tool's own schema argument names — `await Edit(path, oldString, newString)`, `await Shell(command, timeoutSeconds: 120)` — and returns the tool's own text as a `string` (assign it; there is no `.Content`), so `Tools.Describe("name")` is the one source for a call that is not obvious. Quick notes:
-- `var hits = await Grep(pattern: "ITool", path: "src")` puts the tool's text in `hits`; the same holds for `Read`, `Shell`, `WebFetch` and the rest — no result object, no `.Content`, no property to unwrap.
-- Use `Tools.Describe("tool_name")` (sync, no `await`) for schema/description; `await Tools.Call("name", new { ... })` for array arguments or non-helper tools; `Tools.Json<T>(text)` to parse JSON.
-- `Log(x)` appends one output block: a header fact naming it and then x. The header is `[--- log 3 · call #2: grep src ---]` when x is a tool result (the call number is the one the ledger prints) and `[--- log 3 · expression: hits.Count ---]` otherwise. Log the call (or a variable named after it) when two similar results must stay apart. A logged sequence is read only up to a fixed item cap and the block then says `first N items · more not read` — `Log(huge)` never shows all of it, so log a count or `Take(n)`; the returned value is never cut this way. A script that returns nothing writes no `[--- result ---]` line at all — the logged blocks are the whole result.
+See `run_code`'s tool description for live limits and the full helper / `*Request` list. Quick notes:
+- **Strongly-typed non-throwing calls (recommended for batches & fault tolerance)**: `var res = await Tools.Call(new ReadRequest("a.cs", offset: 1, limit: 50));` checks parameter names/types at compile time, validates bounds locally with zero allocation, and returns `ToolResult<string>` (`IsSuccess`, `Value`, `Error`) without throwing. Use `await Tools.WhenAll(paths.Select(p => Tools.Call(new ReadRequest(p))))` to run a parallel batch where individual failures never abort surviving results.
+- **One-line helpers**: `var hits = await Grep(pattern: "ITool", path: "src");` returns the tool's text directly as `string` (no `.Content` property; throws `ToolCallException` on error). Available for all 24 built-in tools (`Read`, `Edit`, `Write`, `Copy`, `Move`, `Delete`, `Ls`, `Find`, `Grep`, `Shell`, `RepoMap`, `WebFetch`, `WebSearch`, `GitStatus`, `GitLog`, `GitFetch`, `FileOutline`, `FindSymbol`, `Hover`, `GotoDefinition`, `FindReferences`, `SpecGet`, `SpecGraph`, `SpecValidate`). `Copy`/`Move`/`Delete` accept either a single path or `string[]`/`List<string>`.
+- **Dynamic / MCP / Plugin tools**: use `Tools.Describe("tool_name")` (sync, no `await`) for schema/description, `await Tools.TryCall("name", new { ... })` (non-throwing `ToolResult<string>` / `TryCall<T>`) or `await Tools.Call("name", new { ... })` (throwing), and `Tools.Json<T>(text)` to parse JSON.
+- **Top-level types**: `record`, `class`, `struct`, `interface`, `enum`, and `delegate` declarations are supported at top level in scripts (lifted into the script entry type), alongside tuples and anonymous types.
+- `Log(x)` appends one output block: a header fact naming it and then x. The header is `[--- log 3 · call #2: grep src ---]` when x is a tool result (the call number is the one the ledger prints) and `[--- log 3 · expression: hits.Count ---]` otherwise. Log the call (or a variable named after it) when two similar results must stay apart. The body follows one rule for every type: a `ToolResult<string>` prints the tool's text, another `ToolResult<T>` prints `ok: <value>`, and a failure prints `Error: <reason>` — never a structure dump. A logged sequence is read only up to a fixed item cap and the block then says `first N items · more not read` — `Log(huge)` never shows all of it, so log a count or `Take(n)`; the returned value is never cut this way. A script that returns nothing writes no `[--- result ---]` line at all — the logged blocks are the whole result.
 - Any run that invokes tools ends with a `[--- calls N total · M failed ---]` ledger and one `#k name · outcome · subject — detail` line per call: the calls that did not succeed come first (`failed`/`denied`/`refused`), then the successful ones, up to 50 lines, and the header gives the numbers that did not succeed. A call cut off by the run ending is listed too - it may have half-run.
 
 ## Landmines
@@ -52,6 +57,17 @@ See `run_code`'s tool description for live limits and the one-line helpers. Ever
 - Long results (including `Log`) spill whole to an artifact (`read_artifact` reads the rest) — do not split one question into tiny scripts.
 
 ## Recipes
+
+**Fault-tolerant parallel batch** — `Tools.Call(in request)` + `Tools.WhenAll(...)` keep surviving results when some files fail or are missing:
+```csharp
+record Slice(string Path, int Lines);
+var paths = new[] { "src/Forge.IO/SPEC.md", "src/Forge.Core/SPEC.md", "missing.md" };
+var results = await Tools.WhenAll(paths.Select(p => Tools.Call(new ReadRequest(p))));
+var ok = results
+    .Select((r, i) => r.IsSuccess ? new Slice(paths[i], r.Value!.AsSpan().Count('\n')) : null)
+    .Where(x => x is not null);
+return ok;
+```
 
 **Parallel by default** — independent calls go out together; `await` inside a `foreach` is one round trip per item:
 ```csharp

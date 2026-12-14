@@ -49,7 +49,7 @@ internal static class AppPromptTexts
 
         {analysis}
 
-        Fix the root cause through the plan: add or reopen the matching todo step, verify, review, and mark it `done` (which commits it). Do not push — the automation pushes. If flaky/environment with no code change needed, say so and do not commit.
+        Fix the root cause through the plan: add or reopen the matching todo step, verify, review (when enabled), and mark it `done` (which commits it). Do not push — the automation pushes. If flaky/environment with no code change needed, say so and do not commit.
         """;
 
     /// <summary>Core's built-ins plus the automation prompts.</summary>

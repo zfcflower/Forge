@@ -97,38 +97,6 @@
   <!-- Buttons. The base look is scoped to Forge's own button classes so the workbench chrome keeps the geometry its
        ControlThemes give it. -->
 
-  <!-- The copy affordance of a content block: a small badge in the block's bottom-right corner whose right and bottom
-       borders ARE the block's own. Its host puts it in the last row of the block and pulls it out by the host's padding plus
-       its 1px border (a negative margin), so the badge's outline lands on the block's outline; the host paints the badge's
-       fill by binding Background to its own surface. -->
-  <Style Selector="Button.corner-copy">
-    <Setter Property="Width" Value="26" />
-    <Setter Property="Height" Value="20" />
-    <Setter Property="MinWidth" Value="0" />
-    <Setter Property="MinHeight" Value="0" />
-    <Setter Property="Padding" Value="0" />
-    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
-    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
-    <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="HorizontalAlignment" Value="Right" />
-    <Setter Property="HorizontalContentAlignment" Value="Center" />
-    <Setter Property="VerticalContentAlignment" Value="Center" />
-  </Style>
-
-  <Style Selector="Button.corner-copy:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
-    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
-  </Style>
-
-  <Style Selector="Button.corner-copy:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource BrandTintStrongBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
-    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
-  </Style>
-
   <Style Selector="Button.link">
     <Setter Property="MinHeight" Value="28" />
     <Setter Property="Padding" Value="{StaticResource PaddingControl}" />
@@ -245,9 +213,96 @@
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Padding" Value="10,8" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BrandTintBorderBrush}" />
     <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
     <Setter Property="HorizontalAlignment" Value="Left" />
+  </Style>
+
+  <!-- The copy badge of a content block that has no card around it (a hover card, a file preview, the plan panel): a small
+       badge in the block's bottom-right corner whose right and bottom borders ARE the block's own. Its host puts it in the last
+       row of the block and pulls it out by the host's padding plus its 1px border (a negative margin), so the badge's outline
+       lands on the block's outline; the host paints the badge's fill by binding Background to its own surface. A block inside a
+       SelectableCard never adds it - that card copies the whole message from one right-click. -->
+  <Style Selector="Button.corner-copy">
+    <Setter Property="Width" Value="26" />
+    <Setter Property="Height" Value="20" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Button.corner-copy:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+  </Style>
+
+  <Style Selector="Button.corner-copy:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource BrandTintStrongBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+  </Style>
+
+  <!-- The turn's one state pill: the meta line above the process block and the drawer's header both wear it, so a step's state
+       reads the same in the two places. A pill is a light bottom of the status colour with an edge of the same hue one step
+       deeper (the brand pair demonstrates it); the ink is the readable status colour, never a raw status brush on a light
+       bottom. `.completed` is the quietest of the four - a turn that simply finished has nothing to announce. -->
+  <Style Selector="Border.turn-pill">
+    <Setter Property="CornerRadius" Value="999" />
+    <Setter Property="Padding" Value="7,0" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill TextBlock">
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill.running">
+    <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BrandTintBorderBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill.running TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill.completed">
+    <Setter Property="Background" Value="{DynamicResource StatusSuccessTintBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StatusSuccessTintEdgeBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill.completed TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill.failed">
+    <Setter Property="Background" Value="{DynamicResource StatusErrorTintBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StatusErrorTintEdgeBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill.failed TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill.stopped">
+    <Setter Property="Background" Value="{DynamicResource StatusWarningTintBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StatusWarningTintEdgeBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill.stopped TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
   </Style>
 
   <Style Selector="approval|ApprovalQueueOverlay, views|McpSettingsView">
@@ -271,6 +326,45 @@
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Padding" Value="10,8" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
+  </Style>
+
+  <!-- The drawer's body is a card too, but an invisible one: it exists for the selection and the right-click copy, and the
+       panel around it already draws the surface. -->
+  <Style Selector="views|SelectableCard.drawer-card">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+  </Style>
+
+  <!-- One step of a merged run: a 28px row the reader clicks anywhere on. Not one of the four button tiers - a row is not an
+       action, so it takes its own geometry instead of inheriting a tier's height and padding. -->
+  <Style Selector="Button.cluster-row">
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Height" Value="28" />
+    <Setter Property="Padding" Value="8,0" />
+    <Setter Property="Margin" Value="0,1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Button.cluster-row /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+
+  <Style Selector="Button.cluster-row:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+  </Style>
+
+  <Style Selector="Button.cluster-row:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
   </Style>
 
   <!-- An attachment of a sent message is a button, so a click (or Enter / Space) opens it: the tile's own border

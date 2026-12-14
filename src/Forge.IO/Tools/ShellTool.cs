@@ -68,7 +68,7 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
             Dialect() +
             "Use for builds, tests, package managers, and CLIs not covered by built-in tools. Prefer built-in tools (`read`/`write`/`edit`/`ls`/`find`/`grep`/`copy`/`move`/`delete`/`git_*`/`web_fetch`) for bounded, harness-recorded calls; git branch/sync writes require `git_branch`/`git_sync`, other repository writes require a write git tool (`git_commit` where you hold it), pull-request and CI changes are refused for every caller, and git aliases/add-ons are refused. " +
             $"Approval: pure read-only `|` pipelines (no redirection/`~`; no globs on `find`) run anywhere without prompting; other commands prompt only when naming paths outside the workspace (network is open), and non-read-only commands naming the OS temp folder (`/tmp`, `/var/tmp`, `AppData/Local/Temp`) are refused (use `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/` instead; the child's `TMPDIR`/`TMP`/`TEMP` already point at this session's folder there, so `mktemp` and the tools that follow it stay inside the workspace). " +
-            "Throwaway programs are C# (never python/node/long shell scripts): compute over files in `run_code`, or run a one-file C# app via `dotnet run --file` (skill `csharp-file-apps`, stating its side effects first). " +
+            "For throwaway programs, use C# (`run_code` if available, or `dotnet run --file`), never python, node, or long shell scripts. " +
             "Non-trivial commands serialize per workspace (queue wait does not count toward `timeoutSeconds`).",
             Schema,
             ToolSideEffect.Execute)
@@ -90,10 +90,10 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         OperatingSystem.IsWindows()
             ? "Shell dialect: PowerShell 7 (`pwsh -Command`; `cmd.exe` only when PowerShell 7 is missing). Write PowerShell - `Get-ChildItem`, "
                 + "`$env:NAME`, `;`, `|` and `&&` work; POSIX spellings (`export X=1`, `ls -la`, `$VAR`, `/bin/sh` paths, `\\` continuations) are "
-                + "errors or wrong commands here. The result's `mode:` line names the dialect that ran; for multi-line scripts or complex "
+                + "errors or wrong commands here. The result's `[--- mode: ... ---]` line names the dialect that ran; for multi-line scripts or complex "
                 + "quoting, write a file and run it. "
             : "Shell dialect: bash (`-c`; `/bin/sh` when bash is missing). Write POSIX shell - `export X=1`, `ls -la`, `$VAR` and `&&` work; "
-                + "PowerShell spellings (`$env:NAME`, `Get-ChildItem`) fail here. The result's `mode:` line names the dialect that ran; for "
+                + "PowerShell spellings (`$env:NAME`, `Get-ChildItem`) fail here. The result's `[--- mode: ... ---]` line names the dialect that ran; for "
                 + "multi-line scripts or complex quoting, write a file and run it. ";
 
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) => CallScope.OfCommand(workingDirectory, call);

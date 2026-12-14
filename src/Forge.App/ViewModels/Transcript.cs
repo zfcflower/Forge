@@ -64,7 +64,7 @@ internal sealed class TranscriptRoundViewModel : TranscriptItemViewModel
 /// A user message, rendered as an IM-style bubble aligned right: the typed text, image thumbnails, and a chip (icon, name,
 /// size) for each other attachment - PDF, audio, video, or a text file inlined into the message.
 /// </summary>
-internal sealed class UserMessageViewModel : TranscriptItemViewModel, ICopyableText
+internal sealed class UserMessageViewModel : TranscriptItemViewModel
 {
     public UserMessageViewModel(
         string text,
@@ -148,8 +148,6 @@ internal sealed class UserMessageViewModel : TranscriptItemViewModel, ICopyableT
     /// </summary>
     public string? RoundText => Round is { } round ? SessionStrings.UserTurnRound(round) : null;
 
-    string ICopyableText.CopyText => Text;
-
     public override void RefreshText()
     {
         OnPropertyChanged(nameof(RoundText));
@@ -191,7 +189,7 @@ internal abstract class TurnBlockViewModel : ObservableObject
 /// One run of reply text. The text streams into a <see cref="StreamingMarkdown" /> document that commits block boundaries as
 /// they close, so a flush hands the view only the new blocks and the unfinished tail instead of re-laying out the whole reply.
 /// </summary>
-internal sealed class TurnTextViewModel : TurnBlockViewModel, ICopyableText
+internal sealed class TurnTextViewModel : TurnBlockViewModel
 {
     private readonly StreamingMarkdown document = new();
     private LocText placeholder;

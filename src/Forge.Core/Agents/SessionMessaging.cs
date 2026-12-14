@@ -1172,8 +1172,9 @@ public sealed class MessageSessionTool : ITool, ITurnRepeatableTool
     public const string Name = SessionReplies.ToolName;
 
     private const string Description =
-        "Send an async message to another active session in this tree (root ↔ user-opened agent sessions), naming `target` as shown in the tree or `@` picker. Returns a dispatch number immediately (never the answer); the target runs one turn and returns a receipt (status, report) later - as soon as it finishes, which can be at the next tool boundary of the turn you are still running. Identical target+message calls in one turn are deduplicated. Cannot be called during a turn that is answering a receipt, and cannot be sent back to a session whose receipt that turn already took. "
-        + "When the user `@`-mentions a session, call this tool before replying: write a clear task in `message` from your understanding (do not copy the user's raw prompt verbatim, and keep work meant for you yourself), then reply with one short line stating the dispatch number/status and stop. You may also message any active session in this tree on your own initiative.";
+        "Send an async message to another active session in this tree (root ↔ user-opened agent sessions), naming `target` as shown in the tree or `@` picker. Returns a dispatch number immediately (never the reply); the target runs one turn and returns a receipt (`status`, `report`) later — at the next tool boundary if you are still running, or by starting a turn if you are idle.\n"
+        + "- Guards: identical `target`+`message` calls in one turn are deduplicated. Cannot be called during a turn started by a receipt, and cannot reply back to a session whose receipt already arrived in this turn.\n"
+        + "- `@`-mentions: call this before replying, write a clear self-contained task in `message` from your own understanding (never copy the user's raw prompt verbatim, and keep work meant for you), then reply in one short line with the dispatch number/status and stop.";
 
     private readonly SessionMessenger messenger;
 

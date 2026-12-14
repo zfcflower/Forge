@@ -241,6 +241,11 @@ internal static class TranscriptReplay
         var spanOpeners = new int[ends.Length];
         var rowAt = 0;
         var spanOpened = false;
+        // The moment the previous stored message was written. A stored message carries one timestamp for reasoning and answer
+        // together, so the reasoning step it opens cannot be told apart from its reply by the message alone: it begins where
+        // the previous message ended. Used only when a turn has no stored steps (an older row, or a turn whose metrics never
+        // landed) - see Apply.
+        var previousAt = messages.Count > 0 ? messages[0].At : default;
         transcript.BeginReplay();
         foreach (var stored in messages)
         {
@@ -252,7 +257,7 @@ internal static class TranscriptReplay
 
             var covered = rowAt < ends.Length ? ends[rowAt] : null;
             var strict = covered is not null && !spanGapped[rowAt];
-            var outcome = Apply(transcript, stored, covered, strict, ref spanOpened);
+            var outcome = Apply(transcript, stored, covered, strict, ref spanOpened, previousAt);
             if (outcome == ReplayMessage.Opened && covered is not null)
             {
                 spanOpeners[rowAt]++;
@@ -262,6 +267,8 @@ internal static class TranscriptReplay
             {
                 lastSeqOfCard[card] = stored.Seq;
             }
+
+            previousAt = stored.At;
 
             if (stored.Usage is { } usage && (usage.InputTokens > 0 || usage.OutputTokens > 0))
             {
@@ -363,8 +370,18 @@ internal static class TranscriptReplay
     /// opened. Without a strict span (a row whose turn number skipped a missing one, history beyond the last row)
     /// every user message opens a card, exactly as it always did.
     /// </summary>
+    /// <param name="previousAt">
+    /// When the message before this one was written. A reasoning block starts there: the stored message holds one instant for
+    /// reasoning and answer, so measuring the step from its own message closed it on the very next block and a reopened turn
+    /// read every reasoning stretch as <c>0ms</c>.
+    /// </param>
     private static ReplayMessage Apply(
-        TranscriptViewModel transcript, StoredMessage stored, TurnMetric? covered, bool strict, ref bool spanOpened)
+        TranscriptViewModel transcript,
+        StoredMessage stored,
+        TurnMetric? covered,
+        bool strict,
+        ref bool spanOpened,
+        DateTimeOffset previousAt)
     {
         var message = stored.Message;
         var at = stored.At;
@@ -399,7 +416,10 @@ internal static class TranscriptReplay
                 var card = transcript.Current ?? transcript.BeginTurn(at);
 
                 // The content is replayed in its stored order: a provider records the reasoning of a request before the answer
-                // of that request, and a reopened session must show the thinking rows the live one showed.
+                // of that request, and a reopened session must show the thinking rows the live one showed. A reasoning block
+                // starts where the block before it ended - the previous message, or the piece of this one that preceded it -
+                // and the block after it closes it, so the segment spans the interval the store can actually witness.
+                var from = previousAt;
                 foreach (var block in message.Content)
                 {
                     switch (block)
@@ -408,12 +428,14 @@ internal static class TranscriptReplay
                             card.AppendText(piece.Text, stored.At);
                             break;
                         case ThinkingBlock thinking when thinking.Text.Length > 0:
-                            card.AppendThinking(thinking.Text, stored.At);
+                            card.AppendThinking(thinking.Text, from);
                             break;
                         case ToolCallBlock call:
                             card.AddTool(new ToolCall(call.Id, call.Name, call.ArgumentsJson), stored.At);
                             break;
                     }
+
+                    from = stored.At;
                 }
 
                 return ReplayMessage.Joined;

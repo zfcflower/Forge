@@ -469,11 +469,14 @@ internal static class BoundToolCallHandler
 
         try
         {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(run.Lifetime, ct);
+            using var linked = ct.CanBeCanceled && ct != run.Lifetime
+                ? CancellationTokenSource.CreateLinkedTokenSource(run.Lifetime, ct)
+                : null;
+            var token = linked?.Token ?? run.Lifetime;
             // The argument bytes are relayed untouched; only the endpoint that runs the tool parses them.
             var result = await forwardToolCall(
                     new HostToolCallForward(run.RunId, run.PluginId, call.Name, call.ArgumentsJson),
-                    linked.Token)
+                    token)
                 .ConfigureAwait(false);
             await process.Peer.RespondAsync(message.Id, result, ct).ConfigureAwait(false);
         }

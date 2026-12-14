@@ -1,12 +1,20 @@
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json;
+using Forge.Abstractions;
+using Forge.App.Agents;
+using Forge.Core.Tools.Web;
+using Forge.Editor.Languages;
+using Forge.Editor.Lsp;
 using Forge.HostClient;
 using Forge.IO.Tools;
 using Forge.Plugin.Sdk;
 using Forge.Scripting;
+using Forge.Scripting.Tools;
 using Forge.ScriptRuntime;
+using Forge.Workspace;
 using Xunit;
+using Sdk = Forge.Plugin.Sdk;
 
 namespace Forge.App.Tests;
 
@@ -32,7 +40,26 @@ public sealed class ScriptBuiltInCallsTests
         }
     }
 
-    private static ToolDeclaration Declared(string name) => new(name, name, "{}", Forge.Plugin.Sdk.ToolSideEffect.Write);
+    private sealed class SyncScriptHost : IScriptHostFacade
+    {
+        private static readonly HostToolResult CachedOk = new("ok");
+
+        public int Calls { get; private set; }
+
+        public Task<HostToolResult> CallToolAsync(string name, JsonElement arguments, CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult(CachedOk);
+        }
+
+        public ValueTask<HostToolResult> CallToolUtf8Async(string name, ReadOnlyMemory<byte> argumentsUtf8, CancellationToken ct)
+        {
+            Calls++;
+            return ValueTask.FromResult(CachedOk);
+        }
+    }
+
+    private static Sdk.ToolDeclaration Declared(string name) => new(name, name, "{}", Sdk.ToolSideEffect.Write);
 
     /// <summary>A host that numbers its answers the way the main program numbers calls, so a header can name one.</summary>
     private sealed class NumberedHost : IHostFacade
@@ -162,42 +189,262 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Contains("never assume a casing", text, StringComparison.Ordinal);
     }
 
-    // forge-script-runtime/R6: one vocabulary, in the same order. Every helper parameter is its tool's schema property name
-    // verbatim at the same position; a renamed parameter or a swapped pair turns this red.
+    // forge-script-runtime/R6, forge-script-runtime/R8: one vocabulary, in the same order. Every built-in helper and
+    // strongly-typed *Request struct takes its tool's schema property names verbatim at the same position.
     [Fact]
-    public void Every_one_line_call_takes_the_schema_names_of_its_tool()
+    public async Task Every_one_line_call_and_typed_request_takes_the_schema_names_of_its_tool()
     {
-        var tools = RunCodeToolSurface
-            .Snapshot(new FileTools().All)
-            .ToDictionary(static entry => entry.Name, StringComparer.Ordinal);
-        var gaps = new List<string>();
+        var fileTools = new FileTools();
+        using var http = new HttpClient();
+        var webFetch = new WebFetchTool(http);
+        var webSearch = new WebSearchTool(static () => null);
+        var git = new GitTools(new GitCli(), new GitToolSettings(), new GitReviewLedger());
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default);
+        var codeTools = CodeIntelligenceTools.Create(pool, static () => ToolOptions.Default);
+        var specTools = new SpecTools();
 
+        IReadOnlyList<ITool> allBuiltIns =
+        [
+            .. fileTools.All,
+            fileTools.RepoMap,
+            webFetch,
+            webSearch,
+            git.Status,
+            git.Log,
+            git.Fetch,
+            .. codeTools,
+            .. specTools.All,
+        ];
+
+        var tools = RunCodeToolSurface
+            .Snapshot(allBuiltIns)
+            .ToDictionary(static entry => entry.Name, StringComparer.Ordinal);
+        var requestTypes = typeof(IScriptToolRequest).Assembly
+            .GetTypes()
+            .Where(static type => type.IsValueType && typeof(IScriptToolRequest).IsAssignableFrom(type))
+            .ToDictionary(
+                static type => (string)type.GetProperty(nameof(IScriptToolRequest.ToolName), BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!,
+                StringComparer.Ordinal);
+
+        Assert.Equal(24, tools.Count);
+        Assert.Equal(24, requestTypes.Count);
+
+        var gaps = new List<string>();
         foreach (var (name, tool) in tools)
         {
-            var methodName = char.ToUpperInvariant(name[0]) + name[1..];
-            var method = typeof(ScriptGlobals).GetMethod(methodName, BindingFlags.Public | BindingFlags.Instance);
-            if (method is null)
-            {
-                gaps.Add($"{name}: no one-line call {methodName}");
-                continue;
-            }
-
             using var schema = JsonDocument.Parse(tool.SchemaJson);
             var properties = schema.RootElement.GetProperty("properties").EnumerateObject()
                 .Select(static property => property.Name)
                 .ToArray();
-            var parameters = method.GetParameters()
-                .Select(static parameter => parameter.Name!)
-                .ToArray();
 
-            if (!parameters.SequenceEqual(properties, StringComparer.Ordinal))
+            var pascalName = ToPascalCase(name);
+            var method = typeof(ScriptGlobals).GetMethod(pascalName, BindingFlags.Public | BindingFlags.Instance);
+            if (method is null)
             {
-                gaps.Add(
-                    $"{methodName}: parameters [{string.Join(", ", parameters)}] vs schema [{string.Join(", ", properties)}]");
+                gaps.Add($"{name}: no one-line call {pascalName}");
+            }
+            else
+            {
+                var parameters = method.GetParameters().Select(static parameter => parameter.Name!).ToArray();
+                if (!parameters.SequenceEqual(properties, StringComparer.Ordinal))
+                {
+                    gaps.Add($"{pascalName}: parameters [{string.Join(", ", parameters)}] vs schema [{string.Join(", ", properties)}]");
+                }
+            }
+
+            if (!requestTypes.TryGetValue(name, out var requestType))
+            {
+                gaps.Add($"{name}: no IScriptToolRequest struct");
+            }
+            else
+            {
+                var ctor = requestType.GetConstructors(BindingFlags.Public | BindingFlags.Instance).Single();
+                var ctorParams = ctor.GetParameters().Select(static parameter => parameter.Name!).ToArray();
+                if (!ctorParams.SequenceEqual(properties, StringComparer.Ordinal))
+                {
+                    gaps.Add($"{requestType.Name}: ctor [{string.Join(", ", ctorParams)}] vs schema [{string.Join(", ", properties)}]");
+                }
             }
         }
 
         Assert.True(gaps.Count == 0, string.Join("; ", gaps));
+
+        static string ToPascalCase(string snake) =>
+            string.Concat(snake.Split('_').Select(static part => char.ToUpperInvariant(part[0]) + part[1..]));
+    }
+
+    // forge-script-runtime/R8
+    [Fact]
+    public async Task Typed_requests_compile_without_generic_args_and_serialize_exact_schema_arguments()
+    {
+        var host = new RecordingHost();
+        var result = await RunAsync(
+            """
+            var r1 = await Tools.Call(new ReadRequest("a.cs", offset: 1, limit: 50));
+            var r2 = await Tools.Call(new CopyRequest(["a.txt", "b.txt"], "out/"));
+            var r3 = await Tools.Call(new DeleteRequest("old.txt", recursive: true));
+            var r4 = await Tools.Call(new GitStatusRequest());
+            var r5 = await Tools.Call(new HoverRequest("a.cs", 12, "Foo"));
+            var r6 = await Tools.Call(new SpecGetRequest(id: "forge-io"));
+            var r7 = await GitStatus();
+            var r8 = await SpecValidate();
+            return $"{r1.IsSuccess}|{r2.IsSuccess}|{r3.IsSuccess}|{r4.IsSuccess}|{r5.IsSuccess}|{r6.IsSuccess}|{r7}|{r8}";
+            """,
+            host,
+            [
+                Declared("read"), Declared("copy"), Declared("delete"), Declared("git_status"),
+                Declared("hover"), Declared("spec_get"), Declared("spec_validate"),
+            ]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("[--- result ---]\nTrue|True|True|True|True|True|git_status ok|spec_validate ok", result.Content);
+        Assert.Equal(
+            [
+                ("read", """{"path":"a.cs","offset":1,"limit":50}"""),
+                ("copy", """{"from":["a.txt","b.txt"],"to":"out/"}"""),
+                ("delete", """{"path":"old.txt","recursive":true}"""),
+                ("git_status", "{}"),
+                ("hover", """{"path":"a.cs","line":12,"symbol":"Foo"}"""),
+                ("spec_get", """{"id":"forge-io"}"""),
+                ("git_status", "{}"),
+                ("spec_validate", "{}"),
+            ],
+            host.Calls);
+    }
+
+    // forge-script-runtime/R8
+    [Fact]
+    public async Task Typed_request_validation_and_undeclared_tool_fail_without_calling_host()
+    {
+        var host = new RecordingHost();
+        var result = await RunAsync(
+            """
+            var badOffset = await Tools.Call(new ReadRequest("a.cs", offset: 0));
+            var badLimit = await Tools.Call(new ReadRequest("a.cs", limit: 0));
+            var badUrl = await Tools.Call(new WebFetchRequest("ftp://invalid"));
+            var badSpec = await Tools.Call(new SpecGetRequest(id: "a", path: "b"));
+            var badHover = await Tools.Call(new HoverRequest("a.cs", 0, "X"));
+            var missing = await Tools.Call(new ReadRequest("a.cs"));
+            return string.Join('\n',
+                badOffset.IsSuccess + "|" + badOffset.Error,
+                badLimit.IsSuccess + "|" + badLimit.Error,
+                badUrl.IsSuccess + "|" + badUrl.Error,
+                badSpec.IsSuccess + "|" + badSpec.Error,
+                badHover.IsSuccess + "|" + badHover.Error,
+                missing.IsSuccess + "|" + missing.Error);
+            """,
+            host,
+            [Declared("echo")]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Empty(host.Calls);
+        Assert.Contains("False|'offset' must be at least 1.", result.Content, StringComparison.Ordinal);
+        Assert.Contains("False|'limit' must be at least 1.", result.Content, StringComparison.Ordinal);
+        Assert.Contains("False|'url' must be an absolute http or https URL.", result.Content, StringComparison.Ordinal);
+        Assert.Contains("False|spec_get needs exactly one of 'id' or 'path'.", result.Content, StringComparison.Ordinal);
+        Assert.Contains("False|'line' must be at least 1.", result.Content, StringComparison.Ordinal);
+        Assert.Contains("False|Unknown tool 'read'.", result.Content, StringComparison.Ordinal);
+    }
+
+    // forge-script-runtime/R8
+    [Fact]
+    public async Task Tools_WhenAll_and_TryCall_preserve_surviving_results_on_partial_failure()
+    {
+        var result = await RunAsync(
+            """
+            var batch = await Tools.WhenAll(
+                Tools.Call(new ReadRequest("ok.cs")),
+                Tools.Call(new ReadRequest("fail.cs")),
+                Tools.TryCall("unknown_dyn", new { x = 1 }));
+            return $"{batch[0].IsSuccess}:{batch[0].Value}|{batch[1].IsSuccess}:{batch[1].Error}|{batch[2].IsSuccess}:{batch[2].Error!.StartsWith("Unknown tool 'unknown_dyn'")}";
+            """,
+            new PartialFailHost(),
+            [Declared("read")]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("[--- result ---]\nTrue:read ok|False:file missing|False:True", result.Content);
+    }
+
+    private sealed class PartialFailHost : IHostFacade
+    {
+        public Task<HostToolResult> CallToolAsync(string name, JsonElement arguments, CancellationToken ct)
+        {
+            var path = arguments.TryGetProperty("path", out var p) ? p.GetString() : null;
+            return path == "fail.cs"
+                ? Task.FromResult(new HostToolResult("file missing", IsError: true))
+                : Task.FromResult(new HostToolResult(name + " ok"));
+        }
+    }
+
+    // forge-script-runtime/R8
+    [Fact]
+    public async Task Typed_call_validation_and_sync_fast_path_allocate_zero_bytes_after_warmup()
+    {
+        var host = new SyncScriptHost();
+        var result = await ScriptHarness.RunAsync(
+            static (globals, ct) =>
+            {
+                static ToolResult<string> SyncResult(ValueTask<ToolResult<string>> task) =>
+                    task.IsCompleted ? task.Result : throw new InvalidOperationException("Expected synchronous completion.");
+
+                var tools = globals.Tools;
+                _ = SyncResult(tools.Call(new ReadRequest("", offset: 0), ct));
+                _ = SyncResult(tools.Call(new ReadRequest("a.cs", offset: 0), ct));
+                _ = SyncResult(tools.Call(new ReadRequest("a.cs", offset: 1, limit: 50), ct));
+                _ = SyncResult(tools.Call(new GitStatusRequest(), ct));
+
+                var beforeValidation = GC.GetAllocatedBytesForCurrentThread();
+                for (var i = 0; i < 100; i++)
+                {
+                    var r1 = SyncResult(tools.Call(new ReadRequest("", offset: 0), ct));
+                    var r2 = SyncResult(tools.Call(new ReadRequest("a.cs", offset: 0), ct));
+                    if (r1.IsSuccess || r2.IsSuccess)
+                    {
+                        throw new InvalidOperationException("Expected validation failure.");
+                    }
+                }
+                var validationBytes = GC.GetAllocatedBytesForCurrentThread() - beforeValidation;
+
+                var beforeSync = GC.GetAllocatedBytesForCurrentThread();
+                for (var i = 0; i < 100; i++)
+                {
+                    var r1 = SyncResult(tools.Call(new ReadRequest("a.cs", offset: 1, limit: 50), ct));
+                    var r2 = SyncResult(tools.Call(new GitStatusRequest(), ct));
+                    if (!r1.IsSuccess || !r2.IsSuccess)
+                    {
+                        throw new InvalidOperationException("Expected sync success.");
+                    }
+                }
+                var syncBytes = GC.GetAllocatedBytesForCurrentThread() - beforeSync;
+                return Task.FromResult<object?>($"{validationBytes}|{syncBytes}");
+            },
+            host,
+            new ScriptRunSettings(
+                [Declared("read"), Declared("git_status")],
+                new CodeExecutionOptions(),
+                30_000),
+            CancellationToken.None);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("[--- result ---]\n0|0", result.Content);
+        Assert.Equal(202, host.Calls);
+    }
+
+    // forge-script-runtime/R7, forge-script-runtime/R8
+    [Fact]
+    public async Task Log_of_typed_call_result_names_its_numbered_call()
+    {
+        var result = await RunAsync(
+            """
+            var r = await Tools.Call(new ReadRequest("src/a.cs"));
+            Log(r);
+            return "ok";
+            """,
+            new NumberedHost(),
+            [Declared("read")]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("[--- result ---]\nok\n\n[--- log 1 · call #1: read src/a.cs ---]\nanswer 1", result.Content);
     }
 
     // forge-script-runtime/R6: a model that reached for a harness tool inside a script was using the tool it wanted in the

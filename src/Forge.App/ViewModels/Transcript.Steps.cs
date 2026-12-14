@@ -1,6 +1,10 @@
 ﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using Forge.App.Agents;
 using Forge.App.Localization;
 using Forge.Core.Storage;
 
@@ -29,6 +33,12 @@ internal static class TurnBarText
         Format(TurnStrings.Keys.TurnClusterRange, TextFormat.Number(count), TextFormat.Number(first), TextFormat.Number(last));
 
     public static string DonePill => Loc.Instance[TurnStrings.Keys.TurnDonePill];
+
+    public static string FailedPill => Loc.Instance[TurnStrings.Keys.TurnFailedPill];
+
+    public static string StoppedPill => Loc.Instance[TurnStrings.Keys.TurnStoppedPill];
+
+    public static string LimitPill => Loc.Instance[TurnStrings.Keys.TurnLimitPill];
 
     public static string RunningPill => Loc.Instance[TurnStrings.Keys.TurnRunningPill];
 
@@ -177,18 +187,12 @@ internal sealed class TurnStepViewModel : ObservableObject
         OnPropertyChanged(nameof(IsError));
     }
 
-    public bool IsThinking => Kind == TurnStepKind.Thinking;
-
     /// <summary>
-    /// The cluster row's dot: the same three families the bar draws, so a step's kind reads the same in both places. Success
-    /// is not one of them - a step that went through wears its own family, and only a failure changes its colour.
+    /// What kind of step this is, for the bar's colour family and the drawer's dot. A reasoning stretch is its own family;
+    /// a tool call takes the family of the tool's catalog group (see <see cref="ToolFamilies"/>). The family never depends on
+    /// the outcome: a failure only reddens the segment's edge.
     /// </summary>
-    public bool IsScriptStep => Kind == TurnStepKind.Tool && !IsError && IsScript;
-
-    public bool IsDirectToolStep => Kind == TurnStepKind.Tool && !IsError && !IsScript;
-
-    /// <summary>A tool call that runs a script rather than answering directly; the bar gives it its own family.</summary>
-    public bool IsScript => Tool is { IsScript: true };
+    public StepFamily Family => Kind == TurnStepKind.Thinking ? StepFamily.Thinking : ToolFamilies.Of(Name);
 
     /// <summary>The mini bar under a cluster row, in pixels of its 62px track; set when the cluster is filled.</summary>
     public double ShareWidth { get; private set; }
@@ -248,14 +252,33 @@ internal sealed class TurnMetaViewModel : TurnBlockViewModel
 
     public bool IsRunning => Card.IsRunning;
 
-    /// <summary>The pill's word: `执行中` while the turn runs, `已完成` once it closed.</summary>
-    public string PillText => Card.IsRunning ? TurnBarText.RunningPill : TurnBarText.DonePill;
+    /// <summary>How the turn ended, for the pill's colour family: one of the four is always true.</summary>
+    public bool IsCompleted => !IsRunning && Card.EndStatus == TurnEndStatus.Completed;
+
+    public bool IsFailed => !IsRunning && Card.EndStatus == TurnEndStatus.Failed;
+
+    /// <summary>Stopped and out-of-context are one family: both are "it ended before it was done".</summary>
+    public bool IsStopped => !IsRunning && Card.EndStatus is TurnEndStatus.Stopped or TurnEndStatus.Limit;
+
+    /// <summary>The pill's word: `执行中`, `已完成`, `失败`, `已停止` or `超限`.</summary>
+    public string PillText => Card.IsRunning
+        ? TurnBarText.RunningPill
+        : Card.EndStatus switch
+        {
+            TurnEndStatus.Failed => TurnBarText.FailedPill,
+            TurnEndStatus.Stopped => TurnBarText.StoppedPill,
+            TurnEndStatus.Limit => TurnBarText.LimitPill,
+            _ => TurnBarText.DonePill,
+        };
 
     /// <summary>The turn closed: the pill flips and the totals stop moving.</summary>
     internal void Refresh()
     {
         OnPropertyChanged(nameof(Text));
         OnPropertyChanged(nameof(IsRunning));
+        OnPropertyChanged(nameof(IsCompleted));
+        OnPropertyChanged(nameof(IsFailed));
+        OnPropertyChanged(nameof(IsStopped));
         OnPropertyChanged(nameof(PillText));
     }
 
@@ -283,6 +306,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     private TurnStepViewModel? selected;
     private int slotFirst;
     private int slotCount;
+    private bool showingCluster;
     private RelayCommand? closeCommand;
     private RelayCommand? backCommand;
 
@@ -342,6 +366,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         clusterSteps.Clear();
         selected = null;
         slotCount = 0;
+        showingCluster = false;
         RaiseHeader();
         RaiseDrawer();
     }
@@ -463,8 +488,12 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
 
     public bool HasDrawer => selected is not null;
 
-    /// <summary>The drawer shows the cluster's list (not one child) while the selection is the slot's first step.</summary>
-    public bool IsCluster => slotCount > 1 && selected is not null && ReferenceEquals(selected, steps[slotFirst]);
+    /// <summary>
+    /// Whether the drawer is showing a merged run's list. It is a state of its own rather than "the selection is the slot's
+    /// first step": a merged run's first child is that same first step, so the old test could never open it - clicking row one
+    /// of the list kept the list.
+    /// </summary>
+    public bool IsCluster => showingCluster && selected is not null;
 
     public bool IsSingleTool => !IsCluster && selected is { Kind: TurnStepKind.Tool };
 
@@ -493,7 +522,100 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     /// <summary>`实时流式输出` while the call runs, `执行结果` once it answered.</summary>
     public string OutputLabel => Selected is { IsRunning: true } ? TurnBarText.Streaming : TurnBarText.Output;
 
-    public string ArgumentsText => Selected?.Tool?.Arguments ?? string.Empty;
+    /// <summary>
+    /// The call's arguments as the drawer draws them: a script's own source (its `code` argument) when the call was
+    /// <c>run_code</c>, its JSON otherwise. Pretty-printed, because a drawer's job is to be read rather than re-parsed.
+    /// </summary>
+    public string ArgumentsCode => Arguments().Text;
+
+    /// <summary>The grammar the arguments are drawn in: <c>cs</c> for a script, <c>json</c> for any other call, empty for none.</summary>
+    public string ArgumentsLanguage => Arguments().Language;
+
+    private (string Text, string Language) drawnArguments;
+    private string drawnArgumentsSource = string.Empty;
+    private bool drawnArgumentsScript;
+
+    /// <summary>
+    /// Cached against the text it was drawn from: the drawer re-reads its bindings while a running call streams, and parsing
+    /// the same argument JSON ten times a second would be work nobody sees.
+    /// </summary>
+    private (string Text, string Language) Arguments()
+    {
+        var raw = Selected?.Tool?.Arguments ?? string.Empty;
+        var script = Selected?.Tool is { IsScript: true };
+        if (string.Equals(raw, drawnArgumentsSource, StringComparison.Ordinal) && script == drawnArgumentsScript)
+        {
+            return drawnArguments;
+        }
+
+        drawnArgumentsSource = raw;
+        drawnArgumentsScript = script;
+        drawnArguments = DrawArguments(raw, script);
+        return drawnArguments;
+    }
+
+    /// <summary>A script's arguments are the program it ran; every other tool's are a parameter object.</summary>
+    private static (string Text, string Language) DrawArguments(string raw, bool script)
+    {
+        if (raw.Length == 0)
+        {
+            return (string.Empty, string.Empty);
+        }
+
+        if (script)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(raw);
+                if (document.RootElement.ValueKind == JsonValueKind.Object
+                    && document.RootElement.TryGetProperty("code", out var code)
+                    && code.ValueKind == JsonValueKind.String
+                    && code.GetString() is { Length: > 0 } program)
+                {
+                    return (program, "cs");
+                }
+            }
+            catch (JsonException)
+            {
+                // Not the shape this build writes: fall through to the plain JSON, which is the honest rendering of it.
+            }
+        }
+
+        return (Pretty(raw), "json");
+    }
+
+    /// <summary>
+    /// The same JSON with newlines and indentation; unreadable text is drawn as it arrived rather than dropped. Written out
+    /// through <see cref="Utf8JsonWriter"/> rather than the serializer: the App is AOT-published, and the element's own
+    /// writer needs no reflection.
+    /// </summary>
+    private static string Pretty(string raw)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(raw);
+            using var buffer = new MemoryStream(raw.Length * 2);
+            using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))
+            {
+                document.RootElement.WriteTo(writer);
+            }
+
+            return Encoding.UTF8.GetString(buffer.ToArray());
+        }
+        catch (JsonException)
+        {
+            return raw;
+        }
+    }
+
+    /// <summary>
+    /// The grammar of the answer: a <c>read</c> call answers with the file's own text, so its suffix names the language; every
+    /// other tool answers with prose of its own making (a search hit, a command's log), which no grammar describes. Empty
+    /// means "draw it as plain text".
+    /// </summary>
+    public string OutputLanguage => Selected?.Tool is { Name: "read", TargetPath: { Length: > 0 } path }
+        ? Path.GetExtension(path).TrimStart('.')
+        : string.Empty;
 
     /// <summary>
     /// The live tail of a running call, or what the tool itself said once it returned; empty when neither exists yet. A
@@ -598,6 +720,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         slotFirst = Math.Clamp(firstStep, 0, Math.Max(0, steps.Count - 1));
         slotCount = Math.Clamp(count, 1, Math.Max(1, steps.Count - slotFirst));
         selected = steps[slotFirst];
+        showingCluster = slotCount > 1;
         FillCluster();
 
         // One panel in the whole transcript: opening a segment anywhere closes the drawer another segment left open, so the
@@ -610,6 +733,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     internal void OpenChild(TurnStepViewModel step)
     {
         selected = step;
+        showingCluster = false;
         RaiseDrawer();
     }
 
@@ -619,6 +743,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         if (slotCount > 1 && slotFirst < steps.Count)
         {
             selected = steps[slotFirst];
+            showingCluster = true;
             FillCluster();
         }
 
@@ -629,6 +754,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     {
         selected = null;
         slotCount = 0;
+        showingCluster = false;
         clusterSteps.Clear();
         RaiseDrawer();
     }
@@ -713,7 +839,9 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         OnPropertyChanged(nameof(DrawerName));
         OnPropertyChanged(nameof(DrawerMeta));
         OnPropertyChanged(nameof(OutputLabel));
-        OnPropertyChanged(nameof(ArgumentsText));
+        OnPropertyChanged(nameof(ArgumentsCode));
+        OnPropertyChanged(nameof(ArgumentsLanguage));
+        OnPropertyChanged(nameof(OutputLanguage));
         OnPropertyChanged(nameof(OutputText));
         OnPropertyChanged(nameof(HasOutput));
         OnPropertyChanged(nameof(IsFailedStep));
@@ -825,7 +953,7 @@ internal static class TurnBarLayout
     public const double Gap = 2;
 
     /// <summary>A non-error step narrower than this is merged with its narrow neighbours.</summary>
-    public const double MergeBelow = 7;
+    public const double MergeBelow = 6;
 
     /// <summary>A cluster is never narrower than this, so it stays a usable target.</summary>
     public const double ClusterMin = 16;

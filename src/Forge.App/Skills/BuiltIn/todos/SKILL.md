@@ -38,7 +38,7 @@ Marking a step `done` **commits this session's uncommitted changes** (its own tu
 
 - `summary`: what changed and why (key decisions the diff cannot show) — becomes the commit body and PR plan entry.
 - `verification`: concrete `check → result` entries (command + outcome; Markdown list for multiple checks; never `"tests pass"`). Write `not verified` honestly if nothing was run. Kept on the step/PR, excluded from commit message.
-- `commitSubject`: one imperative line matching repo style (check recent commits via `git_log` with `limit: 20` — inside `run_code` via `await Tools.Call("git_log", new { limit = 20 })` when `run_code` is active); defaults to step title.
+- `commitSubject`: one imperative line matching repo style (check recent commits via `git_log` with `limit: 20`); defaults to step title.
 
 If the commit fails, the step remains `done`; fix the cause and call `update` with `status: "done"` again.
 
@@ -64,7 +64,7 @@ For review findings, failing tests, or corrections to a finished step, reopen **
 
 When `preferences.planApprovalRequired` is on:
 - `todo list` opens with a `plan approval is required …` status line.
-- Starting or reopening a grouped step before approval is refused **once per step** (a retry goes through); loose items are never refused; opening the pull request from the app **always** refuses until approved.
+- Do not start or reopen grouped steps until the user approves in the plan panel (loose items are unaffected; opening a pull request from the app always requires approval).
 - Write the summary (`planSummary`) with the first grouped `add`, add all steps, then tell the user the plan awaits approval in the plan panel and end your turn (never use `ask_user` for plan approval).
 - Adding, removing, or renaming grouped steps, or rewriting `planSummary`, withdraws approval (status/note/summary/verification updates do not; an in-progress step may finish).
 
@@ -72,4 +72,4 @@ When `preferences.planApprovalRequired` is on:
 
 After the last step is `done`, rewrite the cumulative summary (`update` without `id`, `planSummary` with exactly `## Summary`, `## Changes`, `## Testing` citing real commands and results). Keep it updated if later fixes change what was tested. If plan approval is required, tell the user the final PR description awaits approval and end the turn before opening the pull request from the app.
 
-Next: load `skill {"name": "shipping-a-pr"}` to deliver the pull request.
+Next: if delivering a pull request, load `skill {"name": "shipping-a-pr"}`; otherwise report the verified outcome and stop.

@@ -537,13 +537,10 @@ public sealed class SpawnAgentTool : ITool
     private static string Describe(IReadOnlyList<AgentDefinition> kinds)
     {
         var builder = new StringBuilder(256);
-        builder.Append("Delegate one self-contained task to a background sub-agent (it sees none of your conversation, so include goal, files, constraints, and verification). ")
-            .Append("Returns immediately on start (no report yet); each child reports back separately as a session-reply message when it finishes. ")
-            .Append("While running, manage it with `subagent_steer`, `subagent_followup`, or `subagent_stop`. Parallel spawns run concurrently (depth is limited; ")
-            .Append("never give concurrent Workers overlapping files, and leave shared full builds/tests to the parent after integrating). ")
-            .Append("Idle same-kind sub-agents on the same files/topic continue automatically; pass `resumeId` to continue a specific finished one.\n\n")
-            .Append("Only a root or user-driven session wakes when idle on a session-reply message (a model-spawned sub-agent that ends its turn finishes its own run). ")
-            .Append("When multiple sub-agents run in parallel, wait until every spawned id has reported before integrating or finishing a step.\n\nKinds:\n");
+        builder.Append("Delegate one self-contained task to an async background sub-agent (it sees none of your conversation, so include goal, files, constraints, and verification).\n")
+            .Append("- Async lifecycle & closure: returns immediately on start (no report yet); each child reports back separately as a session-reply message. Only a root or user-driven session wakes when idle on a reply (a model-spawned child that ends its turn finishes its own run). Wait until every spawned id has reported before integrating or finishing a step.\n")
+            .Append("- Parallel isolation: parallel spawns run concurrently (depth is limited); never give concurrent Workers overlapping files, and leave shared full builds/tests to the parent after integrating.\n")
+            .Append("- Control & reuse: manage active children with `subagent_steer`, `subagent_followup`, or `subagent_stop`. Idle same-kind sub-agents on the same files/topic continue automatically unless `resumeId` targets a specific finished one.\n\nKinds:\n");
         foreach (var kind in kinds)
         {
             builder.Append("- ").Append(kind.Name).Append(": ").Append(kind.Description).Append('\n');
