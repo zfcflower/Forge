@@ -1745,13 +1745,14 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
             }
 
             var scopeSnapshot = scope;
+            var ignoringWhitespace = ignoreWhitespace;
             var turn = selectedTurn;
             var branch = picker.SelectedBranch;
             var uncommitted = scopeSnapshot == ChangeScope.Uncommitted
                 ? precomputed ?? await ReadUncommittedAsync(workingDirectory, null, source.Token).ConfigureAwait(true)
                 : null;
             var built = await Task.Run(
-                    () => BuildRowsAsync(workingDirectory, scopeSnapshot, turn, branch, uncommitted, source.Token),
+                    () => BuildRowsAsync(workingDirectory, scopeSnapshot, turn, branch, uncommitted, ignoringWhitespace, source.Token),
                     source.Token)
                 .ConfigureAwait(true);
             if (current != Volatile.Read(ref generation) || source.IsCancellationRequested)
@@ -1981,6 +1982,7 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
         TurnChoiceViewModel? turn,
         BranchChoiceViewModel? branch,
         UncommittedRead? uncommitted,
+        bool ignoreWhitespace,
         CancellationToken ct)
     {
         var root = uncommitted?.Root ?? await git.GetRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false);
@@ -1990,7 +1992,7 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
         }
 
         // Only the changes are read up front; unmodified stretches stay unloaded until the user opens one.
-        var read = await ReadDiffAsync(workingDirectory, root, selectedScope, turn, branch, SummaryContextLines, uncommitted, ct).ConfigureAwait(false);
+        var read = await ReadDiffAsync(workingDirectory, root, selectedScope, turn, branch, SummaryContextLines, uncommitted, ignoreWhitespace, ct).ConfigureAwait(false);
 
         var builtFiles = new List<FileDiffViewModel>(read.Diffs.Count);
         foreach (var diff in read.Diffs)
@@ -2022,7 +2024,14 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
 
         return git.GetDiffAsync(
             source.WorkingDirectory,
-            new GitDiffOptions { From = source.From, To = source.To, Paths = paths, ContextLines = GitCli.FullContextLines },
+            new GitDiffOptions
+            {
+                From = source.From,
+                To = source.To,
+                Paths = paths,
+                ContextLines = GitCli.FullContextLines,
+                IgnoreWhitespace = source.IgnoreWhitespace,
+            },
             ct);
     }
 
@@ -2035,6 +2044,7 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
         BranchChoiceViewModel? branch,
         int contextLines,
         UncommittedRead? uncommitted,
+        bool ignoreWhitespace,
         CancellationToken ct)
     {
         var relative = Path.GetRelativePath(root, workingDirectory).Replace(Path.DirectorySeparatorChar, '/');
@@ -2052,7 +2062,7 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
                 prefix,
                 default,
                 null,
-                new DiffSource(workingDirectory, turn.TreeBefore, after));
+                new DiffSource(workingDirectory, turn.TreeBefore, after) { IgnoreWhitespace = ignoreWhitespace });
         }
 
         if (selectedScope == ChangeScope.Commit)
@@ -2063,7 +2073,7 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
                 prefix,
                 default,
                 null,
-                commit is { ParentSha: { } parent } ? new DiffSource(workingDirectory, parent, commit.Sha) : null);
+                commit is { ParentSha: { } parent } ? new DiffSource(workingDirectory, parent, commit.Sha) { IgnoreWhitespace = ignoreWhitespace } : null);
         }
 
         if (selectedScope == ChangeScope.All)
@@ -2086,10 +2096,17 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
 
             var branchDiffs = await git.GetDiffAsync(
                     workingDirectory,
-                    new GitDiffOptions { From = mergeBase, To = "HEAD", Paths = ["."], ContextLines = contextLines },
+                    new GitDiffOptions
+                    {
+                        From = mergeBase,
+                        To = "HEAD",
+                        Paths = ["."],
+                        ContextLines = contextLines,
+                        IgnoreWhitespace = ignoreWhitespace,
+                    },
                     ct)
                 .ConfigureAwait(false);
-            return new DiffRead(branchDiffs, prefix, default, mergeBase, new DiffSource(workingDirectory, mergeBase, "HEAD"));
+            return new DiffRead(branchDiffs, prefix, default, mergeBase, new DiffSource(workingDirectory, mergeBase, "HEAD") { IgnoreWhitespace = ignoreWhitespace });
         }
 
         var head = uncommitted is null ? await git.RevParseAsync(workingDirectory, "HEAD", ct).ConfigureAwait(false) : uncommitted.Head;
@@ -2101,10 +2118,11 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
                     IncludeUntracked = true,
                     Paths = ["."],
                     ContextLines = contextLines,
+                    IgnoreWhitespace = ignoreWhitespace,
                 },
                 ct)
             .ConfigureAwait(false);
-        return new DiffRead(diffs, prefix, default, head, new DiffSource(workingDirectory, head is null ? null : "HEAD", null));
+        return new DiffRead(diffs, prefix, default, head, new DiffSource(workingDirectory, head is null ? null : "HEAD", null) { IgnoreWhitespace = ignoreWhitespace });
     }
 }
 
