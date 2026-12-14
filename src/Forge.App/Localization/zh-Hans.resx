@@ -7088,9 +7088,6 @@
   <data name="turn.noText" feature="session" xml:space="preserve">
     <value>（模型没有返回文本）</value>
   </data>
-  <data name="turn.copyMessage" feature="session" xml:space="preserve">
-    <value>复制消息</value>
-  </data>
   <data name="session.ledger" feature="session" xml:space="preserve">
     <value>托管会话记录</value>
   </data>
@@ -8488,6 +8485,18 @@
   </data>
   <data name="turn.donePill" feature="turn" xml:space="preserve">
     <value>已完成</value>
+  </data>
+  <data name="turn.failedPill" feature="turn" xml:space="preserve">
+    <value>失败</value>
+  </data>
+  <data name="turn.closeDrawer" feature="turn" xml:space="preserve">
+    <value>关闭分段面板</value>
+  </data>
+  <data name="turn.stoppedPill" feature="turn" xml:space="preserve">
+    <value>已停止</value>
+  </data>
+  <data name="turn.limitPill" feature="turn" xml:space="preserve">
+    <value>超限</value>
   </data>
   <data name="turn.runningPill" feature="turn" xml:space="preserve">
     <value>执行中</value>

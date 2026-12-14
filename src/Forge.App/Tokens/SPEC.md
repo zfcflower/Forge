@@ -14,8 +14,7 @@ parent: forge-app
 - **R1** 颜色与尺寸令牌只在 `Resources/Tokens.axaml` 定义,Light/Dark 键集相同。(manual)
 - **R2** 视图、样式与 `.cs` 不写颜色字面量;`Brushes.X` 这类框架兜底不算。(manual)
 - **R3** 每个令牌都有消费者,`Tokens.axaml` 里不留没有视图读的键。(manual)
-- **R4** 分段时长条按类型取族色(思考、脚本、直出工具各有底/边/墨三枚),失败只把描边换成 `SegmentErrorEdgeBrush`;完成态 85% 不透明,执行中与悬停/选中 100%。(manual)
-- **R5** 内容块的复制角标是块最后一行的右端按钮:右/下外边距 = 块内距 + 1px,它的右、下描边与块自己的描边重合。
+- **R4** 分段时长条按工具分组取族色(思考、`run_code`、files/retrieval/web/git/session/agents/extensions、兜底各一组,每组底/边/墨三枚),每族的底亮度相同、边为同色相深一档;失败只把描边换成 `SegmentErrorEdgeBrush`;完成态 85% 不透明,执行中与悬停 100%。(manual)
 
 ## 风格与配色
 
@@ -101,18 +100,47 @@ parent: forge-app
 | `StatusInfoBrush` | `#0F5FA8` | `#5FB3D9` | 提示、information 级诊断 |
 | `AccentWarmBrush` | `#9E6208` | `#D9A65A` | 暖色强调:自动化入口的闪电图标 |
 | `StatusUnreadBrush` | `#7A3FD4` | `#C4A0FF` | 未读:会话整轮结束时用户不在看它,树行名称前的圆点 |
-| `SegmentThinkingBrush` | `#8957E5` | `#8957E5` | 分段:一次思考的底 |
-| `SegmentThinkingEdgeBrush` | `#6E40C9` | `#6E40C9` | 思考段的 1px 描边 |
+| `StatusSuccessTintBrush` | `#E8F2E7` | `#17281A` | 已完成徽标的浅底 |
+| `StatusSuccessTintEdgeBrush` | `#B9D5B5` | `#2E4A30` | 该徽标的深一档描边 |
+| `StatusWarningTintBrush` | `#FBF1E2` | `#2C2419` | 已停止/超限徽标的浅底 |
+| `StatusWarningTintEdgeBrush` | `#E5CBA0` | `#5A4530` | 该徽标的深一档描边 |
+| `StatusErrorTintBrush` | `#FBEAEA` | `#2C1D1D` | 失败徽标的浅底 |
+| `StatusErrorTintEdgeBrush` | `#E4B4B4` | `#5A2E2E` | 该徽标的深一档描边 |
+| `SegmentThinkingBrush` | `#8957E5` | `#8957E5` | 分段:一次思考的底(全表配方的基准:白字 4.61:1) |
+| `SegmentThinkingEdgeBrush` | `#6E40C9` | `#6E40C9` | 思考段的 1px 描边,同色相深一档 |
 | `SegmentThinkingInkBrush` | `#FFFFFF` | `#FFFFFF` | 思考段上的字与流光 |
-| `SegmentScriptBrush` | `#161B22` | `#161B22` | 分段:`run_code` 的底 |
-| `SegmentScriptEdgeBrush` | `#30363D` | `#30363D` | `run_code` 段的 1px 描边 |
-| `SegmentScriptInkBrush` | `#E6EDF3` | `#E6EDF3` | `run_code` 段上的字 |
-| `SegmentToolBrush` | = `BrandFillBrush` | = `BrandFillBrush` | 分段:直出工具的底(两主题都承白字) |
-| `SegmentToolEdgeBrush` | `#3D8FDB` | `#4E9BC0` | 直出工具段的 1px 描边,比底浅一档 |
-| `SegmentToolInkBrush` | = `TextOnBrandFillBrush` | = `TextOnBrandFillBrush` | 直出工具段上的字 |
+| `SegmentScriptBrush` | `#2F3B47` | `#2F3B47` | 分段:`run_code` 的底(不属任何工具组) |
+| `SegmentScriptEdgeBrush` | `#1D262E` | `#1D262E` | 该段深一档的描边 |
+| `SegmentScriptInkBrush` | `#E6EDF3` | `#E6EDF3` | 石墨族上的字 |
+| `SegmentFilesBrush` | `#2175D5` | `#2175D5` | 分段:files 组(read/write/edit/ls/find/grep/copy/move/delete/shell/repo_map/代码智能) |
+| `SegmentFilesEdgeBrush` | `#2C609B` | `#2C609B` | 同上,深一档 |
+| `SegmentFilesInkBrush` | `#FFFFFF` | `#FFFFFF` | 同上 |
+| `SegmentRetrievalBrush` | `#15864D` | `#15864D` | 分段:retrieval 组(会话检索、pin、规格工具) |
+| `SegmentRetrievalEdgeBrush` | `#1E6B45` | `#1E6B45` | 同上,深一档 |
+| `SegmentRetrievalInkBrush` | `#FFFFFF` | `#FFFFFF` | 同上 |
+| `SegmentWebBrush` | `#16818D` | `#16818D` | 分段:web 组 |
+| `SegmentWebEdgeBrush` | `#1F676F` | `#1F676F` | 同上,深一档 |
+| `SegmentWebInkBrush` | `#FFFFFF` | `#FFFFFF` | 同上 |
+| `SegmentGitBrush` | `#D83A21` | `#D83A21` | 分段:git 组 |
+| `SegmentGitEdgeBrush` | `#A23D2E` | `#A23D2E` | 同上,深一档 |
+| `SegmentGitInkBrush` | `#FFFFFF` | `#FFFFFF` | 同上 |
+| `SegmentSessionBrush` | `#9C6C18` | `#9C6C18` | 分段:session 组(计划、提问、标题、技能、会话消息) |
+| `SegmentSessionEdgeBrush` | `#785922` | `#785922` | 同上,深一档 |
+| `SegmentSessionInkBrush` | `#FFFFFF` | `#FFFFFF` | 同上 |
+| `SegmentAgentsBrush` | `#CA1FCA` | `#CA1FCA` | 分段:agents 组(派生子 Agent、模型、本地评审意见) |
+| `SegmentAgentsEdgeBrush` | `#9B2C9B` | `#9B2C9B` | 同上,深一档 |
+| `SegmentAgentsInkBrush` | `#FFFFFF` | `#FFFFFF` | 同上 |
+| `SegmentExtensionsBrush` | `#4F8214` | `#4F8214` | 分段:extensions 组 |
+| `SegmentExtensionsEdgeBrush` | `#45681D` | `#45681D` | 同上,深一档 |
+| `SegmentExtensionsInkBrush` | `#FFFFFF` | `#FFFFFF` | 同上 |
+| `SegmentOtherBrush` | `#5B6672` | `#5B6672` | 分段:目录外的工具(MCP、插件、不认识的名称) |
+| `SegmentOtherEdgeBrush` | `#434C56` | `#434C56` | 同上,深一档 |
+| `SegmentOtherInkBrush` | `#FFFFFF` | `#FFFFFF` | 同上 |
 | `SegmentErrorEdgeBrush` | `#E5484D` | `#FF6B6B` | 失败段的 1px 描边(填充仍是该族的底) |
 
-分段族色**不表达状态**。思考与 `run_code` 两族在两主题同值(它们是固定语义色,不是主题色阶),直出工具族跟 `BrandFillBrush` 走并沿用它的白字;失败不在族色之外另起一套红底,只换那 1px 描边。完成态的 85% 由 `TurnDurationBar` 施加在填充与描边上,不是新令牌。
+分段族色**不表达状态**,也不表达成功。一个分段属于哪一族由工具自己决定:`run_code` 独占石墨族,目录里的工具按 `ToolGroups` 取族,目录外的名称落到兜底族(见 forge-app-sessions「分段时长条的属色」)。九族在两主题同值——它们是固定语义色,不是主题色阶——并由**同一条配方**产出:同一亮度(白字 4.6:1)、描边为同色相再深一档,`#8957E5`/`#6E40C9` 就是这条配方的基准。失败不在族色之外另起一套红底,只换那 1px 描边。完成态的 85% 由 `TurnDurationBar` 施加在填充与描边上,不是新令牌。
+
+**状态徽标(`Border.turn-pill`)** 是同一套语法的第二处:底是该状态色的浅底、边是同色相再深一档、墨是该状态的可读色(执行中用品牌浅底那一对,`BrandActionBrush` 承字)。四态各有独立令牌,不靠同一颜色加透明度凑档;徽标只表达「这一轮/这一步怎么样了」,与分段族色没有任何关系。
 
 四种状态色彼此独立,不借品牌色表达状态。`StatusUnreadBrush` 是第五种颜色、只属于「未读」这一件事:它既不表示这一轮的结局,也不借品牌色——未读不是运行状态。“已停止”这类中性偏负面的状态用 `StatusWarningBrush`(白底 6.24:1),不用 `AccentWarmBrush`。`StatusInfoBrush` 取与品牌同色系的 `#0F5FA8`,不引第二套蓝。
 
@@ -193,11 +221,6 @@ parent: forge-app
 | 有边框、有底色(主题色) | `ForgePrimaryButton` / `primary` | `BrandFillBrush` | 1px `BrandFillEdgeBrush`(同色更深一档,浅 `#002448` / 深 `#16445C`) | `TextOnBrandFillBrush`(四态不变) | `BrandFillHoverBrush` | `BrandFillPressedBrush` |
 | 危险 | `ForgeDangerButton` / 视图类 | `ErrorBubbleBrush` | 1px `StatusErrorBrush` | `StatusErrorBrush` | 实心 `StatusErrorBrush` + `TextOnBrandBrush` | 同悬停 |
 | 开关 | `ForgeToggleButton` / `ToggleButton.outline` | 关 = 描边小档;开 = `BrandTintBrush` 底 + `BrandInteractiveBrush` 边 | 同左 | 关 = `TextPrimaryBrush`;开 = `BrandActionBrush` | 关 = 描边档的灰;开 = `BrandTintHoverBrush` | 关 = `BorderPressedBrush`;开 = 边 `BrandActionBrush` |
-
-**内容块的复制角标(`Button.corner-copy`)不属这四档。** 它是块的属性而不是一档动作:26×20、四个圆角 `ButtonCornerRadius`、
-1px `BrandActionBrush` 描边,底色由宿主内联成块自己的表面(气泡 `BrandTintBrush`、回复卡 `AssistantCardBrush`、代码块与输出块
-`SurfaceSubtleBrush`),悬停 `BrandTintBrush`、按下 `BrandTintStrongBrush`。它住在块的最后一行的右端,外边距 = -(块内距 + 1px
-边框),于是它的右、下边框与块自己的边框重合,块看起来多了一个角。沿用它的地方见 forge-app-sessions「轮内形态」。
 
 *规则*
 

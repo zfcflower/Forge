@@ -73,7 +73,10 @@ public sealed class TranscriptScrollAnchorTests
             // The result is the tall body, and it runs past the bottom of the window; the reader presses the part that shows.
             // That is the case where asking for the whole block to be brought into view used to drag the list to it.
             var viewport = scroller.Viewport.Height;
-            var text = ById<SelectableBlock>(list, "turn-bar-output");
+            var text = ById<DrawerCodeView>(list, "turn-bar-output")
+                .GetVisualDescendants()
+                .OfType<SelectableBlock>()
+                .First(block => block.IsEffectivelyVisible && block.Bounds.Height > 0);
             var top = text.TranslatePoint(default, scroller)!.Value.Y;
             scroller.Offset = new Vector(0, scroller.Offset.Y + (top - viewport / 3));
             Settle(window);
