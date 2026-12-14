@@ -73,7 +73,7 @@
                 <TextBlock Grid.Column="2"
                            Classes="change-name"
                            Classes.change-added="{Binding IsAdded}"
-                           Classes.viewed="{Binding File.IsViewed, FallbackValue=False}"
+                           Classes.viewed="{Binding IsViewedFile}"
                            Text="{Binding Name}"
                            TextWrapping="NoWrap"
                            VerticalAlignment="Center"

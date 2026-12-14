@@ -38,6 +38,12 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
         isExpanded = expanded;
         this.expansionChanged = expansionChanged;
         guideMask = parent is null ? 0 : parent.guideMask | (parent.isExpanded && parent.Depth < 31 ? 1 << parent.Depth : 0);
+        if (file is not null)
+        {
+            // The row's own view of the mark, so its name can dim without the template reaching through a null File on a folder
+            // row (the warning the eye's binding already had to be reworked for). The tree unhooks these on rebuild.
+            file.PropertyChanged += OnFilePropertyChanged;
+        }
         ToggleCommand = new RelayCommand(() =>
         {
             if (file is null)
@@ -165,6 +171,9 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
 
     public string? ToolTip => File?.Description;
 
+    /// <summary>True for a file the reader marked 已查看: its name goes quiet (<c>forge-app-ui/R13</c>).</summary>
+    public bool IsViewedFile => File is { IsViewed: true };
+
     /// <summary>True for the file the changes document currently shows.</summary>
     public bool IsSelectedFile
     {
@@ -195,6 +204,26 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
     }
 
     internal void AddChild(ChangedTreeNodeViewModel child) => children.Add(child);
+
+    /// <summary>
+    /// Unhooks this row from its file. A rebuild replaces every row, and the file outlives it: without this the file's
+    /// notification list would keep every row that ever showed it alive.
+    /// </summary>
+    internal void Detach()
+    {
+        if (File is not null)
+        {
+            File.PropertyChanged -= OnFilePropertyChanged;
+        }
+    }
+
+    private void OnFilePropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (string.Equals(e.PropertyName, nameof(FileDiffViewModel.IsViewed), StringComparison.Ordinal))
+        {
+            OnPropertyChanged(nameof(IsViewedFile));
+        }
+    }
 
     /// <summary>The row this one hangs under: null for a top-level row. What a reveal walks to open the way to a file.</summary>
     internal ChangedTreeNodeViewModel? Parent => parent;
@@ -450,7 +479,13 @@ internal sealed class ChangedFileTree
 
     private void Rebuild()
     {
+        var previous = roots;
         roots = Build(files, collapsed, OnExpansionChanged, open);
+        foreach (var row in previous)
+        {
+            DetachTree(row);
+        }
+
         // Folders that vanished from the change set must not stay in the folded set forever.
         collapsed.IntersectWith(Folders().Select(static folder => folder.Path));
         tree.Replace(FlatTree<ChangedTreeNodeViewModel>.Flatten(roots));
@@ -473,6 +508,15 @@ internal sealed class ChangedFileTree
 
         tree.ExpansionChanged(node);
         FoldingChanged?.Invoke();
+    }
+
+    private static void DetachTree(ChangedTreeNodeViewModel row)
+    {
+        row.Detach();
+        foreach (var child in row.Children)
+        {
+            DetachTree(child);
+        }
     }
 
     private IEnumerable<ChangedTreeNodeViewModel> Folders() => All().Where(static node => node.IsDirectory);
