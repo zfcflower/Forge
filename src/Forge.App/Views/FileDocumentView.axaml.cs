@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using Avalonia.Automation;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -39,10 +38,8 @@ public partial class FileDocumentView : UserControl
     ];
 
     private FileDocumentViewModel? model;
+    private MenuFlyout? editorMenu;
     private ForgeEditorBridge? bridge;
-    private EditorMenuBuilder? builder;
-    private ContextMenu contextMenu = null!;
-    private MenuFlyout menuFlyout = null!;
     private ReviewOverlay? review;
     private bool attached;
 
@@ -237,52 +234,46 @@ public partial class FileDocumentView : UserControl
     }
 
     /// <summary>
-    /// Builds the editor menu into both hosts. The toolbar button gets its own <see cref="MenuFlyout"/>: opening the
-    /// editor's <see cref="ContextMenu"/> on another control throws in Avalonia, which is what used to end the process
-    /// when the ellipsis was clicked.
+    /// Builds the editor menu into both hosts: the toolbar button's flyout hangs off the button, a right click opens the same
+    /// menu at the pointer, so the two differ in placement and each needs its own tree - a control cannot live in two menus.
+    /// Each tree is built once and refreshed as its host opens, which keeps the rows (and the submenus' rows) alive between
+    /// openings. Both hosts pass the dismissing click through to the window: a right click while a menu is open closes it and
+    /// opens it again on that one click, instead of only closing it.
     /// </summary>
     private void InitEditorMenu()
     {
-        builder = new EditorMenuBuilder(this);
-        contextMenu = new ContextMenu();
-        Editor.ContextMenu = contextMenu;
+        var builder = new EditorMenuBuilder(this);
 
-        menuFlyout = new MenuFlyout();
-        EditorMenuButton.Flyout = menuFlyout;
-        AutomationProperties.SetAutomationId(EditorMenuButton, "file-editor-menu");
+        var toolbarTree = builder.Build();
+        var toolbarMenu = new MenuFlyout { Placement = PlacementMode.Bottom, OverlayDismissEventPassThrough = true };
+        Fill(toolbarMenu.Items, toolbarTree);
+        toolbarMenu.Opening += (_, _) => toolbarTree.Refresh();
+        EditorMenuButton.Flyout = toolbarMenu;
 
-        // Rebuilt on every use rather than bound: a checkmark must not lie after the settings page changed an option, and
-        // a right click has to refresh before Avalonia opens the menu.
-        Editor.AddHandler(InputElement.PointerPressedEvent, OnEditorPointerPressedForMenu, RoutingStrategies.Tunnel);
-        RefreshEditorMenu();
+        var editorTree = builder.Build();
+        editorMenu = new MenuFlyout { Placement = PlacementMode.Pointer, OverlayDismissEventPassThrough = true };
+        Fill(editorMenu.Items, editorTree);
+        editorMenu.Opening += (_, _) => editorTree.Refresh();
+        Editor.AddHandler(InputElement.ContextRequestedEvent, OnEditorMenuRequested, RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
-    /// <summary>Rebuilds both hosts from the settings as they are now; exposed so a click's work can be replayed.</summary>
-    internal void RefreshEditorMenu()
+    /// <summary>The editor's right-click menu, at the pointer under the editor's own text.</summary>
+    private void OnEditorMenuRequested(object? sender, ContextRequestedEventArgs e)
     {
-        if (builder is null)
+        if (editorMenu is null || !EditorMenuButton.IsVisible)
         {
             return;
         }
 
-        Fill(contextMenu.Items);
-        Fill(menuFlyout.Items);
+        editorMenu.ShowAt(Editor, true);
+        e.Handled = true;
     }
 
-    private void Fill(ItemCollection items)
+    private static void Fill(ItemCollection items, EditorMenuBuilder.Menu menu)
     {
-        items.Clear();
-        foreach (var item in builder!.Build())
+        foreach (var item in menu.Items)
         {
             items.Add(item);
-        }
-    }
-
-    private void OnEditorPointerPressedForMenu(object? sender, PointerPressedEventArgs e)
-    {
-        if (e.GetCurrentPoint(Editor).Properties.IsRightButtonPressed)
-        {
-            RefreshEditorMenu();
         }
     }
 
@@ -293,7 +284,6 @@ public partial class FileDocumentView : UserControl
             return;
         }
 
-        RefreshEditorMenu();
         flyout.ShowAt(target);
     }
 

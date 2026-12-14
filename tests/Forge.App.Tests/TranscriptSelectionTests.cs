@@ -253,6 +253,59 @@ public sealed class TranscriptSelectionTests
         Assert.Equal("return Managed(path);".Length, two.SelectionEnd);
     });
 
+    /// <summary>
+    /// A card is one selectable area, so the menu answers everywhere on it: a right press on the border's own padding - which
+    /// belongs to no block, and used to show nothing at all - opens the card's menu, and with no selection Copy is the whole
+    /// card (forge-app-sessions/R2).
+    /// </summary>
+    // forge-app-sessions/R2
+    [Fact]
+    public Task The_card_menu_opens_from_the_padding_that_holds_no_block() => SharedUi.RunAsync(async () =>
+    {
+        var one = new MarkdownTextBlock { Text = "first paragraph", TextWrapping = TextWrapping.Wrap };
+        var two = new MarkdownCodeTextBlock { Text = "return Managed(path);", TextWrapping = TextWrapping.Wrap };
+        var card = new SelectableCard
+        {
+            // Transparent, not unset: a card's own surface is what makes the padding hit-testable, and every card in the
+            // transcript paints one (Controls.axaml, user-bubble / assistant-card / drawer-card).
+            Background = Brushes.Transparent,
+            Padding = new Thickness(24),
+            Child = new StackPanel { Children = { one, two } },
+        };
+        var window = new Window
+        {
+            Content = new Panel { Background = Brushes.Transparent, Children = { card } },
+            Width = 420,
+            Height = 260,
+        };
+        window.Show();
+        SharedUi.Settle(window);
+
+        Assert.False(card.HasSelection);
+        var point = card.TranslatePoint(new Point(8, 8), window)!.Value;
+        window.MouseDown(point, MouseButton.Right, RawInputModifiers.None);
+        window.MouseUp(point, MouseButton.Right, RawInputModifiers.None);
+        SharedUi.Settle(window);
+
+        var menu = Assert.IsType<MenuFlyout>(card.ContextFlyout);
+        Assert.True(menu.IsOpen);
+        var items = menu.Items.OfType<MenuItem>().ToArray();
+        Assert.Equal(2, items.Length);
+
+        items[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, items[0]));
+        var copied = await window.Clipboard!.TryGetTextAsync();
+        Assert.NotNull(copied);
+        Assert.Contains("first paragraph", copied, StringComparison.Ordinal);
+        Assert.Contains("```", copied, StringComparison.Ordinal);
+
+        // A second right click while the menu is up closes it and opens it again, on that same click: the menu's card lets the
+        // dismissing press through to the window, otherwise the reader had to click a third time to get the menu back.
+        window.MouseDown(point, MouseButton.Right, RawInputModifiers.None);
+        window.MouseUp(point, MouseButton.Right, RawInputModifiers.None);
+        SharedUi.Settle(window);
+        Assert.True(menu.IsOpen, "a right click on the card reopens its menu instead of only dismissing it");
+    });
+
     /// <summary>The point-to-character map the card's drag relies on: a point in a block lands on the character under it.</summary>
     [Fact]
     public Task A_point_maps_to_the_character_under_it() => SharedUi.RunAsync(() =>

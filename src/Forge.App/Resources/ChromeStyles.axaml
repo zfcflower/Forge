@@ -162,6 +162,12 @@
     <Setter Property="BorderThickness" Value="0,0,0,1" />
   </Style>
 
+  <!-- The same row at a panel's foot (the sub-agent panel's status row): the body is above it, so the one hairline moves to the
+       top edge - the files panel's git row and this one then separate from the list on the same side. -->
+  <Style Selector="Border.band.band-top-line">
+    <Setter Property="BorderThickness" Value="0,1,0,0" />
+  </Style>
+
   <!-- An icon button inside a band: the icon tier's 28 px box would fill a 28 px band edge to edge and lose the 2 px its
        tabs keep, so a band's icons take a 24 px box and clear both floors the way `Button.title-box` does. -->
   <Style Selector="Button.band-icon">

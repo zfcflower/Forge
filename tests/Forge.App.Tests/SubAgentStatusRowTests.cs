@@ -1,5 +1,7 @@
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 using Forge.Abstractions;
 using Forge.App.Agents;
@@ -11,10 +13,10 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// A sub-agent panel's numbers live in the floating status row over the foot of its transcript: the round's own model line on
-/// the left, the cache lifetime, the usage summary and the context gauge on the right. The breadcrumb above keeps only the
-/// account window, and the composer strip keeps all of them — one control with a <c>Reads</c> scope instead of three copies of
-/// the markup that drift apart.
+/// A sub-agent panel's numbers live in the status row at the panel's own foot: the round's own model line on the left, the
+/// cache lifetime, the usage summary and the context gauge on the right. The breadcrumb above keeps only the account window, and
+/// the composer strip keeps all of them — one control with a <c>Reads</c> scope instead of three copies of the markup that drift
+/// apart. The row itself is the panel's band, not a card floating over the transcript (forge-app-sessions/R10).
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class SubAgentStatusRowTests
@@ -78,6 +80,53 @@ public sealed class SubAgentStatusRowTests
         return Task.CompletedTask;
     });
 
+    /// <summary>
+    /// The row is the panel's foot band, not a card floating over the transcript: 28 px, the files panel's git row fill and its
+    /// one hairline (on the top edge, because the body is above it), full width, and the model line and the readings sit on the
+    /// row itself. A nested rounded surface is exactly what the floating pill was, so there may be none.
+    /// </summary>
+    // forge-app-sessions/R10
+    [Fact]
+    public Task The_status_row_is_the_panels_foot_band_and_holds_its_readings_directly() => SharedUi.RunAsync(() =>
+    {
+        var agent = new SubAgentViewModel("session", "Worker-3", "child", "Worker", "go fix the failing test", "m", null);
+        var view = new SubAgentView { DataContext = agent };
+        var window = new Window { Width = 640, Height = 420, Content = view };
+        window.Show();
+        SharedUi.Settle(window);
+        try
+        {
+            var band = window.GetVisualDescendants().OfType<Border>()
+                .Single(border => AutomationProperties.GetAutomationId(border) == "subagent-status");
+
+            Assert.Equal(28, band.Bounds.Height);
+            Assert.Equal(Color(Resource(window, "PanelBandBrush")), Color(band.Background));
+            Assert.Equal(Color(Resource(window, "BorderBrush")), Color(band.BorderBrush));
+            Assert.Equal(new Thickness(0, 1, 0, 0), band.BorderThickness);
+
+            // Docked, not floating: it spans the panel and ends on the panel's own bottom edge.
+            var origin = band.TranslatePoint(default, view)!.Value;
+            Assert.Equal(view.Bounds.Width, band.Bounds.Width, 1);
+            Assert.Equal(view.Bounds.Height, origin.Y + band.Bounds.Height, 1);
+
+            // The round's model line is a child of the band itself, and nothing between them draws a second surface.
+            var model = window.GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>()
+                .Single(block => AutomationProperties.GetAutomationId(block) == "subagent-status-model");
+            Assert.Same(band, model.GetVisualAncestors().OfType<Border>().First());
+            Assert.DoesNotContain(band.GetVisualDescendants().OfType<Border>(), border => border.CornerRadius != default);
+
+            // The readings are on the row too, and the usage chip keeps the 24 px box every band row centres.
+            var readings = band.GetVisualDescendants().OfType<InstrumentReadingsView>().Single();
+            Assert.Equal(24, readings.GetVisualDescendants().OfType<Button>().First().Bounds.Height, 1);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        return Task.CompletedTask;
+    });
+
     /// <summary>The readings control in a window of its own, showing <paramref name="reads"/>.</summary>
     private static Window Show(InstrumentReading reads)
     {
@@ -94,6 +143,13 @@ public sealed class SubAgentStatusRowTests
         SharedUi.Settle(window);
         return window;
     }
+
+    private static ISolidColorBrush Resource(Control context, string key) =>
+        context.TryFindResource(key, context.ActualThemeVariant, out var value) && value is ISolidColorBrush brush
+            ? brush
+            : throw new InvalidOperationException("no resource " + key);
+
+    private static Color Color(IBrush? brush) => Assert.IsAssignableFrom<ISolidColorBrush>(brush).Color;
 
     /// <summary>The readings sections the window really shows: the part each one stands for, by the id it carries.</summary>
     private static List<string> SectionsShown(Window window)

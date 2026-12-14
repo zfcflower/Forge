@@ -73,9 +73,11 @@
   <CornerRadius x:Key="RadiusPill">999</CornerRadius>
 
   <BoxShadows x:Key="ShadowSm">0 1 2 0 #20000000</BoxShadows>
-  <!-- The floating row above the transcript: a short drop (3px) that reads as "this band is above the content", not as a card
-       lifted off the page, so it stays under ShadowSm's blur. -->
-  <BoxShadows x:Key="ShadowSticky">0 3 5 -1 #24000000</BoxShadows>
+  <!-- The floating row above the transcript: an 8 px drop with a wide, soft edge, so the row reads as a band floating over the
+       content rather than as a card lifted off the page. It only renders on a Border whose BorderThickness is uniform: a
+       non-uniform one takes Avalonia's complex border path, which draws no BoxShadow (the row's hairline lives on the band
+       inside for that reason). -->
+  <BoxShadows x:Key="ShadowSticky">0 8 18 -4 #2E000000</BoxShadows>
   <BoxShadows x:Key="ShadowMd">0 8 24 -8 #33000000</BoxShadows>
   <!-- Two more steps that used to live inline in four views. They stay separate from ShadowMd because they were tuned
        against a different background (a card sitting inside a panel body vs a popover floating over a list), and folding

@@ -6,7 +6,7 @@
              xmlns:wc="using:Forge.App.Workbench.Controls"
              x:Class="Forge.App.Views.SubAgentView"
              x:DataType="vm:SubAgentViewModel">
-  <Grid RowDefinitions="Auto,*" Background="{DynamicResource CardBackgroundBrush}">
+  <Grid RowDefinitions="Auto,*,Auto" Background="{DynamicResource CardBackgroundBrush}">
     <!-- Where this tab sits: the parent session's title, then the sub-agent's own name. The parent segment switches the
          shell back to the parent's tab; the sub-agent keeps running and its tab stays in the bottom group. The row stays one
          line tall: the breadcrumb on the left, then the run's state, the one-line note, its quota and its stop. The cache, the
@@ -74,44 +74,38 @@
       </Grid>
     </Border>
 
-    <Panel Grid.Row="1">
-      <views:TranscriptListBox x:Name="Transcript"
-               ItemsSource="{Binding Transcript.Segments}"
-               Padding="{DynamicResource ChatTranscriptPadding}"
-               Margin="0,0,0,40"
-               SelectionMode="Single"
-               AutoScrollToSelectedItem="False"
-               ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-        <ListBox.ItemsPanel>
-          <ItemsPanelTemplate>
-            <views:TranscriptStackPanel />
-          </ItemsPanelTemplate>
-        </ListBox.ItemsPanel>
-      </views:TranscriptListBox>
+    <views:TranscriptListBox Grid.Row="1"
+             x:Name="Transcript"
+             ItemsSource="{Binding Transcript.Segments}"
+             Padding="{DynamicResource ChatTranscriptPadding}"
+             SelectionMode="Single"
+             AutoScrollToSelectedItem="False"
+             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+    </views:TranscriptListBox>
 
-      <!-- The status row floats over the foot of the transcript (the list above leaves its height free, so no line of a round
-           is hidden under it for good): the round's own model line on the left, the numbers that belong to that round on the
-           right - the cache lifetime, the usage summary with its flyout, the context gauge. -->
-      <Border Classes="subagent-status"
-              VerticalAlignment="Bottom"
-              HorizontalAlignment="Stretch"
-              Margin="10,0,10,8"
-              AutomationProperties.AutomationId="subagent-status">
-        <Border.Styles>
-          <StyleInclude Source="avares://Forge.App/Resources/ComposerStyles.axaml" />
-        </Border.Styles>
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-          <TextBlock Classes="instrument-meta"
-                     VerticalAlignment="Center"
-                     TextTrimming="CharacterEllipsis"
-                     IsVisible="{Binding Transcript.HasRoundHeader}"
-                     Text="{Binding Transcript.RoundHeader}"
-                     AutomationProperties.AutomationId="subagent-status-model" />
-          <views:InstrumentReadingsView Grid.Column="1"
-                                        DataContext="{Binding Instruments}"
-                                        Reads="Cache, Usage, Context" />
-        </Grid>
-      </Border>
-    </Panel>
+    <!-- The status row is the panel's own foot band, not a card floating over the transcript: the round's model line on the
+         left, the numbers that belong to that round on the right - the cache lifetime, the usage summary with its flyout,
+         the context gauge. It is the same 28 px row as the files panel's git row (`Border.band` with its hairline on the top
+         edge, since the band sits below the body rather than above it): one fill, one edge line, and the readings sit on the
+         row itself instead of inside a nested pill. -->
+    <Border Grid.Row="2"
+            Classes="band band-top-line"
+            AutomationProperties.AutomationId="subagent-status">
+      <Border.Styles>
+        <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+        <StyleInclude Source="avares://Forge.App/Resources/ComposerStyles.axaml" />
+      </Border.Styles>
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+        <TextBlock Classes="instrument-meta"
+                   VerticalAlignment="Center"
+                   TextTrimming="CharacterEllipsis"
+                   IsVisible="{Binding Transcript.HasRoundHeader}"
+                   Text="{Binding Transcript.RoundHeader}"
+                   AutomationProperties.AutomationId="subagent-status-model" />
+        <views:InstrumentReadingsView Grid.Column="1"
+                                      DataContext="{Binding Instruments}"
+                                      Reads="Cache, Usage, Context" />
+      </Grid>
+    </Border>
   </Grid>
 </UserControl>
