@@ -79,6 +79,13 @@ internal sealed partial class ChangesViewModel
         {
             applyingState = false;
         }
+
+        // A branch read that was in flight when this state arrived can land after it and put the default base back: the base the
+        // worktree was left on is the one to show, so it is stated once more, after everything this restore started.
+        if (!readerMoved)
+        {
+            picker.Preselect(state.BaseRef);
+        }
     }
 
     /// <summary>

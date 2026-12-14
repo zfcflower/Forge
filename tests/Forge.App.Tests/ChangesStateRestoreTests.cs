@@ -74,7 +74,9 @@ public sealed class ChangesStateRestoreTests : IDisposable
         var restored = new TaskCompletionSource();
         void OnChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(ChangesViewModel.SelectedScope))
+            // Settled means both halves are in place: the scope, and the base the saved state named. Waiting for the scope alone
+            // reads the base while the branch read it needs may still be in flight.
+            if (review.SelectedScope == ChangeScope.All && review.SelectedBranch is not null)
             {
                 restored.TrySetResult();
             }
