@@ -16,6 +16,20 @@ public sealed class ChangesStateStoreTests
 {
     private const string Worktree = @"C:\work\tree";
 
+    // forge-app-ui/R11
+    [Fact]
+    public void Two_spellings_of_one_directory_share_one_state_on_windows()
+    {
+        // The same directory reaches the store spelled several ways (drive letter, a case a caller normalized). One state must
+        // follow it, or the panel remembers half of what it was left showing.
+        var upper = ChangesStateStore.KeyOf(@"C:\Work\Tree");
+        var lower = ChangesStateStore.KeyOf(@"c:\work\tree");
+
+        Assert.Equal(
+            OperatingSystem.IsWindows() ? upper : @"changes:C:\Work\Tree",
+            OperatingSystem.IsWindows() ? lower : @"changes:C:\Work\Tree");
+    }
+
     [Fact]
     public async Task A_state_round_trips_under_the_worktree_it_belongs_to()
     {
@@ -33,7 +47,7 @@ public sealed class ChangesStateStoreTests
             TestContext.Current.CancellationToken);
 
         var (key, stored) = Assert.Single(ui.Entries);
-        Assert.Equal("changes:" + Worktree, key);
+        Assert.Equal(ChangesStateStore.KeyOf(Worktree), key);
         Assert.Equal(ChangesState.CurrentVersion, stored.Version);
 
         var read = Assert.IsType<ChangesState>(await store.ReadAsync(Worktree, TestContext.Current.CancellationToken));

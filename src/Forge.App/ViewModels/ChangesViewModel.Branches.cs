@@ -93,6 +93,7 @@ internal sealed partial class ChangesViewModel
 
     private void SetScope(ChangeScope next, bool forceRefresh = false)
     {
+        MarkReaderMoved();
         var changed = scope != next;
         if (!changed && !forceRefresh)
         {
@@ -183,6 +184,8 @@ internal sealed partial class ChangesViewModel
     /// </summary>
     private void OnBranchPicked()
     {
+        MarkReaderMoved();
+
         // The base belongs to the worktree, not to the scope: remembering it is worth doing whichever range is showing.
         SaveState();
         if (IsAllChanges)
