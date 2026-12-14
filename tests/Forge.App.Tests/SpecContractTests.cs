@@ -594,6 +594,32 @@ public sealed class SpecContractTests
         Assert.DoesNotMatch(@"new StringBuilder\([^)]*[Ll]imit", source);
     }
 
+    /// <summary>
+    /// forge-app-sessions/R19: the transcript's rail sits on the card's corner tangent, which is the card's left edge plus its
+    /// corner radius. Two tokens state that number twice — the rail's left margin and `RadiusMd` — and a rail that no longer
+    /// lands on the tangent reads as a line that stops short of the bubbles it is supposed to join, with every behavioural test
+    /// still green. Changing the cards' radius therefore has to move the rail with it.
+    /// </summary>
+    // forge-app-sessions/R19
+    [Fact]
+    public void The_transcript_rail_sits_on_the_card_corner_tangent()
+    {
+        var tokens = XDocument.Load(Path.Combine(RepositoryRoot, "src/Forge.App/Resources/Tokens.axaml"))
+            .Descendants()
+            .Where(static element => element.Attributes().Any(static attribute => attribute.Name.LocalName == "Key"))
+            .GroupBy(
+                static element => element.Attributes().First(static attribute => attribute.Name.LocalName == "Key").Value,
+                StringComparer.Ordinal)
+            .ToDictionary(static group => group.Key, static group => group.First().Value, StringComparer.Ordinal);
+
+        // Both strings start with the number that matters: a Thickness is left-first, a CornerRadius top-left-first.
+        Assert.Equal(First(tokens["RadiusMd"]), First(tokens["TranscriptRailMargin"]));
+
+        static double First(string thickness) => double.Parse(
+            thickness.Split(',', StringSplitOptions.TrimEntries)[0],
+            CultureInfo.InvariantCulture);
+    }
+
     /// <summary>forge-app 「风格与配色 · 硬规矩」: a key missing from one theme only shows up after switching to it.</summary>
     // forge-app/R6
     [Fact]

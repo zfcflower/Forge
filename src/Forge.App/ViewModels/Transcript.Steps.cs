@@ -25,6 +25,8 @@ internal static class TurnBarText
 
     public static string Stages(int count) => Format(TurnStrings.Keys.TurnStages, TextFormat.Number(count));
 
+    public static string Tools(int count) => Format(TurnStrings.Keys.TurnTools, TextFormat.Number(count));
+
     public static string Running(string name, string elapsed) => Format(TurnStrings.Keys.TurnRunning, name, elapsed);
 
     public static string TotalDuration(string elapsed) => Format(TurnStrings.Keys.TurnTotalDuration, elapsed);
@@ -49,8 +51,6 @@ internal static class TurnBarText
     public static string CollapseAll => Loc.Instance[TurnStrings.Keys.TurnCollapseAll];
 
     public static string Narration => Loc.Instance[TurnStrings.Keys.TurnNarration];
-
-    public static string FinalReply => Loc.Instance[TurnStrings.Keys.TurnFinalReply];
 
     public static string Args => Loc.Instance[TurnStrings.Keys.TurnArgs];
 
@@ -150,8 +150,12 @@ internal sealed class TurnStepViewModel : ObservableObject
     /// <summary>The label the segment, the tooltip and the drawer use: the tool's name, or the word for reasoning.</summary>
     public string Label => Kind == TurnStepKind.Tool ? Name : TurnBarText.Thinking;
 
-    /// <summary>What the tooltip's last line and the cluster row print: the row's own one-line summary.</summary>
-    public string Summary => Tool?.ArgumentSummary ?? string.Empty;
+    /// <summary>
+    /// What the tip's second line and the cluster row print: what this step was asked to do. A tool's is its compacted
+    /// arguments; a reasoning stretch has no arguments, so its own first line stands in — an empty cell in the merged list read
+    /// as "nothing happened here".
+    /// </summary>
+    public string Summary => Tool?.ArgumentSummary ?? Thinking?.Gist ?? string.Empty;
 
     /// <summary>Set by the bar for a cluster's children: opening one shows its body in the same drawer.</summary>
     internal RelayCommand? OpenCommand { get; set; }
@@ -202,18 +206,21 @@ internal sealed class TurnStepViewModel : ObservableObject
     /// <summary>`#12` for the cluster rows; the drawer's title prints the same number with the label.</summary>
     public string IndexText => "#" + Index.ToString(CultureInfo.InvariantCulture);
 
-    /// <summary>The tooltip's first line: <c>#12 bash · 2.4s</c>.</summary>
-    public string Title => "#" + Index.ToString(CultureInfo.InvariantCulture) + " " + Label + " · " + DurationText;
+    /// <summary>The tip's first line: <c>#12 bash · 2.4s · 完成</c> — what ran, how long it took and how it ended, on one line.</summary>
+    public string Title => "#" + Index.ToString(CultureInfo.InvariantCulture) + " " + Label + " · " + DurationText + " · " + StateText;
 
-    /// <summary>The tooltip's second line: the step's state and what it did.</summary>
-    public string Detail => (IsRunning
+    /// <summary>The tip's second line: what the step was asked to do (see <see cref="Summary"/>).</summary>
+    public string Detail => Summary;
+
+    /// <summary>How the step stands: the running word while it runs, otherwise the outcome's own word.</summary>
+    public string StateText => IsRunning
         ? TurnBarText.RunningPill
         : status switch
         {
             TurnStepStatus.Error => SessionStrings.TurnStatusText(TurnEndStatus.Failed),
             TurnStepStatus.Denied => SessionStrings.TurnStatusText(TurnEndStatus.Stopped),
             _ => SessionStrings.TurnStatusText(TurnEndStatus.Completed),
-        }) + (Summary.Length > 0 ? " · " + Summary : string.Empty);
+        };
 
     internal void RaiseTooltip()
     {
@@ -324,11 +331,14 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
 
     public IReadOnlyList<TurnStepViewModel> Steps => steps;
 
-    /// <summary>The turn's last bar: its rail carries the breathing dot while the turn runs.</summary>
+    /// <summary>The turn's last bar: the one whose header carries what the turn is doing right now.</summary>
     public bool IsLast => ReferenceEquals(Card.LastBar, this);
 
-    /// <summary>What the running rail's end shows: a small accent dot that pulses until the turn closes.</summary>
-    public bool ShowTail => IsLast && Card.IsRunning;
+    /// <summary>
+    /// Whether this stage is the one the reader is on: the stage that is still running, or the one whose drawer is open. It is the
+    /// node that stands out on the rail - every stage has one, pale once it is over.
+    /// </summary>
+    public bool IsCurrent => (IsLast && Card.IsRunning) || HasDrawer;
 
     /// <summary>The drawer's content while a segment is open, null while it is closed: the slot's template builds on demand.</summary>
     public object? DrawerBody => HasDrawer ? this : null;
@@ -460,7 +470,29 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     public string HeaderText => TurnBarText.Stage(Stage)
         + " · " + StageName
         + " · " + TurnBarText.Steps(steps.Count)
+        + " · " + TurnBarText.Tools(ToolCount)
         + " · " + TextFormat.Duration(Elapsed);
+
+    /// <summary>
+    /// How many tool calls this stage ran: the "工具 N" the stage header prints. Read from the live step list, so a call that
+    /// starts or answers moves the number on the same beat as the duration.
+    /// </summary>
+    public int ToolCount
+    {
+        get
+        {
+            var calls = 0;
+            foreach (var step in steps)
+            {
+                if (step.Kind == TurnStepKind.Tool)
+                {
+                    calls++;
+                }
+            }
+
+            return calls;
+        }
+    }
 
     /// <summary>
     /// The bar's top-right state: `运行中 · bash 2.4s` while one of its steps runs, `思考中…` when the turn waits on the model and
@@ -500,6 +532,16 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     public bool IsSingleThinking => !IsCluster && selected is { Kind: TurnStepKind.Thinking };
 
     public ReadOnlyObservableCollection<TurnStepViewModel> ClusterSteps { get; }
+
+    /// <summary>
+    /// The first step of the slot the open drawer belongs to, or null when no drawer is open. The bar paints that slot as
+    /// current — the drawer's title names it, and a segment that stays at its resting opacity while the panel below it describes
+    /// it is the one thing the reader cannot find.
+    /// </summary>
+    public int SelectionFirst => selected is null ? -1 : slotFirst;
+
+    /// <summary>How many steps the open slot stands for; 0 when no drawer is open.</summary>
+    public int SelectionCount => selected is null ? 0 : slotCount;
 
     /// <summary>`#12`, or `聚合块` when the selection is a merged run.</summary>
     public string DrawerIndex => selected is null
@@ -830,6 +872,8 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         HookSelectedTool();
         OnPropertyChanged(nameof(Selected));
         OnPropertyChanged(nameof(HasDrawer));
+        // The stage's node on the rail is brand while its drawer is open.
+        OnPropertyChanged(nameof(IsCurrent));
         OnPropertyChanged(nameof(DrawerBody));
         OnPropertyChanged(nameof(IsCluster));
         OnPropertyChanged(nameof(IsSingleTool));
@@ -862,15 +906,17 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
 
     /// <summary>
     /// What <see cref="HeaderText"/> currently prints, so a streaming turn does not rebuild the same line on every delta: the
-    /// stage number, the step count, and - only while a step still runs - the elapsed time in tenths of a second. A bar that
-    /// stopped running gets its one exact relabel when the step closes (the duration is frozen from then on).
+    /// stage number, the step count, the tool count, and - only while a step still runs - the elapsed time in tenths of a second.
+    /// A bar that stopped running gets its one exact relabel when the step closes (the duration is frozen from then on).
     /// </summary>
-    private (int Stage, int Steps, long Tenths) header;
+    private (int Stage, int Steps, int Tools, long Tenths) header;
 
     /// <summary>Re-reads the header while the turn runs or a step closed; the widths read <see cref="TurnStepViewModel.Duration"/>.</summary>
     internal void RaiseHeader()
     {
         OnPropertyChanged(nameof(StepCount));
+        OnPropertyChanged(nameof(ToolCount));
+        OnPropertyChanged(nameof(IsCurrent));
         OnPropertyChanged(nameof(Elapsed));
         OnPropertyChanged(nameof(StageName));
         OnPropertyChanged(nameof(Active));
@@ -878,7 +924,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
 
         // Three formats and a concat behind one line: the transcript raises this on every streamed delta of the turn, while the
         // line itself changes at most ten times a second.
-        var now = (Stage, steps.Count, Active is null ? -1 : (long)(Elapsed.TotalMilliseconds / 100));
+        var now = (Stage, steps.Count, ToolCount, Active is null ? -1 : (long)(Elapsed.TotalMilliseconds / 100));
         if (now != header)
         {
             header = now;

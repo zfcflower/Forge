@@ -75,13 +75,15 @@ public sealed class ReopenRoundStatsTests : IDisposable
         Assert.Equal(ThinkingEffort.High, divider.Card.Effort);
         Assert.Equal("probe/glm-5.3:high", divider.Card.DividerModelText);
 
-        // What the reader sees on the line: the elapsed segment, the rate the stream time produces (1,200 tokens over 12 s),
-        // and the model in the standard provider/model:step form at the end. The tokens come from the stored message, the rate
-        // from the metrics row's stream_ms, the label from its provider, model and effort columns.
-        Assert.Contains(TextFormat.Elapsed(TimeSpan.FromSeconds(96.2)), divider.Line);
+        // What the reader sees on the line: the rate the stream time produces (1,200 tokens over 12 s) and the model in the
+        // standard provider/model:step form at the end. The tokens come from the stored message, the rate from the metrics
+        // row's stream_ms, the label from its provider, model and effort columns. The round's own clock is not on the rule:
+        // it is the statistics line's number, and that line reads it from the same row.
         Assert.Contains(TurnDividerText.FormatRate(100d), divider.Line);
-        Assert.EndsWith(" · probe/glm-5.3:high", divider.Line, StringComparison.Ordinal);
-        Assert.Contains("probe/glm-5.3:high", divider.Tooltip, StringComparison.Ordinal);
+        Assert.DoesNotContain("probe/glm-5.3:high", divider.Line, StringComparison.Ordinal);
+        Assert.DoesNotContain("probe/glm-5.3:high", divider.Tooltip, StringComparison.Ordinal);
+        var meta = Assert.IsType<TurnMetaViewModel>(session.Transcript.Rounds[0].Rows[1]);
+        Assert.Contains(TextFormat.Duration(TimeSpan.FromSeconds(96.2)), meta.Text, StringComparison.Ordinal);
     }
 
     /// <summary>

@@ -59,15 +59,18 @@ public sealed class FirstTurnMetricsTests
         Assert.True(row.LastSeq > 0);
         Assert.Equal(1, row.Turn);
 
-        // What the reopen actually draws: the same pairing funnel every loading path runs. The divider carries the row's
-        // clock and stream time instead of the unknown marker, which is the symptom a row without a position produced.
-        // (The model segment rides the very same pairing and is asserted where a row can carry one: TranscriptRoundTripTests.)
+        // What the reopen actually draws: the same pairing funnel every loading path runs. The round's statistics line
+        // carries the row's clock and the divider its stream time instead of the unknown marker, which is the symptom a row
+        // without a position produced. (The model segment rides the very same pairing and is asserted where a row can carry
+        // one: TranscriptRoundTripTests.)
         var replayed = new TranscriptViewModel(collapseOlderTurns: false);
         TranscriptReplay.Apply(replayed, messages, [row]);
         var divider = Assert.Single(replayed.FlatRows().OfType<TurnDividerViewModel>());
         Assert.Equal(row.EndedAt - row.StartedAt, divider.Card.Elapsed);
         Assert.Equal(TimeSpan.FromSeconds(7), divider.Card.StreamElapsed);
-        Assert.Contains(TextFormat.Elapsed(row.EndedAt - row.StartedAt), divider.Line);
+        Assert.Contains(TurnDividerText.FormatRate(200d / 7), divider.Line, StringComparison.Ordinal);
+        var meta = Assert.IsType<TurnMetaViewModel>(replayed.Rounds[0].Rows[1]);
+        Assert.Contains(TextFormat.Duration(row.EndedAt - row.StartedAt), meta.Text, StringComparison.Ordinal);
     });
 
     /// <summary>One answer per request, so a turn is the user's message plus a single assistant reply.</summary>

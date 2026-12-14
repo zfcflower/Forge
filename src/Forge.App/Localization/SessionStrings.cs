@@ -148,20 +148,6 @@ internal static partial class SessionStrings
         TurnUserRound(TextFormat.Number(round));
 
     /// <summary>
-    /// The round-end divider's line: <c>46.2 秒 · ↑37,000 ↓2,500 · 工具 6 · 54 tok/s</c>. Unknown sides read
-    /// <see cref="TextFormat.None"/>; units and arrows are symbols, identical in both languages.
-    /// </summary>
-    public static string TurnDividerLine(string elapsed, string input, string output, int tools, string rate) =>
-        TurnDivider(elapsed, input, output, TextFormat.Number(tools), rate);
-
-    /// <summary>
-    /// The divider of a turn that did not complete: its status with the tokens it spent before it ended. A turn the provider
-    /// reported nothing for keeps <see cref="TextFormat.None"/> on both sides (unknown, never zero).
-    /// </summary>
-    public static string TurnDividerFailed(string status, string elapsed, string input, string output, int tools) =>
-        TurnDividerFailed(status, elapsed, input, output, TextFormat.Number(tools));
-
-    /// <summary>
     /// <c>probe/kimi-k2:high · 运行中 1m 20s</c>: the model line above a sub-agent round's task bubble - the reference the
     /// round-end row prints, then the round's own clock. The clock says "running" while the round runs and how long it took
     /// once it ended; an unknown side reads <see cref="TextFormat.None"/> like every other blank reading.

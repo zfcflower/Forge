@@ -7241,10 +7241,10 @@ Try again once it is idle.</value>
     <value>{0} later</value>
   </data>
   <data name="turn.divider" feature="session" xml:space="preserve">
-    <value>{0} · ↑{1} ↓{2} · {3} tools · {4}</value>
+    <value>↑{0} ↓{1} · {2}</value>
   </data>
   <data name="turn.divider.failed" feature="session" xml:space="preserve">
-    <value>{0} · {1} · ↑{2} ↓{3} · {4} tools</value>
+    <value>{0} · ↑{1} ↓{2}</value>
   </data>
   <data name="turn.status.completed" feature="session" xml:space="preserve">
     <value>Done</value>
@@ -7259,7 +7259,7 @@ Try again once it is idle.</value>
     <value>Limit</value>
   </data>
   <data name="turn.dividerTip.state" feature="session" xml:space="preserve">
-    <value>Status: {0} · Elapsed: {1}</value>
+    <value>Status: {0}</value>
   </data>
   <data name="turn.dividerTip.usage" feature="session" xml:space="preserve">
     <value>In: {0} · Out: {1} · Cost: {2}</value>
@@ -7269,9 +7269,6 @@ Try again once it is idle.</value>
   </data>
   <data name="turn.dividerTip.cacheWrite" feature="session" xml:space="preserve">
     <value>Cache write: {0} · 1h write: {1}</value>
-  </data>
-  <data name="turn.dividerTip.model" feature="session" xml:space="preserve">
-    <value>Model: {0}</value>
   </data>
   <data name="turn.header.running" feature="session" xml:space="preserve">
     <value>Running {0}</value>
@@ -8502,6 +8499,9 @@ This folder is not a git repository. Run git init here?</value>
   <data name="turn.stages" feature="turn" xml:space="preserve">
     <value>{0} segments</value>
   </data>
+  <data name="turn.tools" feature="turn" xml:space="preserve">
+    <value>{0} tools</value>
+  </data>
   <data name="turn.stage" feature="turn" xml:space="preserve">
     <value>Stage {0}</value>
   </data>
@@ -8543,9 +8543,6 @@ This folder is not a git repository. Run git init here?</value>
   </data>
   <data name="turn.narration" feature="turn" xml:space="preserve">
     <value>Narration</value>
-  </data>
-  <data name="turn.finalReply" feature="turn" xml:space="preserve">
-    <value>Final answer</value>
   </data>
   <data name="turn.args" feature="turn" xml:space="preserve">
     <value>Args</value>

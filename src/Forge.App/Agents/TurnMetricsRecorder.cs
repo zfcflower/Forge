@@ -529,14 +529,26 @@ internal sealed class TurnMetricsRecorder : IAsyncDisposable
     }
 
     /// <summary>
-    /// The cached existence check, run once when the recorder is built. A probe that cannot answer counts as "no table": the
-    /// feature bypasses itself rather than retrying a database that is already unhappy at startup.
+    /// The cached existence check, run once when the writer starts. A probe that cannot answer counts as "no table": the feature
+    /// bypasses itself rather than retrying a database that is already unhappy at startup.
+    /// <para><b>Both no-answers are reported.</b> "No table" is a legitimate shape for a database from before the feature, but it
+    /// used to be indistinguishable from "the table is one schema step behind": a missing column made this probe answer false,
+    /// which quietly switched every turn's row off for the rest of the process — no model, no clock, no tokens, and nothing in
+    /// the log to say why. One line per process is what makes that visible.</para>
     /// </summary>
     private async Task<bool> ProbeAsync()
     {
         try
         {
-            return await store.ExistsAsync(CancellationToken.None).ConfigureAwait(false);
+            if (await store.ExistsAsync(CancellationToken.None).ConfigureAwait(false))
+            {
+                return true;
+            }
+
+            Report(
+                "turn metrics disabled: the database has no turn_metrics table this build can write (missing table or missing "
+                + "columns); every turn's row — its model, clock, tokens and steps — is dropped");
+            return false;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

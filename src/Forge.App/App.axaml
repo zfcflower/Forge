@@ -228,8 +228,8 @@
 
     <!-- User message: a timeline node with a bubble on the text column's left edge, in line with the reply cards below. -->
     <DataTemplate DataType="vm:UserMessageViewModel" x:DataType="vm:UserMessageViewModel">
-      <Grid>
-        <StackPanel Margin="0,4,0,10" HorizontalAlignment="Left" Spacing="2">
+      <Grid RowDefinitions="Auto,10">
+        <StackPanel Grid.Row="0" Margin="0,4,0,0" HorizontalAlignment="Left" Spacing="2">
         <!-- Attached images: small thumbnails above the bubble, aligned with it. -->
         <ItemsControl ItemsSource="{Binding Images}"
                       IsVisible="{Binding HasImages}"
@@ -298,7 +298,9 @@
              message, and letting it grow without limit pushes the round it opened a screen or more away from its reply. The
              scroll belongs to this bubble alone - the card ignores a press on a scroll bar and the follower ignores a wheel
              inside a nested viewer, so neither the selection nor "follow the reply" is disturbed. -->
-        <views:SelectableCard Classes="user-bubble" IsVisible="{Binding HasText}">
+        <views:SelectableCard Classes="user-bubble"
+                              views:SelectableCard.FillsWrappedWidth="True"
+                              IsVisible="{Binding HasText}">
           <ScrollViewer MaxHeight="240"
                         HorizontalScrollBarVisibility="Disabled"
                         VerticalScrollBarVisibility="Auto">
@@ -307,7 +309,12 @@
                                    Foreground="{DynamicResource TextPrimaryBrush}" />
           </ScrollViewer>
         </views:SelectableCard>
-        <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Left">
+        <!-- The row itself is hidden when there is no mark: a visible-but-empty child would still claim the stack's 2px
+             spacing, and that gap is exactly what would break the rail between the bubble and the process block. -->
+        <StackPanel Orientation="Horizontal"
+                    Spacing="4"
+                    HorizontalAlignment="Left"
+                    IsVisible="{Binding HasDeliveryMark}">
           <!-- The delivery this message made, with the dispatch number the receipt opens with: the one place the user can
                match "I sent it there" to "it answered". -->
           <TextBlock Classes="caption"
@@ -320,6 +327,9 @@
                      AutomationProperties.AutomationId="message-delivered" />
         </StackPanel>
       </StackPanel>
+        <!-- The rail's first segment: it starts on the bubble's bottom edge at the corner tangent and hands over to the
+             process block's rows below, so the message and the turn's answer read as one connected shape. -->
+        <Border Grid.Row="1" Classes="rail" />
       </Grid>
     </DataTemplate>
 
@@ -333,12 +343,11 @@
 
     <!-- The busy-turn row: what the agent is about to do, while nothing else is in flight. -->
     <DataTemplate DataType="vm:TurnWorkingViewModel" x:DataType="vm:TurnWorkingViewModel">
-      <Grid ColumnDefinitions="1,*">
-        <Border Background="{DynamicResource BorderBrush}" />
+      <Grid>
+        <Border Classes="rail" />
         <TextBlock
-                   Grid.Column="1"
                    Classes="caption"
-                   Margin="16,4,8,6"
+                   Margin="17,4,8,6"
                    VerticalAlignment="Center"
                    Text="{Binding Text}"
                    AutomationProperties.AutomationId="turn-working" />
@@ -387,12 +396,11 @@
     <!-- The turn's meta line: the round (or the clock, on a sub-agent round), what the turn has run so far and its state.
          It opens the process block, on the rail, before any narration the turn produces. -->
     <DataTemplate DataType="vm:TurnMetaViewModel" x:DataType="vm:TurnMetaViewModel">
-      <Grid ColumnDefinitions="1,*">
-        <Border Background="{DynamicResource BorderBrush}" />
-        <StackPanel Grid.Column="1"
-                    Orientation="Horizontal"
+      <Grid>
+        <Border Classes="rail" />
+        <StackPanel Orientation="Horizontal"
                     Spacing="8"
-                    Margin="16,2,0,6">
+                    Margin="17,2,0,6">
           <TextBlock Classes="caption"
                      Text="{Binding Text}"
                      TextTrimming="CharacterEllipsis"
@@ -414,18 +422,15 @@
 
     <!-- One duration bar of a turn: stage header, drawn bar and the open segment's drawer. -->
     <DataTemplate DataType="vm:TurnBarViewModel" x:DataType="vm:TurnBarViewModel">
-      <Grid ColumnDefinitions="1,*">
-        <Border Background="{DynamicResource BorderBrush}" />
-        <Border Width="6"
-                Height="6"
-                Margin="-2.5,0,0,0"
-                HorizontalAlignment="Left"
-                VerticalAlignment="Bottom"
-                CornerRadius="999"
-                Background="{DynamicResource BrandActionBrush}"
-                IsVisible="{Binding ShowTail}"
-                AutomationProperties.AutomationId="turn-rail-tail" />
-        <views:TurnBarView Grid.Column="1" Margin="16,0,0,10" />
+      <Grid>
+        <Border Classes="rail" />
+        <!-- Every stage has its node on the rail, centred on that stage's title row: the rail's centre is 8.5 (a 1px line at
+             left 8), so a 6px dot starts at 5.5, and the 28px header's centre is 14 below the row's top. Pale once the stage is
+             over, brand while it runs or while its drawer is open. -->
+        <Border Classes="rail-node"
+                Classes.current="{Binding IsCurrent}"
+                AutomationProperties.AutomationId="turn-rail-node" />
+        <views:TurnBarView Margin="17,0,0,10" />
       </Grid>
     </DataTemplate>
 
@@ -433,10 +438,9 @@
          answer (primary ink, full Markdown, copy). Both sit on the turn's rail; only the answer leaves the process indent. -->
     <DataTemplate DataType="vm:TurnTextViewModel" x:DataType="vm:TurnTextViewModel">
       <Panel>
-        <Grid ColumnDefinitions="1,*" IsVisible="{Binding IsIntermediate}">
-          <Border Background="{DynamicResource BorderBrush}" />
-          <Border Grid.Column="1"
-                  Margin="16,0,0,10"
+        <Grid IsVisible="{Binding IsIntermediate}">
+          <Border Classes="rail" />
+          <Border Margin="17,0,0,10"
                   Padding="10,6"
                   CornerRadius="{StaticResource RadiusSm}"
                   Background="{DynamicResource CardBackgroundBrush}"
@@ -473,27 +477,18 @@
             </StackPanel>
           </Border>
         </Grid>
-        <StackPanel IsVisible="{Binding IsFinal}" Margin="0,2,0,2">
-          <Border HorizontalAlignment="Left"
-                  CornerRadius="{StaticResource RadiusSm}"
-                  BorderThickness="1"
-                  BorderBrush="{DynamicResource BrandTintBorderBrush}"
-                  Background="{DynamicResource BrandTintBrush}"
-                  Padding="6,0"
-                  Margin="0,0,0,4">
-            <TextBlock FontSize="10"
-                       Foreground="{DynamicResource BrandActionBrush}"
-                       Text="{Binding FinalBadge}" />
-          </Border>
-          <views:TurnTextView />
-        </StackPanel>
+        <Grid IsVisible="{Binding IsFinal}" RowDefinitions="2,Auto,2">
+          <!-- The rail's last segment: it stops on the answer card's top edge, at the corner tangent. -->
+          <Border Grid.Row="0" Classes="rail" />
+          <views:TurnTextView Grid.Row="1" />
+        </Grid>
       </Panel>
     </DataTemplate>
 
     <DataTemplate DataType="vm:TurnNoticeViewModel" x:DataType="vm:TurnNoticeViewModel">
-      <Grid ColumnDefinitions="1,*">
-        <Border Background="{DynamicResource BorderBrush}" />
-        <Border Grid.Column="1" Classes="notice" Classes.error="{Binding IsError}" Margin="16,2,0,4">
+      <Grid>
+        <Border Classes="rail" />
+        <Border Classes="notice" Classes.error="{Binding IsError}" Margin="17,2,0,4">
           <!-- A note that carries the user's own words (an interjection) reads at body size and in the primary colour,
                like the message bubble it stands for; every other note stays a muted caption. -->
           <TextBlock Classes="caption" Classes.user="{Binding FromUser}" Text="{Binding Text}" TextWrapping="Wrap"
