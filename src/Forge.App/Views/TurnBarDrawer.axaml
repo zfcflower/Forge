@@ -289,7 +289,10 @@
                           HorizontalContentAlignment="Stretch"
                           Command="{Binding OpenCommand}"
                           AutomationProperties.AutomationId="turn-bar-cluster-row">
-                    <Grid ColumnDefinitions="34,12,*,Auto,14" VerticalAlignment="Center">
+                    <!-- Index · family dot · name · summary · duration. The summary is the only elastic column and it is the one
+                         that carries the most words: it takes everything the other four leave, so a long path is trimmed here
+                         instead of pushing the duration out of the row. The duration is the last column and hugs the right edge. -->
+                    <Grid ColumnDefinitions="30,10,Auto,*,Auto" VerticalAlignment="Center">
                       <TextBlock FontFamily="{DynamicResource FontMono}"
                                  FontSize="11"
                                  VerticalAlignment="Center"
@@ -301,20 +304,21 @@
                                        Family="{Binding Family}"
                                        IsError="{Binding IsError}" />
                       <TextBlock Grid.Column="2"
+                                 MaxWidth="120"
                                  FontFamily="{DynamicResource FontMono}"
                                  FontSize="11.5"
                                  VerticalAlignment="Center"
                                  TextTrimming="CharacterEllipsis"
                                  Text="{Binding Label}" />
                       <TextBlock Grid.Column="3"
-                                 Margin="10,0,0,0"
+                                 Margin="8,0,0,0"
                                  FontSize="11.5"
                                  VerticalAlignment="Center"
                                  TextTrimming="CharacterEllipsis"
                                  Foreground="{DynamicResource TextSecondaryBrush}"
                                  Text="{Binding Summary}" />
                       <TextBlock Grid.Column="4"
-                                 Margin="10,0,0,0"
+                                 Margin="8,0,0,0"
                                  FontFamily="{DynamicResource FontMono}"
                                  FontSize="11"
                                  VerticalAlignment="Center"

@@ -26,6 +26,21 @@ internal sealed class TranscriptFollower
 {
     private const double BottomSlack = 2;
 
+    /// <summary>
+    /// How opaque the floating row's band is. The band's grey is the file panel's branch row colour; 80% lets the transcript
+    /// show through as it scrolls under, which is what says "this row is a stand-in, not content of its own".
+    /// </summary>
+    private const double StickyOpacity = 0.8;
+
+    /// <summary>The floating row's text inset, the 12 the row used to carry as padding (the band now spans the full width).</summary>
+    private const double StickyInset = 12;
+
+    /// <summary>
+    /// How far above the message's own top border the click lands it: the border then keeps one pixel of the row above it in
+    /// view instead of sitting flush with the viewport's edge, where it reads as clipped.
+    /// </summary>
+    private const double LocateOutsideBy = 1;
+
     /// <summary>How far above the viewport the reader must be from the top before the next page is asked for: a few screens
     /// of runway, so the page lands while the reader is still scrolling into the old one.</summary>
     private const double PrefetchRunway = 4;
@@ -63,27 +78,34 @@ internal sealed class TranscriptFollower
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1,
             VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(StickyInset, 0, StickyInset, 0),
         };
         stickyText.Bind(TextBlock.ForegroundProperty, stickyText.GetResourceObservable("TextPrimaryBrush"));
+
+        // The band and the words are two layers: only the band is 80% opaque (the file panel's branch-row grey at 80%), so the
+        // transcript shows through the row as it scrolls under while the message's first line stays at full ink. An Opacity on
+        // the row itself would have faded the words too.
+        var band = new Border { Opacity = StickyOpacity };
+        band.Bind(Border.BackgroundProperty, band.GetResourceObservable("PanelBandBrush"));
         sticky = new Border
         {
             VerticalAlignment = VerticalAlignment.Top,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Height = PanelChrome.TitleBarHeight,
-            Padding = new Thickness(12, 0),
             BorderThickness = new Thickness(0, 0, 0, 1),
             IsVisible = false,
             Cursor = new Cursor(StandardCursorType.Hand),
-            Child = stickyText,
+            Child = new Grid { Children = { band, stickyText } },
         };
         // The row can only show the beginning of the message, so the tip carries all of it, wrapped inside the tooltip's own
         // width cap. It hangs on the row, not on its text: a tooltip whose owner is a TextBlock is handed that owner's text
         // layout, and a trimmed one-line owner would force MaxLines=1 plus an ellipsis onto the tip itself.
         stickyTip = ToolTipText.Wrap(null);
         ToolTip.SetTip(sticky, stickyTip);
-        // Same identity as the user bubble it stands in for: the brand tint, hairline border below.
-        sticky.Bind(Border.BackgroundProperty, sticky.GetResourceObservable("BrandTintBrush"));
+        // The hairline below stays: the row stands in for a message, it is not a second card. The short drop shadow is what says
+        // the band floats over the transcript rather than ending it.
         sticky.Bind(Border.BorderBrushProperty, sticky.GetResourceObservable("BorderBrush"));
+        sticky.Bind(Border.BoxShadowProperty, sticky.GetResourceObservable("ShadowSticky"));
         sticky.PointerPressed += OnStickyPressed;
 
         var followIcon = new FluentIcon { Width = 16, Height = 16 };
@@ -532,15 +554,24 @@ internal sealed class TranscriptFollower
             return;
         }
 
-        Locate(stickyIndex);
+        LocateMessage(stickyIndex);
         e.Handled = true;
     }
 
     /// <summary>
-    /// Brings one list item to the top of the viewport and stops following: the sticky message uses it for its own round's
-    /// first segment, the composer's Chat History for the first segment of whichever round a listed message lives in.
+    /// Brings one list item to the top of the viewport and stops following: the composer's Chat History uses it for the first
+    /// segment of whichever round a listed message lives in (its target is the round, not the message's border).
     /// </summary>
-    internal void Locate(int index)
+    internal void Locate(int index) => BringToTop(index, message: false);
+
+    /// <summary>
+    /// Locates the round's own message bubble with its top border one pixel below the viewport's top (see
+    /// <see cref="LocateOutsideBy"/>). The floating row stands in for exactly that message, so the click has to land on it and
+    /// not on the segment's box, whose top margin puts the border a few pixels lower.
+    /// </summary>
+    private void LocateMessage(int index) => BringToTop(index, message: true);
+
+    private void BringToTop(int index, bool message)
     {
         if (index < 0 || index >= list.ItemCount)
         {
@@ -557,14 +588,30 @@ internal sealed class TranscriptFollower
         Dispatcher.UIThread.Post(
             () =>
             {
-                if (scroller is { } sv && list.ContainerFromIndex(index) is { } container
-                    && container.TranslatePoint(default, sv) is { } point)
+                if (scroller is not { } sv || list.ContainerFromIndex(index) is not { } container)
                 {
-                    sv.Offset = new Vector(sv.Offset.X, Math.Max(0, sv.Offset.Y + point.Y));
+                    return;
                 }
+
+                // A message bubble's border is the thing the reader is brought to; the segment's top only stands in when the
+                // message's own visual is not realized.
+                var anchorBox = message ? MessageBubble(container) ?? container : container;
+                if (anchorBox.TranslatePoint(default, sv) is not { } point)
+                {
+                    return;
+                }
+
+                var target = point.Y - (message ? LocateOutsideBy : 0);
+                sv.Offset = new Vector(sv.Offset.X, Math.Max(0, sv.Offset.Y + target));
             },
             DispatcherPriority.Background);
     }
+
+    /// <summary>The user bubble a segment draws first, or null while that row is not realized.</summary>
+    private static SelectableCard? MessageBubble(Control container) =>
+        container.GetVisualDescendants()
+            .OfType<SelectableCard>()
+            .FirstOrDefault(card => card.Classes.Contains("user-bubble"));
 
     private void OnLanguageChanged(object? sender, EventArgs e) => RefreshText();
 

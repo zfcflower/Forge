@@ -259,9 +259,6 @@ internal sealed class TurnTextViewModel : TurnBlockViewModel
     /// <summary>The badge above a narration: what this text is, so it is never read as the turn's answer.</summary>
     public string Badge => TurnBarText.Narration;
 
-    /// <summary>The badge above the answer: the turn's last text is promoted, and the badge says so.</summary>
-    public string FinalBadge => TurnBarText.FinalReply;
-
     /// <summary>How far into the turn this text arrived: the narration's `+3.4s`, set by the card when it opens the block.</summary>
     public TimeSpan Offset { get; init; }
 
@@ -436,6 +433,61 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
         materialized = null;
         OnPropertyChanged(nameof(Text));
     }
+
+    /// <summary>
+    /// The reasoning's first line, capped: what a list row can say about a reasoning step without materializing the whole text.
+    /// Only the head of the buffer is read, so a step still streaming costs one small copy, and an already-read stretch reuses
+    /// the string it materialized.
+    /// </summary>
+    internal string Gist
+    {
+        get
+        {
+            if (materialized is { } whole)
+            {
+                return FirstLine(whole);
+            }
+
+            var head = raw is { } value
+                ? value.AsSpan(0, Math.Min(value.Length, GistScan))
+                : text is { } buffer ? buffer.ToString(0, Math.Min(buffer.Length, GistScan)) : string.Empty;
+
+            // A scan that ended mid-line cannot tell whether the line goes on: the cap is what marks it as cut.
+            var cut = head.Length == GistScan && head.IndexOfAny('\r', '\n') < 0;
+            return FirstLine(head.ToString()) + (cut ? "…" : string.Empty);
+        }
+    }
+
+    /// <summary>How much of a reasoning stretch the one-line gist reads; a row shows ~120 characters at 11px in the drawer.</summary>
+    private const int GistScan = 240;
+
+    /// <summary>The first non-empty line of <paramref name="text"/>, trimmed and capped for a list row.</summary>
+    private static string FirstLine(string text)
+    {
+        var remaining = text.AsSpan().TrimStart();
+        while (!remaining.IsEmpty)
+        {
+            var end = remaining.IndexOfAny('\r', '\n');
+            var line = end < 0 ? remaining : remaining[..end];
+            if (!line.IsWhiteSpace())
+            {
+                var trimmed = line.Trim();
+                return trimmed.Length <= GistLimit ? trimmed.ToString() : trimmed[..GistLimit].ToString() + "…";
+            }
+
+            if (end < 0)
+            {
+                break;
+            }
+
+            remaining = remaining[(end + 1)..].TrimStart();
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>How much of that line the row keeps; the rest is the drawer's job.</summary>
+    private const int GistLimit = 120;
 
     /// <summary>Closes the reasoning stretch; idempotent, like the reply text it precedes.</summary>
     public void Complete()
@@ -732,11 +784,13 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     /// <summary>How many steps the turn ran, thinking and tools alike.</summary>
     internal int StepCount => steps.Count;
 
-    /// <summary>`43 步 · 3 段执行 · 1m 05s`: the line above the turn's first bar. The time is the round's own wall clock, not
-    /// the sum of its steps: a round also spends time queueing, waiting for approvals and streaming between steps, and the
-    /// reader asking how long the round took is answered by the clock the round itself ran on.</summary>
+    /// <summary>`43 步 · 3 段执行 · 工具 9 · 1m 05s`: the line above the turn's first bar. The time is the round's own wall
+    /// clock, not the sum of its steps: a round also spends time queueing, waiting for approvals and streaming between steps,
+    /// and the reader asking how long the round took is answered by the clock the round itself ran on. The tool count used to
+    /// ride the round-end rule; it is a fact about the round, so it stands with the round's other numbers.</summary>
     internal string BarMetaText => TurnBarText.Steps(StepCount)
         + " · " + TurnBarText.Stages(BarCount)
+        + " · " + TurnBarText.Tools(ToolCount)
         + " · " + (TurnClock is { } clock ? TextFormat.Duration(clock) : TextFormat.None);
 
     /// <summary>The provider and model that ran the turn: the composer's choice stamped when the turn began, or what the
@@ -787,8 +841,41 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         dividerRow?.RefreshText();
     }
 
-    /// <summary>The model reference the tooltip's last line shows: the standard label, or "—" when nothing knew the model.</summary>
+    /// <summary>
+    /// The standard model reference (<c>provider/model:effort</c>), or "—" when nothing knew it. The round-end rule and its hover
+    /// stopped printing it; the one place that still does is a sub-agent's turn header above its task bubble.
+    /// </summary>
     internal string DividerModelText => ModelLabel ?? TextFormat.None;
+
+    /// <summary>
+    /// What the round-end rule appends to its tokens: <c> · $0.0123 · R 3,222 · RC 97.0%</c>. The letters are the strip's own
+    /// (<c>session.strip.usage.cacheRead</c> / <c>session.strip.usage.cache</c>), so the composer's readout and this rule shorten
+    /// the same numbers the same way; the price carries no letter there either, and a side nobody knows is left out rather than
+    /// printed as a zero.
+    /// </summary>
+    internal string DividerSpendText
+    {
+        get
+        {
+            if (ReportedUsage is not { } usage)
+            {
+                return string.Empty;
+            }
+
+            var parts = new StringBuilder();
+            if (Owner?.ResolveCost?.Invoke(usage, providerName, modelName) is { Length: > 0 } cost)
+            {
+                Append(cost);
+            }
+
+            Append(InstrumentsStrings.SessionStripUsageCacheRead(TextFormat.Number(usage.CacheReadTokens)));
+            Append(InstrumentsStrings.SessionStripUsageCache(
+                (SessionUsageMath.CacheHitRatio(usage) * 100).ToString("0.0", CultureInfo.InvariantCulture) + "%"));
+            return parts.ToString();
+
+            void Append(string part) => parts.Append(" · ").Append(part);
+        }
+    }
 
     /// <summary>The user-visible text of the footnote, for the divider's status line; null when the turn went through.</summary>
     internal string? ErrorSummary => footnote.IsEmpty ? seededError : footnote.Resolve();
@@ -1169,15 +1256,16 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         var usage = ReportedUsage;
         var cost = usage is { } priced ? Owner?.ResolveCost?.Invoke(priced, providerName, modelName) : null;
         var statusText = SessionStrings.TurnStatusText(EndStatus);
+        // The clock is not repeated here: the round's own statistics row above the process block is the one place
+        // that reads it, and both came from the same field, so the hover printed the same number twice.
         return string.Join(
             "\n",
-            SessionStrings.TurnDividerTipState(                string.IsNullOrEmpty(ErrorSummary) ? statusText : statusText + " · " + ErrorSummary,                 Elapsed is { } wall ? TextFormat.Elapsed(wall) : TextFormat.None),
+            SessionStrings.TurnDividerTipState(string.IsNullOrEmpty(ErrorSummary) ? statusText : statusText + " · " + ErrorSummary),
             SessionStrings.TurnDividerTipUsage(                TextFormat.Number(usage?.InputTokens),                 TextFormat.Number(usage?.OutputTokens),                 string.IsNullOrEmpty(cost) ? TextFormat.None : cost),
             SessionStrings.TurnDividerTipCacheRead(                TextFormat.Number(usage?.CacheReadTokens),                 usage is { } measured
                     ? (SessionUsageMath.CacheHitRatio(measured) * 100).ToString("0.0", CultureInfo.InvariantCulture) + "%"
                     : TextFormat.None),
-            SessionStrings.TurnDividerTipCacheWrite(                TextFormat.Number(usage?.CacheWriteTokens),                 TextFormat.Number(usage?.CacheWrite1hTokens)),
-            SessionStrings.TurnDividerTipModel(DividerModelText));
+            SessionStrings.TurnDividerTipCacheWrite(                TextFormat.Number(usage?.CacheWriteTokens),                 TextFormat.Number(usage?.CacheWrite1hTokens)));
     }
 
     /// <summary>Opens the turn's process block with its meta line; the transcript calls this once the card has its round.</summary>
@@ -1334,6 +1422,8 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         steps.Add(lateStep);
         lateBar.Add(lateStep);
         lateStep.Close(late.IsError ? TurnStepStatus.Error : TurnStepStatus.Ok, at);
+        // The round's own line counts tool calls now, and this one was added without the start that normally refreshes it.
+        metaRow?.Refresh();
     }
 
     /// <summary>
@@ -1640,12 +1730,9 @@ internal sealed class TurnDividerViewModel(TurnCardViewModel card) : TranscriptI
     /// <summary>The line in the middle of the rule, derived on every read so a language switch re-renders it.</summary>
     public string Line => TurnDividerText.Line(
         Card.EndStatus,
-        Card.Elapsed,
-        Card.StreamElapsed,
         Card.ReportedUsage?.InputTokens,
         Card.ReportedUsage?.OutputTokens,
-        Card.ToolCount,
-        Card.ModelLabel);
+        Card.StreamElapsed) + Card.DividerSpendText;
 
     /// <summary>True for a turn that did not complete: the gutter node wears the failing state.</summary>
     public bool HasFailed => Card.EndStatus != TurnEndStatus.Completed;
@@ -1736,37 +1823,26 @@ internal static class TurnDividerText
     }
 
     /// <summary>
-    /// The line in the middle of the rule. A completed turn shows all four segments (unknown sides read "—"); any other
-    /// outcome shows its status with the tokens as unknown — a failure's partial usage is not its usage. The rate reads
-    /// from <paramref name="streamElapsed"/> while <paramref name="elapsed"/> only times the turn.
+    /// The line in the middle of the rule: the turn's tokens and the rate they streamed at. Its clock and its tool count are not
+    /// repeated here — they belong to the round's own statistics row and each stage's header, which are the one place a reader
+    /// looks for "how long / how many" — and neither is the model: it names the turn, it is not a reading of it. A completed
+    /// turn reads both sides (unknown reads "—"); any other outcome keeps its status word, with the tokens unknown — a failure's
+    /// partial usage is not its usage. The rate reads from <paramref name="streamElapsed"/>.
     /// </summary>
     public static string Line(
         TurnEndStatus status,
-        TimeSpan? elapsed,
-        TimeSpan streamElapsed,
         int? inputTokens,
         int? outputTokens,
-        int toolCalls,
-        string? model)
-    {
-        var elapsedText = elapsed is { } wall ? TextFormat.Elapsed(wall) : TextFormat.None;
-        var core = status != TurnEndStatus.Completed
+        TimeSpan streamElapsed) =>
+        status != TurnEndStatus.Completed
             ? SessionStrings.TurnDividerFailed(
                 SessionStrings.TurnStatusText(status),
-                elapsedText,
+                TextFormat.Number(inputTokens),
+                TextFormat.Number(outputTokens))
+            : SessionStrings.TurnDivider(
                 TextFormat.Number(inputTokens),
                 TextFormat.Number(outputTokens),
-                toolCalls)
-            : SessionStrings.TurnDividerLine(
-                elapsedText,
-                TextFormat.Number(inputTokens),
-                TextFormat.Number(outputTokens),
-                toolCalls,
                 OutputRate(outputTokens, streamElapsed) is { } known ? FormatRate(known) : TextFormat.None);
-
-        // The model rides at the end of the line — an id, not localized text — and is omitted entirely when nobody knew it.
-        return model is { Length: > 0 } name ? core + " · " + name : core;
-    }
 
 }
 

@@ -7,6 +7,7 @@ using Avalonia.VisualTree;
 using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
+using Forge.Core.Storage;
 using Forge.App.Views;
 using Forge.HostClient;
 using Xunit;
@@ -152,6 +153,123 @@ public sealed class TurnBarDrawerTests
         Assert.Equal(4, bar.StepCount);
         Assert.Equal(selected.Index, bar.Steps[1].Index);
     }
+
+    /// <summary>
+    /// The slot the open drawer belongs to is a fact the bar reads while it paints: the open segment has to come back to full
+    /// strength, so the reader can still see which segment the panel below describes. It survives opening one child of a merged
+    /// run (the run is still the open slot) and it is gone once the drawer closes.
+    /// </summary>
+    // forge-app-sessions/R16
+    [Fact]
+    public void The_open_slot_is_the_one_the_bar_paints_as_current()
+    {
+        var bar = Bar(out var card);
+        Assert.Equal(-1, bar.SelectionFirst);
+        Assert.Equal(0, bar.SelectionCount);
+        // The turn is still running, so this last stage is the current one before anything is opened.
+        Assert.True(bar.IsCurrent);
+
+        bar.Select(1, 1);
+        Assert.Equal(1, bar.SelectionFirst);
+        Assert.Equal(1, bar.SelectionCount);
+        Assert.True(bar.IsCurrent, "the stage whose drawer is open wears the brand node on the rail");
+
+        // A merged run keeps the slot even while one of its children is the one on screen: the reader came from the run.
+        bar.Select(0, 3);
+        Assert.True(bar.IsCluster);
+        var child = Assert.IsType<TurnStepViewModel>(bar.ClusterSteps[1]);
+        bar.OpenChild(child);
+        Assert.Same(child, bar.Selected);
+        Assert.Equal(0, bar.SelectionFirst);
+        Assert.Equal(3, bar.SelectionCount);
+
+        bar.Close();
+        Assert.Equal(-1, bar.SelectionFirst);
+        Assert.Equal(0, bar.SelectionCount);
+
+        // The node goes pale once nothing is running and no drawer is open: every stage keeps a node, only the live one is brand.
+        card.Finish(TimeSpan.FromSeconds(3), null);
+        Assert.False(bar.IsCurrent, "a finished stage keeps the pale node once its drawer closes");
+    }
+
+    /// <summary>
+    /// The tip of one segment: what ran, how long it took and how it ended on the first line, and what it was asked to do on the
+    /// second. A reasoning stretch has no arguments, so its own first line stands in — an empty second line was the row with
+    /// "nothing happened here" in the merged list.
+    /// </summary>
+    // forge-app-sessions/R17
+    [Fact]
+    public void A_segment_s_tip_keeps_the_state_and_the_duration_on_one_line()
+    {
+        var bar = Bar(out var card);
+        var tool = Assert.IsType<TurnStepViewModel>(bar.Steps[0]);
+        Assert.Equal($"#{tool.Index} read · 1.0s · {SessionStrings.TurnStatusText(TurnEndStatus.Completed)}", tool.Title);
+        Assert.Equal(tool.Title, tool.Title.Split('\n')[0]);
+        Assert.Contains("a.cs", tool.Detail, StringComparison.Ordinal);
+
+        // A reasoning stretch: no arguments, so its first non-empty line is what the row and the tip show.
+        card.AppendThinking("\n  first what \nsecond line", At.AddSeconds(5));
+        // The answer seals the reasoning stretch, so the step the list and the tip read is a closed one.
+        card.AppendText("answer", At.AddSeconds(6));
+        var thinking = Assert.IsType<TurnStepViewModel>(bar.Steps[^1]);
+        Assert.Equal(TurnStepKind.Thinking, thinking.Kind);
+        Assert.Equal("first what", thinking.Summary);
+        Assert.Equal(thinking.Summary, thinking.Detail);
+        Assert.StartsWith($"#{thinking.Index} ", thinking.Title, StringComparison.Ordinal);
+        Assert.Contains(SessionStrings.TurnStatusText(TurnEndStatus.Completed), thinking.Title, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The hover tip is anchored to the segment under the pointer, not to the bar: the anchor rectangle is that segment's own
+    /// slot, so the tip opens directly above it. Anchored to the control it would sit at the bar's centre, a whole segment away
+    /// from the one the reader is asking about.
+    /// </summary>
+    // forge-app-sessions/R17
+    [Fact]
+    public Task The_hover_tip_is_anchored_to_the_segment_under_the_pointer() => SharedUi.RunAsync(() =>
+    {
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        foreach (var (name, seconds) in new[] { ("read", 2), ("grep", 2) })
+        {
+            var call = new ToolCall($"t{name}", name, """{"path":"src/a.cs"}""");
+            card.AddTool(call, At);
+            card.CompleteTool(call, new ToolResult([new Forge.Abstractions.TextBlock("ok")]), At.AddSeconds(seconds));
+        }
+
+        var bar = Assert.IsType<TurnBarViewModel>(card.LastBar);
+        var window = new Window { Width = 900, Height = 240, Content = new TurnBarView { DataContext = bar, Width = 900 } };
+        window.Show();
+        SharedUi.Settle(window);
+        try
+        {
+            var view = window.GetVisualDescendants().OfType<TurnDurationBar>().Single();
+            var width = view.Bounds.Width;
+
+            // The right half is the second segment: the tip's anchor starts there, not at the bar's left edge.
+            var right = view.TranslatePoint(new Point(width * 0.75, 12), window);
+            Assert.NotNull(right);
+            window.MouseMove(right!.Value);
+            SharedUi.Settle(window);
+            var second = Assert.IsType<Rect>(view.TipAnchor);
+            Assert.True(second.X > width * 0.4, $"the tip anchored at {second} for a pointer at {width * 0.75}");
+
+            // Moving into the first segment moves the tip with the pointer.
+            var left = view.TranslatePoint(new Point(width * 0.25, 12), window);
+            Assert.NotNull(left);
+            window.MouseMove(left!.Value);
+            SharedUi.Settle(window);
+            var first = Assert.IsType<Rect>(view.TipAnchor);
+            Assert.True(first.X < width * 0.1, $"the tip anchored at {first} for a pointer at {width * 0.25}");
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        return Task.CompletedTask;
+    });
 
     /// <summary>A turn of two stages: a call, a narration, then another call - two bars in one round.</summary>
     private static (TurnBarViewModel First, TurnBarViewModel Second) TwoStages()

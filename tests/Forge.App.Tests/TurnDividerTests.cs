@@ -53,9 +53,10 @@ public sealed class TurnDividerTests
     }
 
     /// <summary>
-    /// The meta line counts the round's steps and stages and times it with the round's own wall clock. It must not print the
-    /// sum of the steps: a round also spends time queueing, waiting for approvals and between steps, so the two numbers differ in
-    /// exactly the rounds a reader cares about. The clock is also the number the session's one-second tick re-raises.
+    /// The meta line counts the round's steps, stages and tool calls and times it with the round's own wall clock. It must not
+    /// print the sum of the steps: a round also spends time queueing, waiting for approvals and between steps, so the two numbers
+    /// differ in exactly the rounds a reader cares about. The clock is also the number the session's one-second tick re-raises,
+    /// and the tool count is the number that used to ride the round-end rule.
     /// </summary>
     // forge-app-sessions/R22
     [Fact]
@@ -71,9 +72,35 @@ public sealed class TurnDividerTests
 
         var meta = Assert.IsType<TurnMetaViewModel>(transcript.Rounds[0].Rows[1]);
         Assert.EndsWith(
-            TurnBarText.Steps(1) + " · " + TurnBarText.Stages(1) + " · " + TextFormat.Duration(TimeSpan.FromSeconds(95)),
+            TurnBarText.Steps(1) + " · " + TurnBarText.Stages(1) + " · " + TurnBarText.Tools(1) + " · "
+            + TextFormat.Duration(TimeSpan.FromSeconds(95)),
             meta.Text,
             StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The numbers on the round's line and on a stage's header move while the turn runs, not only when it ends: a tool call that
+    /// starts is a call the round (and its stage) now holds, and the one-second clock keeps the duration moving under it.
+    /// </summary>
+    // forge-app-sessions/R22
+    [Fact]
+    public void The_round_line_and_the_stage_header_count_tool_calls_live()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("hi", At0);
+        var card = transcript.BeginTurn(At0);
+        var meta = Assert.IsType<TurnMetaViewModel>(transcript.Rounds[0].Rows[1]);
+
+        var call = new ToolCall("t1", "read", """{"path":"a.cs"}""");
+        card.AddTool(call, At0);
+        var header = Assert.IsType<TurnBarViewModel>(card.LastBar);
+        Assert.Contains(" · " + TurnBarText.Tools(1) + " · ", header.HeaderText, StringComparison.Ordinal);
+        Assert.Contains(" · " + TurnBarText.Tools(1) + " · ", meta.Text, StringComparison.Ordinal);
+
+        // A second call in the same stage moves both counts without any turn-end event.
+        card.AddTool(new ToolCall("t2", "grep", """{"pattern":"x"}"""), At0.AddSeconds(1));
+        Assert.Contains(" · " + TurnBarText.Tools(2) + " · ", header.HeaderText, StringComparison.Ordinal);
+        Assert.Contains(" · " + TurnBarText.Tools(2) + " · ", meta.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -125,28 +152,26 @@ public sealed class TurnDividerTests
     // ---------------------------------------------------------------- line rules
 
     [Fact]
-    public void The_wall_clock_never_moves_the_rate()
+    public void The_rate_reads_the_stream_time_and_nothing_else()
     {
         // Queueing, an approval and a slow git snapshot lengthen the turn without changing what the model streamed, so the
-        // rate reads the same at 2 s and at 30 min of wall clock, and the same as the two-argument function.
+        // rule closing the turn reads the same line whatever the wall clock was.
         const int output = 2_000;
         var streamed = TimeSpan.FromSeconds(40);
         Assert.Equal(50d, TurnDividerText.OutputRate(output, streamed));
 
-        var quick = TurnDividerText.Line(TurnEndStatus.Completed, TimeSpan.FromSeconds(2), streamed, 1_000, output, 0, null);
-        var slow = TurnDividerText.Line(TurnEndStatus.Completed, TimeSpan.FromMinutes(30), streamed, 1_000, output, 0, null);
-        Assert.Contains(TurnDividerText.FormatRate(50d), quick);
-        Assert.Contains(TurnDividerText.FormatRate(50d), slow);
-        // The wall clock still times the turn, so only the 耗时 segment differs.
-        Assert.NotEqual(quick, slow);
+        var line = TurnDividerText.Line(TurnEndStatus.Completed, 1_000, output, streamed);
+        Assert.Contains(TurnDividerText.FormatRate(50d), line);
+
+        // The clock is not on this line at all any more: it is the round's own statistics row's number.
+        Assert.DoesNotContain(TextFormat.Elapsed(TimeSpan.FromMinutes(30)), line, StringComparison.Ordinal);
     }
 
     [Fact]
     public void A_zero_stream_time_reads_unknown_instead_of_dividing_by_zero()
     {
-        // A turn that streamed nothing has no denominator; it reads "—" even though its wall clock is known and positive.
-        var line = TurnDividerText.Line(
-            TurnEndStatus.Completed, TimeSpan.FromSeconds(46.2), TimeSpan.Zero, 1_000, 2_500, 1, null);
+        // A turn that streamed nothing has no denominator; it reads "—" even though its tokens are known.
+        var line = TurnDividerText.Line(TurnEndStatus.Completed, 1_000, 2_500, TimeSpan.Zero);
         Assert.Contains("—", line);
         Assert.DoesNotContain("tok/s", line);
     }
@@ -154,7 +179,7 @@ public sealed class TurnDividerTests
     [Fact]
     public void An_unreported_completed_turn_reads_unknown_instead_of_zero()
     {
-        var line = TurnDividerText.Line(TurnEndStatus.Completed, null, TimeSpan.Zero, null, null, 0, null);
+        var line = TurnDividerText.Line(TurnEndStatus.Completed, null, null, TimeSpan.Zero);
         Assert.Contains("—", line);
         Assert.DoesNotContain("0 tok/s", line);
     }
@@ -180,10 +205,10 @@ public sealed class TurnDividerTests
     }
 
     [Fact]
-    public void The_hover_carries_the_five_lines_the_row_leaves_out()
+    public void The_hover_carries_the_four_lines_the_row_leaves_out()
     {
-        // The row itself is one line; everything else rides the hover, one line per question: outcome+clock, the two tokens
-        // with the priced cost, the read cache with the hit rate, the write cache with its hour-long share, and the model.
+        // The row itself is one line; everything else rides the hover, one line per question: the round's outcome, the two
+        // tokens with the priced cost, the read cache with the hit rate, and the write cache with its hour-long share.
         var transcript = MainTranscript();
         transcript.ResolveCost = (_, _, _) => "$0.0123";
         transcript.AddUserMessage("hi", At0);
@@ -195,11 +220,16 @@ public sealed class TurnDividerTests
         var divider = Assert.IsType<TurnDividerViewModel>(transcript.FlatRows()[^1]);
         var lines = divider.Tooltip.Split('\n');
 
-        Assert.Equal(5, lines.Length);
+        Assert.Equal(4, lines.Length);
+
+        // The rule carries the spend itself now: the price, then the cache read and its hit rate in the strip's own letters.
+        Assert.Contains(TurnDividerText.FormatCost(0.0123), divider.Line, StringComparison.Ordinal);
+        Assert.Contains(InstrumentsStrings.SessionStripUsageCacheRead("3,222"), divider.Line, StringComparison.Ordinal);
+        Assert.Contains(InstrumentsStrings.SessionStripUsageCache("97.0%"), divider.Line, StringComparison.Ordinal);
         Assert.DoesNotContain("—", divider.Tooltip);
-        // Status and the wall clock.
-        Assert.Contains(SessionStrings.TurnStatusText(TurnEndStatus.Completed), lines[0], StringComparison.Ordinal);
-        Assert.Contains(TextFormat.Elapsed(TimeSpan.FromSeconds(31)), lines[0], StringComparison.Ordinal);
+        // The outcome, and only the outcome: the wall clock is the round's own statistics row's number (both read the same
+        // field, so the hover used to print it a second time).
+        Assert.DoesNotContain(TextFormat.Elapsed(TimeSpan.FromSeconds(31)), divider.Tooltip, StringComparison.Ordinal);
         // The two token counts and the cost priced for them.
         Assert.Contains("3,322", lines[1], StringComparison.Ordinal);
         Assert.Contains("222", lines[1], StringComparison.Ordinal);
@@ -207,11 +237,11 @@ public sealed class TurnDividerTests
         // The read cache, then its ratio to the input — 3,222 of 3,322.
         Assert.Contains("3,222", lines[2], StringComparison.Ordinal);
         Assert.Contains("97.0%", lines[2], StringComparison.Ordinal);
-        // The write cache, then the hour-long share of it, in that order.
+        // The write cache, then the hour-long share of it, in that order. The model used to close the list; it is not a reading
+        // of the turn, so neither the rule nor the hover prints it.
         Assert.Contains("142", lines[3], StringComparison.Ordinal);
         Assert.EndsWith("42", lines[3].TrimEnd(), StringComparison.Ordinal);
-        // The model with its provider, the reference the composer picked.
-        Assert.EndsWith("openai/gpt-5.4", lines[4].TrimEnd(), StringComparison.Ordinal);
+        Assert.DoesNotContain("gpt-5.4", divider.Tooltip, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -407,30 +437,19 @@ public sealed class TurnDividerTests
     }
 
     [Fact]
-    public void A_failed_turn_shows_its_tokens_before_the_tool_count_slots()
+    public void A_failed_turn_keeps_its_status_word_and_its_tokens()
     {
-        var failed = TurnDividerText.Line(
-            TurnEndStatus.Failed, TimeSpan.FromSeconds(12.8), TimeSpan.FromSeconds(9), 100, 50, 7, "glm-5.3");
+        var failed = TurnDividerText.Line(TurnEndStatus.Failed, 100, 50, TimeSpan.FromSeconds(9));
 
-        // The failed template puts the token slots before the tool slot, so a swapped argument order — the tool count
-        // landing in the token slots — fails this.
-        Assert.Contains(TextFormat.Number(100), failed);
-        Assert.Contains(TextFormat.Number(50), failed);
-        Assert.Contains(TextFormat.Number(7), failed);
-        Assert.True(
-            failed.IndexOf(TextFormat.Number(100), StringComparison.Ordinal) < failed.IndexOf(TextFormat.Number(7), StringComparison.Ordinal),
-            $"the input token must come before the tool count: {failed}");
-        Assert.True(
-            failed.IndexOf(TextFormat.Number(50), StringComparison.Ordinal) < failed.IndexOf(TextFormat.Number(7), StringComparison.Ordinal),
-            $"the output token must come before the tool count: {failed}");
+        // The status leads the line, then the two token sides in input-then-output order: a swapped argument order fails this.
+        Assert.StartsWith(SessionStrings.TurnStatusText(TurnEndStatus.Failed), failed, StringComparison.Ordinal);
         Assert.True(
             failed.IndexOf(TextFormat.Number(100), StringComparison.Ordinal)
             < failed.IndexOf(TextFormat.Number(50), StringComparison.Ordinal),
             $"the input token must come before the output token: {failed}");
 
         // A turn whose provider reported nothing still reads unknown on both sides, never zero.
-        var unknown = TurnDividerText.Line(
-            TurnEndStatus.Failed, TimeSpan.FromSeconds(12.8), TimeSpan.FromSeconds(9), null, null, 7, null);
+        var unknown = TurnDividerText.Line(TurnEndStatus.Failed, null, null, TimeSpan.FromSeconds(9));
         Assert.Contains(TextFormat.None, unknown);
     }
 
@@ -480,25 +499,33 @@ public sealed class TurnDividerTests
         Assert.Equal(TimeSpan.FromMinutes(10), messages[3].GapSincePrevious);
     }
 
+    /// <summary>
+    /// The model names the turn, it does not measure it: the rule that closes the turn and its hover both stopped printing it, and
+    /// the reference stays on the card for the one place that still shows it - a sub-agent's turn header above its task bubble.
+    /// </summary>
     [Fact]
-    public void The_model_stamped_at_the_turn_start_rides_at_the_end_of_the_line()
+    public void The_stamped_model_reaches_the_sub_agent_header_but_neither_the_rule_nor_its_hover()
     {
         var transcript = MainTranscript();
         transcript.AddUserMessage("hi", At0);
         var card = transcript.BeginTurn(At0);
-        card.NoteModel("anthropic", "claude-sonnet-4-5");
+        card.NoteModel("anthropic", "claude-sonnet-4-5", ThinkingEffort.High);
         card.AppendText("hello");
         transcript.EndTurn(TimeSpan.FromSeconds(46.2), null);
 
         var divider = Assert.IsType<TurnDividerViewModel>(transcript.FlatRows()[^1]);
-        Assert.EndsWith("claude-sonnet-4-5", divider.Line, StringComparison.Ordinal);
-        Assert.Contains("claude-sonnet-4-5", divider.Line, StringComparison.Ordinal);
+        Assert.Equal("anthropic/claude-sonnet-4-5:high", card.DividerModelText);
+        Assert.DoesNotContain("claude-sonnet-4-5", divider.Line, StringComparison.Ordinal);
+        Assert.DoesNotContain("claude-sonnet-4-5", divider.Tooltip, StringComparison.Ordinal);
 
-        // A turn nobody stamped (a replay whose metrics row had no model) omits the segment entirely.
-        card.NoteModel(null, null);
-        var bare = TurnDividerText.Line(
-            TurnEndStatus.Completed, TimeSpan.FromSeconds(46.2), TimeSpan.FromSeconds(40), 37_000, 2_500, 6, null);
-        Assert.DoesNotContain(" · ·", bare, StringComparison.Ordinal);
+        // A turn nobody stamped (a replay whose metrics row had no model) reads the unknown marker instead, and the rule never
+        // grows an empty segment in its place.
+        var unstamped = MainTranscript();
+        unstamped.AddUserMessage("hi", At0);
+        var bare = unstamped.BeginTurn(At0);
+        Assert.Equal(TextFormat.None, bare.DividerModelText);
+        var bareLine = TurnDividerText.Line(TurnEndStatus.Completed, 37_000, 2_500, TimeSpan.FromSeconds(40));
+        Assert.DoesNotContain(" · ·", bareLine, StringComparison.Ordinal);
     }
 
     [Fact]

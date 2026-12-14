@@ -47,6 +47,25 @@ public sealed class TurnMetricsRecorderTests
         Assert.Empty(store.Written);
     }
 
+    /// <summary>
+    /// A probe that answers "no table" switches the whole feature off for the process, so it has to say so: the database this
+    /// build cannot write is either missing the table or missing a column, and the second one cost days of silently absent
+    /// turn numbers before the v23 migration existed.
+    /// </summary>
+    [Fact]
+    public async Task A_database_without_the_table_reports_why_it_records_nothing()
+    {
+        var lines = new List<string>();
+        var recorder = new TurnMetricsRecorder(new FakeTurnMetricsStore { Exists = false }, lines.Add);
+        await recorder.Probed;
+        await recorder.DisposeAsync();
+
+        var line = Assert.Single(lines);
+        Assert.Contains("turn metrics disabled", line, StringComparison.Ordinal);
+        Assert.Contains("turn_metrics", line, StringComparison.Ordinal);
+        Assert.Contains("dropped", line, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task An_enabled_recorder_writes_the_row_it_was_handed()
     {

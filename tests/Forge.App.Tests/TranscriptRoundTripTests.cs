@@ -125,9 +125,12 @@ public sealed class TranscriptRoundTripTests : IDisposable
             Assert.Equal(liveCard.Effort, replayCard.Effort);
             Assert.Equal(streams[turn], replayCard.StreamElapsed);
 
-            // And the line the user reads on the round's divider: the model segment is there, the elapsed is the row's.
-            Assert.EndsWith(" · " + liveCard.ModelLabel, divider.Line, StringComparison.Ordinal);
-            Assert.Contains(TextFormat.Elapsed(liveCard.Elapsed!.Value), divider.Line);
+            // The rule no longer names the model or the clock: the card keeps the reference for a sub-agent header, and the
+            // clock is the round's own statistics line.
+            Assert.Equal(liveCard.ModelLabel, replayCard.DividerModelText);
+            Assert.DoesNotContain(liveCard.ModelLabel!, divider.Line, StringComparison.Ordinal);
+            var meta = Assert.IsType<TurnMetaViewModel>(replayed.Rounds[turn].Rows[1]);
+            Assert.Contains(TextFormat.Duration(liveCard.Elapsed!.Value), meta.Text, StringComparison.Ordinal);
         }
 
         // The steering message stayed inside turn two: its text shows as the interjection notice on that turn's card.

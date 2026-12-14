@@ -51,6 +51,9 @@
   <Thickness x:Key="ChatTranscriptPadding">12</Thickness>
   <Thickness x:Key="ChatComposerMargin">12</Thickness>
   <Thickness x:Key="ChatBannerMargin">12,6,12,0</Thickness>
+  <!-- 转录的那条引导线落在卡片的圆角切线上,不是卡片左沿:线在内容列左沿 + RadiusMd(= 圆角半径,今天 8)处,
+       于是它两端的切点正好接住用户气泡的下沿与最终回答卡的上沿,两块看起来连成一体。改圆角就必须同步改这里。 -->
+  <Thickness x:Key="TranscriptRailMargin">8,0,0,0</Thickness>
 
   <!-- 旁白的截断渐隐:只带 alpha,不含任何主题色,所以两套主题共用一份(同字体与圆角一样挂在根上)。
        用户展开旁白后不再套它。 -->
@@ -70,6 +73,9 @@
   <CornerRadius x:Key="RadiusPill">999</CornerRadius>
 
   <BoxShadows x:Key="ShadowSm">0 1 2 0 #20000000</BoxShadows>
+  <!-- The floating row above the transcript: a short drop (3px) that reads as "this band is above the content", not as a card
+       lifted off the page, so it stays under ShadowSm's blur. -->
+  <BoxShadows x:Key="ShadowSticky">0 3 5 -1 #24000000</BoxShadows>
   <BoxShadows x:Key="ShadowMd">0 8 24 -8 #33000000</BoxShadows>
   <!-- Two more steps that used to live inline in four views. They stay separate from ShadowMd because they were tuned
        against a different background (a card sitting inside a panel body vs a popover floating over a list), and folding

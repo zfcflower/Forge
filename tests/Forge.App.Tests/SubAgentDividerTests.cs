@@ -6,12 +6,12 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// A sub-agent's turn divider must say what ran it, exactly like the root's: the model is stamped through the one hook every
+/// A sub-agent's card must know what ran it, exactly like the root's: the model is stamped through the one hook every
 /// card-creation path shares (<see cref="TranscriptViewModel.StampTurnModel"/> in <see cref="TranscriptViewModel.BeginTurn"/>),
 /// because a child's card is begun lazily - by the flush of the first streamed delta, by a tool row - and a stamp that only
-/// sat on one of those paths left the tooltip without a model name while the root's dividers always had one. The turn
-/// boundary is <see cref="TranscriptViewModel.EndIsolatedTurn"/>: the next turn's content must begin a fresh card, not
-/// append to the closed one.
+/// sat on one of those paths left the card without a reference while the root's cards always had one. The turn boundary is
+/// <see cref="TranscriptViewModel.EndIsolatedTurn"/>: the next turn's content must begin a fresh card, not append to the closed
+/// one.
 /// </summary>
 [Collection("forge-app-ui")]
 public class SubAgentDividerTests
@@ -35,9 +35,13 @@ public class SubAgentDividerTests
         Assert.NotNull(first);
         first!.AddUsage(new TokenUsage(10, 5), StopReason.EndTurn);
         transcript.EndIsolatedTurn(TimeSpan.FromSeconds(2), null);
-        Assert.Contains("child-model", first.DividerRow.Tooltip);
+        // The reference the header prints is kept on the card; the rule and its hover stopped printing it.
+        Assert.Equal("child-model", first.DividerRow.Card.DividerModelText);
+        Assert.DoesNotContain("child-model", first.DividerRow.Tooltip, StringComparison.Ordinal);
         Assert.Contains("↑10 ↓5", first.DividerRow.Line);
-        Assert.Contains("工具 0", first.DividerRow.Line);
+        // The rule that closes a turn carries its tokens and nothing about its clock or its tool calls: those are the
+        // round's own statistics line and each stage header.
+        Assert.DoesNotContain(TurnBarText.Tools(0), first.DividerRow.Line, StringComparison.Ordinal);
 
         // The second card is begun by the same lazy path once the first closed, and the stamp rides with it too.
         transcript.QueueDelta("follow-up");
@@ -47,7 +51,7 @@ public class SubAgentDividerTests
         Assert.NotSame(first, second);
         second!.AddUsage(new TokenUsage(3, 2), StopReason.EndTurn);
         transcript.EndIsolatedTurn(TimeSpan.FromSeconds(1), null);
-        Assert.Contains("child-model", second.DividerRow.Tooltip);
+        Assert.Equal("child-model", second.DividerRow.Card.DividerModelText);
         Assert.Contains("↑3 ↓2", second.DividerRow.Line);
     }
 

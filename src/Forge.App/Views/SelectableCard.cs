@@ -164,8 +164,64 @@ internal sealed class SelectableCard : Border
         AddHandler(PointerReleasedEvent, OnPointerReleased, RoutingStrategies.Tunnel | RoutingStrategies.Bubble);
     }
 
+    /// <summary>
+    /// Whether this card takes the whole width it is offered once the text it holds wraps onto a second line. A message reads as
+    /// a paragraph rather than as a ragged column: one line still hugs its words, two or more fill the text column so the right
+    /// edge lands where the reply card's does.
+    /// <para>Decided against the width the card was offered, never against the width it then takes: that constraint does not change
+    /// between layout passes, so the same measurement keeps answering the same way and the two layouts cannot flip back and
+    /// forth. Usage: <c>views:SelectableCard.FillsWrappedWidth="True"</c>.</para>
+    /// </summary>
+    public static readonly AttachedProperty<bool> FillsWrappedWidthProperty =
+        AvaloniaProperty.RegisterAttached<SelectableCard, bool>("FillsWrappedWidth", typeof(SelectableCard));
+
     /// <summary>Whether this card currently holds a selection; the copy command and the clearance rule both read it.</summary>
     internal bool HasSelection => hasSelection;
+
+    public static bool GetFillsWrappedWidth(SelectableCard card) => card.GetValue(FillsWrappedWidthProperty);
+
+    public static void SetFillsWrappedWidth(SelectableCard card, bool value) => card.SetValue(FillsWrappedWidthProperty, value);
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var desired = base.MeasureOverride(availableSize);
+
+        // Only a card the template asked for, only under a bounded width, and only when the text really wrapped: the measurement
+        // the base pass just made is the one at the offered width, which is exactly the question being asked.
+        if (GetValue(FillsWrappedWidthProperty)
+            && double.IsFinite(availableSize.Width)
+            && desired.Width < availableSize.Width
+            && WrapsOntoASecondLine())
+        {
+            return new Size(availableSize.Width, desired.Height);
+        }
+
+        return desired;
+    }
+
+    /// <summary>Whether the text under this card was laid out on more than one line. A user bubble holds one block, so this walk
+    /// stops after a handful of visuals; it allocates one stack rather than an enumerator chain, and only runs while the card is
+    /// narrower than what it was offered.</summary>
+    private bool WrapsOntoASecondLine()
+    {
+        var pending = new Stack<Visual>();
+        pending.Push(this);
+        while (pending.Count > 0)
+        {
+            var visual = pending.Pop();
+            if (visual is TextBlock { TextLayout.TextLines.Count: > 1 })
+            {
+                return true;
+            }
+
+            foreach (var child in visual.GetVisualChildren())
+            {
+                pending.Push(child);
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Takes over as the one card with a selection: the previous holder is cleared, and the press that started it is recorded

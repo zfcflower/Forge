@@ -202,6 +202,17 @@
     <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
   </Style>
 
+  <!-- The same card for the one tip the app opens itself: a duration bar's segment anchors its tip to that segment, so it
+       builds the card instead of asking the tooltip service for one. Colour, hairline, radius and padding still come from
+       the tokens above; a change to the tip's shape belongs in both rules. -->
+  <Style Selector="Border.tip-card">
+    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
+    <Setter Property="Padding" Value="8,5" />
+  </Style>
+
   <!-- Surfaces. -->
 
   <!-- Built-in inputs (TextBox, ComboBox, CheckBox, RadioButton, NumericUpDown, AutoCompleteBox) carry no type style:
@@ -209,6 +220,45 @@
        one place a template-child TextBox (inside a spinner or an auto-complete box) picks them up. -->
 
   <!-- Transcript. -->
+  <!-- 一轮的那条引导线:1px 分隔线色,落在卡片的圆角切线上(`TranscriptRailMargin`),所以它上下两端能接住用户气泡
+       与最终回答卡的圆角。它总是自己占满所在行的高度,行的上下空隙也算在内 —— 只有整行不断,一条轮才连得起来。 -->
+  <Style Selector="Border.rail">
+    <Setter Property="Width" Value="1" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+    <Setter Property="Margin" Value="{StaticResource TranscriptRailMargin}" />
+    <Setter Property="Background" Value="{DynamicResource BorderBrush}" />
+  </Style>
+
+  <!-- 每个阶段在引导线上的节点:6px 圆点,横向居中于线(线在 x=8…9,圆心 8.5,所以左距 5.5),纵向居中于该阶段的标题行
+       (卡头 28px 的中心,即行顶下 14px)。已结束的阶段用浅品牌色,正在跑或抽屉开着的那个换成品牌色并呼吸。 -->
+  <Style Selector="Border.rail-node">
+    <Setter Property="Width" Value="6" />
+    <Setter Property="Height" Value="6" />
+    <Setter Property="Margin" Value="5.5,11,0,0" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="VerticalAlignment" Value="Top" />
+    <Setter Property="CornerRadius" Value="999" />
+    <Setter Property="Background" Value="{DynamicResource BrandSoftBrush}" />
+  </Style>
+
+  <Style Selector="Border.rail-node.current">
+    <Setter Property="Background" Value="{DynamicResource BrandActionBrush}" />
+    <Style.Animations>
+      <Animation Duration="0:0:1.6" IterationCount="INFINITE" Easing="SineEaseInOut">
+        <KeyFrame Cue="0%">
+          <Setter Property="Opacity" Value="1" />
+        </KeyFrame>
+        <KeyFrame Cue="50%">
+          <Setter Property="Opacity" Value="0.45" />
+        </KeyFrame>
+        <KeyFrame Cue="100%">
+          <Setter Property="Opacity" Value="1" />
+        </KeyFrame>
+      </Animation>
+    </Style.Animations>
+  </Style>
+
   <Style Selector="views|SelectableCard.user-bubble">
     <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
     <Setter Property="Padding" Value="10,8" />

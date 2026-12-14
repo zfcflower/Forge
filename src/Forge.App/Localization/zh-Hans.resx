@@ -7233,10 +7233,10 @@
     <value>{0} 后</value>
   </data>
   <data name="turn.divider" feature="session" xml:space="preserve">
-    <value>{0} · ↑{1} ↓{2} · 工具 {3} · {4}</value>
+    <value>↑{0} ↓{1} · {2}</value>
   </data>
   <data name="turn.divider.failed" feature="session" xml:space="preserve">
-    <value>{0} · {1} · ↑{2} ↓{3} · 工具 {4}</value>
+    <value>{0} · ↑{1} ↓{2}</value>
   </data>
   <data name="turn.status.completed" feature="session" xml:space="preserve">
     <value>完成</value>
@@ -7251,7 +7251,7 @@
     <value>超限</value>
   </data>
   <data name="turn.dividerTip.state" feature="session" xml:space="preserve">
-    <value>状态: {0} · 耗时: {1}</value>
+    <value>状态: {0}</value>
   </data>
   <data name="turn.dividerTip.usage" feature="session" xml:space="preserve">
     <value>输入: {0} · 输出: {1} · 成本: {2}</value>
@@ -7261,9 +7261,6 @@
   </data>
   <data name="turn.dividerTip.cacheWrite" feature="session" xml:space="preserve">
     <value>缓存写: {0} · 一小时写: {1}</value>
-  </data>
-  <data name="turn.dividerTip.model" feature="session" xml:space="preserve">
-    <value>模型: {0}</value>
   </data>
   <data name="turn.header.running" feature="session" xml:space="preserve">
     <value>运行中 {0}</value>
@@ -8507,6 +8504,9 @@
   <data name="turn.stages" feature="turn" xml:space="preserve">
     <value>{0} 段执行</value>
   </data>
+  <data name="turn.tools" feature="turn" xml:space="preserve">
+    <value>工具 {0}</value>
+  </data>
   <data name="turn.stage" feature="turn" xml:space="preserve">
     <value>阶段 {0}</value>
   </data>
@@ -8548,9 +8548,6 @@
   </data>
   <data name="turn.narration" feature="turn" xml:space="preserve">
     <value>过程旁白</value>
-  </data>
-  <data name="turn.finalReply" feature="turn" xml:space="preserve">
-    <value>最终回复</value>
   </data>
   <data name="turn.args" feature="turn" xml:space="preserve">
     <value>入参</value>

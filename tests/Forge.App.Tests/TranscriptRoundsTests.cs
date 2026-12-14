@@ -458,9 +458,15 @@ public sealed class TranscriptRoundsTests
                 "openai", "gpt-5", null, 10, 20, 0, 0, 0, 1, TimeSpan.FromSeconds(4)));
 
         var divider = Assert.IsType<TurnDividerViewModel>(transcript.FlatRows()[^1]);
-        Assert.Contains("gpt-5", divider.Line, StringComparison.Ordinal);
+        // The model is not a reading of the turn: it stays on the card for a sub-agent header, off the rule and its hover.
+        Assert.Equal("openai/gpt-5", divider.Card.DividerModelText);
+        Assert.DoesNotContain("gpt-5", divider.Line, StringComparison.Ordinal);
         Assert.Contains("tok/s", divider.Line, StringComparison.Ordinal);
-        Assert.Contains("9.0 秒", divider.Line, StringComparison.Ordinal);
+
+        // The clock is no longer on the rule; the round's own statistics line is where it reads, and it took the row's value
+        // rather than the drifted message's.
+        var meta = Assert.IsType<TurnMetaViewModel>(transcript.Rounds[0].Rows[1]);
+        Assert.Contains(TextFormat.Duration(TimeSpan.FromSeconds(9)), meta.Text, StringComparison.Ordinal);
     }
 
     [Fact]
