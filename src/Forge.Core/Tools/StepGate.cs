@@ -629,7 +629,7 @@ public sealed class StepGate
                 $"Step #{step.Id} cannot be marked done yet: {changeText}, and its review is still running.",
                 changedSince
                     ? "That review was started against content that has changed since, so its verdict will not cover what is here now: wait for its session-reply message, then review the step again (spawn_agent with kind Reviewer and review.stepId) against the current content."
-                    : "Wait for that review's session-reply message - it carries the verdict line - then act on what it reports and mark the step done again; do not start a second review of the same content.");
+                    : "Wait for that review's session-reply message - it carries the report block with the verdict - then act on what it reports and mark the step done again; do not start a second review of the same content.");
         }
 
         var record = Ledger.Find(step.SessionId, step.Id);
@@ -638,7 +638,7 @@ public sealed class StepGate
             return new StepGateDecision(
                 false,
                 $"Step #{step.Id} cannot be marked done yet: {changeText}, and the step has no review verdict.",
-                "Call spawn_agent with {\"kind\":\"Reviewer\",\"task\":\"<what this step is supposed to do>\",\"review\":{\"stepId\":\"" + step.Id + "\"}}, act on its findings, and mark the step done only once its verdict line reads verdict: approve.");
+                "Call spawn_agent with {\"kind\":\"Reviewer\",\"task\":\"<what this step is supposed to do>\",\"review\":{\"stepId\":\"" + step.Id + "\"}}, act on its findings, and mark the step done only once its report block's verdict is \"approve\".");
         }
 
         if (record.Verdict != ReviewVerdict.Approve)
@@ -655,7 +655,7 @@ public sealed class StepGate
                 false,
                 $"Step #{step.Id} cannot be marked done yet: {changeText}, and the worktree is no longer what its approving review saw"
                 + (record.Tree is null ? " (that review recorded no content fingerprint)." : " (the content changed after the review)."),
-                "Review the step again with spawn_agent (same review.stepId) so the review covers the current content, act on its findings, and mark the step done only once its verdict line reads verdict: approve.");
+                "Review the step again with spawn_agent (same review.stepId) so the review covers the current content, act on its findings, and mark the step done only once its report block's verdict is \"approve\".");
         }
 
         if (!IsVerified(verification))
@@ -772,7 +772,7 @@ public sealed class StepGate
     {
         ReviewVerdict.Approve => "verdict: approve",
         ReviewVerdict.RequestChanges => "verdict: request changes",
-        _ => "no verdict line at all",
+        _ => "no valid verdict",
     };
 
     /// <summary>

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Forge.Abstractions;
 using Forge.App.Localization;
+using Forge.App.Services;
 using Forge.Core.Storage;
 using Forge.IO;
 using Forge.Workspace;
@@ -294,7 +295,7 @@ internal sealed class RemovalFlow(
     ISessionStore store,
     IRemovalGit git,
     Func<string, CancellationToken, Task> moveToTrash,
-    Func<string, CancellationToken, Task> cleanUpPurged)
+    Func<PurgeCleanupRecord, CancellationToken, Task> cleanUpPurged)
 {
     /// <summary>
     /// The one directory-ownership decision (section 2): a repository worktree other than the root checkout and a general
@@ -594,16 +595,20 @@ internal sealed class RemovalFlow(
     /// <summary>
     /// The one session cleanup (7.2, shared by session and workspace removal): the store's single-transaction purge of the
     /// session and its descendants, then the files kept outside <c>forge.db</c> (artifacts, review data, the stored session
-    /// draft). The inheritance guard keeps the session and names who inherits from it; a cleanup failure after the purge
-    /// only warns.
+    /// draft and the workspace's <c>.forge/context</c> outputs). What the context cleanup may remove is read before the rows go
+    /// (it needs the session's directory and replies); the inheritance guard keeps the session and names who inherits from it;
+    /// a cleanup failure after the purge only warns.
     /// </summary>
     private async Task<(IReadOnlyList<string> Removed, string? Warning, string? Error)> PurgeAsync(
         SessionInfo session,
         CancellationToken ct)
     {
+        IReadOnlyDictionary<string, PurgeCleanupRecord> plans;
         IReadOnlyList<string> purged;
         try
         {
+            var all = await AllSessionsAsync(session.ProjectId, ct).ConfigureAwait(false);
+            plans = await PlanPurgeCleanupAsync(session, all, ct).ConfigureAwait(false);
             purged = await catalog.PurgeAsync(session.Id, ct).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -617,7 +622,8 @@ internal sealed class RemovalFlow(
         {
             try
             {
-                await cleanUpPurged(id, CancellationToken.None).ConfigureAwait(false);
+                var record = plans.TryGetValue(id, out var planned) ? planned : new PurgeCleanupRecord(id);
+                await cleanUpPurged(record, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
@@ -632,6 +638,120 @@ internal sealed class RemovalFlow(
             purged,
             failures.Count == 0 ? null : RemovalStrings.LifecyclePurgePartial(string.Join("; ", failures.Distinct(StringComparer.Ordinal))),
             null);
+    }
+
+    /// <summary>
+    /// What each session this purge removes leaves in its workspace's <c>.forge/context</c>, read before the rows are gone: a
+    /// directory no surviving session uses recycles its whole context folder; a shared directory recycles only the files the
+    /// removed sessions' replies named and no surviving session named. A reply that cannot be read never fails the purge: a
+    /// removed session's unreadable replies only leave its named files in place, and a surviving session's unreadable replies
+    /// conservatively skip the named cleanup for that directory.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, PurgeCleanupRecord>> PlanPurgeCleanupAsync(
+        SessionInfo session,
+        IReadOnlyList<SessionInfo> all,
+        CancellationToken ct)
+    {
+        var removed = new List<SessionInfo>(Descendants(session.Id, all)) { session };
+        var removedIds = removed.Select(static member => member.Id).ToHashSet(StringComparer.Ordinal);
+        var survivors = all.Where(candidate => !removedIds.Contains(candidate.Id)).ToArray();
+        var records = new Dictionary<string, PurgeCleanupRecord>(StringComparer.Ordinal);
+        foreach (var group in removed.GroupBy(static member => Key(DirectoryOf(member)), StringComparer.Ordinal))
+        {
+            var members = group.ToArray();
+            var directory = DirectoryOf(members[0]);
+            var contextDirectory = WorkspaceLayout.ContextPath(directory);
+            WorkspaceContextCleanup? cleanup = null;
+            if (Directory.Exists(contextDirectory))
+            {
+                var files = WorkspaceArtifacts.Files(contextDirectory);
+                if (files.Count > 0)
+                {
+                    var directorySurvivors = survivors.Where(candidate => SameDirectory(DirectoryOf(candidate), directory)).ToArray();
+                    if (directorySurvivors.Length == 0)
+                    {
+                        cleanup = WorkspaceContextCleanup.Everything(directory);
+                    }
+                    else if (await SharedDirectoryCleanupAsync(members, files, directory, directorySurvivors, ct).ConfigureAwait(false) is { } shared)
+                    {
+                        cleanup = shared;
+                    }
+                }
+            }
+
+            foreach (var member in members)
+            {
+                records[member.Id] = new PurgeCleanupRecord(member.Id, cleanup);
+            }
+        }
+
+        return records;
+    }
+
+    /// <summary>
+    /// The named cleanup of a directory other sessions still use: the removed sessions' named files minus the survivors'.
+    /// Null when nothing remains to remove or a survivor's replies could not be read.
+    /// </summary>
+    private async Task<WorkspaceContextCleanup?> SharedDirectoryCleanupAsync(
+        IReadOnlyList<SessionInfo> removed,
+        IReadOnlyList<string> files,
+        string directory,
+        IReadOnlyList<SessionInfo> survivors,
+        CancellationToken ct)
+    {
+        var survivorNamed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var survivor in survivors)
+        {
+            var text = await RepliesTextAsync(survivor.Id, ct).ConfigureAwait(false);
+            if (text is null)
+            {
+                return null;
+            }
+
+            foreach (var file in files)
+            {
+                if (WorkspaceArtifacts.IsNamed(text, file))
+                {
+                    survivorNamed.Add(file);
+                }
+            }
+        }
+
+        var removedNamed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var member in removed)
+        {
+            var text = await RepliesTextAsync(member.Id, ct).ConfigureAwait(false);
+            if (text is null)
+            {
+                continue;
+            }
+
+            foreach (var file in files)
+            {
+                if (WorkspaceArtifacts.IsNamed(text, file))
+                {
+                    removedNamed.Add(file);
+                }
+            }
+        }
+
+        var named = files.Where(file => removedNamed.Contains(file) && !survivorNamed.Contains(file)).ToArray();
+        return named.Length == 0 ? null : WorkspaceContextCleanup.Named(directory, named);
+    }
+
+    /// <summary>The session's assistant reply texts joined for path matching; null when the messages cannot be read.</summary>
+    private async Task<string?> RepliesTextAsync(string sessionId, CancellationToken ct)
+    {
+        try
+        {
+            var texts = await SessionReplyTexts.ReadAsync(store, sessionId, ct).ConfigureAwait(false);
+            return string.Join(' ', texts);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
+        {
+            AppLogs.Lifecycle.ZLogWarning($"could not read the replies of '{sessionId}' for its context cleanup: {exception.Message}");
+            return null;
+        }
     }
 
     /// <summary>
@@ -813,7 +933,7 @@ internal sealed class RemovalFlow(
     /// Every session of a project, removed ones included: a history row's descendants and a workspace's removed roots are
     /// only in the history read, and the purge cascades over all of them.
     /// </summary>
-    private async Task<IReadOnlyList<SessionInfo>> AllSessionsAsync(string projectId, CancellationToken ct)
+    private async Task<IReadOnlyList<SessionInfo>> AllSessionsAsync(string? projectId, CancellationToken ct)
     {
         var query = new SessionQuery { ProjectId = projectId };
         var live = await catalog.QueryAsync(query, ct).ConfigureAwait(false);

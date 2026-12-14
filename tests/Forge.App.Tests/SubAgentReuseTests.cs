@@ -260,8 +260,9 @@ public sealed class SubAgentReuseTests
         Assert.Equal(1, SubAgentAffinity.Score("修复徽标", SubAgentAffinity.Read("徽标旁边加个提示")));
         // One CJK character alone names nothing.
         Assert.Equal(0, SubAgentAffinity.Score("字", SubAgentAffinity.Read("字")));
-        // A verdict line says how a review ended, not what it was about: it never counts as topic evidence.
-        Assert.True(SubAgentAffinity.Read("**verdict**: approve").IsEmpty);
+        // A fenced json report says how a review ended, not what it was about: it never counts as topic evidence.
+        Assert.True(SubAgentAffinity.Read("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```").IsEmpty);
+        Assert.Equal(1, SubAgentAffinity.Score("fix the badge", SubAgentAffinity.Read("```json\n{\"verdict\":\"approve\"}\n```\nThe badge was fixed in SubAgentView.axaml.")));
     }
 
     [Fact]

@@ -1041,8 +1041,18 @@ public sealed partial class ReviewStore : IDisposable
         foreach (var finding in findings)
         {
             ArgumentNullException.ThrowIfNull(finding);
-            ArgumentException.ThrowIfNullOrWhiteSpace(finding.FilePath);
             ArgumentException.ThrowIfNullOrWhiteSpace(finding.Body);
+            if (finding.Kind == ReviewCommentKind.Review)
+            {
+                if (finding.Anchor is not null)
+                {
+                    throw new ArgumentException("A review-level finding carries no anchor.", nameof(findings));
+                }
+
+                continue;
+            }
+
+            ArgumentException.ThrowIfNullOrWhiteSpace(finding.FilePath);
             ArgumentOutOfRangeException.ThrowIfLessThan(finding.NewLineStart, 1);
             ArgumentOutOfRangeException.ThrowIfLessThan(finding.NewLineEnd ?? finding.NewLineStart, finding.NewLineStart);
         }
@@ -1055,9 +1065,9 @@ public sealed partial class ReviewStore : IDisposable
         command.CommandText = """
             INSERT INTO review_comments
                 (workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved,
-                 created_at, updated_at, sent_at, base_commit, anchor_json, author, severity, step_id, state, resolved_by)
+                 created_at, updated_at, sent_at, base_commit, anchor_json, author, severity, step_id, state, resolved_by, kind)
             VALUES ($workspace, $session, $file, $start, $end, $body, $sent, 0, $now, $now, $now, $base, $anchor,
-                    $reviewer, $severity, $step, $state, NULL)
+                    $reviewer, $severity, $step, $state, NULL, $kind)
             RETURNING id;
             """;
         command.Parameters.AddWithValue("$workspace", workspacePath);
@@ -1074,18 +1084,23 @@ public sealed partial class ReviewStore : IDisposable
         var anchor = command.Parameters.Add("$anchor", SqliteType.Text);
         var severity = command.Parameters.Add("$severity", SqliteType.Integer);
         var step = command.Parameters.Add("$step", SqliteType.Text);
+        var kind = command.Parameters.Add("$kind", SqliteType.Integer);
 
         var ids = new List<long>(findings.Count);
         foreach (var finding in findings)
         {
-            file.Value = finding.FilePath;
-            start.Value = finding.NewLineStart;
-            end.Value = finding.NewLineEnd ?? finding.NewLineStart;
+            var reviewLevel = finding.Kind == ReviewCommentKind.Review;
+            file.Value = reviewLevel ? string.Empty : finding.FilePath;
+            start.Value = reviewLevel ? 0 : finding.NewLineStart;
+            end.Value = reviewLevel ? 0 : finding.NewLineEnd ?? finding.NewLineStart;
             body.Value = finding.Body;
-            baseCommit.Value = (object?)finding.BaseCommit ?? DBNull.Value;
-            anchor.Value = finding.Anchor is null ? DBNull.Value : JsonSerializer.Serialize(finding.Anchor, WorkspaceJsonContext.Default.DiffAnchor);
+            baseCommit.Value = reviewLevel || finding.BaseCommit is null ? DBNull.Value : finding.BaseCommit;
+            anchor.Value = reviewLevel || finding.Anchor is null
+                ? DBNull.Value
+                : JsonSerializer.Serialize(finding.Anchor, WorkspaceJsonContext.Default.DiffAnchor);
             severity.Value = (int)finding.Severity;
             step.Value = finding.StepId is { } own ? own : stepId;
+            kind.Value = (int)finding.Kind;
             ids.Add(Convert.ToInt64(await command.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture));
         }
 

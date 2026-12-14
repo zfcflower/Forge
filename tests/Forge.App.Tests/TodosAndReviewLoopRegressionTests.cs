@@ -287,9 +287,8 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         reply.SetResult(
             """
             ```json
-            {"summary":"Adds unified review routing.","readingOrder":[{"path":"src/App.cs","why":"Core entry point"}],"findings":[]}
+            {"verdict":"approve","summary":"Adds unified review routing.","readingOrder":[{"path":"src/App.cs","why":"Core entry point"}],"findings":[]}
             ```
-            verdict: approve
             """);
 
         await ended.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
@@ -449,7 +448,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
             await openLoaded.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
         }
 
-        var row = Assert.Single(panel.OpenFiles.SelectMany(static g => g.Items));
+        var row = Assert.Single(panel.Files.SelectMany(static g => g.Open));
         Assert.True(row.CanBlock);
 
         await panel.BlockAsync(row.Id, ct);
@@ -655,7 +654,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         Assert.Null(sent.Commit);
         Assert.Contains("only what changed since reviewed snapshot T1", capturedPrompt, StringComparison.Ordinal);
 
-        reply.SetResult("verdict: approve");
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
         await settled.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
     }
 
@@ -702,7 +701,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         Assert.Null(requests[1].Base);
         Assert.Contains("RE-REVIEW BASE LOST", capturedPrompt, StringComparison.Ordinal);
 
-        reply.SetResult("verdict: approve");
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
         await settled.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
     }
 
@@ -791,7 +790,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         var first = await firstTask;
         Assert.Equal(ReviewRunStatus.Started, first.Status);
 
-        reply.SetResult("verdict: approve");
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
         await settled.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
     }
 

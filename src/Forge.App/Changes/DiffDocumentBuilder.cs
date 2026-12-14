@@ -151,6 +151,34 @@ internal sealed class DiffRowMap
     }
 
     /// <summary>
+    /// Finds the document line showing <paramref name="line"/> on one side of the diff: the new side counts context and added
+    /// rows, the base side counts context and removed rows (the rule the review panel's jump and a selection follow).
+    /// </summary>
+    public bool TryFindSideLine(int file, int line, bool baseSide, out int docLine)
+    {
+        docLine = 0;
+        if ((uint)file >= (uint)fileFirst.Length || fileFirst[file] < 0 || line < 1)
+        {
+            return false;
+        }
+
+        for (var i = fileFirst[file]; i <= fileLast[file]; i++)
+        {
+            ref readonly var row = ref rows[i];
+            var kind = baseSide ? DiffRowKind.Removed : DiffRowKind.Added;
+            var counted = row.Kind == DiffRowKind.Context || row.Kind == kind;
+            var number = baseSide ? row.OldLine : row.NewLine;
+            if (counted && number == line)
+            {
+                docLine = i + 1;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Maps document lines to the new-side range they cover. Fails when the span touches more than one file or hunk, or
     /// holds no new-side line (only removed lines, spacers or placeholders).
     /// </summary>

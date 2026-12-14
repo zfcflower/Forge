@@ -1,4 +1,5 @@
 using Forge.Abstractions;
+using Forge.App.Review;
 using Forge.Core.Tools;
 using Forge.Workspace;
 using CoreBlockingFinding = Forge.Core.Tools.BlockingReviewFinding;
@@ -41,8 +42,10 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ISessionStore sessi
     }
 
     /// <summary>
-    /// Stores one review's findings as review comments of the session (authored by the reviewer, already sent), leaving
-    /// out the ones that name no file.
+    /// Stores one review's findings as review comments of the session (authored by the reviewer, already sent). A finding
+    /// whose position can be confirmed in the worktree (a real file, a line inside it) is a line comment with a text anchor;
+    /// one without a path, without a line, or whose path/line does not exist there is stored as a review-level comment with
+    /// the same body and severity, so it still shows in the panel and still gates the step.
     /// </summary>
     public async Task RecordAsync(string sessionId, string stepId, IReadOnlyList<CoreFinding> findings, CancellationToken ct)
     {
@@ -52,42 +55,123 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ISessionStore sessi
             return;
         }
 
+        var workspace = await WorkspaceOfAsync(sessionId, ct).ConfigureAwait(false);
         var stored = new List<StoredFinding>(findings.Count);
         foreach (var finding in findings)
         {
-            // A finding that names no file is dropped here. A review comment is a file and a line (review_comments has no
-            // row without one), and inventing a file would put a row in front of a person that opens nothing. The reviewer's
-            // own text still carries such a finding - the review package and the tool result a turn reads are unchanged -
-            // so the trade taken is: it is reported, it is just not a row of its own and therefore does not gate the step.
-            if (string.IsNullOrWhiteSpace(finding.Path))
+            stored.Add(await ToStoredAsync(workspace, stepId, finding, ct).ConfigureAwait(false));
+        }
+
+        await reviews.AddFindingsAsync(workspace, sessionId, stepId, stored, ct).ConfigureAwait(false);
+    }
+
+    private const long MaxFindingFileBytes = 2 * 1024 * 1024;
+
+    private static async Task<StoredFinding> ToStoredAsync(string workspace, string stepId, CoreFinding finding, CancellationToken ct)
+    {
+        var severity = SeverityToStore(finding.Severity);
+        // Normalized the way every other path in the review store is: a model that writes `src\A.cs` or `./src/a.cs` would
+        // otherwise file a finding the panel groups under one spelling and the diff's file under another.
+        var path = NormalizePath(finding.Path ?? string.Empty);
+        if (path.Length > 0 && finding.StartLine is { } startLine)
+        {
+            var located = await LocateAsync(workspace, path, startLine, finding.EndLine, ct).ConfigureAwait(false);
+            if (located is { } location)
+            {
+                return new StoredFinding
+                {
+                    FilePath = path,
+                    NewLineStart = location.Start,
+                    NewLineEnd = location.End,
+                    Body = finding.Body,
+                    Severity = severity,
+                    StepId = stepId,
+                    Anchor = location.Anchor,
+                    Kind = ReviewCommentKind.Line,
+                };
+            }
+        }
+
+        return new StoredFinding
+        {
+            FilePath = string.Empty,
+            NewLineStart = 0,
+            NewLineEnd = 0,
+            Body = finding.Body,
+            Severity = severity,
+            StepId = stepId,
+            Kind = ReviewCommentKind.Review,
+        };
+    }
+
+    private sealed record LocatedFinding(int Start, int End, DiffAnchor Anchor);
+
+    /// <summary>
+    /// Confirms a finding's position in the worktree and builds its text anchor: null when the file cannot be read or the line
+    /// is past its end, which makes the caller store a review-level comment instead. Never throws for a missing or unreadable
+    /// path - that is an ordinary answer, not a failure.
+    /// </summary>
+    private static async Task<LocatedFinding?> LocateAsync(string workspace, string path, int startLine, int? endLine, CancellationToken ct)
+    {
+        try
+        {
+            var root = Path.GetFullPath(workspace);
+            var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+            var full = Path.GetFullPath(Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar)));
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!full.StartsWith(prefix, comparison))
+            {
+                return null;
+            }
+
+            var info = new FileInfo(full);
+            if (!info.Exists || info.Length > MaxFindingFileBytes)
+            {
+                return null;
+            }
+
+            var text = await File.ReadAllTextAsync(full, ct).ConfigureAwait(false);
+            var lines = SplitLines(text);
+            if (startLine > lines.Length)
+            {
+                return null;
+            }
+
+            var end = Math.Clamp(endLine ?? startLine, startLine, lines.Length);
+            var anchor = ReviewTextAnchors.Create(path, lines[(startLine - 1)..end], startLine);
+            return new LocatedFinding(startLine, end, anchor);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            // The path cannot be read as a text file: the caller records the finding as review-level instead of failing the review.
+            _ = exception;
+            return null;
+        }
+    }
+
+    private static string[] SplitLines(string text)
+    {
+        var lines = new List<string>();
+        var start = 0;
+        for (var index = 0; index < text.Length; index++)
+        {
+            var ch = text[index];
+            if (ch != '\r' && ch != '\n')
             {
                 continue;
             }
 
-            stored.Add(new StoredFinding
+            lines.Add(text[start..index]);
+            if (ch == '\r' && index + 1 < text.Length && text[index + 1] == '\n')
             {
-                // Normalized the way every other path in the review store is: a model that writes `src\A.cs` or `./src/a.cs`
-                // would otherwise file a finding the panel groups under one spelling and the diff's file under another, and the
-                // file-level "done" check (an Ordinal match) would miss it.
-                FilePath = NormalizePath(finding.Path),
+                index++;
+            }
 
-                // A finding that names a file but no line is filed on its first line: the row needs a positive line, and
-                // dropping it would silently unblock a step over a defect the reviewer did report.
-                NewLineStart = finding.StartLine ?? 1,
-                NewLineEnd = finding.EndLine,
-                Body = finding.Body,
-                Severity = SeverityToStore(finding.Severity),
-                StepId = stepId,
-            });
+            start = index + 1;
         }
 
-        if (stored.Count == 0)
-        {
-            return;
-        }
-
-        var workspace = await WorkspaceOfAsync(sessionId, ct).ConfigureAwait(false);
-        await reviews.AddFindingsAsync(workspace, sessionId, stepId, stored, ct).ConfigureAwait(false);
+        lines.Add(text[start..]);
+        return [.. lines];
     }
 
     /// <summary>

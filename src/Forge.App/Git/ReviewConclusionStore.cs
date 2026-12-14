@@ -71,6 +71,7 @@ internal sealed class ReviewConclusionStore(ReviewStore reviews) : IReviewConclu
         CoreOutcome.RequestChanges => StoredOutcome.RequestChanges,
         CoreOutcome.Stopped => StoredOutcome.Stopped,
         CoreOutcome.Failed => StoredOutcome.Failed,
+        CoreOutcome.ApproveBlocked => StoredOutcome.ApproveBlocked,
         _ => StoredOutcome.Unstructured,
     };
 
@@ -80,6 +81,7 @@ internal sealed class ReviewConclusionStore(ReviewStore reviews) : IReviewConclu
         StoredOutcome.RequestChanges => CoreOutcome.RequestChanges,
         StoredOutcome.Stopped => CoreOutcome.Stopped,
         StoredOutcome.Failed => CoreOutcome.Failed,
+        StoredOutcome.ApproveBlocked => CoreOutcome.ApproveBlocked,
         _ => CoreOutcome.Unstructured,
     };
 }

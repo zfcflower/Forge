@@ -8,7 +8,7 @@ namespace Forge.Workspace;
 /// </summary>
 public enum ReviewConclusionOutcome
 {
-    /// <summary>The reviewer answered without a verdict line: never an approval.</summary>
+    /// <summary>The reviewer's report block was missing or invalid: never an approval.</summary>
     Unstructured = 0,
 
     /// <summary>The reviewer approved.</summary>
@@ -22,6 +22,9 @@ public enum ReviewConclusionOutcome
 
     /// <summary>The review could not be started, or the reviewer returned no text.</summary>
     Failed = 4,
+
+    /// <summary>The reviewer approved while blocking/major findings of the step were still open: not settled.</summary>
+    ApproveBlocked = 5,
 }
 
 /// <summary>One recorded review of a session's change set, as the store read it back.</summary>

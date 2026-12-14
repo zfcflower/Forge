@@ -59,8 +59,8 @@ public sealed class SpawnReviewerRoutingTests
         Assert.False(result.IsError, result.Content);
         Assert.Equal(
             "Review started: Reviewer 'Reviewer-1' (session " + reviewer.SessionId
-            + ") is reading 1 file at 1111111 against 2222222. It runs in the background, so there is no verdict yet: its findings "
-            + "and the verdict line arrive later as a session-reply message in this conversation, and you can keep working meanwhile "
+            + ") is reading 1 file at 1111111 against 2222222. It runs in the background, so there is no verdict yet: its verdict, findings "
+            + "and guide arrive later as a session-reply message in this conversation, and you can keep working meanwhile "
             + "(subagent_stop 'Reviewer-1' ends it).",
             result.Content);
         Assert.DoesNotContain("still running, so there is no report yet", result.Content, StringComparison.Ordinal);
@@ -68,7 +68,7 @@ public sealed class SpawnReviewerRoutingTests
 
         // The reviewer answers: its verdict is parsed out of its text and its conclusion recorded, the way the pipeline does
         // for any review. A spawned branch review has no step, so the conclusion carries none.
-        reply.SetResult("verdict: approve\n\nThe change does what the task says.");
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"summary\":\"The change does what the task says.\",\"findings\":[]}\n```");
         var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
         Assert.Equal(SessionReplyStatus.Completed, delivery.Status);
         Assert.StartsWith("verdict: approve", delivery.Report, StringComparison.Ordinal);
@@ -158,7 +158,7 @@ public sealed class SpawnReviewerRoutingTests
         var reviewer = Assert.Single(scheduler.Instances);
         Assert.Equal(picked, reviewer.Definition.Model);
 
-        reply.SetResult("verdict: approve");
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
         await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
     }
 
@@ -184,7 +184,7 @@ public sealed class SpawnReviewerRoutingTests
         var context = new ToolContext(Session, "wd") { AgentId = "main" };
         var first = await runner.RunAsync(ReviewRunner.BranchReview(context, "main", NoOpAgentEventSink.Instance, intent: "review the badge"), ct);
         Assert.Equal(ReviewRunStatus.Started, first.Status);
-        reply.SetResult("verdict: approve");
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
         await delivered.WaitAsync(TimeSpan.FromMinutes(1), ct);
 
         // The settings page moves the Reviewer to another model: the next review reads it when it starts.
@@ -303,7 +303,7 @@ public sealed class SpawnReviewerRoutingTests
             ct);
         Assert.False(result.IsError, result.Content);
 
-        reply.SetResult("verdict: approve");
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
         await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
         Assert.Equal(0, probe.Calls);
     }

@@ -369,6 +369,7 @@ public sealed class WorkspaceRuleReviewTests : IDisposable
             (ReviewConclusionOutcome.RequestChanges, 2),
             (ReviewConclusionOutcome.Stopped, 3),
             (ReviewConclusionOutcome.Failed, 4),
+            (ReviewConclusionOutcome.ApproveBlocked, 5),
         ];
         foreach (var (outcome, stored) in known)
         {
@@ -402,7 +403,7 @@ public sealed class WorkspaceRuleReviewTests : IDisposable
             }
         }
 
-        Assert.Equal([0, 1, 2, 3, 4], storedValues);
+        Assert.Equal([0, 1, 2, 3, 4, 5], storedValues);
         Assert.Equal(
             known.Select(static pair => pair.Outcome).Reverse(),
             (await store.GetConclusionsAsync("session", ct)).Select(static conclusion => conclusion.Outcome));

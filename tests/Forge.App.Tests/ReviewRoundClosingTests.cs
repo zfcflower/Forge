@@ -327,7 +327,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
 
         // That review answers request changes, so the fix it reports is still worth its own review - and the claim was not spent
         // by the refusal above.
-        reply.SetResult("verdict: request changes\n\nThe badge is still wrong.");
+        reply.SetResult("```json\n{\"verdict\":\"request_changes\",\"summary\":\"The badge is still wrong.\",\"findings\":[{\"severity\":\"major\",\"body\":\"The badge is still wrong.\"}]}\n```");
         // The notice is what says the report was shaped, the pending mark dropped and the ledger written; yielding instead
         // would race the scheduler's own thread.
         await settled.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
@@ -515,7 +515,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Contains("still running", refused.Reason, StringComparison.Ordinal);
 
         // Once its report lands the pending mark is gone and a hand-made approval is accepted on the same content.
-        reply.SetResult("verdict: request changes\n\nThe badge is still wrong.");
+        reply.SetResult("```json\n{\"verdict\":\"request_changes\",\"summary\":\"The badge is still wrong.\",\"findings\":[{\"severity\":\"major\",\"body\":\"The badge is still wrong.\"}]}\n```");
         await settled.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
 
         var approved = await host.ApproveStepReviewAsync(Session, "wd", step.Id, ct);

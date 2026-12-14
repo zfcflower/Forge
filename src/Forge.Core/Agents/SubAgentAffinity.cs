@@ -279,21 +279,15 @@ internal static class SubAgentAffinity
     private static bool IsCjk(char value) =>
         value is (>= '\u2E80' and <= '\u9FFF') or (>= '\uAC00' and <= '\uD7AF') or (>= '\uF900' and <= '\uFAFF');
 
-    /// <summary>
-    /// Whether <paramref name="line"/> is a review's closing verdict: the word a verdict line starts with, after the list and
-    /// markdown markers a report may put in front of it.
-    /// </summary>
-    internal static bool IsVerdictLine(ReadOnlySpan<char> line)
+    /// <summary>Whether <paramref name="line"/> opens a fenced json block (the report's machine-readable part).</summary>
+    internal static bool IsJsonFence(ReadOnlySpan<char> line)
     {
         var trimmed = line.TrimStart();
-        // Whitespace rides along with the markers: a report says "- **verdict: approve**" as often as it says "verdict: approve".
-        while (!trimmed.IsEmpty && (trimmed[0] is '-' or '*' or '#' or '>' or '_' or '`' or '"' or '\'' or '|' or ' ' or '\t'))
-        {
-            trimmed = trimmed[1..];
-        }
-
-        return trimmed.StartsWith("verdict", StringComparison.OrdinalIgnoreCase);
+        return trimmed.StartsWith("```json", StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>Whether <paramref name="line"/> closes a fenced block.</summary>
+    internal static bool IsFenceClose(ReadOnlySpan<char> line) => line.TrimStart().StartsWith("```", StringComparison.Ordinal);
 
     private static bool IsDotted(ReadOnlySpan<char> word)
     {
@@ -312,19 +306,31 @@ internal sealed class AffinityEvidence
     internal bool IsEmpty => Paths.Count == 0 && Terms.Count == 0;
 
     /// <summary>
-    /// Adds one piece of text to this side of the comparison, line by line: a verdict line is skipped, because it says how a
-    /// review ended rather than what the review was about, and a later review must be continued for the change it reads - never
-    /// for the word "approve" in an earlier report.
+    /// Adds one piece of text to this side of the comparison, line by line: a fenced <c>json</c> block (a review's
+    /// machine-readable report) is skipped, because it says how a review ended rather than what the review was about, and a
+    /// later review must be continued for the change it reads - never for the word "approve" in an earlier report.
     /// </summary>
     internal void Add(string text) => Add(text.AsSpan());
 
     internal void Add(ReadOnlySpan<char> remaining)
     {
+        var inJson = false;
         while (!remaining.IsEmpty)
         {
             var newline = remaining.IndexOf('\n');
             var line = newline < 0 ? remaining : remaining[..newline];
-            if (!SubAgentAffinity.IsVerdictLine(line))
+            if (inJson)
+            {
+                if (SubAgentAffinity.IsFenceClose(line))
+                {
+                    inJson = false;
+                }
+            }
+            else if (SubAgentAffinity.IsJsonFence(line))
+            {
+                inJson = true;
+            }
+            else
             {
                 SubAgentAffinity.Read(line, this);
             }

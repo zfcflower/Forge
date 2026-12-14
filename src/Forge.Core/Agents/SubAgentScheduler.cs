@@ -840,7 +840,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
                 // The tool that started this child could not say what its report should read: the child's own text still gets
-                // delivered, so a review never disappears because its verdict line could not be read.
+                // delivered, so a review never disappears because its report block could not be read.
                 ForgeLog.Warn("sub-agent", $"the report of background sub-agent '{instance.Id}' could not be shaped: {exception.Message}");
             }
         }

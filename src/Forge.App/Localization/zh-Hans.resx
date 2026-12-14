@@ -3248,19 +3248,29 @@
   <data name="review.panel.answer.tip" feature="inspector" xml:space="preserve">
     <value>已经在会话里回答过；交回给 agent 按你的回答重新判断</value>
   </data>
-  <data name="review.panel.selectAll" feature="inspector" xml:space="preserve">
-    <value>全选</value>
-    <comment>The box of one review section: it ticks that section only, never the other two.</comment>
-  </data>
   <data name="review.panel.sendSelected" feature="inspector" xml:space="preserve">
     <value>发送所选 {0}</value>
   </data>
   <data name="review.panel.deleteSelected" feature="inspector" xml:space="preserve">
     <value>删除所选 {0}</value>
   </data>
-  <data name="review.panel.sendAll" feature="inspector" xml:space="preserve">
-    <value>发送全部</value>
-    <comment>The whole-section item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
+  <data name="review.panel.sendAllCount" feature="inspector" xml:space="preserve">
+    <value>发送全部 {0}</value>
+  </data>
+  <data name="review.panel.selectedCount" feature="inspector" xml:space="preserve">
+    <value>已选 {0}</value>
+  </data>
+  <data name="review.panel.fileCounts" feature="inspector" xml:space="preserve">
+    <value>草稿 {0} · 未解决 {1} · 已解决 {2}</value>
+  </data>
+  <data name="review.panel.openInCode" feature="inspector" xml:space="preserve">
+    <value>在代码中打开</value>
+  </data>
+  <data name="review.panel.loading" feature="inspector" xml:space="preserve">
+    <value>正在读取…</value>
+  </data>
+  <data name="review.panel.loadFailed" feature="inspector" xml:space="preserve">
+    <value>读取失败，点这里重试</value>
   </data>
   <data name="review.more" feature="inspector" xml:space="preserve">
     <value>更多动作</value>
@@ -3307,6 +3317,9 @@
   </data>
   <data name="review.completed.nothing" feature="inspector" xml:space="preserve">
     <value>没有可评审的改动</value>
+  </data>
+  <data name="review.completed.blocked" feature="inspector" xml:space="preserve">
+    <value>通过，但仍有未关闭的评审意见（未定论）</value>
   </data>
   <data name="review.panel.completeRound" feature="inspector" xml:space="preserve">
     <value>完成本轮</value>
@@ -3404,7 +3417,7 @@
     <comment>Closes the overall comment editor and drops what was typed.</comment>
   </data>
   <data name="review.panel.empty" feature="inspector" xml:space="preserve">
-    <value>这个会话还没有评审意见</value>
+    <value>还没有评审评论。在文件或 diff 中选择若干行，然后点击评论图标。</value>
   </data>
   <data name="review.panel.blockingCount.other" feature="inspector" xml:space="preserve">
     <value>{0} 条阻塞</value>

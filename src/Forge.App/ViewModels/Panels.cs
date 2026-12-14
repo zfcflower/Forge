@@ -3087,18 +3087,30 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
 // ---------------------------------------------------------------- review
 
 /// <summary>
-/// One review comment row. The line label, the status and the meta line are formatted when they are read, so the row follows
-/// the language without subscribing to <see cref="Loc.LanguageChanged"/> itself; the body and the agent's answer are text
-/// somebody wrote and are never translated.
+/// Where a review row, a file head or a guide step opens: a workspace-relative file, the line range the comment is about (0
+/// when the target is only the file), the side of the diff (a base-side comment opens the changes diff at its old-side line), a
+/// region comment (no lines: the rich preview owns the position) and the comment to focus when the destination shows it. The
+/// panel hands this to the shell and never knows which editor or tab opens it.
+/// </summary>
+internal sealed record ReviewOpenTarget(
+    string Path,
+    int StartLine,
+    int EndLine,
+    ReviewCommentSide Side,
+    bool IsRegion,
+    long? CommentId);
+
+/// <summary>
+/// One review comment row. The position and the status are formatted when they are read, so the row follows the language
+/// without subscribing to <see cref="Loc.LanguageChanged"/> itself; the body and the agent's answer are text somebody wrote
+/// and are never translated.
 /// <para>What the row offers is decided by the store's own facts - who wrote the comment, how heavy it is and what state it
 /// waits in - and every action writes through the panel's store and stops there: the change event the write raises is what
-/// refreshes the panel. A draft is not one of the decision rows: it was never given to the agent, so it offers the three things
-/// only its own message can do - send it, open the code it is about, delete it - and none of the answers a sent comment waits
-/// for. The three plain actions (resolve, dismiss, downgrade) are offered only while a sent comment waits for nothing in
-/// particular, and a disputed or awaiting one offers the decision it waits for instead - two ways forward on one row would be
-/// two answers to the same question.</para>
-/// <para>A row is checked only where the panel has a batch for it: a draft (send, delete) or a closed comment (archive). The
-/// tick itself is kept by the panel as an id, so a refresh, which rebuilds every row, does not lose it.</para>
+/// refreshes the panel. A draft offers the three things only its own message can do (send it, open the code it is about,
+/// delete it) and none of the answers a sent comment waits for. The three plain actions (resolve, dismiss, downgrade) are
+/// offered only while a sent comment waits for nothing in particular; a disputed or awaiting one offers the decision it waits
+/// for instead. The row draws its body first, then the meta line (author and weight), its position and its state, so the
+/// comment itself is what the reader scans.</para>
 /// </summary>
 internal sealed class ReviewEntryViewModel : ObservableObject
 {
@@ -3107,6 +3119,7 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     private readonly int lineStart;
     private readonly int lineEnd;
     private bool isSelected;
+    private int ordinal;
 
     public ReviewEntryViewModel(ReviewPanelViewModel panel, ReviewComment comment, bool isSelected)
     {
@@ -3117,7 +3130,7 @@ internal sealed class ReviewEntryViewModel : ObservableObject
         this.isSelected = isSelected;
         lineStart = comment.NewLineStart;
         lineEnd = comment.NewLineEnd;
-        OpenCommand = new RelayCommand(() => panel.Open(this));
+        OpenCommand = new RelayCommand(() => panel.Open(this), () => CanOpen);
         SendCommand = new AsyncRelayCommand(ct => panel.SendDraftsAsync([Id], ct), () => IsDraft);
         DeleteCommand = new AsyncRelayCommand(ct => panel.DeleteDraftsAsync([Id], ct), () => IsDraft);
         ResolveCommand = new AsyncRelayCommand(ct => panel.ResolveAsync(Id, ct), () => CanResolve);
@@ -3135,15 +3148,11 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     /// <summary>The file as stored; empty for a review-level comment, which is about no file.</summary>
     public string Path => comment.FilePath;
 
-    /// <summary>The file, or the word that stands in for it when the comment is about the review as a whole.</summary>
-    public string PathLabel => comment.FilePath.Length > 0 ? comment.FilePath : InspectorStrings.ReviewPanelReviewLevel;
-
     /// <summary>The comment is about the review, not a line: it is stored with no file, no lines and no anchor.</summary>
     public bool IsReviewLevel => comment.IsReviewLevel;
 
     /// <summary>The comment points at a region of a rich file rather than at lines, so its position is geometry and its anchor a hash.</summary>
     public bool IsRegion => comment.IsRegion;
-
 
     /// <summary>The comment is about the base side of the diff, so its line numbers count the base commit's lines.</summary>
     public bool IsBaseSide => comment.Side == ReviewCommentSide.Base;
@@ -3179,7 +3188,7 @@ internal sealed class ReviewEntryViewModel : ObservableObject
 
     /// <summary>
     /// The hash of the file's current bytes, for a region comment: the panel is given the same answer the preview computes, so
-    /// "outdated" means the same thing in both places. Null for every other comment, which has lines to be re-anchored instead.
+    /// "outdated" means the same thing in both places. Null for every other comment, which have lines to be re-anchored instead.
     /// </summary>
     internal string? CurrentHash
     {
@@ -3206,10 +3215,11 @@ internal sealed class ReviewEntryViewModel : ObservableObject
 
     public string Body => comment.Body;
 
-    public string Status => InspectorStrings.ReviewStatusLine(comment.IsResolved, comment.Status == ReviewCommentStatus.Sent);
+    /// <summary>"草稿" / "未解决" / "待裁决" / "待回答" / "已解决" / "已驳回": the one state word the row carries.</summary>
+    public string Status => InspectorStrings.ReviewPanelRowStatus(comment.Status == ReviewCommentStatus.Draft, comment.IsResolved, comment.State);
 
-    /// <summary>"我 · 严重" / "Me · Major": who wrote the comment, how heavy it is and what it waits for; always at least the author.</summary>
-    public string Meta => InspectorStrings.ReviewPanelMetaLine(Author, Severity, State);
+    /// <summary>"我 · 严重" / "Me · Major": who wrote the comment and how heavy it is; a note adds no weight word.</summary>
+    public string Meta => InspectorStrings.ReviewPanelRowMeta(Author, Severity);
 
     /// <summary>The agent's answer (apply, push back or a clarifying question); empty until it has answered.</summary>
     public string Reply => InspectorStrings.ReviewReplyLine(comment.ReplyVerdict, comment.ReplyText);
@@ -3227,21 +3237,26 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     /// <summary>Still to be dealt with: not resolved and not dismissed (the store's one definition).</summary>
     public bool IsOpen => comment.IsOpen;
 
-    /// <summary>Never given to the agent: the panel's first section, and the only rows it sends.</summary>
+    /// <summary>Never given to the agent: the panel's first subsection, and the only rows it sends.</summary>
     public bool IsDraft => comment.Status == ReviewCommentStatus.Draft;
 
     /// <summary>Done with: resolved by somebody or dismissed by the user. The archive batch is the only action left on it.</summary>
     public bool IsClosed => !IsDraft && !comment.IsOpen;
 
-    /// <summary>Whether the row carries a tick at all: the two sections that have a batch are the drafts and the closed ones.</summary>
+    /// <summary>Whether the row carries a tick at all: a draft (to send or delete) or a closed comment (to archive).</summary>
     public bool IsSelectable => IsDraft || IsClosed;
 
     /// <summary>A review-level comment is about no file, so there is nothing to open for it.</summary>
     public bool CanOpen => comment.FilePath.Length > 0;
 
+    /// <summary>"1.", "2.": where a draft sits in its file's draft subsection; empty for every other row.</summary>
+    public string OrdinalText => IsDraft && ordinal > 0 ? ordinal.ToString(CultureInfo.InvariantCulture) + "." : string.Empty;
+
+    public bool HasOrdinal => OrdinalText.Length > 0;
+
     /// <summary>
     /// Sent and waiting for no decision of the user's: the three plain actions apply to this one. A draft is not here because
-    /// it was never given to the agent - its only actions live in the panel's draft section (send, edit, delete).
+    /// it was never given to the agent - its only actions live in the row's own menu (send, edit, delete).
     /// </summary>
     private bool IsPlain =>
         comment.IsOpen && comment.Status == ReviewCommentStatus.Sent && comment.State == ReviewCommentState.None;
@@ -3259,9 +3274,7 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     /// finding block — including overall, region, or comments created before a step started (<c>BlockAsync</c> binds the
     /// current in-progress step before raising severity).
     /// </summary>
-    public bool CanBlock =>
-        IsPlain && comment.Severity is ReviewSeverity.Note or ReviewSeverity.Minor;
-
+    public bool CanBlock => IsPlain && comment.Severity is ReviewSeverity.Note or ReviewSeverity.Minor;
 
     /// <summary>The agent pushed back and the user has to say whether the push back stands.</summary>
     public bool CanAdjudicate => comment.IsOpen && comment.State == ReviewCommentState.Disputed;
@@ -3293,6 +3306,9 @@ internal sealed class ReviewEntryViewModel : ObservableObject
         }
     }
 
+    /// <summary>Where the row opens: its file, its line range or region, its side and its own id so the destination can focus it.</summary>
+    internal ReviewOpenTarget Target => new(Path, lineStart, lineEnd, comment.Side, IsRegion, Id);
+
     public RelayCommand OpenCommand { get; }
 
     public AsyncRelayCommand SendCommand { get; }
@@ -3313,13 +3329,20 @@ internal sealed class ReviewEntryViewModel : ObservableObject
 
     public AsyncRelayCommand AnswerCommand { get; }
 
-    /// <summary>Sets the tick without telling the panel: the panel's own 全选 writes a whole section and notifies once.</summary>
+    /// <summary>Sets the tick without telling the panel (a bulk selection); the panel notifies once.</summary>
     internal void SetSelected(bool value) => Set(ref isSelected, value);
+
+    /// <summary>Numbers a draft inside its file: "1.", "2.", ...; other rows ignore it.</summary>
+    internal void SetOrdinal(int value)
+    {
+        ordinal = value;
+        OnPropertyChanged(nameof(OrdinalText));
+        OnPropertyChanged(nameof(HasOrdinal));
+    }
 
     /// <summary>Re-reads the localized texts after a language switch; the panel calls this for every row.</summary>
     internal void RefreshText()
     {
-        OnPropertyChanged(nameof(PathLabel));
         OnPropertyChanged(nameof(Line));
         OnPropertyChanged(nameof(Status));
         OnPropertyChanged(nameof(Meta));
@@ -3328,26 +3351,21 @@ internal sealed class ReviewEntryViewModel : ObservableObject
 }
 
 /// <summary>
-/// The unresolved comments of one file: the path as the group's heading, how many blocking comments the file still holds (zero
-/// hides the badge) and the rows themselves. A review-level comment is about no file, so it lands in the group whose heading is
-/// a word instead of a path and which offers no jump into a file.
-/// </summary>
-/// <summary>
 /// One step of the reviewer's suggested reading order: which file to open and the reviewer's one line saying why a reader
-/// should start there. Guidance, not a finding - clicking it opens the file in the changes view, where the review lives.
+/// should start there. Guidance, not a finding - clicking it opens the file in the code editor.
 /// </summary>
 internal sealed class ReviewGuideStepViewModel : ObservableObject
 {
-    private readonly Action<string> open;
+    private readonly Action<ReviewOpenTarget> open;
 
-    public ReviewGuideStepViewModel(int position, string path, string why, Action<string> open)
+    public ReviewGuideStepViewModel(int position, string path, string why, Action<ReviewOpenTarget> open)
     {
         ArgumentNullException.ThrowIfNull(open);
         Position = position;
         Path = path;
         Why = why;
         this.open = open;
-        OpenCommand = new RelayCommand(() => this.open(Path));
+        OpenCommand = new RelayCommand(() => this.open(new ReviewOpenTarget(Path, 0, 0, ReviewCommentSide.Worktree, false, null)));
     }
 
     /// <summary>Where this step sits in the order, from 1.</summary>
@@ -3359,31 +3377,59 @@ internal sealed class ReviewGuideStepViewModel : ObservableObject
     /// <summary>The reviewer's one line: why a reader should start here.</summary>
     public string Why { get; }
 
-    /// <summary>Opens the file in the changes view.</summary>
+    /// <summary>Opens the file in the code editor.</summary>
     public RelayCommand OpenCommand { get; }
 }
 
+/// <summary>
+/// One file of the review panel: its heading (path or "评审整体", the blocking count it still holds, its draft/unresolved/resolved
+/// counts and its own "done") and, when expanded, its three subsections of rows. Every comment of one file - draft, open and
+/// closed - lives here, so a file is read top to bottom in one place; a review-level comment has no file and is its own group
+/// whose heading is a word and which opens nothing.
+/// </summary>
 internal sealed class ReviewFileGroupViewModel : ObservableObject
 {
+    private readonly ReviewPanelViewModel panel;
     private readonly int blockingCount;
+    private bool isExpanded;
 
     public ReviewFileGroupViewModel(
+        ReviewPanelViewModel panel,
         string path,
         int blockingCount,
-        IEnumerable<ReviewEntryViewModel> items,
-        Action<ReviewFileGroupViewModel> open,
-        Action<ReviewFileGroupViewModel>? finish = null)
+        IReadOnlyList<ReviewEntryViewModel> drafts,
+        IReadOnlyList<ReviewEntryViewModel> open,
+        IReadOnlyList<ReviewEntryViewModel> resolved,
+        bool isExpanded,
+        Action<ReviewFileGroupViewModel>? finish)
     {
-        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(panel);
+        ArgumentNullException.ThrowIfNull(drafts);
         ArgumentNullException.ThrowIfNull(open);
+        ArgumentNullException.ThrowIfNull(resolved);
+        this.panel = panel;
         Path = path;
         this.blockingCount = blockingCount;
-        foreach (var item in items)
+        this.isExpanded = isExpanded;
+        var ordinal = 0;
+        foreach (var item in drafts)
         {
-            Items.Add(item);
+            item.SetOrdinal(++ordinal);
+            Drafts.Add(item);
         }
 
-        OpenCommand = new RelayCommand(() => open(this));
+        foreach (var item in open)
+        {
+            Open.Add(item);
+        }
+
+        foreach (var item in resolved)
+        {
+            Resolved.Add(item);
+        }
+
+        ToggleCommand = new RelayCommand(() => IsExpanded = !IsExpanded);
+        OpenCommand = new RelayCommand(() => panel.Open(this));
         FinishCommand = finish is null
             ? null
             : new AsyncRelayCommand(ct => { finish(this); return Task.CompletedTask; }, () => true);
@@ -3392,23 +3438,58 @@ internal sealed class ReviewFileGroupViewModel : ObservableObject
     /// <summary>The file's path as stored, or empty for the group of review-level comments.</summary>
     public string Path { get; }
 
-    public ObservableCollection<ReviewEntryViewModel> Items { get; } = [];
+    /// <summary>The path, or the word that stands in for it when the comments are about the review as a whole.</summary>
+    public string Title => Path.Length > 0 ? Path : InspectorStrings.ReviewPanelReviewLevel;
 
     /// <summary>Whether the heading opens anything: a review-level group has no file to open.</summary>
     public bool CanOpen => Path.Length > 0;
+
+    public ObservableCollection<ReviewEntryViewModel> Drafts { get; } = [];
+
+    public ObservableCollection<ReviewEntryViewModel> Open { get; } = [];
+
+    public ObservableCollection<ReviewEntryViewModel> Resolved { get; } = [];
+
+    public int DraftCount => Drafts.Count;
+
+    public int OpenCount => Open.Count;
+
+    public int ResolvedCount => Resolved.Count;
+
+    public bool HasDrafts => Drafts.Count > 0;
+
+    public bool HasOpen => Open.Count > 0;
+
+    public bool HasResolved => Resolved.Count > 0;
 
     /// <summary>Whether this file still holds something that gates its step; a count of zero draws no badge at all.</summary>
     public bool HasBlocking => blockingCount > 0;
 
     public int BlockingCount => blockingCount;
 
-    /// <summary>The path, or the word that stands in for it when the comments are about the review as a whole.</summary>
-    public string Title => Path.Length > 0 ? Path : InspectorStrings.ReviewPanelReviewLevel;
-
     /// <summary>"3 条阻塞" / "3 blocking": how many blocking comments this file still holds.</summary>
     public string BlockingLabel => HasBlocking ? InspectorStrings.ReviewPanelBlockingCount(blockingCount) : string.Empty;
 
-    /// <summary>Opens the file; the panel turns it into the changes view of that path.</summary>
+    /// <summary>"草稿 1 · 未解决 1 · 已解决 2": the file's rows by subsection, so the collapsed heading still says what is inside.</summary>
+    public string CountsText => InspectorStrings.ReviewPanelFileCounts(DraftCount, OpenCount, ResolvedCount);
+
+    /// <summary>Whether the subsections are shown; folded by the reader and remembered across refreshes by path.</summary>
+    public bool IsExpanded
+    {
+        get => isExpanded;
+        set
+        {
+            if (Set(ref isExpanded, value))
+            {
+                panel.GroupExpansionChanged(this);
+            }
+        }
+    }
+
+    /// <summary>Folds or unfolds the file's subsections.</summary>
+    public RelayCommand ToggleCommand { get; }
+
+    /// <summary>Opens the file (at the first comment's anchor when it has one; the panel turns it into a shell jump).</summary>
     public RelayCommand OpenCommand { get; }
 
     /// <summary>
@@ -3426,6 +3507,21 @@ internal sealed class ReviewFileGroupViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(BlockingLabel));
+        OnPropertyChanged(nameof(CountsText));
+        foreach (var row in Drafts)
+        {
+            row.RefreshText();
+        }
+
+        foreach (var row in Open)
+        {
+            row.RefreshText();
+        }
+
+        foreach (var row in Resolved)
+        {
+            row.RefreshText();
+        }
     }
 }
 
@@ -3492,13 +3588,12 @@ internal sealed record StepReviewSeam(
 }
 
 /// <summary>
-/// Review comments of the active tab's session, in the three sections the user works through them in: the drafts (nothing has
-/// been given to the agent yet, so they can still be sent, opened and deleted), the unresolved ones (each carries the one
-/// decision its state waits for, grouped under the file it is about) and the closed ones (a record, which can be filed away).
-/// A comment belongs to the session that wrote it, so the sessions sharing one worktree each read only their own.
-/// <para>The ticks of a section are kept as comment ids, not as row objects: a refresh rebuilds every row, because the store is
-/// the only truth, and a selection that lived on the rows would be gone after the first write of another overlay. A batch
-/// writes through <see cref="ReviewSender"/>, the store or one of its batch calls and stops there - the change event the write
+/// Review comments of the active tab's session, grouped by file the way a reader walks them: every file has its heading
+/// (blocking count, the three counts, its own "done") and, when expanded, its drafts, unresolved and closed rows. A comment
+/// belongs to the session that wrote it, so the sessions sharing one worktree each read only their own.
+/// <para>Ticks are kept as comment ids, not as row objects: a refresh rebuilds every row, because the store is the only truth,
+/// and a selection that lived on the rows would be gone after the first write of another overlay. The action bar's batches
+/// write through <see cref="ReviewSender"/>, the store or one of its batch calls and stop there - the change event the write
 /// raises is the panel's one refresh path, and a refresh of its own would read the same rows twice. What a batch did goes into
 /// the status line, which a refresh does not clear: it stays until the next action or another session.</para>
 /// </summary>
@@ -3508,36 +3603,25 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     private const string UserResolver = "user";
 
     private readonly ReviewStore store;
-    private readonly Action<string> openChange;
+    private readonly Action<ReviewOpenTarget> openTarget;
     private readonly Func<ReviewServices?> services;
-
-    /// <summary>
-    /// The review panel's "review all steps": where this session's plan is read and the one entry that starts a step review
-    /// without a turn. Null when the panel was built without it (a test, a window with no runtime), and the button is then not
-    /// drawn instead of failing on every press.
-    /// </summary>
     private readonly StepReviewSeam? stepReviews;
-
-    /// <summary>
-    /// The changes view's own file list, when the window has one: the fingerprint a file's "done" mark is stored against, and the
-    /// files the review is about. Null when there is no changes document (a test), and the per-file "done" is then not drawn -
-    /// a fingerprint invented here would write a mark the changes view could never match.
-    /// </summary>
     private readonly FileReviewSeam? fileReview;
 
-    /// <summary>The drafts the user ticked, by id; the rows of that section are rebuilt on every refresh.</summary>
+    /// <summary>The drafts the user ticked, by id; the rows of that subsection are rebuilt on every refresh.</summary>
     private readonly HashSet<long> selectedDrafts = [];
 
-    /// <summary>The closed comments the user ticked, by id; kept apart from the drafts so one 全选 cannot move the other.</summary>
+    /// <summary>The closed comments the user ticked, by id; kept apart from the drafts so one batch never mixes them.</summary>
     private readonly HashSet<long> selectedClosed = [];
+
+    /// <summary>The files the reader folded, by path; an untouched file starts expanded and the fold survives a refresh.</summary>
+    private readonly HashSet<string> collapsedPaths = new(StringComparer.Ordinal);
 
     private PanelContext context = PanelContext.Empty;
     private LocText? receipt;
-
-    /// <summary>Whether the status line's current text is a failure, which the next successful read withdraws.</summary>
     private bool receiptIsFailure;
 
-    /// <summary>Whether the inline editor of an overall comment (the unresolved section's「整体评论…」) is open.</summary>
+    /// <summary>Whether the inline editor of an overall comment is open.</summary>
     private bool writingOverall;
 
     /// <summary>What is typed in that editor; empty until somebody writes something.</summary>
@@ -3550,6 +3634,8 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     /// </summary>
     private bool busy;
 
+    private bool isLoading;
+    private LocText? loadError;
     private int draftCount;
     private int openCount;
     private int closedCount;
@@ -3563,16 +3649,16 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
 
     public ReviewPanelViewModel(
         ReviewStore store,
-        Action<string> openChange,
+        Action<ReviewOpenTarget> openTarget,
         Func<ReviewServices?> services,
         StepReviewSeam? stepReviews = null,
         FileReviewSeam? fileReview = null)
     {
         ArgumentNullException.ThrowIfNull(store);
-        ArgumentNullException.ThrowIfNull(openChange);
+        ArgumentNullException.ThrowIfNull(openTarget);
         ArgumentNullException.ThrowIfNull(services);
         this.store = store;
-        this.openChange = openChange;
+        this.openTarget = openTarget;
         this.services = services;
         this.stepReviews = stepReviews;
         this.fileReview = fileReview;
@@ -3589,7 +3675,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             () => !busy && selectedDrafts.Count > 0 && context.HasSession,
             Report);
         SendAllCommand = new AsyncRelayCommand(
-            ct => SendDraftsAsync(Drafts.Select(static row => row.Id).ToArray(), ct),
+            ct => SendDraftsAsync([.. AllDrafts()], ct),
             () => !busy && draftCount > 0,
             Report);
         ArchiveSelectedCommand = new AsyncRelayCommand(
@@ -3608,14 +3694,8 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         Loc.Instance.LanguageChanged += OnLanguageChanged;
     }
 
-    /// <summary>The first section, and the only one with a message to send: everything the agent has not been given yet.</summary>
-    public ObservableCollection<ReviewEntryViewModel> Drafts { get; } = [];
-
-    /// <summary>The second section, one group per file: the comments somebody still has to answer.</summary>
-    public ObservableCollection<ReviewFileGroupViewModel> OpenFiles { get; } = [];
-
-    /// <summary>The third section: the record of what was dealt with, which the user can file away.</summary>
-    public ObservableCollection<ReviewEntryViewModel> Resolved { get; } = [];
+    /// <summary>The file-grouped list: one group per file (and one for the review-level comments), sorted by path.</summary>
+    public ObservableCollection<ReviewFileGroupViewModel> Files { get; } = [];
 
     public AsyncRelayCommand RefreshCommand { get; }
 
@@ -3625,7 +3705,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     /// <summary>Deletes the ticked drafts; only a draft can go, so nothing the agent was given is lost.</summary>
     public AsyncRelayCommand DeleteSelectedCommand { get; }
 
-    /// <summary>Sends every draft of the session, ticked or not: the whole section in one go.</summary>
+    /// <summary>Sends every draft of the session, ticked or not: the whole list in one go.</summary>
     public AsyncRelayCommand SendAllCommand { get; }
 
     /// <summary>Files away the ticked closed comments (the store archives only a resolved or dismissed row).</summary>
@@ -3718,7 +3798,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     /// <summary>Opens the inline editor below the overall-comment button; nothing is written until one of its buttons is pressed.</summary>
     public RelayCommand OpenOverallCommentCommand { get; }
 
-    /// <summary>"保存草稿": stores the comment as a draft, where the drafts section picks it up like any other draft.</summary>
+    /// <summary>"保存草稿": stores the comment as a draft, where the drafts subsection picks it up like any other draft.</summary>
     public AsyncRelayCommand SaveOverallCommentCommand { get; }
 
     /// <summary>"发送": stores the comment and delivers it through <see cref="ReviewSender"/> in one press.</summary>
@@ -3729,10 +3809,12 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
 
     public int DraftCount => draftCount;
 
-    /// <summary>How many comments the second section holds; the groups it is spread over are its files.</summary>
+    /// <summary>How many rows sit in the open subsections; the groups they are spread over are its files.</summary>
     public int OpenCount => openCount;
 
     public int ResolvedCount => closedCount;
+
+    public int TotalCount => draftCount + openCount + closedCount;
 
     public bool HasDrafts => draftCount > 0;
 
@@ -3740,12 +3822,20 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
 
     public bool HasResolved => closedCount > 0;
 
-    /// <summary>An open session with nothing in it: the panel says so instead of drawing three empty sections.</summary>
-    public bool IsEmpty => context.HasSession && draftCount == 0 && openCount == 0 && closedCount == 0;
+    /// <summary>An open session with nothing in it: the panel says so instead of drawing an empty list.</summary>
+    public bool IsEmpty => context.HasSession && TotalCount == 0 && !isLoading && loadError is null;
+
+    /// <summary>No rows yet and a read in flight: a caption rather than an empty list that would read as "no comments".</summary>
+    public bool ShowsLoading => isLoading && TotalCount == 0;
+
+    /// <summary>No rows and the read failed: the only place the reason and the retry reach the user.</summary>
+    public bool ShowLoadFailure => loadError is { IsEmpty: false } && TotalCount == 0;
+
+    public string LoadFailureText => loadError?.Resolve() ?? string.Empty;
 
     /// <summary>
     /// "已发送 2 个文件 · 1 个文件未发出：a.cs（已撤回）" after a batch, "没有打开的会话" without a session, and empty the rest of
-    /// the time - the three section heads carry their own counts.
+    /// the time - the file heads carry their own counts.
     /// </summary>
     public string Summary => StatusText().Resolve();
 
@@ -3759,19 +3849,20 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     /// <summary>"归档所选 2" / "Archive 2 selected".</summary>
     public string ArchiveSelectedLabel => InspectorStrings.ReviewPanelArchiveSelected(selectedClosed.Count);
 
-    /// <summary>The section's 全选: the drafts only, never the other sections' ticks.</summary>
-    public bool AllDraftsSelected
-    {
-        get => draftCount > 0 && Drafts.All(static row => row.IsSelected);
-        set => SetAll(Drafts, selectedDrafts, value);
-    }
+    /// <summary>"发送全部 3" / "Send all 3".</summary>
+    public string SendAllLabel => InspectorStrings.ReviewPanelSendAllCount(draftCount);
 
-    /// <summary>The closed section's 全选; a closed comment is never sent, only archived.</summary>
-    public bool AllResolvedSelected
-    {
-        get => closedCount > 0 && Resolved.All(static row => row.IsSelected);
-        set => SetAll(Resolved, selectedClosed, value);
-    }
+    /// <summary>"已选 2" / "2 selected": how many rows the two batches would take.</summary>
+    public string SelectionLabel => InspectorStrings.ReviewPanelSelectedCount(selectedDrafts.Count + selectedClosed.Count);
+
+    public bool HasSelection => selectedDrafts.Count > 0 || selectedClosed.Count > 0;
+
+    public bool HasSelectedDrafts => selectedDrafts.Count > 0;
+
+    public bool HasSelectedClosed => selectedClosed.Count > 0;
+
+    /// <summary>Whether the bottom action bar has anything to offer: drafts to send or rows ticked.</summary>
+    public bool ShowActionBar => draftCount > 0 || HasSelection;
 
     public void Attach(PanelContext panelContext)
     {
@@ -3779,8 +3870,8 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         context = panelContext;
         if (changed)
         {
-            // Another session's rows are not this one's to keep, not even for the moment a read takes: the ticks, the status
-            // line and the three sections all start from nothing.
+            // Another session's rows are not this one's to keep, not even for the moment a read takes: the ticks, the folds,
+            // the status line and every group all start from nothing.
             Clear();
         }
 
@@ -3789,14 +3880,32 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         _ = RefreshAsync(CancellationToken.None);
     }
 
-    /// <summary>
-    /// "编辑": the file the comment is about, in the changes view - the panel's one open callback, so the comment's code is what
-    /// the user lands on. A review-level comment has no file, so nothing is opened for it.
-    /// </summary>
-    internal void Open(ReviewEntryViewModel entry) => OpenPath(entry.Path);
+    /// <summary>Opens the code the row is about (the shell decides which editor, diff or preview shows it and focuses it).</summary>
+    internal void Open(ReviewEntryViewModel entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        if (entry.CanOpen)
+        {
+            openTarget(entry.Target);
+        }
+    }
 
-    internal void Open(ReviewFileGroupViewModel group) => OpenPath(group.Path);
-
+    /// <summary>Opens the file: the first anchored comment of the group (open, then draft, then closed) decides which surface shows it.</summary>
+    internal void Open(ReviewFileGroupViewModel group)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+        var row = group.Open.FirstOrDefault(static item => item.CanOpen)
+            ?? group.Drafts.FirstOrDefault(static item => item.CanOpen)
+            ?? group.Resolved.FirstOrDefault(static item => item.CanOpen);
+        if (row is not null)
+        {
+            openTarget(row.Target);
+        }
+        else if (group.CanOpen)
+        {
+            openTarget(new ReviewOpenTarget(group.Path, 0, 0, ReviewCommentSide.Worktree, false, null));
+        }
+    }
     public async Task RefreshAsync(CancellationToken ct)
     {
         var generation = Interlocked.Increment(ref refreshGeneration);
@@ -3804,6 +3913,13 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         {
             Clear();
             return;
+        }
+
+        if (TotalCount == 0)
+        {
+            isLoading = true;
+            loadError = null;
+            RaiseState();
         }
 
         var workingDirectory = context.WorkingDirectory;
@@ -3820,13 +3936,13 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                                 new ReviewQuery { WorkspacePath = workingDirectory, SessionId = sessionId, Limit = int.MaxValue },
                                 token)
                             .ConfigureAwait(false);
-                        // The file heads of the unresolved section say how much each file still blocks; the counts are one
-                        // query of their own, read with the rows so both describe the same moment.
+                        // The file heads say how much each file still blocks; the counts are one query of their own, read
+                        // with the rows so both describe the same moment.
                         var blocking = await store
                             .OpenBlockingByFileAsync(workingDirectory, sessionId, token)
                             .ConfigureAwait(false);
-                        // The reviewer's guide is guidance, not a comment: read the most recent guide (step or branch) so the panel
-                        // shows what the change does and where to start reading it.
+                        // The reviewer's guide is guidance, not a comment: read the most recent guide (step or branch) so the
+                        // panel shows what the change does and where to start reading it.
                         var guide = await store
                             .GetLatestGuideAsync(workingDirectory, sessionId, token)
                             .ConfigureAwait(false);
@@ -3844,8 +3960,16 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         }
         catch (Exception exception) when (ReviewSurfaceCore.IsStoreFailure(exception))
         {
+            if (generation != Volatile.Read(ref refreshGeneration) || disposed)
+            {
+                return;
+            }
+
             AppLogs.Review.ZLogWarning($"review panel read failed: {exception.Message}");
-            SetReceipt(LocText.Literal(exception.Message), failure: true);
+            loadError = LocText.Literal(exception.Message);
+            isLoading = false;
+            SetReceipt(loadError, failure: true);
+            RaiseState();
         }
     }
 
@@ -4021,8 +4145,8 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     /// <summary>
     /// The one write of the overall-comment editor: a comment about the review itself - no file, no line, no anchor,
     /// <see cref="ReviewCommentKind.Review"/> - stored as a draft, and with <paramref name="send"/> also handed to
-    /// <see cref="ReviewSender"/> in the same press. Saving leaves it in the drafts section, where it is sent, edited or deleted
-    /// like any other draft; the store's change event is what puts it on screen.
+    /// <see cref="ReviewSender"/> in the same press. Saving leaves it in the drafts subsection, where it is sent, edited or
+    /// deleted like any other draft; the store's change event is what puts it on screen.
     /// </summary>
     private Task WriteOverallCommentAsync(bool send, CancellationToken ct) =>
         RunAsync(async () =>
@@ -4073,7 +4197,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             CloseOverallComment();
             if (!send || svc is null)
             {
-                // "Save draft" stops here: the row is in the drafts section, and nothing has been given to the agent yet.
+                // "Save draft" stops here: the row is in the drafts subsection, and nothing has been given to the agent yet.
                 SetReceipt(ReviewStrings.ReviewEditorSavedText());
                 return;
             }
@@ -4268,8 +4392,8 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         });
 
     /// <summary>
-    /// A row's tick changed. It is kept by id in the section the row belongs to, and the things a tick moves are re-read at
-    /// once: the two "what the selected do" labels, the two section boxes and the four commands behind them.
+    /// A row's tick changed. It is kept by id in the subsection the row belongs to, and the things a tick moves are re-read at
+    /// once: the labels and the batch commands behind them.
     /// </summary>
     internal void RowSelectionChanged(ReviewEntryViewModel row)
     {
@@ -4286,30 +4410,22 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         NotifyActions();
     }
 
-    /// <summary>
-    /// One 全选: every row of that section, written into the section's id set in one pass instead of row by row, and then one
-    /// notification pass for the labels and commands.
-    /// </summary>
-    private void SetAll(IReadOnlyList<ReviewEntryViewModel> rows, HashSet<long> selected, bool value)
+    /// <summary>Remembers which files the reader folded, so a refresh (or another overlay's write) does not open them again.</summary>
+    internal void GroupExpansionChanged(ReviewFileGroupViewModel group)
     {
-        foreach (var row in rows)
+        ArgumentNullException.ThrowIfNull(group);
+        if (group.IsExpanded)
         {
-            row.SetSelected(value);
-            if (value)
-            {
-                selected.Add(row.Id);
-            }
-            else
-            {
-                selected.Remove(row.Id);
-            }
+            collapsedPaths.Remove(group.Path);
         }
-
-        NotifyActions();
+        else
+        {
+            collapsedPaths.Add(group.Path);
+        }
     }
 
     /// <summary>
-    /// Rebuilds the three sections from one read. Rows are new objects every time, so the ticks are reconciled against what
+    /// Rebuilds the file list from one read. Rows are new objects every time, so the ticks are reconciled against what
     /// the store still holds: one that survived keeps its tick, one that left (sent, deleted, archived, resolved elsewhere) is
     /// forgotten rather than waiting to reappear on an id that may be reused later in the session.
     /// </summary>
@@ -4328,56 +4444,58 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             .Where(static comment => comment.Status != ReviewCommentStatus.Draft && !comment.IsOpen)
             .Select(static comment => comment.Id));
 
-        var drafts = new List<ReviewEntryViewModel>();
-        var open = new List<ReviewEntryViewModel>();
-        var closed = new List<ReviewEntryViewModel>();
+        var rows = new List<ReviewEntryViewModel>(read.Comments.Count);
         foreach (var comment in read.Comments)
         {
-            var row = new ReviewEntryViewModel(
+            rows.Add(new ReviewEntryViewModel(
                 this,
                 comment,
-                selectedDrafts.Contains(comment.Id) || selectedClosed.Contains(comment.Id));
-            if (row.IsDraft)
-            {
-                drafts.Add(row);
-            }
-            else if (row.IsOpen)
-            {
-                open.Add(row);
-            }
-            else
-            {
-                closed.Add(row);
-            }
+                selectedDrafts.Contains(comment.Id) || selectedClosed.Contains(comment.Id)));
         }
 
-        Drafts.Clear();
-        foreach (var row in drafts)
-        {
-            Drafts.Add(row);
-        }
-
-        OpenFiles.Clear();
-        foreach (var group in open
+        var files = new List<ReviewFileGroupViewModel>(read.Comments.Count);
+        foreach (var group in rows
             .GroupBy(static row => row.Path, StringComparer.Ordinal)
             .OrderBy(static group => group.Key, StringComparer.Ordinal))
         {
-            OpenFiles.Add(new ReviewFileGroupViewModel(
+            var drafts = new List<ReviewEntryViewModel>();
+            var open = new List<ReviewEntryViewModel>();
+            var closed = new List<ReviewEntryViewModel>();
+            foreach (var row in group)
+            {
+                if (row.IsDraft)
+                {
+                    drafts.Add(row);
+                }
+                else if (row.IsOpen)
+                {
+                    open.Add(row);
+                }
+                else
+                {
+                    closed.Add(row);
+                }
+            }
+
+            files.Add(new ReviewFileGroupViewModel(
+                this,
                 group.Key,
                 blocking.GetValueOrDefault(group.Key),
-                group,
-                rowGroup => Open(rowGroup),
+                drafts,
+                open,
+                closed,
+                !collapsedPaths.Contains(group.Key),
                 fileReview is null ? null : rowGroup => _ = FinishFileAsync(rowGroup)));
         }
 
-        Resolved.Clear();
-        foreach (var row in closed)
+        Files.Clear();
+        foreach (var file in files)
         {
-            Resolved.Add(row);
+            Files.Add(file);
         }
 
         SetGuide(read.Guide);
-        _ = ApplyRegionHashesAsync(drafts, open, closed);
+        _ = ApplyRegionHashesAsync(files);
 
         if (receiptIsFailure)
         {
@@ -4387,9 +4505,11 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             receiptIsFailure = false;
         }
 
-        draftCount = drafts.Count;
-        openCount = open.Count;
-        closedCount = closed.Count;
+        isLoading = false;
+        loadError = null;
+        draftCount = rows.Count(static row => row.IsDraft);
+        openCount = rows.Count(static row => !row.IsDraft && row.IsOpen);
+        closedCount = rows.Count - draftCount - openCount;
         RaiseCounts();
     }
 
@@ -4398,14 +4518,15 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     /// predicate the preview uses, answered from the same place. Read off the UI thread, once per file that has a region
     /// comment, and only when the panel was given the seam - without it a region row simply shows where it points.
     /// </summary>
-    private async Task ApplyRegionHashesAsync(params IReadOnlyList<ReviewEntryViewModel>[] sections)
+    private async Task ApplyRegionHashesAsync(IReadOnlyList<ReviewFileGroupViewModel> files)
     {
         if (fileReview?.ContentHashOf is not { } hashOf)
         {
             return;
         }
 
-        var rows = sections.SelectMany(static section => section)
+        var rows = files
+            .SelectMany(static group => group.Drafts.Concat(group.Open).Concat(group.Resolved))
             .Where(static row => row.IsRegion)
             .ToArray();
         if (rows.Length == 0)
@@ -4438,16 +4559,17 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Drops every section and everything selected with it, for a context that has no session to read.</summary>
+    /// <summary>Drops every group and everything selected with it, for a context that has no session to read.</summary>
     private void Clear()
     {
         receipt = null;
         receiptIsFailure = false;
+        loadError = null;
+        isLoading = false;
         selectedDrafts.Clear();
         selectedClosed.Clear();
-        Drafts.Clear();
-        OpenFiles.Clear();
-        Resolved.Clear();
+        collapsedPaths.Clear();
+        Files.Clear();
         SetGuide(null);
         draftCount = 0;
         openCount = 0;
@@ -4474,7 +4596,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             return;
         }
 
-        GuideSteps = steps.Select((step, index) => new ReviewGuideStepViewModel(index + 1, step.Path, step.Why, OpenPath)).ToArray();
+        GuideSteps = steps.Select((step, index) => new ReviewGuideStepViewModel(index + 1, step.Path, step.Why, openTarget)).ToArray();
         OnPropertyChanged(nameof(GuideSummary));
         OnPropertyChanged(nameof(HasGuideSummary));
         OnPropertyChanged(nameof(GuideSteps));
@@ -4482,14 +4604,20 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasGuide));
     }
 
-    private void OpenPath(string path)
+    /// <summary>The drafts currently listed, across every file group; the send-all batch works on this set.</summary>
+    private IReadOnlyList<long> AllDrafts()
     {
-        if (path.Length > 0)
+        var ids = new List<long>(draftCount);
+        foreach (var file in Files)
         {
-            openChange(path);
+            foreach (var row in file.Drafts)
+            {
+                ids.Add(row.Id);
+            }
         }
-    }
 
+        return ids;
+    }
 
     /// <summary>
     /// Runs one row action or batch. Nothing is refreshed afterwards: every write raises <see cref="ReviewStore.Changed"/>, which
@@ -4565,21 +4693,29 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Re-reads the three counts the section heads show and everything derived from them: the sections' own visibility, the
-    /// empty state, the status line and the labels and commands a selection moves.
+    /// Re-reads the counts the group heads and the action bar show and everything derived from them: the loading, failure and
+    /// empty states, the status line and the labels and commands a selection moves.
     /// </summary>
     private void RaiseCounts()
     {
         OnPropertyChanged(nameof(DraftCount));
         OnPropertyChanged(nameof(OpenCount));
         OnPropertyChanged(nameof(ResolvedCount));
+        OnPropertyChanged(nameof(TotalCount));
         OnPropertyChanged(nameof(HasDrafts));
         OnPropertyChanged(nameof(HasOpen));
         OnPropertyChanged(nameof(HasResolved));
-        OnPropertyChanged(nameof(IsEmpty));
-        OnPropertyChanged(nameof(Summary));
-        OnPropertyChanged(nameof(HasSummary));
+        RaiseState();
         NotifyActions();
+    }
+
+    /// <summary>The state layer reads these: it only speaks while the list has no rows.</summary>
+    private void RaiseState()
+    {
+        OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(ShowsLoading));
+        OnPropertyChanged(nameof(ShowLoadFailure));
+        OnPropertyChanged(nameof(LoadFailureText));
     }
 
     private void NotifyActions()
@@ -4587,9 +4723,15 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SendSelectedLabel));
         OnPropertyChanged(nameof(DeleteSelectedLabel));
         OnPropertyChanged(nameof(ArchiveSelectedLabel));
-        OnPropertyChanged(nameof(AllDraftsSelected));
-        OnPropertyChanged(nameof(AllResolvedSelected));
+        OnPropertyChanged(nameof(SendAllLabel));
+        OnPropertyChanged(nameof(SelectionLabel));
+        OnPropertyChanged(nameof(HasSelection));
+        OnPropertyChanged(nameof(HasSelectedDrafts));
+        OnPropertyChanged(nameof(HasSelectedClosed));
+        OnPropertyChanged(nameof(ShowActionBar));
         OnPropertyChanged(nameof(CanWriteOverallComment));
+        OnPropertyChanged(nameof(Summary));
+        OnPropertyChanged(nameof(HasSummary));
         SendSelectedCommand.NotifyCanExecuteChanged();
         DeleteSelectedCommand.NotifyCanExecuteChanged();
         SendAllCommand.NotifyCanExecuteChanged();
@@ -4628,7 +4770,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Re-reads the status line, the batch labels and hands the refresh down to every row and group: a row never subscribes to
+    /// Re-reads the status line, the batch labels and hands the refresh down to every group and row: a row never subscribes to
     /// <see cref="Loc.LanguageChanged"/> itself, one strong reference per row would keep the panel alive.
     /// </summary>
     private void OnLanguageChanged(object? sender, EventArgs e)
@@ -4644,23 +4786,11 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SendSelectedLabel));
         OnPropertyChanged(nameof(DeleteSelectedLabel));
         OnPropertyChanged(nameof(ArchiveSelectedLabel));
-        foreach (var row in Drafts)
+        OnPropertyChanged(nameof(SendAllLabel));
+        OnPropertyChanged(nameof(SelectionLabel));
+        foreach (var file in Files)
         {
-            row.RefreshText();
-        }
-
-        foreach (var row in Resolved)
-        {
-            row.RefreshText();
-        }
-
-        foreach (var group in OpenFiles)
-        {
-            group.RefreshText();
-            foreach (var row in group.Items)
-            {
-                row.RefreshText();
-            }
+            file.RefreshText();
         }
     }
 
@@ -4672,7 +4802,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
     }
 
-    /// <summary>One read of the panel's three sections: the comments themselves and the blocking count of every file.</summary>
+    /// <summary>One read of the panel: the comments themselves, the blocking count of every file and the latest guide.</summary>
     private sealed record ReviewRead(
         IReadOnlyList<ReviewComment> Comments,
         IReadOnlyList<FileBlockingCount> Blocking,

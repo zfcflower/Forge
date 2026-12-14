@@ -92,6 +92,42 @@ internal static partial class InspectorStrings
         return text;
     }
 
+    /// <summary>"我 · 重大" / "Me · Major": who wrote a review comment and how heavy it is; a note adds no weight word.</summary>
+    public static string ReviewPanelRowMeta(ReviewAuthor author, ReviewSeverity severity)
+    {
+        var who = author == ReviewAuthor.Reviewer ? ReviewPanelAuthorReviewer : ReviewPanelAuthorUser;
+        var weight = severity switch
+        {
+            ReviewSeverity.Minor => ReviewPanelSeverityMinor,
+            ReviewSeverity.Major => ReviewPanelSeverityMajor,
+            ReviewSeverity.Blocking => ReviewPanelSeverityBlocking,
+            _ => string.Empty,
+        };
+        return weight.Length > 0 ? ReviewPanelMeta(who, weight) : who;
+    }
+
+    /// <summary>"草稿" / "未解决" / "待裁决" / "待回答" / "已解决" / "已驳回": one row's state word.</summary>
+    public static string ReviewPanelRowStatus(bool isDraft, bool isResolved, ReviewCommentState state)
+    {
+        if (isDraft)
+        {
+            return Loc.Instance[Keys.ReviewDraft];
+        }
+
+        if (isResolved)
+        {
+            return Loc.Instance[Keys.ReviewResolved];
+        }
+
+        return state switch
+        {
+            ReviewCommentState.Dismissed => Loc.Instance[Keys.ReviewPanelStateDismissed],
+            ReviewCommentState.Disputed => Loc.Instance[Keys.ReviewPanelStateDisputed],
+            ReviewCommentState.Awaiting => Loc.Instance[Keys.ReviewPanelStateAwaiting],
+            _ => Loc.Instance[Keys.ReviewUnresolved],
+        };
+    }
+
     /// <summary>
     /// The status line of a send: "已发送 2 个文件" / "2 files sent" when every file went out, and otherwise that plus what did not
     /// and why - "已发送 2 个文件 · 1 个文件未发出：a.cs（已撤回）". The failures arrive already joined into one text, because the

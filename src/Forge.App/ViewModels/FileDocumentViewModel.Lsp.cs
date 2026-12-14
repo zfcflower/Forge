@@ -216,6 +216,37 @@ internal sealed partial class FileDocumentViewModel
         RevealRequested?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>The line range a review jump asked the editor to scroll to and select; 0 means the file alone (no range).</summary>
+    private EditorLineReveal? pendingLineReveal;
+
+    /// <summary>The stored review comment the same jump asks the overlay to open read-only, when it has one.</summary>
+    private long? pendingReviewComment;
+
+    /// <summary>
+    /// Scrolls the editor to a line range, selects it and opens the review comment's read-only card when the jump named one.
+    /// The view consumes both on its next attach too, so a reveal requested before the tab's view exists is not lost.
+    /// </summary>
+    internal void RevealEditorLines(int startLine, int endLine, long? commentId = null)
+    {
+        pendingLineReveal = new EditorLineReveal(startLine, endLine);
+        pendingReviewComment = commentId;
+        RevealRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    internal EditorLineReveal? TakePendingLineReveal()
+    {
+        var reveal = pendingLineReveal;
+        pendingLineReveal = null;
+        return reveal;
+    }
+
+    internal long? TakePendingReviewComment()
+    {
+        var comment = pendingReviewComment;
+        pendingReviewComment = null;
+        return comment;
+    }
+
     internal int? TakePendingRevealOffset()
     {
         if (pendingReveal is not { } target || document is not { } doc)
@@ -2148,3 +2179,6 @@ internal sealed partial class FileDocumentViewModel
 
     private bool IsEditorLspNotice() => editorLspNotice;
 }
+
+/// <summary>A review jump's line range: where the editor scrolls and what it selects (both 1-based, inclusive).</summary>
+internal readonly record struct EditorLineReveal(int StartLine, int EndLine);

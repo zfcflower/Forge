@@ -7,7 +7,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// A review that continues an earlier one still has to earn its own verdict. The review report reads the verdict line out
+/// A review that continues an earlier one still has to earn its own verdict. The review pipeline reads the report block out
 /// of the text this run produced, so a continued Reviewer that says nothing about a verdict this time leaves the review
 /// unstructured - never the approval its earlier run gave. That is the whole safety argument for letting reviewers into the
 /// reuse pool, where the earlier verdict sits in the continued conversation.
@@ -18,7 +18,7 @@ public sealed class ReviewReuseVerdictTests
     public async Task A_continued_reviewer_cannot_carry_its_previous_verdict()
     {
         var ct = TestContext.Current.CancellationToken;
-        var replies = new Queue<string>(["verdict: approve", "Read the new diff again; nothing else stands out."]);
+        var replies = new Queue<string>(["```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```", "Read the new diff again; nothing else stands out."]);
         var scheduler = Scheduler(replies);
         var conclusions = new Conclusions();
         var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: new ReviewRunner(scheduler, new ChangeSets(), conclusions: conclusions), reviewArguments: true);

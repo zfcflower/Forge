@@ -291,6 +291,37 @@ internal sealed partial class ChangesViewModel
         OnPropertyChanged(nameof(HasReviewGuide));
     }
 
+    /// <summary>The diff reveal the view has not consumed yet; a reveal that lands before the view is bound is kept for it.</summary>
+    private DiffReviewReveal? pendingReviewReveal;
+
+    /// <summary>Raised when the review panel asks the diff to reveal a file's line (and the stored comment on it).</summary>
+    internal event Action? ReviewRevealRequested;
+
+    /// <summary>
+    /// The review panel's jump into the diff: opens this file's diff, makes sure the side the comment names is on screen (a
+    /// base-side comment needs the split view's old side) and asks the view to scroll to the line and focus the comment. The
+    /// file is selected through the same focus path the tree uses, so the changed tree reveals its row too.
+    /// </summary>
+    internal async Task RevealReviewAsync(string path, ReviewCommentSide side, int startLine, int endLine, long? commentId)
+    {
+        if (side == ReviewCommentSide.Base && !IsSplit)
+        {
+            SetViewMode(DiffViewMode.Split);
+        }
+
+        await ShowFileAsync(path, CancellationToken.None).ConfigureAwait(true);
+        pendingReviewReveal = new DiffReviewReveal(path, side, startLine, endLine, commentId);
+        ReviewRevealRequested?.Invoke();
+    }
+
+    /// <summary>Takes the pending reveal, if any: the view asks on bind and after every announcement, so none is lost.</summary>
+    internal DiffReviewReveal? TakePendingReviewReveal()
+    {
+        var reveal = pendingReviewReveal;
+        pendingReviewReveal = null;
+        return reveal;
+    }
+
     /// <summary>Opens one file of the reading order: the file's own diff, which is where its review lives.</summary>
     private void OpenReviewGuideStep(string path)
     {

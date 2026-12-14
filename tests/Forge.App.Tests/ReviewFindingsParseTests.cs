@@ -5,10 +5,10 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The contract between the reviewer's text and the rows the step gate reads: one unreadable finding must not throw away the
-/// readable ones (a whole review's findings are the work a reviewer did), and the error has to name what was skipped. The same
-/// block also carries the guide - what the change does and the order that makes it readable - which fails the block as a whole
-/// when it cannot be followed.
+/// The contract between the reviewer's final text and everything the review pipeline does with it: the last ```json block is
+/// the whole report - verdict, findings and guide - and it is validated as a whole (forge-core-sessions). A block with any
+/// malformed part yields no verdict at all rather than a half-read report, and findings with no location are still valid
+/// (the app writer records them as review-level comments).
 /// </summary>
 public sealed class ReviewFindingsParseTests
 {
@@ -16,80 +16,137 @@ public sealed class ReviewFindingsParseTests
         Findings summary.
 
         ```json
-        {"findings":[
+        {"verdict":"request_changes","summary":"It changes the sender grouping.","readingOrder":[{"path":"src\\Sender.cs","why":"the grouping decision"}],"findings":[
           {"severity":"blocking","path":"src/A.cs","startLine":12,"body":"the guard is gone"},
-          {"severity":"nope","path":"src/B.cs","body":"unreadable severity"},
-          {"severity":"minor","path":"src/C.cs","body":"a nit"}
+          {"severity":"minor","path":"src/C.cs","body":"a nit"},
+          {"body":"no location at all"}
         ]}
         ```
-
-        verdict: request changes
         """;
 
     [Fact]
-    public void A_bad_finding_is_skipped_and_the_others_are_kept()
+    public void A_valid_block_gives_verdict_findings_and_guide_from_one_read()
     {
-        var parsed = ReviewFindings.TryParse(Text, out var findings, out var error);
+        Assert.True(ReviewReportParser.TryParse(Text, out var report, out var error), error);
 
-        Assert.True(parsed);
-        Assert.Equal(2, findings.Count);
-        Assert.Equal("src/A.cs", findings[0].Path);
-        Assert.Equal(ReviewFindingSeverity.Blocking, findings[0].Severity);
-        Assert.Equal("src/C.cs", findings[1].Path);
-        Assert.Contains("#2", error);
+        Assert.Equal(ReviewVerdict.RequestChanges, report.Verdict);
+        Assert.Equal("It changes the sender grouping.", report.Guide.Summary);
+        var step = Assert.Single(report.Guide.ReadingOrder);
+        Assert.Equal("src/Sender.cs", step.Path);
+        Assert.Equal("the grouping decision", step.Why);
+        Assert.Equal(3, report.Findings.Count);
+
+        Assert.Equal("src/A.cs", report.Findings[0].Path);
+        Assert.Equal(12, report.Findings[0].StartLine);
+        Assert.Null(report.Findings[0].EndLine);
+        Assert.Equal(ReviewFindingSeverity.Blocking, report.Findings[0].Severity);
+        Assert.Equal("the guard is gone", report.Findings[0].Body);
+
+        // A finding with no path or line is valid: the app writer turns it into a review-level comment rather than dropping it.
+        Assert.Null(report.Findings[2].Path);
+        Assert.Null(report.Findings[2].StartLine);
+        Assert.Equal(ReviewFindingSeverity.Major, report.Findings[2].Severity);
+        Assert.Equal("no location at all", report.Findings[2].Body);
     }
 
     [Fact]
-    public void No_block_and_a_bad_envelope_are_answers_not_exceptions()
+    public void Missing_blocks_bad_json_and_non_objects_are_answers_not_exceptions()
     {
-        Assert.False(ReviewFindings.TryParse("verdict: approve", out var none, out var noBlock));
-        Assert.Empty(none);
+        Assert.False(ReviewReportParser.TryParse("verdict: approve", out var none, out var noBlock));
+        Assert.Equal(ReviewVerdict.Unstructured, none.Verdict);
+        Assert.Empty(none.Findings);
         Assert.Contains("no ```json", noBlock);
 
-        Assert.False(ReviewFindings.TryParse("```json\n{ not json\n```", out _, out var broken));
+        Assert.False(ReviewReportParser.TryParse("```json\n{ not json\n```", out _, out var broken));
         Assert.Contains("not valid JSON", broken);
+
+        Assert.False(ReviewReportParser.TryParse("```json\n[]\n```", out _, out var array));
+        Assert.Contains("JSON object", array);
     }
 
-    // forge-core-sessions — the block carries the guide beside the findings, and both come out of one read.
     [Fact]
-    public void The_summary_and_the_reading_order_come_out_of_the_same_block()
+    public void An_approve_block_with_an_empty_findings_array_is_valid_and_a_request_for_changes_needs_a_finding()
     {
-        var text = """
+        const string Clean = """
             ```json
-            {"summary":"It moves the badge into its own view.","readingOrder":[
-                {"path":"src/Badge.cs","why":"the state it reads"},
-                {"path":"src\\BadgeView.axaml","why":"where it is drawn"}
-            ],"findings":[]}
+            {"verdict":"approve","summary":"A pure rename.","findings":[]}
             ```
-
-            verdict: approve
             """;
+        Assert.True(ReviewReportParser.TryParse(Clean, out var clean, out var error), error);
+        Assert.Equal(ReviewVerdict.Approve, clean.Verdict);
+        Assert.Equal("A pure rename.", clean.Guide.Summary);
+        Assert.Empty(clean.Findings);
 
-        Assert.True(ReviewFindings.TryParseReport(text, out var report, out _));
-
-        Assert.Equal("It moves the badge into its own view.", report.Guide.Summary);
-        Assert.Equal(2, report.Guide.ReadingOrder.Count);
-        Assert.Equal("src/Badge.cs", report.Guide.ReadingOrder[0].Path);
-        Assert.Equal("where it is drawn", report.Guide.ReadingOrder[1].Why);
-        // A path written with backslashes is stored the way every other review path is.
-        Assert.Equal("src/BadgeView.axaml", report.Guide.ReadingOrder[1].Path);
-        Assert.Empty(report.Findings);
+        const string EmptyRequest = """
+            ```json
+            {"verdict":"request_changes","findings":[]}
+            ```
+            """;
+        Assert.False(ReviewReportParser.TryParse(EmptyRequest, out _, out var noFindings));
+        Assert.Contains("without any finding", noFindings);
     }
 
-    // forge-core-sessions — a clean review still says what the change does: guidance alone is a legal block.
     [Fact]
-    public void A_block_with_only_a_summary_is_read_as_a_guide_with_no_findings()
+    public void The_verdict_and_findings_array_are_required()
     {
-        var text = """
-            ```json
-            {"summary":"A pure rename."}
-            ```
-            """;
+        Assert.False(ReviewReportParser.TryParse("```json\n{\"findings\":[]}\n```", out _, out var missingVerdict));
+        Assert.Contains("verdict", missingVerdict);
 
-        Assert.True(ReviewFindings.TryParseReport(text, out var report, out var error), error);
-        Assert.Equal("A pure rename.", report.Guide.Summary);
-        Assert.Empty(report.Guide.ReadingOrder);
-        Assert.Empty(report.Findings);
+        Assert.False(ReviewReportParser.TryParse("```json\n{\"verdict\":\"lgtm\",\"findings\":[]}\n```", out _, out var badVerdict));
+        Assert.Contains("must be", badVerdict);
+
+        Assert.False(ReviewReportParser.TryParse("```json\n{\"verdict\":\"approve\"}\n```", out _, out var missingFindings));
+        Assert.Contains("findings", missingFindings);
+
+        Assert.False(ReviewReportParser.TryParse("```json\n{\"verdict\":\"approve\",\"findings\":{}}\n```", out _, out var objectFindings));
+        Assert.Contains("findings", objectFindings);
+    }
+
+    [Fact]
+    public void One_malformed_finding_fails_the_whole_block()
+    {
+        Assert.False(ReviewReportParser.TryParse("""
+            ```json
+            {"verdict":"request_changes","findings":[{"path":"src/A.cs","body":"ok"},{"severity":"nope","path":"src/B.cs","body":"bad"}]}
+            ```
+            """, out _, out var badSeverity));
+        Assert.Contains("#2", badSeverity);
+        Assert.Contains("severity", badSeverity);
+
+        Assert.False(ReviewReportParser.TryParse("""
+            ```json
+            {"verdict":"request_changes","findings":[{"path":"src/A.cs","body":""}]}
+            ```
+            """, out _, out var emptyBody));
+        Assert.Contains("body", emptyBody);
+
+        Assert.False(ReviewReportParser.TryParse("""
+            ```json
+            {"verdict":"request_changes","findings":[{"startLine":4,"body":"line without a file"}]}
+            ```
+            """, out _, out var lineWithoutPath));
+        Assert.Contains("without a 'path'", lineWithoutPath);
+
+        Assert.False(ReviewReportParser.TryParse("""
+            ```json
+            {"verdict":"request_changes","findings":[{"path":"src/A.cs","endLine":4,"body":"end without start"}]}
+            ```
+            """, out _, out var endWithoutStart));
+        Assert.Contains("without a 'startLine'", endWithoutStart);
+
+        Assert.False(ReviewReportParser.TryParse("""
+            ```json
+            {"verdict":"request_changes","findings":[{"path":"src/A.cs","startLine":8,"endLine":4,"body":"backwards"}]}
+            ```
+            """, out _, out var backwards));
+        Assert.Contains("endLine", backwards);
+
+        Assert.False(ReviewReportParser.TryParse("""
+            ```json
+            {"verdict":"request_changes","findings":[{"path":"src/A.cs","startLine":0,"body":"zero"}]}
+            ```
+            """, out _, out var zeroLine));
+        Assert.Contains("positive whole line", zeroLine);
     }
 
     // forge-core-sessions — a reading order nobody can follow fails the block instead of being clamped: keeping its first
@@ -97,8 +154,8 @@ public sealed class ReviewFindingsParseTests
     [Fact]
     public void Too_many_reading_steps_or_a_step_without_a_why_fail_the_block()
     {
-        var tooMany = new StringBuilder("{\"readingOrder\":[");
-        for (var index = 0; index <= ReviewFindings.MaxReadingOrderSteps; index++)
+        var tooMany = new StringBuilder("{\"verdict\":\"approve\",\"readingOrder\":[");
+        for (var index = 0; index <= ReviewReportParser.MaxReadingOrderSteps; index++)
         {
             tooMany.Append(index == 0 ? string.Empty : ",")
                 .Append("{\"path\":\"src/F").Append(index).Append(".cs\",\"why\":\"w\"}");
@@ -107,12 +164,12 @@ public sealed class ReviewFindingsParseTests
         tooMany.Append("],\"findings\":[]}");
         var block = "```json\n" + tooMany.ToString() + "\n```";
 
-        Assert.False(ReviewFindings.TryParseReport(block, out var refused, out var tooLong));
-        Assert.True(refused.Guide.IsEmpty);
+        Assert.False(ReviewReportParser.TryParse(block, out var refused, out var tooLong));
+        Assert.Equal(ReviewVerdict.Unstructured, refused.Verdict);
         Assert.Contains("at most 12", tooLong);
 
-        const string WithoutWhy = "```json\n{\"readingOrder\":[{\"path\":\"src/A.cs\"}],\"findings\":[]}\n```";
-        Assert.False(ReviewFindings.TryParseReport(WithoutWhy, out _, out var noWhy));
+        const string WithoutWhy = "```json\n{\"verdict\":\"approve\",\"readingOrder\":[{\"path\":\"src/A.cs\"}],\"findings\":[]}\n```";
+        Assert.False(ReviewReportParser.TryParse(WithoutWhy, out _, out var noWhy));
         Assert.Contains("'why'", noWhy);
     }
 
@@ -121,16 +178,18 @@ public sealed class ReviewFindingsParseTests
     {
         var text = """
             ```json
-            {"findings":[{"path":"src/First.cs","body":"older"}]}
+            {"verdict":"approve","findings":[]}
             ```
 
+            Summary in prose.
+
             ```json
-            {"findings":[{"path":"src/Second.cs","body":"final"}]}
+            {"verdict":"request_changes","findings":[{"path":"src/Second.cs","body":"final"}]}
             ```
             """;
 
-        Assert.True(ReviewFindings.TryParse(text, out var findings, out _));
-        var only = Assert.Single(findings);
-        Assert.Equal("src/Second.cs", only.Path);
+        Assert.True(ReviewReportParser.TryParse(text, out var report, out var error), error);
+        Assert.Equal(ReviewVerdict.RequestChanges, report.Verdict);
+        Assert.Equal("src/Second.cs", Assert.Single(report.Findings).Path);
     }
 }

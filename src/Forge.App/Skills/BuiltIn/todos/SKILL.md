@@ -46,13 +46,13 @@ If the commit fails, the step remains `done`; fix the cause and call `update` wi
 
 When the review arguments (`spawn_agent` with `kind: "Reviewer"` and a `review` object) are available (`preferences.reviewToolEnabled`) and step review is enabled (`preferences.stepReviewRequired`, on by default), a step that changed code (dirty worktree, its own commit, or tree differing from baseline) passes `done` **only when all three hold**:
 
-1. **Approving review on current content**: `spawn_agent {"kind": "Reviewer", "task": "<what this step is supposed to do>", "review": {"stepId": "<id>"}}` (without `review.paths` — path-filtered reviews do not bind to the worktree fingerprint) returned `verdict: approve` matching the current worktree state. Reviews run in the background and arrive as a session-reply message — wait for it rather than starting a second review.
+1. **Approving review on current content**: `spawn_agent {"kind": "Reviewer", "task": "<what this step is supposed to do>", "review": {"stepId": "<id>"}}` (without `review.paths` — path-filtered reviews do not bind to the worktree fingerprint) returned an `approve` verdict matching the current worktree state. Reviews run in the background and arrive as a session-reply message — wait for it rather than starting a second review.
 2. **Real verification**: `verification` is non-empty and not `not verified`.
 3. **No open `blocking` or `major` review findings**: an approving verdict alone does not close findings — resolve fixed findings via `review_comment_resolve` (`verdict: "apply"`), or wait for the user to dismiss them (`push_back` leaves them open and blocking).
 
 Steps with no code changes pass without review.
 
-On `verdict: request changes`: follow the review report's **Next step** instruction:
+On a `request_changes` verdict, or an `approve` report that says the step is **not settled** because earlier findings are still open, follow the review report's **Next step** instruction:
 - When auto-fix is enabled and under the round limit: fix all findings together in the working tree (do **not** manually commit — `done` commits the step), resolve fixed findings via `review_comment_resolve`, and call the same `spawn_agent` step review again.
 - When auto-fix is disabled or the round limit is reached: report the findings to the user and wait for their decision.
 
