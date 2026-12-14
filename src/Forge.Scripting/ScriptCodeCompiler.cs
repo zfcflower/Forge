@@ -45,6 +45,10 @@ public sealed class ScriptCodeCompiler
 {
     private const string CompileHeadline = "The script does not compile";
 
+    private const string MissingReferenceHint =
+        "Note: run_code compiles against a fixed BCL subset (no #r/#load; System.Net, System.IO, System.Reflection, etc. are blocked by the sandbox). "
+        + "For other .NET APIs or standalone programs, write a file app and run `dotnet run --file` (skill `csharp-file-apps`).";
+
     private const string ViolationHeadline =
         "The script touches APIs run_code does not allow (no file, network, process, reflection, environment, threading or unsafe access):";
 
@@ -244,6 +248,7 @@ public sealed class ScriptCodeCompiler
 
         var errors = new List<ScriptDiagnostic>(4);
         var total = 0;
+        var hasMissingReference = false;
         foreach (var diagnostic in emit.Diagnostics)
         {
             ct.ThrowIfCancellationRequested();
@@ -253,6 +258,7 @@ public sealed class ScriptCodeCompiler
             }
 
             total++;
+            hasMissingReference |= IsMissingReferenceDiagnostic(diagnostic.Id);
             if (errors.Count < options.MaxDiagnosticCount)
             {
                 errors.Add(ToScriptDiagnostic(diagnostic));
@@ -261,15 +267,18 @@ public sealed class ScriptCodeCompiler
 
         if (total > 0 || !emit.Success)
         {
-            return Failed(
-                cacheKey,
-                sourceHash,
-                DiagnosticText.Format(
-                    string.Create(CultureInfo.InvariantCulture, $"{CompileHeadline} ({total} error(s)):"),
-                    errors,
-                    options.MaxDiagnosticCount,
-                    options.MaxDiagnosticChars,
-                    total));
+            var message = DiagnosticText.Format(
+                string.Create(CultureInfo.InvariantCulture, $"{CompileHeadline} ({total} error(s)):"),
+                errors,
+                options.MaxDiagnosticCount,
+                options.MaxDiagnosticChars,
+                total);
+            if (hasMissingReference)
+            {
+                message = TextBounds.Truncate($"{message}\n{MissingReferenceHint}", options.MaxDiagnosticChars, "diagnostics");
+            }
+
+            return Failed(cacheKey, sourceHash, message);
         }
 
         var model = compilation.GetSemanticModel(tree);
@@ -293,6 +302,9 @@ public sealed class ScriptCodeCompiler
             bytes.Length);
         return CompiledScript.Success(new ScriptCompilation(true, cacheKey, sourceHash, bytes, descriptor, null));
     }
+
+    private static bool IsMissingReferenceDiagnostic(string id) =>
+        id is "CS0234" or "CS0246" or "CS0012" or "CS1069";
 
     private static CompiledScript Failed(string cacheKey, string sourceHash, string error) =>
         CompiledScript.Failed(new ScriptCompilation(false, cacheKey, sourceHash, null, null, error));

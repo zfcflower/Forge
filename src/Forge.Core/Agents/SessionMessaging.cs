@@ -753,6 +753,7 @@ public sealed class SessionMessenger : IDisposable
         // The delivery's turn number is the one the app allocated (its checkpoint and metrics row are keyed by it); the
         // ledger row keys by the same one. No number (the checkpoint never opened) leaves the store to pick its own.
         child.TurnSequence = turn > 0 ? turn : null;
+        child.BeginRunText();
 
         AgentSubAgentFinished? finished = null;
         try
@@ -775,7 +776,7 @@ public sealed class SessionMessenger : IDisposable
                 await EndTurnAsync(seam, child, turn, SessionReplyStatus.Stopped, StoppedReason).ConfigureAwait(false);
             }
 
-            return new SessionTurnOutcome(child.PartialText, SessionReplyStatus.Stopped, StoppedReason);
+            return new SessionTurnOutcome(child.RunText, SessionReplyStatus.Stopped, StoppedReason);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -786,7 +787,7 @@ public sealed class SessionMessenger : IDisposable
                 await EndTurnAsync(seam, child, turn, SessionReplyStatus.Failed, exception.Message).ConfigureAwait(false);
             }
 
-            return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, exception.Message);
+            return new SessionTurnOutcome(child.RunText, SessionReplyStatus.Failed, exception.Message);
         }
 
         // The outcome is read before the checkpoint closes, because closing it is also what writes the turn's metrics row:
@@ -806,7 +807,7 @@ public sealed class SessionMessenger : IDisposable
             await EndTurnAsync(seam, child, turn, status, reason).ConfigureAwait(false);
         }
 
-        return new SessionTurnOutcome(child.PartialText, status, reason);
+        return new SessionTurnOutcome(child.RunText, status, reason);
     }
 
     /// <summary>

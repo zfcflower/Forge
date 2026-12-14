@@ -2625,7 +2625,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
     private static string NoEvidenceText(AgentInstance instance, int turns)
     {
-        var partial = instance.PartialText;
+        var partial = instance.RunText;
         var reason = $"stopped: {turns} consecutive steps brought no new evidence (searches that matched nothing, or calls repeating earlier ones with the same results).";
         return partial.Length == 0
             ? HarnessMarkers.Reminder(reason + " No result was produced.")

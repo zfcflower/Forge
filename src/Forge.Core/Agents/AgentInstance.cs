@@ -477,6 +477,8 @@ public sealed class AgentInstance
         if (!string.IsNullOrWhiteSpace(text))
         {
             (followUpSegments ??= []).Add(text.Trim());
+            ClearAndTrim(runText);
+            runRequestSpoke = false;
         }
     }
 
@@ -524,12 +526,19 @@ public sealed class AgentInstance
     {
         lastText = text;
         ClearAndTrim(streaming);
+        if (text.Length > 0)
+        {
+            ClearAndTrim(runText);
+            runText.Append(text);
+            runRequestSpoke = true;
+        }
     }
 
     internal void ResetText()
     {
         lastText = string.Empty;
         ClearAndTrim(streaming);
+        BeginRunText();
     }
 
     private static void ClearAndTrim(StringBuilder buffer)

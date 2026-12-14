@@ -95,8 +95,27 @@ public sealed class ScriptSourceMappingTests
             "The script does not compile (1 error(s)):\n"
             + "  line 1, column 7: CS0246: The type or namespace name 'NoSuchNamespace' could not be found (are you missing a using directive or an assembly reference?)\n"
             + "      using NoSuchNamespace;\n"
-            + "            ^",
+            + "            ^\n"
+            + "Note: run_code compiles against a fixed BCL subset (no #r/#load; System.Net, System.IO, System.Reflection, etc. are blocked by the sandbox). "
+            + "For other .NET APIs or standalone programs, write a file app and run `dotnet run --file` (skill `csharp-file-apps`).",
             compilation.Error);
+    }
+
+    [Fact]
+    public async Task Missing_assembly_reference_diagnostic_includes_sandbox_subset_guidance()
+    {
+        var compilation = await CompileAsync(
+            """
+            return nameof(System.Net.Http.HttpRequestException);
+            """);
+
+        Assert.False(compilation.Ok);
+        Assert.Contains("CS0234", compilation.Error, StringComparison.Ordinal);
+        Assert.EndsWith(
+            "\nNote: run_code compiles against a fixed BCL subset (no #r/#load; System.Net, System.IO, System.Reflection, etc. are blocked by the sandbox). "
+            + "For other .NET APIs or standalone programs, write a file app and run `dotnet run --file` (skill `csharp-file-apps`).",
+            compilation.Error,
+            StringComparison.Ordinal);
     }
 
     [Fact]
