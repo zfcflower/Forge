@@ -25,6 +25,7 @@ namespace Forge.App.Views;
 internal sealed class MermaidBlockView : Border, ICopyableText
 {
     private readonly MarkdownCodeHeader header;
+    private readonly Grid root;
     private readonly MarkdownCodeTextView sourceView;
     private readonly MermaidDiagramView diagramView;
     private readonly StackPanel statusRow;
@@ -159,15 +160,15 @@ internal sealed class MermaidBlockView : Border, ICopyableText
         stack.Children.Add(header);
         stack.Children.Add(body);
 
-        // Same corner badge as an ordinary code block: its right and bottom outline lands on this block's own.
+        // Same corner badge as an ordinary code block: its right and bottom outline lands on this block's own. It joins the
+        // tree on attach, and only where the block is not inside a card - the card's right-click is the copy affordance there.
         Grid.SetRow(header.Copy, 1);
         var copy = header.Copy;
         copy.Margin = new Thickness(0, 4, -11, -9);
         copy.Bind(BackgroundProperty, copy.GetResourceObservable("SurfaceSubtleBrush"));
 
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto") };
+        root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto") };
         root.Children.Add(stack);
-        root.Children.Add(copy);
         Child = root;
 
         ApplyName();
@@ -228,6 +229,11 @@ internal sealed class MermaidBlockView : Border, ICopyableText
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        if (!SelectableCard.Within(this) && !root.Children.Contains(header.Copy))
+        {
+            root.Children.Add(header.Copy);
+        }
+
         attached = true;
         attachedThread = Environment.CurrentManagedThreadId;
         Loc.Instance.LanguageChanged += OnLanguageChanged;

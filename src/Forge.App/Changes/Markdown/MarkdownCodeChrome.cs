@@ -63,7 +63,10 @@ internal sealed class MarkdownCodeHeader : Grid
         LocalizeCopy();
     }
 
-    /// <summary>The block's copy badge, positioned by the block that hosts it.</summary>
+    /// <summary>
+    /// The block's copy badge, positioned by the block that hosts it. It is only put in the tree where the block has no card
+    /// around it (see <see cref="SelectableCard.Within"/>) - inside a reply the card's right-click is the copy affordance.
+    /// </summary>
     internal CopyTextButton Copy => copy;
 
     /// <summary>The fence info string; an empty one hides the label, which is what an unlabeled block shows.</summary>

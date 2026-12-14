@@ -1,4 +1,4 @@
-using Forge.Abstractions;
+﻿using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.ViewModels.Settings;
 using Forge.Core.Agents;
@@ -112,6 +112,43 @@ public sealed class ToolCatalogTests : IDisposable
         var retrieval = groups.Where(static group => group.Tools.Any(static row => row.Name == "spec_get")).ToList();
         Assert.Single(retrieval);
         Assert.Contains(retrieval[0].Tools, static row => row.Name == "spec_validate");
+    }
+
+    /// <summary>
+    /// The duration bar colours a step by its family, and a replayed transcript has only the name the stored messages kept -
+    /// so the family table is static while the catalog needs the composition's services. This walks what the catalog publishes
+    /// and holds the table against it: a tool the installation lists must land in the family of its own group (run_code is the
+    /// one deliberate exception - it is the script layer over every group and wears its own colour), or the bar would paint a
+    /// new tool as an unclassified grey step without anyone noticing.
+    /// </summary>
+    // forge-app-tokens/R4
+    [Fact]
+    public async Task Every_catalogued_tool_lands_in_the_family_of_its_group()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+
+        var descriptors = ToolCatalog.Describe(Services(store));
+        Assert.NotEmpty(descriptors);
+        foreach (var descriptor in descriptors)
+        {
+            var expected = string.Equals(descriptor.Name, ToolCatalog.RunCode, StringComparison.Ordinal)
+                ? StepFamily.Script
+                : FamilyOf(descriptor.Group);
+            Assert.True(expected == ToolFamilies.Of(descriptor.Name), $"{descriptor.Name} ({descriptor.Group})");
+        }
+
+        static StepFamily FamilyOf(string group) => group switch
+        {
+            ToolGroups.Files => StepFamily.Files,
+            ToolGroups.Git => StepFamily.Git,
+            ToolGroups.Web => StepFamily.Web,
+            ToolGroups.Session => StepFamily.Session,
+            ToolGroups.Agents => StepFamily.Agents,
+            ToolGroups.Retrieval => StepFamily.Retrieval,
+            ToolGroups.Extensions => StepFamily.Extensions,
+            _ => StepFamily.Other,
+        };
     }
 
     [Fact]

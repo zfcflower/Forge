@@ -2,6 +2,7 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Forge.App.ViewModels;
+using Forge.App.Views;
 
 namespace Forge.App.Changes.Markdown;
 
@@ -38,18 +39,34 @@ internal sealed class MarkdownCodeBlock : Border, ICopyableText
         stack.Children.Add(body);
 
         // The copy badge is the block's last row: the negative margin cancels the block's 10,8 padding plus its 1px border,
-        // so the badge's right and bottom outline lands on the block's own.
+        // so the badge's right and bottom outline lands on the block's own. It joins the tree on attach - and only where the
+        // block is not inside a card, whose right-click already copies it (see OnAttachedToVisualTree).
         Grid.SetRow(header.Copy, 1);
         var copy = header.Copy;
         copy.Margin = new Thickness(0, 4, -11, -9);
         copy.Bind(BackgroundProperty, copy.GetResourceObservable("SurfaceSubtleBrush"));
 
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto") };
+        root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto") };
         root.Children.Add(stack);
-        root.Children.Add(copy);
         Child = root;
 
         ApplyName(info);
+    }
+
+    private readonly Grid root;
+
+    /// <summary>
+    /// A code block in a reply needs no badge of its own: the card around it copies the selection, or the whole reply when
+    /// there is none, from one right-click. Everywhere else (a hover card, a file preview, the plan panel) the badge is still
+    /// the only way to the block's text, so it joins the tree there.
+    /// </summary>
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (!SelectableCard.Within(this) && !root.Children.Contains(header.Copy))
+        {
+            root.Children.Add(header.Copy);
+        }
     }
 
     /// <summary>The block's current text, read by the header's copy button when it is pressed.</summary>
