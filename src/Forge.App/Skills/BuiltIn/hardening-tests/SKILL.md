@@ -34,7 +34,7 @@ Discover the exact test command from repo files (CI workflow, Makefile/justfile,
 ## 2. Identify candidate gaps
 
 1. **Existing coverage (if built-in)**: if the repo already supports a coverage flag/report with zero added tooling, run one bounded collection to spot uncovered branches; otherwise skip.
-2. **Code & test reading**: compare each in-scope member against sibling overloads/paths, contracts/doc comments, real caller inputs, and `git_log` (`paths`, `patch: true`; via `run_code` `Tools.Call` if not direct) history. Note contract inputs or assertions the existing tests omit.
+2. **Code & test reading**: compare each in-scope member against sibling overloads/paths, contracts/doc comments, real caller inputs (`find_references`), and `git_log` (`paths`, `patch: true`) history. Note contract inputs or assertions the existing tests omit.
 
 Log candidates in `.forge/context/_work/<session-id>/` (one line each: member, missing input/check, evidence).
 
@@ -54,7 +54,7 @@ If the project cannot build or tests cannot run in isolation, skip probes and la
 
 - Write one focused test per gap group, matching repository framework, assertions, fixtures, and existing property-test libraries.
 - Derive expected values from specs, docs, hand calculation, or an independent model — **never** from current code output.
-- Execute edits through `todo` steps and the Reviewer step review like any other code change.
+- Execute edits through `todo` steps and (when step review is enabled) the Reviewer step review like any other code change.
 - When confirmed gaps span disjoint test files, spawn one `Worker` per independent file in parallel inside the `todo` step (have concurrent Workers skip shared full builds/tests that contend on build outputs), wait for every report, and verify the combined run before the step review.
 
 ## 5. Stop conditions (exactly one)

@@ -88,7 +88,7 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
     private const string LocationProperties =
         """
         "path":{"type":"string","description":"File to look in: workspace-relative or absolute."},
-        "line":{"type":"integer","description":"1-based line the symbol sits on, as `read` or `grep` prints it.","minimum":1},
+        "line":{"type":"integer","description":"1-based line the symbol sits on (e.g., from `file_outline`, `find_symbol`, or `grep`).","minimum":1},
         "symbol":{"type":"string","description":"The identifier as it is written on that line; its column is found for you, so a column number is never needed."},
         "column":{"type":"integer","description":"Optional 1-based column, only when the identifier appears more than once on the line: without it the first occurrence is the one asked about.","minimum":1}
         """;
@@ -705,7 +705,7 @@ internal sealed class GotoDefinitionTool(LanguageSessionPool pool, Func<ToolOpti
         pool,
         options,
         "goto_definition",
-        "Find where the symbol at a place is defined: `path:line:col` of its declaration. Name the identifier as it is written "
+        "Find where the symbol at a file position is defined: `path:line:col` of its declaration. Name the identifier as it is written "
         + "on that line (the column is found for you). Use it to learn what an unfamiliar call or type actually is; "
         + "`find_references` is the opposite question (who uses it), `find_symbol` searches by name in one language.",
         PositionSchema)
@@ -777,7 +777,7 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
         pool,
         options,
         "find_references",
-        "List every place the symbol at a place is used — the uses and the declaration itself (`includeDeclaration: true` is what "
+        "List every place the symbol at a file position is used — the uses and the declaration itself (`includeDeclaration: true` is what "
         + "this tool sends) — one `path:line:col` per reference, sorted by file and line. Name the identifier "
         + "as written on that line (the column is found for you). Use it before changing a signature or a contract to see who "
         + "it breaks; `goto_definition` is the opposite question (where it is declared), and the answer is the server's own "
@@ -871,7 +871,7 @@ internal sealed class HoverTool(LanguageSessionPool pool, Func<ToolOptions> opti
         pool,
         options,
         "hover",
-        "Show what the symbol at a place is: its type or signature and any documentation the server has, as the editor's "
+        "Show what the symbol at a file position is: its type or signature and any documentation the server has, as the editor's "
         + "tooltip shows it. Name the identifier as written on that line (the column is found for you). Use it to learn a "
         + "parameter's type or a method's contract without reading the declaration; `goto_definition` gives the place itself, "
         + "`find_symbol` searches by name.",

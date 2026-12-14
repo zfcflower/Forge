@@ -334,40 +334,24 @@ internal static class RunCodeDescription
         ArgumentNullException.ThrowIfNull(execution);
         var text = new StringBuilder(2048);
         text.Append("Run one C# script in an isolated process and return its final value once.\n\n");
-        text.Append("Use it when one script replaces several round trips: a dependent chain (search → read hits → edit → build), a ")
-            .Append("cross-file aggregation, or the same action over many files. Placement is one rule: a call whose own answer ends the ")
-            .Append("step is offered directly - the ten file and shell tools, plus `web_fetch`, `git_status` and `git_log` - while an index to ")
-            .Append("read on (`web_search`), a remote write (`git_fetch`), and MCP and plugin tools are offered only inside a script; keep an ")
-            .Append("isolated operation a direct call. ")
-            .Append("Never split a chain into repeated one-call turns, and return only what decides ")
-            .Append("the next step (with `path:line`) rather than the raw output. A script sees only what `Tools.List()` names, and has ")
-            .Append("no file, process or network APIs of its own: each effect is an inner tool call, approval-checked like a direct one.\n");
-        text.Append("For heavy machine work (bulk file rewrites, data conversion, Roslyn), Write `.forge/context/_work/scripts/<name>.cs` ")
-            .Append("starting with `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, then ")
-            .Append("`return await Shell(\"dotnet run --file <path>\")` (skill `csharp-file-apps`).\n\n");
+        text.Append("When to use & placement:\n")
+            .Append("- Use `run_code` for dependent multi-call chains (search → read hits → edit → build), cross-file aggregations, parallel fan-outs, or script-only tools (`web_search`, `git_fetch`, MCP, and plugin tools). Return only what decides the next step (with `path:line`).\n")
+            .Append("- Keep single isolated calls direct for always-direct tools: file/shell tools, `repo_map`, code-intelligence tools (`file_outline`/`find_symbol`/`hover`/`goto_definition`/`find_references`), `spec_*`, `web_fetch`, `git_status`, and `git_log`.\n")
+            .Append("- Standalone machine work (bulk rewrites, data conversion, Roslyn): `Write` `.forge/context/_work/scripts/<name>.cs` starting with `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, then `return await Shell(\"dotnet run --file <path>\")` (skill `csharp-file-apps`).\n")
+            .Append("- Sandbox: scripts see only `Tools.List()` and have no direct filesystem, process, or network APIs; every inner tool call is approval-checked like a direct call.\n\n");
         text.Append("Script surface:\n");
         foreach (var (form, meaning) in Surface)
         {
             text.Append("  ").Append(form.PadRight(SurfaceWidth)).Append(meaning).Append('\n');
         }
 
-        text.Append("  The last expression or a top-level `return` is the result; top-level `await`/`var` work. ")
-            .Append("A one-line helper and a `*Request` struct exist for every held built-in script tool (`Read`..`SpecValidate`), and every one-line helper returns the tool's own text as a ")
-            .Append("`string`: `var hits = await Grep(pattern: \"x\", path: \"src\");` leaves the text in `hits` - never an object, so there is no `.Content` to read. ")
-            .Append("Prefer `await Tools.Call(new *Request(...))` with `Tools.WhenAll(...)` when fan-out/fault tolerance matters (`ToolResult<string>` never throws). ")
-            .Append("Its arguments are the tool's own schema argument names verbatim, positional and in schema order, optional ones omitted. ")
-            .Append("MCP and plugin tools use `Tools.Call` or `Tools.TryCall` with the schema from `Tools.Describe`.\n\n");
-        text.Append("Parallel: a helper starts its call the moment it is called, so independent calls belong in one round trip - start them, then await them together: ")
-            .Append("`var hitsCall = Grep(pattern: \"x\", path: \"src\"); var listCall = Ls(path: \"src\"); await Task.WhenAll(hitsCall, listCall); var (hits, listing) = (await hitsCall, await listCall);`. ")
-            .Append("`await` inside a `foreach` is one inner round trip per item, not a batch; `await Task.WhenAll(paths.Select(p => Read(path: p)))` is one round trip and keeps input order, so answer `i` belongs to `paths[i]`. ")
-            .Append("`Task.WhenAll` waits for every task, then throws the first failure; each task keeps its own outcome, so survivors are still readable through `IsCompletedSuccessfully` after the throw: ")
-            .Append("`Task<string>[] reads = [.. paths.Select(p => Read(path: p))]; try { await Task.WhenAll(reads); } catch (ToolCallException) { } var survived = reads.Where(t => t.IsCompletedSuccessfully).Select(t => t.Result).ToArray();`. ")
-            .Append("A call that needs another call's answer stays serial - that is a chain, not a fan-out, and parallelizing it is a compile error in spirit and a wrong result in practice. ")
-            .Append("The ceiling is the concurrent-inner-call number below: past it calls queue, they do not fail, and `Shell` commands serialize per workspace.\n");
-        text.Append("Runtime: C# 15 on .NET 11 - LINQ, collections, `System.Collections.Concurrent`, `Task.Run`/`Task.WhenAll`, `System.Text.Json` (`JsonSerializer`, `JsonNode`), `Regex`, `Path`/`Uri`. ")
-            .Append("Top-level `record`/`class`/`struct`/`interface`/`enum`/`delegate` declarations are supported (lifted into the script entry type), alongside tuples and anonymous types. ")
-            .Append("Blocked at compile time: file/network/process APIs, reflection, `Environment`/`AppContext`/`AppDomain`, assembly loading, `Console`, ")
-            .Append("thread types (`Thread`, `ThreadPool`, `TaskFactory`), P/Invoke, `unsafe`, `#r`/`#load`.\n");
+        text.Append("  Top-level `await`/`var`/`return` work; the last expression or `return` is the value. Built-in script helpers (`Read`..`SpecValidate`) match their tool's schema arguments verbatim in schema order (optional ones omitted) and return `string` directly (no `.Content`). MCP/plugin tools use `Tools.Call`/`Tools.TryCall` with the exact property names from `Tools.Describe`.\n\n");
+        text.Append("Parallelism:\n")
+            .Append("- Start independent calls before awaiting (`await Tools.WhenAll(...)` with `*Request` for fault-tolerant batches, or `Task.WhenAll(...)` for throwing helpers). `await` inside `foreach` runs serially.\n")
+            .Append("- `Task.WhenAll` waits for all tasks and throws the first failure; read surviving tasks via `IsCompletedSuccessfully`. Keep data-dependent chains serial. Calls past the concurrency limit queue; `Shell` commands serialize per workspace.\n\n");
+        text.Append("Runtime:\n")
+            .Append("- C# 15 on .NET 11: LINQ, collections, `System.Collections.Concurrent`, `Task.Run`/`Task.WhenAll`, `System.Text.Json`, `Regex`, `Path`/`Uri`, plus top-level `record`/`class`/`struct`/`interface`/`enum`/`delegate`, tuples, and anonymous types.\n")
+            .Append("- Blocked at compile time: file/network/process APIs, reflection, `Environment`/`AppContext`/`AppDomain`, assembly loading, `Console`, `Thread`/`ThreadPool`/`TaskFactory`, P/Invoke, `unsafe`, `#r`/`#load`.\n\n");
         text.Append("Limits: timeout default ")
             .Append(Seconds(options.DefaultTimeout))
             .Append(" s / max ")
@@ -376,19 +360,15 @@ internal static class RunCodeDescription
             .Append(execution.MaxConcurrentToolCalls.ToString(CultureInfo.InvariantCulture))
             .Append(" concurrent inner calls; inner results cut at ")
             .Append(execution.MaxInnerResultChars.ToString(CultureInfo.InvariantCulture))
-            .Append(" chars (a direct `Read`/`Grep` answers inside the session's own budget instead); long outputs (including `Log`) spill whole to an artifact up to ")
+            .Append(" chars (direct `read`/`grep` stay in the session budget); script output (including `Log`) spills to an artifact past the session budget and is hard-capped at ")
             .Append(execution.MaxResultChars.ToString(CultureInfo.InvariantCulture))
-            .Append(" chars (head+tail inline, `read_artifact` for the rest).\n");
-        text.Append("Output: the result is `[--- result ---]` followed by the returned value, and every `Log(x)` appends one block - a fact line `[--- log N · … ---]` and then the value, N counting Log calls in print order. ")
-            .Append("`return` is the answer to this step; `Log` is the evidence along the way (the ledger records calls, never their text), so do not both log and return the same call. ")
-            .Append("A script that answers nothing writes no `[--- result ---]` line at all: there is no `null` answer, the logged blocks are the whole result, and a run that also logged nothing answers with an empty result while the ledger still says it ran. ")
-            .Append("The header names the call that produced the value (`call #3: grep src`, the same number the ledger prints) when x is a tool result, and otherwise echoes your argument as written (`expression: hits.Count`) - so `Log(hits)` shows `hits`, while `Log(await Grep(...))` shows the call: log the call, or name the variable after it, when a reader must tell two similar results apart. ")
-            .Append("The body depends only on the type: a `ToolResult<string>` prints the tool's own text, another `ToolResult<T>` prints `ok: <value>`, and a failure prints `Error: <reason>` - never a structure dump. ")
-            .Append("A logged sequence is read only up to a fixed item cap, and its block then says `first N items · more not read`: an unbounded iterator still answers, and `Log(huge)` is not a way to see all of it - log a count, or `Take(n)`. The returned value is never cut this way.\n");
-        text.Append("Errors/ledger: any compile or unhandled runtime error aborts the script, and every block already logged still arrives with it; failed or denied inner calls throw `ToolCallException` (catch to continue). ")
-            .Append("A batch abandoned by such a throw keeps its own outcomes: `Task.WhenAll` waits for all of them, so read what survived before the exception ends the script. ")
-            .Append("A run that calls tools ends with a `[--- calls N total · M failed · D denied · R refused ---]` fact line (the parts that did not happen are omitted) and one `#k name · outcome · subject — detail` line per call (failures always listed, up to 50 lines), then `[--- changed N files ---]` when the working tree changed. Cannot nest inside another script or plugin callback.\n");
-        text.Append("Never callable from a script: the harness's own tools (session, agent tree, code mode itself, retrieval), `git_diff`, git write tools, review-comment tools and extension authoring tools.\n");
+            .Append(" chars (`read_artifact` reads the rest).\n\n");
+        text.Append("Output & `Log`:\n")
+            .Append("- Returned value appears under `[--- result ---]` (omitted when void/`null`). Each `Log(x)` emits `[--- log N · call #k: <tool> <subject> ---]` (for a tool result) or `[--- log N · expression: <expr> ---]`; sequences cap at a fixed item count (`first N items · more not read`), so log counts or `Take(n)`. Do not both `Log` and `return` the same call.\n\n");
+        text.Append("Errors, ledger & boundaries:\n")
+            .Append("- Compile or unhandled runtime errors abort the script (preserving prior `Log` blocks); failed/denied inner calls throw `ToolCallException` (or return `IsSuccess == false` via `*Request`/`TryCall`).\n")
+            .Append("- Runs that invoke tools append `[--- calls N total ... ---]` (failures first, up to 50 lines) and `[--- changed N files ---]` if the tree changed. Cannot nest inside another script or plugin callback.\n")
+            .Append("- Never callable from a script: harness tools (session, agent tree, code mode, retrieval), `mcp_tool_search`, `git_diff`, git write tools, review-comment tools, and extension authoring tools.\n");
         return text.ToString();
     }
 

@@ -41,7 +41,7 @@ public sealed class ReadTool : ToolBase
         "Read a text file (workspace-relative, absolute, or `~/…`) and return its own text, with no line numbers and no "
         + "tool-written file-info line, so the content is what a later write would store. Use `offset` (1-based line) and "
         + "`limit` to page through a large file; the answer stops at the configured inline limit and ends with one "
-        + "`[--- ... ---]` line naming `next: read {\"path\":…,\"offset\":N}`, and `line N truncated at col K` when a line itself was cut.";
+        + "`[--- ... ---]` line naming `next: read {\"path\":…,\"offset\":N}`, and `line N truncated at col K` when a line itself was cut (pass `column`, 0-based code-point offset, to continue that line).";
 
     private readonly Func<ToolOptions> options;
 

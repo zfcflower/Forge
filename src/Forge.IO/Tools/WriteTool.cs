@@ -16,11 +16,10 @@ public sealed class WriteTool() : ToolBase("write", Description, Schema, ToolSid
         """{"type":"object","properties":{"path":{"type":"string","description":"File to write: workspace-relative, absolute, or `~/…` for your home directory."},"content":{"type":"string","description":"Text to write, UTF-8."},"append":{"type":"boolean","description":"Append instead of replacing the file; default false."}},"required":["path","content"],"additionalProperties":false}""";
 
     private const string Description =
-        "Write a text file as UTF-8. A path inside the workspace is written straight away; a path outside it asks the user " +
-        "for that call. By default the file is replaced atomically, so it is either the old or the new content; with append " +
-        "the text is added to the end and the write is not atomic. Read an existing file before overwriting it: the write is " +
-        "refused when this agent has not read the file, when it read only part of it (use `edit` for what you read, or read " +
-        "the rest first), or when the file changed since that read.";
+        "Write a text file as UTF-8. Replaces atomically by default (either old or new content); `append: true` adds to the end (not atomic). "
+        + "Overwrite guard: whole-file replacement of an existing file is refused if this agent has not read it, read only part of it "
+        + "(use `edit` for partial reads, or read the remaining lines first), or the file changed on disk since that read. "
+        + "Workspace paths run straight away; paths outside ask the user. OS temp folders are refused.";
 
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) =>
         CallScope.Of(workingDirectory, call, "path");
