@@ -48,20 +48,44 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
 
         if (TryAsPlainText(source, out var plain))
         {
+            Inlines?.Clear();
             Inlines = null;
             Text = plain;
             return;
         }
 
         Text = null;
-        var collection = new InlineCollection();
+        var collection = Inlines;
+        if (collection is null)
+        {
+            collection = new InlineCollection();
+            Inlines = collection;
+        }
+        else
+        {
+            collection.Clear();
+        }
+
         var position = 0;
         AddInlines(collection, source, ref position, bold: false);
-        Inlines = collection;
         if (pathRuns is { Count: > 0 } && this.IsAttachedToVisualTree())
         {
             _ = StyleLivePathsAsync();
         }
+    }
+
+    internal void ResetForReuse()
+    {
+        links?.Clear();
+        probed?.Clear();
+        pathRuns?.Clear();
+        ClearSelection();
+        ClearValue(CursorProperty);
+        ClearValue(MarginProperty);
+        Inlines?.Clear();
+        Inlines = null;
+        Text = null;
+        Classes.Clear();
     }
 
     private static bool TryAsPlainText(IReadOnlyList<MdInline> source, out string text)
@@ -462,6 +486,42 @@ internal static class MarkdownRenderer
         }
 
         return builder.ToString();
+    }
+
+    internal static bool TryPopulateTextBlock(MarkdownTextBlock target, MdBlock block)
+    {
+        if (block.Kind == MdBlockKind.Heading)
+        {
+            target.Classes.Add("md-text");
+            target.Classes.Add("md-h" + block.Level.ToString(CultureInfo.InvariantCulture));
+            target.SetInlines(block.Inlines);
+            return true;
+        }
+
+        if (block.Kind == MdBlockKind.Paragraph
+            && !block.Inlines.Exists(static inline => inline.Kind == MdInlineKind.Image)
+            && !(block.Inlines.Count == 1 && block.Inlines[0] is { Kind: MdInlineKind.Math, Url: "display" }))
+        {
+            if (block.Inlines.Count > 1 && block.Inlines[0].Kind == MdInlineKind.Footnote && block.Inlines[1] is { Kind: MdInlineKind.Text } rest &&
+                rest.Text.StartsWith(':'))
+            {
+                var note = new List<MdInline>(block.Inlines.Count) { new(MdInlineKind.Bold, children: [new MdInline(MdInlineKind.Text, block.Inlines[0].Text + ".")]) };
+                note.Add(new MdInline(MdInlineKind.Text, rest.Text[1..]));
+                note.AddRange(block.Inlines.Skip(2));
+                target.Classes.Add("md-text");
+                target.Classes.Add("md-p");
+                target.Classes.Add("md-footnote");
+                target.SetInlines(note);
+                return true;
+            }
+
+            target.Classes.Add("md-text");
+            target.Classes.Add("md-p");
+            target.SetInlines(block.Inlines);
+            return true;
+        }
+
+        return false;
     }
 
     private static MarkdownTextBlock Text(IReadOnlyList<MdInline> inlines, string cls)

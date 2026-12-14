@@ -204,23 +204,40 @@ internal sealed class SelectableCard : Border
     /// narrower than what it was offered.</summary>
     private bool WrapsOntoASecondLine()
     {
-        var pending = new Stack<Visual>();
-        pending.Push(this);
-        while (pending.Count > 0)
+        walk.Clear();
+        walk.Push(this);
+        try
         {
-            var visual = pending.Pop();
-            if (visual is TextBlock { TextLayout.TextLines.Count: > 1 })
+            while (walk.Count > 0)
             {
-                return true;
+                var visual = walk.Pop();
+                if (visual is TextBlock { TextLayout.TextLines.Count: > 1 })
+                {
+                    return true;
+                }
+
+                if (visual.GetVisualChildren() is IReadOnlyList<Visual> list)
+                {
+                    for (var i = 0; i < list.Count; i++)
+                    {
+                        walk.Push(list[i]);
+                    }
+                }
+                else
+                {
+                    foreach (var child in visual.GetVisualChildren())
+                    {
+                        walk.Push(child);
+                    }
+                }
             }
 
-            foreach (var child in visual.GetVisualChildren())
-            {
-                pending.Push(child);
-            }
+            return false;
         }
-
-        return false;
+        finally
+        {
+            walk.Clear();
+        }
     }
 
     /// <summary>
@@ -409,6 +426,15 @@ internal sealed class SelectableCard : Border
         hasSelection = true;
         selection = new CardSelection(0, 0, range.Count - 1, range[^1].Text?.Length ?? 0);
         Apply();
+    }
+
+    /// <summary>Clears transient selection and pointer state before this card is recycled for another row.</summary>
+    internal void ResetForReuse()
+    {
+        Clear();
+        pressed = null;
+        contextBlock = null;
+        pointer = null;
     }
 
     /// <summary>Drops this card's selection and forgets it as the holder.</summary>

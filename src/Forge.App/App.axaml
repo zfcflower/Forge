@@ -220,12 +220,6 @@
       </StackPanel>
     </DataTemplate>
 
-    <!-- One segment of a round: a few consecutive rows of one round in a host of their own, so rows of two rounds are never
-         siblings and the list realizes a long round a screen at a time. The axis runs on across the segments of one round. -->
-    <DataTemplate DataType="vm:TranscriptSegmentViewModel" x:DataType="vm:TranscriptSegmentViewModel">
-      <views:PooledItemsControl ItemsSource="{Binding Rows}" />
-    </DataTemplate>
-
     <!-- User message: a timeline node with a bubble on the text column's left edge, in line with the reply cards below. -->
     <DataTemplate DataType="vm:UserMessageViewModel" x:DataType="vm:UserMessageViewModel">
       <Grid RowDefinitions="Auto,10">
@@ -434,55 +428,9 @@
       </Grid>
     </DataTemplate>
 
-    <!-- Reply text in two shapes: the narration a step cut off (muted, clamped to three lines, no copy) and the turn's
-         answer (primary ink, full Markdown, copy). Both sit on the turn's rail; only the answer leaves the process indent. -->
+    <!-- Reply text in two shapes (process narration or final answer card): TurnTextView shares one ChatMarkdownView instance. -->
     <DataTemplate DataType="vm:TurnTextViewModel" x:DataType="vm:TurnTextViewModel">
-      <Panel>
-        <Grid IsVisible="{Binding IsIntermediate}">
-          <Border Classes="rail" />
-          <Border Margin="17,0,0,10"
-                  Padding="10,6"
-                  CornerRadius="{StaticResource RadiusSm}"
-                  Background="{DynamicResource CardBackgroundBrush}"
-                  BorderThickness="1"
-                  BorderBrush="{DynamicResource BorderBrush}">
-            <StackPanel Spacing="2">
-              <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,2">
-                <Border HorizontalAlignment="Left"
-                        CornerRadius="{StaticResource RadiusSm}"
-                        BorderThickness="1"
-                        BorderBrush="{DynamicResource BorderBrush}"
-                        Background="{DynamicResource SurfaceSubtleBrush}"
-                        Padding="6,0">
-                  <TextBlock FontSize="10" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding Badge}" />
-                </Border>
-                <TextBlock FontFamily="{DynamicResource FontMono}"
-                           FontSize="10"
-                           VerticalAlignment="Center"
-                           Foreground="{DynamicResource TextMutedBrush}"
-                           Text="{Binding BadgeTime}" />
-              </StackPanel>
-              <Panel Classes="narration"
-                     Classes.clamped="{Binding IsClamped}"
-                     MaxHeight="{Binding ClampMaxHeight}"
-                     ClipToBounds="True">
-                <views:ChatMarkdownView />
-              </Panel>
-              <Button Classes="link"
-                      HorizontalAlignment="Left"
-                      IsVisible="{Binding IsLong}"
-                      Command="{Binding ToggleCommand}"
-                      Content="{Binding ToggleLabel}"
-                      AutomationProperties.AutomationId="turn-narration-toggle" />
-            </StackPanel>
-          </Border>
-        </Grid>
-        <Grid IsVisible="{Binding IsFinal}" RowDefinitions="2,Auto,2">
-          <!-- The rail's last segment: it stops on the answer card's top edge, at the corner tangent. -->
-          <Border Grid.Row="0" Classes="rail" />
-          <views:TurnTextView Grid.Row="1" />
-        </Grid>
-      </Panel>
+      <views:TurnTextView />
     </DataTemplate>
 
     <DataTemplate DataType="vm:TurnNoticeViewModel" x:DataType="vm:TurnNoticeViewModel">

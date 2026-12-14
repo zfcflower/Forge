@@ -47,7 +47,7 @@ public sealed class TipShowsWholeTextTests
     [Fact]
     public Task The_floating_user_message_tips_the_whole_message() => SharedUi.RunAsync(() =>
     {
-        var list = new TranscriptListBox();
+        var list = new TranscriptListView();
         var host = new Grid { Children = { list } };
         var window = new Window { Width = 800, Height = 200, Content = host };
         window.Show();

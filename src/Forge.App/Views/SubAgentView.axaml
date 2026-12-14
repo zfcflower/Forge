@@ -74,14 +74,10 @@
       </Grid>
     </Border>
 
-    <views:TranscriptListBox Grid.Row="1"
+    <views:TranscriptListView Grid.Row="1"
              x:Name="Transcript"
-             ItemsSource="{Binding Transcript.Segments}"
-             Padding="{DynamicResource ChatTranscriptPadding}"
-             SelectionMode="Single"
-             AutoScrollToSelectedItem="False"
-             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-    </views:TranscriptListBox>
+             ItemsSource="{Binding Transcript.Rows}"
+             Padding="{DynamicResource ChatTranscriptPadding}" />
 
     <!-- The status row is the panel's own foot band, not a card floating over the transcript: the round's model line on the
          left, the numbers that belong to that round on the right - the cache lifetime, the usage summary with its flyout,

@@ -320,7 +320,7 @@ internal static partial class TranscriptScenarios
                 var probe = await MountAsync(transcript, pinned: true).ConfigureAwait(true);
                 try
                 {
-                    probe.Follower.StopFollowing();
+                    probe.Follower!.StopFollowing();
                     if (mode == "held-top")
                     {
                         probe.Scroller.Offset = new Vector(0, 0);
@@ -332,12 +332,12 @@ internal static partial class TranscriptScenarios
 
                     await FramesAsync(2).ConfigureAwait(true);
                     // At the very top the first round starts at the list's padding, so nothing crosses the top edge:
-                    // watch the round the reader is looking at instead (the first one).
+                    // watch the row the reader is looking at instead (the first one).
                     var watched = mode == "held-top"
-                        ? transcript.Segments[0]
-                        : (TranscriptSegmentViewModel)TopRow(probe);
+                        ? transcript.Rows[0]
+                        : TopRow(probe);
                     var page = BuildRich(50, false);
-                    var before = SegmentY(probe, watched);
+                    var before = RowY(probe, watched);
                     var offset = probe.Scroller.Offset.Y;
                     var extent = probe.Scroller.Extent.Height;
                     var followingBefore = probe.Follower.IsFollowing;
@@ -356,8 +356,8 @@ internal static partial class TranscriptScenarios
                     var frameMs = started.Elapsed.TotalMilliseconds;
                     if (mode == "bringback")
                     {
-                        // What today's code-behind does after the read: scroll the round that was first back to the top.
-                        probe.List.ScrollIntoView(transcript.Segments.IndexOf(watched));
+                        // What today's code-behind does after the read: scroll the row that was first back to the top.
+                        probe.ScrollIntoView(transcript.Rows.IndexOf(watched));
                     }
 
                     await FramesAsync(2).ConfigureAwait(true);
@@ -365,7 +365,7 @@ internal static partial class TranscriptScenarios
                     var scroller = probe.Scroller;
                     var landed = scroller.Offset.Y;
                     var landedExtent = scroller.Extent.Height;
-                    var after = SegmentY(probe, watched);
+                    var after = RowY(probe, watched);
                     var drift = before is { } from && after is { } to
                         ? (to - from).ToString("F1", CultureInfo.InvariantCulture)
                         : "lost";
@@ -406,8 +406,8 @@ internal static partial class TranscriptScenarios
                     var wheelOffset = scroller.Offset.Y;
                     var wheelExtent = scroller.Extent.Height;
                     var gap = TopGap(probe);
-                    var climbFirst = probe.List.GetRealizedContainers()
-                        .Select(container => probe.List.IndexFromContainer(container))
+                    var climbFirst = probe.GetRealizedContainers()
+                        .Select(container => probe.IndexFromContainer(container))
                         .Where(index => index >= 0)
                         .DefaultIfEmpty(-1)
                         .Min();
@@ -415,8 +415,8 @@ internal static partial class TranscriptScenarios
                     // All the way to the top of the scroll range: is the page that landed above in it at all?
                     scroller.Offset = new Vector(0, 0);
                     await FramesAsync(2).ConfigureAwait(true);
-                    var firstRealized = probe.List.GetRealizedContainers()
-                        .Select(container => probe.List.IndexFromContainer(container))
+                    var firstRealized = probe.GetRealizedContainers()
+                        .Select(container => probe.IndexFromContainer(container))
                         .Where(index => index >= 0)
                         .DefaultIfEmpty(-1)
                         .Min();

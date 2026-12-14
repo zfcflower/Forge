@@ -18,7 +18,10 @@ namespace Forge.App.Views;
 /// </summary>
 public partial class ChatMarkdownView : UserControl
 {
+    private const int MaxTextPool = 16;
+
     private readonly List<(MdBlock Block, Control Control, int CompleteLines)> blocks = [];
+    private readonly Stack<MarkdownTextBlock> textPool = new();
     private TurnTextViewModel? model;
     private int committed;
     private int revision;
@@ -36,7 +39,21 @@ public partial class ChatMarkdownView : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         Silence();
+        if (model is null)
+        {
+            textPool.Clear();
+        }
+
         base.OnDetachedFromVisualTree(e);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == IsVisibleProperty && change.GetNewValue<bool>() && model is not null)
+        {
+            Sync();
+        }
     }
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -45,10 +62,19 @@ public partial class ChatMarkdownView : UserControl
         var wasListening = listening;
         Silence();
         Bind(DataContext as TurnTextViewModel);
-        if (wasListening)
+        if (wasListening && model is not null)
         {
             Listen();
         }
+    }
+
+    internal void ResetForReuse()
+    {
+        Silence();
+        model = null;
+        committed = 0;
+        revision = 0;
+        Truncate(0);
     }
 
     private void Bind(TurnTextViewModel? next)
@@ -89,8 +115,7 @@ public partial class ChatMarkdownView : UserControl
 
     private void Rebuild()
     {
-        Body.Children.Clear();
-        blocks.Clear();
+        Truncate(0);
         committed = 0;
         revision = model?.Document.Revision ?? 0;
         Sync();
@@ -98,7 +123,7 @@ public partial class ChatMarkdownView : UserControl
 
     private void Sync()
     {
-        if (model is null)
+        if (model is null || !IsVisible)
         {
             return;
         }
@@ -216,7 +241,20 @@ public partial class ChatMarkdownView : UserControl
 
     private void Add(MdBlock block)
     {
-        var control = MarkdownRenderer.Render(block);
+        Control? control = null;
+        if (block.Kind is MdBlockKind.Paragraph or MdBlockKind.Heading && textPool.TryPop(out var reused))
+        {
+            if (MarkdownRenderer.TryPopulateTextBlock(reused, block))
+            {
+                control = reused;
+            }
+            else
+            {
+                textPool.Push(reused);
+            }
+        }
+
+        control ??= MarkdownRenderer.Render(block);
         if (blocks.Count > 0 && IsFragment(blocks[^1].Block, block))
         {
             // A paragraph committed in fragments (an over-long one, see StreamingMarkdown) reads as one paragraph while it
@@ -239,7 +277,17 @@ public partial class ChatMarkdownView : UserControl
             return;
         }
 
-        blocks.RemoveRange(count, blocks.Count - count);
+        var removeCount = blocks.Count - count;
+        for (var i = count; i < blocks.Count; i++)
+        {
+            if (blocks[i].Control is MarkdownTextBlock tb && tb.GetType() == typeof(MarkdownTextBlock) && textPool.Count < MaxTextPool)
+            {
+                tb.ResetForReuse();
+                textPool.Push(tb);
+            }
+        }
+
+        blocks.RemoveRange(count, removeCount);
         Body.Children.RemoveRange(count, Body.Children.Count - count);
     }
 }

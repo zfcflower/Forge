@@ -65,11 +65,10 @@ internal sealed partial class TimelineGutter : Control
         AvaloniaProperty.Register<TimelineGutter, bool>(nameof(ShowBottomLine));
 
     private ItemsControl? owner;
+    private TranscriptPanel? ownerPanel;
     private Control? container;
     private INotifyCollectionChanged? ownerItems;
 
-    /// <summary>The segment of the round this row is shown in, when it is a transcript row: whether the round goes on around it.</summary>
-    private TranscriptSegmentViewModel? segment;
     private TurnCardViewModel? turn;
     private bool attached;
     private bool hooked;
@@ -206,15 +205,10 @@ internal sealed partial class TimelineGutter : Control
     private void Subscribe()
     {
         UnsubscribeCollections();
-        ownerItems = Observable(owner);
+        ownerItems = Observable(owner, ownerPanel);
         if (ownerItems is not null)
         {
             ownerItems.CollectionChanged += OnCollectionChanged;
-        }
-
-        if (segment is not null)
-        {
-            segment.PropertyChanged += OnSegmentChanged;
         }
 
         if (turn is not null)
@@ -233,11 +227,6 @@ internal sealed partial class TimelineGutter : Control
         {
             ownerItems.CollectionChanged -= OnCollectionChanged;
             ownerItems = null;
-        }
-
-        if (segment is not null)
-        {
-            segment.PropertyChanged -= OnSegmentChanged;
         }
 
         if (turn is not null)
@@ -260,20 +249,24 @@ internal sealed partial class TimelineGutter : Control
         placementRetries = 0;
         UnsubscribeCollections();
         turn = null;
-        segment = null;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         owner = null;
+        ownerPanel = null;
         container = null;
     }
 
-    private static INotifyCollectionChanged? Observable(ItemsControl? control) =>
-        (control?.ItemsSource as INotifyCollectionChanged) ?? (control?.Items as INotifyCollectionChanged);
+    private static INotifyCollectionChanged? Observable(ItemsControl? control, TranscriptPanel? panel) =>
+        (control?.ItemsSource as INotifyCollectionChanged)
+        ?? (control?.Items as INotifyCollectionChanged)
+        ?? (panel?.ItemsSource as INotifyCollectionChanged);
 
     private void ResolvePlacement()
     {
         owner = this.GetVisualAncestors().OfType<ItemsControl>().FirstOrDefault();
-        container = owner is null || DataContext is null ? null : owner.ContainerFromItem(DataContext);
-        segment = owner?.DataContext as TranscriptSegmentViewModel;
+        ownerPanel = owner is null ? this.GetVisualAncestors().OfType<TranscriptPanel>().FirstOrDefault() : null;
+        container = DataContext is null
+            ? null
+            : owner?.ContainerFromItem(DataContext) ?? ownerPanel?.ContainerFromItem(DataContext);
         turn = Role switch
         {
             TimelineRowRole.Footnote => (DataContext as TurnFootnoteViewModel)?.Card,
@@ -306,9 +299,11 @@ internal sealed partial class TimelineGutter : Control
     private bool AppendAffectsThisRow(object? sender, int firstNewIndex)
     {
         int position;
-        if (ReferenceEquals(sender, ownerItems) && owner is not null && container is not null)
+        if (ReferenceEquals(sender, ownerItems) && container is not null)
         {
-            position = owner.IndexFromContainer(container);
+            position = owner is not null
+                ? owner.IndexFromContainer(container)
+                : ownerPanel is not null ? ownerPanel.IndexFromContainer(container) : -1;
         }
         else if (turn is not null && ReferenceEquals(sender, turn.Blocks))
         {
@@ -352,14 +347,6 @@ internal sealed partial class TimelineGutter : Control
 
     /// <summary>How often one attach waits for its container before giving up; the fallback is only a last resort.</summary>
     private const int MaxPlacementRetries = 3;
-
-    private void OnSegmentChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName is nameof(TranscriptSegmentViewModel.ContinuesAbove) or nameof(TranscriptSegmentViewModel.ContinuesBelow))
-        {
-            Recompute();
-        }
-    }
 
     private void OnTurnChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -422,21 +409,26 @@ internal sealed partial class TimelineGutter : Control
     }
 
     /// <summary>Whether this row's container is realized and mapped in the list, so its position is known.</summary>
-    private bool PlacementResolved() => owner is not null && container is not null && owner.IndexFromContainer(container) >= 0;
+    private bool PlacementResolved() =>
+        container is not null
+        && ((owner is not null && owner.IndexFromContainer(container) >= 0)
+            || (ownerPanel is not null && ownerPanel.IndexFromContainer(container) >= 0));
 
     private TimelineRowLayout ComputeLayout()
     {
-        if (owner is null || container is null || !PlacementResolved())
+        if (container is null || !PlacementResolved())
         {
             // The row is not in a realized container: draw the node and no line rather than guess a direction.
             return new TimelineRowLayout(true, false, false);
         }
 
-        // The owning ItemsControl is the segment of the round this row belongs to: the index and the count are the row's place
-        // inside the segment, and the segment says whether the round goes on above or below it, so the axis is continuous
-        // across the round by construction.
-        var index = owner.IndexFromContainer(container);
-        return TimelineLayout.Row(index, owner.ItemCount, segment?.ContinuesAbove ?? false, segment?.ContinuesBelow ?? false);
+        if (ownerPanel is not null)
+        {
+            return TimelineLayout.Row(ownerPanel.IndexFromContainer(container), ownerPanel.ItemCount, false, false);
+        }
+
+        var index = owner!.IndexFromContainer(container);
+        return TimelineLayout.Row(index, owner.ItemCount, false, false);
     }
 
     private (TimelineNodeKind Kind, TimelineNodeState State) Effective()

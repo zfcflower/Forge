@@ -48,7 +48,6 @@ internal static partial class TranscriptScenarios
         yield return Open(LongTurns, "pinned", "long");
         yield return Scroll(LongTurns, "pinned", "long");
 
-        yield return PanelFields();
         yield return BarLayout();
 
         foreach (var scenario in AnchorScenarios().Concat(FrameScenarios()))
@@ -99,32 +98,6 @@ internal static partial class TranscriptScenarios
                         return Task.FromResult(result);
                     },
                 });
-            });
-
-    /// <summary>Fails when an Avalonia upgrade has taken away the private fields <see cref="TranscriptStackPanel"/> steers by.</summary>
-    private static BenchScenario PanelFields() =>
-        new(
-            "transcript.guard.panel-fields",
-            "transcript",
-            Heavy: false,
-            PrepareAsync: async cancellationToken =>
-            {
-                var rig = await Rig.GetAsync(cancellationToken).ConfigureAwait(false);
-                return new BenchCase
-                {
-                    Warmup = 0,
-                    Iterations = 1,
-                    Note = "TranscriptStackPanel can steer and price: _scrollToIndex, _scrollToElement and _lastEstimatedElementSizeU exist in the pinned Avalonia",
-                    Run = async _ =>
-                    {
-                        if (!await Rig.CanSteerAsync().ConfigureAwait(false))
-                        {
-                            throw new InvalidOperationException("VirtualizingStackPanel lost _scrollToIndex, _scrollToElement or _lastEstimatedElementSizeU: TranscriptStackPanel has fallen back to the stock panel (or stock extent); re-derive it for this Avalonia.");
-                        }
-
-                        return new OpResult(Items: 1, Observation: "fields present");
-                    },
-                };
             });
 
     /// <summary>Turns in the long shape, each a round of <see cref="LongSteps"/> steps of three rows.</summary>
@@ -185,7 +158,7 @@ internal static partial class TranscriptScenarios
     {
         private static Task<Rig>? starting;
         private Window window = null!;
-        private ListBox? list;
+        private Control? list;
 
         public static Task<Rig> GetAsync(CancellationToken cancellationToken) => starting ??= StartAsync(cancellationToken);
 
@@ -221,8 +194,6 @@ internal static partial class TranscriptScenarios
             thread.Start();
             return await ready.Task.WaitAsync(TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
         }
-
-        public static Task<bool> CanSteerAsync() => Dispatcher.UIThread.InvokeAsync(TranscriptStackPanel.CanSteer).GetTask();
 
         private Task NextFrameAsync()
         {
@@ -293,35 +264,41 @@ internal static partial class TranscriptScenarios
             return transcript;
         }
 
-        /// <summary>Bench switch: the stock ListBox, whose rows build their template every time (the cases ending in "-unpooled").</summary>
+        /// <summary>Bench switch: disables TranscriptPanel row control pooling (the cases ending in "-unpooled").</summary>
         private static bool Unpooled
         {
             get => unpooled;
             set
             {
                 unpooled = value;
-                // Both halves of the A/B: the stock list as well as a cache that hands nothing out and keeps nothing.
-                RowControlPool.Enabled = !value;
+                TranscriptPanel.PoolEnabled = !value;
             }
         }
 
         private static bool unpooled;
 
-        private static ListBox NewList(TranscriptViewModel transcript, string stack)
+        private static Control NewList(TranscriptViewModel transcript, string stack)
         {
-            ListBox box = Unpooled ? new ListBox() : new Forge.App.Views.TranscriptListBox();
-            box.Padding = new Thickness(8);
-            box.SelectionMode = SelectionMode.Single;
-            box.AutoScrollToSelectedItem = false;
-            box.ItemsSource = transcript.Segments;
+            if (stack is "pinned" or "anchored")
+            {
+                return new Forge.App.Views.TranscriptListView
+                {
+                    Padding = new Thickness(8),
+                    ItemsSource = transcript.Rows,
+                };
+            }
+
+            var box = new ListBox
+            {
+                Padding = new Thickness(8),
+                SelectionMode = SelectionMode.Single,
+                AutoScrollToSelectedItem = false,
+                ItemsSource = transcript.Rows,
+            };
             ScrollViewer.SetHorizontalScrollBarVisibility(box, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
             if (stack == "stack")
             {
                 box.ItemsPanel = new ItemsPanelTemplate { Content = new Func<IServiceProvider?, TemplateResult<Control>?>(_ => new TemplateResult<Control>(new StackPanel(), new Avalonia.Controls.NameScope())) };
-            }
-            else if (stack == "pinned")
-            {
-                box.ItemsPanel = new ItemsPanelTemplate { Content = new Func<IServiceProvider?, TemplateResult<Control>?>(_ => new TemplateResult<Control>(new TranscriptStackPanel(), new Avalonia.Controls.NameScope())) };
             }
 
             return box;
@@ -367,7 +344,10 @@ internal static partial class TranscriptScenarios
                     var host = new Grid();
                     host.Children.Add(list);
                     window.Content = host;
-                    Forge.App.Views.TranscriptFollower.Attach(list)!.StopFollowing();
+                    if (list is Forge.App.Views.TranscriptListView listView)
+                    {
+                        Forge.App.Views.TranscriptFollower.Attach(listView)!.StopFollowing();
+                    }
                 }
                 else
                 {

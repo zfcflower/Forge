@@ -34,7 +34,7 @@ public partial class SessionView : UserControl
             AttachImageInput(input);
         }
 
-        if (this.FindControl<ListBox>("Transcript") is { } transcript)
+        if (this.FindControl<TranscriptListView>("Transcript") is { } transcript)
         {
             follower = TranscriptFollower.Attach(transcript, LoadOlderAsync);
         }
@@ -195,7 +195,7 @@ public partial class SessionView : UserControl
             HideHistoryFlyout(sender);
             if (viewModel is not null)
             {
-                follower?.Locate(viewModel.Transcript.Segments.IndexOfRound(entry.RoundIndex));
+                follower?.Locate(viewModel.Transcript.Rows.IndexOfRound(entry.RoundIndex));
             }
         }
     }
@@ -232,16 +232,10 @@ public partial class SessionView : UserControl
 
     private void ScrollToEnd()
     {
-        var list = this.FindControl<ListBox>("Transcript");
-        if (list?.ItemsSource is not { } source)
+        var list = this.FindControl<TranscriptListView>("Transcript");
+        if (list is { ItemCount: > 0 })
         {
-            return;
-        }
-
-        var count = source.Cast<object>().Count();
-        if (count > 0)
-        {
-            list.ScrollIntoView(count - 1);
+            list.ScrollToEnd();
         }
     }
 

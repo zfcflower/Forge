@@ -95,18 +95,24 @@ internal static partial class TranscriptScenarios
                 }
 
                 Unpooled = name.EndsWith("-unpooled");
-                // Same list, same panel, cache off: the A half of the pool's A/B (the pool state is kept, nothing rents from it).
                 if (name.EndsWith("-nopool"))
                 {
-                    Forge.App.Views.RowControlPool.Enabled = false;
+                    Forge.App.Views.TranscriptPanel.PoolEnabled = false;
                 }
                 var probe = await MountAsync(name.StartsWith("extent-varied", StringComparison.Ordinal) ? BuildVaried(40) : name == "thumb-gap-varied" ? BuildVaried(600) : BuildRich(name.Contains("long") ? 200 : 40, false), pinned: !name.EndsWith("-stock")).ConfigureAwait(true);
                 try
                 {
-                    probe.Follower.StopFollowing();
+                    probe.Follower?.StopFollowing();
                     var steps = new List<(double Ms, int Built, string Types, int Gcs)>();
                     var built = new List<string>();
-                    probe.List.ContainerPrepared += (_, e) => built.Add(string.Join('+', ((TranscriptSegmentViewModel)probe.List.Items[e.Index]!).Rows.Select(row => row.GetType().Name.Replace("ViewModel", ""))));
+                    if (probe.ListView is not null)
+                    {
+                        probe.ListView.Panel.RowPrepared += (_, index) => built.Add(probe.Transcript.Rows[index].GetType().Name.Replace("ViewModel", ""));
+                    }
+                    else
+                    {
+                        probe.ListBox!.ContainerPrepared += (_, e) => built.Add(probe.Transcript.Rows[e.Index].GetType().Name.Replace("ViewModel", ""));
+                    }
                     var transcript = probe.Transcript;
                     switch (name)
                     {
@@ -136,51 +142,24 @@ internal static partial class TranscriptScenarios
                             await PlaceAsync(probe, start, 0).ConfigureAwait(true);
                             var containers = new HashSet<object>(ReferenceEqualityComparer.Instance);
                             var children = new Dictionary<string, HashSet<object>>();
-                            var presented = new Dictionary<string, int>();
-                            var childOfContainer = new Dictionary<object, object?>(ReferenceEqualityComparer.Instance);
-                            var kept = 0;
-                            var swapped = 0;
                             for (var i = 0; i < 40; i++)
                             {
                                 Step(probe, steps, built, () => probe.Scroller.Offset = new Vector(0, probe.Scroller.Offset.Y + 600));
-                                foreach (var item in probe.List.GetVisualDescendants().OfType<ListBoxItem>())
+                                foreach (var item in probe.GetRealizedContainers())
                                 {
                                     containers.Add(item);
-                                    var child = item.Presenter?.Child;
-                                    if (child is null)
-                                    {
-                                        continue;
-                                    }
-
                                     var kind = item.DataContext?.GetType().Name.Replace("ViewModel", "") ?? "?";
                                     if (!children.TryGetValue(kind, out var set))
                                     {
                                         children[kind] = set = new HashSet<object>(ReferenceEqualityComparer.Instance);
                                     }
 
-                                    if (set.Add(child))
-                                    {
-                                        presented[kind] = presented.GetValueOrDefault(kind) + 1;
-                                    }
-
-                                    if (childOfContainer.TryGetValue(item, out var before))
-                                    {
-                                        if (ReferenceEquals(before, child))
-                                        {
-                                            kept++;
-                                        }
-                                        else
-                                        {
-                                            swapped++;
-                                        }
-                                    }
-
-                                    childOfContainer[item] = child;
+                                    set.Add(item);
                                 }
                             }
 
-                            var typeNames = string.Join(", ", children.Select(pair => $"{pair.Key}: {pair.Value.Count} distinct contents"));
-                            return $"{built.Count} rows built over 40 jumps, {containers.Count} distinct ListBoxItem containers; content controls built per type: {typeNames}; per container across steps: content kept {kept}, replaced {swapped}; built by type: {string.Join(", ", built.GroupBy(b => b).Select(g => $"{g.Key}x{g.Count()}"))}";
+                            var typeNames = string.Join(", ", children.Select(pair => $"{pair.Key}: {pair.Value.Count} distinct controls"));
+                            return $"{built.Count} rows built over 40 jumps, {containers.Count} distinct row controls; controls per type: {typeNames}; built by type: {string.Join(", ", built.GroupBy(b => b).Select(g => $"{g.Key}x{g.Count()}"))}";
                         }
 
                         case "extent":
@@ -257,15 +236,16 @@ internal static partial class TranscriptScenarios
             bars[9].Select(0, 1);
             var failures = new List<string>();
             var shots = new Dictionary<bool, List<Func<int, int, Avalonia.Media.Color>>>();
+            var animatedDots = new Dictionary<bool, List<List<Rect>>>();
             var size = new PixelSize(0, 0);
-            var rentedBefore = Forge.App.Views.RowControlPool.Rented;
+            var rented = 0;
             try
             {
                 foreach (var unpooled in new[] { true, false })
                 {
                     Unpooled = unpooled;
                     var probe = await MountAsync(transcript, pinned: true).ConfigureAwait(true);
-                    probe.Follower.StopFollowing();
+                    probe.Follower?.StopFollowing();
                     await PlaceAsync(probe, bars[3], 0).ConfigureAwait(true);
                     for (var i = 0; i < 40; i++)
                     {
@@ -273,33 +253,50 @@ internal static partial class TranscriptScenarios
                         window.UpdateLayout();
                         if (!unpooled)
                         {
-                            foreach (var item in probe.List.GetVisualDescendants().OfType<ListBoxItem>())
+                            foreach (var container in probe.GetRealizedContainers())
                             {
-                                if (item.Presenter?.Child is { } child && !ReferenceEquals(child.DataContext, item.DataContext))
+                                var item = probe.ItemFromContainer(container);
+                                if (!ReferenceEquals(container.DataContext, item))
                                 {
-                                    failures.Add($"jump {i}: a {item.DataContext?.GetType().Name} row shows controls bound to {child.DataContext?.GetType().Name}");
+                                    failures.Add($"jump {i}: a {item?.GetType().Name} row shows controls bound to {container.DataContext?.GetType().Name}");
                                 }
                             }
                         }
                     }
 
                     var list = new List<Func<int, int, Avalonia.Media.Color>>();
+                    var dotsPerSample = new List<List<Rect>>();
                     // The jumps can reach the end of an accurate extent, which resumes following; the rows are placed by hand below.
-                    probe.Follower.StopFollowing();
+                    probe.Follower?.StopFollowing();
                     size = new PixelSize((int)probe.List.Bounds.Width, (int)probe.List.Bounds.Height);
                     foreach (var row in samples)
                     {
                         await PlaceAsync(probe, row, 40).ConfigureAwait(true);
+                        var dots = new List<Rect>();
+                        foreach (var border in probe.List.GetVisualDescendants().OfType<Border>())
+                        {
+                            if (border.IsEffectivelyVisible
+                                && border.Classes.Contains("rail-node")
+                                && border.Classes.Contains("current")
+                                && border.TranslatePoint(default, probe.List) is { } pos)
+                            {
+                                dots.Add(new Rect(pos.X - 1, pos.Y - 1, border.Bounds.Width + 2, border.Bounds.Height + 2));
+                            }
+                        }
+
+                        dotsPerSample.Add(dots);
                         list.Add(Capture(probe.List, size.Width, size.Height));
                     }
 
                     shots[unpooled] = list;
+                    animatedDots[unpooled] = dotsPerSample;
                     if (!unpooled)
                     {
-                        var rented = Forge.App.Views.RowControlPool.Rented - rentedBefore;
+                        var panel = probe.ListView!.Panel;
+                        rented = panel.RentedCount;
 
                         // A waiting control carries no data context: the cache never keeps a session (or a row) alive.
-                        var carrying = Forge.App.Views.RowControlPool.WaitingWithData;
+                        var carrying = panel.WaitingWithData;
                         if (carrying != 0)
                         {
                             failures.Add($"{carrying} pooled controls still carry a data context");
@@ -317,10 +314,27 @@ internal static partial class TranscriptScenarios
                 {
                     var different = 0;
                     var first = (-1, -1);
+                    var sampleDots = animatedDots[true][i];
                     for (var y = 0; y < size.Height; y++)
                     {
                         for (var x = 0; x < size.Width - 24; x++)
                         {
+                            // Border.rail-node.current runs an infinite 1.6 s opacity pulse on wall clock; skip its 6x6 slot.
+                            var inPulseDot = false;
+                            for (var d = 0; d < sampleDots.Count; d++)
+                            {
+                                if (sampleDots[d].Contains(new Point(x, y)))
+                                {
+                                    inPulseDot = true;
+                                    break;
+                                }
+                            }
+
+                            if (inPulseDot)
+                            {
+                                continue;
+                            }
+
                             if (shots[true][i](x, y) != shots[false][i](x, y))
                             {
                                 different++;
@@ -334,7 +348,7 @@ internal static partial class TranscriptScenarios
 
                     if (different > 0)
                     {
-                        failures.Add($"{samples[i].GetType().Name.Replace("ViewModel", "")} #{i}: {different} pixels differ from the stock list, first at {first}");
+                        failures.Add($"{samples[i].GetType().Name.Replace("ViewModel", "")} #{i}: {different} pixels differ from the unpooled list, first at {first}");
                     }
                 }
 
@@ -343,7 +357,7 @@ internal static partial class TranscriptScenarios
                     throw new InvalidOperationException("pooled rows: " + string.Join("; ", failures.Take(6)));
                 }
 
-                return $"{samples.Count} rows render pixel for pixel like the stock list after the pool was used ({Forge.App.Views.RowControlPool.Rented - rentedBefore} handed out during the drag)";
+                return $"{samples.Count} rows render pixel for pixel like the unpooled list after the pool was used ({rented} handed out during the drag)";
             }
             finally
             {
@@ -452,7 +466,7 @@ internal static partial class TranscriptScenarios
             foreach (var group in transcript.FlatRows().GroupBy(r => r.GetType()))
             {
                 var rows = group.ToList();
-                var box = NewList(transcript, "pinned");
+                var box = (Forge.App.Views.TranscriptListView)NewList(transcript, "pinned");
                 box.ItemsSource = rows;
                 if (composerSheetAbove)
                 {
@@ -466,9 +480,9 @@ internal static partial class TranscriptScenarios
                 window.Content = box;
                 window.UpdateLayout();
                 await NextFrameAsync().ConfigureAwait(true);
-                var scroller = box.GetVisualDescendants().OfType<ScrollViewer>().First();
+                var scroller = box.Scroller;
                 var built = 0;
-                box.ContainerPrepared += (_, _) => built++;
+                box.Panel.RowPrepared += (_, _) => built++;
                 var ms = new List<double>();
                 var counts = new List<int>();
                 var kb = 0d;
@@ -795,7 +809,7 @@ internal static partial class TranscriptScenarios
         {
             var height = probe.Scroller.Viewport.Height;
             var spans = new List<(double Top, double Bottom)>();
-            foreach (var container in probe.List.GetRealizedContainers())
+            foreach (var container in probe.GetRealizedContainers())
             {
                 if (container.TranslatePoint(default, probe.Scroller) is { } at)
                 {
@@ -816,11 +830,11 @@ internal static partial class TranscriptScenarios
 
         private static string Describe(Probe probe, double target, double gap)
         {
-            var spans = probe.List.GetRealizedContainers()
-                .Select(c => (Y: c.TranslatePoint(default, probe.Scroller)?.Y ?? double.NaN, H: c.Bounds.Height, I: probe.List.IndexFromContainer(c)))
+            var spans = probe.GetRealizedContainers()
+                .Select(c => (Y: c.TranslatePoint(default, probe.Scroller)?.Y ?? double.NaN, H: c.Bounds.Height, I: probe.IndexFromContainer(c)))
                 .OrderBy(t => t.I)
                 .ToList();
-            return $"target {F(target)}, offset {F(probe.Scroller.Offset.Y)}, extent {F(probe.Scroller.Extent.Height)}, uncovered {F(gap)}, realized {spans.Count} rows #{spans.FirstOrDefault().I}..#{spans.LastOrDefault().I} y {F(spans.FirstOrDefault().Y)}..{F(spans.LastOrDefault().Y + spans.LastOrDefault().H)} of viewport {F(probe.Scroller.Viewport.Height)}, rows {probe.Transcript.FlatRows().Count}, reconciled {Forge.App.Views.TranscriptStackPanel.Reconciled}";
+            return $"target {F(target)}, offset {F(probe.Scroller.Offset.Y)}, extent {F(probe.Scroller.Extent.Height)}, uncovered {F(gap)}, realized {spans.Count} rows #{spans.FirstOrDefault().I}..#{spans.LastOrDefault().I} y {F(spans.FirstOrDefault().Y)}..{F(spans.LastOrDefault().Y + spans.LastOrDefault().H)} of viewport {F(probe.Scroller.Viewport.Height)}, rows {probe.Transcript.FlatRows().Count}";
         }
 
         /// <summary>
@@ -881,7 +895,7 @@ internal static partial class TranscriptScenarios
                     }
                 }
 
-                var first = probe.List.GetRealizedContainers().Select(c => c.TranslatePoint(default, scroller)?.Y ?? double.NaN).Min();
+                var first = probe.GetRealizedContainers().Select(c => c.TranslatePoint(default, scroller)?.Y ?? double.NaN).Min();
                 Console.Error.WriteLine($"frame {(toTop ? "top" : "bottom")} of the drag: offset {F(scroller.Offset.Y)} of {F(scroller.Extent.Height - scroller.Viewport.Height)}, first realized row at y {F(first)}, uncovered {F(Uncovered(probe))}");
             }
 
@@ -901,13 +915,19 @@ internal static partial class TranscriptScenarios
         /// </summary>
         private async Task<string> ThumbFollowAsync(Probe probe, bool guard)
         {
-            probe.Follower.StopFollowing();
+            probe.Follower?.StopFollowing();
+            probe.Scroller.AllowAutoHide = false;
             probe.Scroller.Offset = default;
             window.UpdateLayout();
             await NextFrameAsync().ConfigureAwait(true);
-            var bar = probe.Scroller.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ScrollBar>().First(b => b.Orientation == Avalonia.Layout.Orientation.Vertical);
-            var thumb = bar.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Thumb>().First();
+            var bar = probe.Scroller.GetVisualDescendants()
+                .OfType<Avalonia.Controls.Primitives.ScrollBar>()
+                .First(b => b.Orientation == Avalonia.Layout.Orientation.Vertical
+                            && ReferenceEquals(b.FindAncestorOfType<ScrollViewer>(), probe.Scroller));
+            bar.ApplyTemplate();
+            bar.UpdateLayout();
             var track = bar.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Track>().First();
+            var thumb = track.Thumb ?? bar.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Thumb>().First();
 
             double CentreY() => thumb.TranslatePoint(new Point(0, thumb.Bounds.Height / 2), window)!.Value.Y;
             var pointer = new Avalonia.Input.Pointer(Avalonia.Input.Pointer.GetNextFreeId(), Avalonia.Input.PointerType.Mouse, true);
@@ -1082,7 +1102,7 @@ internal static partial class TranscriptScenarios
             var worst = string.Join("; ", steps.OrderByDescending(s => s.Ms).Take(3).Select(s => $"{F(s.Ms)} ms [{(s.Types.Length == 0 ? "no new rows" : s.Types)}]"));
             var withNew = steps.Where(s => s.Built > 0).ToList();
             var perType = string.Join(", ", steps.Where(s => s.Built > 0 && !s.Types.Contains(',') && s.Types.EndsWith("x1")).GroupBy(s => s.Types).Select(g => $"{g.Key} {F(g.Average(s => s.Ms))} ms (n={g.Count()})"));
-            return $"{steps.Count} steps: p50 {F(P(0.5))} p95 {F(P(0.95))} p99 {F(P(0.99))} max {F(sorted[^1])} ms, over {FrameBudget} ms {over} ({F(100d * over / steps.Count)}%, {overGc} with a GC in the step), steps that built rows {withNew.Count}, avg {F(withNew.Count == 0 ? 0 : withNew.Average(s => s.Ms))} ms; slowest: {worst}; single-row steps: {perType}; anchor {F(probe.Follower.Anchor.Busy.TotalMilliseconds)} ms total";
+            return $"{steps.Count} steps: p50 {F(P(0.5))} p95 {F(P(0.95))} p99 {F(P(0.99))} max {F(sorted[^1])} ms, over {FrameBudget} ms {over} ({F(100d * over / steps.Count)}%, {overGc} with a GC in the step), steps that built rows {withNew.Count}, avg {F(withNew.Count == 0 ? 0 : withNew.Average(s => s.Ms))} ms; slowest: {worst}; single-row steps: {perType}";
         }
     }
 }

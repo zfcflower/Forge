@@ -24,24 +24,23 @@ internal abstract class TranscriptItemViewModel : NotifyingObject
 
 /// <summary>
 /// One round of a transcript: an independent container that owns every row of that round — the user message, the turn's
-/// blocks, its footnote and the round-end row. The list shows a round as its segments (see
-/// <see cref="TranscriptSegmentCollection"/>), so rows of different rounds are never siblings: hovering, selecting, text
-/// selection and the timeline axis all stay inside one round.
+/// blocks, its footnote and the round-end row. The list flattens rounds via <see cref="TranscriptRowCollection"/> while
+/// keeping each round's rows grouped in the model.
 /// </summary>
 internal sealed class TranscriptRoundViewModel : TranscriptItemViewModel
 {
-    private readonly ObservableCollection<object> rows = [];
+    private readonly RangeObservableCollection<object> rows = [];
 
     public TranscriptRoundViewModel() => Rows = new ReadOnlyObservableCollection<object>(rows);
 
-    /// <summary>The rows of this round, in order; the round template binds a plain item host to it.</summary>
+    /// <summary>The rows of this round, in order.</summary>
     public ReadOnlyObservableCollection<object> Rows { get; }
 
     /// <summary>The turn this round belongs to, or null for a round that holds only a note.</summary>
     public TurnCardViewModel? Card { get; internal set; }
 
     /// <summary>The mutable view the transcript edits; only the transcript model touches it.</summary>
-    internal ObservableCollection<object> RowList => rows;
+    internal RangeObservableCollection<object> RowList => rows;
 
     public override void RefreshText()
     {
@@ -1855,7 +1854,7 @@ internal sealed class TranscriptViewModel : ObservableObject
     private readonly List<TranscriptItemViewModel> items = [];
 
     /// <summary>The list the view shows: one round per user message (or per turn, for a sub-agent), in order.</summary>
-    private readonly ObservableCollection<TranscriptRoundViewModel> rounds = [];
+    private readonly RangeObservableCollection<TranscriptRoundViewModel> rounds = [];
     private readonly Lock pendingGate = new();
     private readonly StringBuilder pending = new();
     private readonly StringBuilder pendingThinking = new();
@@ -1883,7 +1882,7 @@ internal sealed class TranscriptViewModel : ObservableObject
     /// </summary>
     internal void EndReplay() => replaying = false;
 
-    private TranscriptSegmentCollection? segments;
+    private TranscriptRowCollection? rowView;
     private int round;
 
     /// <summary>The number the last <see cref="SeedRoundCounter"/> set, before any round of the page opened.</summary>
@@ -1949,21 +1948,24 @@ internal sealed class TranscriptViewModel : ObservableObject
     /// </summary>
     public event EventHandler? Prepended;
 
+    /// <summary>True while <see cref="PrependRounds"/> is inserting older pages at the front of the transcript.</summary>
+    internal bool IsPrepending { get; private set; }
+
     internal void PrependRounds(TranscriptViewModel older)
     {
         ArgumentNullException.ThrowIfNull(older);
-        for (var i = 0; i < older.rounds.Count; i++)
+        IsPrepending = true;
+        try
         {
-            rounds.Insert(i, older.rounds[i]);
+            rounds.InsertRange(0, older.rounds);
+            items.InsertRange(0, older.items);
+            OnPropertyChanged(nameof(IsEmpty));
+            Prepended?.Invoke(this, EventArgs.Empty);
         }
-
-        for (var i = 0; i < older.items.Count; i++)
+        finally
         {
-            items.Insert(i, older.items[i]);
+            IsPrepending = false;
         }
-
-        OnPropertyChanged(nameof(IsEmpty));
-        Prepended?.Invoke(this, EventArgs.Empty);
     }
 
     public TranscriptViewModel(bool collapseOlderTurns)
@@ -1986,18 +1988,17 @@ internal sealed class TranscriptViewModel : ObservableObject
     public ReadOnlyObservableCollection<TranscriptRoundViewModel> Rounds { get; }
 
     /// <summary>
-    /// What the transcript list binds to: the rounds cut into segments of a few rows, so the list realizes about a screen of
-    /// rows instead of whole rounds. The panel prices a segment it has not realized yet as the sum of its rows (see
-    /// <c>TranscriptStackPanel</c>). Built on first use, so a page that only lands in front of another transcript never
-    /// mirrors its rounds.
-    /// <para>The collection names its transcript, so the list displaying it follows that transcript's own signals - an older
+    /// What the transcript list binds to: the rounds flattened into a single observable list of rows, so <c>TranscriptPanel</c>
+    /// realizes and recycles one row at a time. Built on first use, so a page that only lands in front of another transcript
+    /// never builds it.
+    /// <para>The collection names its transcript, so the view displaying it follows that transcript's own signals - an older
     /// page landing in front of the reader is not a message they sent (see <c>TranscriptFollower</c>).</para>
     /// </summary>
-    public TranscriptSegmentCollection Segments => segments ??= TranscriptSegmentCollection.For(this, Rounds);
+    public TranscriptRowCollection Rows => rowView ??= TranscriptRowCollection.For(this, Rounds);
 
     /// <summary>
-    /// Every row of every round in order, as a snapshot. The list binds to <see cref="Segments"/>; this flattened view exists for
-    /// callers that reason about individual rows (the tests and the bench), and it is deliberately not the live collection.
+    /// Every row of every round in order, as a snapshot. The list binds to <see cref="Rows"/>; this flattened view exists for
+    /// callers that reason about individual rows (the tests and the bench).
     /// </summary>
     internal List<object> FlatRows() => Rounds.SelectMany(round => round.Rows).ToList();
 
@@ -2243,13 +2244,7 @@ internal sealed class TranscriptViewModel : ObservableObject
             return;
         }
 
-        for (var index = rows.Count - 1; index >= 0; index--)
-        {
-            if (rows[index] is TurnBlockViewModel existing && ReferenceEquals(existing.Turn, card))
-            {
-                rows.RemoveAt(index);
-            }
-        }
+        RemoveTurnBlocks(rows, card);
 
         var at = EndOfBlocks(card);
         if (at < 0)
@@ -2257,9 +2252,9 @@ internal sealed class TranscriptViewModel : ObservableObject
             return;
         }
 
-        foreach (var block in card.Blocks)
+        if (card.Blocks.Count > 0)
         {
-            rows.Insert(at++, block);
+            rows.InsertRange(at, card.Blocks);
         }
     }
 
@@ -2299,20 +2294,39 @@ internal sealed class TranscriptViewModel : ObservableObject
                 return;
             }
 
-            foreach (var block in card.Blocks)
+            if (card.Blocks.Count > 0)
             {
-                rows.Insert(at++, block);
+                rows.InsertRange(at, card.Blocks);
             }
         }
         else
         {
-            for (var index = rows.Count - 1; index >= 0; index--)
+            RemoveTurnBlocks(rows, card);
+        }
+    }
+
+    private static void RemoveTurnBlocks(RangeObservableCollection<object> rows, TurnCardViewModel card)
+    {
+        var runEnd = -1;
+        for (var index = rows.Count - 1; index >= 0; index--)
+        {
+            if (rows[index] is TurnBlockViewModel block && ReferenceEquals(block.Turn, card))
             {
-                if (rows[index] is TurnBlockViewModel block && ReferenceEquals(block.Turn, card))
+                if (runEnd < 0)
                 {
-                    rows.RemoveAt(index);
+                    runEnd = index;
                 }
             }
+            else if (runEnd >= 0)
+            {
+                rows.RemoveRange(index + 1, runEnd - index);
+                runEnd = -1;
+            }
+        }
+
+        if (runEnd >= 0)
+        {
+            rows.RemoveRange(0, runEnd + 1);
         }
     }
 

@@ -41,12 +41,10 @@ public sealed class UserMessageBubbleCapTests
             At.AddMinutes(2));
         transcript.BeginTurn(At.AddMinutes(2));
 
-        var list = new TranscriptListBox
+        var list = new TranscriptListView
         {
             Padding = new Thickness(12),
-            SelectionMode = SelectionMode.Single,
-            AutoScrollToSelectedItem = false,
-            ItemsSource = transcript.Segments,
+            ItemsSource = transcript.Rows,
         };
         var window = new Window { Width = 900, Height = 700, Content = new Grid { Children = { list } } };
         window.Show();
@@ -86,12 +84,10 @@ public sealed class UserMessageBubbleCapTests
         var message = transcript.AddUserMessage(text, At);
         transcript.BeginTurn(At);
 
-        var list = new TranscriptListBox
+        var list = new TranscriptListView
         {
             Padding = new Thickness(12),
-            SelectionMode = SelectionMode.Single,
-            AutoScrollToSelectedItem = false,
-            ItemsSource = transcript.Segments,
+            ItemsSource = transcript.Rows,
         };
         var window = new Window { Width = 900, Height = 700, Content = new Grid { Children = { list } } };
         window.Show();

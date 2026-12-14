@@ -2,9 +2,7 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Controls.Templates;
 using Avalonia.Input;
-using Avalonia.Markup.Xaml.Templates;
 using Avalonia.VisualTree;
 using Forge.Abstractions;
 using TextBlock = Avalonia.Controls.TextBlock;
@@ -34,7 +32,7 @@ public sealed class TranscriptScrollAnchorTests
         {
             // The round crossing the top edge is the anchor; the thinking block that opens on its own is two rounds further
             // down, so what it grows must move the rows after it and nothing above.
-            var anchored = transcript.Segments[transcript.Segments.IndexOfRound(3)];
+            var anchored = transcript.Rows[transcript.Rows.IndexOfRound(3)];
             // The drawer of the first bar of that round, opened the way a click opens it.
             var bar = transcript.Rounds[4].Rows.OfType<TurnBarViewModel>().First();
             Place(list, scroller, anchored, -20, window);
@@ -68,7 +66,7 @@ public sealed class TranscriptScrollAnchorTests
         var (window, list, scroller, follower) = Mount(transcript);
         try
         {
-            var (round, tool) = OpenCall(transcript, window, list, scroller, index: 4);
+            var (barRow, tool) = OpenCall(transcript, window, list, scroller, index: 4);
 
             // The result is the tall body, and it runs past the bottom of the window; the reader presses the part that shows.
             // That is the case where asking for the whole block to be brought into view used to drag the list to it.
@@ -107,7 +105,7 @@ public sealed class TranscriptScrollAnchorTests
         var (window, list, scroller, follower) = Mount(transcript);
         try
         {
-            var (round, tool) = OpenCall(transcript, window, list, scroller, index: 4);
+            var (barRow, tool) = OpenCall(transcript, window, list, scroller, index: 4);
             var label = ById<TextBlock>(list, "turn-bar-args-label");
             var offsetBefore = scroller.Offset.Y;
 
@@ -146,49 +144,41 @@ public sealed class TranscriptScrollAnchorTests
     }
 
     /// <summary>The call of a round, opened and scrolled onto the screen (its body starts just above the top edge).</summary>
-    private static (TranscriptSegmentViewModel Segment, ToolRowViewModel Tool) OpenCall(
-        TranscriptViewModel transcript, Window window, TranscriptListBox list, ScrollViewer scroller, int index)
+    private static (TurnBarViewModel Bar, ToolRowViewModel Tool) OpenCall(
+        TranscriptViewModel transcript, Window window, TranscriptListView list, ScrollViewer scroller, int index)
     {
         var bar = transcript.Rounds[index].Rows.OfType<TurnBarViewModel>().Last();
-        var segment = transcript.Segments.First(segment => segment.Rows.Contains(bar));
         var tool = bar.Steps[^1].Tool!;
         bar.Select(bar.Steps.Count - 1, 1);
-        Place(list, scroller, segment, -120, window);
-        return (segment, tool);
+        Place(list, scroller, bar, -120, window);
+        return (bar, tool);
     }
 
-    private static (Window Window, TranscriptListBox List, ScrollViewer Scroller, TranscriptFollower Follower) Mount(TranscriptViewModel transcript)
+    private static (Window Window, TranscriptListView List, ScrollViewer Scroller, TranscriptFollower Follower) Mount(TranscriptViewModel transcript)
     {
-        var list = new TranscriptListBox
+        var list = new TranscriptListView
         {
             Padding = new Thickness(12),
-            SelectionMode = SelectionMode.Single,
-            AutoScrollToSelectedItem = false,
-            ItemsSource = transcript.Segments,
-            ItemsPanel = new ItemsPanelTemplate
-            {
-                Content = new Func<IServiceProvider?, TemplateResult<Control>?>(_ => new TemplateResult<Control>(new TranscriptStackPanel(), new NameScope())),
-            },
+            ItemsSource = transcript.Rows,
         };
-        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
         var window = new Window { Width = 800, Height = 600, Content = new Grid { Children = { list } } };
         window.Show();
         SharedUi.Settle(window);
         var follower = TranscriptFollower.Attach(list)!;
         SharedUi.Settle(window);
-        var scroller = list.GetVisualDescendants().OfType<ScrollViewer>().First();
+        var scroller = list.Scroller;
         follower.StopFollowing();
         return (window, list, scroller, follower);
     }
 
-    /// <summary>Scrolls until the round's top sits at <paramref name="y"/> DIP on screen.</summary>
-    private static void Place(TranscriptListBox list, ScrollViewer scroller, object round, double y, Window window)
+    /// <summary>Scrolls until the row's top sits at <paramref name="y"/> DIP on screen.</summary>
+    private static void Place(TranscriptListView list, ScrollViewer scroller, object row, double y, Window window)
     {
-        list.ScrollIntoView(round);
+        list.ScrollIntoView(row);
         Settle(window);
         for (var attempt = 0; attempt < 4; attempt++)
         {
-            if (Y(list, scroller, round) is not { } now || Math.Abs(now - y) < 0.5)
+            if (Y(list, scroller, row) is not { } now || Math.Abs(now - y) < 0.5)
             {
                 return;
             }
@@ -198,18 +188,16 @@ public sealed class TranscriptScrollAnchorTests
         }
     }
 
-    private static double? Y(TranscriptListBox list, ScrollViewer scroller, object round) =>
-        list.ContainerFromItem(round)?.TranslatePoint(default, scroller)?.Y;
+    private static double? Y(TranscriptListView list, ScrollViewer scroller, object row) =>
+        list.ContainerFromItem(row)?.TranslatePoint(default, scroller)?.Y;
 
-    /// <summary>A realized control of a row (a row is inside a round, so the list has no container for it).</summary>
-    /// <summary>A control of the drawer by its automation id: the drawer's content binds to the bar, not to the call's row.</summary>
-    private static T ById<T>(TranscriptListBox list, string automationId)
+    private static T ById<T>(TranscriptListView list, string automationId)
         where T : Control =>
         list.GetVisualDescendants().OfType<T>()
             .First(c => c.IsEffectivelyVisible
                 && string.Equals(c.GetValue(AutomationProperties.AutomationIdProperty) as string, automationId, StringComparison.Ordinal));
 
-    private static T Visible<T>(TranscriptListBox list, object row, Func<T, bool>? where = null, bool tallest = false)
+    private static T Visible<T>(TranscriptListView list, object row, Func<T, bool>? where = null, bool tallest = false)
         where T : Control
     {
         var matches = list.GetVisualDescendants().OfType<T>()

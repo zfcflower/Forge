@@ -4,15 +4,60 @@
              xmlns:views="using:Forge.App.Views"
              x:Class="Forge.App.Views.TurnTextView"
              x:DataType="vm:TurnTextViewModel">
-  <!-- The reply text of a turn, rendered as Markdown, plus the placeholder of a reply that never arrived. Copying is the
-       card's: a right-click gives 全选 / 复制, and 复制 puts the selection - or the whole reply when there is none - on the
-       clipboard, so the card carries no copy badge of its own. The Markdown tree itself lives in ChatMarkdownView. -->
-  <views:SelectableCard Classes="assistant-card">
-    <StackPanel>
-      <views:ChatMarkdownView />
-      <TextBlock Classes="caption"
-                 Text="{Binding PlaceholderText}"
-                 IsVisible="{Binding HasPlaceholder}" />
-    </StackPanel>
-  </views:SelectableCard>
+  <!-- Reply text in two shapes: the narration a step cut off (muted, clamped to three lines, no copy) and the turn's
+       answer (primary ink, full Markdown, right-click copy). A single ChatMarkdownView instance is moved between the
+       two hosts so only one Markdown visual tree is ever built and laid out per row. -->
+  <Panel>
+    <Grid IsVisible="{Binding IsIntermediate}">
+      <Border Classes="rail" />
+      <Border Margin="17,0,0,10"
+              Padding="10,6"
+              CornerRadius="{StaticResource RadiusSm}"
+              Background="{DynamicResource CardBackgroundBrush}"
+              BorderThickness="1"
+              BorderBrush="{DynamicResource BorderBrush}">
+        <StackPanel Spacing="2">
+          <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,2">
+            <Border HorizontalAlignment="Left"
+                    CornerRadius="{StaticResource RadiusSm}"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource BorderBrush}"
+                    Background="{DynamicResource SurfaceSubtleBrush}"
+                    Padding="6,0">
+              <TextBlock FontSize="10" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding Badge}" />
+            </Border>
+            <TextBlock FontFamily="{DynamicResource FontMono}"
+                       FontSize="10"
+                       VerticalAlignment="Center"
+                       Foreground="{DynamicResource TextMutedBrush}"
+                       Text="{Binding BadgeTime}" />
+          </StackPanel>
+          <Panel Classes="narration"
+                 Classes.clamped="{Binding IsClamped}"
+                 MaxHeight="{Binding ClampMaxHeight}"
+                 ClipToBounds="True">
+            <Border x:Name="IntermediateHost" />
+          </Panel>
+          <Button Classes="link"
+                  HorizontalAlignment="Left"
+                  IsVisible="{Binding IsLong}"
+                  Command="{Binding ToggleCommand}"
+                  Content="{Binding ToggleLabel}"
+                  AutomationProperties.AutomationId="turn-narration-toggle" />
+        </StackPanel>
+      </Border>
+    </Grid>
+    <Grid IsVisible="{Binding IsFinal}" RowDefinitions="2,Auto,2">
+      <!-- The rail's last segment: it stops on the answer card's top edge, at the corner tangent. -->
+      <Border Grid.Row="0" Classes="rail" />
+      <views:SelectableCard x:Name="FinalCard" Grid.Row="1" Classes="assistant-card">
+        <StackPanel>
+          <Border x:Name="FinalHost" />
+          <TextBlock Classes="caption"
+                     Text="{Binding PlaceholderText}"
+                     IsVisible="{Binding HasPlaceholder}" />
+        </StackPanel>
+      </views:SelectableCard>
+    </Grid>
+  </Panel>
 </UserControl>

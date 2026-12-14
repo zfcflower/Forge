@@ -51,12 +51,10 @@ public sealed class TranscriptStickyMessageTests
             transcript.EndTurn(TimeSpan.FromSeconds(30), null);
         }
 
-        var list = new TranscriptListBox
+        var list = new TranscriptListView
         {
             Padding = new Thickness(12),
-            SelectionMode = SelectionMode.Single,
-            AutoScrollToSelectedItem = false,
-            ItemsSource = transcript.Segments,
+            ItemsSource = transcript.Rows,
         };
         var host = new Panel { Children = { list } };
         var window = new Window { Width = 900, Height = 480, Content = host };
@@ -67,7 +65,7 @@ public sealed class TranscriptStickyMessageTests
             Assert.NotNull(TranscriptFollower.Attach(list));
             SharedUi.Settle(window);
 
-            var scroller = list.GetVisualDescendants().OfType<ScrollViewer>().First();
+            var scroller = list.Scroller;
             scroller.Offset = new Vector(0, scroller.Extent.Height - scroller.Viewport.Height);
             SharedUi.Settle(window);
 

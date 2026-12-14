@@ -30,7 +30,7 @@ public partial class TurnBarDrawer : UserControl
 
     private DispatcherTimer? clock;
     private TurnBarViewModel? bar;
-    private ListBox? host;
+    private Control? host;
     private bool dragging;
     private bool dragged;
     private double dragStart;
@@ -87,21 +87,23 @@ public partial class TurnBarDrawer : UserControl
     }
 
     /// <summary>The transcript list this drawer was opened in, or null in a host that has none.</summary>
-    private ListBox? FindTranscript()
+    private Control? FindTranscript()
     {
         for (var parent = Parent; parent is not null; parent = parent.Parent)
         {
-            if (parent is ListBox list)
+            if (parent is TranscriptListView or ListBox)
             {
-                return list;
+                return parent as Control;
             }
         }
 
-        return TopLevel.GetTopLevel(this)?.GetVisualDescendants().OfType<ListBox>().FirstOrDefault();
+        var top = TopLevel.GetTopLevel(this);
+        return (Control?)top?.GetVisualDescendants().OfType<TranscriptListView>().FirstOrDefault()
+               ?? top?.GetVisualDescendants().OfType<ListBox>().FirstOrDefault();
     }
 
     /// <summary>Follows the host list's height: a window resize moves the ceiling with it.</summary>
-    private void Watch(ListBox? list)
+    private void Watch(Control? list)
     {
         if (ReferenceEquals(host, list))
         {
@@ -191,6 +193,13 @@ public partial class TurnBarDrawer : UserControl
         dragging = false;
         e.Pointer.Capture(null);
         e.Handled = true;
+    }
+
+    internal void ResetForReuse()
+    {
+        clock?.Stop();
+        DrawerBody.ClearValue(ScrollViewer.OffsetProperty);
+        DrawerCard.ResetForReuse();
     }
 
     private void OnBarChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => EnsureClock();
