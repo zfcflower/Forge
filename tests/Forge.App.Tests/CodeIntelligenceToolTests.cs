@@ -992,6 +992,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
 
             // The column is offered to all three and required by none: it is only needed when one line holds the name twice.
             Assert.Contains("\"column\"", schema, StringComparison.Ordinal);
+            Assert.DoesNotContain("as `read`", schema, StringComparison.Ordinal);
             Assert.DoesNotContain("\"column\"", Tool(tools, "file_outline").Definition.InputSchemaJson, StringComparison.Ordinal);
         }
 

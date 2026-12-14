@@ -18,12 +18,9 @@ public sealed class MoveTool() : ToolBase("move", Description, Schema, ToolSideE
         """{"type":"object","properties":{"from":{"description":"What to move: a path, a glob pattern (* ? [a-z] ** {a,b}) or an array of them; workspace-relative, absolute, or `~/…`.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"to":{"type":"string","description":"The new name, or the directory to move into: a trailing /, several sources, a pattern, or a file whose destination is an existing directory all mean the latter (each source keeps its own name). Parent directories are created; `~/…` is your home directory."},"overwrite":{"type":"boolean","description":"Replace an existing destination file; default false. A destination directory is never replaced."}},"required":["from","to"],"additionalProperties":false}""";
 
     private const string Description =
-        "Move or rename files and directories (mv). 'from' takes paths, glob patterns or an array; a single plain path goes to the " +
-        "exact path 'to' unless 'to' is an existing directory, and anything else goes into the directory 'to' (no trailing / " +
-        "needed). Paths inside the workspace move straight away; a path " +
-        "outside it asks the user for that call. Existing destinations are errors unless overwrite; " +
-        "an existing directory is never replaced. " +
-        "A pattern skips dot-names unless its segment starts with a dot, and matching nothing is an error.";
+        "Move or rename files and directories (mv). `from` takes paths, glob patterns, or an array: a single plain file moves to the exact path `to` unless `to` is an existing directory (then moved inside); a single plain directory targets exact path `to`; multiple sources, patterns, or trailing `/` move into directory `to`. "
+        + "Workspace paths run straight away; paths outside ask the user, and OS temp destinations are refused. Existing destinations fail unless `overwrite: true`; an existing directory is never replaced. "
+        + "A pattern skips dot-names unless its segment starts with a dot, and matching nothing is an error.";
 
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) =>
         CallScope.Of(workingDirectory, call, "from", "to");

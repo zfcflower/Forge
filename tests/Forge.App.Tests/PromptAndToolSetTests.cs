@@ -234,4 +234,25 @@ public sealed class PromptAndToolSetTests
         var disabledUserRequest = Assert.Single(disabledProvider.Requests);
         Assert.DoesNotContain(BuiltInPrompts.Delegation, disabledUserRequest.SystemPrompt, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Scout_prompt_never_names_absent_spec_tools_and_todo_never_invites_bypassing_plan_approval()
+    {
+        var scout = Assert.Single(BuiltInAgents.All, kind => kind.Name == "Scout");
+        Assert.DoesNotContain("spec_get", scout.Prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("spec_graph", scout.Prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("spec_validate", scout.Prompt, StringComparison.Ordinal);
+
+        var dir = TempDirectories.Create("forge-todo-desc-");
+        try
+        {
+            var todo = new TodoTool(TempDirectories.Todos(dir));
+            Assert.DoesNotContain("retry goes through", todo.Definition.Description, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            TempDirectories.Delete(dir);
+        }
+    }
 }

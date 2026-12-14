@@ -13,7 +13,7 @@ Throwaway programs are C# — never python, node, or multi-line shell scripts. A
 
 | Need | Use |
 |---|---|
-| Read, list, search, targeted edit | Built-in tools (inside `run_code` if not direct) |
+| Read, list, search, targeted edit | Built-in tools (direct for single calls; inside `run_code` for chains/batches or script-only tools) |
 | Compute across tool results | `run_code` (skill `codemode`) |
 | Heavy machine work (bulk rewrites, data conversion, Roslyn, CLI scripting) | One-file C# app via `shell` or `await Shell("dotnet run --file <path>")` |
 | Project build, tests, git, package manager as its own step | Plain `shell` / `Shell` command (`await Shell(...)` inside a script when the build's result decides the script's next step) |

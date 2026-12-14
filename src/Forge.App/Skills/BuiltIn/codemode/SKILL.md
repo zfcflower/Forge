@@ -2,25 +2,28 @@
 name: codemode
 description: >-
   Use when one script replaces several round trips - chaining data-dependent tool calls (inventories, counts,
-  groupings, fan-outs, edit-then-build) or calling MCP and plugin tools, which may be offered only inside a script -
-  so only the answer enters conversation context. A call whose own answer ends the step is offered directly (the
-  file and shell tools, `web_fetch`, `git_status`, `git_log`): do not wrap one isolated call in a script. For
-  standalone programs on the machine (bulk file rewrites, data conversion, Roslyn refactors), use
+  groupings, fan-outs, edit-then-build) or calling script-only tools (`web_search`, `git_fetch`, MCP, and plugins) -
+  so only the answer enters conversation context. A call whose own answer ends the step is offered directly (file/shell
+  tools, `repo_map`, code-intelligence tools, `spec_*`, `web_fetch`, `git_status`, `git_log`): do not wrap one isolated
+  call in a script. For standalone machine programs (bulk rewrites, data conversion, Roslyn refactors), use
   `csharp-file-apps`. Does not apply if `run_code` is not in your tools.
 ---
 
 # CodeMode (`run_code`)
 
-`run_code` runs one C# script in a separate process and returns its final value once. Use it for **control flow across dependent tool calls** (loops, branches, filtering, aggregation) and for tools that are never direct (MCP, plugins). Placement is one rule: a call whose own answer ends the step is offered directly - the ten file and shell tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, `copy`, `move`, `delete`, `shell`) plus `web_fetch`, `git_status` and `git_log` - so a single isolated call stays a direct call; an index to read on, a remote write, and MCP and plugin tools are offered only inside a script.
+`run_code` runs one C# script in a separate process and returns its final value once. Use it for **control flow across dependent tool calls** (loops, branches, filtering, aggregation) and for **script-only tools** (`web_search`, `git_fetch`, MCP, and plugin tools).
+
+Placement rule:
+- **Always direct** (and also callable inside `run_code` for chains/batches): the 10 file and shell tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, `copy`, `move`, `delete`, `shell`), `repo_map`, the 5 code-intelligence tools (`file_outline`, `find_symbol`, `hover`, `goto_definition`, `find_references`), the 3 spec tools (`spec_get`, `spec_graph`, `spec_validate`), `web_fetch`, `git_status`, and `git_log`. Keep a single isolated call direct.
+- **Script-only when `run_code` is active**: `web_search`, `git_fetch`, MCP tools, and plugin tools (unless explicitly exposed direct in settings).
 
 ## Layer choice
 
 | Need | Use |
 |---|---|
-| Single isolated call | The direct tool; a one-call script only adds a compile |
-| One read whose answer ends the step (`web_fetch`, `git_status`, `git_log`) | The direct tool - a script would only add a compile and a literal |
-| An index to read on (`web_search`), or `git_fetch` | `run_code`: the snippet list is a chain head and fetching moves the remote |
-| MCP or plugin tool | One-line `run_code` (`await Tools.Call("name", new { … })`) - it has no direct form unless the settings list it |
+| Single isolated call (file/shell, `repo_map`, code-intelligence, `spec_*`, `web_fetch`, `git_status`, `git_log`) | The direct tool; a one-call script only adds a compile |
+| `web_search` or `git_fetch` | `run_code` (script-only when `run_code` is active) |
+| MCP or plugin tool | One-line `run_code` (`await Tools.Call("name", new { … })`) — no direct form unless settings expose it |
 | Dependent chain (search → read hits → edit → build) | One `run_code` script returning only what decides the next step |
 | Fact computed across many files | One `run_code` script returning the compact answer with `path:line` |
 | Standalone machine work (bulk rewrites, data transforms, Roslyn, external CLIs) | One-file C# app (skill `csharp-file-apps`) via `await Shell("dotnet run --file <path>")` |

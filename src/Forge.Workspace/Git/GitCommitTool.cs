@@ -17,11 +17,9 @@ namespace Forge.Workspace;
 internal sealed class GitCommitTool(GitCli git, ISessionCommitScopeSource scopes) : GitToolBase(
     git,
     GitTools.CommitName,
-    "Commit the work your own turns changed on this session's branch, and nothing else of the shared worktree. " +
-    "Writes the subject as the first line of the commit message and body, when given, after a blank line. Use it when your " +
-    "own task is finished and checked; it never pushes, changes branches or opens a pull request. A session with a `todo` " +
-    "checklist does not commit with it: marking a step `done` commits that step's delta under the step's own commit subject, " +
-    "so a manual commit before the step is done takes the change out from under the step.",
+    "Commit only the files your own turns changed on this session's branch (leaving other worktree changes untouched). " +
+    "Writes `subject` as the first line and optional `body` after a blank line. Use only when your scoped task is finished and verified; never pushes, switches branches, or opens a PR. " +
+    "Never use when working through a `todo` checklist: marking a step `done` commits that step's delta automatically.",
     """{"type":"object","properties":{"subject":{"type":"string","description":"First line of the commit message, imperative, in the repository's own style."},"body":{"type":"string","description":"Optional text after a blank line: what changed and why."}},"required":["subject"],"additionalProperties":false}""",
     ToolSideEffect.Write)
 {

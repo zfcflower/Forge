@@ -17,10 +17,10 @@ Agree on product behavior and design before touching source files so requirement
 2. **Design** — owning module/spec, minimal approach, verification.
 3. **Task spec & acceptance** — write `.forge/context/_work/TASK-<slug>.md` and get acceptance.
 4. **Plan** — load `skill {"name": "todos"}` and lay out steps.
-5. **Implement & review** — execute step by step, fanning independent pieces of a step out to parallel `Worker` sub-agents (see `todos`); review each code step through `spawn_agent` with `kind: "Reviewer"` and `review.stepId`.
-6. **Promote spec & ship** — load `skill {"name": "writing-specs"}`, move only durable standards into the owning spec, delete the task spec, then route to `shipping-a-pr` when delivering a PR.
+5. **Implement & review** — execute step by step, fanning independent pieces of a step out to parallel `Worker` sub-agents (see `todos`); review each code step via `spawn_agent` with `kind: "Reviewer"` (passing `review.stepId` when the `review` parameter is available).
+6. **Promote spec & close** — load `skill {"name": "writing-specs"}`, promote only durable standards into the owning spec, delete the task spec, then either load `shipping-a-pr` if delivering a PR or report the verified outcome and stop.
 
-For proposal-only requests, stop after step 3 (write the accepted design where requested). Still resolve open user choices before writing the proposal — never dump unresolved choices at its end.
+For proposal-only requests, stop after step 3 (write the accepted design where requested and finish). Still resolve open user choices before writing the proposal — never dump unresolved choices at its end.
 
 ## Phase 1: Product
 
@@ -65,7 +65,7 @@ In step 6, load `skill {"name": "writing-specs"}` and promote **only** durable s
 ## Bug-fix fast path
 
 1. **Reproduce first**: failing command, test, or trace. If unreproducible, state what is missing and ask — never fix a guess.
-2. **Find root cause**: trace callers (`grep`) and recent changes (`git_log`/`git_diff`); record root cause in `## Product`.
+2. **Find root cause**: trace callers (`find_references` / `grep`) and recent changes (`git_log`/`git_diff`); record root cause in `## Product`.
 3. **Minimal fix + regression test**: no opportunistic refactoring; add/update a test that fails before and passes after (if the layer has no test suite, state that honestly in verification).
 4. Ask only about genuinely unclear expected behavior or impact.
 
@@ -77,4 +77,4 @@ In step 6, load `skill {"name": "writing-specs"}` and promote **only** durable s
 
 Step count follows what can be reviewed and committed separately, never the number of actions — `todos` defines the test. Padding a plan to look thorough is the failure mode, not thoroughness.
 
-Sequence always holds: product → design → accepted → planned → implemented & reviewed → spec updated → task spec deleted → `shipping-a-pr`.
+Sequence always holds: product → design → accepted → planned → implemented & reviewed → spec updated → task spec deleted → (`shipping-a-pr` if delivering a PR, else done).
