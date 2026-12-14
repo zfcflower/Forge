@@ -127,6 +127,11 @@ internal sealed class ChangesStateStore
         }
     }
 
-    /// <summary>The key one worktree's state lives under; two worktrees of one repository keep their own ranges.</summary>
-    internal static string KeyOf(string worktree) => "changes:" + worktree;
+    /// <summary>
+    /// The key one worktree's state lives under; two worktrees of one repository keep their own ranges. On Windows the path is
+    /// folded first: the same directory reaches this code spelled several ways (a drive letter, a case a caller normalized), and
+    /// two spellings must be one state rather than two that drift apart.
+    /// </summary>
+    internal static string KeyOf(string worktree) =>
+        "changes:" + (OperatingSystem.IsWindows() ? worktree.ToUpperInvariant() : worktree);
 }

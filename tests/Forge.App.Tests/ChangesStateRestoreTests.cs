@@ -66,7 +66,7 @@ public sealed class ChangesStateRestoreTests : IDisposable
     [Fact]
     public async Task The_base_and_the_range_come_back_in_the_worktree_they_were_left_in()
     {
-        ui.Entries["changes:" + repo] = (
+        ui.Entries[ChangesStateStore.KeyOf(repo)] = (
             ChangesState.CurrentVersion,
             "{\"version\":1,\"base\":\"refs/heads/main\",\"scope\":\"all\"}");
 
@@ -119,9 +119,27 @@ public sealed class ChangesStateRestoreTests : IDisposable
 
     // forge-app-ui/R11
     [Fact]
+    public void A_saved_state_only_fills_an_untouched_document()
+    {
+        // Nothing chosen: the state may fill the panel in.
+        Assert.True(ChangesViewModel.MayApplyState(readerMoved: false, ChangeScope.Uncommitted, commit: null));
+
+        // A range, a commit or a base the reader picked while the state was being read is theirs to keep - each of the three
+        // alone is enough to refuse.
+        Assert.False(ChangesViewModel.MayApplyState(readerMoved: true, ChangeScope.Uncommitted, commit: null));
+        Assert.False(ChangesViewModel.MayApplyState(readerMoved: false, ChangeScope.All, commit: null));
+
+        var chosen = new CommitChoiceViewModel(
+            new GitCommitInfo("abc1234", "abc1234", "two", DateTimeOffset.UnixEpoch, []),
+            _ => { });
+        Assert.False(ChangesViewModel.MayApplyState(readerMoved: false, ChangeScope.Uncommitted, chosen));
+    }
+
+    // forge-app-ui/R11
+    [Fact]
     public async Task A_turn_range_is_only_restored_for_the_session_that_recorded_it()
     {
-        ui.Entries["changes:" + repo] = (
+        ui.Entries[ChangesStateStore.KeyOf(repo)] = (
             ChangesState.CurrentVersion,
             "{\"version\":1,\"scope\":\"turn\",\"turnSession\":\"another-session\",\"turn\":3}");
 
@@ -145,7 +163,7 @@ public sealed class ChangesStateRestoreTests : IDisposable
         review.AllChangesCommand.Execute(null);
         var written = await Bounded(saved);
 
-        Assert.Equal("changes:" + repo, written.Key);
+        Assert.Equal(ChangesStateStore.KeyOf(repo), written.Key);
         Assert.Equal(ChangesState.ScopeAll, written.State?.Scope);
     }
 

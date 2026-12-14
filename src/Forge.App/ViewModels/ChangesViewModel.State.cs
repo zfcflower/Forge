@@ -17,9 +17,18 @@ internal sealed partial class ChangesViewModel
     private int stateGeneration;
 
     /// <summary>
-    /// Reads what this worktree was left showing and applies it. A state naming a commit or a turn that no longer exists is not
-    /// an error here: the commit scope goes through the ordinary load, which answers a vanished commit the same way it answers one
-    /// that was rebased away while the panel was open (<c>forge-app-ui/R6</c>).
+    /// Set once the reader picked a range or a base: coming back to a saved state must never overrule a choice made while that
+    /// state was still being read, whichever half of the comparison the choice touched.
+    /// </summary>
+    private bool readerMoved;
+
+    /// <summary>True only while a saved state is being applied, so applying it does not read as the reader moving.</summary>
+    private bool applyingState;
+
+    /// <summary>
+    /// Reads what this worktree was left showing and applies it. A state naming a commit that no longer exists is not an error
+    /// here: the commit scope goes through the ordinary load, which answers a vanished commit the same way it answers one that was
+    /// rebased away while the panel was open (<c>forge-app-ui/R6</c>).
     /// </summary>
     private void RestoreState(string workDirectory)
     {
@@ -28,6 +37,7 @@ internal sealed partial class ChangesViewModel
             return;
         }
 
+        readerMoved = false;
         var generation = Interlocked.Increment(ref stateGeneration);
         _ = RestoreStateAsync(workDirectory, generation);
     }
@@ -40,14 +50,12 @@ internal sealed partial class ChangesViewModel
         }
 
         var state = await store.ReadAsync(workDirectory, CancellationToken.None).ConfigureAwait(true);
-        if (state is null || generation != Volatile.Read(ref stateGeneration))
+        if (state is null || generation != Volatile.Read(ref stateGeneration) || readerMoved)
         {
             return;
         }
 
-        // A reader who already picked a range while this read was in flight keeps it: the saved state is what to come back to,
-        // not something that overrides a choice made a moment ago.
-        if (scope != ChangeScope.Uncommitted || Volatile.Read(ref selectedCommit) is not null)
+        if (!MayApplyState(readerMoved, scope, Volatile.Read(ref selectedCommit)))
         {
             return;
         }
@@ -57,27 +65,49 @@ internal sealed partial class ChangesViewModel
         // The base has to exist before a scope is applied: a scope load does not read the branch list, and cancelling the load
         // that would have read it (the one an attach starts) leaves the comparison with no base at all.
         await picker.LoadAsync(workDirectory, skipCurrentBranch: true, CancellationToken.None).ConfigureAwait(true);
-        if (generation != Volatile.Read(ref stateGeneration))
+        if (generation != Volatile.Read(ref stateGeneration) || readerMoved)
         {
             return;
         }
 
+        applyingState = true;
+        try
+        {
+            await ApplyStateAsync(state).ConfigureAwait(true);
+        }
+        finally
+        {
+            applyingState = false;
+        }
+    }
+
+    /// <summary>
+    /// Whether a saved state may still fill the document in: nothing has been chosen, so the default range with no commit and no
+    /// base move of the reader's own is the untouched document. Anything else means the reader got there first, and a state read
+    /// in the background must not take their choice back.
+    /// </summary>
+    internal static bool MayApplyState(bool readerMoved, ChangeScope scope, CommitChoiceViewModel? commit) =>
+        !readerMoved && scope == ChangeScope.Uncommitted && commit is null;
+
+    /// <summary>Applies the range half of a saved state; the base is already selected by then.</summary>
+    private async Task ApplyStateAsync(ChangesState state)
+    {
         switch (state.Scope)
         {
             case ChangesState.ScopeCommit when state.Commit is { } commit:
                 SelectCommit(new CommitChoiceViewModel(
-                    new GitCommitInfo(commit.Sha, commit.Sha[..Math.Min(7, commit.Sha.Length)], commit.Subject, DateTimeOffset.MinValue, commit.ParentSha is { } parent ? [parent] : []),
+                    new GitCommitInfo(
+                        commit.Sha,
+                        commit.Sha[..Math.Min(7, commit.Sha.Length)],
+                        commit.Subject,
+                        DateTimeOffset.MinValue,
+                        commit.ParentSha is { } parent ? [parent] : []),
                     SelectCommit));
                 break;
             case ChangesState.ScopeTurn when state.TurnSession is { Length: > 0 } session
                 && string.Equals(session, context.SessionId, StringComparison.Ordinal):
                 // The turn list is read by the load itself, so the row to select exists only after one.
                 await LoadAsync(CancellationToken.None).ConfigureAwait(true);
-                if (generation != Volatile.Read(ref stateGeneration))
-                {
-                    return;
-                }
-
                 if (Turns.FirstOrDefault(turn => turn.Turn == state.Turn) is { } restored)
                 {
                     SelectTurn(restored);
@@ -87,6 +117,15 @@ internal sealed partial class ChangesViewModel
             case ChangesState.ScopeAll:
                 SetScope(ChangeScope.All);
                 break;
+        }
+    }
+
+    /// <summary>Marks that the reader touched the comparison, unless a saved state is doing the touching.</summary>
+    private void MarkReaderMoved()
+    {
+        if (!applyingState)
+        {
+            readerMoved = true;
         }
     }
 
