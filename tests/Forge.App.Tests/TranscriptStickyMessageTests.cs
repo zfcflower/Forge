@@ -14,8 +14,9 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// The floating row that stands in for a user message scrolled off the top: it is chrome, not a second card (the file panel's
-/// band grey at 80%), and its click has to land on the message rather than on the segment's box — the bubble's top border keeps
-/// one pixel of the row above it in view instead of sitting flush with the viewport edge.
+/// band grey at 90%), and its click lands the message bubble one pixel below the row rather than under it: the strip the row
+/// floats over holds the previous round's tail, so the row now names that previous round's message and the clicked bubble is
+/// fully visible.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class TranscriptStickyMessageTests
@@ -34,6 +35,13 @@ public sealed class TranscriptStickyMessageTests
             var card = transcript.BeginTurn(at);
             for (var step = 0; step < 12; step++)
             {
+                if (step % 3 == 0)
+                {
+                    // Repeated narration keeps each round taller than the viewport, so the last round's message really
+                    // scrolls off the top while its own content fills the screen.
+                    card.AppendText($"narration {turn}-{step}");
+                }
+
                 var call = new ToolCall($"t{turn}-{step}", "read", """{"path":"a.cs"}""");
                 card.AddTool(call, at.AddSeconds(step));
                 card.CompleteTool(call, new ToolResult([new Forge.Abstractions.TextBlock("ok")]), at.AddSeconds(step).AddMilliseconds(400));
@@ -69,16 +77,20 @@ public sealed class TranscriptStickyMessageTests
                 .Single(border => border.Height == PanelChrome.TitleBarHeight && border.Child is Grid);
             Assert.True(sticky.IsVisible, "the last round's message scrolled out of view, so the floating row stands in for it");
 
-            // Its band is the file panel's branch-row grey at 80%, and it is its own layer: the words stay at full ink.
+            // Its band is the file panel's branch-row grey at 90%, and it is its own layer: the words stay at full ink.
             var band = Assert.IsType<Border>(((Grid)sticky.Child!).Children[0]);
-            Assert.Equal(0.8, band.Opacity);
+            Assert.Equal(0.9, band.Opacity);
             Assert.NotNull(band.Background);
             var app = Avalonia.Application.Current!;
             Assert.True(
                 app.Resources.TryGetResource("PanelBandBrush", app.ActualThemeVariant, out var token),
                 "the band token the file panel's branch row uses");
             Assert.Equal(((ISolidColorBrush)token!).Color, ((ISolidColorBrush)band.Background!).Color);
-            Assert.True(((Grid)sticky.Child!).Children[1] is Avalonia.Controls.TextBlock);
+            var stickyText = Assert.IsType<Avalonia.Controls.TextBlock>(((Grid)sticky.Child!).Children[1]);
+            var before = stickyText.Text ?? string.Empty;
+            Assert.StartsWith("question ", before, StringComparison.Ordinal);
+            var round = int.Parse(before["question ".Length..], System.Globalization.CultureInfo.InvariantCulture);
+            Assert.True(round > 0, "the clicked round has a previous round above it");
 
             var at = sticky.TranslatePoint(new Point(12, PanelChrome.TitleBarHeight / 2), window);
             Assert.NotNull(at);
@@ -86,13 +98,19 @@ public sealed class TranscriptStickyMessageTests
             window.MouseUp(at.Value, MouseButton.Left);
             SharedUi.Settle(window);
 
-            // The message the row stood in for: its bubble's top border sits one pixel below the viewport's top edge.
+            // The clicked bubble clears the floating row, and the strip above it belongs to the previous round's tail, so
+            // the floating row now names the previous round's message instead of hanging over the bubble it jumped to.
             var bubble = list.GetVisualDescendants()
                 .OfType<SelectableCard>()
-                .Last(card => card.Classes.Contains("user-bubble"));
-            var top = bubble.TranslatePoint(default, scroller);
+                .LastOrDefault(card => card.Classes.Contains("user-bubble")
+                    && card.DataContext is UserMessageViewModel { Text: var text }
+                    && string.Equals(text, before, StringComparison.Ordinal));
+            Assert.NotNull(bubble);
+            var top = bubble!.TranslatePoint(default, scroller);
             Assert.NotNull(top);
-            Assert.Equal(1, top!.Value.Y, 1);
+            Assert.InRange(top!.Value.Y, PanelChrome.TitleBarHeight, PanelChrome.TitleBarHeight + 2);
+            Assert.True(sticky.IsVisible, "the top strip belongs to the previous round's tail, so the floating row stays");
+            Assert.Equal($"question {round - 1}", stickyText.Text);
         }
         finally
         {

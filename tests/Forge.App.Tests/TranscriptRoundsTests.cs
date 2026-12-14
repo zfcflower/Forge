@@ -197,7 +197,7 @@ public sealed class TranscriptRoundsTests
 
         var bar = Assert.Single(replayed.FlatRows().OfType<TurnBarViewModel>());
         Assert.Equal([TurnStepKind.Thinking, TurnStepKind.Tool], bar.Steps.Select(step => step.Kind));
-        Assert.Equal(TimeSpan.FromMilliseconds(4200), bar.Steps[1].Duration);
+        Assert.Equal(TimeSpan.FromMilliseconds(3300), bar.Steps[1].Duration);
         Assert.Equal("a thought", bar.Steps[0].Thinking!.Text);
     }
 
@@ -322,6 +322,50 @@ public sealed class TranscriptRoundsTests
         Assert.NotNull(toolStep.Tool);
         Assert.Equal(TurnStepStatus.Ok, toolStep.Status);
         Assert.Contains(bars.SelectMany(bar => bar.Steps), step => step.Kind == TurnStepKind.Thinking);
+    }
+
+    /// <summary>
+    /// A reopened turn draws the durations the live turn measured, not the distance from the turn's start to each step's end.
+    /// A step that began late in the turn used to come back lasting its whole offset from the start - every step near the end
+    /// of a turn showed nearly the same inflated time, and the stage total multiplied it.
+    /// </summary>
+    // forge-app-sessions/R20
+    [Fact]
+    public void A_reopened_turn_keeps_each_steps_real_duration_and_the_stage_total()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        card.AppendThinking("planning", At.AddSeconds(20));
+        var read = new ToolCall("t1", "read", "{\"path\":\"a.cs\"}");
+        card.AddTool(read, At.AddSeconds(25));
+        card.CompleteTool(read, new ToolResult([new TextBlock("ok")]), At.AddSeconds(27));
+        var shell = new ToolCall("t2", "shell", "{\"command\":\"ls\"}");
+        card.AddTool(shell, At.AddSeconds(40));
+        card.CompleteTool(shell, new ToolResult([new TextBlock("ok")]), At.AddSeconds(49));
+        card.AppendText("done", At.AddSeconds(50));
+        card.Finish(TimeSpan.FromSeconds(50), null);
+
+        var messages = new[]
+        {
+            new StoredMessage(0, ChatMessage.User("go"), null, At),
+            Assistant(1, new ThinkingBlock("planning"), new ToolCallBlock("t1", "read", "{\"path\":\"a.cs\"}")),
+            new StoredMessage(2, new ChatMessage(MessageRole.Tool, [new ToolResultBlock("t1", [new TextBlock("ok")])]), null, At.AddSeconds(27)),
+            Assistant(3, new ToolCallBlock("t2", "shell", "{\"command\":\"ls\"}")),
+            new StoredMessage(4, new ChatMessage(MessageRole.Tool, [new ToolResultBlock("t2", [new TextBlock("ok")])]), null, At.AddSeconds(49)),
+            Assistant(5, new TextBlock("done")),
+        };
+        var metric = new TurnMetric(
+            "s", 1, At, At.AddSeconds(50), TurnMetricStatus.Completed, LastSeq: 5, StepsJson: card.StepsJson);
+
+        var replayed = MainTranscript();
+        TranscriptReplay.Apply(replayed, messages, [metric]);
+
+        var bar = Assert.Single(replayed.FlatRows().OfType<TurnBarViewModel>());
+        Assert.Equal(
+            [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(9)],
+            bar.Steps.Select(step => step.Duration));
+        Assert.Equal(TimeSpan.FromSeconds(16), bar.Elapsed);
     }
 
     [Fact]

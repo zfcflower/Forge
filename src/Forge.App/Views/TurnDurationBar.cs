@@ -59,7 +59,6 @@ internal sealed class TurnDurationBar : Control
     private Pen? clusterPen;
     private Pen? hatchPen;
     private Pen? errorPen;
-    private RectangleGeometry? clip;
     private int hotSlot = -1;
     private Border? tip;
     private TextBlock? tipText;
@@ -364,17 +363,14 @@ internal sealed class TurnDurationBar : Control
         text is not null && rect.Width >= text.Width + (LabelPadding * 2);
 
     /// <summary>
-    /// The mark a merged run wears: short diagonals of the block's own hairline colour, clipped to its rounded rect. The clip
-    /// is the fix for the stripes that used to run across the neighbouring segments.
+    /// The mark a merged run wears: short diagonals of the block's own hairline colour, clipped to its own rounded rect.
+    /// The clip is pushed as a value: a geometry handed to <see cref="DrawingContext.PushGeometryClip"/> is kept by reference
+    /// as one compositor render resource, so a shared mutable geometry moved from block to block collapses every block's clip
+    /// onto the last one - the earlier aggregates drew their hatch into a clip that no longer covered them.
     /// </summary>
     private void DrawHatch(DrawingContext context, Rect rect)
     {
-        clip ??= new RectangleGeometry();
-        clip.Rect = rect;
-        clip.RadiusX = Radius;
-        clip.RadiusY = Radius;
-
-        using (context.PushGeometryClip(clip))
+        using (context.PushClip(new RoundedRect(rect, Radius, Radius)))
         {
             for (var offset = -BarHeight; offset < rect.Width + BarHeight; offset += 5)
             {
