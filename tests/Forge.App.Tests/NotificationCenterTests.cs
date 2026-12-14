@@ -1,5 +1,10 @@
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Forge.App.Localization;
 using Forge.App.Notifications;
+using Forge.App.Views;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -100,6 +105,35 @@ public sealed class NotificationCenterTests
         Assert.Equal(1, ran);
         Assert.True(item.IsLeaving);
     }
+
+    // forge-app-ui/R9
+    [Fact]
+    public Task A_toast_with_an_action_draws_its_button() => SharedUi.RunAsync(async () =>
+    {
+        using var center = NewCenter(new FakeClock());
+        await center.NotifyAsync(
+                NotificationLevel.Success,
+                LocText.Literal("Reverted"),
+                LocText.Literal("src/a.cs"),
+                key: null,
+                action: new NotificationAction(LocText.Literal("Undo"), static () => { }),
+                ct: TestContext.Current.CancellationToken)
+            .ConfigureAwait(true);
+        Dispatcher.UIThread.RunJobs();
+
+        // The overlay is the shell's: it resolves the center the composition root created, and draws one card per toast.
+        var window = new Window { Width = 400, Height = 300, Content = new NotificationOverlay() };
+        window.Show();
+        SharedUi.Settle(window);
+
+        var action = window.GetVisualDescendants()
+            .OfType<Button>()
+            .Single(button => AutomationProperties.GetAutomationId(button) == "notification-action");
+        Assert.True(action.IsVisible);
+        Assert.Equal("Undo", action.Content as string);
+        Assert.True(action.IsEffectivelyEnabled);
+        window.Close();
+    });
 
     [Fact]
     public void An_error_level_has_no_stay()

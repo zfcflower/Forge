@@ -23,6 +23,16 @@ internal static class ChangedRowMenu
 
     public const string CopyRelativePathId = "changed-menu-copy-relative-path";
 
+    public const string PickViewedId = "changed-menu-pick-viewed";
+
+    public const string PickUnviewedId = "changed-menu-pick-unviewed";
+
+    public const string CommitId = "changed-menu-commit";
+
+    public const string StashId = "changed-menu-stash";
+
+    public const string DiscardId = "changed-menu-discard";
+
     public static List<Control> Build(
         ChangedTreeNodeViewModel row,
         bool canPick,
@@ -48,12 +58,12 @@ internal static class ChangedRowMenu
 
         items.Add(new Separator());
         items.Add(Item(
-            "changed-menu-pick-viewed",
+            PickViewedId,
             text(GitStrings.Keys.GitDockPickViewed),
             isEnabled: canPickByViewed && tree.CountViewed(viewed: true) > 0,
             click: () => tree.PickViewed(viewed: true)));
         items.Add(Item(
-            "changed-menu-pick-unviewed",
+            PickUnviewedId,
             text(GitStrings.Keys.GitDockPickUnviewed),
             isEnabled: canPickByViewed && tree.CountViewed(viewed: false) > 0,
             click: () => tree.PickViewed(viewed: false)));
@@ -62,15 +72,15 @@ internal static class ChangedRowMenu
         // The write verbs name their scope while it is partial: the menu acts on the pick, which may be one row of many.
         var partial = git.IsPartial;
         items.Add(Item(
-            "changed-menu-commit",
+            CommitId,
             partial ? GitStrings.GitDockCommitSelected(git.ScopeCount) : GitStrings.GitDockCommit,
             command: git.BeginCommitCommand));
         items.Add(Item(
-            "changed-menu-stash",
+            StashId,
             partial ? GitStrings.GitDockStashSelected(git.ScopeCount) : GitStrings.GitDockStash,
             command: git.StashCommand));
         items.Add(Item(
-            "changed-menu-discard",
+            DiscardId,
             partial ? GitStrings.GitDockDiscardSelected(git.ScopeCount) : GitStrings.GitDockDiscard,
             command: git.BeginDiscardCommand));
         return items;
