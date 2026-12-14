@@ -219,4 +219,10 @@
     <Setter Property="Foreground" Value="{DynamicResource StatusInfoBrush}" />
   </Style>
 
+  <!-- A changed row's file name, and the same name once its file is marked 已查看: quiet, not gone - the row still has to be
+       findable, and the status letter and counts beside it keep their own colour. -->
+  <Style Selector="TextBlock.change-name.viewed">
+    <Setter Property="Opacity" Value="0.6" />
+  </Style>
+
 </Styles>

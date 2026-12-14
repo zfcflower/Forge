@@ -95,6 +95,13 @@ public sealed record GitDiffOptions
 
     public bool DetectRenames { get; init; } = true;
 
+    /// <summary>
+    /// <c>git diff --ignore-all-space</c>: a line that differs only in whitespace counts as unchanged, so reindentation and
+    /// trailing-space edits leave the diff. The lines git does print are still the file's own text verbatim, which is what keeps
+    /// the review's block revert (it locates a block's new side in the file) working under it.
+    /// </summary>
+    public bool IgnoreWhitespace { get; init; }
+
     /// <summary>Appends synthetic add diffs for untracked files; git itself never shows them.</summary>
     public bool IncludeUntracked { get; init; }
 

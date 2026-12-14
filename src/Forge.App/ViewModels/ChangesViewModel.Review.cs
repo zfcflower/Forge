@@ -64,6 +64,7 @@ internal sealed partial class ChangesViewModel
     private DiffViewMode viewMode = DiffViewMode.Inline;
     private DiffLayout layout = DiffLayout.Stacked;
     private bool wordWrap;
+    private bool ignoreWhitespace;
     private bool reviewCommandsReady;
     private int marksGeneration;
     private IReadOnlyList<IDiffFileItem> visibleFiles = [];
@@ -91,6 +92,9 @@ internal sealed partial class ChangesViewModel
 
     public RelayCommand ToggleWrapCommand { get; private set; } = null!;
 
+    /// <summary>Turns 「忽略空白」 on or off; the change set is read again under the new answer.</summary>
+    public RelayCommand ToggleWhitespaceCommand { get; private set; } = null!;
+
     public RelayCommand NextUnviewedCommand { get; private set; } = null!;
 
     public RelayCommand MarkAllDoneCommand { get; private set; } = null!;
@@ -111,6 +115,13 @@ internal sealed partial class ChangesViewModel
     public bool IsSingle => layout == DiffLayout.Single;
 
     public bool WordWrap => wordWrap;
+
+    /// <summary>
+    /// Whether the diff hides changes that are only whitespace (<c>forge-app-ui/R12</c>). A view mode, like split/stacked or wrap:
+    /// it is not saved, and it changes which blocks exist, so the 「已查看」「已保留」 marks - both content-addressed - start over
+    /// when it is switched.
+    /// </summary>
+    public bool IgnoreWhitespace => ignoreWhitespace;
 
     /// <summary>The files the diff editor shows: every file when stacked, only the selected one in single-file layout.</summary>
     public IReadOnlyList<IDiffFileItem> VisibleFiles => visibleFiles;
@@ -328,6 +339,7 @@ internal sealed partial class ChangesViewModel
             wordWrap = !wordWrap;
             OnPropertyChanged(nameof(WordWrap));
         });
+        ToggleWhitespaceCommand = new RelayCommand(() => SetIgnoreWhitespace(!ignoreWhitespace));
         NextUnviewedCommand = new RelayCommand(SelectNextUnviewed, () => files.Any(static file => !file.IsViewed));
         MarkAllDoneCommand = new RelayCommand(MarkAllDone, () => files.Any(static file => !file.IsViewed));
     }
@@ -831,6 +843,19 @@ internal sealed partial class ChangesViewModel
 
     // ---------------------------------------------------------------- file actions
 
+    /// <summary>Switches the whitespace setting and reads the change set again: the diff itself is what changed.</summary>
+    private void SetIgnoreWhitespace(bool value)
+    {
+        if (ignoreWhitespace == value)
+        {
+            return;
+        }
+
+        ignoreWhitespace = value;
+        OnPropertyChanged(nameof(IgnoreWhitespace));
+        _ = LoadAsync(reloadChoices: false, ct: CancellationToken.None);
+    }
+
     internal void OpenInEditor(FileDiffViewModel file) => openFile?.Invoke(file.Path);
 
     internal void RequestCopyPath(FileDiffViewModel file) => CopyPathRequested?.Invoke(file.Path);
@@ -878,7 +903,43 @@ internal sealed partial class ChangesViewModel
             }
         }
 
-        await RunRevertAsync(file.Path, root => ChangeBlockReverter.RevertFileAsync(root, file.Diff)).ConfigureAwait(true);
+        await RunRevertAsync(file.Path, root => RevertWholeFileAsync(root, file)).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// Reverts every change in the file. Under 「忽略空白」 the loaded diff hides the lines that only differ in whitespace, so
+    /// reverting by it would leave the file still dirty: that one action reads the file's own diff again, whitespace included,
+    /// before writing (<c>forge-app-ui/R12</c>). A confirmation already happened, and the read is one call on one path.
+    /// </summary>
+    private async Task<RevertResult> RevertWholeFileAsync(string root, FileDiffViewModel file)
+    {
+        var diff = file.Diff;
+        if (ignoreWhitespace && diffSource is { } source)
+        {
+            var paths = new List<string>(2) { ":(top)" + (diff.NewPath ?? diff.Path) };
+            if (diff.OldPath is { Length: > 0 } oldPath && !string.Equals(oldPath, diff.NewPath, StringComparison.Ordinal))
+            {
+                paths.Add(":(top)" + oldPath);
+            }
+
+            var exact = await git.GetDiffAsync(
+                    source.WorkingDirectory,
+                    new GitDiffOptions
+                    {
+                        From = source.From,
+                        To = source.To,
+                        Paths = paths,
+                        ContextLines = GitCli.FullContextLines,
+                    },
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+            if (exact.FirstOrDefault(candidate => string.Equals(candidate.Path, diff.Path, StringComparison.Ordinal)) is { } full)
+            {
+                diff = full;
+            }
+        }
+
+        return await ChangeBlockReverter.RevertFileAsync(root, diff).ConfigureAwait(false);
     }
 
     internal async Task RunRevertAsync(string path, Func<string, Task<RevertResult>> revert)
@@ -985,4 +1046,12 @@ internal sealed partial class ChangesViewModel
 /// The refs a loaded change set was read under, so one file can be read again with more context: <see cref="From"/> null is
 /// the empty side of an unborn repository, <see cref="To"/> null is the working tree.
 /// </summary>
-internal sealed record DiffSource(string WorkingDirectory, string? From, string? To);
+internal sealed record DiffSource(string WorkingDirectory, string? From, string? To)
+{
+    /// <summary>
+    /// The whitespace setting the change set was read with, so a whole-file re-read matches it: the two reads are compared by
+    /// fingerprint, and a re-read under other options would never match (the "open this stretch" fold would wait for the watcher
+    /// forever while the toggle is on).
+    /// </summary>
+    public bool IgnoreWhitespace { get; init; }
+}

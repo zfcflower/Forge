@@ -1001,6 +1001,11 @@ public sealed partial class GitCli
 
         arguments.Add($"--unified={options.ContextLines.ToString(CultureInfo.InvariantCulture)}");
         arguments.Add(options.DetectRenames ? "--find-renames" : "--no-renames");
+        if (options.IgnoreWhitespace)
+        {
+            arguments.Add("--ignore-all-space");
+        }
+
 
         var from = string.IsNullOrWhiteSpace(options.From) ? null : Reference(options.From, nameof(GitDiffOptions.From));
         var to = string.IsNullOrWhiteSpace(options.To) ? null : Reference(options.To, nameof(GitDiffOptions.To));

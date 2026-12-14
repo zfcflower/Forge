@@ -68,9 +68,13 @@
                                Classes="tree-icon"
                                Data="{Binding Icon}"
                                Margin="6,0,4,0" />
+                <!-- A name the reader has already marked 已查看 goes quiet (`forge-app-ui/R13`): the eye at the row's start and this
+                     share one setting, and only the name dims - the status letter and the counts still say what changed. -->
                 <TextBlock Grid.Column="2"
-                           Text="{Binding Name}"
+                           Classes="change-name"
                            Classes.change-added="{Binding IsAdded}"
+                           Classes.viewed="{Binding File.IsViewed, FallbackValue=False}"
+                           Text="{Binding Name}"
                            TextWrapping="NoWrap"
                            VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" />

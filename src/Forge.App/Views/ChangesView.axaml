@@ -109,6 +109,16 @@
                         AutomationProperties.Name="{Binding [changes.review.wrap], Source={x:Static loc:Loc.Instance}}">
             <wc:FluentIcon Data="{StaticResource IconWrap}" Width="14" Height="14" />
           </ToggleButton>
+          <!-- What the diff hides, next to what it shows: a whitespace-only edit is the change a reader most often wants gone
+               (`forge-app-ui/R12`). It sits in the same cluster as the wrap switch, and its selected look is the band's own. -->
+          <Button Classes="tab"
+                  Classes.selected="{Binding IgnoreWhitespace}"
+                  Command="{Binding ToggleWhitespaceCommand}"
+                  Margin="6,0,0,0"
+                  ToolTip.Tip="{Binding [changes.review.whitespace], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="changes-whitespace"
+                  AutomationProperties.Name="{Binding [changes.review.whitespace], Source={x:Static loc:Loc.Instance}}"
+                  Content="{Binding [changes.review.whitespace], Source={x:Static loc:Loc.Instance}}" />
           <StackPanel Orientation="Horizontal"
                       Spacing="2"
                       Margin="6,0,0,0"

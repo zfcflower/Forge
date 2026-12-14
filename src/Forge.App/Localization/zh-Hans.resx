@@ -1037,6 +1037,9 @@
   <data name="changes.review.progress.name" feature="changesReview" xml:space="preserve">
     <value>完成进度</value>
   </data>
+  <data name="changes.review.whitespace" feature="changesReview" xml:space="preserve">
+    <value>忽略空白</value>
+  </data>
   <data name="changes.review.revertFile.title" feature="changesReview" xml:space="preserve">
     <value>撤销整个文件的改动？</value>
   </data>

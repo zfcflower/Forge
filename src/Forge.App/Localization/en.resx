@@ -1053,6 +1053,9 @@
   <data name="changes.review.progress.name" feature="changesReview" xml:space="preserve">
     <value>Completion progress</value>
   </data>
+  <data name="changes.review.whitespace" feature="changesReview" xml:space="preserve">
+    <value>Ignore whitespace</value>
+  </data>
   <data name="changes.review.revertFile.title" feature="changesReview" xml:space="preserve">
     <value>Revert all changes in this file?</value>
   </data>
