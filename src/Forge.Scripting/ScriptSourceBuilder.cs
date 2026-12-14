@@ -45,6 +45,8 @@ internal static class ScriptSourceBuilder
         // file header unchanged, and the body that follows is line-mapped from its real script line, so both the
         // directives and every line number after them stay exactly what the script wrote.
         var (usings, body, bodyLine) = SplitUsings(code, scriptRoot);
+        var bodyOffset = code.Length - body.Length;
+        var liftedTypes = CollectTypeDeclarations(scriptRoot, bodyOffset);
         var (expression, statementExpression) = TrailingExpression(scriptRoot);
 
         var builder = new StringBuilder(code.Length + 1536);
@@ -85,20 +87,83 @@ internal static class ScriptSourceBuilder
         builder.Append("#line ").Append(bodyLine.ToString(CultureInfo.InvariantCulture))
             .Append(" \"").Append(SourceFile).Append("\"\n");
 
+        var methodBody = liftedTypes.Count > 0 ? MaskTypeDeclarations(body, bodyOffset, liftedTypes) : body;
         if (expression is not null && (!statementExpression || returnStatementExpression))
         {
-            var start = expression.SpanStart - (code.Length - body.Length);
-            builder.Append(body, 0, start);
-            builder.Append(ResultCast).Append(body, start, expression.Span.Length).Append(");");
-            builder.Append(body, start + expression.Span.Length, body.Length - start - expression.Span.Length);
+            var start = expression.SpanStart - bodyOffset;
+            builder.Append(methodBody, 0, start);
+            builder.Append(ResultCast).Append(methodBody, start, expression.Span.Length).Append(");");
+            builder.Append(methodBody, start + expression.Span.Length, methodBody.Length - start - expression.Span.Length);
         }
         else
         {
-            builder.Append(body);
+            builder.Append(methodBody);
         }
 
-        builder.Append("\n#line default\n        return null;\n    }\n}\n");
+        builder.Append("\n#line default\n        return null;\n    }\n");
+
+        if (liftedTypes.Count > 0)
+        {
+            var text = scriptRoot.SyntaxTree.GetText();
+            foreach (var declaration in liftedTypes)
+            {
+                var pos = text.Lines.GetLinePosition(declaration.SpanStart);
+                builder.Append("\n#line ").Append((pos.Line + 1).ToString(CultureInfo.InvariantCulture))
+                    .Append(" \"").Append(SourceFile).Append("\"\n");
+                if (pos.Character > 0)
+                {
+                    builder.Append(' ', pos.Character);
+                }
+
+                builder.Append(code, declaration.SpanStart, declaration.Span.Length);
+                builder.Append("\n#line default\n");
+            }
+        }
+
+        builder.Append("}\n");
         return builder.ToString();
+    }
+
+    private static List<MemberDeclarationSyntax> CollectTypeDeclarations(SyntaxNode scriptRoot, int bodyOffset)
+    {
+        var declarations = new List<MemberDeclarationSyntax>();
+        if (scriptRoot is not CompilationUnitSyntax unit)
+        {
+            return declarations;
+        }
+
+        foreach (var member in unit.Members)
+        {
+            if ((member is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax) && member.SpanStart >= bodyOffset)
+            {
+                declarations.Add(member);
+            }
+        }
+
+        return declarations;
+    }
+
+    /// <summary>
+    /// Replaces lifted type declarations inside the method body with same-length whitespace (preserving newlines) so
+    /// every statement's offset, line number and column number in <c>RunScriptAsync</c> stay unchanged.
+    /// </summary>
+    private static string MaskTypeDeclarations(string body, int bodyOffset, List<MemberDeclarationSyntax> declarations)
+    {
+        var chars = body.ToCharArray();
+        foreach (var declaration in declarations)
+        {
+            var start = Math.Max(0, declaration.SpanStart - bodyOffset);
+            var end = Math.Min(chars.Length, declaration.Span.End - bodyOffset);
+            for (var i = start; i < end; i++)
+            {
+                if (chars[i] is not ('\r' or '\n'))
+                {
+                    chars[i] = ' ';
+                }
+            }
+        }
+
+        return new string(chars);
     }
 
     /// <summary>Splits the leading using directives off the script and reports the 1-based script line the body starts
@@ -160,17 +225,28 @@ internal static class ScriptSourceBuilder
             return (null, false);
         }
 
-        if (unit.Members[^1] is not GlobalStatementSyntax { Statement: ExpressionStatementSyntax statement })
+        for (var i = unit.Members.Count - 1; i >= 0; i--)
         {
-            return (null, false);
+            var member = unit.Members[i];
+            if (member is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax)
+            {
+                continue;
+            }
+
+            if (member is not GlobalStatementSyntax { Statement: ExpressionStatementSyntax statement })
+            {
+                return (null, false);
+            }
+
+            var expression = statement.Expression;
+            var isStatementExpression = expression
+                is InvocationExpressionSyntax or ObjectCreationExpressionSyntax or ImplicitObjectCreationExpressionSyntax
+                or AssignmentExpressionSyntax or PrefixUnaryExpressionSyntax or PostfixUnaryExpressionSyntax
+                or AwaitExpressionSyntax;
+            return (expression, isStatementExpression);
         }
 
-        var expression = statement.Expression;
-        var isStatementExpression = expression
-            is InvocationExpressionSyntax or ObjectCreationExpressionSyntax or ImplicitObjectCreationExpressionSyntax
-            or AssignmentExpressionSyntax or PrefixUnaryExpressionSyntax or PostfixUnaryExpressionSyntax
-            or AwaitExpressionSyntax;
-        return (expression, isStatementExpression);
+        return (null, false);
     }
 
     /// <summary>True when the script ends in an expression statement, so its value is only returned once the semantic

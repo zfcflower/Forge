@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
 using Avalonia.Threading;
+using Forge.App.Agents;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
 using Forge.Core.Storage;
@@ -12,12 +13,11 @@ using Forge.Core.Storage;
 namespace Forge.App.Views;
 
 /// <summary>
-/// One duration bar, drawn in a single pass: every segment, its fill, its label, the clustered runs' hatching and the
-/// selection ring come out of one <see cref="Render"/>, so a turn with a hundred steps adds no controls to the tree and no
-/// event handlers to the hit test. The geometry comes from <see cref="TurnBarLayout"/> (pure, allocation-free), the widths are
-/// re-read every frame while the turn runs - the active step grows and the rest shrink by the same total, so the bar's size
-/// never changes and the transcript above it never re-measures - and a pointer is resolved to a segment by walking the slots
-/// the last pass produced.
+/// One duration bar, drawn in a single pass: every segment, its fill, its label, the clustered runs' hatching come out of one
+/// <see cref="Render"/>, so a turn with a hundred steps adds no controls to the tree and no event handlers to the hit test. The
+/// geometry comes from <see cref="TurnBarLayout"/> (pure, allocation-free), the widths are re-read every frame while the turn
+/// runs - the active step grows and the rest shrink by the same total, so the bar's size never changes and the transcript above
+/// it never re-measures - and a pointer is resolved to a segment by walking the slots the last pass produced.
 /// </summary>
 internal sealed class TurnDurationBar : Control
 {
@@ -26,12 +26,8 @@ internal sealed class TurnDurationBar : Control
 
     private const double BarHeight = 24;
 
-    /// <summary>Soft enough to read as a segment rather than a slab, small enough that two neighbouring corners still keep a
-    /// straight edge between them.</summary>
-    private const double Radius = 6;
-
-    private const double LabelMinWidth = 46;
-    private const double ClusterLabelMinWidth = 38;
+    /// <summary>Two corners' worth of width: a segment narrower than this could not show both rounds, so it merges instead.</summary>
+    private const double Radius = 3;
 
     /// <summary>
     /// The bar draws inside its own box by this much. A 1px stroke is centred on the rect's edge, so a rect ending exactly on
@@ -41,28 +37,31 @@ internal sealed class TurnDurationBar : Control
     /// </summary>
     private const double Inset = 1;
 
-    /// <summary>A closed segment sits back; a running, hovered or selected one comes forward.</summary>
+    /// <summary>What a label keeps on either side of itself; a segment narrower than its text plus this draws no text.</summary>
+    private const double LabelPadding = 3;
+
+    /// <summary>A closed segment sits back; a running or hovered one comes forward.</summary>
     private const double DoneOpacity = 0.85;
 
     private double[] durations = new double[16];
     private byte[] flags = new byte[16];
     private TurnBarSlot[] slots = new TurnBarSlot[16];
-    private FormattedText?[] labels = new FormattedText?[16];
+    private LabelCache[] labels = new LabelCache[16];
     private int slotCount;
     private int labelCount;
     private TurnBarViewModel? measuredFor;
     private DispatcherTimer? pulse;
-    private Face? thinkingFace;
-    private Face? scriptFace;
-    private Face? toolFace;
+    private Face?[] faces = new Face?[Families];
     private IBrush? band;
     private IBrush? clusterEdge;
     private IBrush? clusterInk;
-    private IBrush? accent;
     private Pen? hairline;
     private Pen? errorPen;
     private RectangleGeometry? clip;
     private int hotSlot = -1;
+
+    /// <summary>How many <see cref="StepFamily"/> values there are: one face per value, indexed by the enum.</summary>
+    private static readonly int Families = Enum.GetValues<StepFamily>().Length;
 
     static TurnDurationBar() =>
         AffectsRender<TurnDurationBar>(BarProperty);
@@ -173,8 +172,8 @@ internal sealed class TurnDurationBar : Control
 
     private void InvalidateBrushes()
     {
-        thinkingFace = scriptFace = toolFace = null;
-        band = clusterEdge = clusterInk = accent = null;
+        faces = new Face?[Families];
+        band = clusterEdge = clusterInk = null;
         hairline = errorPen = null;
         labelCount = 0;
         InvalidateVisual();
@@ -207,7 +206,7 @@ internal sealed class TurnDurationBar : Control
         {
             measuredFor = bar;
             labelCount = steps.Count;
-            labels = new FormattedText?[steps.Count];
+            labels = new LabelCache[steps.Count];
         }
 
         if (durations.Length < steps.Count)
@@ -246,18 +245,22 @@ internal sealed class TurnDurationBar : Control
 
     private void EnsureBrushes()
     {
-        if (thinkingFace is not null)
+        if (faces[(int)StepFamily.Thinking] is not null)
         {
             return;
         }
 
-        thinkingFace = Face.Of(Brush("SegmentThinkingBrush"), Brush("SegmentThinkingEdgeBrush"), Brush("SegmentThinkingInkBrush"));
-        scriptFace = Face.Of(Brush("SegmentScriptBrush"), Brush("SegmentScriptEdgeBrush"), Brush("SegmentScriptInkBrush"));
-        toolFace = Face.Of(Brush("SegmentToolBrush"), Brush("SegmentToolEdgeBrush"), Brush("SegmentToolInkBrush"));
+        foreach (var family in Enum.GetValues<StepFamily>())
+        {
+            faces[(int)family] = Face.Of(
+                Brush(SegmentFamilies.Fill(family)),
+                Brush(SegmentFamilies.Edge(family)),
+                Brush(SegmentFamilies.Ink(family)));
+        }
+
         band = Brush("PanelBandBrush");
         clusterEdge = Brush("BorderBrush");
         clusterInk = Brush("TextSecondaryBrush");
-        accent = Brush("BrandActionBrush");
         hairline = new Pen(clusterEdge, 1);
         errorPen = new Pen(Brush("SegmentErrorEdgeBrush"), 1);
     }
@@ -269,28 +272,20 @@ internal sealed class TurnDurationBar : Control
     {
         var geometry = slots[slot];
         var step = bar.Steps[geometry.First];
-        var selected = IsSelected(bar, geometry);
 
         if (geometry.IsCluster)
         {
             context.DrawRectangle(band, hairline, rect, Radius, Radius);
             DrawHatch(context, rect);
-            if (rect.Width >= ClusterLabelMinWidth)
-            {
-                var count = Label(slot, geometry, step, clusterInk!);
-                if (count is not null)
-                {
-                    context.DrawText(count, new Point(rect.X + Math.Max(4, (rect.Width - count.Width) / 2), (BarHeight - count.Height) / 2));
-                }
-            }
+            DrawLabel(context, rect, Label(slot, geometry, step, clusterInk!), clusterInk!);
         }
         else
         {
-            var face = FaceOf(step);
+            var face = faces[(int)step.Family]!;
 
-            // Hover and selection lift a closed segment to full opacity; the running one is already there. Failure keeps the
-            // family's fill and only turns its edge red - there is no success colour to lose.
-            var full = selected || slot == hotSlot || step.IsRunning;
+            // Hover lifts a closed segment to full opacity; the running one is already there. Failure keeps the family's fill
+            // and only turns its edge red - there is no success colour to lose.
+            var full = slot == hotSlot || step.IsRunning;
             var fill = full ? face.Fill : face.DoneFill;
             var edge = step.IsError ? errorPen! : full ? face.EdgePen : face.DoneEdgePen;
             context.DrawRectangle(fill, edge, rect, Radius, Radius);
@@ -308,21 +303,28 @@ internal sealed class TurnDurationBar : Control
                     Radius);
             }
 
-            if (rect.Width >= LabelMinWidth)
-            {
-                var label = Label(slot, geometry, step, face.Ink);
-                if (label is not null)
-                {
-                    context.DrawText(label, new Point(rect.X + Math.Max(4, (rect.Width - label.Width) / 2), (BarHeight - label.Height) / 2));
-                }
-            }
-        }
-
-        if (selected)
-        {
-            context.DrawRectangle(null, new Pen(accent, 2), rect.Inflate(-1), Radius - 1, Radius - 1);
+            DrawLabel(context, rect, Label(slot, geometry, step, face.Ink), face.Ink);
         }
     }
+
+    /// <summary>
+    /// A segment's own text, in the two widths it can be drawn at: `bash 2.4s` when the segment is wide enough, the bare name
+    /// when only that fits, and nothing at all below that. Text never leaves its segment, so a narrow neighbour is never read
+    /// through - the tooltip carries the rest.
+    /// </summary>
+    private void DrawLabel(DrawingContext context, Rect rect, LabelPair pair, IBrush ink)
+    {
+        var text = Fits(rect, pair.Full) ? pair.Full : Fits(rect, pair.Short) ? pair.Short : null;
+        if (text is null)
+        {
+            return;
+        }
+
+        context.DrawText(text, new Point(rect.X + ((rect.Width - text.Width) / 2), (BarHeight - text.Height) / 2));
+    }
+
+    private static bool Fits(Rect rect, FormattedText? text) =>
+        text is not null && rect.Width >= text.Width + (LabelPadding * 2);
 
     /// <summary>
     /// The mark a merged run wears: short diagonals of the block's own hairline colour, clipped to its rounded rect. The clip
@@ -344,65 +346,65 @@ internal sealed class TurnDurationBar : Control
         }
     }
 
-    private bool IsSelected(TurnBarViewModel bar, TurnBarSlot geometry)
+    private LabelPair Label(int slot, TurnBarSlot geometry, TurnStepViewModel step, IBrush ink)
     {
-        if (bar.Selected is not { } selected)
+        if (labels.Length <= slot)
         {
-            return false;
+            Array.Resize(ref labels, Math.Max(slot + 1, labels.Length * 2));
         }
 
-        for (var offset = 0; offset < geometry.Count; offset++)
+        var cache = labels[slot];
+        var frozen = !step.IsRunning;
+        if (frozen && cache.Cached && cache.Cluster == geometry.IsCluster
+            && cache.First == geometry.First && cache.Count == geometry.Count)
         {
-            if (ReferenceEquals(bar.Steps[geometry.First + offset], selected))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private FormattedText? Label(int slot, TurnBarSlot geometry, TurnStepViewModel step, IBrush textInk)
-    {
-        if (labels.Length <= geometry.First)
-        {
-            return null;
-        }
-
-        if (!step.IsRunning && labels[geometry.First] is { } cached)
-        {
-            return cached;
+            return cache.Pair;
         }
 
         // `bash 2.4s` on a single segment, `+9` on a merged run: the label says which step it was and how long it took.
-        var text = geometry.IsCluster
-            ? "+" + geometry.Count.ToString(CultureInfo.InvariantCulture)
-            : step.Label + " " + step.DurationText;
-        var formatted = new FormattedText(
-            text,
-            CultureInfo.CurrentUICulture,
-            FlowDirection.LeftToRight,
-            new Typeface(FontFamily.Default),
-            10,
-            textInk);
-        if (!step.IsRunning)
+        var pair = geometry.IsCluster
+            ? new LabelPair(Text("+" + geometry.Count.ToString(CultureInfo.InvariantCulture), ink), null)
+            : new LabelPair(Text(step.Label + " " + step.DurationText, ink), Text(step.Label, ink));
+        if (frozen)
         {
-            labels[geometry.First] = formatted;
+            labels[slot] = new LabelCache
+            {
+                Cached = true,
+                Cluster = geometry.IsCluster,
+                First = geometry.First,
+                Count = geometry.Count,
+                Pair = pair,
+            };
         }
 
-        return formatted;
+        return pair;
     }
 
-    /// <summary>The family's colours: what the step is, not how it went.</summary>
-    private Face FaceOf(TurnStepViewModel step) => step.Tool is { IsScript: true }
-        ? scriptFace!
-        : step.Kind == TurnStepKind.Thinking ? thinkingFace! : toolFace!;
+    private static FormattedText Text(string text, IBrush ink) => new(
+        text,
+        CultureInfo.CurrentUICulture,
+        FlowDirection.LeftToRight,
+        new Typeface(FontFamily.Default),
+        10,
+        ink);
 
     /// <summary>The same colour at a lower opacity, for a fill or an edge that must stay in its family.</summary>
     private static IBrush Tint(IBrush brush, double opacity) =>
         brush is ISolidColorBrush solid
             ? new ImmutableSolidColorBrush(solid.Color, opacity)
             : brush;
+
+    /// <summary>A segment's two label widths; either may be null when that width is never drawn.</summary>
+    private readonly record struct LabelPair(FormattedText? Full, FormattedText? Short);
+
+    private struct LabelCache
+    {
+        public bool Cached;
+        public bool Cluster;
+        public int First;
+        public int Count;
+        public LabelPair Pair;
+    }
 
     /// <summary>One segment family, read from the token sheet once per theme: fill, edge and ink of one kind of step.</summary>
     private sealed class Face

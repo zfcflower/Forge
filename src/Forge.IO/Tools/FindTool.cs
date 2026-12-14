@@ -34,9 +34,9 @@ public sealed class FindTool : ToolBase
     public FindTool(Func<ToolOptions> options)
         : base(
             "find",
-            "Find files and directories by path glob below a directory, one path per line, in walk "
-            + "(not a content search; use `grep` for text) "
-            + "order. Applies .gitignore and the build-output directory list below the path it is given, never to that "
+            "Find files and directories by path glob below a directory, one path per line, in walk order "
+            + "(not a content search; use `grep` for text). "
+            + "Applies .gitignore and the build-output directory list below the path it is given, never to that "
             + "path itself: a path named in full is searched as-is, like `ls`; `includeIgnored` searches those ignored "
             + "directories too. Paths are workspace-relative, and absolute for a "
             + "directory outside the workspace (reading there needs no approval). Directories end with `/`. The answer fills "

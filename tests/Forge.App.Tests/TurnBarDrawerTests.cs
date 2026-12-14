@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -231,6 +231,49 @@ public sealed class TurnBarDrawerTests
 
             Assert.Equal(140, body.Bounds.Height, 1);
             Assert.True(body.MaxHeight <= 240);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        return Task.CompletedTask;
+    });
+
+    /// <summary>
+    /// A merged run's list is a state of the drawer, not "the selection is the slot's first step": that test looks right and is
+    /// wrong, because the run's first child IS that step. Opening row one therefore only re-showed the list — the first step of
+    /// any merged run could not be opened at all. The row is the template's own button, so a broken binding fails here too.
+    /// </summary>
+    // forge-app-sessions/R21
+    [Fact]
+    public Task The_first_row_of_a_merged_run_opens_its_step() => SharedUi.RunAsync(() =>
+    {
+        var bar = Bar(out _, steps: 2);
+        bar.Select(0, 2);
+        Assert.True(bar.IsCluster);
+
+        var view = new TurnBarView { DataContext = bar };
+        var window = new Window { Width = 800, Height = 600, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window);
+
+            var rows = view.GetVisualDescendants()
+                .OfType<Button>()
+                .Where(button => AutomationProperties.GetAutomationId(button) == "turn-bar-cluster-row")
+                .ToArray();
+            Assert.Equal(2, rows.Length);
+            Assert.Same(bar.ClusterSteps[0].OpenCommand, rows[0].Command);
+
+            rows[0].Command!.Execute(rows[0].CommandParameter);
+            SharedUi.Settle(window);
+
+            // The row opened that step: the list is gone, and the drawer shows the call itself.
+            Assert.False(bar.IsCluster);
+            Assert.True(bar.IsSingleTool);
+            Assert.Equal("t0", bar.Selected?.CallId);
         }
         finally
         {

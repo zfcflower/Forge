@@ -1,7 +1,7 @@
 ---
 name: reviewing-a-pr
 workflow: true
-allowed-tools: git_diff git_log git_status shell read grep find ls spec_get spec_graph todo
+allowed-tools: git_diff git_log git_status shell read write grep find ls file_outline find_symbol hover goto_definition find_references spec_get spec_graph todo run_code
 description: >-
   Use when a pull request has to be reviewed rather than written: reading somebody else's change, measuring it against
   what it claims to do, and producing a review brief. Do not use it to write or tend a pull request you are shipping,
@@ -14,8 +14,8 @@ A review is a judgement about a change, and this skill is the order that produce
 reading of the diff: a diff shows what moved, not whether the change is right, and the eight stages below exist because
 each one catches what the one before it cannot.
 
-Nothing here is written to the pull request. The deliverable is a brief under `.forge/context/review-<n>/`, and posting
-it is a separate step that needs the user's word.
+Forge cannot write to pull requests (there is no PR write tool, and `shell` refuses PR writes). The deliverable is a
+brief under `.forge/context/review-<n>/` for the user to review and post.
 
 ## Ground rules
 
@@ -49,8 +49,9 @@ Read the diff whole at least once, however large: a review that samples the diff
 
 ## 3. Map
 
-Build the map of what the change reaches: for every changed member, its callers and callees; for every changed
-contract, the places that consume it; for every changed file, the spec that governs it.
+Build the map of what the change reaches: for every changed member, its callers and callees (`find_references`,
+`file_outline`, `find_symbol`); for every changed contract, the places that consume it; for every changed file, the spec
+that governs it.
 
 This is where `spec_get` earns its place: a change that breaks a rule the project already wrote down is the cheapest
 finding there is, and the rule can be quoted. Read the owning spec's `## Rules` first, then the section the change
@@ -111,14 +112,13 @@ Severity means what it says. **Blocking** is a defect that must not ship. **Majo
 work ends. **Minor** is a small improvement. **Note** is a remark. A review where everything is blocking is a review
 that has not decided anything.
 
-## 8. Post
+## 8. Hand off (user posts)
 
-The brief is the deliverable and Forge cannot write to the pull request: there is no PR tool, and `shell` refuses
-`gh pr comment`, `gh pr review` and every other write (reads only). So posting is a person's action: hand them the
-summary, the findings they kept and the verdict, in their language, and say that the verdict still needs posting.
+The brief under `.forge/context/review-<n>/` is the deliverable, and Forge cannot write to the pull request: there is no PR
+write tool, and `shell` refuses `gh pr comment`, `gh pr review`, and every other write (reads only). Present the brief
+path, summary, kept findings, and verdict in the user's language, and note that posting belongs to the user.
 
-Posting is the user's decision, not the review's: a review that was never asked to be posted is still a finished
-review.
+Posting is the user's decision, not the review's: a review delivered as the brief is complete.
 
 ## Never
 

@@ -17,6 +17,9 @@ namespace Forge.IO.Tools;
 /// </summary>
 public sealed class RepoMapTool : ToolBase
 {
+    /// <summary>The tool's name where something else needs the same spelling (the direct surface, the script surface).</summary>
+    public const string Name = "repo_map";
+
     private const int DefaultDepth = 2;
     private const int MaxDepth = 4;
 
@@ -61,10 +64,10 @@ public sealed class RepoMapTool : ToolBase
 
     public RepoMapTool(Func<ToolOptions> options)
         : base(
-            "repo_map",
+            Name,
             "Map a repository's shape in one call: its directory skeleton with the file count of each directory, the build "
-            + "entry points (solution, project and manifest files), and the file count per extension. Starts from a map, then "
-            + "read the file it names (not a content search; use `grep` for text, `ls` for one level, `find` for a glob). "
+            + "entry points (solution, project and manifest files), and the file count per extension. Use to orient in an "
+            + "unfamiliar repository, then read specific files (not a content search; use `grep` for text, `ls` for one level, `find` for a glob). "
             + "Applies .gitignore and the build-output directory list, so generated output is not part of the skeleton. Every "
             + "section is bounded and says what it left out.",
             Schema,

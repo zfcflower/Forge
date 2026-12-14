@@ -299,26 +299,13 @@
              scroll belongs to this bubble alone - the card ignores a press on a scroll bar and the follower ignores a wheel
              inside a nested viewer, so neither the selection nor "follow the reply" is disturbed. -->
         <views:SelectableCard Classes="user-bubble" IsVisible="{Binding HasText}">
-          <!-- The bubble's copy badge rides its own bottom-right corner: the last row's negative margin cancels the bubble's
-               10,8 padding plus its 1px border, so the two outlines coincide. -->
-          <Grid RowDefinitions="Auto,Auto" HorizontalAlignment="Stretch">
-            <ScrollViewer MaxHeight="240"
-                          HorizontalScrollBarVisibility="Disabled"
-                          VerticalScrollBarVisibility="Auto">
-              <views:SelectableBlock Text="{Binding Text}"
-                                     TextWrapping="Wrap"
-                                     Foreground="{DynamicResource TextPrimaryBrush}" />
-            </ScrollViewer>
-            <views:CopyTextButton Grid.Row="1"
-                                  Classes="corner-copy"
-                                  Margin="0,4,-11,-9"
-                                  Background="{DynamicResource BrandTintBrush}"
-                                  ToolTip.Tip="{Binding [turn.copyMessage], Source={x:Static loc:Loc.Instance}}"
-                                  AutomationProperties.AutomationId="message-copy"
-                                  AutomationProperties.Name="{Binding [turn.copyMessage], Source={x:Static loc:Loc.Instance}}">
-              <wc:FluentIcon Data="{StaticResource IconCopy}" Width="12" Height="12" />
-            </views:CopyTextButton>
-          </Grid>
+          <ScrollViewer MaxHeight="240"
+                        HorizontalScrollBarVisibility="Disabled"
+                        VerticalScrollBarVisibility="Auto">
+            <views:SelectableBlock Text="{Binding Text}"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+          </ScrollViewer>
         </views:SelectableCard>
         <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Left">
           <!-- The delivery this message made, with the dispatch number the receipt opens with: the one place the user can
@@ -411,23 +398,15 @@
                      TextTrimming="CharacterEllipsis"
                      VerticalAlignment="Center"
                      AutomationProperties.AutomationId="turn-meta" />
-          <Border IsVisible="{Binding IsRunning}"
-                  CornerRadius="999"
-                  Padding="7,0"
-                  Background="{DynamicResource BrandTintBrush}"
-                  BorderThickness="1"
-                  BorderBrush="{DynamicResource BrandTintBorderBrush}">
-            <TextBlock FontSize="10"
-                       Foreground="{DynamicResource BrandActionBrush}"
-                       Text="{Binding PillText}" />
-          </Border>
-          <Border IsVisible="{Binding !IsRunning}"
-                  CornerRadius="999"
-                  Padding="7,0"
-                  Background="{DynamicResource SurfaceSubtleBrush}"
-                  BorderThickness="1"
-                  BorderBrush="{DynamicResource BorderBrush}">
-            <TextBlock FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" Text="{Binding PillText}" />
+          <!-- One pill, four tones: the same element wears the class its state names, so the four states cannot drift into
+               four near-copies of one shape. -->
+          <Border Classes="turn-pill"
+                  Classes.running="{Binding IsRunning}"
+                  Classes.completed="{Binding IsCompleted}"
+                  Classes.failed="{Binding IsFailed}"
+                  Classes.stopped="{Binding IsStopped}"
+                  AutomationProperties.AutomationId="turn-state-pill">
+            <TextBlock Text="{Binding PillText}" />
           </Border>
         </StackPanel>
       </Grid>

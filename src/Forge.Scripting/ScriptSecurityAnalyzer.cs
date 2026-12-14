@@ -199,6 +199,7 @@ internal static class ScriptSecurityAnalyzer
         private readonly List<ApiViolation> violations = new(4);
         private readonly List<(string Api, int Index)> reportedApis = new(4);
         private readonly HashSet<string> messages = new(StringComparer.Ordinal);
+        private readonly Dictionary<INamedTypeSymbol, string> fullNames = new(SymbolEqualityComparer.Default);
 
         public List<ApiViolation> Run()
         {
@@ -366,7 +367,7 @@ internal static class ScriptSecurityAnalyzer
         }
 
         /// <summary>True when the restricted type bans this use, false when it is allowed, null when no rule applies.</summary>
-        private static bool? RestrictedRule(INamedTypeSymbol type, string? memberName)
+        private bool? RestrictedRule(INamedTypeSymbol type, string? memberName)
         {
             for (var current = type; current is not null; current = current.ContainingType)
             {
@@ -386,6 +387,22 @@ internal static class ScriptSecurityAnalyzer
             }
 
             return null;
+        }
+
+        private bool IsBannedScriptingType(INamedTypeSymbol type) =>
+            NamespaceOf(type).Equals("Forge.Scripting", StringComparison.Ordinal) &&
+            !ScriptSurfaceTypes.Contains(FullName(type));
+
+        private string FullName(INamedTypeSymbol type)
+        {
+            if (fullNames.TryGetValue(type, out var cached))
+            {
+                return cached;
+            }
+
+            var computed = ComputeFullName(type);
+            fullNames[type] = computed;
+            return computed;
         }
 
         private void Report(Location location, string api)
@@ -445,10 +462,6 @@ internal static class ScriptSecurityAnalyzer
     private static string NamespaceOf(INamedTypeSymbol type) =>
         type.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() : string.Empty;
 
-    private static bool IsBannedScriptingType(INamedTypeSymbol type) =>
-        NamespaceOf(type).Equals("Forge.Scripting", StringComparison.Ordinal) &&
-        !ScriptSurfaceTypes.Contains(FullName(type));
-
     private static bool IsBannedNamespace(string? name)
     {
         if (string.IsNullOrEmpty(name))
@@ -473,7 +486,7 @@ internal static class ScriptSecurityAnalyzer
         return false;
     }
 
-    private static string FullName(INamedTypeSymbol type)
+    private static string ComputeFullName(INamedTypeSymbol type)
     {
         var name = type.Name;
         for (var current = type.ContainingType; current is not null; current = current.ContainingType)

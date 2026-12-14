@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -19,7 +19,7 @@ namespace Forge.App.Views;
 /// </summary>
 public partial class TurnBarDrawer : UserControl
 {
-    /// <summary>How much of the transcript the panel may cover: the reader keeps the turn above it in view.</summary>
+    /// <summary>Where the panel opens: a share of the transcript, so the reader keeps the turn above it in view.</summary>
     private const double Share = 0.4;
 
     /// <summary>The smallest useful panel: one header line and a few lines of output.</summary>
@@ -32,6 +32,7 @@ public partial class TurnBarDrawer : UserControl
     private TurnBarViewModel? bar;
     private ListBox? host;
     private bool dragging;
+    private bool dragged;
     private double dragStart;
     private double dragOrigin;
 
@@ -77,6 +78,7 @@ public partial class TurnBarDrawer : UserControl
             // Another bar (a recycled row, another turn): the panel opens at its default ceiling, never at the height the
             // previous one was dragged to - the reader's drag belongs to the panel they dragged.
             DrawerBody.MaxHeight = double.PositiveInfinity;
+            dragged = false;
         }
 
         Watch(FindTranscript());
@@ -120,8 +122,8 @@ public partial class TurnBarDrawer : UserControl
 
     private void OnHostResized(object? sender, SizeChangedEventArgs e) => ApplyCeiling();
 
-    /// <summary>The most this panel may take: a share of the transcript, never less than one usable block.</summary>
-    private double Ceiling()
+    /// <summary>Where the panel opens: a share of the transcript, never less than one usable block.</summary>
+    private double OpeningCeiling()
     {
         var available = host?.Bounds.Height ?? 0;
         if (available <= 0.0 && TopLevel.GetTopLevel(this) is { } root)
@@ -133,10 +135,23 @@ public partial class TurnBarDrawer : UserControl
     }
 
     /// <summary>
-    /// Keeps the panel inside the ceiling. A height the reader dragged is kept as long as it fits: only a window that shrank
-    /// past it pulls it back down.
+    /// The tallest the panel may be dragged: the whole body, the height at which its own scroll bar is gone. The reader asked
+    /// for "drag until the content is complete, then it stops", so the body's own extent is the only limit - no share of the
+    /// transcript caps it.
     /// </summary>
-    private void ApplyCeiling() => DrawerBody.MaxHeight = Math.Min(DrawerBody.MaxHeight, Ceiling());
+    private double DragCeiling() => Math.Max(MinimumBodyHeight, DrawerBody.Extent.Height);
+
+    /// <summary>
+    /// Keeps the opening height inside the share. Once the reader has dragged the grip the share no longer applies: from then
+    /// on the panel is where they put it, and only the window moving takes it back to its opening size.
+    /// </summary>
+    private void ApplyCeiling()
+    {
+        if (!dragged)
+        {
+            DrawerBody.MaxHeight = Math.Min(DrawerBody.MaxHeight, OpeningCeiling());
+        }
+    }
 
     private void OnGripPressed(object? sender, PointerPressedEventArgs e)
     {
@@ -161,7 +176,8 @@ public partial class TurnBarDrawer : UserControl
 
         // The grip is the bottom edge: dragging it down makes the panel taller, up hands the height back to the transcript.
         var wanted = dragOrigin + (e.GetPosition(this).Y - dragStart);
-        DrawerBody.MaxHeight = Math.Clamp(wanted, MinimumBodyHeight, Ceiling());
+        dragged = true;
+        DrawerBody.MaxHeight = Math.Clamp(wanted, MinimumBodyHeight, DragCeiling());
         e.Handled = true;
     }
 

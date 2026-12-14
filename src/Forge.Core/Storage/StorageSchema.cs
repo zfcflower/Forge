@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using Microsoft.Data.Sqlite;
 
 namespace Forge.Core.Storage;
@@ -12,7 +12,7 @@ namespace Forge.Core.Storage;
 internal static class StorageSchema
 {
     /// <summary>Schema version this build writes and reads.</summary>
-    public const int Version = 22;
+    public const int Version = 23;
 
     public const string StatusActive = "Active";
     public const string StatusArchived = "Archived";
@@ -471,12 +471,14 @@ internal static class StorageSchema
                 // database from before it must be rebuilt - delete forge.db - nothing is altered or carried over.
                 break;
             case 20:
-                // No structural step: v21's steps_json went straight into the V1 create script, same rule as v14's
-                // last_seq - the metrics store's shape probe bypasses the feature on a database from before it, and a
-                // rebuilt database has the column from the start.
+                // No structural step of its own: v21's steps_json went straight into the V1 create script, so a fresh
+                // database is born with it. A database from before it gains the column at step 23 instead of being rebuilt.
                 break;
             case 21:
                 await MigrateToV22Async(connection, transaction, ct).ConfigureAwait(false);
+                break;
+            case 22:
+                await MigrateToV23Async(connection, transaction, ct).ConfigureAwait(false);
                 break;
             default:
                 throw new InvalidOperationException($"No migration from schema {current.ToString(CultureInfo.InvariantCulture)}.");
@@ -872,6 +874,26 @@ internal static class StorageSchema
             await AddColumnIfMissingAsync(connection, transaction, "turn_ledger", "ctx_pct", "INTEGER NULL", ct)
                 .ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// The v23 step, the per-step timings the duration bar draws: <c>turn_metrics.steps_json</c>. The column has been in the V1
+    /// create script since v21, but a database older than that never received it, and the metrics store's shape probe reads
+    /// such a table as "no table" — every turn of every session then went without tokens, elapsed time or steps. Adding the
+    /// column here is what lets an existing installation keep its turns instead of requiring a rebuilt database.
+    /// </summary>
+    private static async Task MigrateToV23Async(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        CancellationToken ct)
+    {
+        var tables = await ExistingColumnsAsync(connection, transaction, ct).ConfigureAwait(false);
+        if (!tables.ContainsKey("turn_metrics"))
+        {
+            return;
+        }
+
+        await AddColumnIfMissingAsync(connection, transaction, "turn_metrics", "steps_json", "TEXT NULL", ct).ConfigureAwait(false);
     }
 
     private const string V10SchemaSql = """

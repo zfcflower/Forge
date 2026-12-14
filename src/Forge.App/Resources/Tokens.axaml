@@ -62,6 +62,9 @@
   <CornerRadius x:Key="RadiusSm">4</CornerRadius>
   <CornerRadius x:Key="RadiusMd">8</CornerRadius>
   <CornerRadius x:Key="RadiusLg">12</CornerRadius>
+  <!-- The tail of a surface that ends inside a RadiusMd card: the card draws its 1px outline on top of the surface, so the
+       surface's own corner has to be one pixel tighter or it would paint over the arc. -->
+  <CornerRadius x:Key="RadiusMdInset">0,0,7,7</CornerRadius>
   <!-- A capsule: large enough that every edge is a half circle whatever the control's height, so the track and its chosen
        segment are round ends rather than "rounded rectangles of some radius". -->
   <CornerRadius x:Key="RadiusPill">999</CornerRadius>
@@ -290,19 +293,49 @@
       <!-- Warm emphasis, kept apart from StatusWarning so "已停止" never reads as "警告". At 4.99:1 it needs no
            decorative-placement exemption any more: it is readable as an icon too. -->
       <SolidColorBrush x:Key="AccentWarmBrush" Color="#9E6208" />
+      <!-- The status pills: the same light-bottom/deeper-edge family as BrandTint*. A pill's ink is the status colour itself,
+           which is the readable one (BrandAction, not BrandPrimary). -->
+      <SolidColorBrush x:Key="StatusSuccessTintBrush" Color="#E8F2E7" />
+      <SolidColorBrush x:Key="StatusSuccessTintEdgeBrush" Color="#B9D5B5" />
+      <SolidColorBrush x:Key="StatusWarningTintBrush" Color="#FBF1E2" />
+      <SolidColorBrush x:Key="StatusWarningTintEdgeBrush" Color="#E5CBA0" />
+      <SolidColorBrush x:Key="StatusErrorTintBrush" Color="#FBEAEA" />
+      <SolidColorBrush x:Key="StatusErrorTintEdgeBrush" Color="#E4B4B4" />
       <!-- The transcript's duration bar. A segment's colour says what kind of step it was, never how it went: a finished
-           segment is drawn at 85% opacity, and only a running, hovered or selected one comes up to 100%. Failure changes one
-           thing - the 1px edge. The reasoning and script colours are fixed in both themes; the direct-tool family follows the
-           brand fill so it carries white type in both, its edge being one step lighter than the fill. -->
+           segment is drawn at 85% opacity, and only a running or hovered one comes up to 100%. Failure changes one thing -
+           the 1px edge. Every family is fixed in both themes and minted by one recipe: the same luminance (white ink at
+           4.6:1) and an edge of the same hue one step deeper, exactly the pair #8957E5/#6E40C9 forms. run_code owns the
+           graphite family - no group of tools wears it - and a tool outside the catalog falls back to the last, lighter one. -->
       <SolidColorBrush x:Key="SegmentThinkingBrush" Color="#8957E5" />
       <SolidColorBrush x:Key="SegmentThinkingEdgeBrush" Color="#6E40C9" />
       <SolidColorBrush x:Key="SegmentThinkingInkBrush" Color="#FFFFFF" />
-      <SolidColorBrush x:Key="SegmentScriptBrush" Color="#161B22" />
-      <SolidColorBrush x:Key="SegmentScriptEdgeBrush" Color="#30363D" />
+      <SolidColorBrush x:Key="SegmentScriptBrush" Color="#2F3B47" />
+      <SolidColorBrush x:Key="SegmentScriptEdgeBrush" Color="#1D262E" />
       <SolidColorBrush x:Key="SegmentScriptInkBrush" Color="#E6EDF3" />
-      <StaticResource x:Key="SegmentToolBrush" ResourceKey="BrandFillBrush" />
-      <SolidColorBrush x:Key="SegmentToolEdgeBrush" Color="#3D8FDB" />
-      <StaticResource x:Key="SegmentToolInkBrush" ResourceKey="TextOnBrandFillBrush" />
+      <SolidColorBrush x:Key="SegmentFilesBrush" Color="#2175D5" />
+      <SolidColorBrush x:Key="SegmentFilesEdgeBrush" Color="#2C609B" />
+      <SolidColorBrush x:Key="SegmentFilesInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentRetrievalBrush" Color="#15864D" />
+      <SolidColorBrush x:Key="SegmentRetrievalEdgeBrush" Color="#1E6B45" />
+      <SolidColorBrush x:Key="SegmentRetrievalInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentWebBrush" Color="#16818D" />
+      <SolidColorBrush x:Key="SegmentWebEdgeBrush" Color="#1F676F" />
+      <SolidColorBrush x:Key="SegmentWebInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentGitBrush" Color="#D83A21" />
+      <SolidColorBrush x:Key="SegmentGitEdgeBrush" Color="#A23D2E" />
+      <SolidColorBrush x:Key="SegmentGitInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentSessionBrush" Color="#9C6C18" />
+      <SolidColorBrush x:Key="SegmentSessionEdgeBrush" Color="#785922" />
+      <SolidColorBrush x:Key="SegmentSessionInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentAgentsBrush" Color="#CA1FCA" />
+      <SolidColorBrush x:Key="SegmentAgentsEdgeBrush" Color="#9B2C9B" />
+      <SolidColorBrush x:Key="SegmentAgentsInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentExtensionsBrush" Color="#4F8214" />
+      <SolidColorBrush x:Key="SegmentExtensionsEdgeBrush" Color="#45681D" />
+      <SolidColorBrush x:Key="SegmentExtensionsInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentOtherBrush" Color="#5B6672" />
+      <SolidColorBrush x:Key="SegmentOtherEdgeBrush" Color="#434C56" />
+      <SolidColorBrush x:Key="SegmentOtherInkBrush" Color="#FFFFFF" />
       <SolidColorBrush x:Key="SegmentErrorEdgeBrush" Color="#E5484D" />
 
       <SolidColorBrush x:Key="FocusRingBrush" Color="#0069CC" />
@@ -535,15 +568,42 @@
       <SolidColorBrush x:Key="AccentWarmBrush" Color="#D9A65A" />
       <!-- See the light theme's note: the families are the same; only the direct-tool edge steps up from this theme's
            darker brand fill, and the failure red has to be read against the dark transcript. -->
+      <SolidColorBrush x:Key="StatusSuccessTintBrush" Color="#17281A" />
+      <SolidColorBrush x:Key="StatusSuccessTintEdgeBrush" Color="#2E4A30" />
+      <SolidColorBrush x:Key="StatusWarningTintBrush" Color="#2C2419" />
+      <SolidColorBrush x:Key="StatusWarningTintEdgeBrush" Color="#5A4530" />
+      <SolidColorBrush x:Key="StatusErrorTintBrush" Color="#2C1D1D" />
+      <SolidColorBrush x:Key="StatusErrorTintEdgeBrush" Color="#5A2E2E" />
       <SolidColorBrush x:Key="SegmentThinkingBrush" Color="#8957E5" />
       <SolidColorBrush x:Key="SegmentThinkingEdgeBrush" Color="#6E40C9" />
       <SolidColorBrush x:Key="SegmentThinkingInkBrush" Color="#FFFFFF" />
-      <SolidColorBrush x:Key="SegmentScriptBrush" Color="#161B22" />
-      <SolidColorBrush x:Key="SegmentScriptEdgeBrush" Color="#30363D" />
+      <SolidColorBrush x:Key="SegmentScriptBrush" Color="#2F3B47" />
+      <SolidColorBrush x:Key="SegmentScriptEdgeBrush" Color="#1D262E" />
       <SolidColorBrush x:Key="SegmentScriptInkBrush" Color="#E6EDF3" />
-      <StaticResource x:Key="SegmentToolBrush" ResourceKey="BrandFillBrush" />
-      <SolidColorBrush x:Key="SegmentToolEdgeBrush" Color="#4E9BC0" />
-      <StaticResource x:Key="SegmentToolInkBrush" ResourceKey="TextOnBrandFillBrush" />
+      <SolidColorBrush x:Key="SegmentFilesBrush" Color="#2175D5" />
+      <SolidColorBrush x:Key="SegmentFilesEdgeBrush" Color="#2C609B" />
+      <SolidColorBrush x:Key="SegmentFilesInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentRetrievalBrush" Color="#15864D" />
+      <SolidColorBrush x:Key="SegmentRetrievalEdgeBrush" Color="#1E6B45" />
+      <SolidColorBrush x:Key="SegmentRetrievalInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentWebBrush" Color="#16818D" />
+      <SolidColorBrush x:Key="SegmentWebEdgeBrush" Color="#1F676F" />
+      <SolidColorBrush x:Key="SegmentWebInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentGitBrush" Color="#D83A21" />
+      <SolidColorBrush x:Key="SegmentGitEdgeBrush" Color="#A23D2E" />
+      <SolidColorBrush x:Key="SegmentGitInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentSessionBrush" Color="#9C6C18" />
+      <SolidColorBrush x:Key="SegmentSessionEdgeBrush" Color="#785922" />
+      <SolidColorBrush x:Key="SegmentSessionInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentAgentsBrush" Color="#CA1FCA" />
+      <SolidColorBrush x:Key="SegmentAgentsEdgeBrush" Color="#9B2C9B" />
+      <SolidColorBrush x:Key="SegmentAgentsInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentExtensionsBrush" Color="#4F8214" />
+      <SolidColorBrush x:Key="SegmentExtensionsEdgeBrush" Color="#45681D" />
+      <SolidColorBrush x:Key="SegmentExtensionsInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentOtherBrush" Color="#5B6672" />
+      <SolidColorBrush x:Key="SegmentOtherEdgeBrush" Color="#434C56" />
+      <SolidColorBrush x:Key="SegmentOtherInkBrush" Color="#FFFFFF" />
       <SolidColorBrush x:Key="SegmentErrorEdgeBrush" Color="#FF6B6B" />
 
       <SolidColorBrush x:Key="FocusRingBrush" Color="#6FBCDF" />

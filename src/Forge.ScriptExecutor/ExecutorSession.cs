@@ -246,10 +246,13 @@ internal sealed class ExecutorSession
 /// validates the callback against its active-run table and stamps the identity itself. This process performs no
 /// permission check and never reports a session, working directory or depth.
 /// </summary>
-internal sealed class ExecutorHostFacade(IIpcPeer peer, string runId) : IHostFacade
+internal sealed class ExecutorHostFacade(IIpcPeer peer, string runId) : IScriptHostFacade
 {
     public string RunId { get; } = runId;
 
     public Task<HostToolResult> CallToolAsync(string name, JsonElement arguments, CancellationToken ct) =>
         HostToolCalls.CallAsync(peer, RunId, name, arguments, labelDenied: false, ct);
+
+    public ValueTask<HostToolResult> CallToolUtf8Async(string name, ReadOnlyMemory<byte> argumentsUtf8, CancellationToken ct) =>
+        HostToolCalls.CallUtf8Async(peer, RunId, name, argumentsUtf8, labelDenied: false, ct);
 }

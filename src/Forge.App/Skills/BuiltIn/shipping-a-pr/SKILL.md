@@ -1,7 +1,7 @@
 ---
 name: shipping-a-pr
 workflow: true
-allowed-tools: git_sync git_diff git_log git_status spawn_agent review_comments review_comment_resolve todo shell
+allowed-tools: git_sync git_commit git_diff git_log git_status spawn_agent review_comments review_comment_resolve todo shell
 description: >-
   Use when finished work has to become a pull request, or when an existing pull request needs tending: cutting the
   branch that can be shipped, bringing it up to date with its base, driving review findings and CI failures back into
@@ -43,7 +43,7 @@ rebase - follow the branch's own history rather than picking one.
 Conflicts: before editing any conflicted file, read both sides with `git_log` and `patch: true`, once for
 `<branch>..origin/<base>` (what the base changed) and once for `origin/<base>..<branch>` (what this branch changed).
 Work out what each side intended and combine them; never take one side wholesale just to make the conflict go away. Then
-stage the resolved files and run `git_sync` continue - a rebase may stop again on the next commit; repeat. `git_sync`
+stage the resolved files (`git add` via `shell`) and run `git_sync` `continue` - a rebase may stop again on the next commit; repeat. `git_sync`
 abort backs out entirely.
 
 A rebase rewrites commits, so the push afterwards is a force-with-lease and Forge refuses to overwrite remote commits
@@ -77,7 +77,7 @@ A CI failure or a review finding is never answered on the pull request: Forge ha
 
 For each comment — a pull request thread read with `shell` (`gh pr view <n> --comments`), or a local comment from `review_comments` — read the code it points at and its context, then decide:
 
-- **apply**: the comment is right. Reopen the todo step it belongs to, fix it there, review the step again (`spawn_agent` with `kind: "Reviewer"` and `review.stepId`) and mark it done, which commits it. Publish with `git_sync`.
+- **apply**: the comment is right. Reopen the todo step it belongs to, fix it there, review the step again (`spawn_agent` with `kind: "Reviewer"`, passing `review.stepId` when step review is available) and mark it done, which commits it. Publish with `git_sync`.
 - **push_back**: the comment is wrong, out of scope, or conflicts with a requirement. The reason is the code, the requirement, or the test that shows it.
 - **clarify**: you cannot judge without more information. There is nothing to change yet; the question belongs to the user, who posts it.
 

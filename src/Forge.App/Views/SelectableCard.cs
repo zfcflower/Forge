@@ -405,22 +405,51 @@ internal sealed class SelectableCard : Border
                 continue;
             }
 
-            if (builder.Length > 0)
-            {
-                builder.Append("\n\n");
-            }
+            Append(builder, block, part);
+        }
 
-            if (block is MarkdownCodeTextBlock)
+        return builder.Length == 0 ? null : builder.ToString();
+    }
+
+    /// <summary>
+    /// The whole card as plain text, what the menu's Copy puts on the clipboard when the card holds no selection: one
+    /// paragraph per block, code blocks fenced, so a right-click and Copy is the message rather than nothing.
+    /// </summary>
+    internal string? WholeText()
+    {
+        if (range.Count == 0)
+        {
+            Collect();
+        }
+
+        var builder = new System.Text.StringBuilder();
+        foreach (var block in range)
+        {
+            if (block.Text is { Length: > 0 } part)
             {
-                builder.Append("```\n").Append(part).Append("\n```");
-            }
-            else
-            {
-                builder.Append(part);
+                Append(builder, block, part);
             }
         }
 
         return builder.Length == 0 ? null : builder.ToString();
+    }
+
+    /// <summary>One block's contribution: a blank line between blocks, a fence around code - the shape Ctrl+C writes too.</summary>
+    private static void Append(System.Text.StringBuilder builder, ISelectableBlock block, string part)
+    {
+        if (builder.Length > 0)
+        {
+            builder.Append("\n\n");
+        }
+
+        if (block is MarkdownCodeTextBlock)
+        {
+            builder.Append("```\n").Append(part).Append("\n```");
+        }
+        else
+        {
+            builder.Append(part);
+        }
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -542,10 +571,27 @@ internal sealed class SelectableCard : Border
     }
 
     /// <summary>
+    /// Whether this card (or one of its ancestors) is the copy domain for the control passed in. A code block inside a card
+    /// suppresses its own copy badge: the card's right-click already copies the block, and two affordances for one clipboard
+    /// would make the narrower one look like the only one.
+    /// </summary>
+    internal static bool Within(Visual? visual)
+    {
+        for (var parent = visual; parent is not null; parent = parent.GetVisualParent())
+        {
+            if (parent is SelectableCard)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// The card's context menu. The framework's own menu copies the block it was opened on, which is only a slice of a card
-    /// selection; this one copies the selection the card holds (code blocks keep their fences, like Ctrl+C) and offers the
-    /// card's Ctrl+A as "select all". Enabled state is decided when the menu opens, because the hit block's own selection is
-    /// the fallback when the card holds none.
+    /// selection; this one copies the selection the card holds - the whole card when it holds none - and offers the card's
+    /// Ctrl+A as "select all".
     /// </summary>
     private MenuFlyout Menu()
     {
@@ -575,7 +621,8 @@ internal sealed class SelectableCard : Border
             // Re-read the labels: a card lives long, and the language may change while its menu instance does not.
             copyItem.Header = ChatStrings.ChatSelectionCopy;
             selectAllItem.Header = ChatStrings.ChatSelectionSelectAll;
-            copyItem.IsEnabled = SelectedText() is { Length: > 0 } || contextBlock?.SelectedText is { Length: > 0 };
+            // Copy is always available: with no selection it means the whole card, which is what the copy badge used to do.
+            copyItem.IsEnabled = hasSelection || range.Count > 0 || contextBlock?.SelectedText is { Length: > 0 };
             selectAllItem.IsEnabled = range.Count > 0;
         };
 
@@ -584,14 +631,9 @@ internal sealed class SelectableCard : Border
 
     private void CopyFromMenu()
     {
-        // The card's selection wins: the framework's menu copied only the block it was opened on. Without a card selection the
-        // hit block keeps its own (a double-clicked word), which is what the framework menu did.
-        var text = SelectedText();
-        if (text is not { Length: > 0 } && contextBlock is { } block)
-        {
-            text = block.SelectedText;
-        }
-
+        // The card's selection wins; without one the whole card is copied - a right-click plus Copy is the message, not just
+        // the word it landed on. The hit block's own selection is the last resort (a double-clicked word).
+        var text = SelectedText() ?? (contextBlock?.SelectedText is { Length: > 0 } own ? own : WholeText());
         if (text is { Length: > 0 } && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
         {
             _ = clipboard.SetTextAsync(text);

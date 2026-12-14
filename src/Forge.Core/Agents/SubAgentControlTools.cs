@@ -16,7 +16,7 @@ public sealed class SubAgentSteerTool : ITool
     public const string Name = "subagent_steer";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"agentId":{"type":"string","description":"Id of the sub-agent, as reported by spawn_agent."},"instruction":{"type":"string","description":"The new instruction. It replaces the plan the sub-agent was following."}},"required":["agentId","instruction"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"agentId":{"type":"string","description":"Id of the sub-agent, as reported by spawn_agent."},"instruction":{"type":"string","description":"New instruction to redirect the sub-agent at its next tool-batch boundary."}},"required":["agentId","instruction"],"additionalProperties":false}""";
 
     private readonly ISubAgentControl control;
 

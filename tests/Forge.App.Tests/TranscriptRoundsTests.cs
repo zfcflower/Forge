@@ -57,6 +57,36 @@ public sealed class TranscriptRoundsTests
         Assert.IsType<TurnTextViewModel>(rows[3]);
     }
 
+    /// <summary>
+    /// A reopened turn with no stored steps: a stored message carries one instant for its reasoning and its answer, so the
+    /// reasoning step opened and closed on that same instant and every reopened segment read `0ms`. It begins where the
+    /// previous message ended instead - the interval the store can actually witness - so the segment keeps a length a reader
+    /// can compare with the step next to it.
+    /// </summary>
+    // forge-app-sessions/R20
+    [Fact]
+    public void A_replayed_reasoning_step_without_stored_steps_measures_the_interval_since_the_previous_message()
+    {
+        var transcript = MainTranscript();
+        var messages = new[]
+        {
+            new StoredMessage(0, ChatMessage.User("look at a.cs"), null, At),
+            new StoredMessage(
+                1,
+                new ChatMessage(MessageRole.Assistant, [new ThinkingBlock("a thought"), new TextBlock("here it is")]),
+                null,
+                At.AddSeconds(7)),
+        };
+
+        TranscriptReplay.Apply(transcript, messages, []);
+
+        var bar = Assert.Single(transcript.FlatRows().OfType<TurnBarViewModel>());
+        var step = Assert.Single(bar.Steps);
+        Assert.Equal(TurnStepKind.Thinking, step.Kind);
+        Assert.Equal(TimeSpan.FromSeconds(7), step.Duration);
+        Assert.False(step.IsRunning);
+    }
+
     // forge-app-sessions/R5/R20
     [Fact]
     public void A_replayed_turn_stays_one_stage_across_its_tool_results()
@@ -329,9 +359,13 @@ public sealed class TranscriptRoundsTests
         row.Live!.RecordTail("first line\nsecond line\n");
         row.Live!.RefreshTail(50);
 
-        // The drawer's output block follows the call as it prints; its arguments stay the command it was given.
+        // The drawer's output block follows the call as it prints; its arguments stay the command it was given, drawn as the
+        // JSON they are - pretty-printed, because a reader reads the panel rather than re-parsing it.
         Assert.Equal("first line\nsecond line\n", bar.OutputText);
-        Assert.Equal("{\"command\":\"dotnet build\"}", bar.ArgumentsText);
+        Assert.Equal(
+            "{" + Environment.NewLine + "  \"command\": \"dotnet build\"" + Environment.NewLine + "}",
+            bar.ArgumentsCode);
+        Assert.Equal("json", bar.ArgumentsLanguage);
 
         card.CompleteTool(call, new ToolResult("all good"), At.AddSeconds(1));
         Assert.Equal("all good", bar.OutputText);
@@ -513,7 +547,66 @@ public sealed class TranscriptRoundsTests
         var row = new ToolRowViewModel("shell", "{\"command\":\"dir\"}");
         row.Complete(new ToolResult([new TextBlock(text)]));
         Assert.Equal(text, row.OutputBody);
-        Assert.Equal(text, row.CopyText);
+    }
+
+    /// <summary>
+    /// A merged run's list is a state of the drawer, not "the selection is the slot's first step". That test looks right and is
+    /// wrong: the run's first child IS that step, so opening row one of the list only ever re-showed the list - the first step
+    /// of a merged run could not be opened at all.
+    /// </summary>
+    // forge-app-sessions/R21
+    [Fact]
+    public void The_first_row_of_a_merged_run_opens_that_step()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        card.AddTool(new ToolCall("t1", "read", "{\"path\":\"a.cs\"}"), At);
+        card.AddTool(new ToolCall("t2", "grep", "{\"pattern\":\"x\"}"), At.AddSeconds(1));
+        var bar = Assert.IsType<TurnBarViewModel>(card.LastBar);
+
+        bar.Select(0, 2);
+        Assert.True(bar.IsCluster);
+        var first = bar.ClusterSteps[0];
+        Assert.Equal("t1", first.CallId);
+
+        first.OpenCommand!.Execute(null);
+
+        Assert.False(bar.IsCluster);
+        Assert.Same(first, bar.Selected);
+        Assert.True(bar.IsSingleTool);
+    }
+
+    /// <summary>
+    /// The drawer draws a step's text as code where a grammar is known: a script's arguments are the program it ran (C#), every
+    /// other call's are its JSON, and only <c>read</c>'s answer is a file whose suffix names its language.
+    /// </summary>
+    // forge-app-sessions/R21
+    [Fact]
+    public void The_drawer_knows_which_texts_are_code()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        var script = card.AddTool(new ToolCall("t1", "run_code", "{\"code\":\"return 1;\",\"timeoutSeconds\":30}"), At);
+        var read = card.AddTool(new ToolCall("t2", "read", "{\"path\":\"src/a.cs\"}"), At.AddSeconds(1));
+        var bar = Assert.IsType<TurnBarViewModel>(card.LastBar);
+
+        bar.Select(0, 1);
+        Assert.Equal("return 1;", bar.ArgumentsCode);
+        Assert.Equal("cs", bar.ArgumentsLanguage);
+
+        bar.Select(1, 1);
+        Assert.Equal("{\"path\":\"src/a.cs\"}", read.Arguments);
+        Assert.Equal("cs", bar.OutputLanguage);
+
+        // A shell's output is nobody's file: no grammar, so the drawer keeps it plain.
+        card.AddTool(new ToolCall("t3", "shell", "{\"command\":\"dir\"}"), At.AddSeconds(2));
+        bar.Select(2, 1);
+        Assert.Equal(string.Empty, bar.OutputLanguage);
+        Assert.Equal(
+            "{" + Environment.NewLine + "  \"command\": \"dir\"" + Environment.NewLine + "}",
+            bar.ArgumentsCode);
     }
 
     // forge-app-sessions/R5/R16

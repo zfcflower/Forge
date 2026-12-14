@@ -66,6 +66,22 @@ public sealed class OrchestrationSkillsTests : IDisposable
     }
 
     [Fact]
+    public void The_router_skill_lists_every_built_in_workflow_and_does_not_exclude_questions()
+    {
+        var skills = DiscoverBuiltIn();
+        var router = skills.Single(skill => skill.Name == "choosing-a-workflow");
+        var text = File.ReadAllText(router.Path);
+
+        foreach (var workflow in skills.Where(skill => skill.IsWorkflow))
+        {
+            Assert.Contains($"| `{workflow.Name}` |", text, StringComparison.Ordinal);
+            Assert.Contains($"`skill {{\"name\": \"{workflow.Name}\"}}`", text, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain("handle pure questions", router.Description, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void The_brainstorming_skill_hands_spec_writing_to_the_shipped_technique()
     {
         var brainstorming = DiscoverBuiltIn().Single(skill => skill.Name == "brainstorming");

@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -731,6 +731,28 @@ public sealed class SpecContractTests
         SyntaxKind.Utf8SingleLineRawStringLiteralToken,
         SyntaxKind.Utf8MultiLineRawStringLiteralToken,
     ];
+
+    /// <summary>
+    /// forge-app-sessions《轮内形态》: the transcript's cards copy from a right-click - the selection, or the whole card when it
+    /// holds none - so none of them mounts a copy badge. The badge survives only where no card wraps a block (a hover card, a
+    /// file preview, the plan panel), where it is the block's only way to the clipboard.
+    /// </summary>
+    // forge-app-sessions/R2
+    [Fact]
+    public void No_transcript_card_mounts_a_copy_badge()
+    {
+        string[] cards =
+        [
+            "src/Forge.App/App.axaml",
+            "src/Forge.App/Views/TurnTextView.axaml",
+            "src/Forge.App/Views/TurnBarDrawer.axaml",
+        ];
+
+        var offenders = cards
+            .Where(card => File.ReadAllText(Path.Combine(RepositoryRoot, card)).Contains("corner-copy", StringComparison.Ordinal))
+            .ToArray();
+        Assert.Empty(offenders);
+    }
 
     /// <summary>
     /// forge-app 「控件形态」: a row of buttons is one geometry. <c>flat</c>/<c>outline</c>/<c>tinted</c> are the 26 px small
