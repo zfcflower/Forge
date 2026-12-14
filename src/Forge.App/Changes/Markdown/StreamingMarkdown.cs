@@ -132,7 +132,10 @@ internal sealed class StreamingMarkdown
         }
 
         var whole = MarkdownBlockParser.Parse(lines, final: true);
-        ParseLive();
+        if (line.Length > 0)
+        {
+            ParseLive();
+        }
         if (!SameSequence(whole))
         {
             stable.Clear();
@@ -276,7 +279,8 @@ internal sealed class StreamingMarkdown
     /// </summary>
     private bool CommitFragment()
     {
-        if (live.Count != 1 || live[0].Kind != MdBlockKind.Paragraph || live[0].PlainText.Length <= ParagraphFragmentLimit ||
+        if (live.Count != 1 || live[0].Kind != MdBlockKind.Paragraph ||
+            MarkdownBlockParser.PlainTextLength(live[0].Inlines) <= ParagraphFragmentLimit ||
             lines.Count <= stableLine)
         {
             return false;

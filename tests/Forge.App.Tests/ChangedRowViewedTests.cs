@@ -58,7 +58,6 @@ public sealed class ChangedRowViewedTests : IDisposable
             _ => { },
             _ => { },
             _ => { },
-            lineCountsFactory: null,
             changeReview: review);
         var context = new PanelContext("session", repo, null);
         review.Attach(context);

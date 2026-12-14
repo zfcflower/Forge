@@ -29,8 +29,13 @@ internal static class CodeHighlighter
     };
 
     /// <summary>The coloured spans of each line of <paramref name="code"/>, or null when the language is unknown or the block too big.</summary>
-    public static DiffSyntaxColorizer.Token[][]? Tokenize(string code, string info, bool dark)
+    public static DiffSyntaxColorizer.Token[][]? Tokenize(string code, string info, bool dark) =>
+        Tokenize(code, info, dark, out _);
+
+    /// <summary>Tokenizes <paramref name="code"/> and hands back the split source lines so callers do not split twice.</summary>
+    public static DiffSyntaxColorizer.Token[][]? Tokenize(string code, string info, bool dark, out string[] lines)
     {
+        lines = [];
         var language = FirstWord(info);
         if (language.Length == 0 || code.Length == 0 || code.Length > MaxChars
             || DiffSyntaxColorizer.SharedContext(dark ? ThemeName.DarkPlus : ThemeName.LightPlus) is not { } context)
@@ -44,9 +49,10 @@ internal static class CodeHighlighter
             return null;
         }
 
-        var lines = code.Split('\n');
+        lines = code.Split('\n');
         if (lines.Length > MaxLines)
         {
+            lines = [];
             return null;
         }
 

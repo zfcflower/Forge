@@ -56,29 +56,47 @@ internal static class NotebookPreviewReader
         try
         {
             using var document = JsonDocument.Parse(json);
-            var root = document.RootElement;
-            if (root.ValueKind is not JsonValueKind.Object ||
-                !root.TryGetProperty("cells", out var cellsElement) ||
-                cellsElement.ValueKind is not JsonValueKind.Array)
-            {
-                return new NotebookParseResult([], "no cells array");
-            }
-
-            var cells = new List<NotebookCellData>();
-            foreach (var cellElement in cellsElement.EnumerateArray())
-            {
-                if (cellElement.ValueKind is JsonValueKind.Object && ParseCell(cellElement, maxOutputChars) is { } cell)
-                {
-                    cells.Add(cell);
-                }
-            }
-
-            return new NotebookParseResult(cells, null);
+            return ParseDocument(document, maxOutputChars);
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
             return new NotebookParseResult([], exception.Message);
         }
+    }
+
+    public static NotebookParseResult Parse(Stream utf8Json, int maxOutputChars)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(utf8Json);
+            return ParseDocument(document, maxOutputChars);
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
+        {
+            return new NotebookParseResult([], exception.Message);
+        }
+    }
+
+    private static NotebookParseResult ParseDocument(JsonDocument document, int maxOutputChars)
+    {
+        var root = document.RootElement;
+        if (root.ValueKind is not JsonValueKind.Object ||
+            !root.TryGetProperty("cells", out var cellsElement) ||
+            cellsElement.ValueKind is not JsonValueKind.Array)
+        {
+            return new NotebookParseResult([], "no cells array");
+        }
+
+        var cells = new List<NotebookCellData>();
+        foreach (var cellElement in cellsElement.EnumerateArray())
+        {
+            if (cellElement.ValueKind is JsonValueKind.Object && ParseCell(cellElement, maxOutputChars) is { } cell)
+            {
+                cells.Add(cell);
+            }
+        }
+
+        return new NotebookParseResult(cells, null);
     }
 
     private static NotebookCellData? ParseCell(JsonElement cell, int maxOutputChars)

@@ -181,8 +181,8 @@ internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
         var expanded = new HashSet<string>(expandedPaths, StringComparer.OrdinalIgnoreCase);
 
         var named = await NamedAsync(ct).ConfigureAwait(true);
-        var (rows, mine, total, worktrees) = await BackgroundRead.RunAsync(
-            _ => BuildArtifactsSnapshot(snapshotContext.WorkingDirectory, named, showNamed, hideUnnamedSnapshot, expanded),
+        var (rows, mine, total, worktrees) = await Task.Run(
+            () => BuildArtifactsSnapshot(snapshotContext.WorkingDirectory, named, showNamed, hideUnnamedSnapshot, expanded),
             ct).ConfigureAwait(true);
 
         if (!string.Equals(context.SessionId, snapshotContext.SessionId, StringComparison.Ordinal))

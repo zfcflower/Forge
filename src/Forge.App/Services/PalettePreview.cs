@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 
@@ -28,6 +29,7 @@ internal sealed class PalettePreview
     private readonly Lock gate = new();
     private string? cachedPath;
     private string[]? cachedLines;
+    private bool cachedHeadOnly;
 
     /// <summary>
     /// The preview text of <paramref name="absolutePath"/>: numbered lines, the head when <paramref name="line"/> is 0 or
@@ -40,7 +42,7 @@ internal sealed class PalettePreview
         ArgumentException.ThrowIfNullOrWhiteSpace(absolutePath);
         try
         {
-            var lines = await Task.Run(() => Lines(absolutePath, ct), ct).ConfigureAwait(false);
+            var lines = await Task.Run(() => Lines(absolutePath, line, ct), ct).ConfigureAwait(false);
             return Window(lines, line);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or EncoderFallbackException)
@@ -56,24 +58,30 @@ internal sealed class PalettePreview
         {
             cachedPath = null;
             cachedLines = null;
+            cachedHeadOnly = false;
         }
     }
 
-    private string[] Lines(string path, CancellationToken ct)
+    private string[] Lines(string path, int line, CancellationToken ct)
     {
+        var needAll = line > 1;
         lock (gate)
         {
-            if (cachedPath is not null && cachedLines is not null && string.Equals(cachedPath, path, StringComparison.Ordinal))
+            if (cachedPath is not null && cachedLines is not null
+                && string.Equals(cachedPath, path, StringComparison.Ordinal)
+                && (!cachedHeadOnly || !needAll))
             {
                 return cachedLines;
             }
         }
 
-        var read = ReadLines(path, ct);
+        var maxLines = needAll ? int.MaxValue : HeadLines;
+        var read = ReadLines(path, maxLines, ct);
         lock (gate)
         {
             cachedPath = path;
             cachedLines = read;
+            cachedHeadOnly = !needAll;
         }
 
         return read;
@@ -85,62 +93,69 @@ internal sealed class PalettePreview
     /// budget can apply - and a minified bundle is one line of megabytes, which is exactly the file a preview must not
     /// allocate. An over-budget line is kept truncated.
     /// </summary>
-    private static string[] ReadLines(string path, CancellationToken ct)
+    private static string[] ReadLines(string path, int maxLines, CancellationToken ct)
     {
-        var lines = new List<string>(256);
+        var lines = new List<string>(Math.Min(maxLines, 256));
         var budget = MaxPreviewChars;
         using var stream = new FileStream(
             path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 16 * 1024, FileOptions.SequentialScan);
         using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        var buffer = new char[8 * 1024];
-        var line = new StringBuilder(256);
-        var first = true;
-        while (budget > 0)
+        var buffer = ArrayPool<char>.Shared.Rent(8 * 1024);
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            var read = reader.Read(buffer, 0, buffer.Length);
-            if (read <= 0)
+            var line = new StringBuilder(256);
+            var first = true;
+            while (budget > 0 && lines.Count < maxLines)
             {
-                break;
-            }
-
-            var remaining = buffer.AsSpan(0, read);
-            if (first)
-            {
-                // The file list carries images, archives and executables too. A NUL in the first chunk is the same
-                // "binary" test the content search applies; such a file has no lines to show, only decoder noise.
-                first = false;
-                if (remaining.Contains('\0'))
+                ct.ThrowIfCancellationRequested();
+                var read = reader.Read(buffer, 0, buffer.Length);
+                if (read <= 0)
                 {
-                    return [];
-                }
-            }
-
-            while (remaining.Length > 0 && budget > 0)
-            {
-                var newline = remaining.IndexOf(LineBreak);
-                if (newline < 0)
-                {
-                    AppendBounded(line, remaining, ref budget);
                     break;
                 }
 
-                AppendBounded(line, remaining[..newline], ref budget);
+                var remaining = buffer.AsSpan(0, read);
+                if (first)
+                {
+                    // The file list carries images, archives and executables too. A NUL in the first chunk is the same
+                    // "binary" test the content search applies; such a file has no lines to show, only decoder noise.
+                    first = false;
+                    if (remaining.Contains('\0'))
+                    {
+                        return [];
+                    }
+                }
+
+                while (remaining.Length > 0 && budget > 0 && lines.Count < maxLines)
+                {
+                    var newline = remaining.IndexOf(LineBreak);
+                    if (newline < 0)
+                    {
+                        AppendBounded(line, remaining, ref budget);
+                        break;
+                    }
+
+                    AppendBounded(line, remaining[..newline], ref budget);
+                    TrimCarriageReturn(line);
+                    lines.Add(line.ToString());
+                    line.Clear();
+                    budget--;
+                    remaining = remaining[(newline + 1)..];
+                }
+            }
+
+            if (line.Length > 0 && lines.Count < maxLines)
+            {
                 TrimCarriageReturn(line);
                 lines.Add(line.ToString());
-                line.Clear();
-                budget--;
-                remaining = remaining[(newline + 1)..];
             }
-        }
 
-        if (line.Length > 0)
+            return [.. lines];
+        }
+        finally
         {
-            TrimCarriageReturn(line);
-            lines.Add(line.ToString());
+            ArrayPool<char>.Shared.Return(buffer);
         }
-
-        return [.. lines];
     }
 
     /// <summary>Appends what the budget still allows of <paramref name="text"/>; the budget counts characters.</summary>

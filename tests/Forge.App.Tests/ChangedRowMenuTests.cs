@@ -105,8 +105,7 @@ public sealed class ChangedRowMenuTests
             new GitCli(),
             _ => { },
             opened.Add,
-            _ => { },
-            lineCountsFactory: null);
+            _ => { });
         var tree = Tree("src/a.cs");
 
         panel.OpenChangedInNewTab(Row(tree, "a.cs"));

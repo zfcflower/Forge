@@ -19,6 +19,7 @@ internal sealed class ZoomPanView : Control
 {
     private const double MinZoom = 0.05;
     private const double MaxZoom = 32;
+    private static readonly Cursor PanCursor = new(StandardCursorType.SizeAll);
 
     private Bitmap? bitmap;
     private MermaidPicture? vector;
@@ -40,7 +41,7 @@ internal sealed class ZoomPanView : Control
     {
         ClipToBounds = true;
         Focusable = true;
-        Cursor = new Cursor(StandardCursorType.SizeAll);
+        Cursor = PanCursor;
     }
 
     /// <summary>The zoom relative to the picture's natural size (1 = actual size).</summary>
@@ -80,6 +81,11 @@ internal sealed class ZoomPanView : Control
         }
 
         next = Math.Clamp(next, MinZoom, MaxZoom);
+        if (!fitted && Math.Abs(next - scale) < 1e-9)
+        {
+            return;
+        }
+
         // Keep the picture point under the anchor where it is.
         var picturePoint = new Point((anchor.X - offset.X) / scale, (anchor.Y - offset.Y) / scale);
         scale = next;
@@ -116,8 +122,12 @@ internal sealed class ZoomPanView : Control
         viewSize = finalSize;
         if (fitted)
         {
+            var prevScale = scale;
             Layout();
-            ZoomChanged?.Invoke();
+            if (Math.Abs(scale - prevScale) > 1e-6)
+            {
+                ZoomChanged?.Invoke();
+            }
         }
         else
         {

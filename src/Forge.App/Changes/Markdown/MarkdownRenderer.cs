@@ -19,6 +19,12 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
 {
     private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
 
+    [ThreadStatic]
+    private static TextDecorationCollection? cachedUnderline;
+
+    [ThreadStatic]
+    private static TextDecorationCollection? cachedStrike;
+
     private List<(int Start, int End, string Url)>? links;
 
     /// <summary>Links that come from inline code that merely looks like a path: they only count once the file exists.</summary>
@@ -27,7 +33,24 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
     /// <summary>The runs of those paths, styled as links once the file is found (see <see cref="StyleLivePathsAsync"/>).</summary>
     private List<(Run Run, string Path)>? pathRuns;
 
+    /// <summary>Inline code runs styled with cached theme resources (updated on theme switch without per-run observable leaks).</summary>
+    private List<Run>? codeRuns;
+
+    /// <summary>Link/footnote inlines styled with the link brush (updated on theme switch without per-inline observable leaks).</summary>
+    private List<Inline>? linkInlines;
+
+    private ThemeVariant? styledTheme;
+    private FontFamily? monoFont;
+    private IBrush? secondaryBrush;
+    private IBrush? linkBrush;
+    private bool hasHandCursor;
+
     protected override Type StyleKeyOverride => typeof(SelectableTextBlock);
+
+    public MarkdownTextBlock()
+    {
+        ActualThemeVariantChanged += (_, _) => RefreshStyledInlinesIfThemeChanged();
+    }
 
     internal IReadOnlyList<(int Start, int End, string Url)> Links => links ?? (IReadOnlyList<(int Start, int End, string Url)>)[];
 
@@ -45,6 +68,8 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
         links?.Clear();
         probed?.Clear();
         pathRuns?.Clear();
+        codeRuns?.Clear();
+        linkInlines?.Clear();
 
         if (TryAsPlainText(source, out var plain))
         {
@@ -55,6 +80,7 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
         }
 
         Text = null;
+        EnsureThemeBrushes();
         var collection = Inlines;
         if (collection is null)
         {
@@ -79,8 +105,15 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
         links?.Clear();
         probed?.Clear();
         pathRuns?.Clear();
+        codeRuns?.Clear();
+        linkInlines?.Clear();
         ClearSelection();
-        ClearValue(CursorProperty);
+        if (hasHandCursor)
+        {
+            hasHandCursor = false;
+            ClearValue(CursorProperty);
+        }
+
         ClearValue(MarginProperty);
         Inlines?.Clear();
         Inlines = null;
@@ -154,10 +187,73 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        RefreshStyledInlinesIfThemeChanged();
         if (pathRuns is { Count: > 0 })
         {
             _ = StyleLivePathsAsync();
         }
+    }
+
+    private void EnsureThemeBrushes()
+    {
+        var theme = ActualThemeVariant;
+        if (styledTheme == theme && monoFont is not null && secondaryBrush is not null && linkBrush is not null)
+        {
+            return;
+        }
+
+        styledTheme = theme;
+        monoFont = ResolveResource<FontFamily>(theme, "FontMono");
+        secondaryBrush = ResolveResource<IBrush>(theme, "TextSecondaryBrush");
+        linkBrush = ResolveResource<IBrush>(theme, "BrandActionBrush");
+    }
+
+    private void RefreshStyledInlinesIfThemeChanged()
+    {
+        if (codeRuns is not { Count: > 0 } && linkInlines is not { Count: > 0 })
+        {
+            return;
+        }
+
+        var prev = styledTheme;
+        EnsureThemeBrushes();
+        if (prev == styledTheme)
+        {
+            return;
+        }
+
+        if (codeRuns is not null)
+        {
+            for (var i = 0; i < codeRuns.Count; i++)
+            {
+                var run = codeRuns[i];
+                if (monoFont is not null) run.FontFamily = monoFont;
+                if (secondaryBrush is not null) run.Foreground = secondaryBrush;
+            }
+        }
+
+        if (linkInlines is not null && linkBrush is not null)
+        {
+            for (var i = 0; i < linkInlines.Count; i++)
+            {
+                linkInlines[i].Foreground = linkBrush;
+            }
+        }
+    }
+
+    private T? ResolveResource<T>(ThemeVariant theme, string key) where T : class
+    {
+        if (this.TryFindResource(key, theme, out var found) && found is T typed)
+        {
+            return typed;
+        }
+
+        if (Application.Current is { } app && app.TryFindResource(key, theme, out found) && found is T appTyped)
+        {
+            return appTyped;
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -184,8 +280,14 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
 
     private void StyleAsLink(Inline inline)
     {
+        EnsureThemeBrushes();
         inline.TextDecorations = Decorations(Avalonia.Media.TextDecorationLocation.Underline);
-        inline.Bind(TextElement.ForegroundProperty, this.GetResourceObservable("BrandActionBrush"));
+        if (linkBrush is not null)
+        {
+            inline.Foreground = linkBrush;
+        }
+
+        (linkInlines ??= []).Add(inline);
     }
 
     private void AddInlines(InlineCollection target, IReadOnlyList<MdInline> source, ref int position, bool bold)
@@ -206,8 +308,9 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
                     // step down in ink carries "this is code" instead, and it cannot fight any selection layer
                     // (forge-app-sessions「转录与渲染」).
                     var run = new Run(inline.Text);
-                    run.Bind(TextElement.FontFamilyProperty, this.GetResourceObservable("FontMono"));
-                    run.Bind(TextElement.ForegroundProperty, this.GetResourceObservable("TextSecondaryBrush"));
+                    if (monoFont is not null) run.FontFamily = monoFont;
+                    if (secondaryBrush is not null) run.Foreground = secondaryBrush;
+                    (codeRuns ??= []).Add(run);
                     target.Add(run);
                     if (LinkTarget.LooksLikeFilePath(inline.Text))
                     {
@@ -263,7 +366,8 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
                         BaselineAlignment = BaselineAlignment.Superscript,
                         FontSize = Math.Max(8, FontSize * 0.75),
                     };
-                    mark.Bind(TextElement.ForegroundProperty, this.GetResourceObservable("BrandActionBrush"));
+                    if (linkBrush is not null) mark.Foreground = linkBrush;
+                    (linkInlines ??= []).Add(mark);
                     target.Add(mark);
                     position += inline.Text.Length;
                     break;
@@ -317,13 +421,29 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
+        if (links is not { Count: > 0 })
+        {
+            if (hasHandCursor)
+            {
+                hasHandCursor = false;
+                ClearValue(CursorProperty);
+            }
+
+            return;
+        }
+
         // Cleared, not set to null: a local null beats the theme's I-beam and the text stops looking selectable.
         if (LinkAt(e.GetPosition(this)) is { } url && IsLive(url))
         {
-            Cursor = HandCursor;
+            if (!hasHandCursor)
+            {
+                hasHandCursor = true;
+                Cursor = HandCursor;
+            }
         }
-        else
+        else if (hasHandCursor)
         {
+            hasHandCursor = false;
             ClearValue(CursorProperty);
         }
     }
@@ -348,9 +468,13 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
     private Task LaunchAsync(string url) => LinkLauncher.OpenAsync(this, url);
 
     // Avalonia's TextDecorations.Underline/Strikethrough are cached AvaloniaObjects bound to the first thread that read them;
-    // a fresh collection per span keeps the preview safe on any UI thread.
-    private static TextDecorationCollection Decorations(TextDecorationLocation location) =>
-        [new TextDecoration { Location = location }];
+    // a per-thread cached collection keeps previews safe on any UI thread with zero repeat allocations.
+    private static TextDecorationCollection Decorations(TextDecorationLocation location) => location switch
+    {
+        TextDecorationLocation.Underline => cachedUnderline ??= [new TextDecoration { Location = TextDecorationLocation.Underline }],
+        TextDecorationLocation.Strikethrough => cachedStrike ??= [new TextDecoration { Location = TextDecorationLocation.Strikethrough }],
+        _ => [new TextDecoration { Location = location }],
+    };
 }
 
 /// <summary>Builds Avalonia controls from parsed Markdown blocks. Colors and sizes come from the md-* styles of the hosting view.</summary>
@@ -359,24 +483,24 @@ internal static class MarkdownRenderer
     /// <summary>Web links and local file paths are opened (see <see cref="LinkLauncher"/>); everything else is shown but inert.</summary>
     internal static bool IsOpenable(string url) => LinkLauncher.LooksOpenable(url);
 
-    public static Control RenderBlocks(IReadOnlyList<MdBlock> blocks, double spacing = 8)
+    public static Control RenderBlocks(IReadOnlyList<MdBlock> blocks, double spacing = 8, bool wrapCode = false)
     {
         var stack = new StackPanel { Spacing = spacing };
         foreach (var block in blocks)
         {
-            stack.Children.Add(Render(block));
+            stack.Children.Add(Render(block, wrapCode));
         }
 
         return stack;
     }
 
-    public static Control Render(MdBlock block) => block.Kind switch
+    public static Control Render(MdBlock block, bool wrapCode = false) => block.Kind switch
     {
         MdBlockKind.Heading => Text(block.Inlines, "md-h" + block.Level.ToString(CultureInfo.InvariantCulture)),
         MdBlockKind.Paragraph => RenderParagraph(block.Inlines),
         MdBlockKind.List => RenderList(block),
-        MdBlockKind.Quote => RenderQuote(block),
-        MdBlockKind.Code or MdBlockKind.Html => RenderCode(block),
+        MdBlockKind.Quote => RenderQuote(block, wrapCode),
+        MdBlockKind.Code or MdBlockKind.Html => RenderCode(block, wrapCode),
         MdBlockKind.Table => RenderTable(block),
         MdBlockKind.Rule => new Border { Classes = { "md-rule" } },
         _ => new Control(),
@@ -538,7 +662,7 @@ internal static class MarkdownRenderer
     /// enabled is decided by the block itself, so a disabled type keeps exactly the code-block chrome without a rebuild when the
     /// setting changes.
     /// </summary>
-    private static Control RenderCode(MdBlock block)
+    private static Control RenderCode(MdBlock block, bool wrapCode = false)
     {
         var info = CodeInfo(block);
         if (block.Kind == MdBlockKind.Code && block.FenceClosed && info.AsSpan().Trim().Equals("math", StringComparison.OrdinalIgnoreCase) &&
@@ -558,7 +682,13 @@ internal static class MarkdownRenderer
             return new MarkdownImageView("svg", "SVG", block.Text);
         }
 
-        return new MarkdownCodeBlock(block.Text, info);
+        var codeBlock = new MarkdownCodeBlock(block.Text, info);
+        if (wrapCode)
+        {
+            codeBlock.WrapCode();
+        }
+
+        return codeBlock;
     }
 
     /// <summary>Whether a fence's info string declares SVG.</summary>
@@ -579,9 +709,9 @@ internal static class MarkdownRenderer
     /// </summary>
     internal static string CodeInfo(MdBlock block) => block.Kind == MdBlockKind.Html ? "html" : block.Info;
 
-    private static Control RenderQuote(MdBlock block)
+    private static Control RenderQuote(MdBlock block, bool wrapCode = false)
     {
-        var border = new Border { Child = RenderBlocks(block.Children, 6) };
+        var border = new Border { Child = RenderBlocks(block.Children, 6, wrapCode) };
         border.Classes.Add("md-quote");
         return border;
     }

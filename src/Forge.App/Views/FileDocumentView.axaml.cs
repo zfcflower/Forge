@@ -161,7 +161,8 @@ public partial class FileDocumentView : UserControl
 
     private void OnModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(FileDocumentViewModel.EditorDocument))
+        if (e.PropertyName == nameof(FileDocumentViewModel.EditorDocument)
+            || (e.PropertyName == nameof(FileDocumentViewModel.IsSourceVisible) && model?.IsSourceVisible == true && bridge is null))
         {
             Rebind();
         }
@@ -211,11 +212,18 @@ public partial class FileDocumentView : UserControl
             return;
         }
 
-        bridge = new ForgeEditorBridge(Editor, model, mirror, model.Path, EditorSettings.Current);
+        // Markdown files open in preview mode with the text editor hidden: defer TextMate, folding, and LSP attach
+        // until the user switches to source view.
+        if (model.IsMarkdownPreview)
+        {
+            review?.Refresh();
+            return;
+        }
+
+        bridge = new ForgeEditorBridge(Editor, model, mirror, model.Path, EditorSettings.Current, deferFolding: true);
         AttachEditorLsp(model);
 
-        // The folding controller is built before the language session is attached to this view, so its first pass used
-        // the structural heuristic; ask again now that the server can answer.
+        // Start folding once after the language session attaches so it does not run twice on every open.
         bridge.Folding.Refresh();
         review?.Refresh();
     }
@@ -240,20 +248,18 @@ public partial class FileDocumentView : UserControl
     /// openings. Both hosts pass the dismissing click through to the window: a right click while a menu is open closes it and
     /// opens it again on that one click, instead of only closing it.
     /// </summary>
+    private EditorMenuBuilder.Menu? editorMenuTree;
+
     private void InitEditorMenu()
     {
-        var builder = new EditorMenuBuilder(this);
-
-        var toolbarTree = builder.Build();
+        var toolbarTree = new EditorMenuBuilder(this).Build();
         var toolbarMenu = new MenuFlyout { Placement = PlacementMode.Bottom, OverlayDismissEventPassThrough = true };
         Fill(toolbarMenu.Items, toolbarTree);
         toolbarMenu.Opening += (_, _) => toolbarTree.Refresh();
         EditorMenuButton.Flyout = toolbarMenu;
 
-        var editorTree = builder.Build();
         editorMenu = new MenuFlyout { Placement = PlacementMode.Pointer, OverlayDismissEventPassThrough = true };
-        Fill(editorMenu.Items, editorTree);
-        editorMenu.Opening += (_, _) => editorTree.Refresh();
+        editorMenu.Opening += (_, _) => editorMenuTree?.Refresh();
         Editor.AddHandler(InputElement.ContextRequestedEvent, OnEditorMenuRequested, RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
@@ -263,6 +269,12 @@ public partial class FileDocumentView : UserControl
         if (editorMenu is null || !EditorMenuButton.IsVisible)
         {
             return;
+        }
+
+        if (editorMenuTree is null)
+        {
+            editorMenuTree = new EditorMenuBuilder(this).Build();
+            Fill(editorMenu.Items, editorMenuTree);
         }
 
         editorMenu.ShowAt(Editor, true);

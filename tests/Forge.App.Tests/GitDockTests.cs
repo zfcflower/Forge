@@ -141,7 +141,7 @@ public sealed class GitDockTests : IDisposable
         var context = new PanelContext("session", repo, null);
         var toasts = new RecordingNotifications();
         using var sync = NewSync([], notifications: toasts);
-        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, lineCountsFactory: null, gitSync: sync);
+        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, gitSync: sync);
         panel.Attach(context);
         sync.Attach(context);
         await UntilAsync(sync, () => sync.HasChanges && !sync.IsBusy);
@@ -535,7 +535,7 @@ public sealed class GitDockTests : IDisposable
         var trashed = new List<string>();
         using var sync = NewSync(trashed);
         var review = new ChangesViewModel(git, new FakeTurnCheckpointStore());
-        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, lineCountsFactory: null, changeReview: review, gitSync: sync);
+        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, changeReview: review, gitSync: sync);
         sync.Attach(context);
         review.Attach(context);
         await review.LoadAsync(TestContext.Current.CancellationToken);
@@ -607,7 +607,7 @@ public sealed class GitDockTests : IDisposable
         var context = new PanelContext("session", repo, null);
         using var sync = NewSync([]);
         var review = new ChangesViewModel(git, new FakeTurnCheckpointStore());
-        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, lineCountsFactory: null, changeReview: review, gitSync: sync);
+        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, changeReview: review, gitSync: sync);
         sync.Attach(context);
         review.Attach(context);
         await review.LoadAsync(TestContext.Current.CancellationToken);
@@ -645,7 +645,7 @@ public sealed class GitDockTests : IDisposable
         var context = new PanelContext("session", repo, null);
         using var sync = NewSync([]);
         var review = new ChangesViewModel(git, new FakeTurnCheckpointStore());
-        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, lineCountsFactory: null, changeReview: review, gitSync: sync);
+        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, changeReview: review, gitSync: sync);
         sync.Attach(context);
         review.Attach(context);
         await review.LoadAsync(TestContext.Current.CancellationToken);
@@ -698,7 +698,7 @@ public sealed class GitDockTests : IDisposable
         var context = new PanelContext("session", repo, null);
         using var sync = NewSync([]);
         var review = new ChangesViewModel(git, new FakeTurnCheckpointStore());
-        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, lineCountsFactory: null, changeReview: review, gitSync: sync);
+        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, changeReview: review, gitSync: sync);
         sync.Attach(context);
         review.Attach(context);
         await review.LoadAsync(TestContext.Current.CancellationToken);
@@ -721,7 +721,7 @@ public sealed class GitDockTests : IDisposable
         // A clean tree with no remote: there is nothing to do, so the button is disabled.
         var context = new PanelContext("session", repo, null);
         using var sync = NewSync([]);
-        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, lineCountsFactory: null, gitSync: sync);
+        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, gitSync: sync);
         sync.Attach(context);
         await UntilAsync(sync, () => sync.HasRepository && !sync.IsBusy);
 

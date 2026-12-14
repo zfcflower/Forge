@@ -299,8 +299,19 @@ internal sealed partial class MermaidRenderService
             }
             catch (TimeoutException)
             {
-                // The abandoned render keeps the pool busy until Mermaider's own deadline stops it; the slot is released so
-                // a hung diagram cannot starve every other diagram of a slot.
+                // The abandoned render keeps the pool busy until Mermaider's own deadline stops it; release its native
+                // picture if it still completes later so native SKSvg memory does not leak.
+                _ = work.ContinueWith(
+                    static completed =>
+                    {
+                        if (completed.IsCompletedSuccessfully)
+                        {
+                            completed.Result.Picture?.Release();
+                        }
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
                 return MermaidRenderResult.Failed(MermaidRenderFailure.Timeout);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -337,6 +348,7 @@ internal sealed partial class MermaidRenderService
         var skSvg = SKSvg.CreateFromSvg(concrete);
         if (skSvg.Picture is not { } picture || !(picture.CullRect.Width > 0) || !(picture.CullRect.Height > 0))
         {
+            skSvg.Dispose();
             return MermaidRenderResult.Failed(MermaidRenderFailure.Internal, MermaidStrings.MermaidEmptyPicture);
         }
 

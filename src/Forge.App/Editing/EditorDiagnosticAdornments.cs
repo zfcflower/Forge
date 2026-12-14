@@ -26,6 +26,8 @@ internal sealed class EditorDiagnosticAdornments : VisualLineElementGenerator, I
     private readonly EditorDocument document;
     private readonly List<(TextAnchor Anchor, int Severity)> anchors = [];
     private readonly Dictionary<int, int> lineSeverities = [];
+    private readonly IBrush?[] cachedBrushes = new IBrush?[4];
+    private Avalonia.Styling.ThemeVariant? brushVariant;
     private ITextSourceVersion? cachedVersion;
     private bool disposed;
 
@@ -47,41 +49,50 @@ internal sealed class EditorDiagnosticAdornments : VisualLineElementGenerator, I
         lineSeverities.Clear();
         cachedVersion = null;
 
-        var lines = new Dictionary<int, int>();
         foreach (var item in items)
         {
-            if (item.Start < 0 || item.Start > document.TextLength || lines.Count > MaxMarkedLines)
+            if (item.Start < 0 || item.Start > document.TextLength || lineSeverities.Count >= MaxMarkedLines)
             {
                 continue;
             }
 
             var start = document.GetLineByOffset(Math.Min(item.Start, document.TextLength)).LineNumber;
             var end = document.GetLineByOffset(Math.Min(Math.Max(item.End, item.Start), document.TextLength)).LineNumber;
-            for (var line = start; line <= end && line <= document.LineCount && lines.Count <= MaxMarkedLines; line++)
+            var severity = item.Severity switch
             {
-                var severity = item.Severity switch
+                DiagnosticSeverity.Error => 1,
+                DiagnosticSeverity.Warning => 2,
+                DiagnosticSeverity.Information => 3,
+                _ => 4,
+            };
+            for (var line = start; line <= end && line <= document.LineCount; line++)
+            {
+                if (lineSeverities.TryGetValue(line, out var existing))
                 {
-                    DiagnosticSeverity.Error => 1,
-                    DiagnosticSeverity.Warning => 2,
-                    DiagnosticSeverity.Information => 3,
-                    _ => 4,
-                };
+                    if (severity < existing)
+                    {
+                        lineSeverities[line] = severity;
+                    }
+                }
+                else
+                {
+                    if (lineSeverities.Count >= MaxMarkedLines)
+                    {
+                        break;
+                    }
 
-                if (!lines.TryGetValue(line, out var existing) || severity < existing)
-                {
-                    lines[line] = severity;
+                    lineSeverities[line] = severity;
                 }
             }
         }
 
-        foreach (var (lineNumber, severity) in lines)
+        foreach (var (lineNumber, severity) in lineSeverities)
         {
             var docLine = document.GetLineByNumber(lineNumber);
             var anchor = document.CreateAnchor(docLine.EndOffset);
             anchor.MovementType = AnchorMovementType.BeforeInsertion;
             anchor.SurviveDeletion = false;
             anchors.Add((anchor, severity));
-            lineSeverities[lineNumber] = severity;
         }
 
         cachedVersion = document.Version;
@@ -127,7 +138,20 @@ internal sealed class EditorDiagnosticAdornments : VisualLineElementGenerator, I
             return null;
         }
 
-        return new BadgeElement(EditorOptionsApplier.SeverityBrush(editor, severity));
+        return new BadgeElement(SeverityBrush(severity));
+    }
+
+    private IBrush SeverityBrush(int severity)
+    {
+        var variant = editor.ActualThemeVariant;
+        if (!Equals(brushVariant, variant))
+        {
+            brushVariant = variant;
+            Array.Clear(cachedBrushes);
+        }
+
+        var slot = Math.Clamp(severity - 1, 0, cachedBrushes.Length - 1);
+        return cachedBrushes[slot] ??= EditorOptionsApplier.SeverityBrush(editor, severity);
     }
 
     public void Dispose()

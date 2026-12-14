@@ -47,8 +47,8 @@ internal static class ChangedRowMenu
 
         var items = new List<Control>
         {
-            Item(OpenInNewTabId, text(InspectorStrings.Keys.FilesOpenInNewTab), isVisible: row.File is not null, click: () => openInNewTab(row)),
-            Item(CopyRelativePathId, text(InspectorStrings.Keys.FilesCopyRelativePath), click: () => copyText(row.Path)),
+            FileRowMenu.CreateItem(OpenInNewTabId, text(InspectorStrings.Keys.FilesOpenInNewTab), isVisible: row.File is not null, click: () => openInNewTab(row)),
+            FileRowMenu.CreateItem(CopyRelativePathId, text(InspectorStrings.Keys.FilesCopyRelativePath), click: () => copyText(row.Path)),
         };
 
         if (git is null || !canPick)
@@ -57,12 +57,12 @@ internal static class ChangedRowMenu
         }
 
         items.Add(new Separator());
-        items.Add(Item(
+        items.Add(FileRowMenu.CreateItem(
             PickViewedId,
             text(GitStrings.Keys.GitDockPickViewed),
             isEnabled: canPickByViewed && tree.CountViewed(viewed: true) > 0,
             click: () => tree.PickViewed(viewed: true)));
-        items.Add(Item(
+        items.Add(FileRowMenu.CreateItem(
             PickUnviewedId,
             text(GitStrings.Keys.GitDockPickUnviewed),
             isEnabled: canPickByViewed && tree.CountViewed(viewed: false) > 0,
@@ -71,36 +71,18 @@ internal static class ChangedRowMenu
 
         // The write verbs name their scope while it is partial: the menu acts on the pick, which may be one row of many.
         var partial = git.IsPartial;
-        items.Add(Item(
+        items.Add(FileRowMenu.CreateItem(
             CommitId,
             partial ? GitStrings.GitDockCommitSelected(git.ScopeCount) : GitStrings.GitDockCommit,
             command: git.BeginCommitCommand));
-        items.Add(Item(
+        items.Add(FileRowMenu.CreateItem(
             StashId,
             partial ? GitStrings.GitDockStashSelected(git.ScopeCount) : GitStrings.GitDockStash,
             command: git.StashCommand));
-        items.Add(Item(
+        items.Add(FileRowMenu.CreateItem(
             DiscardId,
             partial ? GitStrings.GitDockDiscardSelected(git.ScopeCount) : GitStrings.GitDockDiscard,
             command: git.BeginDiscardCommand));
         return items;
-    }
-
-    private static MenuItem Item(
-        string id,
-        string header,
-        System.Windows.Input.ICommand? command = null,
-        Action? click = null,
-        bool isVisible = true,
-        bool isEnabled = true)
-    {
-        var item = new MenuItem { Header = header, Command = command, IsVisible = isVisible, IsEnabled = isEnabled };
-        AutomationProperties.SetAutomationId(item, id);
-        if (click is not null)
-        {
-            item.Click += (_, _) => click();
-        }
-
-        return item;
     }
 }

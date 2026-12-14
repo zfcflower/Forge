@@ -41,7 +41,7 @@ internal sealed class ForgeEditorBridge : IDisposable
     private bool installPosted;
     private bool disposed;
 
-    public ForgeEditorBridge(TextEditor editor, FileDocumentViewModel model, ForgeEditorMirror mirror, string path, EditorSettings settings)
+    public ForgeEditorBridge(TextEditor editor, FileDocumentViewModel model, ForgeEditorMirror mirror, string path, EditorSettings settings, bool deferFolding = false)
     {
         this.editor = editor;
         this.model = model;
@@ -65,7 +65,7 @@ internal sealed class ForgeEditorBridge : IDisposable
             model.ReportFoldingNotice);
         if (settings.AutoFolding)
         {
-            folding.Enable();
+            folding.Enable(deferCompute: deferFolding);
         }
 
         // The diagnostic dots go after the folding placeholder generator the manager inserts at index 0.
@@ -166,8 +166,11 @@ internal sealed class ForgeEditorBridge : IDisposable
         }
 
         EditorOptionsApplier.ApplyOptions(editor, settings);
-        EditorOptionsApplier.ApplyColors(editor);
-        whitespace.Configure(settings.ShowTabs, settings.ShowEndOfLine);
+        if (e.PropertyName is null or nameof(EditorSettings.ShowTabs) or nameof(EditorSettings.ShowEndOfLine))
+        {
+            whitespace.Configure(settings.ShowTabs, settings.ShowEndOfLine);
+        }
+
         if (e.PropertyName is nameof(EditorSettings.AutoFolding))
         {
             if (settings.AutoFolding)
@@ -184,7 +187,6 @@ internal sealed class ForgeEditorBridge : IDisposable
             // The indentation strategy caches the options it was built with.
             RebindIndentation();
         }
-
 
         editor.TextArea.TextView.Redraw();
     }

@@ -427,6 +427,8 @@ internal static class DiffDocumentBuilder
         var lines = hunk.Lines;
         var i = 0;
         var seenChange = false;
+        var removed = new List<int>();
+        var added = new List<int>();
         while (i < lines.Count)
         {
             var start = i;
@@ -442,8 +444,8 @@ internal static class DiffDocumentBuilder
             }
 
             seenChange = true;
-            var removed = new List<int>();
-            var added = new List<int>();
+            removed.Clear();
+            added.Clear();
             while (i < lines.Count && lines[i].Kind != DiffLineKind.Context)
             {
                 (lines[i].Kind == DiffLineKind.Removed ? removed : added).Add(i);

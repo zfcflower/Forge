@@ -22,8 +22,9 @@ namespace Forge.App.Changes.Markdown;
 /// </summary>
 internal sealed class MarkdownCodeHeader : Grid
 {
+    private readonly ICopyableText target;
     private readonly TextBlock label;
-    private readonly CopyTextButton copy;
+    private CopyTextButton? copy;
 
     /// <summary>The thread this header was attached on; a language notification from another one is not ours.</summary>
     private int attachedThread;
@@ -36,22 +37,12 @@ internal sealed class MarkdownCodeHeader : Grid
     internal MarkdownCodeHeader(ICopyableText target, Control? action = null)
     {
         ArgumentNullException.ThrowIfNull(target);
+        this.target = target;
         Classes.Add("md-code-head");
         ColumnDefinitions = new ColumnDefinitions("*,Auto");
 
         label = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
         label.Classes.Add("md-code-lang");
-
-        // The copy badge belongs to the block, not to this header: the block puts it in its own bottom-right corner, where
-        // its outline lands on the block's outline. The header owns the text and the language subscription, so the button is
-        // handed out already localized.
-        copy = new CopyTextButton { DataContext = target };
-        copy.Classes.Add("corner-copy");
-        AutomationProperties.SetAutomationId(copy, "md-code-copy");
-
-        var icon = new FluentIcon { Width = 12, Height = 12 };
-        icon.Bind(PathIcon.DataProperty, this.GetResourceObservable("IconCopy"));
-        copy.Content = icon;
 
         Children.Add(label);
         if (action is not null)
@@ -59,15 +50,33 @@ internal sealed class MarkdownCodeHeader : Grid
             Grid.SetColumn(action, 1);
             Children.Add(action);
         }
-
-        LocalizeCopy();
     }
 
     /// <summary>
-    /// The block's copy badge, positioned by the block that hosts it. It is only put in the tree where the block has no card
-    /// around it (see <see cref="SelectableCard.Within"/>) - inside a reply the card's right-click is the copy affordance.
+    /// The block's copy badge, lazily created and positioned by the block that hosts it. It is only put in the tree where
+    /// the block has no card around it (see <see cref="SelectableCard.Within"/>) - inside a reply the card's right-click is
+    /// the copy affordance.
     /// </summary>
-    internal CopyTextButton Copy => copy;
+    internal CopyTextButton Copy
+    {
+        get
+        {
+            if (copy is not null)
+            {
+                return copy;
+            }
+
+            copy = new CopyTextButton { DataContext = target };
+            copy.Classes.Add("corner-copy");
+            AutomationProperties.SetAutomationId(copy, "md-code-copy");
+
+            var icon = new FluentIcon { Width = 12, Height = 12 };
+            icon.Bind(PathIcon.DataProperty, this.GetResourceObservable("IconCopy"));
+            copy.Content = icon;
+            LocalizeCopy();
+            return copy;
+        }
+    }
 
     /// <summary>The fence info string; an empty one hides the label, which is what an unlabeled block shows.</summary>
     internal void SetLabel(string info)
@@ -85,7 +94,10 @@ internal sealed class MarkdownCodeHeader : Grid
         base.OnAttachedToVisualTree(e);
         attachedThread = Environment.CurrentManagedThreadId;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
-        LocalizeCopy();
+        if (copy is not null)
+        {
+            LocalizeCopy();
+        }
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -98,7 +110,7 @@ internal sealed class MarkdownCodeHeader : Grid
     {
         // A header of a window whose session is gone still sits in the subscriber list of the process-wide
         // table; setting its tooltip from another thread would touch this control off the dispatcher that owns it.
-        if (Environment.CurrentManagedThreadId == attachedThread)
+        if (Environment.CurrentManagedThreadId == attachedThread && copy is not null)
         {
             LocalizeCopy();
         }
@@ -106,6 +118,11 @@ internal sealed class MarkdownCodeHeader : Grid
 
     private void LocalizeCopy()
     {
+        if (copy is null)
+        {
+            return;
+        }
+
         var text = MarkdownStrings.ChangesMarkdownCopyCode;
         ToolTip.SetTip(copy, text);
         AutomationProperties.SetName(copy, text);
@@ -163,6 +180,12 @@ internal sealed class MarkdownCodeTextView : ScrollViewer
             }
 
             this.value = value;
+            if (text.Inlines is { Count: > 0 } existing)
+            {
+                existing.Clear();
+                text.Inlines = null;
+            }
+
             text.Text = value;
             // A streaming block changes on every flush; tokenizing each time would re-colour the whole block ten times a
             // second. The plain text shows immediately and the colours follow once the text has been still for a moment.
@@ -245,14 +268,20 @@ internal sealed class MarkdownCodeTextView : ScrollViewer
 
         var seen = version;
         var dark = Forge.App.Editing.EditorSettings.Current.IsDarkTheme(ActualThemeVariant == ThemeVariant.Dark);
-        var lines = CodeHighlighter.Tokenize(value, language, dark);
+        var lines = CodeHighlighter.Tokenize(value, language, dark, out var rows);
         if (lines is null || seen != version)
         {
+            if (seen == version && text.Inlines is { Count: > 0 } existing)
+            {
+                existing.Clear();
+                text.Inlines = null;
+                text.Text = value;
+            }
+
             return;
         }
 
         var runs = new InlineCollection();
-        var rows = value.Split('\n');
         for (var index = 0; index < rows.Length && index < lines.Length; index++)
         {
             if (index > 0)

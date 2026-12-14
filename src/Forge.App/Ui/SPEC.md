@@ -238,8 +238,8 @@ UI 自动化只认 `AutomationProperties.AutomationId`,它不随语言变。
 | 外框 | 窗口**不画边框**(圆角、阴影与缩放边归 DWM);卡片画全:1px `BorderBrush` + `RadiusMd`(8) + 一枚 `ShadowMd`,边框与阴影都在**裁剪层外** |
 | 标题行 | 高 40(窗口与卡片)/32(弹层,`CompactHeader="True"`)、`PanelTitleBarBrush`、下 1px `BorderBrush`、内边距 `14,0,14,0`(左右相等;空槽位不吃间距);标题 `FontSizeMd` SemiBold(弹层 `FontSizeBase`),副标题 `FontSizeSm` 次要色、间距 8 |
 | 动作簇 | 盒 30×26(`Button.icon.title-box`;32 px 弹层里是 26×24)、间距 2、图形 15;窗口三键同盒,最小化/最大化 13、关闭 12 |
-| 正文 | `CardBackgroundBrush`、内边距 16(`BodyBleed` 时为 0,工作台画布用它);滚动条侧 = 条留 4 + 内容留 12 = 16,出血优先于滚动留白 |
-| 边栏 | 宽 `SidebarWidth`(主题默认 280)、`SidebarBackgroundBrush` + 一条 1px 分界(`SidebarOnRight` 决定在哪边)、内边距 `16,12`、滚动同样 4+12 |
+| 正文 | `CardBackgroundBrush`、内边距 16(`BodyBleed` 时为 0,工作台画布用它);滚动条侧 = 6px 的条压在内容 12 的留白上,条与内容之间恒 6,出血优先于滚动留白 |
+| 边栏 | 宽 `SidebarWidth`(主题默认 280)、`SidebarBackgroundBrush` + 一条 1px 分界(`SidebarOnRight` 决定在哪边)、内边距 `16,12`、滚动侧同样 6+6(另有一条 4 的外边距把条推进来与内距齐平) |
 | 页脚 | 上 1px `BorderBrush`、内边距 `16,12`、动作行 `StackPanel.footer-actions`(右对齐、间距 8) |
 
 - **标题只出现一次**：壳画标题，正文不得再写一遍。

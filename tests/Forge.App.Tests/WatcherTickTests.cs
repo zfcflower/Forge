@@ -124,7 +124,7 @@ public sealed class WatcherTickTests : IDisposable
         var context = new PanelContext("session", repo, null);
         using var sync = new GitSyncViewModel(git, new GitPanelSettings(() => GitPullStrategy.FastForwardOnly, () => TimeSpan.FromSeconds(30)));
         var review = new ChangesViewModel(git, new FakeTurnCheckpointStore());
-        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, lineCountsFactory: null, changeReview: review, gitSync: sync);
+        using var panel = new FilesPanelViewModel(git, _ => { }, _ => { }, _ => { }, changeReview: review, gitSync: sync);
         sync.Attach(context);
         review.Attach(context);
         panel.Attach(context);

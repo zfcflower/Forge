@@ -96,6 +96,7 @@ internal sealed class FloatingPanelWindow : Window
     {
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         layout.PropertyChanged -= OnLayoutPropertyChanged;
+        PositionChanged -= OnPositionChanged;
         SizeChanged -= OnSizeChanged;
 
         if (watchedTab is not null)

@@ -38,14 +38,6 @@ internal sealed class MarkdownCodeBlock : Border, ICopyableText
         stack.Children.Add(header);
         stack.Children.Add(body);
 
-        // The copy badge is the block's last row: the negative margin cancels the block's 10,8 padding plus its 1px border,
-        // so the badge's right and bottom outline lands on the block's own. It joins the tree on attach - and only where the
-        // block is not inside a card, whose right-click already copies it (see OnAttachedToVisualTree).
-        Grid.SetRow(header.Copy, 1);
-        var copy = header.Copy;
-        copy.Margin = new Thickness(0, 4, -11, -9);
-        copy.Bind(BackgroundProperty, copy.GetResourceObservable("SurfaceSubtleBrush"));
-
         root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto") };
         root.Children.Add(stack);
         Child = root;
@@ -63,9 +55,16 @@ internal sealed class MarkdownCodeBlock : Border, ICopyableText
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        if (!SelectableCard.Within(this) && !root.Children.Contains(header.Copy))
+        if (!SelectableCard.Within(this))
         {
-            root.Children.Add(header.Copy);
+            var copy = header.Copy;
+            if (!root.Children.Contains(copy))
+            {
+                Grid.SetRow(copy, 1);
+                copy.Margin = new Thickness(0, 4, -11, -9);
+                copy.Bind(BackgroundProperty, copy.GetResourceObservable("SurfaceSubtleBrush"));
+                root.Children.Add(copy);
+            }
         }
     }
 

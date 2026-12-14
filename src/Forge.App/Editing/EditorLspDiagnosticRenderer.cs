@@ -14,6 +14,9 @@ internal sealed class EditorLspDiagnosticRenderer : IBackgroundRenderer, IDispos
     private readonly TextDocument document;
     private readonly TextSegmentCollection<Marker> markers;
     private readonly Pen?[] pens = new Pen?[5];
+    private readonly StreamGeometry?[] batchGeometries = new StreamGeometry?[5];
+    private readonly StreamGeometryContext?[] batchContexts = new StreamGeometryContext?[5];
+    private Avalonia.Styling.ThemeVariant? cachedTheme;
 
     public EditorLspDiagnosticRenderer(TextDocument document)
     {
@@ -82,23 +85,68 @@ internal sealed class EditorLspDiagnosticRenderer : IBackgroundRenderer, IDispos
         var lines = textView.VisualLines;
         var viewStart = lines[0].FirstDocumentLine.Offset;
         var viewEnd = lines[^1].LastDocumentLine.EndOffset;
-        Array.Clear(pens);
-        var drawn = 0;
-        foreach (var marker in markers.FindOverlappingSegments(viewStart, viewEnd - viewStart))
+        var theme = textView.ActualThemeVariant;
+        if (!Equals(cachedTheme, theme))
         {
-            var pen = PenFor(textView, marker.Diagnostic.Severity);
-            if (pen is null)
+            cachedTheme = theme;
+            Array.Clear(pens);
+        }
+
+        var drawn = 0;
+        Array.Clear(batchContexts);
+        try
+        {
+            foreach (var marker in markers.FindOverlappingSegments(viewStart, viewEnd - viewStart))
             {
-                continue;
+                var slot = (int)marker.Diagnostic.Severity;
+                var pen = PenFor(textView, theme, slot, marker.Diagnostic.Severity);
+                if (pen is null)
+                {
+                    continue;
+                }
+
+                var context = batchContexts[slot];
+                if (context is null)
+                {
+                    var geometry = new StreamGeometry();
+                    batchGeometries[slot] = geometry;
+                    context = geometry.Open();
+                    batchContexts[slot] = context;
+                }
+
+                foreach (var rect in BackgroundGeometryBuilder.GetRectsForSegment(textView, marker, false))
+                {
+                    AppendSquiggle(context, Math.Max(rect.Left, 0), Math.Min(rect.Right, textView.Bounds.Width), rect.Bottom - 2);
+                    if (++drawn >= MaxSegmentsPerFrame)
+                    {
+                        break;
+                    }
+                }
+
+                if (drawn >= MaxSegmentsPerFrame)
+                {
+                    break;
+                }
             }
 
-            foreach (var rect in BackgroundGeometryBuilder.GetRectsForSegment(textView, marker, false))
+            for (var slot = 0; slot < batchContexts.Length; slot++)
             {
-                DrawSquiggle(drawingContext, pen, Math.Max(rect.Left, 0), Math.Min(rect.Right, textView.Bounds.Width), rect.Bottom - 2);
-                if (++drawn >= MaxSegmentsPerFrame)
+                if (batchContexts[slot] is { } context)
                 {
-                    return;
+                    context.Dispose();
+                    batchContexts[slot] = null;
+                    drawingContext.DrawGeometry(null, pens[slot]!, batchGeometries[slot]!);
+                    batchGeometries[slot] = null;
                 }
+            }
+        }
+        finally
+        {
+            for (var slot = 0; slot < batchContexts.Length; slot++)
+            {
+                batchContexts[slot]?.Dispose();
+                batchContexts[slot] = null;
+                batchGeometries[slot] = null;
             }
         }
     }
@@ -109,9 +157,8 @@ internal sealed class EditorLspDiagnosticRenderer : IBackgroundRenderer, IDispos
         markers.Disconnect(document);
     }
 
-    private Pen? PenFor(TextView textView, DiagnosticSeverity severity)
+    private Pen? PenFor(TextView textView, Avalonia.Styling.ThemeVariant? theme, int slot, DiagnosticSeverity severity)
     {
-        var slot = (int)severity;
         if ((uint)slot >= (uint)pens.Length)
         {
             return null;
@@ -129,7 +176,7 @@ internal sealed class EditorLspDiagnosticRenderer : IBackgroundRenderer, IDispos
             DiagnosticSeverity.Information => "StatusInfoBrush",
             _ => "TextMutedBrush",
         };
-        if (!textView.TryFindResource(key, textView.ActualThemeVariant, out var resource) || resource is not IBrush brush)
+        if (!textView.TryFindResource(key, theme, out var resource) || resource is not IBrush brush)
         {
             return null;
         }
@@ -137,30 +184,24 @@ internal sealed class EditorLspDiagnosticRenderer : IBackgroundRenderer, IDispos
         return pens[slot] = new Pen(brush, 1);
     }
 
-    private static void DrawSquiggle(DrawingContext context, Pen pen, double left, double right, double y)
+    private static void AppendSquiggle(StreamGeometryContext figure, double left, double right, double y)
     {
         if (right <= left)
         {
             return;
         }
 
-        var geometry = new StreamGeometry();
-        using (var figure = geometry.Open())
+        figure.BeginFigure(new Point(left, y), false);
+        var x = left;
+        var down = true;
+        while (x < right)
         {
-            figure.BeginFigure(new Point(left, y), false);
-            var x = left;
-            var down = true;
-            while (x < right)
-            {
-                x = Math.Min(x + 2, right);
-                figure.LineTo(new Point(x, down ? y + 1.5 : y));
-                down = !down;
-            }
-
-            figure.EndFigure(false);
+            x = Math.Min(x + 2, right);
+            figure.LineTo(new Point(x, down ? y + 1.5 : y));
+            down = !down;
         }
 
-        context.DrawGeometry(null, pen, geometry);
+        figure.EndFigure(false);
     }
 
     private sealed class Marker : TextSegment

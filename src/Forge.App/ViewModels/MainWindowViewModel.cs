@@ -157,6 +157,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// <summary>Automation id (and header tool id) of the project panel's refresh button.</summary>
     private const string RefreshProjectsToolId = "refresh-projects";
 
+    private readonly Dictionary<string, bool> lastTreeRunning = new(StringComparer.Ordinal);
     private static readonly TimeSpan LayoutSaveDelay = TimeSpan.FromMilliseconds(800);
 
     /// <summary>Upper bound of the shutdown wait for the terminals; the coordinator itself stops waiting after four.</summary>
@@ -332,7 +333,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             path => OpenFile(path, newTab: false),
             path => OpenFile(path, newTab: true),
             path => ShowChangesAsync(path),
-            lineCountsFactory: null,
             changeReview: Changes,
             gitSync: GitSync,
             reveal: RevealAsync,
@@ -661,8 +661,10 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// </summary>
     private async Task RefreshTreesAsync(CancellationToken ct, bool reuseStaleGitReads = false, bool refreshConflicts = true)
     {
-        await GeneralChats.RefreshAsync(ct, reuseStaleGitReads).ConfigureAwait(true);
-        await Projects.RefreshAsync(ct, reuseStaleGitReads).ConfigureAwait(true);
+        await Task.WhenAll(
+                GeneralChats.RefreshAsync(ct, reuseStaleGitReads),
+                Projects.RefreshAsync(ct, reuseStaleGitReads))
+            .ConfigureAwait(true);
         if (refreshConflicts)
         {
             await RefreshConflictSnapshotAsync(ct).ConfigureAwait(true);
@@ -689,11 +691,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         }
 
         foreach (var directory in Projects.WorkspaceDirectories())
-        {
-            Add(directory);
-        }
-
-        foreach (var directory in GeneralChats.WorkspaceDirectories())
         {
             Add(directory);
         }
@@ -758,11 +755,14 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
     private void SetTreeRunning(string sessionId, bool isRunning)
     {
-        GeneralChats.MarkRunning(sessionId, isRunning);
-        Projects.MarkRunning(sessionId, isRunning);
-
-        // A session going busy or idle changes whether its fork / merge entries can run.
-        NotifyTreeCommandStates();
+        lastTreeRunning[sessionId] = isRunning;
+        var changed = GeneralChats.MarkRunning(sessionId, isRunning)
+                      | Projects.MarkRunning(sessionId, isRunning);
+        if (changed)
+        {
+            // A session going busy or idle changes whether its fork / merge entries can run.
+            NotifyTreeCommandStates();
+        }
     }
 
     /// <summary>
@@ -2542,6 +2542,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             return;
         }
 
+        lastTreeRunning.Remove(session.SessionId);
         // The unread mark is the open view's, so it goes with it - and the row is cleared here rather than at the next full
         // tree read, which would recompute it to "no view, no mark" anyway and leave a stale dot until then.
         SetSessionUnread(session.SessionId, unread: false);
@@ -4001,7 +4002,11 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
 
         foreach (var session in sessions.Values)
         {
-            SetTreeRunning(session.SessionId, session.IsRunning);
+            var running = session.IsRunning;
+            if (!lastTreeRunning.TryGetValue(session.SessionId, out var prev) || prev != running)
+            {
+                SetTreeRunning(session.SessionId, running);
+            }
         }
 
         TickAutomationBanners();

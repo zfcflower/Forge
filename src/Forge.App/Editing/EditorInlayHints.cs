@@ -128,7 +128,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
         {
             constructedOffset = offset;
             constructedVisualLine = CurrentContext?.VisualLine;
-            return new InlayHintElement(Format(liveHints[pos].Hint), brush);
+            return new InlayHintElement(liveHints[pos].DisplayText, brush);
         }
 
         return null;
@@ -186,7 +186,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
                 continue;
             }
 
-            liveHints[kept++] = new LiveHint(offset, entry.Hint);
+            liveHints[kept++] = new LiveHint(offset, entry.DisplayText);
         }
 
         if (kept != liveHints.Length)
@@ -205,17 +205,35 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
             return [];
         }
 
-        var list = new List<LiveHint>(next.HintCount);
+        var result = new LiveHint[next.HintCount];
+        var index = 0;
+        var sorted = true;
+        var prevOffset = int.MinValue;
         for (var line = 0; line < next.LineCount; line++)
         {
             foreach (var hint in next.GetLine(line))
             {
-                list.Add(new LiveHint(hint.Offset, hint));
+                if (hint.Offset < prevOffset)
+                {
+                    sorted = false;
+                }
+
+                prevOffset = hint.Offset;
+                result[index++] = new LiveHint(hint.Offset, Format(hint));
             }
         }
 
-        list.Sort(static (left, right) => left.Offset.CompareTo(right.Offset));
-        return [.. list];
+        if (index != result.Length)
+        {
+            Array.Resize(ref result, index);
+        }
+
+        if (!sorted)
+        {
+            Array.Sort(result, static (left, right) => left.Offset.CompareTo(right.Offset));
+        }
+
+        return result;
     }
 
     private int LowerBound(int target)
@@ -265,7 +283,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
     private static string Format(EditorInlayHint hint) =>
         (hint.PaddingLeft ? " " : string.Empty) + hint.Label + (hint.PaddingRight ? " " : string.Empty);
 
-    private readonly record struct LiveHint(int Offset, EditorInlayHint Hint);
+    private readonly record struct LiveHint(int Offset, string DisplayText);
 
     /// <summary>One hint's text, in the muted colour so it reads as an annotation and not as code.</summary>
     private sealed class InlayHintElement(string text, IBrush brush) : VisualLineElement(text.Length, 0)

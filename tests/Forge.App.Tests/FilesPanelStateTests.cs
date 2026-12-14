@@ -61,7 +61,6 @@ public sealed class FilesPanelStateTests : IDisposable
         _ => { },
         _ => { },
         _ => { },
-        lineCountsFactory: null,
         notifications: notifications);
 
     // forge-app-ui/R5

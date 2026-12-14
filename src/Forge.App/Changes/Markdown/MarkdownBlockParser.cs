@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 
 namespace Forge.App.Changes.Markdown;
@@ -178,6 +179,35 @@ internal static class MarkdownBlockParser
         var sb = new StringBuilder();
         AppendPlain(sb, inlines);
         return sb.ToString();
+    }
+
+    public static int PlainTextLength(IReadOnlyList<MdInline> inlines)
+    {
+        var length = 0;
+        for (var i = 0; i < inlines.Count; i++)
+        {
+            var inline = inlines[i];
+            switch (inline.Kind)
+            {
+                case MdInlineKind.Text:
+                case MdInlineKind.Code:
+                    length += inline.Text.Length;
+                    break;
+                case MdInlineKind.SoftBreak:
+                case MdInlineKind.LineBreak:
+                    length++;
+                    break;
+                default:
+                    if (inline.Children is not null)
+                    {
+                        length += PlainTextLength(inline.Children);
+                    }
+
+                    break;
+            }
+        }
+
+        return length;
     }
 
     private static void AppendPlain(StringBuilder sb, IReadOnlyList<MdInline> inlines)
@@ -845,6 +875,9 @@ internal static class MarkdownBlockParser
         "figcaption", "nav", "header", "footer", "aside", "dl", "dt", "dd", "form", "iframe", "video", "audio",
     };
 
+    private static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> HtmlBlockTagLookup =
+        HtmlBlockTags.GetAlternateLookup<ReadOnlySpan<char>>();
+
     private static bool IsHtmlStart(ReadOnlySpan<char> rest)
     {
         if (rest.Length < 2 || rest[0] != '<')
@@ -869,7 +902,7 @@ internal static class MarkdownBlockParser
             return false;
         }
 
-        return HtmlBlockTags.Contains(rest[p..q].ToString());
+        return HtmlBlockTagLookup.Contains(rest[p..q]);
     }
 
     private static int Html(string[] t, int[] s, int i, int to, List<MdBlock> output)
@@ -1049,12 +1082,25 @@ internal static class MarkdownBlockParser
         }
 
         // A trailing pipe leaves an empty remainder that is not a cell.
-        if (sb.Length > 0 && !IsBlank(sb.ToString()))
+        if (sb.Length > 0 && !IsBlank(sb))
         {
             cells.Add(sb.ToString());
         }
 
         return cells;
+    }
+
+    private static bool IsBlank(StringBuilder sb)
+    {
+        for (var i = 0; i < sb.Length; i++)
+        {
+            if (!char.IsWhiteSpace(sb[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // ---- inlines ----
@@ -1077,8 +1123,21 @@ internal static class MarkdownBlockParser
         }
     }
 
+    private static readonly SearchValues<char> InlineSpecialChars = SearchValues.Create("\\&`*_~!$[<\nh");
+
     private static void ParseInlineRange(string s, int start, int end, List<MdInline> o)
     {
+        if (end <= start)
+        {
+            return;
+        }
+
+        if (s.AsSpan(start, end - start).IndexOfAny(InlineSpecialChars) < 0)
+        {
+            o.Add(new MdInline(MdInlineKind.Text, start == 0 && end == s.Length ? s : s.Substring(start, end - start)));
+            return;
+        }
+
         var sb = new StringBuilder();
         var i = start;
         while (i < end)

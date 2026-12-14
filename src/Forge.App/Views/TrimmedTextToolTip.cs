@@ -59,7 +59,7 @@ internal static class TrimmedTextToolTip
     private static void Update(TextBlock text)
     {
         var owns = text.GetValue(OwnsTipProperty);
-        if (!owns && (text.TextTrimming == TextTrimming.None || ToolTip.GetTip(text) is not null))
+        if (!owns && (text.TextTrimming == TextTrimming.None || text.Bounds.Width <= 0 || string.IsNullOrEmpty(text.Text) || ToolTip.GetTip(text) is not null))
         {
             return;
         }
@@ -69,6 +69,10 @@ internal static class TrimmedTextToolTip
             if (text.GetValue(TipContentProperty) is { } content)
             {
                 content.Text = text.Text;
+                if (!owns)
+                {
+                    ToolTip.SetTip(text, content);
+                }
             }
             else
             {
@@ -76,13 +80,15 @@ internal static class TrimmedTextToolTip
                 text.SetValue(TipContentProperty, content);
             }
 
-            text.SetValue(OwnsTipProperty, true);
+            if (!owns)
+            {
+                text.SetValue(OwnsTipProperty, true);
+            }
         }
         else if (owns)
         {
             text.ClearValue(ToolTip.TipProperty);
             text.ClearValue(OwnsTipProperty);
-            text.SetValue(TipContentProperty, null);
         }
     }
 }

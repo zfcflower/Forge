@@ -10,6 +10,7 @@ using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Rendering;
+using Forge.App.Changes.Markdown;
 using Forge.App.Editing;
 using Forge.App.Localization;
 using Forge.App.Review;
@@ -50,6 +51,9 @@ internal sealed partial class DiffEditorView : UserControl
 
     /// <summary>Embeds whose height this view pinned (rather than one they set themselves), so a re-measure can clear it.</summary>
     private readonly HashSet<Control> pinnedHeights = [];
+    private readonly Dictionary<Control, double> measuredEmbedWidths = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<(DiffRowKind Kind, int File, int Key)> needed = [];
+    private readonly List<(DiffRowKind Kind, int File, int Key)> stale = [];
     private readonly Stack<DiffBlockBar> barPool = [];
     private readonly Stack<DiffFoldBar> foldPool = [];
     private IReadOnlyList<IDiffFileItem> items = [];
@@ -258,6 +262,7 @@ internal sealed partial class DiffEditorView : UserControl
         ReleaseEmbeds();
         embeds.Clear();
         pinnedHeights.Clear();
+        measuredEmbedWidths.Clear();
         headerPool.Clear();
         barPool.Clear();
         foldPool.Clear();
@@ -640,7 +645,7 @@ internal sealed partial class DiffEditorView : UserControl
         var map = old.WithFile(file, chunk.Rows);
         side.Map = map;
         side.Generator.Configure(map, embedHeights);
-        side.Colorizer.Configure(map, diffs, gutter, dark);
+        side.Colorizer.UpdateFile(map, diffs, file);
         side.Margin.UpdateMap(map, chunk.Rows);
         var start = document.GetLineByNumber(first).Offset;
         var end = document.GetLineByNumber(last).EndOffset;
@@ -710,7 +715,11 @@ internal sealed partial class DiffEditorView : UserControl
             if (control is ImageDiffView imageDiff)
             {
                 // Pictures arrive after the first layout pass; re-measure then, or the row keeps the empty-box height.
-                imageDiff.Decoded += OnImageDiffDecoded;
+                imageDiff.Decoded += OnEmbedHeightChanged;
+            }
+            else if (control is MarkdownDiffView markdownDiff)
+            {
+                markdownDiff.LayoutHeightChanged += OnEmbedHeightChanged;
             }
 
             embeds[item] = control;
@@ -719,14 +728,18 @@ internal sealed partial class DiffEditorView : UserControl
         return control;
     }
 
-    private void OnImageDiffDecoded(object? sender, EventArgs e)
+    private void OnEmbedHeightChanged(object? sender, EventArgs e)
     {
-        // The height measured before the pictures arrived is an empty-box height; Avalonia answers DesiredSize with the
+        // The height measured before async content arrived is an empty-box height; Avalonia answers DesiredSize with the
         // explicit Height, so it would be self-confirming. Clear what this loop pinned and re-measure now that the content
         // has its real size.
-        if (sender is Control control && pinnedHeights.Remove(control))
+        if (sender is Control control)
         {
-            control.Height = double.NaN;
+            measuredEmbedWidths.Remove(control);
+            if (pinnedHeights.Remove(control))
+            {
+                control.Height = double.NaN;
+            }
         }
 
         UpdateOverlay();
@@ -740,10 +753,16 @@ internal sealed partial class DiffEditorView : UserControl
         {
             if (control is ImageDiffView imageDiff)
             {
-                imageDiff.Decoded -= OnImageDiffDecoded;
+                imageDiff.Decoded -= OnEmbedHeightChanged;
                 imageDiff.ViewModel.Release();
             }
+            else if (control is MarkdownDiffView markdownDiff)
+            {
+                markdownDiff.LayoutHeightChanged -= OnEmbedHeightChanged;
+            }
         }
+
+        measuredEmbedWidths.Clear();
     }
 
     /// <summary>
@@ -880,15 +899,28 @@ internal sealed partial class DiffEditorView : UserControl
         }
     }
 
+    private static void SetOffset(Side side, double y)
+    {
+        side.Viewer ??= side.Editor.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+        if (side.Viewer is { } viewer)
+        {
+            viewer.Offset = new Vector(viewer.Offset.X, Math.Max(0, y));
+        }
+        else
+        {
+            side.Editor.ScrollToVerticalOffset(y);
+        }
+    }
+
     private void ScrollTo(double y)
     {
         syncing = true;
         try
         {
-            SetOffset(primary.Editor, y);
+            SetOffset(primary, y);
             if (split)
             {
-                SetOffset(secondary.Editor, y);
+                SetOffset(secondary, y);
             }
         }
         finally
@@ -907,38 +939,45 @@ internal sealed partial class DiffEditorView : UserControl
     private bool Calibrate()
     {
         calibrations++;
-        var changed = false;
-        foreach (var side in split ? new[] { primary, secondary } : new[] { primary })
+        var changed = CalibrateSide(primary);
+        if (split)
         {
-            var textView = side.Editor.TextArea.TextView;
-            if (side.Editor.Document is null || !textView.VisualLinesValid)
+            changed |= CalibrateSide(secondary);
+        }
+
+        return changed;
+    }
+
+    private bool CalibrateSide(Side side)
+    {
+        var textView = side.Editor.TextArea.TextView;
+        if (side.Editor.Document is null || !textView.VisualLinesValid)
+        {
+            return false;
+        }
+
+        foreach (var visual in textView.VisualLines)
+        {
+            var number = visual.FirstDocumentLine.LineNumber;
+            if (!side.Map.Contains(number) || !side.Map.ForLine(number).IsPlaceholder)
             {
                 continue;
             }
 
-            foreach (var visual in textView.VisualLines)
+            var row = side.Map.ForLine(number);
+            var element = Math.Max(1, Math.Ceiling(DiffPlaceholderGenerator.HeightOf(row, embedHeights) - side.Generator.Compensation));
+            var surplus = Math.Max(0, visual.Height - element);
+            if (Math.Abs(surplus - side.Generator.Compensation) > 0.25)
             {
-                var number = visual.FirstDocumentLine.LineNumber;
-                if (!side.Map.Contains(number) || !side.Map.ForLine(number).IsPlaceholder)
-                {
-                    continue;
-                }
-
-                var row = side.Map.ForLine(number);
-                var element = Math.Max(1, Math.Ceiling(DiffPlaceholderGenerator.HeightOf(row, embedHeights) - side.Generator.Compensation));
-                var surplus = Math.Max(0, visual.Height - element);
-                if (Math.Abs(surplus - side.Generator.Compensation) > 0.25)
-                {
-                    side.Generator.Compensation = surplus;
-                    textView.Redraw();
-                    changed = true;
-                }
-
-                break;
+                side.Generator.Compensation = surplus;
+                textView.Redraw();
+                return true;
             }
+
+            break;
         }
 
-        return changed;
+        return false;
     }
 
     /// <summary>
@@ -1025,7 +1064,7 @@ internal sealed partial class DiffEditorView : UserControl
                     syncing = true;
                     try
                     {
-                        SetOffset(to.Editor, view.ScrollOffset.Y);
+                        SetOffset(to, view.ScrollOffset.Y);
                     }
                     finally
                     {
@@ -1130,7 +1169,7 @@ internal sealed partial class DiffEditorView : UserControl
 
         var width = Math.Max(0, rightEdge.X - origin.X);
         var scrollY = textView.ScrollOffset.Y;
-        var needed = new HashSet<(DiffRowKind, int, int)>();
+        needed.Clear();
         var heightsChanged = false;
         foreach (var visual in textView.VisualLines)
         {
@@ -1165,17 +1204,23 @@ internal sealed partial class DiffEditorView : UserControl
             control.Width = width;
             if (row.Kind == DiffRowKind.Embed)
             {
-                control.Measure(new Size(width, double.PositiveInfinity));
-                var measured = control.DesiredSize.Height;
-                if (Math.Abs(measured - embedHeights[row.File]) > 0.5)
+                if (!pinnedHeights.Contains(control)
+                    || !measuredEmbedWidths.TryGetValue(control, out var measuredWidth)
+                    || Math.Abs(measuredWidth - width) > 0.5)
                 {
-                    embedHeights[row.File] = measured;
-                    primeFiles.Add(row.File);
-                    heightsChanged = true;
-                }
+                    control.Measure(new Size(width, double.PositiveInfinity));
+                    var measured = control.DesiredSize.Height;
+                    measuredEmbedWidths[control] = width;
+                    if (Math.Abs(measured - embedHeights[row.File]) > 0.5)
+                    {
+                        embedHeights[row.File] = measured;
+                        primeFiles.Add(row.File);
+                        heightsChanged = true;
+                    }
 
-                control.Height = measured;
-                pinnedHeights.Add(control);
+                    control.Height = measured;
+                    pinnedHeights.Add(control);
+                }
             }
             else
             {
@@ -1186,22 +1231,20 @@ internal sealed partial class DiffEditorView : UserControl
             Canvas.SetTop(control, top);
         }
 
-        List<(DiffRowKind, int, int)>? stale = null;
+        stale.Clear();
         foreach (var key in active.Keys)
         {
             if (!needed.Contains(key))
             {
-                (stale ??= []).Add(key);
+                stale.Add(key);
             }
         }
 
-        if (stale is not null)
+        for (var i = 0; i < stale.Count; i++)
         {
-            foreach (var key in stale)
-            {
-                Recycle(key.Item1, active[key]);
-                active.Remove(key);
-            }
+            var key = stale[i];
+            Recycle(key.Item1, active[key]);
+            active.Remove(key);
         }
 
         if (heightsChanged && embedPasses++ < 3)
@@ -1387,5 +1430,7 @@ internal sealed partial class DiffEditorView : UserControl
         public DiffSyntaxColorizer Colorizer { get; }
 
         public DiffRowMap Map { get; set; } = DiffRowMap.Empty;
+
+        public ScrollViewer? Viewer { get; set; }
     }
 }

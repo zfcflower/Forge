@@ -67,7 +67,7 @@ internal sealed class EditorFoldingController : IDisposable
     public bool AnyFolded => manager?.AllFoldings.Any(section => section.IsFolded) ?? false;
 
     /// <summary>Installs the manager and margin; calling it twice is a no-op.</summary>
-    public void Enable()
+    public void Enable(bool deferCompute = false)
     {
         if (disposed || manager is not null)
         {
@@ -75,7 +75,10 @@ internal sealed class EditorFoldingController : IDisposable
         }
 
         manager = FoldingManager.Install(editor.TextArea);
-        Recompute();
+        if (!deferCompute)
+        {
+            Recompute();
+        }
     }
 
     /// <summary>Removes the manager, its margin and every fold; the fold state is not kept.</summary>

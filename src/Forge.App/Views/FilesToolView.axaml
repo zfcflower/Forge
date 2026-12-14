@@ -21,16 +21,9 @@
     <DataTemplate x:Key="ChangedNodeTemplate" x:DataType="vm:ChangedTreeNodeViewModel">
       <Border Classes="tree-row">
         <Grid ColumnDefinitions="Auto,*">
-          <ItemsControl Grid.Column="0"
-                        VerticalAlignment="Stretch"
-                        ItemsSource="{Binding Guides}"
-                        ItemTemplate="{StaticResource IndentGuideTemplate}">
-            <ItemsControl.ItemsPanel>
-              <ItemsPanelTemplate>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Stretch" />
-              </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-          </ItemsControl>
+          <views:IndentGuideControl Grid.Column="0"
+                                    VerticalAlignment="Stretch"
+                                    GuideMask="{Binding GuideMask}" />
           <Border Grid.Column="1"
                   Classes="tree-row-content"
                   Classes.active-row="{Binding IsSelectedFile}"
@@ -434,36 +427,6 @@
           <VirtualizingStackPanel />
         </ItemsPanelTemplate>
       </ListBox.ItemsPanel>
-    </ListBox>
-
-    <ListBox x:Name="ChangedList"
-             Grid.Row="3"
-             IsVisible="{Binding ShowFallbackChanges}"
-             ItemsSource="{Binding Changes}"
-             SelectionChanged="OnChangedSelection"
-             Padding="8"
-             AutomationProperties.AutomationId="changed-files-fallback"
-             AutomationProperties.Name="{Binding [files.changedList.name], Source={x:Static loc:Loc.Instance}}">
-      <ListBox.ItemTemplate>
-        <DataTemplate x:DataType="vm:ChangedFileViewModel">
-          <Grid ColumnDefinitions="*,Auto" Margin="4,2">
-            <TextBlock Classes="mono"
-                       VerticalAlignment="Center"
-                       Text="{Binding Path}"
-                       TextTrimming="CharacterEllipsis"
-                       ToolTip.Tip="{Binding Description}" />
-            <TextBlock Grid.Column="1"
-                       Classes="mono"
-                       Margin="10,0,0,0"
-                       VerticalAlignment="Center"
-                       HorizontalAlignment="Right"
-                       Text="{Binding Meta}"
-                       Foreground="{DynamicResource BrandActionBrush}"
-                       AutomationProperties.AutomationId="changed-meta-fallback"
-                       AutomationProperties.Name="{Binding Meta}" />
-          </Grid>
-        </DataTemplate>
-      </ListBox.ItemTemplate>
     </ListBox>
 
     <!-- The panel's state layer: what stands where the list is while it has nothing to show. It never covers a list that

@@ -1,26 +1,11 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:vm="using:Forge.App.ViewModels"
+                    xmlns:views="using:Forge.App.Views"
                     xmlns:wc="using:Forge.App.Workbench.Controls">
   <!-- The file tree's row anatomy, shared by every panel that lists files: the files panel's 全部 tab and the artifacts
        panel. One template means the two trees cannot drift apart in indentation, icons, hit target or the named dot.
        The tree itself (virtualized flat list + one row menu) is Views/FileTreeList.cs. -->
-  <!-- One indent step, sized by the mark; the guide line is centred in the chevron slot so it lines up under the
-       ancestor's chevron. -->
-  <DataTemplate x:Key="IndentGuideTemplate" x:DataType="vm:IndentMark">
-    <Border Width="{Binding Step}" VerticalAlignment="Stretch">
-      <Grid VerticalAlignment="Stretch">
-        <!-- The line sits 11 px into the step: the row's chevron box is 6 px of inset plus a 10 px box, so 11 is the
-             centre of the ancestor's chevron (and of the icon block that follows it). Centring it in a 8 px column put
-             it 7 px to the left of that column and the guides missed the rows they belong to. -->
-        <Border Width="1"
-                Margin="11,0,0,0"
-                HorizontalAlignment="Left"
-                IsVisible="{Binding DrawLine}"
-                Background="{DynamicResource BorderBrush}" />
-      </Grid>
-    </Border>
-  </DataTemplate>
 
   <!-- One row. The git decoration rides on the row itself (the `st-*` classes: the status letter of a changed file and
        the one colour a folder with changed files below it takes); a row of a panel that carries no status map - the
@@ -34,16 +19,9 @@
             Classes.st-conflicted="{Binding IsConflicted}"
             Classes.st-folder="{Binding HoldsChanges}">
       <Grid ColumnDefinitions="Auto,*,Auto">
-        <ItemsControl Grid.Column="0"
-                      VerticalAlignment="Stretch"
-                      ItemsSource="{Binding Guides}"
-                      ItemTemplate="{StaticResource IndentGuideTemplate}">
-          <ItemsControl.ItemsPanel>
-            <ItemsPanelTemplate>
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Stretch" />
-            </ItemsPanelTemplate>
-          </ItemsControl.ItemsPanel>
-        </ItemsControl>
+        <views:IndentGuideControl Grid.Column="0"
+                                  VerticalAlignment="Stretch"
+                                  GuideMask="{Binding GuideMask}" />
         <Border Grid.Column="1" Classes="tree-row-content">
           <Button Classes="tree-row-hit"
                   Command="{Binding ToggleCommand}"

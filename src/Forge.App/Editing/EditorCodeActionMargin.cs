@@ -22,6 +22,7 @@ internal sealed class EditorCodeActionMargin : AbstractMargin
 
     private readonly TextEditor editor;
     private IBrush brush = Brushes.SlateBlue;
+    private Avalonia.Styling.ThemeVariant? brushVariant;
     private bool hasActions;
     private int caretLine = 1;
 
@@ -50,10 +51,22 @@ internal sealed class EditorCodeActionMargin : AbstractMargin
         }
 
         hasActions = value;
-        brush = EditorOptionsApplier.Brush(editor, editor.ActualThemeVariant, "BrandActionBrush") ?? Brushes.SlateBlue;
+        RefreshBrush();
         // The whole strip is the click target, so it carries the pointer's cue rather than only the 7 DIP of the bulb.
         Cursor = value ? HandCursor : ArrowCursor;
         InvalidateVisual();
+    }
+
+    private void RefreshBrush()
+    {
+        var variant = editor.ActualThemeVariant;
+        if (Equals(brushVariant, variant))
+        {
+            return;
+        }
+
+        brushVariant = variant;
+        brush = EditorOptionsApplier.Brush(editor, variant, "BrandActionBrush") ?? Brushes.SlateBlue;
     }
 
     /// <summary>Moves the bulb to the caret's line; the caret line is the only line that can show one.</summary>
@@ -95,6 +108,8 @@ internal sealed class EditorCodeActionMargin : AbstractMargin
             return;
         }
 
+        RefreshBrush();
+
         var scroll = textView.ScrollOffset.Y;
         var height = textView.DefaultLineHeight;
         foreach (var line in textView.VisualLines)
@@ -125,5 +140,11 @@ internal sealed class EditorCodeActionMargin : AbstractMargin
         Requested?.Invoke(this, EventArgs.Empty);
     }
 
-    private void OnViewChanged(object? sender, EventArgs e) => InvalidateVisual();
+    private void OnViewChanged(object? sender, EventArgs e)
+    {
+        if (hasActions)
+        {
+            InvalidateVisual();
+        }
+    }
 }

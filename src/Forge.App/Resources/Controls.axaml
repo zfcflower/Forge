@@ -52,6 +52,19 @@
     <Setter Property="Focusable" Value="False" />
   </Style>
 
+  <!-- The bar is 6 px wide and never widens (forge-app-tokens/R5): `Tokens.axaml` pins `ScrollBarSize` and both thumb scale
+       transforms, which is as far as a resource can go. What is left of Fluent's expanded state - the band across the bar
+       and the two arrow buttons at its ends - is opacity, and opacity is what the theme animates on `IsExpanded`. These two
+       rules therefore carry that property in their selector: it puts them on the theme's own trigger priority, and being
+       declared after it, they win on order. A plain selector would land one priority lower and never apply. -->
+  <Style Selector="ScrollBar[IsExpanded=true] /template/ Rectangle#TrackRect">
+    <Setter Property="Opacity" Value="0" />
+  </Style>
+
+  <Style Selector="ScrollBar[IsExpanded=true] /template/ RepeatButton">
+    <Setter Property="Opacity" Value="0" />
+  </Style>
+
   <!-- The round-end numbers: one step up from the caption it grew out of, coloured like the node they sit beside and
        centred on the wavy rule that closes the round. -->
   <Style Selector="views|TimelineTurnDividerView">
@@ -482,42 +495,6 @@
   <Style Selector="wc|FluentIcon.tree-chevron">
     <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
     <Setter Property="VerticalAlignment" Value="Center" />
-  </Style>
-
-  <Style Selector="wc|SyntaxTokenTextBlock.syntax-keyword">
-    <Setter Property="Foreground" Value="{DynamicResource SyntaxKeywordBrush}" />
-  </Style>
-
-  <Style Selector="wc|SyntaxTokenTextBlock.syntax-string">
-    <Setter Property="Foreground" Value="{DynamicResource SyntaxStringBrush}" />
-  </Style>
-
-  <Style Selector="wc|SyntaxTokenTextBlock.syntax-comment">
-    <Setter Property="Foreground" Value="{DynamicResource SyntaxCommentBrush}" />
-  </Style>
-
-  <Style Selector="wc|SyntaxTokenTextBlock.syntax-number">
-    <Setter Property="Foreground" Value="{DynamicResource SyntaxNumberBrush}" />
-  </Style>
-
-  <Style Selector="wc|SyntaxTokenTextBlock.syntax-type">
-    <Setter Property="Foreground" Value="{DynamicResource SyntaxTypeBrush}" />
-  </Style>
-
-  <Style Selector="wc|SyntaxTokenTextBlock.syntax-function">
-    <Setter Property="Foreground" Value="{DynamicResource SyntaxFunctionBrush}" />
-  </Style>
-
-  <Style Selector="wc|SyntaxTokenTextBlock.syntax-variable">
-    <Setter Property="Foreground" Value="{DynamicResource SyntaxVariableBrush}" />
-  </Style>
-
-  <Style Selector="wc|SyntaxTokenTextBlock.syntax-preprocessor">
-    <Setter Property="Foreground" Value="{DynamicResource SyntaxPreprocessorBrush}" />
-  </Style>
-
-  <Style Selector="wc|SyntaxTokenTextBlock.syntax-invalid">
-    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
   </Style>
 
   <!-- Lists stay flat: panels own their backgrounds. -->

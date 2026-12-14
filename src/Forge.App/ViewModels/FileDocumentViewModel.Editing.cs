@@ -788,9 +788,25 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
 
     public string GetLinesText(int firstLine, int lastLine)
     {
+        if (document is { Snapshot: { } snapshot })
+        {
+            var lines = snapshot.Lines;
+            var totalLines = lines.LineCount;
+            if (totalLines == 0 || firstLine > totalLines || lastLine < firstLine)
+            {
+                return string.Empty;
+            }
+
+            var startIdx = Math.Max(0, firstLine - 1);
+            var endIdx = Math.Min(totalLines - 1, lastLine - 1);
+            var start = lines.GetLineStart(startIdx);
+            var end = endIdx >= totalLines - 1 ? snapshot.Length : lines.GetLineEndIncludingBreak(endIdx);
+            return end > start ? snapshot.GetText(start, end - start) : string.Empty;
+        }
+
         var text = CurrentText;
         var line = 1;
-        var start = firstLine <= 1 ? 0 : -1;
+        var textStart = firstLine <= 1 ? 0 : -1;
         for (var i = 0; i < text.Length; i++)
         {
             var c = text[i];
@@ -806,17 +822,17 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
 
             if (line == lastLine)
             {
-                return start < 0 ? string.Empty : text.Substring(start, i + 1 - start);
+                return textStart < 0 ? string.Empty : text.Substring(textStart, i + 1 - textStart);
             }
 
             line++;
             if (line == firstLine)
             {
-                start = i + 1;
+                textStart = i + 1;
             }
         }
 
-        return start < 0 ? string.Empty : text.Substring(start);
+        return textStart < 0 ? string.Empty : text.Substring(textStart);
     }
 
     internal void NotifyDocumentEdited() => NotifyDirty();

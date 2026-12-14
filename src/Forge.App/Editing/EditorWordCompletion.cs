@@ -36,25 +36,17 @@ internal static class EditorWordCompletion
         }
 
         var prefix = document.GetText(prefixStart, offset - prefixStart);
-        var words = CollectWords(document, offset, out var scanned);
+        var words = CollectWords(document, offset, prefix);
         if (words.Count == 0)
         {
             return null;
         }
 
-        var items = new List<EditorLspCompletionItem>(Math.Min(words.Count, MaxItems));
-        foreach (var word in words)
+        var count = Math.Min(words.Count, MaxItems);
+        var items = new List<EditorLspCompletionItem>(count);
+        for (var i = 0; i < count; i++)
         {
-            if (items.Count >= MaxItems)
-            {
-                break;
-            }
-
-            if (!word.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || string.Equals(word, prefix, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
+            var word = words[i];
             items.Add(new EditorLspCompletionItem(
                 word,
                 word,
@@ -64,11 +56,6 @@ internal static class EditorWordCompletion
                 word,
                 new EditorLspEdit(prefixStart, offset, word),
                 []));
-        }
-
-        if (items.Count == 0)
-        {
-            return null;
         }
 
         // The completion record carries a version only so a caller can check it is still the same document; word
@@ -88,34 +75,48 @@ internal static class EditorWordCompletion
         return start;
     }
 
-    /// <summary>Distinct words of the scan window, most frequent first, then alphabetical; the word at the caret is skipped.</summary>
-    private static List<string> CollectWords(TextDocument document, int offset, out int scanned)
+    /// <summary>Distinct matching words of the scan window, most frequent first, then alphabetical; the exact prefix is skipped.</summary>
+    private static List<string> CollectWords(TextDocument document, int offset, string prefix)
     {
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var lookup = counts.GetAlternateLookup<ReadOnlySpan<char>>();
         var total = document.TextLength;
         var window = Math.Min(total, MaxScanChars);
         var start = Math.Max(0, Math.Min(offset - (window / 2), total - window));
-        var end = Math.Min(total, start + window);
-        scanned = end - start;
+        var slice = document.GetText(start, window).AsSpan();
+        var prefixSpan = prefix.AsSpan();
 
-        var current = new System.Text.StringBuilder(32);
-        for (var i = start; i < end; i++)
+        var wordStart = -1;
+        for (var i = 0; i <= slice.Length; i++)
         {
-            var c = document.GetCharAt(i);
-            if (IsWordChar(c))
+            if (i < slice.Length && IsWordChar(slice[i]))
             {
-                if (current.Length < 64)
+                if (wordStart < 0)
                 {
-                    current.Append(c);
+                    wordStart = i;
                 }
 
                 continue;
             }
 
-            Flush();
+            if (wordStart >= 0)
+            {
+                var len = Math.Min(i - wordStart, 64);
+                if (len >= MinWordLength)
+                {
+                    var span = slice.Slice(wordStart, len);
+                    if (span.StartsWith(prefixSpan, StringComparison.OrdinalIgnoreCase)
+                        && !span.SequenceEqual(prefixSpan))
+                    {
+                        ref var count = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(lookup, span, out _);
+                        count++;
+                    }
+                }
+
+                wordStart = -1;
+            }
         }
 
-        Flush();
         if (counts.Count == 0)
         {
             return [];
@@ -128,17 +129,6 @@ internal static class EditorWordCompletion
             return order != 0 ? order : string.CompareOrdinal(left, right);
         });
         return words;
-
-        void Flush()
-        {
-            if (current.Length >= MinWordLength)
-            {
-                var word = current.ToString();
-                counts[word] = counts.TryGetValue(word, out var count) ? count + 1 : 1;
-            }
-
-            current.Clear();
-        }
     }
 
     private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
