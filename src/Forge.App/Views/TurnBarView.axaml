@@ -32,7 +32,7 @@
       <views:TurnDurationBar Bar="{Binding}" Height="24" Margin="10,6,10,8" />
       <!-- The drawer exists only while something is selected: the content is null when it is closed, so the template (and
            its seventy controls) is never built for a bar nobody opened. -->
-      <ContentControl Content="{Binding DrawerBody}">
+      <ContentControl x:Name="DrawerHost" Content="{Binding DrawerBody}">
         <ContentControl.ContentTemplate>
           <DataTemplate x:DataType="vm:TurnBarViewModel">
             <views:TurnBarDrawer />

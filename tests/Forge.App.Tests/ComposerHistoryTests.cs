@@ -249,7 +249,7 @@ public sealed class ComposerHistoryTests : IDisposable
         window.Show();
         SharedUi.Settle(window);
 
-        var transcript = view.GetVisualDescendants().OfType<ListBox>()
+        var transcript = view.GetVisualDescendants().OfType<TranscriptListView>()
             .First(list => list.Name == "Transcript");
         var scroller = transcript.GetVisualDescendants().OfType<ScrollViewer>().First();
         Assert.True(scroller.Offset.Y > 0, "the transcript did not start at the end of the session");

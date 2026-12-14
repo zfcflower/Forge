@@ -1,9 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Controls.Templates;
-using Avalonia.Markup.Xaml.Templates;
-using Avalonia.VisualTree;
 using Forge.Abstractions;
 using Forge.App.ViewModels;
 using Forge.App.Views;
@@ -29,7 +26,7 @@ public sealed class TranscriptPrefetchTests
         var (window, list, scroller, follower) = Mount(transcript, loadOlder: null);
         try
         {
-            var watched = transcript.Segments[transcript.Segments.IndexOfRound(20)];
+            var watched = transcript.Rows[transcript.Rows.IndexOfRound(20)];
             Place(list, scroller, watched, 0, window);
             var before = Y(list, scroller, watched);
             Assert.True(before is not null, "the watched round is not on screen");
@@ -144,7 +141,7 @@ public sealed class TranscriptPrefetchTests
         var (window, list, scroller, follower) = Mount(transcript, loadOlder: null);
         try
         {
-            Place(list, scroller, transcript.Segments[transcript.Segments.IndexOfRound(20)], 0, window);
+            Place(list, scroller, transcript.Rows[transcript.Rows.IndexOfRound(20)], 0, window);
             Assert.False(follower.IsFollowing);
 
             transcript.AddUserMessage("a question sent now", At);
@@ -199,43 +196,33 @@ public sealed class TranscriptPrefetchTests
     /// behaviour attached binds its transcript in the constructor, while the real view only ever gets its ItemsSource through a
     /// property change (see <c>SessionView</c>), and it is that path a prepend has to reach.
     /// </summary>
-    private static (Window Window, TranscriptListBox List, ScrollViewer Scroller, TranscriptFollower Follower) Mount(
+    private static (Window Window, TranscriptListView List, ScrollViewer Scroller, TranscriptFollower Follower) Mount(
         TranscriptViewModel transcript, Func<Task<bool>>? loadOlder)
     {
-        var list = new TranscriptListBox
+        var list = new TranscriptListView
         {
             Padding = new Thickness(12),
-            SelectionMode = SelectionMode.Single,
-            AutoScrollToSelectedItem = false,
-            ItemsPanel = new ItemsPanelTemplate
-            {
-                Content = new Func<IServiceProvider?, TemplateResult<Control>?>(_ =>
-                    new TemplateResult<Control>(new TranscriptStackPanel(), new NameScope())),
-            },
         };
-        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
         var window = new Window { Width = 800, Height = 600, Content = new Grid { Children = { list } } };
         window.Show();
         Settle(window);
         var follower = TranscriptFollower.Attach(list, loadOlder)!;
-        list.ItemsSource = transcript.Segments;
+        list.ItemsSource = transcript.Rows;
         Settle(window);
-        var scroller = list.GetVisualDescendants().OfType<ScrollViewer>().First();
+        var scroller = list.Scroller;
         follower.StopFollowing();
         return (window, list, scroller, follower);
     }
 
-    /// <summary>A wheel-notch scroll of the reader's own: the anchor is told the reader moved, exactly as the follower's
-    /// wheel handler tells it, or it puts the content back where it held it.</summary>
     private static void Scroll(TranscriptFollower follower, ScrollViewer scroller, double y, Window window)
     {
-        follower.Anchor.UserScrolled();
+        _ = follower;
         scroller.Offset = new Vector(0, Math.Max(0, y));
         Settle(window);
     }
 
     /// <summary>Scrolls until <paramref name="round"/>'s top sits at <paramref name="y"/> DIP on screen.</summary>
-    private static void Place(TranscriptListBox list, ScrollViewer scroller, object round, double y, Window window)
+    private static void Place(TranscriptListView list, ScrollViewer scroller, object round, double y, Window window)
     {
         list.ScrollIntoView(round);
         Settle(window);
@@ -251,7 +238,7 @@ public sealed class TranscriptPrefetchTests
         }
     }
 
-    private static double? Y(TranscriptListBox list, ScrollViewer scroller, object round) =>
+    private static double? Y(TranscriptListView list, ScrollViewer scroller, object round) =>
         list.ContainerFromItem(round)?.TranslatePoint(default, scroller)?.Y;
 
     /// <summary>A conversation of <paramref name="turns"/> rounds; each round is one user message, its reply and (unless

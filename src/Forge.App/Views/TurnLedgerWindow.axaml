@@ -46,19 +46,11 @@
             Click="OnRetryClick"
             Content="{Binding [session.ledger.loadFailed], Source={x:Static loc:Loc.Instance}}"
             AutomationProperties.AutomationId="session-ledger-retry" />
-    <ListBox x:Name="Timeline"
+    <views:TranscriptListView x:Name="Timeline"
              Grid.Row="1"
              ItemsSource="{Binding Rows}"
-             SelectionMode="Single"
-             AutoScrollToSelectedItem="False"
-             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
              AutomationProperties.AutomationId="session-ledger-list">
-      <ListBox.ItemsPanel>
-        <ItemsPanelTemplate>
-          <views:TranscriptStackPanel />
-        </ItemsPanelTemplate>
-      </ListBox.ItemsPanel>
-      <ListBox.ItemTemplate>
+      <views:TranscriptListView.ItemTemplate>
         <DataTemplate x:DataType="vm:TurnLedgerRowViewModel">
           <Grid ColumnDefinitions="Auto,*">
             <views:TimelineGutter Kind="User" />
@@ -74,8 +66,8 @@
             </StackPanel>
           </Grid>
         </DataTemplate>
-      </ListBox.ItemTemplate>
-    </ListBox>
+      </views:TranscriptListView.ItemTemplate>
+    </views:TranscriptListView>
     <StackPanel Grid.Row="1"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"

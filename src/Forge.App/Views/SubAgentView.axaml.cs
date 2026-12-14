@@ -7,7 +7,7 @@ public partial class SubAgentView : UserControl
     public SubAgentView()
     {
         InitializeComponent();
-        if (this.FindControl<ListBox>("Transcript") is { } transcript)
+        if (this.FindControl<TranscriptListView>("Transcript") is { } transcript)
         {
             TranscriptFollower.Attach(transcript);
         }

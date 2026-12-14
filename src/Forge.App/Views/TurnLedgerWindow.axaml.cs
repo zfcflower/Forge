@@ -204,5 +204,5 @@ internal sealed partial class TurnLedgerWindow : Window
         placedExtent = scroller.Extent.Height;
     }
 
-    private ScrollViewer? Scroller() => Timeline.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+    private ScrollViewer Scroller() => Timeline.Scroller;
 }

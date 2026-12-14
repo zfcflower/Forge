@@ -65,7 +65,7 @@
       <!-- The body is one card of its own: it copies exactly like a message does (right-click → 全选 / 复制, and 复制 is the
            selection or the whole panel when there is none), so the toolbar has no copy badge to keep. The ceiling is a share
            of the transcript until the reader drags the grip; see TurnBarDrawer.axaml.cs. -->
-      <views:SelectableCard Classes="drawer-card">
+      <views:SelectableCard x:Name="DrawerCard" Classes="drawer-card">
         <ScrollViewer x:Name="DrawerBody"
                       Padding="10,8"
                       HorizontalScrollBarVisibility="Disabled"

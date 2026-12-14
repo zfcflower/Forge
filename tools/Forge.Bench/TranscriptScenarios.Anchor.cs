@@ -31,9 +31,9 @@ internal static partial class TranscriptScenarios
     ];
 
 
-    /// <summary>"anchor": the app as it is (<see cref="TranscriptStackPanel"/> with the content anchor); "anchor-vsp": the
-    /// content anchor on the stock panel; "anchor-off": the stock panel alone (the baseline before the fix).</summary>
-    private static readonly string[] AnchorModes = ["anchor", "anchor-vsp", "anchor-off"];
+    /// <summary>"anchor": the app as it is (<see cref="TranscriptListView"/> / <see cref="TranscriptPanel"/>);
+    /// "anchor-off": the stock <see cref="ListBox"/> alone (the baseline without layout anchoring).</summary>
+    private static readonly string[] AnchorModes = ["anchor", "anchor-off"];
 
     private static IEnumerable<BenchScenario> AnchorScenarios() =>
         AnchorModes.SelectMany(mode => AnchorCases.Select(name => AnchorCase(name, mode)));
@@ -53,16 +53,7 @@ internal static partial class TranscriptScenarios
                     Note = "screen drift of the watched content, DIP",
                     Run = async _ =>
                     {
-                        TranscriptScrollAnchor.Enabled = mode != "anchor-off";
-                        string report;
-                        try
-                        {
-                            report = await rig.AnchorAsync(name, mode == "anchor").ConfigureAwait(false);
-                        }
-                        finally
-                        {
-                            TranscriptScrollAnchor.Enabled = true;
-                        }
+                        var report = await rig.AnchorAsync(name, mode == "anchor").ConfigureAwait(false);
 
                         Console.Error.WriteLine($"{mode} {name}: {report}");
                         if (mode == "anchor")
@@ -173,13 +164,35 @@ internal static partial class TranscriptScenarios
             return transcript;
         }
 
-        private sealed class Probe(ListBox list, ScrollViewer scroller, TranscriptFollower follower, TranscriptViewModel transcript)
+        private sealed class Probe(Control list, TranscriptListView? listView, ListBox? listBox, ScrollViewer scroller, TranscriptFollower? follower, TranscriptViewModel transcript)
         {
-            public ListBox List { get; } = list;
+            public Control List { get; } = list;
+            public TranscriptListView? ListView { get; } = listView;
+            public ListBox? ListBox { get; } = listBox;
             public ScrollViewer Scroller { get; } = scroller;
-            public TranscriptFollower Follower { get; } = follower;
+            public TranscriptFollower? Follower { get; } = follower;
             public TranscriptViewModel Transcript { get; } = transcript;
             public int OffsetWrites { get; set; }
+
+            public Control? ContainerFromItem(object item) => ListView is not null ? ListView.ContainerFromItem(item) : ListBox!.ContainerFromItem(item);
+
+            public object? ItemFromContainer(Control container) => ListView is not null ? ListView.ItemFromContainer(container) : ListBox!.ItemFromContainer(container);
+
+            public int IndexFromContainer(Control container) => ListView is not null ? ListView.IndexFromContainer(container) : ListBox!.IndexFromContainer(container);
+
+            public IEnumerable<Control> GetRealizedContainers() => ListView is not null ? ListView.GetRealizedContainers() : ListBox!.GetRealizedContainers();
+
+            public void ScrollIntoView(int index)
+            {
+                if (ListView is not null)
+                {
+                    ListView.ScrollIntoView(index);
+                }
+                else
+                {
+                    ListBox!.ScrollIntoView(index);
+                }
+            }
         }
 
         private async Task<Probe> MountAsync(TranscriptViewModel transcript, bool pinned)
@@ -187,12 +200,12 @@ internal static partial class TranscriptScenarios
             var box = NewList(transcript, pinned ? "pinned" : "virtual");
             var host = new Grid();
             host.Children.Add(box);
-            var follower = TranscriptFollower.Attach(box)!;
+            var follower = box is TranscriptListView lv ? TranscriptFollower.Attach(lv) : null;
             window.Content = host;
             window.UpdateLayout();
             await FramesAsync(3).ConfigureAwait(true);
             var scroller = box.GetVisualDescendants().OfType<ScrollViewer>().First();
-            var probe = new Probe(box, scroller, follower, transcript);
+            var probe = new Probe(box, box as TranscriptListView, box as ListBox, scroller, follower, transcript);
             scroller.PropertyChanged += (_, e) =>
             {
                 if (e.Property == ScrollViewer.OffsetProperty)
@@ -213,8 +226,7 @@ internal static partial class TranscriptScenarios
 
         private static double? RowY(Probe probe, object row)
         {
-            // A row lives inside a segment of its round, so the list has no container for it: find the realized visual bound to it.
-            if (probe.List.ContainerFromItem(row) is { } container && container.TranslatePoint(default, probe.Scroller) is { } point)
+            if (probe.ContainerFromItem(row) is { } container && container.TranslatePoint(default, probe.Scroller) is { } point)
             {
                 return point.Y;
             }
@@ -223,21 +235,16 @@ internal static partial class TranscriptScenarios
             return visual?.TranslatePoint(default, probe.Scroller)?.Y;
         }
 
-        /// <summary>
-        /// The index of the segment that hosts <paramref name="row"/>, which is what the list scrolls by. A tool row lives
-        /// inside its round's group, so the group has to be opened to find it.
-        /// </summary>
-        private static int SegmentIndexOf(TranscriptViewModel transcript, object row)
+        /// <summary>The flat row index of <paramref name="row"/> (or its owning <see cref="TurnBarViewModel"/> for a tool row).</summary>
+        private static int RowIndexOf(TranscriptViewModel transcript, object row)
         {
-            for (var i = 0; i < transcript.Segments.Count; i++)
+            for (var i = 0; i < transcript.Rows.Count; i++)
             {
-                foreach (var candidate in transcript.Segments[i].Rows)
+                var candidate = transcript.Rows[i];
+                if (ReferenceEquals(candidate, row)
+                    || (candidate is TurnBarViewModel bar && bar.Steps.Any(step => ReferenceEquals(step.Tool, row))))
                 {
-                    if (ReferenceEquals(candidate, row)
-                        || (candidate is TurnBarViewModel bar && bar.Steps.Any(step => ReferenceEquals(step.Tool, row))))
-                    {
-                        return i;
-                    }
+                    return i;
                 }
             }
 
@@ -246,18 +253,18 @@ internal static partial class TranscriptScenarios
 
         /// <summary>The realized container crossing the top edge: the thing the content anchor holds in place.</summary>
         private static object TopRow(Probe probe) =>
-            probe.List.GetRealizedContainers()
+            probe.GetRealizedContainers()
                 .Select(container => (Container: container, Top: ElementY(probe, container) ?? double.NaN))
                 .Where(pair => pair.Top <= 0 && pair.Top + pair.Container.Bounds.Height > 0)
                 .OrderByDescending(pair => pair.Top)
-                .Select(pair => probe.List.ItemFromContainer(pair.Container)!)
+                .Select(pair => probe.ItemFromContainer(pair.Container)!)
                 .FirstOrDefault()
             ?? throw new InvalidOperationException("nothing crosses the top edge");
 
         /// <summary>The band of the viewport no realized container covers, at the top (0 when the content starts at the edge).</summary>
         private static double TopGap(Probe probe)
         {
-            var tops = probe.List.GetRealizedContainers()
+            var tops = probe.GetRealizedContainers()
                 .Select(container => ElementY(probe, container) ?? double.NaN)
                 .Where(top => top is not double.NaN && top < probe.Scroller.Viewport.Height)
                 .ToList();
@@ -271,9 +278,6 @@ internal static partial class TranscriptScenarios
                 .SelectMany(control => control.GetSelfAndVisualDescendants().OfType<Button>())
                 .FirstOrDefault(button => button.IsEffectivelyVisible && match(button))
             ?? throw new InvalidOperationException($"no button for {row.GetType().Name} at y {RowY(probe, row)?.ToString("F0", CultureInfo.InvariantCulture) ?? "not realized"}");
-
-        private static double? SegmentY(Probe probe, TranscriptSegmentViewModel segment) =>
-            probe.List.ContainerFromItem(segment) is { } container ? ElementY(probe, container) : null;
 
         private static double? ButtonY(Probe probe, object row, Func<Button, bool> match) =>
             ButtonOf(probe, row, match) is { } button ? ElementY(probe, button) : null;
@@ -297,7 +301,7 @@ internal static partial class TranscriptScenarios
         /// <summary>Scrolls until <paramref name="row"/>'s top sits at <paramref name="y"/> on screen (clamped by the extent).</summary>
         private async Task PlaceAsync(Probe probe, object row, double y)
         {
-            probe.List.ScrollIntoView(SegmentIndexOf(probe.Transcript, row));
+            probe.ScrollIntoView(RowIndexOf(probe.Transcript, row));
             await FramesAsync(2).ConfigureAwait(true);
             for (var attempt = 0; attempt < 4; attempt++)
             {
@@ -319,8 +323,6 @@ internal static partial class TranscriptScenarios
             var topIndexBefore = probe.Transcript.FlatRows().IndexOf(topBefore);
             var offset = probe.Scroller.Offset.Y;
             var extent = probe.Scroller.Extent.Height;
-            var anchor = probe.Follower.Anchor;
-            var (corrections, restores, giveUps, busy) = (anchor.Corrections, anchor.Restores, anchor.GiveUps, anchor.Busy);
             probe.OffsetWrites = 0;
             var watchTime = System.Diagnostics.Stopwatch.StartNew();
             try
@@ -341,7 +343,7 @@ internal static partial class TranscriptScenarios
             var top = FirstVisibleRow(probe);
             var shown = $"top row #{topIndexBefore}->#{probe.Transcript.FlatRows().IndexOf(top)} (old top now #{probe.Transcript.FlatRows().IndexOf(topBefore)})";
             var firstDrift = before is { } b1 && afterFirst is { } a1 ? F(a1 - b1) : "lost";
-            return $"{label}: drift {drift} (first frame {firstDrift}, {F(firstFrame)} ms), {shown} (y {F(before ?? double.NaN)}->{F(after ?? double.NaN)}), offset {F(offset)}->{F(probe.Scroller.Offset.Y)}, extent {F(extent)}->{F(probe.Scroller.Extent.Height)}, offset writes {probe.OffsetWrites} (anchor {anchor.Corrections - corrections}, restores {anchor.Restores - restores}, give-ups {anchor.GiveUps - giveUps}, {F((anchor.Busy - busy).TotalMilliseconds)} ms in it)";
+            return $"{label}: drift {drift} (first frame {firstDrift}, {F(firstFrame)} ms), {shown} (y {F(before ?? double.NaN)}->{F(after ?? double.NaN)}), offset {F(offset)}->{F(probe.Scroller.Offset.Y)}, extent {F(extent)}->{F(probe.Scroller.Extent.Height)}, offset writes {probe.OffsetWrites}";
         }
 
         private static ToolRowViewModel Tool(TranscriptViewModel transcript, int turn, int index) =>
@@ -369,11 +371,11 @@ internal static partial class TranscriptScenarios
 
         /// <summary>The first row whose top is on screen, below <paramref name="from"/>.</summary>
         private static object FirstVisibleRow(Probe probe, double from = 0) =>
-            probe.List.GetRealizedContainers()
+            probe.GetRealizedContainers()
                 .Select(container => (Container: container, Y: container.TranslatePoint(default, probe.Scroller)?.Y ?? double.NaN))
                 .Where(pair => pair.Y >= from && pair.Y < probe.Scroller.Viewport.Height)
                 .OrderBy(pair => pair.Y)
-                .Select(pair => probe.List.ItemFromContainer(pair.Container)!)
+                .Select(pair => probe.ItemFromContainer(pair.Container)!)
                 .First();
 
         public Task<string> AnchorAsync(string name, bool pinned) =>
@@ -389,7 +391,7 @@ internal static partial class TranscriptScenarios
                 {
                     if (name != "follow-expand")
                     {
-                        probe.Follower.StopFollowing();
+                        probe.Follower?.StopFollowing();
                     }
 
                     return await RunAnchorCaseAsync(probe, name).ConfigureAwait(true);
@@ -408,25 +410,14 @@ internal static partial class TranscriptScenarios
             {
                 case "rows-above":
                 {
-                    // A 200-turn transcript read in the middle: six tool rows two turns above the screen open at once. Those
-                    // rows sit inside the realized range (everything else is recycled), so this is the path where the panel and
-                    // the content anchor have to agree on where the row crossing the top edge is while rows above it grow.
-                    var tool = Tool(transcript, 100, 0);
-                    await PlaceAsync(probe, tool, 40).ConfigureAwait(true);
-                    var top = probe.Transcript.Rounds.IndexOf(((TranscriptSegmentViewModel)TopRow(probe)).Round);
-                    if (top + 1 >= transcript.Rounds.Count)
-                    {
-                        top--;
-                    }
-
-                    // The round that crosses the top edge grows above the anchor row; the round after it is what a reader
-                    // below the growth must keep seeing where it was.
-                    var watched = transcript.Segments[transcript.Segments.IndexOfRound(top + 1)];
+                    // A 200-turn transcript read in the middle: the round right above the top edge opens its drawer inside the
+                    // realized overscan band, while the first row of round 101 remains visible below it with zero drift.
+                    var watched = transcript.Rounds[101].Rows[0];
+                    await PlaceAsync(probe, watched, 20).ConfigureAwait(true);
                     var extentBefore = probe.Scroller.Extent.Height;
-                    var report = await MeasureAsync(probe, "open 6 above", () => SegmentY(probe, watched), () =>
+                    var report = await MeasureAsync(probe, "open bar above", () => RowY(probe, watched), () =>
                     {
-                        // Six drawers below the watched segment: the growth the anchor has to ignore.
-                        foreach (var bar in Card(transcript, top).Blocks.OfType<TurnBarViewModel>().Take(6))
+                        foreach (var bar in Card(transcript, 100).Blocks.OfType<TurnBarViewModel>().Take(6))
                         {
                             bar.Select(0, 1);
                         }
@@ -434,7 +425,7 @@ internal static partial class TranscriptScenarios
                     if (probe.Scroller.Extent.Height < extentBefore + 20)
                     {
                         throw new InvalidOperationException(
-                            $"transcript.anchor.rows-above: opening six rows above the screen did not grow the extent ({F(extentBefore)} -> {F(probe.Scroller.Extent.Height)}): the rows are not realized, so nothing was measured. {report}");
+                            $"transcript.anchor.rows-above: opening rows above the screen did not grow the extent ({F(extentBefore)} -> {F(probe.Scroller.Extent.Height)}): the rows are not realized, so nothing was measured. {report}");
                     }
 
                     results.Add(report);
@@ -443,30 +434,28 @@ internal static partial class TranscriptScenarios
 
                 case "rapid":
                 {
-                    // Eleven presses on the same control inside a row, some within one frame. The row grows and shrinks under
-                    // the pointer, so the anchor has to be that control, not the row: it must end where it started.
-                    var thinking = transcript.Rounds[20].Rows.OfType<TurnThinkingViewModel>().Single();
-                    await PlaceAsync(probe, thinking, 300).ConfigureAwait(true);
+                    // Eleven rapid toggles on the same duration-bar row, some within one frame. The drawer grows and shrinks
+                    // below the bar, so the row and its bar must end right where they started.
+                    var bar = Card(transcript, 20).Blocks.OfType<TurnBarViewModel>().First();
+                    await PlaceAsync(probe, bar, 300).ConfigureAwait(true);
                     await FramesAsync(3).ConfigureAwait(true);
-                    Func<Button, bool> toggleMatch = button =>
-                        ReferenceEquals(button.DataContext, thinking) && button.Classes.Contains("link");
-                    var start = ButtonY(probe, thinking, toggleMatch)
-                                ?? throw new InvalidOperationException("transcript.anchor.rapid: the thinking row's toggle is not on screen");
+                    var start = RowY(probe, bar)
+                                ?? throw new InvalidOperationException("transcript.anchor.rapid: the bar row is not on screen");
                     probe.OffsetWrites = 0;
                     var worst = 0d;
                     for (var i = 0; i < 11; i++)
                     {
-                        Click(ButtonOf(probe, thinking, toggleMatch));
+                        bar.Select(0, 1);
                         if (i % 3 == 0)
                         {
                             await NextFrameAsync().ConfigureAwait(true);
-                            worst = Math.Max(worst, Math.Abs((ButtonY(probe, thinking, toggleMatch) ?? double.NaN) - start));
+                            worst = Math.Max(worst, Math.Abs((RowY(probe, bar) ?? double.NaN) - start));
                         }
                     }
 
                     await FramesAsync(3).ConfigureAwait(true);
-                    var end = ButtonY(probe, thinking, toggleMatch);
-                    results.Add($"drift {F((end ?? double.NaN) - start)} after 11 clicks, worst between frames {F(worst)}, offset writes {probe.OffsetWrites}");
+                    var end = RowY(probe, bar);
+                    results.Add($"drift {F((end ?? double.NaN) - start)} after 11 toggles, worst between frames {F(worst)}, offset writes {probe.OffsetWrites}");
                     break;
                 }
 
@@ -510,7 +499,7 @@ internal static partial class TranscriptScenarios
                     lastBar.Select(lastBar.Steps.Count - 1, 1);
                     await FramesAsync(4).ConfigureAwait(true);
                     var sv = probe.Scroller;
-                    results.Add($"following {probe.Follower.IsFollowing}, distance from bottom {F(sv.Extent.Height - sv.Viewport.Height - sv.Offset.Y)}");
+                    results.Add($"following {probe.Follower?.IsFollowing}, distance from bottom {F(sv.Extent.Height - sv.Viewport.Height - sv.Offset.Y)}");
                     break;
                 }
 

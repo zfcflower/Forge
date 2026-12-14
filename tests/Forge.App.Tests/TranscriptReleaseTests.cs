@@ -2,8 +2,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using Avalonia.Controls;
-using Avalonia.Controls.Templates;
-using Avalonia.Markup.Xaml.Templates;
 using Forge.Abstractions;
 using Forge.App.Changes;
 using Forge.App.Changes.Markdown;
@@ -67,13 +65,9 @@ public sealed class TranscriptReleaseTests
             card.Finish(TimeSpan.FromSeconds(1), null);
         }
 
-        var list = new TranscriptListBox
+        var list = new TranscriptListView
         {
-            ItemsSource = transcript.Segments,
-            ItemsPanel = new ItemsPanelTemplate
-            {
-                Content = new Func<IServiceProvider?, TemplateResult<Control>?>(_ => new TemplateResult<Control>(new TranscriptStackPanel(), new NameScope())),
-            },
+            ItemsSource = transcript.Rows,
         };
         window.Content = new Grid { Children = { list } };
         SharedUi.Settle(window);
@@ -112,13 +106,9 @@ public sealed class TranscriptReleaseTests
     private static WeakReference MountWithFollowerAndRemove(Window window, TranscriptViewModel transcript)
     {
         transcript.AddUserMessage("hello", At);
-        var list = new TranscriptListBox
+        var list = new TranscriptListView
         {
-            ItemsSource = transcript.Segments,
-            ItemsPanel = new ItemsPanelTemplate
-            {
-                Content = new Func<IServiceProvider?, TemplateResult<Control>?>(_ => new TemplateResult<Control>(new TranscriptStackPanel(), new NameScope())),
-            },
+            ItemsSource = transcript.Rows,
         };
         var host = new Grid { Children = { list } };
         var follower = TranscriptFollower.Attach(list);
