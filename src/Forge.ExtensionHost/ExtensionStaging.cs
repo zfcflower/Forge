@@ -193,7 +193,7 @@ internal static class ExtensionStaging
                     continue;
                 }
 
-                files[relative] = File.ReadAllText(file);
+                files[relative] = PluginManifestReader.ReadTextShared(file);
                 for (var slash = relative.LastIndexOf('/'); slash > 0; slash = relative.LastIndexOf('/', slash - 1))
                 {
                     directoriesWithFiles.Add(relative[..slash]);
@@ -243,7 +243,7 @@ internal static class ExtensionStaging
                 return exception.Message;
             }
 
-            if (!File.ReadAllBytes(Path.Combine(root, ManifestFileName)).AsSpan().SequenceEqual(rebuilt.ManifestJson))
+            if (!PluginManifestReader.ReadBytesShared(Path.Combine(root, ManifestFileName)).AsSpan().SequenceEqual(rebuilt.ManifestJson))
             {
                 return "manifest.json differs from the manifest the host generates for these files; the host owns that file.";
             }

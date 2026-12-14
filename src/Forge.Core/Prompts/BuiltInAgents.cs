@@ -26,7 +26,7 @@ public static class BuiltInAgents
         - Keep the report under 200 words.
         """,
         new ModelSettings("default", ThinkingEffort.Low),
-        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_log", "git_status", "web_search", "web_fetch", "run_code", "pin_context"]);
+        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_log", "git_status", "web_search", "web_fetch", "run_code"]);
 
     public static AgentDefinition Worker { get; } = new(
         "Worker",
@@ -41,7 +41,7 @@ public static class BuiltInAgents
         - Report the outcome, exact verification commands and results, and any remaining risk or assumption.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),
-        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "edit", "write", "copy", "move", "delete", "shell", "git_status", "git_diff", "spec_get", "spec_graph", "spec_validate", "web_search", "web_fetch", "run_code", "pin_context"]);
+        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "edit", "write", "copy", "move", "delete", "shell", "git_status", "git_log", "git_diff", "spec_get", "spec_graph", "spec_validate", "web_search", "web_fetch", "run_code"]);
 
     public static AgentDefinition Plan { get; } = new(
         "Plan",
@@ -56,7 +56,7 @@ public static class BuiltInAgents
         - Output the plan only: no edits, no code, no diffs.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),
-        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_log", "git_status", "spec_get", "spec_graph", "web_search", "web_fetch", "run_code", "pin_context"]);
+        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_log", "git_status", "spec_get", "spec_graph", "web_search", "web_fetch", "run_code"]);
 
     public static AgentDefinition Reviewer { get; } = new(
         "Reviewer",
@@ -86,7 +86,7 @@ public static class BuiltInAgents
         2. End with exactly one verdict line: `verdict: request changes` if any `blocking` or `major` finding exists, otherwise `verdict: approve`.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),
-        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_diff", "spec_get", "spec_graph", "run_code", "pin_context"]);
+        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_diff", "spec_get", "spec_graph", "run_code"]);
 
     public static IReadOnlyList<AgentDefinition> All { get; } = [Scout, Worker, Plan, Reviewer];
 }

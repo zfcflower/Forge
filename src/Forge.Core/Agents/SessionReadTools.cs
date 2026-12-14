@@ -267,7 +267,7 @@ public sealed class ReadSessionTool : ITool
                 "#", stored.Seq.ToString(CultureInfo.InvariantCulture), " ",
                 turn is { } number ? string.Concat("turn ", number.ToString(CultureInfo.InvariantCulture), " ") : string.Empty,
                 MessageJson.RoleName(stored.Message.Role), ": ",
-                MessageJson.ExtractFullText(stored.Message), "\n\n");
+                MessageJson.ExtractVisibleText(stored.Message), "\n\n");
             // Page on message boundaries: the first message is written whatever its size - one oversized message is still
             // readable, and the loop spills it to an artifact - while a second one is not added to it. The answer therefore
             // ends with a pointer, never with silently dropped text.

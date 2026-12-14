@@ -357,6 +357,45 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
     }
 
     [Fact]
+    public async Task Read_and_search_session_messages_omit_internal_thinking_blocks()
+    {
+        var sessions = TempDirectories.Sessions(directory);
+        var session = await CreateSessionAsync(sessions, "thinking excluded");
+        var message = new ChatMessage(
+            MessageRole.Assistant,
+            [
+                new ThinkingBlock("internal secret chain of thought"),
+                new TextBlock("visible assistant conclusion"),
+            ]);
+        var seq = await sessions.AppendAsync(session.Id, message, null, TestContext.Current.CancellationToken);
+
+        var readResult = await new ReadSessionTool(sessions, null, budgetChars: 16_000).InvokeAsync(
+            new ToolCall("read-msg", ReadSessionTool.Name, $$"""{"fromSeq":{{seq}},"toSeq":{{seq}}}"""),
+            new ToolContext(session.Id, directory),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(readResult.IsError, readResult.Content);
+        Assert.Contains("visible assistant conclusion", readResult.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("internal secret chain of thought", readResult.Content, StringComparison.Ordinal);
+
+        var searchTool = new SearchSessionTool(sessions, null);
+        var visibleHit = await searchTool.InvokeAsync(
+            new ToolCall("search-visible", SearchSessionTool.Name, """{"query":"conclusion"}"""),
+            new ToolContext(session.Id, directory),
+            TestContext.Current.CancellationToken);
+        var thinkingMiss = await searchTool.InvokeAsync(
+            new ToolCall("search-thinking", SearchSessionTool.Name, """{"query":"secret"}"""),
+            new ToolContext(session.Id, directory),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(visibleHit.IsError, visibleHit.Content);
+        Assert.Contains("visible assistant [conclusion]", visibleHit.Content, StringComparison.Ordinal);
+        Assert.False(thinkingMiss.IsError, thinkingMiss.Content);
+        Assert.DoesNotContain("internal secret chain of thought", thinkingMiss.Content, StringComparison.Ordinal);
+        Assert.Contains("No stored message matches 'secret'.", thinkingMiss.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_sub_agent_keeps_every_retrieval_tool_its_allow_list_does_not_name()
     {
         var sessions = TempDirectories.Sessions(directory);

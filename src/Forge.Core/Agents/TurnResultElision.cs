@@ -15,13 +15,13 @@ internal readonly record struct CollapsedRange(long From, long To, int Messages,
 /// the fold follows:
 /// <list type="number">
 /// <item><see cref="ApplyStale"/>: deterministically superseded old results and inputs move out first (a <c>read</c> whose
-/// file was later edited or re-read, a failed <c>shell</c> whose command was later re-run), skipping pinned seqs.</item>
+/// file was later edited or re-read, a failed <c>shell</c> whose command was later re-run).</item>
 /// <item><see cref="Apply"/>: every remaining old big tool result (or one with an image) becomes a compact summary header
 /// plus the call that reads it back, and every old big tool-call input (a long script, a whole file written) becomes a note
-/// naming the same call, skipping pinned seqs within budget.</item>
-/// <item><see cref="Collapse"/>: when that is not enough, the oldest unpinned part of the turn's exchange - its assistant and
-/// tool messages - becomes one note naming the seq range that reads it back. The user's own messages (the task, a steer, an
-/// interjection, a delivery) and pinned call+result pairs stay.</item>
+/// naming the same call.</item>
+/// <item><see cref="Collapse"/>: when that is not enough, the oldest part of the turn's exchange - its assistant and tool
+/// messages other than protected <c>ask_user</c>/plain-text exchanges - becomes one note naming the seq range that reads it back.
+/// The user's own messages (the task, a steer, an interjection, a delivery) stay.</item>
 /// </list>
 /// <para>The newest batches stay verbatim - they are what the model is working from: <see cref="Ladder"/> says how many, four
 /// first, then fewer only when the newest four alone are still over the line. Each step rewrites the request prefix from its
@@ -43,23 +43,17 @@ internal static class TurnResultElision
     /// <summary>A result or an input with less text than this costs less than its own note is worth.</summary>
     public const int MinElidedChars = 4_000;
 
-    /// <summary>Total characters of pinned messages exempted from in-turn elision and collapse.</summary>
-    public const int MaxPinnedExemptChars = TurnPins.MaxExemptChars;
-
     private const int MaxHeadChars = 160;
-    private const int ImageWeightChars = 6_400;
-    private const int FileWeightChars = 4_000;
 
     /// <summary>
     /// First-pass elision: replaces only deterministically superseded old big results and inputs before <paramref name="keep"/>
-    /// newest batches, skipping pinned seqs within budget. Returns null when nothing stale could be moved.
+    /// newest batches. Returns null when nothing stale could be moved.
     /// </summary>
     public static List<AgentMessage>? ApplyStale(
         IReadOnlyList<AgentMessage> history,
         int firstInFlight,
         int keep,
-        out int elidedCount,
-        IReadOnlySet<long>? pinnedSeqs = null)
+        out int elidedCount)
     {
         ArgumentNullException.ThrowIfNull(history);
         var start = Math.Max(0, firstInFlight);
@@ -77,21 +71,19 @@ internal static class TurnResultElision
             return null;
         }
 
-        return ApplyCore(history, start, kept, ResolvePinned(history, start, pinnedSeqs), staleCallIds, protectAskUser: true, out elidedCount);
+        return ApplyCore(history, start, kept, staleCallIds, protectAskUser: true, out elidedCount);
     }
 
     /// <summary>
     /// The history with the old big tool results and tool-call inputs of the turn in flight (everything from
     /// <paramref name="firstInFlight"/> on, but its newest <paramref name="keep"/> batches) replaced by notes, or null when
-    /// there was nothing to replace. Messages the store never numbered, <c>ask_user</c> exchanges when protected, and
-    /// messages pinned within budget, keep their text.
+    /// there was nothing to replace. Messages the store never numbered and <c>ask_user</c> exchanges when protected keep their text.
     /// </summary>
     public static List<AgentMessage>? Apply(
         IReadOnlyList<AgentMessage> history,
         int firstInFlight,
         int keep,
         out int elidedCount,
-        IReadOnlySet<long>? pinnedSeqs = null,
         bool protectAskUser = true)
     {
         ArgumentNullException.ThrowIfNull(history);
@@ -103,16 +95,16 @@ internal static class TurnResultElision
             return null;
         }
 
-        return ApplyCore(history, start, kept, ResolvePinned(history, start, pinnedSeqs), onlyCallIds: null, protectAskUser, out elidedCount);
+        return ApplyCore(history, start, kept, onlyCallIds: null, protectAskUser, out elidedCount);
     }
 
     /// <summary>
-    /// The history with the unpinned assistant and tool messages of the turn in flight that come before its newest
+    /// The history with the unprotected assistant and tool messages of the turn in flight that come before its newest
     /// <paramref name="keep"/> batches moved out, or null when there is nothing new to move (too few batches, or a message
     /// there the store never numbered). The cut ends right before the call that opened the oldest kept batch, so every call
-    /// still in the request keeps its result. Pinned call+result pairs, <c>ask_user</c> pairs, and text-only assistant
-    /// messages stay intact when protected. A turn carries one note however often it collapses: <paramref name="previous"/> is
-    /// what earlier collapses of it moved, and <paramref name="range"/> answers the whole of it, which the one note names.
+    /// still in the request keeps its result. <c>ask_user</c> pairs and text-only assistant messages stay intact when protected.
+    /// A turn carries one note however often it collapses: <paramref name="previous"/> is what earlier collapses of it moved,
+    /// and <paramref name="range"/> answers the whole of it, which the one note names.
     /// </summary>
     public static List<AgentMessage>? Collapse(
         IReadOnlyList<AgentMessage> history,
@@ -121,7 +113,6 @@ internal static class TurnResultElision
         CollapsedRange? previous,
         out CollapsedRange range,
         out int elidedCount,
-        IReadOnlySet<long>? pinnedSeqs = null,
         bool protectAskUser = true)
     {
         ArgumentNullException.ThrowIfNull(history);
@@ -129,14 +120,13 @@ internal static class TurnResultElision
         elidedCount = 0;
         var start = Math.Max(0, firstInFlight);
         var end = KeptFrom(history, firstInFlight, keep);
-        var effectivePinned = ResolvePinned(history, start, pinnedSeqs);
         var from = previous?.From ?? long.MaxValue;
         var to = previous?.To ?? 0;
         var moved = 0;
         for (var index = start; index < end; index++)
         {
             var held = history[index];
-            if (held.Message.Role == MessageRole.User || IsCollapseProtected(history, index, effectivePinned, protectAskUser))
+            if (held.Message.Role == MessageRole.User || IsCollapseProtected(history, index, protectAskUser))
             {
                 continue;
             }
@@ -170,7 +160,7 @@ internal static class TurnResultElision
         return Moved(
             history,
             (index, held) => index >= start && index < end
-                && !IsCollapseProtected(history, index, effectivePinned, protectAskUser)
+                && !IsCollapseProtected(history, index, protectAskUser)
                 && (held.Message.Role != MessageRole.User || (previous is not null && held.Seq <= 0)),
             range);
     }
@@ -184,11 +174,9 @@ internal static class TurnResultElision
     public static List<AgentMessage> Restore(
         List<AgentMessage> history,
         CollapsedRange range,
-        out CollapsedRange? reconciled,
-        IReadOnlySet<long>? pinnedSeqs = null)
+        out CollapsedRange? reconciled)
     {
         ArgumentNullException.ThrowIfNull(history);
-        var effectivePinned = ResolvePinned(history, 0, pinnedSeqs);
         bool Moves(int index, AgentMessage held)
         {
             if (held.Message.Role == MessageRole.User || held.Seq < range.From || held.Seq > range.To)
@@ -201,7 +189,7 @@ internal static class TurnResultElision
                 return true;
             }
 
-            return !IsCollapseProtected(history, index, effectivePinned, protectAskUser: true);
+            return !IsCollapseProtected(history, index, protectAskUser: true);
         }
 
         var minMovedSeq = long.MaxValue;
@@ -254,7 +242,6 @@ internal static class TurnResultElision
         IReadOnlyList<AgentMessage> history,
         int start,
         int kept,
-        HashSet<long>? effectivePinned,
         HashSet<string>? onlyCallIds,
         bool protectAskUser,
         out int elidedCount)
@@ -264,7 +251,7 @@ internal static class TurnResultElision
         for (var index = start; index < kept; index++)
         {
             var held = history[index];
-            if (held.Seq <= 0 || (effectivePinned is not null && effectivePinned.Contains(held.Seq)))
+            if (held.Seq <= 0)
             {
                 continue;
             }
@@ -295,92 +282,27 @@ internal static class TurnResultElision
         return null;
     }
 
-    /// <summary>
-    /// Resolves which pinned seqs fit inside <see cref="MaxPinnedExemptChars"/>, walking newest-first so more recent pins
-    /// take priority when the total pinned payload exceeds the cap.
-    /// </summary>
-    private static HashSet<long>? ResolvePinned(IReadOnlyList<AgentMessage> history, int start, IReadOnlySet<long>? pinnedSeqs)
-    {
-        if (pinnedSeqs is null || pinnedSeqs.Count == 0)
-        {
-            return null;
-        }
-
-        HashSet<long>? effective = null;
-        var used = 0;
-        for (var index = history.Count - 1; index >= start; index--)
-        {
-            var held = history[index];
-            if (held.Seq <= 0 || held.Message.Role == MessageRole.User || !pinnedSeqs.Contains(held.Seq))
-            {
-                continue;
-            }
-
-            var chars = MessageChars(held.Message);
-            if (used + chars > MaxPinnedExemptChars)
-            {
-                continue;
-            }
-
-            used += chars;
-            (effective ??= []).Add(held.Seq);
-        }
-
-        return effective;
-    }
-
     private static bool IsCollapseProtected(
         IReadOnlyList<AgentMessage> history,
         int index,
-        HashSet<long>? effectivePinned,
         bool protectAskUser)
     {
+        if (!protectAskUser)
+        {
+            return false;
+        }
+
         var held = history[index];
-        if (protectAskUser && held.Message.Role == MessageRole.Assistant
+        if (held.Message.Role == MessageRole.Assistant
             && (ContainsAskUserCall(held.Message) || !ContainsToolCall(held.Message)))
         {
             return true;
         }
 
-        if (protectAskUser && held.Message.Role == MessageRole.Tool
+        return held.Message.Role == MessageRole.Tool
             && index > 0
             && history[index - 1].Message.Role == MessageRole.Assistant
-            && ContainsAskUserCall(history[index - 1].Message))
-        {
-            return true;
-        }
-
-        if (effectivePinned is null)
-        {
-            return false;
-        }
-
-        if (held.Seq > 0 && effectivePinned.Contains(held.Seq))
-        {
-            return true;
-        }
-
-        // Keep the paired assistant call whenever its tool result is pinned, and vice versa, so tool_use/tool_result pairing
-        // always stays legal for every provider.
-        if (held.Message.Role == MessageRole.Assistant
-            && index + 1 < history.Count
-            && history[index + 1].Message.Role == MessageRole.Tool
-            && history[index + 1].Seq > 0
-            && effectivePinned.Contains(history[index + 1].Seq))
-        {
-            return true;
-        }
-
-        if (held.Message.Role == MessageRole.Tool
-            && index > 0
-            && history[index - 1].Message.Role == MessageRole.Assistant
-            && history[index - 1].Seq > 0
-            && effectivePinned.Contains(history[index - 1].Seq))
-        {
-            return true;
-        }
-
-        return false;
+            && ContainsAskUserCall(history[index - 1].Message);
     }
 
     private static bool ContainsAskUserCall(ChatMessage message)
@@ -407,25 +329,6 @@ internal static class TurnResultElision
         }
 
         return false;
-    }
-
-    private static int MessageChars(ChatMessage message)
-    {
-        var total = 0;
-        foreach (var block in message.Content)
-        {
-            total += block switch
-            {
-                TextBlock text => text.Text.Length,
-                ToolCallBlock call => call.ArgumentsJson.Length,
-                ToolResultBlock result => result.Text.Length + (result.HasImages ? ImageWeightChars : 0),
-                ImageBlock => ImageWeightChars,
-                FileBlock => FileWeightChars,
-                _ => 0,
-            };
-        }
-
-        return total;
     }
 
     /// <summary>

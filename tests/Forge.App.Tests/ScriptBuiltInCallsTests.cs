@@ -343,7 +343,7 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Contains("False|'url' must be an absolute http or https URL.", result.Content, StringComparison.Ordinal);
         Assert.Contains("False|spec_get needs exactly one of 'id' or 'path'.", result.Content, StringComparison.Ordinal);
         Assert.Contains("False|'line' must be at least 1.", result.Content, StringComparison.Ordinal);
-        Assert.Contains("False|Unknown tool 'read'.", result.Content, StringComparison.Ordinal);
+        Assert.Contains("False|Tool 'read' is not available to this agent. Available here: echo.", result.Content, StringComparison.Ordinal);
     }
 
     // forge-script-runtime/R8
@@ -363,6 +363,32 @@ public sealed class ScriptBuiltInCallsTests
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal("[--- result ---]\nTrue:read ok|False:file missing|False:True", result.Content);
+    }
+
+    // forge-script-runtime/R8
+    [Fact]
+    public async Task Tools_WhenAll_also_awaits_Task_of_string_batches_for_one_line_helpers()
+    {
+        var result = await RunAsync(
+            """
+            var paths = new[] { "a.cs", "b.cs" };
+            var byParams = await Tools.WhenAll(Read("a.cs"), Read("b.cs"));
+            var byEnumerable = await Tools.WhenAll(paths.Select(p => Read(p)));
+            return $"{byParams[0]}|{byParams[1]}|{byEnumerable.Length}";
+            """,
+            new PartialFailHost(),
+            [Declared("read")]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("[--- result ---]\nread ok|read ok|2", result.Content);
+
+        var description = RunCodeDescription.Build(new RunCodeProxyOptions(), new CodeExecutionOptions());
+        Assert.Contains("Task<string>", description, StringComparison.Ordinal);
+        Assert.Contains("ValueTask<ToolResult<string>>", description, StringComparison.Ordinal);
+        Assert.Contains("no `await`", description, StringComparison.Ordinal);
+        var helperAt = description.IndexOf("Task<string> Read(...)", StringComparison.Ordinal);
+        var requestAt = description.IndexOf("new ReadRequest(", StringComparison.Ordinal);
+        Assert.True(helperAt >= 0 && requestAt > helperAt, "Default built-in helpers must appear ahead of *Request batches.");
     }
 
     private sealed class PartialFailHost : IHostFacade
@@ -488,6 +514,37 @@ public sealed class ScriptBuiltInCallsTests
             + "Unknown tool 'git_diff'. Scripts cannot call the harness's own tools (session, agent tree, code mode itself, retrieval, `git_diff`, git write tools, review comments, extension authoring): call those directly instead. Available here: echo.\n"
             + "---\n"
             + "Unknown tool 'read_session'. Scripts cannot call the harness's own tools (session, agent tree, code mode itself, retrieval, `git_diff`, git write tools, review comments, extension authoring): call those directly instead. Available here: echo.",
+            result.Content);
+    }
+
+    [Fact]
+    public async Task Calling_or_describing_unheld_built_in_tool_states_availability_instead_of_harness_refusal()
+    {
+        var result = await RunAsync(
+            """
+            var called = (await Tools.Call(new ShellRequest("echo hi"))).Error ?? "ok";
+            string described;
+            try
+            {
+                Tools.Describe("shell");
+                described = "no refusal";
+            }
+            catch (ToolCallException refusal)
+            {
+                described = refusal.Message;
+            }
+
+            return called + "\n---\n" + described;
+            """,
+            new RecordingHost(),
+            [Declared("echo")]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(
+            "[--- result ---]\n"
+            + "Tool 'shell' is not available to this agent. Available here: echo.\n"
+            + "---\n"
+            + "Tool 'shell' is not available to this agent. Available here: echo.",
             result.Content);
     }
 

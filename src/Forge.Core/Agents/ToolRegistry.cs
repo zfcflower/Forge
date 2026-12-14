@@ -161,10 +161,6 @@ public sealed class ToolRegistry : IToolRegistry
             }
 
             allowed.UnionWith(retrieval);
-            // Every agent names itself: like the retrieval tools, this one is allow-list-proof. A child's own label for what it is
-            // doing is what its tab, its tree row and the finished menu read, so a definition's list narrows the work and never
-            // the name it reports under.
-            allowed.Add(SetTitleTool.Name);
             if (leaf)
             {
                 // An allow-list may name a search tool; a leaf does not get it either way. The rule is about the tree's shape, not
@@ -179,9 +175,9 @@ public sealed class ToolRegistry : IToolRegistry
             if (isRoot)
             {
                 // The root commits through the same tool, over its own turns' paths; it holds no checklist of its own to ride
-                // with it. Like the retrieval tools this is allow-list-proof: the root is always the session in front of the
-                // user with a worktree to commit into, so a list that names other tools narrows the work, not the commit.
+                // with it, and names its own conversation tab through `set_title`. Like the retrieval tools these are allow-list-proof.
                 allowed.Add(GitToolNames.Commit);
+                allowed.Add(SetTitleTool.Name);
             }
 
             foreach (var tool in Tools)
@@ -282,12 +278,12 @@ public sealed class ToolRegistry : IToolRegistry
     ];
 
     /// <summary>
-    /// Tools only the holders of a conversation may be offered, allow-list included: <c>ask_user</c> blocks its turn until a person
-    /// answers, and a model-spawned child has nobody in front of the window - it reports the blocker to its caller instead. The
-    /// root's own turn and the sessions the user drives are the two that ask, the same two that deliver.
+    /// Tools only the holders of a user-facing conversation may be offered, allow-list included: <c>ask_user</c> blocks its turn
+    /// until a person answers, and <c>set_title</c> names a user tab; a short-lived model-spawned child has nobody in front of
+    /// the window and keeps its kind/task label without spending a tool call or dynamic naming nudge.
     /// </summary>
     private static bool IsConversationTool(string name) =>
-        string.Equals(name, AskUserTool.Name, StringComparison.Ordinal);
+        name is AskUserTool.Name or SetTitleTool.Name;
 
     /// <summary>
     /// <c>git_commit</c> commits only the calling session's own turns' paths, so it belongs to the sessions that own their work:

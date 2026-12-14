@@ -127,6 +127,9 @@ public static class SessionReplies
     /// <summary>What a background child's receipt calls the task it was given: the same <c>read_session</c> call.</summary>
     public const string TaskMark = " · 任务: ";
 
+    /// <summary>Prefix of the trailing reusability hint appended to eligible background child receipts.</summary>
+    public const string ReusableMark = " · 可复用(";
+
     public static string Build(
         string dispatchId,
         string fromSession,
@@ -200,7 +203,8 @@ public static class SessionReplies
         string? reason,
         long promptSeq,
         string report,
-        string? artifactId = null)
+        string? artifactId = null,
+        bool reusable = false)
     {
         report = Defused(report);
         var text = new System.Text.StringBuilder(128 + Math.Min(report.Length, ReportCharLimit));
@@ -212,6 +216,12 @@ public static class SessionReplies
 
         text.Append(StatusMark).Append(StatusText(status, reason));
         AppendPrompt(text, TaskMark, promptSeq);
+        if (reusable && !string.IsNullOrWhiteSpace(agentId))
+        {
+            // Keep the full agentId untruncated: custom agent kinds can exceed 32 chars and callers pass resumeId verbatim.
+            text.Append(ReusableMark).Append("resumeId:").Append(Label(Defused(agentId), limit: null)).Append(')');
+        }
+
         text.Append(HarnessMarkers.ReminderEnd).Append('\n').Append("报告: ");
         var store = string.IsNullOrWhiteSpace(artifactId) ? null : Label(artifactId, 80);
         var fitted = AppendCapped(text, report);
@@ -287,10 +297,10 @@ public static class SessionReplies
     /// </summary>
     private static string Defused(string text) => HarnessMarkers.Defuse(text);
 
-    /// <summary>One line, no runs of whitespace, at most <paramref name="limit"/> characters; longer input ends in “…”.</summary>
-    private static string Label(string value, int limit = 60)
+    /// <summary>One line, no runs of whitespace, optionally capped at <paramref name="limit"/> characters with trailing “…”.</summary>
+    private static string Label(string value, int? limit = 60)
     {
-        var text = new System.Text.StringBuilder(Math.Min(value.Length + 1, limit + 1));
+        var text = new System.Text.StringBuilder(limit is { } max ? Math.Min(value.Length, max) + 1 : value.Length);
         var pendingSpace = false;
         foreach (var c in value)
         {
@@ -300,7 +310,7 @@ public static class SessionReplies
                 continue;
             }
 
-            if (text.Length >= limit)
+            if (limit is { } cap && text.Length >= cap)
             {
                 return text.Append('…').ToString();
             }

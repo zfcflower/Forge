@@ -105,7 +105,7 @@ public sealed class TurnLedgerEvidenceTests : IDisposable
             + "  note JWT: use RS256\tkey\n"
             + "Scope: (discussion requested, reason: the user needs more context) explain rotation"
             + AskUserTool.DiscussionInstruction;
-        var longAnswer = "Mode: Custom\nDetails: " + new string('a', 260);
+        var longAnswer = "Mode: Custom\nDetails: " + new string('a', 560);
         var declinedWithNote = new ToolResultBlock(
             "q3",
             [new TextBlock(AskUserTool.DeclinedText), new TextBlock(HarnessMarkers.Reminder("10m elapsed"))]);
@@ -142,7 +142,7 @@ public sealed class TurnLedgerEvidenceTests : IDisposable
             messages[0]);
         Assert.Equal(new TurnMessage(15, "keep both routes"), messages[1]);
         Assert.Equal(
-            new TurnMessage(23, "ask_user: Mode: Custom; Details: " + new string('a', 167) + "…"),
+            new TurnMessage(23, "ask_user: Mode: Custom; Details: " + new string('a', 467) + "…"),
             messages[2]);
         Assert.Equal(new TurnMessage(25, "ask_user: Confirm: Yes"), messages[3]);
     }
@@ -187,5 +187,117 @@ public sealed class TurnLedgerEvidenceTests : IDisposable
         var result = await ReadResultAsync("plain.md");
 
         Assert.Equal([], SpecsOf(result));
+    }
+
+    [Fact]
+    public void Session_receipt_previews_strip_system_reminder_boilerplate_and_keep_report_text()
+    {
+        var childReport = SessionReplies.BuildChildReport(
+            "Scout",
+            "Scout-1",
+            SessionReplyStatus.Completed,
+            reason: null,
+            promptSeq: 12,
+            report: "Found 5 spec files with valid ids.");
+        var sessionReply = SessionReplies.Build(
+            dispatchId: "4",
+            fromSession: "WorkerTab",
+            status: SessionReplyStatus.Completed,
+            reason: null,
+            promptSeq: 18,
+            report: "All unit tests passed without warnings.");
+
+        var held = new List<AgentMessage>
+        {
+            new(ChatMessage.User("opening prompt"), 10),
+            new(ChatMessage.User(childReport), 11),
+            new(ChatMessage.User(sessionReply), 12),
+        };
+
+        var messages = TurnLedgerEvidence.UserMessages(held, fromSeq: 10, openingSeq: 10);
+
+        Assert.Equal(2, messages.Count);
+        Assert.Equal("子 Agent Scout (Scout-1) · 状态:完成: Found 5 spec files with valid ids.", messages[0].Text);
+        Assert.Equal("#4 · 来自 WorkerTab · 状态:完成: All unit tests passed without warnings.", messages[1].Text);
+        Assert.DoesNotContain("<system-reminder>", messages[0].Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("read_session", messages[1].Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Ask_user_summary_pairs_question_text_and_chosen_option_descriptions_with_answers()
+    {
+        const string askArgs = """
+            {"questions":[
+              {"id":"q1","header":"Auth","question":"Which authentication scheme?","about":"Decides login flow","options":[
+                {"label":"JWT","description":"Stateless signed tokens"},
+                {"label":"Session","description":"Server-side cookie store"}
+              ]},
+              {"id":"q2","header":"Targets","question":"Which clients to support?","about":"Decides SDK packaging","multiSelect":true,"options":[
+                {"label":"Web","description":"Browser SPA"},
+                {"label":"CLI","description":"Terminal binary"}
+              ]},
+              {"id":"q3","header":"Notes","question":"Any extra constraints?","about":"Checks roll-out rules","options":[
+                {"label":"None","description":"No special constraints"},
+                {"label":"Strict"}
+              ]}
+            ]}
+            """;
+        const string askResult =
+            "Auth: JWT\n"
+            + "  note JWT: use RS256\n"
+            + "Targets: Web, CLI; other: Mobile\n"
+            + "Notes: (discussion requested, reason: the user needs more context) clarify SLA"
+            + AskUserTool.DiscussionInstruction;
+
+        var held = new List<AgentMessage>
+        {
+            new(ChatMessage.User("configure auth and packaging"), 10),
+            new(new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("q1", AskUserTool.Name, askArgs)]), 11),
+            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("q1", askResult)]), 12),
+        };
+
+        var messages = TurnLedgerEvidence.UserMessages(held, fromSeq: 10, openingSeq: 10);
+
+        var only = Assert.Single(messages);
+        Assert.Equal(12, only.Seq);
+        Assert.Equal(
+            "ask_user: Auth (Which authentication scheme?): JWT (Stateless signed tokens); "
+            + "note JWT: use RS256; "
+            + "Targets (Which clients to support?): Web (Browser SPA), CLI (Terminal binary); other: Mobile; "
+            + "Notes (Any extra constraints?): (discussion requested, reason: the user needs more context) clarify SLA",
+            only.Text);
+    }
+
+    [Fact]
+    public void Preview_strips_reusable_suffix_when_prompt_seq_is_absent_and_ask_user_handles_colons_and_commas()
+    {
+        var receiptText = SessionReplies.BuildChildReport("Worker", "Worker-3", SessionReplyStatus.Completed, null, 0, "actual finding body", reusable: true);
+        var previewMsg = Assert.Single(TurnLedgerEvidence.UserMessages(
+            [new(ChatMessage.User("start"), 1), new(ChatMessage.User(receiptText), 2)],
+            fromSeq: 1,
+            openingSeq: 1));
+        Assert.Contains("actual finding body", previewMsg.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("可复用", previewMsg.Text, StringComparison.Ordinal);
+
+        const string askArgs = """
+            {"questions":[
+              {"id":"q1","header":"API: Auth","question":"Which protocol?","about":"Protocol choice","multiSelect":true,"options":[
+                {"label":"Fast, Local","description":"In-process IPC"},
+                {"label":"Slow, Remote","description":"HTTP over TLS"}
+              ]}
+            ]}
+            """;
+        const string askResult = "API: Auth: Fast, Local, Slow, Remote";
+        var held = new List<AgentMessage>
+        {
+            new(ChatMessage.User("pick protocol"), 1),
+            new(new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("q1", AskUserTool.Name, askArgs)]), 2),
+            new(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("q1", askResult)]), 3),
+        };
+
+        var only = Assert.Single(TurnLedgerEvidence.UserMessages(held, fromSeq: 1, openingSeq: 1));
+        Assert.Equal(
+            "ask_user: API: Auth (Which protocol?): Fast, Local (In-process IPC), Slow, Remote (HTTP over TLS)",
+            only.Text);
     }
 }

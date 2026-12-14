@@ -624,6 +624,162 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
+    public async Task Find_symbol_strips_node_stack_traces_and_guides_when_no_project_is_loaded()
+    {
+        using var noProjectServer = new FakeLspServer
+        {
+            WorkspaceSymbolsError =
+                "Error processing request. No Project.\n"
+                + "Error: No Project.\n"
+                + "    at IpcIOSession.getFileAndProjectWorker (/node_modules/typescript/lib/tsserver.js:123:45)",
+        };
+        var (noProjectTools, _, noProjectPool) = await StartAsync(noProjectServer);
+        await using var _ = noProjectPool;
+
+        var noProject = await Tool(noProjectTools, "find_symbol").InvokeAsync(
+            new ToolCall("call", "find_symbol", """{"query":"Foo"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(noProject.IsError);
+        Assert.Contains("has no loaded project for 'Foo'", noProject.Content, StringComparison.Ordinal);
+        Assert.Contains("file_outline", noProject.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("IpcIOSession", noProject.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("tsserver.js", noProject.Content, StringComparison.Ordinal);
+
+        // Error: TypeScript/Node servers prepend `<syntax>` and a generic wrapper header before the real diagnostic line.
+        using var tsWrapperNoProjectServer = new FakeLspServer
+        {
+            WorkspaceSymbolsError =
+                "<syntax> TypeScript Server Error (6.0.3)\n"
+                + "No Project.\n"
+                + "    at IpcIOSession.getFileAndProjectWorker (/node_modules/typescript/lib/tsserver.js:123:45)",
+        };
+        var (tsNoProjTools, _, tsNoProjPool) = await StartAsync(tsWrapperNoProjectServer);
+        await using var ___ = tsNoProjPool;
+
+        var tsNoProj = await Tool(tsNoProjTools, "find_symbol").InvokeAsync(
+            new ToolCall("call", "find_symbol", """{"query":"Baz"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(tsNoProj.IsError);
+        Assert.Contains("has no loaded project for 'Baz'", tsNoProj.Content, StringComparison.Ordinal);
+        Assert.Contains("`grep`", tsNoProj.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("<syntax>", tsNoProj.Content, StringComparison.Ordinal);
+
+        using var genericErrorServer = new FakeLspServer
+        {
+            WorkspaceSymbolsError =
+                "<syntax> TypeScript Server Error (6.0.3)\n"
+                + "Cannot resolve symbol at line 12  at Handler.handle (/app/server.js:9:1)\n"
+                + "    at Server.onRequest (/app/server.js:42:3)",
+        };
+        var (genericTools, _, genericPool) = await StartAsync(genericErrorServer);
+        await using var __ = genericPool;
+
+        var generic = await Tool(genericTools, "find_symbol").InvokeAsync(
+            new ToolCall("call", "find_symbol", """{"query":"Bar"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(generic.IsError);
+        Assert.Equal("the language server did not answer for 'Bar': Cannot resolve symbol at line 12", generic.Content);
+    }
+
+    // forge-app-agents/R9
+    [Fact]
+    public async Task Find_symbol_prefers_active_session_or_workspace_manifest_before_id_order()
+    {
+        // Active session takes priority over lexicographically earlier `csharp` even with an empty workspace.
+        using var csharpActiveTest = new FakeLspServer();
+        using var tsActiveTest = new FakeLspServer();
+        var (tools1, pool1) = await StartTwoLanguagesAsync(csharpActiveTest, tsActiveTest);
+        await using (pool1)
+        {
+            var registry = await pool1.GetRegistryAsync(workspace, TestContext.Current.CancellationToken);
+            var tsLang = registry.Languages.First(l => l.Id == "typescript");
+            Assert.NotNull(await pool1.GetSessionAsync(tsLang, workspace, TestContext.Current.CancellationToken));
+
+            var res1 = await Tool(tools1, "find_symbol").InvokeAsync(
+                new ToolCall("call", "find_symbol", """{"query":"Sym"}"""),
+                Context(workspace),
+                TestContext.Current.CancellationToken);
+
+            Assert.False(res1.IsError, res1.Content);
+            Assert.Contains(tsActiveTest.Requests, r => r.Method == "workspace/symbol");
+            Assert.DoesNotContain(csharpActiveTest.Requests, r => r.Method == "initialize");
+        }
+
+        // In a fresh JS-only workspace (`package.json` + `.js`, no `.csproj`), `javascript` is picked ahead of `csharp` and `typescript`.
+        Make("package.json", """{"name":"sample"}""");
+        Make("_export.js", "function sayHi() {}\n");
+        var home = TempDirectories.Create("forge-code-intel-js-");
+        try
+        {
+            var config = Path.Combine(home, LanguageRegistry.ConfigFileName);
+            await File.WriteAllTextAsync(
+                config,
+                """{"csharp":{"server":{"command":"fake-csharp","args":["--stdio"]}},"javascript":{"server":{"command":"fake-js","args":["--stdio"]}},"typescript":{"server":{"command":"fake-ts","args":["--stdio"]}}}""",
+                TestContext.Current.CancellationToken);
+            var jsRegistry = await LanguageRegistry.LoadAsync(null, config, TestContext.Current.CancellationToken);
+            using var csharp = new FakeLspServer();
+            using var js = new FakeLspServer();
+            using var ts = new FakeLspServer();
+            await using var pool2 = new LanguageSessionPool(jsRegistry, new LanguageSessionPoolOptions
+            {
+                ProcessFactory = (launch, _) => launch.Command switch
+                {
+                    "fake-js" => new FakeProcess(js, launch.Command),
+                    "fake-ts" => new FakeProcess(ts, launch.Command),
+                    _ => new FakeProcess(csharp, launch.Command),
+                },
+            });
+            var tools2 = CodeIntelligenceTools.Create(pool2, () => ToolOptions.Default);
+
+            var res2 = await Tool(tools2, "find_symbol").InvokeAsync(
+                new ToolCall("call", "find_symbol", """{"query":"sayHi"}"""),
+                Context(workspace),
+                TestContext.Current.CancellationToken);
+
+            Assert.False(res2.IsError, res2.Content);
+            Assert.Contains(js.Requests, r => r.Method == "workspace/symbol");
+            Assert.DoesNotContain(csharp.Requests, r => r.Method == "initialize");
+            Assert.DoesNotContain(ts.Requests, r => r.Method == "initialize");
+
+            // Adding `tsconfig.base.json` (no tsconfig.json or root .ts) switches priority to `typescript`.
+            Make("tsconfig.base.json", "{}");
+            using var ts2Server = new FakeLspServer();
+            using var js2Server = new FakeLspServer();
+            using var cs2Server = new FakeLspServer();
+            await using var pool3 = new LanguageSessionPool(jsRegistry, new LanguageSessionPoolOptions
+            {
+                ProcessFactory = (launch, _) => launch.Command switch
+                {
+                    "fake-js" => new FakeProcess(js2Server, launch.Command),
+                    "fake-ts" => new FakeProcess(ts2Server, launch.Command),
+                    _ => new FakeProcess(cs2Server, launch.Command),
+                },
+            });
+            var tools3 = CodeIntelligenceTools.Create(pool3, () => ToolOptions.Default);
+
+            var res3 = await Tool(tools3, "find_symbol").InvokeAsync(
+                new ToolCall("call", "find_symbol", """{"query":"sayHi"}"""),
+                Context(workspace),
+                TestContext.Current.CancellationToken);
+
+            Assert.False(res3.IsError, res3.Content);
+            Assert.Contains(ts2Server.Requests, r => r.Method == "workspace/symbol");
+            Assert.DoesNotContain(js2Server.Requests, r => r.Method == "initialize");
+            Assert.DoesNotContain(cs2Server.Requests, r => r.Method == "initialize");
+        }
+        finally
+        {
+            TempDirectories.Delete(home);
+        }
+    }
+
+    [Fact]
     public async Task Find_references_says_the_declaration_was_included_when_the_answer_is_empty()
     {
         // The request carries includeDeclaration: true, so an empty answer must not claim that "a symbol that is only declared
@@ -1048,6 +1204,8 @@ public sealed class CodeIntelligenceToolTests : IDisposable
 
         public string WorkspaceSymbols { get; init; } = "[]";
 
+        public string? WorkspaceSymbolsError { get; init; }
+
         /// <summary>The <c>textDocument/references</c> result, in whatever order the server chose.</summary>
         public string References { get; init; } = "[]";
 
@@ -1130,6 +1288,13 @@ public sealed class CodeIntelligenceToolTests : IDisposable
                         if (!message.TryGetProperty("id", out var id))
                         {
                             // A notification: these tools send opens, changes and closes, and none of them is answered.
+                            continue;
+                        }
+
+                        if (method == "workspace/symbol" && WorkspaceSymbolsError is { } symbolError)
+                        {
+                            var encoded = JsonSerializer.Serialize(symbolError);
+                            await WriteAsync($$$"""{"jsonrpc":"2.0","id":{{{id.GetRawText()}}},"error":{"code":-32603,"message":{{{encoded}}}}}""");
                             continue;
                         }
 

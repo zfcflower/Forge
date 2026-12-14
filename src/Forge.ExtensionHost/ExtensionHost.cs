@@ -33,6 +33,7 @@ public sealed partial class ExtensionHost : IAsyncDisposable
     private readonly List<PluginIssue> issues = [];
     private readonly Lock sync = new();
     private readonly SemaphoreSlim refreshGate = new(1, 1);
+    private readonly ReaderWriterLockSlim manifestIoLock = new();
     private readonly HostCleanupReport cleanup = new();
     private readonly RootWaitGraph waits = new();
     private readonly ScriptCodeCompiler scriptCompiler = new();
@@ -650,7 +651,7 @@ public sealed partial class ExtensionHost : IAsyncDisposable
         // or executes plugin code and never invents current content hashes. The record is left untouched, so a refresh can
         // re-derive the hashes and the user re-approves explicitly; status never grants.
         var error = FirstIssueMessage(entry) ??
-            (ManifestChangedOnDisk(entry)
+            (ManifestChangedOnDiskGuarded(entry)
                 ? $"the manifest of {entry.Id} {entry.Version} changed on disk since discovery; refresh before "
                   + "approving or running it (the hashes reported here are the discovery snapshot, not the disk)"
                 : record is not null && record.Status != PluginStatus.Draft && !decision.IsAllowed
@@ -911,6 +912,27 @@ public sealed partial class ExtensionHost : IAsyncDisposable
     /// reordering of the same declarations changes nothing an approval covers.
     /// </para>
     /// </summary>
+    private bool ManifestChangedOnDiskGuarded(PluginEntry entry)
+    {
+        manifestIoLock.EnterReadLock();
+        try
+        {
+            lock (sync)
+            {
+                if (!plugins.TryGetValue(entry.Id, out var current) || !ReferenceEquals(current, entry))
+                {
+                    return false;
+                }
+            }
+
+            return ManifestChangedOnDisk(entry);
+        }
+        finally
+        {
+            manifestIoLock.ExitReadLock();
+        }
+    }
+
     private static bool ManifestChangedOnDisk(PluginEntry entry)
     {
         if (!PluginManifestReader.TryRead(entry.Directory, out var onDisk, out _, out _))
@@ -1920,6 +1942,7 @@ public sealed partial class ExtensionHost : IAsyncDisposable
         }
 
         approvals.Dispose();
+        manifestIoLock.Dispose();
     }
 
     /// <summary>Bound on waiting for the executions a revoke just killed to unwind before it returns.</summary>

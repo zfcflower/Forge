@@ -492,7 +492,7 @@ internal sealed class PluginCatalog
             throw new FileNotFoundException($"workflow document '{path}' does not exist", path);
         }
 
-        var bytes = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
+        var bytes = await PluginManifestReader.ReadBytesSharedAsync(path, ct).ConfigureAwait(false);
         return new WorkflowDocument(StripBom(Encoding.UTF8.GetString(bytes)), bytes);
     }
 
@@ -604,7 +604,7 @@ internal sealed class PluginCatalog
         foreach (var file in files)
         {
             ct.ThrowIfCancellationRequested();
-            var bytes = await File.ReadAllBytesAsync(file, ct).ConfigureAwait(false);
+            var bytes = await PluginManifestReader.ReadBytesSharedAsync(file, ct).ConfigureAwait(false);
             digests[Path.GetRelativePath(directory, file).Replace('\\', '/')] = Convert.ToHexStringLower(SHA256.HashData(bytes));
         }
 
@@ -615,7 +615,7 @@ internal sealed class PluginCatalog
     {
         if (entry.ContentPath is { } path)
         {
-            return Hashing.SourceHash(StripBom(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false)));
+            return Hashing.SourceHash(StripBom(await PluginManifestReader.ReadTextSharedAsync(path, ct).ConfigureAwait(false)));
         }
 
         return Hashing.SourceHash(entry.InlineSource ?? string.Empty);
@@ -637,7 +637,7 @@ internal sealed class PluginCatalog
             var info = new FileInfo(candidate);
             if (info.Length <= MaxSourceBytes)
             {
-                text = StripBom(File.ReadAllText(candidate));
+                text = StripBom(PluginManifestReader.ReadTextShared(candidate));
                 path = Path.GetFullPath(candidate);
                 return true;
             }

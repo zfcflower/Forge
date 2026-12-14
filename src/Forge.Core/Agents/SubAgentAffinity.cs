@@ -88,12 +88,64 @@ internal static class SubAgentAffinity
             {
                 if (block is TextBlock { Text.Length: > 0 } text)
                 {
-                    evidence.Add(text.Text);
+                    AddHistoryText(text.Text.AsSpan(), evidence);
                 }
             }
         }
 
         return evidence;
+    }
+
+    /// <summary>
+    /// Strips harness-injected wrapper blocks (<c>&lt;forge-context&gt;</c> and <c>&lt;system-reminder&gt;</c>) before
+    /// extracting topic evidence so boilerplate like session-title nudges or receipt metadata cannot create false reuse matches.
+    /// </summary>
+    internal static void AddHistoryText(ReadOnlySpan<char> text, AffinityEvidence evidence)
+    {
+        const string ContextOpen = "<forge-context>";
+        const string ContextClose = "</forge-context>";
+
+        while (!text.IsEmpty)
+        {
+            var contextAt = text.IndexOf(ContextOpen, StringComparison.Ordinal);
+            var reminderAt = text.IndexOf(HarnessMarkers.ReminderStart, StringComparison.Ordinal);
+
+            int openAt;
+            string closeTag;
+            int openLen;
+            if (contextAt >= 0 && (reminderAt < 0 || contextAt < reminderAt))
+            {
+                openAt = contextAt;
+                openLen = ContextOpen.Length;
+                closeTag = ContextClose;
+            }
+            else if (reminderAt >= 0)
+            {
+                openAt = reminderAt;
+                openLen = HarnessMarkers.ReminderStart.Length;
+                closeTag = HarnessMarkers.ReminderEnd;
+            }
+            else
+            {
+                evidence.Add(text);
+                return;
+            }
+
+            if (openAt > 0)
+            {
+                evidence.Add(text[..openAt]);
+            }
+
+            var afterOpen = text[(openAt + openLen)..];
+            var closeAt = afterOpen.IndexOf(closeTag, StringComparison.Ordinal);
+            if (closeAt < 0)
+            {
+                // Unclosed harness block: discard the rest rather than treating trailing boilerplate as topic text.
+                return;
+            }
+
+            text = afterOpen[(closeAt + closeTag.Length)..];
+        }
     }
 
     /// <summary>The evidence one piece of text carries on its own.</summary>
@@ -264,9 +316,10 @@ internal sealed class AffinityEvidence
     /// review ended rather than what the review was about, and a later review must be continued for the change it reads - never
     /// for the word "approve" in an earlier report.
     /// </summary>
-    internal void Add(string text)
+    internal void Add(string text) => Add(text.AsSpan());
+
+    internal void Add(ReadOnlySpan<char> remaining)
     {
-        ReadOnlySpan<char> remaining = text;
         while (!remaining.IsEmpty)
         {
             var newline = remaining.IndexOf('\n');

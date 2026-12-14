@@ -402,7 +402,7 @@ internal static class ManagedContext
         + "- `seq`: message range for `read_session {\"scope\":\"messages\",\"fromSeq\":10,\"toSeq\":20}`\n"
         + "- `end` (only if non-normal): `cancelled`/`failed`/`limit`/`stalled` (reply was cut off)\n"
         + "- `reads` (`readsMore`), `writes`, `specs`, `failed_calls` (>0), `ctx` (post-turn budget %)\n"
-        + "- `messages` (`more`): previews of mid-turn user messages or `ask_user` answers with `seq` pointers\n"
+        + "- `messages` (`more`): mid-turn user messages and `ask_user` Q&A (full text when short; truncated with `…` only past cap, use `seq` to read full)\n"
         + "- Never guess missing details from brief replies, elided notes, or `compacted` blocks — retrieve exact history via `read_session`, `search_session`, or `read_artifact`.\n\n"
         + "Write your final reply for both the user and your future self (concise plain prose; no empty headings; do not repeat receipt file lists or paste large code/logs):\n"
         + "1. Verified outcomes: build/test status and key error lines if failed.\n"

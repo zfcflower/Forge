@@ -60,7 +60,6 @@ internal static class ToolFamilies
         ["search_session"] = StepFamily.Retrieval,
         ["read_session"] = StepFamily.Retrieval,
         ["read_artifact"] = StepFamily.Retrieval,
-        ["pin_context"] = StepFamily.Retrieval,
         ["spec_get"] = StepFamily.Retrieval,
         ["spec_graph"] = StepFamily.Retrieval,
         ["spec_validate"] = StepFamily.Retrieval,

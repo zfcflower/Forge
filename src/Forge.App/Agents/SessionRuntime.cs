@@ -506,9 +506,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// </summary>
     private readonly Dictionary<string, string> userChildren = new(StringComparer.Ordinal);
 
-    /// <summary>Child sessions whose naming turn already happened; a resume of one does not open a second window.</summary>
-    private readonly HashSet<string> childNamingSeen = new(StringComparer.Ordinal);
-
     /// <summary>
     /// The user-driven run of this runtime the current flow belongs to. An <see cref="AsyncLocal{T}"/> because an
     /// <c>ApprovalRequest</c> names no session and a child's run shares the root's host; the value is set around that run only,
@@ -1829,14 +1826,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
                     childSessions[started.ChildId] = started.ChildSessionId;
                     router?.Register(started.ChildSessionId, this);
-
-                    // The child names itself like any other session: its first run opens the one window a session gets, and the
-                    // user-driven children are skipped here - their tab owns that decision (it knows whether the run may rename
-                    // the row it just created).
-                    if (!userChildren.ContainsKey(started.ChildSessionId) && childNamingSeen.Add(started.ChildSessionId))
-                    {
-                        namingWindows.Add(started.ChildSessionId);
-                    }
                 }
 
                 break;

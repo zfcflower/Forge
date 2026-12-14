@@ -138,7 +138,7 @@ internal sealed class TurnLedgerEvidence
     public const int MaxMessages = 20;
 
     private const int PreviewChars = 80;
-    private const int AskUserPreviewChars = 200;
+    private const int AskUserPreviewChars = 500;
 
     /// <summary>
     /// The user messages a turn held besides the one that opened it (deliveries, interjections, steering) plus compact
@@ -186,12 +186,12 @@ internal sealed class TurnLedgerEvidence
                 foreach (var block in entry.Message.Content)
                 {
                     if (block is not ToolResultBlock { IsError: false } result
-                        || !IsAskUserResult(calls, result.CallId))
+                        || !TryFindAskUserCall(calls, result.CallId, out var askCall))
                     {
                         continue;
                     }
 
-                    if (SummarizeAskUser(AskUserPayloadText(result)) is { Length: > 0 } summary)
+                    if (SummarizeAskUser(AskUserPayloadText(result), askCall!.ArgumentsJson) is { Length: > 0 } summary)
                     {
                         (found ??= []).Add(new TurnMessage(entry.Seq, summary));
                         if (found.Count == MaxMessages)
@@ -245,7 +245,7 @@ internal sealed class TurnLedgerEvidence
         return joined?.ToString() ?? first ?? string.Empty;
     }
 
-    private static bool IsAskUserResult(ChatMessage assistantMessage, string callId)
+    private static bool TryFindAskUserCall(ChatMessage assistantMessage, string callId, out ToolCallBlock? askCall)
     {
         foreach (var block in assistantMessage.Content)
         {
@@ -253,15 +253,20 @@ internal sealed class TurnLedgerEvidence
                 && string.Equals(call.Id, callId, StringComparison.Ordinal)
                 && string.Equals(call.Name, AskUserTool.Name, StringComparison.Ordinal))
             {
+                askCall = call;
                 return true;
             }
         }
 
+        askCall = null;
         return false;
     }
 
-    /// <summary>Formats an <c>ask_user</c> tool result into a single-line preview capped at <see cref="AskUserPreviewChars"/>.</summary>
-    private static string? SummarizeAskUser(string raw)
+    /// <summary>
+    /// Formats an <c>ask_user</c> tool result into a single-line preview capped at <see cref="AskUserPreviewChars"/>,
+    /// pairing each matched question prompt and chosen option descriptions from <paramref name="argumentsJson"/> when available.
+    /// </summary>
+    private static string? SummarizeAskUser(string raw, string? argumentsJson)
     {
         var trimmed = raw.AsSpan().Trim();
         if (trimmed.Length == 0
@@ -282,6 +287,7 @@ internal sealed class TurnLedgerEvidence
             }
         }
 
+        var questionsByHeader = ParseAskUserQuestions(argumentsJson);
         var text = new System.Text.StringBuilder(Math.Min(AskUserPreviewChars + 1, 10 + trimmed.Length));
         text.Append("ask_user:");
         var firstSegment = true;
@@ -302,8 +308,7 @@ internal sealed class TurnLedgerEvidence
             }
 
             firstSegment = false;
-            var pendingSpace = false;
-            if (!AppendNormalized(text, line, AskUserPreviewChars, ref pendingSpace))
+            if (!AppendAskUserLine(text, line, questionsByHeader, AskUserPreviewChars))
             {
                 return CapWithEllipsis(text);
             }
@@ -312,16 +317,278 @@ internal sealed class TurnLedgerEvidence
         return firstSegment ? null : text.ToString();
     }
 
-    /// <summary>The first <see cref="PreviewChars"/> characters of a message's text on one line, never splitting a surrogate pair.</summary>
+    private static Dictionary<string, UserQuestion>? ParseAskUserQuestions(string? argumentsJson)
+    {
+        if (string.IsNullOrWhiteSpace(argumentsJson) || AskUserTool.Parse(argumentsJson, out var questions) is not null)
+        {
+            return null;
+        }
+
+        var byHeader = new Dictionary<string, UserQuestion>(questions.Count, StringComparer.Ordinal);
+        foreach (var question in questions)
+        {
+            byHeader.TryAdd(question.Header, question);
+        }
+
+        return byHeader;
+    }
+
+    private static bool AppendAskUserLine(
+        System.Text.StringBuilder text,
+        ReadOnlySpan<char> line,
+        Dictionary<string, UserQuestion>? questionsByHeader,
+        int maxChars)
+    {
+        var pendingSpace = false;
+        if (questionsByHeader is null || line.StartsWith("note ", StringComparison.Ordinal))
+        {
+            return AppendNormalized(text, line, maxChars, ref pendingSpace);
+        }
+
+        UserQuestion? question = null;
+        var colon = -1;
+        foreach (var candidate in questionsByHeader)
+        {
+            var header = candidate.Key;
+            if (line.Length >= header.Length + 2
+                && line.StartsWith(header.AsSpan(), StringComparison.Ordinal)
+                && line.Slice(header.Length, 2).SequenceEqual(": ")
+                && header.Length > colon)
+            {
+                question = candidate.Value;
+                colon = header.Length;
+            }
+        }
+
+        if (question is null)
+        {
+            colon = line.IndexOf(": ", StringComparison.Ordinal);
+            if (colon <= 0 || !questionsByHeader.TryGetValue(line[..colon].ToString(), out question))
+            {
+                return AppendNormalized(text, line, maxChars, ref pendingSpace);
+            }
+        }
+
+        if (!AppendNormalized(text, question.Header.AsSpan(), maxChars, ref pendingSpace))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(question.Prompt)
+            && !string.Equals(question.Prompt, question.Header, StringComparison.Ordinal))
+        {
+            if (!AppendToken(text, " (", maxChars))
+            {
+                return false;
+            }
+
+            pendingSpace = false;
+            if (!AppendNormalized(text, question.Prompt.AsSpan(), maxChars, ref pendingSpace)
+                || !AppendToken(text, ")", maxChars))
+            {
+                return false;
+            }
+        }
+
+        if (!AppendToken(text, ": ", maxChars))
+        {
+            return false;
+        }
+
+        var answer = line[(colon + 2)..];
+        return AppendEnrichedAnswer(text, answer, question.Options, maxChars);
+    }
+
+    private static bool AppendEnrichedAnswer(
+        System.Text.StringBuilder text,
+        ReadOnlySpan<char> answer,
+        IReadOnlyList<UserQuestionOption> options,
+        int maxChars)
+    {
+        var pendingSpace = false;
+        if (answer.SequenceEqual("(skipped)")
+            || answer.SequenceEqual("(no answer)")
+            || answer.StartsWith("(discussion requested", StringComparison.Ordinal)
+            || answer.StartsWith("other: ", StringComparison.Ordinal))
+        {
+            return AppendNormalized(text, answer, maxChars, ref pendingSpace);
+        }
+
+        var otherAt = answer.IndexOf("; other: ", StringComparison.Ordinal);
+        var selected = otherAt >= 0 ? answer[..otherAt] : answer;
+        var otherTail = otherAt >= 0 ? answer[otherAt..] : ReadOnlySpan<char>.Empty;
+
+        if (TryFindOptionDescription(selected, options, out var wholeDescription))
+        {
+            if (!AppendOptionWithDescription(text, selected, wholeDescription, maxChars))
+            {
+                return false;
+            }
+        }
+        else
+        {
+            var remaining = selected;
+            var firstPick = true;
+            while (!remaining.IsEmpty)
+            {
+                ReadOnlySpan<char> pick = default;
+                string? pickDescription = null;
+                var matchedLen = -1;
+                foreach (var option in options)
+                {
+                    if (option.Label.Length > matchedLen
+                        && remaining.StartsWith(option.Label.AsSpan(), StringComparison.Ordinal)
+                        && (remaining.Length == option.Label.Length
+                            || (remaining.Length >= option.Label.Length + 2
+                                && remaining.Slice(option.Label.Length, 2).SequenceEqual(", "))))
+                    {
+                        matchedLen = option.Label.Length;
+                        pick = remaining[..matchedLen];
+                        pickDescription = option.Description;
+                    }
+                }
+
+                if (matchedLen >= 0)
+                {
+                    remaining = remaining.Length == matchedLen
+                        ? ReadOnlySpan<char>.Empty
+                        : remaining[(matchedLen + 2)..];
+                }
+                else
+                {
+                    var sep = remaining.IndexOf(", ", StringComparison.Ordinal);
+                    pick = sep < 0 ? remaining : remaining[..sep];
+                    remaining = sep < 0 ? ReadOnlySpan<char>.Empty : remaining[(sep + 2)..];
+                    TryFindOptionDescription(pick, options, out pickDescription);
+                }
+
+                if (!firstPick && !AppendToken(text, ", ", maxChars))
+                {
+                    return false;
+                }
+
+                firstPick = false;
+                if (!AppendOptionWithDescription(text, pick, pickDescription, maxChars))
+                {
+                    return false;
+                }
+            }
+        }
+
+        if (!otherTail.IsEmpty)
+        {
+            pendingSpace = false;
+            return AppendNormalized(text, otherTail, maxChars, ref pendingSpace);
+        }
+
+        return true;
+    }
+
+    private static bool AppendOptionWithDescription(
+        System.Text.StringBuilder text,
+        ReadOnlySpan<char> label,
+        string? description,
+        int maxChars)
+    {
+        var pendingSpace = false;
+        if (!AppendNormalized(text, label, maxChars, ref pendingSpace))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(description))
+        {
+            if (!AppendToken(text, " (", maxChars))
+            {
+                return false;
+            }
+
+            pendingSpace = false;
+            if (!AppendNormalized(text, description.AsSpan(), maxChars, ref pendingSpace)
+                || !AppendToken(text, ")", maxChars))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryFindOptionDescription(
+        ReadOnlySpan<char> label,
+        IReadOnlyList<UserQuestionOption> options,
+        out string? description)
+    {
+        foreach (var option in options)
+        {
+            if (label.Equals(option.Label.AsSpan(), StringComparison.Ordinal))
+            {
+                description = option.Description;
+                return true;
+            }
+        }
+
+        description = null;
+        return false;
+    }
+
+    /// <summary>
+    /// The first <see cref="PreviewChars"/> characters of a message's text on one line, never splitting a surrogate pair.
+    /// Session-reply receipts and other <c>&lt;system-reminder&gt;</c> wrappers are condensed so the 80-character preview shows
+    /// the sender/status and actual reply text instead of spending the budget on boilerplate tags and <c>read_session</c> pointers.
+    /// </summary>
     private static string Preview(ChatMessage message)
     {
         var text = new System.Text.StringBuilder(PreviewChars + 1);
         var pendingSpace = false;
+        var handledFirst = false;
+
         foreach (var block in message.Content)
         {
             if (block is not TextBlock { Text: var raw })
             {
                 continue;
+            }
+
+            if (!handledFirst)
+            {
+                handledFirst = true;
+                var span = raw.AsSpan().TrimStart();
+                if (span.StartsWith(SessionReplies.Marker, StringComparison.Ordinal))
+                {
+                    if (!AppendReceiptPreview(text, span, ref pendingSpace))
+                    {
+                        return CapWithEllipsis(text);
+                    }
+
+                    pendingSpace = text.Length > 0;
+                    continue;
+                }
+
+                if (span.StartsWith(HarnessMarkers.ReminderStart, StringComparison.Ordinal)
+                    && span.IndexOf(HarnessMarkers.ReminderEnd, StringComparison.Ordinal) is >= 0 and var endAt)
+                {
+                    var afterEnd = span[(endAt + HarnessMarkers.ReminderEnd.Length)..].TrimStart();
+                    if (!afterEnd.IsEmpty)
+                    {
+                        if (!AppendNormalized(text, afterEnd, PreviewChars, ref pendingSpace))
+                        {
+                            return CapWithEllipsis(text);
+                        }
+
+                        pendingSpace = text.Length > 0;
+                        continue;
+                    }
+
+                    var inner = span[HarnessMarkers.ReminderStart.Length..endAt];
+                    if (!AppendNormalized(text, inner, PreviewChars, ref pendingSpace))
+                    {
+                        return CapWithEllipsis(text);
+                    }
+
+                    pendingSpace = text.Length > 0;
+                    continue;
+                }
             }
 
             if (!AppendNormalized(text, raw.AsSpan(), PreviewChars, ref pendingSpace))
@@ -333,6 +600,74 @@ internal sealed class TurnLedgerEvidence
         }
 
         return text.ToString();
+    }
+
+    private static bool AppendReceiptPreview(System.Text.StringBuilder text, ReadOnlySpan<char> span, ref bool pendingSpace)
+    {
+        var endAt = span.IndexOf(HarnessMarkers.ReminderEnd, StringComparison.Ordinal);
+        if (endAt < 0)
+        {
+            return AppendNormalized(text, span[SessionReplies.Marker.Length..], PreviewChars, ref pendingSpace);
+        }
+
+        var header = span[SessionReplies.Marker.Length..endAt].Trim();
+        if (header.StartsWith('·'))
+        {
+            header = header[1..].TrimStart();
+        }
+
+        var tailAt = EarliestIndex(
+            header.IndexOf(SessionReplies.TaskMark, StringComparison.Ordinal),
+            header.IndexOf(SessionReplies.AboutMark, StringComparison.Ordinal),
+            header.IndexOf(SessionReplies.ReusableMark, StringComparison.Ordinal));
+        if (tailAt >= 0)
+        {
+            header = header[..tailAt].TrimEnd();
+        }
+
+        if (!header.IsEmpty && !AppendNormalized(text, header, PreviewChars, ref pendingSpace))
+        {
+            return false;
+        }
+
+        var body = span[(endAt + HarnessMarkers.ReminderEnd.Length)..].TrimStart();
+        const string ReportPrefix = "报告:";
+        if (body.StartsWith(ReportPrefix, StringComparison.Ordinal))
+        {
+            body = body[ReportPrefix.Length..].TrimStart();
+        }
+
+        if (!body.IsEmpty)
+        {
+            if (text.Length > 0 && !AppendToken(text, ": ", PreviewChars))
+            {
+                return false;
+            }
+
+            pendingSpace = false;
+            if (!AppendNormalized(text, body, PreviewChars, ref pendingSpace))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static int EarliestIndex(int first, int second, int third)
+    {
+        var best = first >= 0 ? first : int.MaxValue;
+        if (second >= 0 && second < best)
+        {
+            best = second;
+        }
+
+        if (third >= 0 && third < best)
+        {
+            best = third;
+        }
+
+        return best == int.MaxValue ? -1 : best;
     }
 
     private static bool AppendNormalized(System.Text.StringBuilder text, ReadOnlySpan<char> raw, int maxChars, ref bool pendingSpace)

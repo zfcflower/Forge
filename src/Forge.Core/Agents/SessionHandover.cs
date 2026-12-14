@@ -114,7 +114,7 @@ public static class HandoverSummary
         for (var index = history.Count - 1; index >= 0; index--)
         {
             var message = history[index];
-            var text = MessageJson.ExtractFullText(message);
+            var text = MessageJson.ExtractVisibleText(message);
             if (text.Length > MaxMessageChars)
             {
                 text = text[..MaxMessageChars];

@@ -1031,7 +1031,14 @@ public sealed class SessionMessenger : IDisposable
         var line = reportText;
         try
         {
-            return SessionReplies.BuildChildReport(report.Kind, agentId, report.Status, report.Reason, report.PromptSeq, line);
+            return SessionReplies.BuildChildReport(
+                report.Kind,
+                agentId,
+                report.Status,
+                report.Reason,
+                report.PromptSeq,
+                line,
+                reusable: report.Reusable);
         }
         catch (ArgumentException)
         {
@@ -1045,7 +1052,8 @@ public sealed class SessionMessenger : IDisposable
                 report.Reason,
                 report.PromptSeq,
                 artifactId is { Length: > 0 } ? line : SessionReplies.Cut(line),
-                artifactId);
+                artifactId,
+                reusable: report.Reusable);
         }
     }
 

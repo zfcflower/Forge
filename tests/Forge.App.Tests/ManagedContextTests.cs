@@ -379,9 +379,10 @@ public sealed class ManagedContextTests : IDisposable
         // Every managed request leads with the legend, the session's first turn included.
         Assert.Equal(ManagedContext.Legend, Flat(second.Messages[0]));
         Assert.Equal(ManagedContext.Legend, Flat(RequestOf(provider, 0).Messages[0]));
-        // And it says the one thing the block cannot: a replaced turn's text is gone from the request. Comparing the legend
-        // with its own constant would keep passing if that sentence were deleted.
-        Assert.Contains("body is no longer in the context", Flat(second.Messages[0]), StringComparison.Ordinal);
+        // And it says the two things the block cannot: intermediate tool exchanges are removed once settled, and older turns fold.
+        // Comparing the legend with its own constant would keep passing if those sentences were deleted.
+        Assert.Contains("Intermediate tool calls and raw outputs are removed after the turn settles", Flat(second.Messages[0]), StringComparison.Ordinal);
+        Assert.Contains("older turns fold into", Flat(second.Messages[0]), StringComparison.Ordinal);
         var managed = second.Messages.TakeWhile(message => message.Role != MessageRole.User || Flat(message) != "second turn").ToArray();
         // The previous turn is two messages now: its task as the user's own words, then its report as the assistant's.
         Assert.Contains(managed, message => message.Role == MessageRole.User && Flat(message) == "first turn");
@@ -1345,7 +1346,7 @@ public sealed class ManagedContextTests : IDisposable
         var ledger = new SeededLedger();
         const string askArgs = """
             {"questions":[
-              {"id":"q1","header":"Auth","question":"Which auth?","about":"Pick auth","options":[{"label":"JWT"},{"label":"Session"}]},
+              {"id":"q1","header":"Auth","question":"Which auth?","about":"Pick auth","options":[{"label":"JWT","description":"Stateless tokens"},{"label":"Session"}]},
               {"id":"q2","header":"Cache","question":"Which cache?","about":"Pick cache","options":[{"label":"Memory"},{"label":"Redis"}]}
             ]}
             """;
@@ -1394,7 +1395,7 @@ public sealed class ManagedContextTests : IDisposable
         using var receipt1 = System.Text.Json.JsonDocument.Parse(receipt1Text);
         var qa = Assert.Single(receipt1.RootElement.GetProperty("messages").EnumerateArray());
         Assert.Equal(
-            "ask_user: Auth: JWT; note JWT: RS256; Cache: (discussion requested, reason: the user needs more context) Need latency numbers",
+            "ask_user: Auth (Which auth?): JWT (Stateless tokens); note JWT: RS256; Cache (Which cache?): (discussion requested, reason: the user needs more context) Need latency numbers",
             qa.GetProperty("text").GetString());
         Assert.True(qa.GetProperty("seq").GetInt64() > 0);
     }
@@ -1847,7 +1848,7 @@ public sealed class ManagedContextTests : IDisposable
         await RunTurnAsync(host, root, "say hi");
 
         Assert.Equal(TurnLedgerStatus.Failed, ledger.Rows[0].Status);
-        Assert.Equal(1, ledger.Rows[0].ToSeq);
+        Assert.Equal(seq1, ledger.Rows[0].ToSeq);
         Assert.Equal(TurnLedgerStatus.Settled, ledger.Rows[1].Status);
 
         var turn2Msgs = RequestOf(provider, 0).Messages;
@@ -1870,8 +1871,8 @@ public sealed class ManagedContextTests : IDisposable
         await ledger.BeginAsync(
             new TurnLedgerBegin("s-orphan-tools", 1, "first ask", "p", "m", "main", 0, s1, DateTimeOffset.UtcNow),
             TestContext.Current.CancellationToken);
-        await store.AppendAsync("s-orphan-tools", new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "read", """{"path":"src/A.cs"}""")]), null, TestContext.Current.CancellationToken);
-        await store.AppendAsync("s-orphan-tools", new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", "file body")]), null, TestContext.Current.CancellationToken);
+        var s2 = await store.AppendAsync("s-orphan-tools", new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "read", """{"path":"src/A.cs"}""")]), null, TestContext.Current.CancellationToken);
+        var s3 = await store.AppendAsync("s-orphan-tools", new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", "file body")]), null, TestContext.Current.CancellationToken);
 
         var provider = new ScriptedProvider(_ => Says(Answered));
         var host = new AgentHost(new AgentHostOptions
@@ -1888,8 +1889,8 @@ public sealed class ManagedContextTests : IDisposable
         await RunTurnAsync(host, root, "third");
 
         Assert.Equal(TurnLedgerStatus.Failed, ledger.Rows[0].Status);
-        Assert.Equal(3, ledger.Rows[0].ToSeq);
-        Assert.Equal(2, ledger.Rows[0].AnswerSeq);
+        Assert.Equal(s3, ledger.Rows[0].ToSeq);
+        Assert.Equal(s2, ledger.Rows[0].AnswerSeq);
 
         var continued = RequestOf(provider, 0).Messages;
         Assert.Contains(continued, m => m.Role == MessageRole.Tool && FlatWithBlocks(m).Contains("file body", StringComparison.Ordinal));

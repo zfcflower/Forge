@@ -123,6 +123,56 @@ internal static class PluginManifestReader
         MaxDepth = 16,
     };
 
+    public static string ReadTextShared(string path)
+    {
+        using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
+    }
+
+    public static byte[] ReadBytesShared(string path)
+    {
+        using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
+        using var buffer = new MemoryStream(stream.CanSeek ? (int)Math.Min(stream.Length, MaxManifestBytes) : 4096);
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
+    }
+
+    public static async Task<byte[]> ReadBytesSharedAsync(string path, CancellationToken ct)
+    {
+        await using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 4096,
+            useAsync: true);
+        using var buffer = new MemoryStream(stream.CanSeek ? (int)Math.Min(stream.Length, MaxManifestBytes) : 4096);
+        await stream.CopyToAsync(buffer, ct).ConfigureAwait(false);
+        return buffer.ToArray();
+    }
+
+    public static async Task<string> ReadTextSharedAsync(string path, CancellationToken ct)
+    {
+        await using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 4096,
+            useAsync: true);
+        using var reader = new StreamReader(stream, detectEncodingFromByteOrderMarks: true);
+        return await reader.ReadToEndAsync(ct).ConfigureAwait(false);
+    }
+
     public static bool TryRead(
         string directory,
         out PluginManifest manifest,
@@ -147,7 +197,9 @@ internal static class PluginManifestReader
                 return false;
             }
 
-            var document = JsonSerializer.Deserialize(File.ReadAllText(path), PluginManifestJsonContext.Default.PluginManifestDocument);
+            // Open with ReadWrite | Delete sharing so concurrent status/staging reads on Windows never hold a
+            // delete-blocking share lock against plugin.delete or directory swaps.
+            var document = JsonSerializer.Deserialize(ReadTextShared(path), PluginManifestJsonContext.Default.PluginManifestDocument);
             if (document is null)
             {
                 kind = PluginIssueKind.ManifestInvalid;

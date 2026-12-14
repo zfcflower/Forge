@@ -270,9 +270,7 @@ public sealed class ToolsFacade : IDisposable
         ArgumentNullException.ThrowIfNull(toolName);
         if (!callable.TryGetValue(toolName, out var tool))
         {
-            throw new ToolCallException(
-                toolName,
-                $"Unknown tool '{toolName}'. {NotCallable} Available here: {AvailableNames()}.");
+            throw new ToolCallException(toolName, UnknownToolMessage(toolName));
         }
 
         var schema = string.IsNullOrWhiteSpace(tool.InputSchemaJson) ? "{}" : tool.InputSchemaJson.Trim();
@@ -486,6 +484,24 @@ public sealed class ToolsFacade : IDisposable
     {
         ArgumentNullException.ThrowIfNull(calls);
         return WhenAll(calls is ValueTask<ToolResult<T>>[] array ? array : [.. calls]);
+    }
+
+    /// <summary>Awaits a batch of throwing <see cref="Task{T}"/> calls (such as built-in helpers or dynamic <see cref="Call(string, object?)"/>).</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
+        Justification = "Scripts reach this through the Tools instance property (ScriptGlobals.Tools).")]
+    public Task<T[]> WhenAll<T>(params Task<T>[] calls)
+    {
+        ArgumentNullException.ThrowIfNull(calls);
+        return Task.WhenAll(calls);
+    }
+
+    /// <summary>Awaits a sequence of throwing <see cref="Task{T}"/> calls (such as built-in helpers or dynamic <see cref="Call(string, object?)"/>).</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
+        Justification = "Scripts reach this through the Tools instance property (ScriptGlobals.Tools).")]
+    public Task<T[]> WhenAll<T>(IEnumerable<Task<T>> calls)
+    {
+        ArgumentNullException.ThrowIfNull(calls);
+        return Task.WhenAll(calls);
     }
 
     private static async ValueTask<ToolResult<T>[]> AwaitAllArrayAsync<T>(ValueTask<ToolResult<T>>[] calls)
@@ -929,7 +945,9 @@ public sealed class ToolsFacade : IDisposable
     }
 
     private string UnknownToolMessage(string toolName) =>
-        $"Unknown tool '{toolName}'. {NotCallable} Available here: {AvailableNames()}.";
+        BuiltInToolSlots.GetSlot(toolName) >= 0
+            ? $"Tool '{toolName}' is not available to this agent. Available here: {AvailableNames()}."
+            : $"Unknown tool '{toolName}'. {NotCallable} Available here: {AvailableNames()}.";
 
     private static string HostFailureMessage(string toolName, Exception ex) =>
         $"The call to '{toolName}' failed in the host: {ex.GetType().Name}: {ex.Message}";

@@ -7,10 +7,9 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// Every agent names itself, sub-agents included: a model-spawned child holds <c>set_title</c> and gets the same one-shot naming
-/// window the main agent gets — its first run, closed when that run ends — and the name it writes is the one the tab, the
-/// breadcrumb, the tree row and the finished menu show, live and after a restart. Anything less left a child called "Worker-3"
-/// for good, whatever the model said it was doing.
+/// Root and user-driven sessions hold <c>set_title</c> and rename cleanly live and after restart, while model-spawned
+/// background sub-agents drop <c>set_title</c> and use their default kind/task label. Explicitly set child names still
+/// flow through the snapshot, breadcrumb, tree row and finished menu.
 /// </summary>
 public sealed class SubAgentNamingTests
 {
@@ -34,10 +33,8 @@ public sealed class SubAgentNamingTests
     }
 
     [Fact]
-    public void Every_agent_holds_set_title_even_when_its_definition_names_its_tools()
+    public void Root_and_user_sessions_hold_set_title_while_model_spawned_children_drop_it()
     {
-        // A definition's allow-list narrows the work, never the name the agent reports under: "all agents name themselves" is one
-        // rule, so the tool rides along the way the retrieval pointers do.
         var registry = new ToolRegistry(
         [
             new SetTitleTool((_, _, _) => ValueTask.FromResult<string?>(null)),
@@ -45,12 +42,18 @@ public sealed class SubAgentNamingTests
         ]);
 
         var root = registry.Select(toolNames: null, canSpawn: true, subAgentTools: []);
-        var listedChild = registry.Select(toolNames: ["read"], canSpawn: true, subAgentTools: []);
-        var leaf = registry.Select(toolNames: ["read"], canSpawn: false, subAgentTools: [], isRoot: false, leaf: true);
+        var rootListed = registry.Select(toolNames: ["read"], canSpawn: true, subAgentTools: [], isRoot: true);
+        var userSession = registry.Select(toolNames: ["read"], canSpawn: true, subAgentTools: [], isRoot: false, userSession: true);
+        var childAll = registry.Select(toolNames: null, canSpawn: true, subAgentTools: [], isRoot: false, userSession: false);
+        var childExplicit = registry.Select(toolNames: ["read", "set_title"], canSpawn: true, subAgentTools: [], isRoot: false, userSession: false);
+        var leaf = registry.Select(toolNames: ["read", "set_title"], canSpawn: false, subAgentTools: [], isRoot: false, userSession: false, leaf: true);
 
         Assert.Equal(["read", "set_title"], Names(root));
-        Assert.Equal(["read", "set_title"], Names(listedChild));
-        Assert.Equal(["read", "set_title"], Names(leaf));
+        Assert.Equal(["read", "set_title"], Names(rootListed));
+        Assert.Equal(["read", "set_title"], Names(userSession));
+        Assert.Equal(["read"], Names(childAll));
+        Assert.Equal(["read"], Names(childExplicit));
+        Assert.Equal(["read"], Names(leaf));
     }
 
     private static IReadOnlyList<string> Names(ToolRegistry registry) =>

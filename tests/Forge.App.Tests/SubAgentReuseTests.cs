@@ -1,6 +1,7 @@
 using Forge.Abstractions;
 using Forge.Core.Agents;
 using Forge.Core.Prompts;
+using Forge.Core.Providers;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -264,6 +265,170 @@ public sealed class SubAgentReuseTests
     }
 
     [Fact]
+    public async Task Harness_wrapper_blocks_in_candidate_history_do_not_trigger_unrelated_reuse()
+    {
+        var clock = new Clock();
+        var scheduler = new SubAgentScheduler(
+            new AgentCatalog([Kind("Scout")]),
+            new PromptLayers(string.Empty, null, null),
+            new PromptComposer(),
+            null,
+            new AgentOptions { SubAgentReuseClock = clock, MaxSubAgentDepth = 2 });
+
+        scheduler.Runner = (instance, message, _, _) =>
+        {
+            // Simulate a dynamic <forge-context> title nudge and <system-reminder> carried on the child's history.
+            instance.Add(
+                ChatMessage.User(
+                    "Read package.json and report its name.\n\n"
+                    + "<forge-context>\nSession title: this chat is still unnamed. Call `set_title`.\n</forge-context>\n"
+                    + "<system-reminder>spec notice</system-reminder>"),
+                1);
+            instance.Add(ChatMessage.Assistant("Lines: 16; specs directory also exists at root."), 2);
+            return Task.FromResult(new AgentRunResult("Lines: 16.", TokenUsage.Empty, StopReason.EndTurn));
+        };
+
+        var first = await Spawn(scheduler, "Scout", "Read package.json and report its name.");
+        var second = await Spawn(scheduler, "Scout", "Summarize each file's frontmatter id and title in specs/.");
+
+        // "specs" alone scores 1 (< threshold 2); "title" inside <forge-context> must be stripped and not contribute +1.
+        Assert.False(second.Resumed);
+        Assert.NotEqual(first.AgentId, second.AgentId);
+    }
+
+    [Fact]
+    public async Task FollowUp_preserves_prior_completed_answer_segments_while_steer_replaces_active_segment()
+    {
+        var followUpStep = 0;
+        AgentHost? host = null;
+        string? childId = null;
+        using var followHost = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => new ScriptedLoopProvider(request =>
+            {
+                var step = Interlocked.Increment(ref followUpStep);
+                if (step == 1)
+                {
+                    Assert.Equal(SubAgentControlResult.Accepted, host!.SubAgentControl.FollowUp(childId!, "Now list root entries."));
+                    return new ChatMessage(MessageRole.Assistant, [new TextBlock("Lines: 16; name: js-nodelete")]);
+                }
+
+                return new ChatMessage(MessageRole.Assistant, [new TextBlock("28 entries at workspace root.")]);
+            }),
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+        });
+        host = followHost;
+
+        var sink = new Sink();
+        var followOutcome = await SpawnWithHostAsync(followHost, sink, id => childId = id);
+        Assert.False(followOutcome.IsError);
+        Assert.Equal("Lines: 16; name: js-nodelete\n\n28 entries at workspace root.", followOutcome.Text);
+
+        var steerStep = 0;
+        using var steerHost = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => new ScriptedLoopProvider(request =>
+            {
+                var step = Interlocked.Increment(ref steerStep);
+                if (step == 1)
+                {
+                    Assert.Equal(SubAgentControlResult.Accepted, host!.SubAgentControl.Steer(childId!, "Use the updated file."));
+                    return new ChatMessage(MessageRole.Assistant, [new TextBlock("Stale draft answer.")]);
+                }
+
+                return new ChatMessage(MessageRole.Assistant, [new TextBlock("Updated final answer.")]);
+            }),
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+        });
+        host = steerHost;
+        var steerOutcome = await SpawnWithHostAsync(steerHost, new Sink(), id => childId = id);
+        Assert.False(steerOutcome.IsError);
+        Assert.Equal("Updated final answer.", steerOutcome.Text);
+
+        // Phase-1 text survives when a follow-up phase calls a tool silently and is stopped mid-flight.
+        var stopStep = 0;
+        AgentHost? stopHost = null;
+        string? stopChildId = null;
+        stopHost = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => new ScriptedLoopProvider(request =>
+            {
+                var step = Interlocked.Increment(ref stopStep);
+                if (step == 1)
+                {
+                    Assert.Equal(SubAgentControlResult.Accepted, stopHost!.SubAgentControl.FollowUp(stopChildId!, "Do silent check."));
+                    return new ChatMessage(MessageRole.Assistant, [new TextBlock("Phase-1 core finding.")]);
+                }
+
+                return new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("t1", "read", "{}")]);
+            }),
+            Tools = [new StubStopReadTool(() => Assert.Equal(SubAgentControlResult.Accepted, stopHost!.SubAgentControl.Stop(stopChildId!, "stop now")))],
+            Layers = new PromptLayers("sys", null, null),
+        });
+        using (stopHost)
+        {
+            var stoppedOutcome = await SpawnWithHostAsync(stopHost, new Sink(), id => stopChildId = id);
+            Assert.Contains("Phase-1 core finding.", stoppedOutcome.Text, StringComparison.Ordinal);
+        }
+    }
+
+    private sealed class StubStopReadTool(Action onInvoke) : ITool
+    {
+        public ToolDefinition Definition { get; } = new("read", "read", """{"type":"object","properties":{}}""");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
+        {
+            onInvoke();
+            return ValueTask.FromResult(new ToolResult("partial read"));
+        }
+    }
+
+    private static async Task<ChildAgentResult> SpawnWithHostAsync(AgentHost host, Sink sink, Action<string> captureId)
+    {
+        var scheduler = new TrackingSink(sink, evt =>
+        {
+            if (evt is AgentSubAgentStarted started)
+            {
+                captureId(started.ChildId);
+            }
+        });
+        var root = host.CreateRoot("root", "wd");
+        return await host.SpawnChildAsync(root, "Scout", "Read package.json", scheduler, CancellationToken.None);
+    }
+
+    private sealed class TrackingSink(IAgentEventSink inner, Action<AgentEvent> onEvent) : IAgentEventSink
+    {
+        public void Emit(AgentEvent value)
+        {
+            onEvent(value);
+            inner.Emit(value);
+        }
+    }
+
+    private sealed class ScriptedLoopProvider(Func<ChatRequest, ChatMessage> respond) : IChatProvider
+    {
+        public string Id => "scripted";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            var message = respond(request);
+            foreach (var block in message.Content.OfType<TextBlock>())
+            {
+                yield return new TextDelta(block.Text);
+            }
+
+            yield return new MessageCompleted(message, TokenUsage.Empty, StopReason.EndTurn);
+        }
+    }
+
+    [Fact]
     public async Task Expired_idle_model_subagents_are_evicted_without_reusing_ids_and_are_not_carried_on_TakeOverFrom()
     {
         var clock = new Clock();
@@ -298,6 +463,75 @@ public sealed class SubAgentReuseTests
         Assert.Equal(SubAgentControlResult.AlreadyFinished, rebuilt.Stop(second.AgentId, null));
         Assert.Equal(SubAgentControlResult.AlreadyFinished, rebuilt.Stop(first.AgentId, null));
         Assert.True(rebuilt.TryGetInstance(automation.AgentId, out _));
+    }
+
+    [Fact]
+    public async Task Spawn_agent_tool_advertises_resumed_background_reuse_and_honors_fresh()
+    {
+        var clock = new Clock();
+        var scheduler = Scheduler(clock, Kind("Worker"));
+        var reports = new List<BackgroundChildReport>();
+        var firstDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thirdDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var count = 0;
+        scheduler.BackgroundReports = report =>
+        {
+            reports.Add(report);
+            var n = Interlocked.Increment(ref count);
+            if (n == 1) firstDone.TrySetResult();
+            else if (n == 2) secondDone.TrySetResult();
+            else if (n == 3) thirdDone.TrySetResult();
+            return ValueTask.CompletedTask;
+        };
+
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: null, reviewArguments: false);
+        Assert.Contains("\"fresh\"", tool.Definition.InputSchemaJson, StringComparison.Ordinal);
+        Assert.Contains("reuse", tool.Definition.Description, StringComparison.OrdinalIgnoreCase);
+
+        var pool = new AgentSlotPool(4);
+        using var permit = pool.TryAcquire();
+        Assert.NotNull(permit);
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
+        var context = new ToolContext("session", "wd") { AgentId = "main", AgentName = "main", MessageSeq = 4 };
+
+        var start1 = await tool.InvokeAsync(
+            new ToolCall("c1", SpawnAgentTool.Name, $$"""{"kind":"Worker","task":"{{BadgeTask}}"}"""),
+            context,
+            TestContext.Current.CancellationToken);
+        Assert.False(start1.IsError, start1.Content);
+        Assert.Contains("Started Worker 'Worker-1'", start1.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("· resumed", start1.Content, StringComparison.Ordinal);
+        await firstDone.Task;
+        Assert.True(reports[0].Reusable);
+
+        // Same file -> background auto-reuse announces Resumed + resumed fact.
+        var start2 = await tool.InvokeAsync(
+            new ToolCall("c2", SpawnAgentTool.Name, """{"kind":"Worker","task":"Verify src/Forge.App/Views/SubAgentView.axaml alignment."}"""),
+            context,
+            TestContext.Current.CancellationToken);
+        Assert.False(start2.IsError, start2.Content);
+        Assert.Contains("Resumed Worker 'Worker-1'", start2.Content, StringComparison.Ordinal);
+        Assert.Contains("[--- agentId: Worker-1 · resumed ---]", start2.Content, StringComparison.Ordinal);
+        await secondDone.Task;
+
+        // `fresh: true` bypasses auto-reuse and allocates a fresh child despite overlapping files.
+        var start3 = await tool.InvokeAsync(
+            new ToolCall("c3", SpawnAgentTool.Name, """{"kind":"Worker","task":"Fresh check of SubAgentView.axaml.","fresh":true}"""),
+            context,
+            TestContext.Current.CancellationToken);
+        Assert.False(start3.IsError, start3.Content);
+        Assert.Contains("Started Worker 'Worker-2'", start3.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("· resumed", start3.Content, StringComparison.Ordinal);
+        await thirdDone.Task;
+
+        // `fresh: true` cannot be combined with `resumeId`.
+        var invalid = await tool.InvokeAsync(
+            new ToolCall("c4", SpawnAgentTool.Name, """{"kind":"Worker","task":"x","resumeId":"Worker-1","fresh":true}"""),
+            context,
+            TestContext.Current.CancellationToken);
+        Assert.True(invalid.IsError);
+        Assert.Contains("cannot combine 'fresh' with 'resumeId'", invalid.Content, StringComparison.Ordinal);
     }
 
     private static SubAgentScheduler Scheduler(TimeProvider clock, params AgentDefinition[] kinds)

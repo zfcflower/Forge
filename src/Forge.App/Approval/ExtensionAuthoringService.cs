@@ -519,12 +519,11 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
             return Invalid("the user approved, but the extension could not be committed: " + Describe(exception));
         }
 
-        var tools = committed.ToolNames.Count == 0
-            ? "it registered no tools"
-            : "registered tools: " + string.Join(", ", committed.ToolNames);
+        // ExtensionSubmitTool.Report formats the standard Approved line from draft + ToolNames; leave Message empty
+        // so the confirmation is not repeated twice.
         return new ExtensionSubmitResult(
             ExtensionSubmitOutcome.Approved,
-            $"approved '{staged.PluginId}' {staged.Version} and it is live now; {tools}.",
+            string.Empty,
             committed.ToolNames);
     }
 
@@ -546,7 +545,7 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
 
         return new ExtensionSubmitResult(
             ExtensionSubmitOutcome.Rejected,
-            $"the user rejected '{staged.PluginId}' {staged.Version}; nothing changed.",
+            string.Empty,
             []);
     }
 
