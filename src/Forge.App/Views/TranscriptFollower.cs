@@ -27,17 +27,17 @@ internal sealed class TranscriptFollower
     private const double BottomSlack = 2;
 
     /// <summary>
-    /// How opaque the floating row's band is. The band's grey is the file panel's branch row colour; 80% lets the transcript
+    /// How opaque the floating row's band is. The band's grey is the file panel's branch row colour; 90% lets the transcript
     /// show through as it scrolls under, which is what says "this row is a stand-in, not content of its own".
     /// </summary>
-    private const double StickyOpacity = 0.8;
+    private const double StickyOpacity = 0.9;
 
     /// <summary>The floating row's text inset, the 12 the row used to carry as padding (the band now spans the full width).</summary>
     private const double StickyInset = 12;
 
     /// <summary>
-    /// How far above the message's own top border the click lands it: the border then keeps one pixel of the row above it in
-    /// view instead of sitting flush with the viewport's edge, where it reads as clipped.
+    /// The gap between the floating row's bottom and the message bubble's own top border: the bubble clears the row that
+    /// stands in for it, and the strip the row floats over shows the tail of the previous round.
     /// </summary>
     private const double LocateOutsideBy = 1;
 
@@ -82,7 +82,7 @@ internal sealed class TranscriptFollower
         };
         stickyText.Bind(TextBlock.ForegroundProperty, stickyText.GetResourceObservable("TextPrimaryBrush"));
 
-        // The band and the words are two layers: only the band is 80% opaque (the file panel's branch-row grey at 80%), so the
+        // The band and the words are two layers: only the band is 90% opaque (the file panel's branch-row grey at 90%), so the
         // transcript shows through the row as it scrolls under while the message's first line stays at full ink. An Opacity on
         // the row itself would have faded the words too.
         // The band carries the hairline as well as the fill: a Border with a thickness that is not the same on all four sides
@@ -568,9 +568,10 @@ internal sealed class TranscriptFollower
     internal void Locate(int index) => BringToTop(index, message: false);
 
     /// <summary>
-    /// Locates the round's own message bubble with its top border one pixel below the viewport's top (see
-    /// <see cref="LocateOutsideBy"/>). The floating row stands in for exactly that message, so the click has to land on it and
-    /// not on the segment's box, whose top margin puts the border a few pixels lower.
+    /// Locates the round's own message bubble with its top border one pixel below the floating row (see
+    /// <see cref="LocateOutsideBy"/>): the bubble is fully visible under the row, the viewport's top strip holds the previous
+    /// round's tail, and the floating row then names that previous round's user message. The click has to land on the bubble
+    /// rather than on the segment's box, whose top margin puts the border a few pixels lower.
     /// </summary>
     private void LocateMessage(int index) => BringToTop(index, message: true);
 
@@ -604,7 +605,7 @@ internal sealed class TranscriptFollower
                     return;
                 }
 
-                var target = point.Y - (message ? LocateOutsideBy : 0);
+                var target = point.Y - (message ? PanelChrome.TitleBarHeight + LocateOutsideBy : 0);
                 sv.Offset = new Vector(sv.Offset.X, Math.Max(0, sv.Offset.Y + target));
             },
             DispatcherPriority.Background);

@@ -122,7 +122,7 @@ internal sealed class TurnStepViewModel : ObservableObject
 
     public ToolRowViewModel? Tool { get; }
 
-    internal DateTimeOffset StartedAt { get; }
+    internal DateTimeOffset StartedAt { get; private set; }
 
     /// <summary>When the step ended; <see cref="DateTimeOffset.MinValue"/> while it still runs.</summary>
     internal DateTimeOffset EndedAt => endedAt;
@@ -177,6 +177,7 @@ internal sealed class TurnStepViewModel : ObservableObject
     /// <summary>Restores a stored step's moments: the turn was measured when it ran, not when it is replayed.</summary>
     internal void Replay(DateTimeOffset startedAt, DateTimeOffset endedAt, TurnStepStatus outcome)
     {
+        StartedAt = startedAt;
         status = outcome;
         this.endedAt = endedAt > startedAt ? endedAt : startedAt;
         RaiseText();
