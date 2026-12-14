@@ -63,9 +63,11 @@ internal sealed class NotebookFilePreviewViewModel : FilePreviewViewModel
 
         try
         {
-            var json = File.ReadAllText(path);
             ct.ThrowIfCancellationRequested();
-            var parsed = NotebookPreviewReader.Parse(json, maxOutputChars);
+            using var stream = new FileStream(
+                path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 16 * 1024, FileOptions.SequentialScan);
+            var parsed = NotebookPreviewReader.Parse(stream, maxOutputChars);
+            ct.ThrowIfCancellationRequested();
             if (parsed.Problem is not null)
             {
                 var failed = new NotebookFilePreviewViewModel(path, name, byteSize, []);
@@ -153,10 +155,11 @@ internal sealed class NotebookCellViewModel : ObservableObject
 /// <summary>One notebook output: a stream/result text, a lazily decoded PNG, or an error with its traceback.</summary>
 internal sealed class NotebookOutputViewModel : ObservableObject
 {
-    private readonly byte[]? imageBytes;
     private readonly Func<byte[], Bitmap?>? decoder;
     private Bitmap? image;
     private bool decodeStarted;
+    private readonly bool hasImage;
+    private byte[]? imageBytes;
     private bool released;
 
     private NotebookOutputViewModel(
@@ -171,6 +174,7 @@ internal sealed class NotebookOutputViewModel : ObservableObject
         Kind = kind;
         Text = text;
         this.imageBytes = imageBytes;
+        hasImage = imageBytes is not null;
         ErrorName = errorName;
         ErrorValue = errorValue;
         Traceback = traceback;
@@ -196,7 +200,7 @@ internal sealed class NotebookOutputViewModel : ObservableObject
 
     public bool HasError => ErrorValue is not null;
 
-    public bool HasImage => imageBytes is not null;
+    public bool HasImage => hasImage;
 
     /// <summary>The output's kind label ("输出" / "Output"), re-read on every access.</summary>
     public string KindLabel => PreviewStrings.NotebookOutputKindLabel(Kind);
@@ -225,6 +229,7 @@ internal sealed class NotebookOutputViewModel : ObservableObject
     internal void Release()
     {
         released = true;
+        imageBytes = null;
         image?.Dispose();
         image = null;
     }
@@ -257,11 +262,13 @@ internal sealed class NotebookOutputViewModel : ObservableObject
                 }
             }).ConfigureAwait(true);
         }
-        catch
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            AppLogs.File.ZLogWarning($"notebook image decode task failed: {exception.Message}");
             decoded = null;
         }
 
+        imageBytes = null;
         if (released)
         {
             decoded?.Dispose();

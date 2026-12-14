@@ -66,6 +66,23 @@ public partial class TablePreviewView : UserControl
         DataContextChanged += (_, _) => BuildColumns();
     }
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (watched.Count == 0 && Table.Columns is AvaloniaList<TableViewColumn> columns && columns.Count > 0)
+        {
+            WatchColumns(columns);
+            RequestWidths();
+        }
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        UnwatchColumns();
+        scroller = null;
+        base.OnDetachedFromVisualTree(e);
+    }
+
     /// <summary>One pending width pass at a time; it runs after the current layout pass, not during it.</summary>
     private void RequestWidths()
     {

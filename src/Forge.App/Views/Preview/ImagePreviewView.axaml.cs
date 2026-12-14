@@ -15,10 +15,20 @@ namespace Forge.App.Views.Preview;
 /// </summary>
 public partial class ImagePreviewView : UserControl
 {
+    private int lastZoomPercent = -1;
+
     public ImagePreviewView()
     {
         InitializeComponent();
-        Zoom.ZoomChanged += () => ZoomText.Text = (Zoom.Zoom * 100).ToString("0", CultureInfo.CurrentCulture) + "%";
+        Zoom.ZoomChanged += () =>
+        {
+            var percent = (int)Math.Round(Zoom.Zoom * 100);
+            if (percent != lastZoomPercent)
+            {
+                lastZoomPercent = percent;
+                ZoomText.Text = percent.ToString(CultureInfo.CurrentCulture) + "%";
+            }
+        };
         // The region layer only exists while its mode is on, so the picture keeps drag-to-pan, wheel zoom and double-click
         // fit for every other moment.
         RegionMode.IsCheckedChanged += (_, _) => RegionLayer.IsVisible = RegionMode.IsChecked == true;

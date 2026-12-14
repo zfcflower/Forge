@@ -12,9 +12,16 @@ internal sealed class RangeObservableCollection<T> : ObservableCollection<T>
     {
         CheckReentrancy();
         Items.Clear();
-        foreach (var item in items)
+        if (Items is List<T> backing)
         {
-            Items.Add(item);
+            backing.AddRange(items);
+        }
+        else
+        {
+            for (var i = 0; i < items.Count; i++)
+            {
+                Items.Add(items[i]);
+            }
         }
 
         Raise(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
@@ -28,13 +35,20 @@ internal sealed class RangeObservableCollection<T> : ObservableCollection<T>
         }
 
         CheckReentrancy();
-        var copy = new List<T>(items);
-        for (var i = 0; i < copy.Count; i++)
+        if (Items is List<T> backing)
         {
-            Items.Insert(index + i, copy[i]);
+            backing.InsertRange(index, items);
+        }
+        else
+        {
+            for (var i = 0; i < items.Count; i++)
+            {
+                Items.Insert(index + i, items[i]);
+            }
         }
 
-        Raise(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, (IList)copy, index));
+        IList changed = items as IList ?? new List<T>(items);
+        Raise(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, changed, index));
     }
 
     public void RemoveRange(int index, int count)
@@ -45,11 +59,20 @@ internal sealed class RangeObservableCollection<T> : ObservableCollection<T>
         }
 
         CheckReentrancy();
-        var removed = new List<T>(count);
-        for (var i = 0; i < count; i++)
+        List<T> removed;
+        if (Items is List<T> backing)
         {
-            removed.Add(Items[index]);
-            Items.RemoveAt(index);
+            removed = backing.GetRange(index, count);
+            backing.RemoveRange(index, count);
+        }
+        else
+        {
+            removed = new List<T>(count);
+            for (var i = 0; i < count; i++)
+            {
+                removed.Add(Items[index]);
+                Items.RemoveAt(index);
+            }
         }
 
         Raise(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, (IList)removed, index));
@@ -146,41 +169,180 @@ internal static class CollectionSync
     /// Brings <paramref name="target"/> to the content of <paramref name="source"/> with the fewest edits, keeping the
     /// existing instance wherever an equal one is already in place (so selection and scroll position survive).
     /// </summary>
-    public static void Sync<T>(ObservableCollection<T> target, IReadOnlyList<T> source)
+    public static void Sync<T>(ObservableCollection<T> target, IReadOnlyList<T> source) where T : notnull
     {
-        for (var i = 0; i < source.Count; i++)
-        {
-            if (i < target.Count && Equals(target[i], source[i]))
-            {
-                continue;
-            }
+        var sourceCount = source.Count;
+        var targetCount = target.Count;
 
+        // Trim equal prefix and suffix before allocating any index maps.
+        var prefix = 0;
+        while (prefix < sourceCount && prefix < targetCount && Equals(target[prefix], source[prefix]))
+        {
+            prefix++;
+        }
+
+        if (prefix == sourceCount && prefix == targetCount)
+        {
+            return;
+        }
+
+        var suffix = 0;
+        while (suffix < sourceCount - prefix &&
+               suffix < targetCount - prefix &&
+               Equals(target[targetCount - 1 - suffix], source[sourceCount - 1 - suffix]))
+        {
+            suffix++;
+        }
+
+        var midSourceEnd = sourceCount - suffix;
+        var midTargetEnd = targetCount - suffix;
+        var range = target as RangeObservableCollection<T>;
+
+        if (midTargetEnd == prefix)
+        {
+            InsertSlice(target, range, prefix, source, prefix, midSourceEnd - prefix);
+            return;
+        }
+
+        if (midSourceEnd == prefix)
+        {
+            RemoveSlice(target, range, prefix, midTargetEnd - prefix);
+            return;
+        }
+
+        // Map each element in the unmatched target slice to its ascending positions via next-occurrence links.
+        var midTargetLen = midTargetEnd - prefix;
+        var nextSame = new int[midTargetLen];
+        var head = new Dictionary<T, int>(midTargetLen);
+        for (var k = midTargetLen - 1; k >= 0; k--)
+        {
+            var item = target[prefix + k];
+            nextSame[k] = head.TryGetValue(item, out var existing) ? existing : -1;
+            head[item] = k;
+        }
+
+        var tCursor = 0;
+        var currentTargetIndex = prefix;
+        List<T>? pendingInserts = range is not null ? [] : null;
+
+        for (var s = prefix; s < midSourceEnd; s++)
+        {
+            var desired = source[s];
             var found = -1;
-            for (var j = i + 1; j < target.Count; j++)
+            if (tCursor < midTargetLen && Equals(target[currentTargetIndex], desired))
             {
-                if (Equals(target[j], source[i]))
+                found = tCursor;
+            }
+            else if (head.TryGetValue(desired, out var cand))
+            {
+                while (cand != -1 && cand < tCursor)
                 {
-                    found = j;
-                    break;
+                    cand = nextSame[cand];
+                }
+
+                head[desired] = cand;
+                if (cand != -1)
+                {
+                    found = cand;
                 }
             }
 
             if (found >= 0)
             {
-                for (var k = found - 1; k >= i; k--)
+                FlushPendingInserts(range, pendingInserts, ref currentTargetIndex);
+                var removeCount = found - tCursor;
+                if (removeCount > 0)
                 {
-                    target.RemoveAt(k);
+                    RemoveSlice(target, range, currentTargetIndex, removeCount);
                 }
+
+                tCursor = found + 1;
+                currentTargetIndex++;
+            }
+            else if (pendingInserts is not null)
+            {
+                pendingInserts.Add(desired);
             }
             else
             {
-                target.Insert(i, source[i]);
+                target.Insert(currentTargetIndex, desired);
+                currentTargetIndex++;
             }
         }
 
-        while (target.Count > source.Count)
+        FlushPendingInserts(range, pendingInserts, ref currentTargetIndex);
+        var remaining = midTargetLen - tCursor;
+        if (remaining > 0)
         {
-            target.RemoveAt(target.Count - 1);
+            RemoveSlice(target, range, currentTargetIndex, remaining);
+        }
+    }
+
+    private static void FlushPendingInserts<T>(RangeObservableCollection<T>? range, List<T>? pending, ref int index)
+    {
+        if (range is null || pending is null || pending.Count == 0)
+        {
+            return;
+        }
+
+        range.InsertRange(index, pending.ToArray());
+        index += pending.Count;
+        pending.Clear();
+    }
+
+    private static void InsertSlice<T>(
+        ObservableCollection<T> target,
+        RangeObservableCollection<T>? range,
+        int targetIndex,
+        IReadOnlyList<T> source,
+        int sourceStart,
+        int count)
+    {
+        if (count <= 0)
+        {
+            return;
+        }
+
+        if (range is not null)
+        {
+            if (sourceStart == 0 && count == source.Count)
+            {
+                range.InsertRange(targetIndex, source);
+                return;
+            }
+
+            var slice = new List<T>(count);
+            for (var i = 0; i < count; i++)
+            {
+                slice.Add(source[sourceStart + i]);
+            }
+
+            range.InsertRange(targetIndex, slice);
+            return;
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            target.Insert(targetIndex + i, source[sourceStart + i]);
+        }
+    }
+
+    private static void RemoveSlice<T>(ObservableCollection<T> target, RangeObservableCollection<T>? range, int index, int count)
+    {
+        if (count <= 0)
+        {
+            return;
+        }
+
+        if (range is not null)
+        {
+            range.RemoveRange(index, count);
+            return;
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            target.RemoveAt(index);
         }
     }
 }
@@ -193,5 +355,4 @@ internal static class BackgroundRead
 
     public static Task RunAsync(Func<CancellationToken, Task> read, CancellationToken ct) =>
         Task.Run(() => read(ct), ct);
-
 }

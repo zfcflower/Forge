@@ -20,6 +20,12 @@ public partial class ProjectView : UserControl
     /// <summary>True while a restore posted from a row change is in flight, so its own selection events are ignored.</summary>
     private bool restoring;
 
+    /// <summary>True when a single coalesced <see cref="RestoreSelection"/> pass is already queued for this frame.</summary>
+    private bool selectionRestoreQueued;
+
+    /// <summary>Current subscribed VM, tracked explicitly because <see cref="Control.DataContext"/> is already replaced inside <see cref="OnDataContextChanged"/>.</summary>
+    private ProjectTreeViewModel? subscribed;
+
     /// <summary>
     /// The row whose double click started a rename, so the release that closes that gesture does not run the row's action
     /// (the first click already did) and a later single click is not mistaken for it: every press resets it.
@@ -57,15 +63,17 @@ public partial class ProjectView : UserControl
 
     protected override void OnDataContextChanged(EventArgs e)
     {
-        if (DataContext is ProjectTreeViewModel previous)
+        if (subscribed is not null)
         {
-            previous.ActiveRowChanged -= OnActiveRowChanged;
+            subscribed.ActiveRowChanged -= OnActiveRowChanged;
+            subscribed = null;
         }
 
         base.OnDataContextChanged(e);
 
         if (DataContext is ProjectTreeViewModel tree)
         {
+            subscribed = tree;
             tree.ActiveRowChanged += OnActiveRowChanged;
             SelectActiveRow(tree.ActiveRowKey);
         }
@@ -123,14 +131,16 @@ public partial class ProjectView : UserControl
     /// </summary>
     private void OnRowsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (selectedKey is null)
+        if (selectedKey is null || selectionRestoreQueued)
         {
             return;
         }
 
+        selectionRestoreQueued = true;
         restoring = true;
         Dispatcher.UIThread.Post(() =>
         {
+            selectionRestoreQueued = false;
             try
             {
                 RestoreSelection();
@@ -161,7 +171,7 @@ public partial class ProjectView : UserControl
 
     private void OnRowTapped(object? sender, TappedEventArgs e)
     {
-        if (e.Source is not Visual source || IsInsideButton(source))
+        if (e.Source is not Visual source || FileTreeList.IsInsideButton(source))
         {
             return;
         }
@@ -205,7 +215,7 @@ public partial class ProjectView : UserControl
         if (e.ClickCount != 2
             || !e.GetCurrentPoint(TreeList).Properties.IsLeftButtonPressed
             || e.Source is not Visual source
-            || IsInsideButton(source)
+            || FileTreeList.IsInsideButton(source)
             || source.FindAncestorOfType<ListBoxItem>(includeSelf: true) is not { DataContext: TreeNodeViewModel node }
             || node.Kind != TreeNodeKind.AgentSession
             || node.RenameCommand is not { } rename
@@ -294,19 +304,5 @@ public partial class ProjectView : UserControl
                 Placement = PlacementMode.BottomEdgeAlignedRight,
             }.ShowAt(button);
         }
-    }
-
-    /// <summary>The row's own buttons (chevron, new session, open) already ran their command; the row must not run a second one.</summary>
-    private static bool IsInsideButton(Visual source)
-    {
-        for (Visual? current = source; current is not null and not ListBoxItem; current = current.GetVisualParent())
-        {
-            if (current is Button)
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

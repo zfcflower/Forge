@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Forge.App.ViewModels"
              xmlns:loc="using:Forge.App.Localization"
+             xmlns:views="using:Forge.App.Views"
              x:Class="Forge.App.Views.ProjectView"
              x:DataType="vm:ProjectTreeViewModel">
   <UserControl.Styles>
@@ -36,36 +37,13 @@
   </UserControl.Styles>
 
   <UserControl.Resources>
-    <!-- One indent step, sized by the mark (folder rows and agent rows use different steps); the guide line is
-         centred in the chevron slot so it lines up under the ancestor's chevron. -->
-    <DataTemplate x:Key="IndentGuideTemplate" x:DataType="vm:IndentMark">
-      <Border Width="{Binding Step}" VerticalAlignment="Stretch">
-        <Grid VerticalAlignment="Stretch">
-          <!-- The line sits 11 px into the step: the row's chevron box is 6 px of inset plus a 10 px box, so 11 is the
-               centre of the ancestor's chevron (and of the icon block that follows it). -->
-          <Border Width="1"
-                  Margin="11,0,0,0"
-                  HorizontalAlignment="Left"
-                  IsVisible="{Binding DrawLine}"
-                  Background="{DynamicResource BorderBrush}" />
-        </Grid>
-      </Border>
-    </DataTemplate>
-
     <DataTemplate x:Key="TreeNodeTemplate" x:DataType="vm:TreeNodeViewModel">
       <Border Classes="tree-row">
         <Panel>
           <Grid ColumnDefinitions="Auto,*">
-            <ItemsControl Grid.Column="0"
-                          VerticalAlignment="Stretch"
-                          ItemsSource="{Binding Guides}"
-                          ItemTemplate="{StaticResource IndentGuideTemplate}">
-              <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate>
-                  <StackPanel Orientation="Horizontal" VerticalAlignment="Stretch" />
-                </ItemsPanelTemplate>
-              </ItemsControl.ItemsPanel>
-            </ItemsControl>
+            <views:IndentGuideControl Grid.Column="0"
+                                      VerticalAlignment="Stretch"
+                                      Depth="{Binding Depth}" />
             <Border Grid.Column="1"
                     Classes="tree-row-content"
                     Classes.heading-row="{Binding IsHeadingRow}"

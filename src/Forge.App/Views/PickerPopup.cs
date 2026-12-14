@@ -69,13 +69,17 @@ internal sealed class PickerPopup
 
     public void Open()
     {
-        if (IsOpen || !Attach())
+        if (IsOpen || !chip.IsAttachedToVisualTree() || !Attach())
         {
             return;
         }
 
         host.IsVisible = true;
-        host.Measure(Size.Infinity);
+        if (!host.IsMeasureValid || host.DesiredSize == default)
+        {
+            host.Measure(Size.Infinity);
+        }
+
         Reposition(host.DesiredSize);
 
         root = TopLevel.GetTopLevel(chip);

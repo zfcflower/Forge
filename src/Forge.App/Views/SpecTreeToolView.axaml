@@ -3,38 +3,19 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Forge.App.ViewModels"
              xmlns:loc="using:Forge.App.Localization"
+             xmlns:views="using:Forge.App.Views"
              x:Class="Forge.App.Views.SpecTreeToolView"
              x:DataType="vm:SpecTreeViewModel">
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/TreeStyles.axaml" />
   </UserControl.Styles>
   <UserControl.Resources>
-    <!-- One indent step, sized by the mark; the guide line is centred in the chevron slot so it lines up under
-         the ancestor's chevron. -->
-    <DataTemplate x:Key="IndentGuideTemplate" x:DataType="vm:IndentMark">
-      <Border Width="{Binding Step}" VerticalAlignment="Stretch">
-        <Grid ColumnDefinitions="8,*" VerticalAlignment="Stretch">
-          <Border Width="1"
-                  HorizontalAlignment="Center"
-                  IsVisible="{Binding DrawLine}"
-                  Background="{DynamicResource BorderBrush}" />
-        </Grid>
-      </Border>
-    </DataTemplate>
-
     <DataTemplate x:Key="SpecNodeTemplate" x:DataType="vm:SpecNodeViewModel">
       <Border Classes="tree-row">
         <Grid ColumnDefinitions="Auto,*">
-          <ItemsControl Grid.Column="0"
-                        VerticalAlignment="Stretch"
-                        ItemsSource="{Binding Guides}"
-                        ItemTemplate="{StaticResource IndentGuideTemplate}">
-            <ItemsControl.ItemsPanel>
-              <ItemsPanelTemplate>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Stretch" />
-              </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-          </ItemsControl>
+          <views:IndentGuideControl Grid.Column="0"
+                                    VerticalAlignment="Stretch"
+                                    GuideMask="{Binding GuideMask}" />
           <Border Grid.Column="1" Classes="tree-row-content">
             <Grid ColumnDefinitions="Auto,Auto,*">
               <Border Grid.Column="0" Width="10" Margin="6,0,0,0">

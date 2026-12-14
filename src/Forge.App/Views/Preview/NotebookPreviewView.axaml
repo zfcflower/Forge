@@ -7,71 +7,89 @@
              x:DataType="preview:NotebookFilePreviewViewModel">
   <Grid RowDefinitions="Auto,*,Auto" Background="{DynamicResource CardBackgroundBrush}">
     <TextBlock Classes="caption" Margin="12,6" Text="{Binding Caption}" />
-    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-      <ItemsControl Margin="12,0" ItemsSource="{Binding Cells}">
-        <ItemsControl.ItemsPanel>
-          <ItemsPanelTemplate>
-            <VirtualizingStackPanel />
-          </ItemsPanelTemplate>
-        </ItemsControl.ItemsPanel>
-        <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="preview:NotebookCellViewModel">
-            <Border Padding="10,6" Margin="0,4" CornerRadius="6"
-                    BorderThickness="1" BorderBrush="{DynamicResource BorderStrongBrush}"
-                    Background="{DynamicResource CardBackgroundBrush}"
-                    AutomationProperties.AutomationId="notebook-cell">
-              <StackPanel Spacing="4">
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Classes="caption" Text="{Binding KindLabel}" />
-                  <!-- A notebook cell is the unit a comment can point at: its index is the coordinate, and the button appears
-                       only when the preview has a session and a store to write into. -->
-                  <Button Grid.Column="1"
-                          Classes="link"
-                          Click="OnCommentCell"
-                          IsVisible="{Binding $parent[UserControl].((preview:NotebookFilePreviewViewModel)DataContext).CanCommentOnRegion}"
-                          Content="{Binding [files.preview.region.title], Source={x:Static loc:Loc.Instance}}"
-                          AutomationProperties.AutomationId="notebook-cell-comment" />
-                </Grid>
-                <SelectableTextBlock Text="{Binding Source}" TextWrapping="Wrap"
-                                     IsVisible="{Binding IsMarkdown}" />
-                <SelectableTextBlock Text="{Binding Source}" TextWrapping="Wrap"
-                                     FontFamily="{DynamicResource FontMono}" FontSize="{DynamicResource FontSizeCode}"
-                                     IsVisible="{Binding IsCode}" />
-                <SelectableTextBlock Text="{Binding Source}" TextWrapping="Wrap"
-                                     FontFamily="{DynamicResource FontMono}" FontSize="{DynamicResource FontSizeCode}"
-                                     Foreground="{DynamicResource TextMutedBrush}"
-                                     IsVisible="{Binding IsRaw}" />
-                <ItemsControl ItemsSource="{Binding Outputs}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="preview:NotebookOutputViewModel">
-                      <StackPanel Spacing="2" Margin="0,4,0,0">
-                        <TextBlock Classes="caption" Text="{Binding KindLabel}" />
-                        <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap"
+    <ListBox Grid.Row="1"
+             Background="Transparent"
+             BorderThickness="0"
+             Padding="12,0"
+             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+             ScrollViewer.VerticalScrollBarVisibility="Auto"
+             ItemsSource="{Binding Cells}">
+      <ListBox.Styles>
+        <Style Selector="ListBoxItem">
+          <Setter Property="Padding" Value="0" />
+          <Setter Property="Margin" Value="0" />
+          <Setter Property="Background" Value="Transparent" />
+          <Setter Property="MinHeight" Value="0" />
+        </Style>
+        <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+          <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+          <Setter Property="Background" Value="Transparent" />
+        </Style>
+      </ListBox.Styles>
+      <ListBox.ItemsPanel>
+        <ItemsPanelTemplate>
+          <VirtualizingStackPanel />
+        </ItemsPanelTemplate>
+      </ListBox.ItemsPanel>
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="preview:NotebookCellViewModel">
+          <Border Padding="10,6" Margin="0,4" CornerRadius="6"
+                  BorderThickness="1" BorderBrush="{DynamicResource BorderStrongBrush}"
+                  Background="{DynamicResource CardBackgroundBrush}"
+                  AutomationProperties.AutomationId="notebook-cell">
+            <StackPanel Spacing="4">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Classes="caption" Text="{Binding KindLabel}" />
+                <!-- A notebook cell is the unit a comment can point at: its index is the coordinate, and the button appears
+                     only when the preview has a session and a store to write into. -->
+                <Button Grid.Column="1"
+                        Classes="link"
+                        Click="OnCommentCell"
+                        IsVisible="{Binding $parent[UserControl].((preview:NotebookFilePreviewViewModel)DataContext).CanCommentOnRegion}"
+                        Content="{Binding [files.preview.region.title], Source={x:Static loc:Loc.Instance}}"
+                        AutomationProperties.AutomationId="notebook-cell-comment" />
+              </Grid>
+              <SelectableTextBlock Text="{Binding Source}" TextWrapping="Wrap"
+                                   IsVisible="{Binding IsMarkdown}" />
+              <SelectableTextBlock Text="{Binding Source}" TextWrapping="Wrap"
+                                   FontFamily="{DynamicResource FontMono}" FontSize="{DynamicResource FontSizeCode}"
+                                   IsVisible="{Binding IsCode}" />
+              <SelectableTextBlock Text="{Binding Source}" TextWrapping="Wrap"
+                                   FontFamily="{DynamicResource FontMono}" FontSize="{DynamicResource FontSizeCode}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   IsVisible="{Binding IsRaw}" />
+              <ItemsControl ItemsSource="{Binding Outputs}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="preview:NotebookOutputViewModel">
+                    <StackPanel Spacing="2" Margin="0,4,0,0">
+                      <TextBlock Classes="caption" Text="{Binding KindLabel}" />
+                      <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap"
+                                           FontFamily="{DynamicResource FontMono}"
+                                           FontSize="{DynamicResource FontSizeCode}"
+                                           IsVisible="{Binding HasText}" />
+                      <Image Source="{Binding Image}" Stretch="Uniform" MaxWidth="640" MaxHeight="480"
+                             HorizontalAlignment="Left"
+                             IsVisible="{Binding HasImage}"
+                             AutomationProperties.AutomationId="notebook-output-image" />
+                      <StackPanel Spacing="2" IsVisible="{Binding HasError}">
+                        <TextBlock Classes="caption" TextWrapping="Wrap" Foreground="{DynamicResource StatusErrorBrush}"
+                                   Text="{Binding ErrorSummary}" />
+                        <SelectableTextBlock Text="{Binding Traceback}" TextWrapping="Wrap"
                                              FontFamily="{DynamicResource FontMono}"
                                              FontSize="{DynamicResource FontSizeCode}"
-                                             IsVisible="{Binding HasText}" />
-                        <Image Source="{Binding Image}" Stretch="Uniform" MaxWidth="640" MaxHeight="480"
-                               HorizontalAlignment="Left"
-                               IsVisible="{Binding HasImage}"
-                               AutomationProperties.AutomationId="notebook-output-image" />
-                        <StackPanel Spacing="2" IsVisible="{Binding HasError}">
-                          <TextBlock Classes="caption" TextWrapping="Wrap" Foreground="{DynamicResource StatusErrorBrush}"
-                                     Text="{Binding ErrorSummary}" />
-                          <SelectableTextBlock Text="{Binding Traceback}" TextWrapping="Wrap"
-                                               FontFamily="{DynamicResource FontMono}"
-                                               FontSize="{DynamicResource FontSizeCode}"
-                                               Foreground="{DynamicResource StatusErrorBrush}" />
-                        </StackPanel>
+                                             Foreground="{DynamicResource StatusErrorBrush}" />
                       </StackPanel>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </StackPanel>
-            </Border>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
-    </ScrollViewer>
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
     <!-- After the cells, so the card is drawn and hit-tested above them; its own DataContext is the region surface. -->
     <vp:RegionCommentView
                           Grid.Row="1"

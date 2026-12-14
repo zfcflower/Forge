@@ -38,10 +38,18 @@ internal sealed partial class TreeNodeViewModel
     /// <summary>Replaces the agent-session entry of a reused node (its submenu included); null hides the entry.</summary>
     public void SetNewAgentSessionCommand(ICommand? command, IReadOnlyList<AgentKindMenuItem>? kinds = null)
     {
-        NewAgentSessionCommand = command;
-        NewAgentSessionKinds = kinds ?? [];
-        OnPropertyChanged(nameof(NewAgentSessionCommand));
-        OnPropertyChanged(nameof(NewAgentSessionKinds));
+        var nextKinds = kinds ?? [];
+        if (!ReferenceEquals(NewAgentSessionCommand, command))
+        {
+            NewAgentSessionCommand = command;
+            OnPropertyChanged(nameof(NewAgentSessionCommand));
+        }
+
+        if (!ReferenceEquals(NewAgentSessionKinds, nextKinds) && (NewAgentSessionKinds.Count > 0 || nextKinds.Count > 0))
+        {
+            NewAgentSessionKinds = nextKinds;
+            OnPropertyChanged(nameof(NewAgentSessionKinds));
+        }
     }
 
     /// <summary>"Promote to main session…" of an agent-session row: it becomes the workspace's root, the root it ran under is archived.</summary>
@@ -50,6 +58,11 @@ internal sealed partial class TreeNodeViewModel
     /// <summary>Replaces the promote entry of a reused node; null hides the entry.</summary>
     public void SetPromoteCommand(ICommand? command)
     {
+        if (ReferenceEquals(PromoteCommand, command))
+        {
+            return;
+        }
+
         PromoteCommand = command;
         OnPropertyChanged(nameof(PromoteCommand));
     }

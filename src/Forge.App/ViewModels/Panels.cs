@@ -183,6 +183,11 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
     private readonly List<FileNodeViewModel> children = [];
     private int guideMask;
     private bool isExpanded;
+    private RelayCommand? openInNewTabCommand;
+    private RelayCommand? revealCommand;
+    private AsyncRelayCommand? deleteCommand;
+    private RelayCommand? copyCommand;
+    private AsyncRelayCommand? pasteCommand;
 
     public FileNodeViewModel(
         FileEntry entry,
@@ -206,14 +211,6 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
         this.parent = parent;
         guideMask = GuideMaskOf(parent);
         ToggleCommand = new RelayCommand(Toggle);
-        OpenInNewTabCommand = new RelayCommand(() => actions.OpenInNewTab(RelativePath));
-        RevealCommand = new RelayCommand(() => _ = actions.Reveal?.Invoke(actions.FullPath(RelativePath)));
-        DeleteCommand = new AsyncRelayCommand(DeleteAsync, () => actions.Trash is not null);
-        if (actions.Clipboard is { } clipboard)
-        {
-            CopyCommand = new RelayCommand(() => clipboard.Remember(FullPath));
-            PasteCommand = new AsyncRelayCommand(PasteAsync, () => clipboard.HasRemembered());
-        }
     }
 
     public string Name { get; }
@@ -246,8 +243,8 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
 
     public int Depth { get; }
 
-    /// <summary>The guide lines of this row: one step per expanded ancestor folder, aligned to that ancestor's chevron.</summary>
-    public IReadOnlyList<IndentMark> Guides => IndentMarks.ForMask(guideMask);
+    /// <summary>Bitmask of expanded ancestor folders, rendered by <see cref="Views.IndentGuideControl"/>.</summary>
+    public int GuideMask => guideMask;
 
     /// <summary>The file or folder icon drawn before the name; an expanded folder shows the open shape.</summary>
     public Geometry Icon => IsDirectory
@@ -259,19 +256,23 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
     /// <summary>Opens a file or folds a folder: the row's own click, and the menu's 打开.</summary>
     public RelayCommand ToggleCommand { get; }
 
-    public RelayCommand OpenInNewTabCommand { get; }
+    public RelayCommand OpenInNewTabCommand => openInNewTabCommand ??= new RelayCommand(() => actions.OpenInNewTab(RelativePath));
 
     /// <summary>Shows the row in the OS file manager; does nothing when the panel has nowhere to reveal it.</summary>
-    public RelayCommand RevealCommand { get; }
+    public RelayCommand RevealCommand => revealCommand ??= new RelayCommand(() => _ = actions.Reveal?.Invoke(actions.FullPath(RelativePath)));
 
     /// <summary>Moves the row to the OS recycle bin; disabled when the panel was built without a trash.</summary>
-    public AsyncRelayCommand DeleteCommand { get; }
+    public AsyncRelayCommand DeleteCommand => deleteCommand ??= new AsyncRelayCommand(DeleteAsync, () => actions.Trash is not null);
 
     /// <summary>Remembers this row's path for 粘贴; null when the panel has no file clipboard.</summary>
-    public RelayCommand? CopyCommand { get; }
+    public RelayCommand? CopyCommand => actions.Clipboard is null
+        ? null
+        : copyCommand ??= new RelayCommand(() => actions.Clipboard.Remember(FullPath));
 
     /// <summary>Pastes the remembered path into this row's folder; null when the panel has no file clipboard.</summary>
-    public AsyncRelayCommand? PasteCommand { get; }
+    public AsyncRelayCommand? PasteCommand => actions.Clipboard is null
+        ? null
+        : pasteCommand ??= new AsyncRelayCommand(PasteAsync, () => actions.Clipboard.HasRemembered());
 
     /// <summary>The row's absolute path, as the clipboard and the reveal/trash verbs need it.</summary>
     public string FullPath => actions.FullPath(RelativePath);
@@ -283,7 +284,7 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
     public bool CanDelete => actions.Trash is not null;
 
     /// <summary>Whether the session's own replies named this path: the artifacts tree's dot, always false in the files tree.</summary>
-    public bool IsNamed => actions.IsNamed?.Invoke(RelativePath) == true;
+    public bool IsNamed => !IsDirectory && actions.IsNamed?.Invoke(RelativePath) == true;
 
     /// <summary>Chevron points right when collapsed, down when expanded.</summary>
     public bool ChevronRotated => isExpanded;
@@ -305,6 +306,38 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
     /// folder as open, so it is not told - its notifications reach bound controls, which only the UI thread may touch.
     /// </summary>
     internal void Restore() => Apply(true);
+
+    /// <summary>Recursively opens directories whose path is in <paramref name="expanded"/> without firing expansion events.</summary>
+    internal static void ExpandMatching(FileNodeViewModel node, HashSet<string> expanded)
+    {
+        if (!node.IsDirectory || !expanded.Contains(node.RelativePath))
+        {
+            return;
+        }
+
+        node.Restore();
+        foreach (var child in node.Children)
+        {
+            ExpandMatching(child, expanded);
+        }
+    }
+
+    /// <summary>Collapses this node and loaded descendants in memory without firing expansion notifications.</summary>
+    internal void CollapseSilently()
+    {
+        if (isExpanded)
+        {
+            Set(ref isExpanded, false);
+            OnPropertyChanged(nameof(ChevronRotated));
+            OnPropertyChanged(nameof(Icon));
+        }
+
+        for (var i = 0; i < children.Count; i++)
+        {
+            children[i].CollapseSilently();
+            children[i].RefreshGuideMask();
+        }
+    }
 
     private bool Apply(bool value)
     {
@@ -385,61 +418,12 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
         }
 
         guideMask = next;
-        OnPropertyChanged(nameof(Guides));
+        OnPropertyChanged(nameof(GuideMask));
         foreach (var child in children)
         {
             child.RefreshGuideMask();
         }
     }
-}
-
-/// <summary>
-/// One row of <c>已改动</c>: the path, and at the far right the diff line counts followed by the status letter. A file
-/// whose counts could not be read (no HEAD yet, an unreadable diff) shows the status letter alone, and so does a binary
-/// file: a patch of a binary change has no line counts, so "+0 -0" would be a lie.
-/// <para>The status description is kept as a <see cref="LocText"/> and resolved when the tooltip is read, so the row shows
-/// the current language whenever the panel re-raises it. A row never subscribes to <see cref="Loc.LanguageChanged"/>: one
-/// strong reference per row would keep the whole panel alive.</para>
-/// </summary>
-internal sealed class ChangedFileViewModel : ObservableObject
-{
-    private readonly LocText description;
-
-    public ChangedFileViewModel(
-        string path,
-        string status,
-        int? insertions,
-        int? deletions,
-        bool isBinary,
-        LocText description)
-    {
-        Path = path;
-        Status = status;
-        Insertions = insertions;
-        Deletions = deletions;
-        IsBinary = isBinary;
-        this.description = description;
-    }
-
-    public string Path { get; }
-
-    public string Status { get; }
-
-    public int? Insertions { get; }
-
-    public int? Deletions { get; }
-
-    public bool IsBinary { get; }
-
-    /// <summary>Staged, staged and unstaged, or the working tree: the tooltip of the row.</summary>
-    public string Description => description.Resolve();
-
-    public string Meta => ChangeBadge.Format(Status, Insertions, Deletions, IsBinary);
-
-    public string Display => Path + "  " + Meta;
-
-    /// <summary>Re-reads the description after a language switch; the owning panel calls this, the row never listens itself.</summary>
-    internal void RefreshText() => OnPropertyChanged(nameof(Description));
 }
 
 /// <summary>The line-count half of a <c>已改动</c> row: counts are shown only when the diff reported them.</summary>
@@ -485,8 +469,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
 
     /// <summary>1 once an event since the last tick could change which files exist; the tick then re-reads the index.</summary>
     private int listingChanged;
-    private CountsSnapshot? countsSnapshot;
-    private readonly Func<string, CancellationToken, Task<Dictionary<string, LineCount>>>? lineCountsFactory;
     private readonly Func<string, Task> reveal;
     private readonly Func<string, CancellationToken, Task>? trash;
     private readonly Git.GitSyncViewModel? gitSync;
@@ -506,7 +488,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
             openFile,
             openFileInNewTab,
             openChanges,
-            lineCountsFactory: null,
             changeReview: null,
             reveal: static _ => Task.CompletedTask,
             trash: null)
@@ -518,7 +499,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         Action<string> openFile,
         Action<string> openFileInNewTab,
         Action<string> openChanges,
-        Func<string, CancellationToken, Task<Dictionary<string, LineCount>>>? lineCountsFactory,
         ChangesViewModel? changeReview = null,
         Git.GitSyncViewModel? gitSync = null,
         Func<string, Task>? reveal = null,
@@ -534,7 +514,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         this.openFile = openFile;
         this.openFileInNewTab = openFileInNewTab;
         this.openChanges = openChanges;
-        this.lineCountsFactory = lineCountsFactory;
         this.changeReview = changeReview;
         this.notifications = notifications;
         changedTree = new ChangedFileTree(OpenChanged);
@@ -564,9 +543,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
     /// <summary>The visible rows of the "全部" tree, in display order; the view virtualizes this one list.</summary>
     public RangeObservableCollection<FileNodeViewModel> Rows => tree.Rows;
 
-    /// <summary>The legacy status rows; the shared diff view model is the review surface.</summary>
-    public ObservableCollection<ChangedFileViewModel> Changes { get; } = [];
-
     public ChangesViewModel? ChangeReview => changeReview;
 
     /// <summary>
@@ -584,22 +560,40 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
     public RelayCommand ToggleChangedFoldingCommand { get; }
 
     /// <summary>
-    /// Folds every folder the 全部 tree has open. The tree keeps its open folders in <see cref="expandedPaths"/>, so
-    /// clearing that set and rebuilding is the same thing a collapse of each folder would do, in one pass.
+    /// Folds every folder the 全部 tree has open in memory without restarting git or file scans.
     /// </summary>
     public AsyncRelayCommand CollapseAllFilesCommand { get; }
 
     /// <summary>Whether the 全部 tree currently has a folder open, which is when the collapse-all tool is worth showing.</summary>
     public bool HasExpandedFiles => expandedPaths.Count > 0;
 
-    private async Task CollapseAllFilesAsync(CancellationToken ct)
+    private Task CollapseAllFilesAsync(CancellationToken ct)
     {
         expandedPaths.Clear();
-        await RefreshAsync(ct).ConfigureAwait(true);
+        if (tree.Rows.Count > 0)
+        {
+            var roots = new List<FileNodeViewModel>();
+            for (var i = 0; i < tree.Rows.Count; i++)
+            {
+                var row = tree.Rows[i];
+                if (row.Depth == 0)
+                {
+                    row.CollapseSilently();
+                    roots.Add(row);
+                }
+            }
+
+            tree.Replace(roots);
+        }
+
+        CollapseAllFilesCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(HasExpandedFiles));
+        OnPropertyChanged(nameof(ShowCollapseAllButton));
+        return Task.CompletedTask;
     }
 
     /// <summary>The 全部 tab's own fold-all tool: visible only while it has a folder to fold.</summary>
-    public bool ShowCollapseAllButton => !ShowSharedChanges && HasExpandedFiles;
+    public bool ShowCollapseAllButton => IsAllTab && HasExpandedFiles;
 
     public bool ShowFoldingButton => ShowSharedChanges;
 
@@ -629,7 +623,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
             {
                 OnPropertyChanged(nameof(IsChangedTab));
                 OnPropertyChanged(nameof(ShowSharedChanges));
-                OnPropertyChanged(nameof(ShowFallbackChanges));
+                OnPropertyChanged(nameof(ShowCollapseAllButton));
                 OnPropertyChanged(nameof(ShowFoldingButton));
                 RaisePanelState();
             }
@@ -641,8 +635,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
     public bool IsChangedTab => selectedTab == 1;
 
     public bool ShowSharedChanges => IsChangedTab && changeReview is not null;
-
-    public bool ShowFallbackChanges => IsChangedTab && changeReview is null;
 
     public bool IsLoading
     {
@@ -677,8 +669,8 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
     /// </summary>
     public int AllCount => index?.FileCount ?? 0;
 
-    /// <summary>The "已改动" tab's badge: one per row of <see cref="Changes"/>.</summary>
-    public int ChangedCount => changeReview?.Files.Count ?? Changes.Count;
+    /// <summary>The "已改动" tab's badge.</summary>
+    public int ChangedCount => changeReview?.Files.Count ?? 0;
 
     /// <summary>
     /// The tabs' accessible names. Assistive technology replaces a button's content with this name, so the badge's number has
@@ -728,8 +720,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
 
     private void RebuildChangedTree()
     {
-        changedTree.Replace(changeReview!.Files);
-        changedTree.Prune(CanPick);
+        changedTree.ReplaceAndPrune(changeReview!.Files, CanPick);
         if (gitSync is not null)
         {
             // Every rebuild states the pick to the dock again: the dock forgets it on a worktree switch, the tree may not.
@@ -795,9 +786,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         {
             expandedPaths.Clear();
             tree.Clear();
-            Changes.Clear();
             index = null;
-            Volatile.Write(ref countsSnapshot, null);
         }
 
         RestartWatcher();
@@ -812,11 +801,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         if (!context.HasSession || !Directory.Exists(context.WorkingDirectory))
         {
             tree.Clear();
-            if (changeReview is null)
-            {
-                Changes.Clear();
-            }
-
             index = null;
             if (changeReview is not null && refreshChangeReview)
             {
@@ -843,9 +827,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
                 gitSync?.NotifyWorkingTreeChanged(built.Status);
             }
 
-            var status = changeReview is null
-                ? await Task.Run(() => ReadStatusAsync(workingDirectory, built.Status, ct), ct).ConfigureAwait(true)
-                : null;
             if (generation != Volatile.Read(ref refreshGeneration))
             {
                 return;
@@ -858,21 +839,16 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
                 tree.Replace(built.Rows);
             }
 
-            if (status is not null)
+            if (changeReview is not null)
             {
-                Changes.Clear();
-                foreach (var change in status)
+                if (refreshChangeReview)
                 {
-                    Changes.Add(change);
+                    await changeReview.LoadAsync(ct).ConfigureAwait(true);
                 }
-            }
-            else if (refreshChangeReview)
-            {
-                await changeReview!.LoadAsync(ct).ConfigureAwait(true);
-            }
-            else if (fromWatcher)
-            {
-                await changeReview!.RefreshFromFileSystemChangeAsync(built.Status, ct).ConfigureAwait(true);
+                else if (fromWatcher)
+                {
+                    await changeReview.RefreshFromFileSystemChangeAsync(built.Status, ct).ConfigureAwait(true);
+                }
             }
 
             error = default;
@@ -946,7 +922,7 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         foreach (var entry in built.List(string.Empty))
         {
             var node = new FileNodeViewModel(entry, built, status, actions, 0, null, OnExpansionChanged);
-            Expand(node, expanded);
+            FileNodeViewModel.ExpandMatching(node, expanded);
             roots.Add(node);
         }
 
@@ -991,20 +967,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         await RefreshAsync(ct).ConfigureAwait(true);
     }
 
-    private static void Expand(FileNodeViewModel node, HashSet<string> expanded)
-    {
-        if (!node.IsDirectory || !expanded.Contains(node.RelativePath))
-        {
-            return;
-        }
-
-        node.Restore();
-        foreach (var child in node.Children)
-        {
-            Expand(child, expanded);
-        }
-    }
-
     private void OnExpansionChanged(FileNodeViewModel node)
     {
         if (node.IsExpanded)
@@ -1022,9 +984,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         OnPropertyChanged(nameof(ShowCollapseAllButton));
     }
 
-    /// <summary>Opens the changes document scoped to one changed file.</summary>
-    public void OpenChanged(ChangedFileViewModel change) => openChanges(change.Path);
-
     public void OpenChanged(FileDiffViewModel change) => openChanges(change.Path);
 
     /// <summary>Opens one changed file itself in an editor tab of its own: what a double click on its row asks for.</summary>
@@ -1035,173 +994,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
             openFileInNewTab(file.Path);
         }
     }
-
-    /// <param name="read">The tree's read; null reads again, so a git failure the tree swallowed surfaces as the panel's error.</param>
-    private async Task<IReadOnlyList<ChangedFileViewModel>> ReadStatusAsync(string workingDirectory, WorkingTreeStatus? read, CancellationToken ct)
-    {
-        read ??= await WorkingTreeStatus.ReadAsync(git, workingDirectory, ct).ConfigureAwait(false);
-        if (read is not { Entries: { Count: > 0 } entries })
-        {
-            return [];
-        }
-
-        var prefix = read.Prefix;
-        var counts = await ReadLineCountsAsync(workingDirectory, read.Root, entries, ct).ConfigureAwait(false);
-        var result = new List<ChangedFileViewModel>(entries.Count);
-        foreach (var entry in entries)
-        {
-            var path = entry.Path;
-            if (prefix.Length > 0)
-            {
-                if (!path.StartsWith(prefix, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                path = path[prefix.Length..];
-            }
-
-            var known = counts.TryGetValue(path.Replace(Path.DirectorySeparatorChar, '/'), out var lines);
-            result.Add(new ChangedFileViewModel(
-                path,
-                FileStatusMap.Letter(entry),
-                known ? lines.Added : null,
-                known ? lines.Removed : null,
-                known && lines.IsBinary,
-                Describe(entry)));
-        }
-
-        result.Sort(static (left, right) => string.Compare(left.Path, right.Path, StringComparison.OrdinalIgnoreCase));
-        return result;
-    }
-
-    /// <summary>
-    /// Insertions and deletions per path with the same semantics as <c>git diff --numstat HEAD</c>, which is also what the
-    /// changes document shows for "未提交改动": the working tree against HEAD, untracked files included, paths kept
-    /// relative to the session directory so a session in a subdirectory of the repository (the general workspace's
-    /// <c>scratch/…</c>) still finds its rows. A patch of a binary change carries no counts and stays unknown.
-    /// The whole diff is read at most once per file-system fingerprint: the watcher ticks every 700 ms and rebuilding a
-    /// full patch each time is what makes the panel expensive.
-    /// </summary>
-    private async Task<Dictionary<string, LineCount>> ReadLineCountsAsync(
-        string workingDirectory,
-        string repositoryRoot,
-        IReadOnlyList<GitStatusEntry> entries,
-        CancellationToken ct)
-    {
-        var fingerprint = CountsFingerprint(workingDirectory, repositoryRoot, entries);
-        var snapshot = Volatile.Read(ref countsSnapshot);
-        if (snapshot is not null && string.Equals(fingerprint, snapshot.Fingerprint, StringComparison.Ordinal))
-        {
-            return snapshot.Counts;
-        }
-
-        var counts = lineCountsFactory is not null
-            ? await lineCountsFactory(fingerprint, ct).ConfigureAwait(false)
-            : await ComputeLineCountsAsync(workingDirectory, repositoryRoot, entries, ct).ConfigureAwait(false);
-
-        Volatile.Write(ref countsSnapshot, new CountsSnapshot(fingerprint, counts));
-        return counts;
-    }
-
-    private async Task<Dictionary<string, LineCount>> ComputeLineCountsAsync(
-        string workingDirectory,
-        string repositoryRoot,
-        IReadOnlyList<GitStatusEntry> entries,
-        CancellationToken ct)
-    {
-        var counts = new Dictionary<string, LineCount>(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            var head = await git.RevParseAsync(repositoryRoot, "HEAD", ct).ConfigureAwait(false);
-            // Run from the repository root so tracked and untracked paths are both repository-relative; the row keys
-            // below are session-relative, which is what RelativeTo turns them into.
-            var diffs = await git.GetDiffAsync(
-                    repositoryRoot,
-                    new GitDiffOptions
-                    {
-                        From = head is null ? null : "HEAD",
-                        IncludeUntracked = true,
-                        Paths = ["."],
-                    },
-                    ct)
-                .ConfigureAwait(false);
-            var root = await git.GetRepositoryRootAsync(repositoryRoot, ct).ConfigureAwait(false) ?? repositoryRoot;
-            foreach (var diff in diffs)
-            {
-                var path = RelativeTo(root, workingDirectory, diff.Path);
-                if (path is null)
-                {
-                    continue;
-                }
-
-                counts[path] = counts.TryGetValue(path, out var existing)
-                    ? new LineCount(existing.Added + diff.AddedLineCount, existing.Removed + diff.RemovedLineCount, existing.IsBinary || diff.IsBinary)
-                    : new LineCount(diff.AddedLineCount, diff.RemovedLineCount, diff.IsBinary);
-            }
-        }
-        catch (Exception exception) when (exception is GitException or IOException or InvalidOperationException)
-        {
-            counts.Clear();
-        }
-
-        return counts;
-    }
-
-    /// <summary>Cheap change detector: the status entries plus the size and write time of every file they name.</summary>
-    private static string CountsFingerprint(
-        string workingDirectory,
-        string repositoryRoot,
-        IReadOnlyList<GitStatusEntry> entries)
-    {
-        if (entries.Count == 0)
-        {
-            return workingDirectory;
-        }
-
-        var builder = new System.Text.StringBuilder(workingDirectory);
-        foreach (var entry in entries)
-        {
-            builder.Append('\n').Append(entry.Path).Append(':').Append((int)entry.Kind).Append(entry.IsStaged ? "s" : "w");
-            try
-            {
-                var info = new FileInfo(Path.Combine(repositoryRoot, entry.Path));
-                if (info.Exists)
-                {
-                    builder.Append(':').Append(info.Length.ToString(CultureInfo.InvariantCulture))
-                        .Append(':').Append(info.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture));
-                }
-            }
-            catch (Exception exception) when (exception is IOException or ArgumentException or UnauthorizedAccessException)
-            {
-                builder.Append(":?");
-            }
-        }
-
-        return builder.ToString();
-    }
-
-    /// <summary>The diff path (repository-relative) as the row shows it (session-relative), or null when outside.</summary>
-    private static string? RelativeTo(string repositoryRoot, string workingDirectory, string path)
-    {
-        var normalized = path.Replace(Path.DirectorySeparatorChar, '/');
-        var relative = Path.GetRelativePath(repositoryRoot, workingDirectory).Replace(Path.DirectorySeparatorChar, '/');
-        if (string.Equals(relative, ".", StringComparison.Ordinal) || relative.Length == 0)
-        {
-            return normalized;
-        }
-
-        var prefix = relative + "/";
-        return normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? normalized[prefix.Length..] : null;
-    }
-
-    internal readonly record struct LineCount(int Added, int Removed, bool IsBinary);
-
-    /// <summary>An immutable fingerprint/result pair so the two halves of the line-count cache can only be read and written together.</summary>
-    internal sealed record CountsSnapshot(string Fingerprint, Dictionary<string, LineCount> Counts);
-
-    private static LocText Describe(GitStatusEntry entry) =>
-        InspectorStrings.ChangeDescription(entry.IsStaged, entry.IsUnstaged);
 
     private void RestartWatcher()
     {
@@ -1310,10 +1102,6 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         RaiseCounts();
         OnPropertyChanged(nameof(Error));
         OnPropertyChanged(nameof(FoldingToggleText));
-        foreach (var change in Changes)
-        {
-            change.RefreshText();
-        }
     }
 
     /// <summary>
@@ -1552,7 +1340,7 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
         Loc.Instance.LanguageChanged += OnLanguageChanged;
     }
 
-    public ObservableCollection<TurnChoiceViewModel> Turns { get; } = [];
+    public RangeObservableCollection<TurnChoiceViewModel> Turns { get; } = [];
 
     public RangeObservableCollection<FileDiffViewModel> Files => files;
 
@@ -1881,30 +1669,28 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
         var showing = selectedTurn?.Turn;
         var stored = await BackgroundRead.RunAsync(token => checkpoints.ListAsync(sessionId, token), ct).ConfigureAwait(true);
         var wanted = stored.Where(static checkpoint => checkpoint.Turn > 0 && checkpoint.TreeAfter is not null).Reverse().ToArray();
-        for (var index = Turns.Count - 1; index >= 0; index--)
+        var existingByTurn = new Dictionary<int, TurnChoiceViewModel>(Turns.Count);
+        for (var i = 0; i < Turns.Count; i++)
         {
-            if (wanted.All(checkpoint => checkpoint.Turn != Turns[index].Turn))
-            {
-                Turns.RemoveAt(index);
-            }
+            existingByTurn[Turns[i].Turn] = Turns[i];
         }
 
+        var next = new List<TurnChoiceViewModel>(wanted.Length);
         for (var index = 0; index < wanted.Length; index++)
         {
             var checkpoint = wanted[index];
-            if (Turns.Any(turn => turn.Turn == checkpoint.Turn))
-            {
-                continue;
-            }
-
-            Turns.Insert(index, new TurnChoiceViewModel(
-                checkpoint.Turn,
-                InspectorStrings.ChangeTurnLabel(checkpoint.Turn, checkpoint.StartedAt),
-                checkpoint.TreeBefore,
-                checkpoint.TreeAfter,
-                SelectTurn,
-                checkpoint.StartedAt));
+            next.Add(existingByTurn.TryGetValue(checkpoint.Turn, out var reused)
+                ? reused
+                : new TurnChoiceViewModel(
+                    checkpoint.Turn,
+                    InspectorStrings.ChangeTurnLabel(checkpoint.Turn, checkpoint.StartedAt),
+                    checkpoint.TreeBefore,
+                    checkpoint.TreeAfter,
+                    SelectTurn,
+                    checkpoint.StartedAt));
         }
+
+        CollectionSync.Sync(Turns, next);
 
         OnPropertyChanged(nameof(HasNoTurns));
         var vanished = showing is { } turn && Turns.All(candidate => candidate.Turn != turn);
@@ -4837,8 +4623,8 @@ internal sealed class SpecNodeViewModel : ObservableObject, IFlatTreeNode<SpecNo
 
     public int Depth { get; private set; }
 
-    /// <summary>The guide lines of this row: one step per expanded ancestor, aligned to that ancestor's chevron.</summary>
-    public IReadOnlyList<IndentMark> Guides => IndentMarks.ForMask(guideMask);
+    /// <summary>Bitmask of expanded ancestors, rendered by <see cref="Views.IndentGuideControl"/>.</summary>
+    public int GuideMask => guideMask;
 
     /// <summary>Documents use the file shape; a node with children uses the closed/open folder shape.</summary>
     public Geometry Icon => children.Count > 0
@@ -4891,7 +4677,7 @@ internal sealed class SpecNodeViewModel : ObservableObject, IFlatTreeNode<SpecNo
     {
         Depth = depth;
         guideMask = GuideMaskOf(parent);
-        OnPropertyChanged(nameof(Guides));
+        OnPropertyChanged(nameof(GuideMask));
     }
 
     private static int GuideMaskOf(SpecNodeViewModel? parent) =>
@@ -4909,7 +4695,7 @@ internal sealed class SpecNodeViewModel : ObservableObject, IFlatTreeNode<SpecNo
         }
 
         guideMask = next;
-        OnPropertyChanged(nameof(Guides));
+        OnPropertyChanged(nameof(GuideMask));
         foreach (var child in children)
         {
             child.RefreshGuideMask();

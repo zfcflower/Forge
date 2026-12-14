@@ -13,6 +13,11 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
     private readonly Action<ChangedTreeNodeViewModel> expansionChanged;
     private readonly ChangedTreeNodeViewModel? parent;
     private readonly List<ChangedTreeNodeViewModel> children = [];
+    private readonly string? key;
+    private readonly string addedText;
+    private readonly string removedText;
+    private string aggregateAddedText = string.Empty;
+    private string aggregateRemovedText = string.Empty;
     private int guideMask;
     private bool isExpanded;
     private bool isSelectedFile;
@@ -40,9 +45,17 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
         guideMask = parent is null ? 0 : parent.guideMask | (parent.isExpanded && parent.Depth < 31 ? 1 << parent.Depth : 0);
         if (file is not null)
         {
+            key = file.Diff.Path.Replace('\\', '/');
+            addedText = "+" + file.Added.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            removedText = "−" + file.Removed.ToString(System.Globalization.CultureInfo.InvariantCulture);
             // The row's own view of the mark, so its name can dim without the template reaching through a null File on a folder
             // row (the warning the eye's binding already had to be reworked for). The tree unhooks these on rebuild.
             file.PropertyChanged += OnFilePropertyChanged;
+        }
+        else
+        {
+            addedText = string.Empty;
+            removedText = string.Empty;
         }
         ToggleCommand = new RelayCommand(() =>
         {
@@ -71,7 +84,8 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
 
     public IReadOnlyList<ChangedTreeNodeViewModel> Children => children;
 
-    public IReadOnlyList<IndentMark> Guides => IndentMarks.ForMask(guideMask);
+    /// <summary>Bitmask of expanded ancestor folders, rendered by <see cref="Views.IndentGuideControl"/>.</summary>
+    public int GuideMask => guideMask;
 
     public RelayCommand ToggleCommand { get; }
 
@@ -80,7 +94,7 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
     public Geometry Icon => IsDirectory ? (isExpanded ? TreeIcons.FolderOpen : TreeIcons.Folder) : TreeIcons.File;
 
     /// <summary>The file's repository-relative path (what git status and the dock call it), or null for a folder.</summary>
-    public string? Key => File?.Diff.Path.Replace('\\', '/');
+    public string? Key => key;
 
     /// <summary>
     /// The status letter at the row's right edge, the diff's own one (A added, M modified, D deleted, R renamed,
@@ -117,9 +131,9 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
 
     public int AggregateRemoved => aggregateRemoved;
 
-    public string AggregateAddedText => "+" + TextFormat.Number(aggregateAdded);
+    public string AggregateAddedText => aggregateAddedText;
 
-    public string AggregateRemovedText => "−" + TextFormat.Number(aggregateRemoved);
+    public string AggregateRemovedText => aggregateRemovedText;
 
     /// <summary>
     /// What this folder adds and removes in total, written once while the tree is built: the row is bound per visible folder, so
@@ -129,6 +143,8 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
     {
         aggregateAdded = added;
         aggregateRemoved = removed;
+        aggregateAddedText = "+" + TextFormat.Number(added);
+        aggregateRemovedText = "−" + TextFormat.Number(removed);
     }
 
     /// <summary>The files of this row: itself for a file, every file below it for a folder.</summary>
@@ -165,9 +181,9 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
     /// <summary>What assistive technology hears about the pick: the colour of a picked row is not read out.</summary>
     public string PickedStatus => isPicked ? Forge.App.Localization.Loc.Instance[Forge.App.Localization.GitStrings.Keys.GitDockRowPicked] : string.Empty;
 
-    public string AddedText => File is null ? string.Empty : "+" + File.Added.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    public string AddedText => addedText;
 
-    public string RemovedText => File is null ? string.Empty : "−" + File.Removed.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    public string RemovedText => removedText;
 
     public string? ToolTip => File?.Description;
 
@@ -237,7 +253,7 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
         }
 
         guideMask = next;
-        OnPropertyChanged(nameof(Guides));
+        OnPropertyChanged(nameof(GuideMask));
         foreach (var child in children)
         {
             child.RefreshGuideMask();
@@ -296,7 +312,15 @@ internal sealed class ChangedFileTree
     public void Replace(IReadOnlyList<FileDiffViewModel> changed)
     {
         files = changed;
-        Rebuild();
+        Rebuild(refreshPicks: true);
+    }
+
+    /// <summary>Replaces the tree and prunes stale picks in one pass (avoids running <see cref="RefreshPicked"/> twice).</summary>
+    public void ReplaceAndPrune(IReadOnlyList<FileDiffViewModel> changed, bool allowed)
+    {
+        files = changed;
+        Rebuild(refreshPicks: false);
+        Prune(allowed);
     }
 
     /// <summary>Folds or unfolds every folder.</summary>
@@ -441,15 +465,39 @@ internal sealed class ChangedFileTree
     /// <summary>Drops picks of files that left the change set; with <paramref name="allowed"/> false drops them all.</summary>
     public void Prune(bool allowed)
     {
-        var present = allowed
-            ? files.Select(static file => file.Diff.Path.Replace('\\', '/')).ToHashSet(StringComparer.Ordinal)
-            : [];
-        SetPicked(picked.Where(present.Contains).ToHashSet(StringComparer.Ordinal));
+        if (!allowed)
+        {
+            SetPicked([]);
+            return;
+        }
+
+        var present = new HashSet<string>(files.Count, StringComparer.Ordinal);
+        for (var i = 0; i < files.Count; i++)
+        {
+            present.Add(files[i].Diff.Path.Replace('\\', '/'));
+        }
+
+        if (picked.Count == 0)
+        {
+            RefreshPicked();
+            return;
+        }
+
+        var next = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var key in picked)
+        {
+            if (present.Contains(key))
+            {
+                next.Add(key);
+            }
+        }
+
+        SetPicked(next);
     }
 
     private void SetPicked(IEnumerable<string> source)
     {
-        var next = source.ToHashSet(StringComparer.Ordinal);
+        var next = source as HashSet<string> ?? source.ToHashSet(StringComparer.Ordinal);
         var changed = !picked.SetEquals(next);
         if (changed)
         {
@@ -466,18 +514,46 @@ internal sealed class ChangedFileTree
 
     private void RefreshPicked()
     {
-        foreach (var node in All())
+        for (var i = 0; i < roots.Count; i++)
         {
-            node.IsPicked = node.IsDirectory
-                ? node.Files().Any() && node.Files().All(file => picked.Contains(file.Key!))
-                : picked.Contains(node.Key!);
+            RefreshPickedNode(roots[i]);
         }
+    }
+
+    private (bool HasFiles, bool AllPicked) RefreshPickedNode(ChangedTreeNodeViewModel node)
+    {
+        if (!node.IsDirectory)
+        {
+            var isPicked = picked.Contains(node.Key!);
+            node.IsPicked = isPicked;
+            return (true, isPicked);
+        }
+
+        var hasFiles = false;
+        var allPicked = true;
+        var nodeChildren = node.Children;
+        for (var i = 0; i < nodeChildren.Count; i++)
+        {
+            var (childHas, childPicked) = RefreshPickedNode(nodeChildren[i]);
+            if (childHas)
+            {
+                hasFiles = true;
+                if (!childPicked)
+                {
+                    allPicked = false;
+                }
+            }
+        }
+
+        var pickedFolder = hasFiles && allPicked;
+        node.IsPicked = pickedFolder;
+        return (hasFiles, pickedFolder);
     }
 
     /// <summary>Raised after a folder is folded or unfolded, so the owner can re-read <see cref="IsAllCollapsed"/>.</summary>
     public event Action? FoldingChanged;
 
-    private void Rebuild()
+    private void Rebuild(bool refreshPicks = true)
     {
         var previous = roots;
         roots = Build(files, collapsed, OnExpansionChanged, open);
@@ -490,7 +566,11 @@ internal sealed class ChangedFileTree
         collapsed.IntersectWith(Folders().Select(static folder => folder.Path));
         tree.Replace(FlatTree<ChangedTreeNodeViewModel>.Flatten(roots));
         anchor = anchor is null ? null : All().FirstOrDefault(node => node.IsDirectory == anchor.IsDirectory && node.Path == anchor.Path);
-        RefreshPicked();
+        if (refreshPicks)
+        {
+            RefreshPicked();
+        }
+
         SetSelected(selected);
         FoldingChanged?.Invoke();
     }
@@ -572,8 +652,10 @@ internal sealed class ChangedFileTree
         Emit(root, null, 0);
         return result;
 
-        void Emit(Trie container, ChangedTreeNodeViewModel? parent, int depth)
+        (int Added, int Removed) Emit(Trie container, ChangedTreeNodeViewModel? parent, int depth)
         {
+            var totalAdded = 0;
+            var totalRemoved = 0;
             var folders = container.Folders.Values.OrderBy(static folder => folder.Name, StringComparer.OrdinalIgnoreCase).ToList();
             foreach (var folder in folders)
             {
@@ -589,25 +671,20 @@ internal sealed class ChangedFileTree
                 var node = new ChangedTreeNodeViewModel(
                     name, leaf.Path, null, depth, parent, !collapsedFolders.Contains(leaf.Path), expansionChanged, open);
                 Add(node, parent);
-                Emit(leaf, node, depth + 1);
-
-                // The subtree is complete now, so its totals can be stated once: the collapsed row is the only thing the
-                // reader sees of a folded folder.
-                var added = 0;
-                var removed = 0;
-                foreach (var file in node.Files())
-                {
-                    added += file.File!.Added;
-                    removed += file.File.Removed;
-                }
-
+                var (added, removed) = Emit(leaf, node, depth + 1);
                 node.SetAggregate(added, removed);
+                totalAdded += added;
+                totalRemoved += removed;
             }
 
             foreach (var file in container.Files.OrderBy(static file => LastSegment(file.Path), StringComparer.OrdinalIgnoreCase))
             {
                 Add(new ChangedTreeNodeViewModel(LastSegment(file.Path), file.Path, file, depth, parent, true, expansionChanged, open), parent);
+                totalAdded += file.Added;
+                totalRemoved += file.Removed;
             }
+
+            return (totalAdded, totalRemoved);
         }
 
         void Add(ChangedTreeNodeViewModel node, ChangedTreeNodeViewModel? parent)

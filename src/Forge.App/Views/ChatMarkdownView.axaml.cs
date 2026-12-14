@@ -138,14 +138,24 @@ public partial class ChatMarkdownView : UserControl
 
         if (stable.Count > committed)
         {
-            // The tail becomes part of the prefix; dropping it here keeps the committed blocks first in the panel.
-            Truncate(committed);
-            for (var index = committed; index < stable.Count; index++)
+            // Promote any matching live prefix controls already rendered in place before truncating & adding the rest.
+            while (committed < stable.Count
+                   && committed < blocks.Count
+                   && StreamingMarkdown.SameBlock(blocks[committed].Block, stable[committed]))
             {
-                Add(stable[index]);
+                committed++;
             }
 
-            committed = stable.Count;
+            if (committed < stable.Count)
+            {
+                Truncate(committed);
+                for (var index = committed; index < stable.Count; index++)
+                {
+                    Add(stable[index]);
+                }
+
+                committed = stable.Count;
+            }
         }
 
         SyncLive(model.Document.Live);

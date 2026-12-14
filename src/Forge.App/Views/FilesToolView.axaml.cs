@@ -28,6 +28,7 @@ public partial class FilesToolView : UserControl
         ChangedDiffList.AddHandler(InputElement.KeyDownEvent, OnRowKeyDown, RoutingStrategies.Tunnel);
         ChangedDiffList.AddHandler(ContextRequestedEvent, OnChangedContext, RoutingStrategies.Bubble, handledEventsToo: true);
         ChangedDiffList.AddHandler(InputElement.DoubleTappedEvent, OnChangedDoubleTapped, RoutingStrategies.Bubble, handledEventsToo: true);
+        FileTreeList.PreserveScrollAcrossReset(ChangedDiffList);
     }
 
     private static ChangedTreeNodeViewModel? NodeOf(object? source)
@@ -159,7 +160,7 @@ public partial class FilesToolView : UserControl
     /// </summary>
     private void OnRowTapped(object? sender, TappedEventArgs e)
     {
-        if (e.Source is not Visual source || IsInsideButton(source))
+        if (e.Source is not Visual source || FileTreeList.IsInsideButton(source))
         {
             return;
         }
@@ -176,19 +177,6 @@ public partial class FilesToolView : UserControl
             changed.ToggleCommand.Execute(null);
             e.Handled = true;
         }
-    }
-
-    private static bool IsInsideButton(Visual source)
-    {
-        for (Visual? current = source; current is not null and not ListBoxItem; current = current.GetVisualParent())
-        {
-            if (current is Button)
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     // Button raises Click before it runs its Command. Hiding the flyout synchronously detaches the row and clears its bindings
@@ -241,24 +229,6 @@ public partial class FilesToolView : UserControl
         if (subscribed is not null)
         {
             subscribed.RevealRequested += OnRevealRequested;
-        }
-    }
-
-    private void OnChangedSelection(object? sender, SelectionChangedEventArgs e)
-    {
-        if (DataContext is not FilesPanelViewModel viewModel || sender is not ListBox list)
-        {
-            return;
-        }
-
-        switch (list.SelectedItem)
-        {
-            case FileDiffViewModel diff:
-                viewModel.OpenChanged(diff);
-                break;
-            case ChangedFileViewModel change:
-                viewModel.OpenChanged(change);
-                break;
         }
     }
 }

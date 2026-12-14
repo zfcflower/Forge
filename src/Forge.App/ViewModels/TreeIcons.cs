@@ -152,9 +152,7 @@ internal static class TreeIcons
 
 /// <summary>One indent step of a tree row; <see cref="DrawLine"/> is the 1 px guide line of a tree, not of an agent list,
 /// and <see cref="Step"/> is the cell width the view gives this mark.</summary>
-internal sealed record IndentMark(int Level, bool DrawLine, int Step);
-
-/// <summary>Shared indent lists, so a row references one cached array instead of allocating its own per render.</summary>
+/// <summary>Shared indent step constants for tree rows.</summary>
 internal static class IndentMarks
 {
     /// <summary>Width of the chevron column; the chevron box fills it, so a child chevron lines up under its parent's icon.</summary>
@@ -178,87 +176,4 @@ internal static class IndentMarks
 
     /// <summary>One indent step for agent rows, which keep the previous 16 px rhythm and draw no guide lines.</summary>
     public const int SpacerStep = 16;
-
-    private const int MaxDepth = 32;
-
-    private static readonly IReadOnlyList<IndentMark>[] Lines = Build(drawLine: true, Step);
-    private static readonly IReadOnlyList<IndentMark>[] PlainSteps = Build(drawLine: false, Step);
-    private static readonly IReadOnlyList<IndentMark>[] Spacers = Build(drawLine: false, SpacerStep);
-    private static readonly Dictionary<int, IReadOnlyList<IndentMark>> Masks = [];
-
-    /// <summary>Indent steps joined by a vertical guide line, for a fully-expanded chain.</summary>
-    public static IReadOnlyList<IndentMark> For(int depth) => At(Lines, depth);
-
-    /// <summary>Indent steps without a guide line, for the agent tree.</summary>
-    public static IReadOnlyList<IndentMark> Spacer(int depth) => At(Spacers, depth);
-
-    /// <summary>
-    /// Indent steps of the folder width that draw no line: the project tree keeps the depth rhythm but no longer threads a
-    /// vertical line through it, since a hairline between rows read as a second, competing column.
-    /// </summary>
-    public static IReadOnlyList<IndentMark> Plain(int depth) => At(PlainSteps, depth);
-
-    /// <summary>
-    /// Marks for a row whose expanded ancestors occupy the levels in <paramref name="mask"/> (bit L = level L). The result
-    /// is cached so template bindings never allocate a new collection.
-    /// </summary>
-    public static IReadOnlyList<IndentMark> ForMask(int mask)
-    {
-        if (mask == 0)
-        {
-            return [];
-        }
-
-        if (!Masks.TryGetValue(mask, out var marks))
-        {
-            marks = BuildMask(mask);
-            Masks[mask] = marks;
-        }
-
-        return marks;
-    }
-
-    private static IReadOnlyList<IndentMark> BuildMask(int mask)
-    {
-        var count = BitOperations.PopCount((uint)mask);
-
-        // A fully-expanded chain is the common case: reuse the shared per-depth array.
-        if (count < MaxDepth && mask == (1 << count) - 1)
-        {
-            return At(Lines, count);
-        }
-
-        var marks = new IndentMark[count];
-        var index = 0;
-        for (var level = 0; level < MaxDepth && index < count; level++)
-        {
-            if ((mask & (1 << level)) != 0)
-            {
-                marks[index++] = new IndentMark(level, true, Step);
-            }
-        }
-
-        return marks;
-    }
-
-    private static IReadOnlyList<IndentMark> At(IReadOnlyList<IndentMark>[] cache, int depth) =>
-        depth <= 0 ? [] : cache[depth < MaxDepth ? depth : MaxDepth - 1];
-
-    private static IReadOnlyList<IndentMark>[] Build(bool drawLine, int step)
-    {
-        var cache = new IReadOnlyList<IndentMark>[MaxDepth];
-        cache[0] = [];
-        for (var depth = 1; depth < MaxDepth; depth++)
-        {
-            var marks = new IndentMark[depth];
-            for (var level = 0; level < depth; level++)
-            {
-                marks[level] = new IndentMark(level, drawLine, step);
-            }
-
-            cache[depth] = marks;
-        }
-
-        return cache;
-    }
 }

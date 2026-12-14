@@ -122,7 +122,7 @@ internal sealed class MermaidBlockView : Border, ICopyableText
 
         sourceView = new MarkdownCodeTextView(source);
         AutomationProperties.SetAutomationId(diagramView, "mermaid-diagram");
-        diagramView.Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
+        diagramView.Cursor = HandCursor;
         diagramView.PointerReleased += OnDiagramReleased;
 
         statusIcon = new FluentIcon { Width = 13, Height = 13, VerticalAlignment = VerticalAlignment.Center };
@@ -159,13 +159,6 @@ internal sealed class MermaidBlockView : Border, ICopyableText
         var stack = new StackPanel { Spacing = 4 };
         stack.Children.Add(header);
         stack.Children.Add(body);
-
-        // Same corner badge as an ordinary code block: its right and bottom outline lands on this block's own. It joins the
-        // tree on attach, and only where the block is not inside a card - the card's right-click is the copy affordance there.
-        Grid.SetRow(header.Copy, 1);
-        var copy = header.Copy;
-        copy.Margin = new Thickness(0, 4, -11, -9);
-        copy.Bind(BackgroundProperty, copy.GetResourceObservable("SurfaceSubtleBrush"));
 
         root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto") };
         root.Children.Add(stack);
@@ -222,6 +215,8 @@ internal sealed class MermaidBlockView : Border, ICopyableText
         }
     }
 
+    private static readonly Avalonia.Input.Cursor HandCursor = new(Avalonia.Input.StandardCursorType.Hand);
+
     /// <summary>
     /// Starts rendering once the block is in a tree: the palette comes from the theme tokens, and a control built before the
     /// transcript attaches must not freeze the fallback colours into its picture.
@@ -229,9 +224,16 @@ internal sealed class MermaidBlockView : Border, ICopyableText
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        if (!SelectableCard.Within(this) && !root.Children.Contains(header.Copy))
+        if (!SelectableCard.Within(this))
         {
-            root.Children.Add(header.Copy);
+            var copy = header.Copy;
+            if (!root.Children.Contains(copy))
+            {
+                Grid.SetRow(copy, 1);
+                copy.Margin = new Thickness(0, 4, -11, -9);
+                copy.Bind(BackgroundProperty, copy.GetResourceObservable("SurfaceSubtleBrush"));
+                root.Children.Add(copy);
+            }
         }
 
         attached = true;

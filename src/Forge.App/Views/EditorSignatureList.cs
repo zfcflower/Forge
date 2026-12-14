@@ -22,7 +22,7 @@ internal sealed class EditorSignatureList : Border
     private readonly TextEditor editor;
     private readonly StackPanel rows = new();
     private readonly TextBlock count;
-    private readonly List<(Border Row, TextBlock Documentation)> rowViews = [];
+    private readonly List<RowVisual> rowViews = [];
     private int activeIndex;
 
     public EditorSignatureList(TextEditor editor)
@@ -88,12 +88,26 @@ internal sealed class EditorSignatureList : Border
     {
         ArgumentNullException.ThrowIfNull(help);
         ApplyBrushes();
-        rows.Children.Clear();
-        rowViews.Clear();
 
-        for (var i = 0; i < help.Signatures.Count; i++)
+        var count = help.Signatures.Count;
+        while (rowViews.Count > count)
         {
-            AddRow(i, help.Signatures[i]);
+            var last = rowViews.Count - 1;
+            rows.Children.RemoveAt(last);
+            rowViews.RemoveAt(last);
+        }
+
+        var muted = Muted();
+        for (var i = 0; i < count; i++)
+        {
+            if (i < rowViews.Count)
+            {
+                UpdateRow(rowViews[i], i, help.Signatures[i], muted);
+            }
+            else
+            {
+                AddRow(i, help.Signatures[i], muted);
+            }
         }
 
         if (rowViews.Count == 0)
@@ -108,8 +122,16 @@ internal sealed class EditorSignatureList : Border
     /// <summary>Moves the highlight by <paramref name="delta"/>, clamped to the list.</summary>
     public void Move(int delta) => SetActive(activeIndex + delta);
 
-    private void AddRow(int index, EditorSignature signature)
+    private void AddRow(int index, EditorSignature signature, IBrush? muted)
     {
+        var prefixRun = new Run(signature.Label[..signature.ActiveStart]);
+        var activeRun = new Run(signature.Label[signature.ActiveStart..signature.ActiveEnd])
+        {
+            FontWeight = FontWeight.Bold,
+            TextDecorations = TextDecorations.Underline,
+        };
+        var suffixRun = new Run(signature.Label[signature.ActiveEnd..]);
+
         var label = new TextBlock
         {
             TextWrapping = TextWrapping.Wrap,
@@ -117,20 +139,16 @@ internal sealed class EditorSignatureList : Border
             FontSize = editor.FontSize,
         };
         label.Inlines ??= [];
-        label.Inlines.Add(new Run(signature.Label[..signature.ActiveStart]));
-        label.Inlines.Add(new Run(signature.Label[signature.ActiveStart..signature.ActiveEnd])
-        {
-            FontWeight = FontWeight.Bold,
-            TextDecorations = TextDecorations.Underline,
-        });
-        label.Inlines.Add(new Run(signature.Label[signature.ActiveEnd..]));
+        label.Inlines.Add(prefixRun);
+        label.Inlines.Add(activeRun);
+        label.Inlines.Add(suffixRun);
 
         var documentation = new TextBlock
         {
             TextWrapping = TextWrapping.Wrap,
             FontSize = 11.5,
             Margin = new Thickness(0, 2, 0, 0),
-            Foreground = Muted(),
+            Foreground = muted,
             IsVisible = false,
         };
         if (EditorLspMarkup.ToPlain(signature.Documentation, 400, 6) is { Length: > 0 } text)
@@ -150,7 +168,7 @@ internal sealed class EditorSignatureList : Border
             FontSize = 10.5,
             Margin = new Thickness(0, 3, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Right,
-            Foreground = Muted(),
+            Foreground = muted,
         };
         Grid.SetColumn(ordinal, 0);
         Grid.SetColumn(content, 1);
@@ -171,7 +189,22 @@ internal sealed class EditorSignatureList : Border
             SetActive(captured);
         };
         rows.Children.Add(row);
-        rowViews.Add((row, documentation));
+        rowViews.Add(new RowVisual(row, label, prefixRun, activeRun, suffixRun, ordinal, documentation));
+    }
+
+    private void UpdateRow(RowVisual visual, int index, EditorSignature signature, IBrush? muted)
+    {
+        visual.Label.FontFamily = editor.FontFamily;
+        visual.Label.FontSize = editor.FontSize;
+        visual.Prefix.Text = signature.Label[..signature.ActiveStart];
+        visual.Active.Text = signature.Label[signature.ActiveStart..signature.ActiveEnd];
+        visual.Suffix.Text = signature.Label[signature.ActiveEnd..];
+        visual.Ordinal.Text = (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        visual.Ordinal.FontFamily = editor.FontFamily;
+        visual.Ordinal.Foreground = muted;
+        visual.Documentation.Foreground = muted;
+        visual.Documentation.Text = EditorLspMarkup.ToPlain(signature.Documentation, 400, 6) ?? string.Empty;
+        visual.Documentation.IsVisible = false;
     }
 
     private void SetActive(int index)
@@ -185,15 +218,26 @@ internal sealed class EditorSignatureList : Border
         count.Text = (activeIndex + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) +
             " / " + rowViews.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
+        var selectedBg = Brush("SurfaceSelectedBrush");
+        var selectedBorder = Brush("BrandActionBrush") ?? Brushes.DodgerBlue;
         for (var i = 0; i < rowViews.Count; i++)
         {
-            var (row, documentation) = rowViews[i];
+            var entry = rowViews[i];
             var active = i == activeIndex;
-            row.Background = active ? Brush("SurfaceSelectedBrush") : null;
-            row.BorderBrush = active ? Brush("BrandActionBrush") ?? Brushes.DodgerBlue : Brushes.Transparent;
-            documentation.IsVisible = active && documentation.Text is { Length: > 0 };
+            entry.Row.Background = active ? selectedBg : null;
+            entry.Row.BorderBrush = active ? selectedBorder : Brushes.Transparent;
+            entry.Documentation.IsVisible = active && entry.Documentation.Text is { Length: > 0 };
         }
     }
+
+    private sealed record RowVisual(
+        Border Row,
+        TextBlock Label,
+        Run Prefix,
+        Run Active,
+        Run Suffix,
+        TextBlock Ordinal,
+        TextBlock Documentation);
 
     private void ApplyBrushes()
     {

@@ -54,7 +54,7 @@ internal sealed partial class ChangesViewModel
     private RelayCommand? latestTurnCommand;
 
     /// <summary>The commits of the current branch since the comparison base, newest first.</summary>
-    public ObservableCollection<CommitChoiceViewModel> Commits { get; } = [];
+    public RangeObservableCollection<CommitChoiceViewModel> Commits { get; } = [];
 
     public bool HasCommits => Commits.Count > 0;
 
@@ -263,10 +263,19 @@ internal sealed partial class ChangesViewModel
             }
         }
 
-        Commits.Clear();
-        foreach (var info in found)
+        if (found.Count == 0)
         {
-            Commits.Add(new CommitChoiceViewModel(info, SelectCommit));
+            Commits.Clear();
+        }
+        else
+        {
+            var items = new CommitChoiceViewModel[found.Count];
+            for (var i = 0; i < found.Count; i++)
+            {
+                items[i] = new CommitChoiceViewModel(found[i], SelectCommit);
+            }
+
+            Commits.ReplaceAll(items);
         }
 
         OnPropertyChanged(nameof(HasCommits));

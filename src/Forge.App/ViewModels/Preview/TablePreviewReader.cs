@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 
@@ -26,6 +27,9 @@ internal static class TablePreviewReader
     /// <summary>How many characters are read between two cancellation checks.</summary>
     private const int CancellationStride = 64 * 1024;
 
+    private static readonly SearchValues<char> CsvSpecialChars = SearchValues.Create(",\"\r\n");
+    private static readonly SearchValues<char> TsvSpecialChars = SearchValues.Create("\t\r\n");
+
     public static TablePreviewParse Parse(TextReader reader, int maxRows, char separator, CancellationToken ct = default)
     {
         var rows = new List<IReadOnlyList<string>>(Math.Min(Math.Max(maxRows, 1), 256));
@@ -39,97 +43,128 @@ internal static class TablePreviewReader
         var pendingCr = false;
         var quoting = separator == ',';
         var fieldsInRow = 0;
-        var sinceCheck = 0;
+        var specialChars = quoting
+            ? (separator == ',' ? CsvSpecialChars : SearchValues.Create([separator, '"', '\r', '\n']))
+            : (separator == '\t' ? TsvSpecialChars : SearchValues.Create([separator, '\r', '\n']));
 
-        int value;
-        while ((value = reader.Read()) >= 0)
+        var buffer = ArrayPool<char>.Shared.Rent(16 * 1024);
+        try
         {
-            if (++sinceCheck == CancellationStride)
+            int read;
+            while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
             {
-                sinceCheck = 0;
                 ct.ThrowIfCancellationRequested();
-            }
-
-            // A CR already ended the row; the LF of a CRLF pair is consumed, anything else starts the next row.
-            if (pendingCr)
-            {
-                pendingCr = false;
-                if (value == '\n')
+                var span = buffer.AsSpan(0, read);
+                var i = 0;
+                while (i < read)
                 {
-                    continue;
+                    if (pendingCr)
+                    {
+                        pendingCr = false;
+                        if (span[i] == '\n')
+                        {
+                            i++;
+                            continue;
+                        }
+                    }
+
+                    if (inQuotes)
+                    {
+                        var nextQuote = span[i..].IndexOf('"');
+                        if (nextQuote < 0)
+                        {
+                            KeepSpan(span[i..]);
+                            sawAny = true;
+                            break;
+                        }
+
+                        if (nextQuote > 0)
+                        {
+                            KeepSpan(span.Slice(i, nextQuote));
+                            sawAny = true;
+                            i += nextQuote;
+                        }
+
+                        inQuotes = false;
+                        afterQuote = true;
+                        sawAny = true;
+                        i++;
+                        continue;
+                    }
+
+                    if (afterQuote)
+                    {
+                        var c = span[i++];
+                        afterQuote = false;
+                        if (c == '"')
+                        {
+                            // A doubled quote: one literal quote, and the field is still quoted.
+                            Keep('"');
+                            inQuotes = true;
+                        }
+                        else if (c == separator)
+                        {
+                            // The field ended and the next starts fresh, so a quote right after the separator opens it.
+                            EndField();
+                        }
+                        else if (c is '\r' or '\n')
+                        {
+                            // The row ended and nothing of the next one was seen, so a trailing newline adds no row.
+                            EndField();
+                            EndRow();
+                            pendingCr = c == '\r';
+                        }
+                        else
+                        {
+                            // A quote followed by other characters: liberal fallback, keep the character.
+                            Keep(c);
+                        }
+
+                        continue;
+                    }
+
+                    var nextSpecial = span[i..].IndexOfAny(specialChars);
+                    if (nextSpecial < 0)
+                    {
+                        KeepSpan(span[i..]);
+                        sawAny = true;
+                        break;
+                    }
+
+                    if (nextSpecial > 0)
+                    {
+                        KeepSpan(span.Slice(i, nextSpecial));
+                        sawAny = true;
+                        i += nextSpecial;
+                    }
+
+                    var special = span[i++];
+                    if (quoting && special == '"' && !sawAny)
+                    {
+                        inQuotes = true;
+                        sawAny = true;
+                    }
+                    else if (special == separator)
+                    {
+                        EndField();
+                    }
+                    else if (special is '\r' or '\n')
+                    {
+                        EndField();
+                        EndRow();
+                        pendingCr = special == '\r';
+                    }
+                    else
+                    {
+                        Keep(special);
+                        sawAny = true;
+                    }
                 }
             }
-
-            var c = (char)value;
-            if (inQuotes)
-            {
-                if (c == '"')
-                {
-                    inQuotes = false;
-                    afterQuote = true;
-                }
-                else
-                {
-                    Keep(c);
-                }
-
-                sawAny = true;
-                continue;
-            }
-
-            if (afterQuote)
-            {
-                afterQuote = false;
-                if (c == '"')
-                {
-                    // A doubled quote: one literal quote, and the field is still quoted.
-                    Keep('"');
-                    inQuotes = true;
-                }
-                else if (c == separator)
-                {
-                    // The field ended and the next starts fresh, so a quote right after the separator opens it.
-                    EndField();
-                }
-                else if (c is '\r' or '\n')
-                {
-                    // The row ended and nothing of the next one was seen, so a trailing newline adds no row.
-                    EndField();
-                    EndRow();
-                    pendingCr = c == '\r';
-                }
-                else
-                {
-                    // A quote followed by other characters: liberal fallback, keep the character.
-                    Keep(c);
-                }
-
-                continue;
-            }
-
-            if (quoting && c == '"' && !sawAny)
-            {
-                inQuotes = true;
-                sawAny = true;
-                continue;
-            }
-
-            if (c == separator)
-            {
-                EndField();
-                continue;
-            }
-
-            if (c is '\r' or '\n')
-            {
-                EndField();
-                EndRow();
-                pendingCr = c == '\r';
-                continue;
-            }
-
-            Keep(c);
-            sawAny = true;
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(buffer);
         }
 
         // A trailing CR already ended its row; a pending field completes a final row without a line break.
@@ -166,10 +201,33 @@ internal static class TablePreviewReader
 
         return new TablePreviewParse(rowCount, rows, skipped);
 
+        void KeepSpan(ReadOnlySpan<char> text)
+        {
+            if (rowCount >= maxRows || row.Count >= MaxColumns || text.IsEmpty)
+            {
+                return;
+            }
+
+            var remaining = MaxFieldChars - field.Length;
+            if (remaining > 0)
+            {
+                var take = Math.Min(remaining, text.Length);
+                field.Append(text[..take]);
+                if (take < text.Length && field.Length == MaxFieldChars && char.IsLowSurrogate(text[take]) && char.IsHighSurrogate(field[^1]))
+                {
+                    field.Append(text[take]);
+                }
+            }
+            else if (field.Length == MaxFieldChars && char.IsLowSurrogate(text[0]) && char.IsHighSurrogate(field[^1]))
+            {
+                field.Append(text[0]);
+            }
+        }
+
         // Only a row that is kept builds strings; a skipped row is parsed for its boundaries and counted.
         void Keep(char c)
         {
-            if (rowCount >= maxRows)
+            if (rowCount >= maxRows || row.Count >= MaxColumns)
             {
                 return;
             }

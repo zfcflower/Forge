@@ -37,6 +37,7 @@ internal sealed class FileTreeList : ListBox
         // A row is the whole hit target, not just its name: the blank space right of a short name opens the file or folds
         // the folder instead of doing nothing.
         AddHandler(InputElement.TappedEvent, OnRowTapped, RoutingStrategies.Bubble, handledEventsToo: true);
+        PreserveScrollAcrossReset(this);
     }
 
     /// <summary>The tree is the platform list in everything but its menu and gestures, so it wears the ListBox theme.</summary>
@@ -87,7 +88,8 @@ internal sealed class FileTreeList : ListBox
         }
     }
 
-    private static bool IsInsideButton(Visual source)
+    /// <summary>True when <paramref name="source"/> is inside a row button before reaching the enclosing <see cref="ListBoxItem"/>.</summary>
+    internal static bool IsInsideButton(Visual source)
     {
         for (Visual? current = source; current is not null and not ListBoxItem; current = current.GetVisualParent())
         {
@@ -98,6 +100,43 @@ internal sealed class FileTreeList : ListBox
         }
 
         return false;
+    }
+
+    /// <summary>Restores the vertical scroll offset across <c>Reset</c> collection replacements (watcher ticks / tree refreshes).</summary>
+    internal static void PreserveScrollAcrossReset(ListBox list)
+    {
+        Vector? pendingOffset = null;
+        if (list.Items is System.Collections.Specialized.INotifyCollectionChanged items)
+        {
+            items.CollectionChanged += (_, args) =>
+            {
+                if (args.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset
+                    && list.Scroll is ScrollViewer sv
+                    && sv.Offset.Y > 0)
+                {
+                    pendingOffset = sv.Offset;
+                }
+            };
+        }
+
+        list.LayoutUpdated += (_, _) =>
+        {
+            if (pendingOffset is not { } saved)
+            {
+                return;
+            }
+
+            pendingOffset = null;
+            if (list.Scroll is ScrollViewer sv && sv.Extent.Height > 0)
+            {
+                var maxY = Math.Max(0, sv.Extent.Height - sv.Viewport.Height);
+                var targetY = Math.Clamp(saved.Y, 0, maxY);
+                if (Math.Abs(sv.Offset.Y - targetY) > 0.5)
+                {
+                    sv.Offset = new Vector(sv.Offset.X, targetY);
+                }
+            }
+        };
     }
 
     private static FileNodeViewModel? RowAt(Visual? source)

@@ -63,7 +63,7 @@ internal sealed class EditorWhitespaceAdornments : VisualLineElementGenerator, I
 
     public override int GetFirstInterestedOffset(int startOffset)
     {
-        if (disposed || (startOffset < 0 || startOffset > document.TextLength))
+        if (disposed || (!showTabs && !showEndOfLine) || startOffset < 0 || startOffset > document.TextLength)
         {
             return -1;
         }

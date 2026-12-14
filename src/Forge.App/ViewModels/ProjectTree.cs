@@ -168,7 +168,7 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
 
     public TreeNodeKind Kind { get; }
 
-    public ObservableCollection<TreeNodeViewModel> Children { get; } = [];
+    public List<TreeNodeViewModel> Children { get; } = [];
 
     /// <summary>The flat row list the panel virtualizes; a tree node only knows its own subtree.</summary>
     IReadOnlyList<TreeNodeViewModel> IFlatTreeNode<TreeNodeViewModel>.Children => Children;
@@ -204,12 +204,6 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     /// <summary>Indent step count; agent rows indent by level only and get no guide lines.</summary>
     public int Depth { get; private set; }
 
-    /// <summary>
-    /// One step per level for every row, agents included: a sub-agent row draws no chevron of its own, so a separate smaller
-    /// step for it left its icon level with the parent's instead of under it.
-    /// </summary>
-    public IReadOnlyList<IndentMark> Guides => IndentMarks.Plain(Depth);
-
     public bool IsAgent => Kind is TreeNodeKind.MainAgent or TreeNodeKind.SubAgent;
 
     /// <summary>True for a project row: the heading of one registered project's subtree.</summary>
@@ -240,7 +234,6 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
 
         Depth = depth;
         OnPropertyChanged(nameof(Depth));
-        OnPropertyChanged(nameof(Guides));
     }
 
     /// <summary>
@@ -662,6 +655,11 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     /// <summary>Replaces the restore entry of a reused node; null hides the entry.</summary>
     public void SetRestoreCommand(ICommand? restore)
     {
+        if (ReferenceEquals(RestoreCommand, restore))
+        {
+            return;
+        }
+
         RestoreCommand = restore;
         OnPropertyChanged(nameof(RestoreCommand));
     }
@@ -670,27 +668,60 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     public void SetLifecycleCommands(string? workspaceDirectory, ICommand? fork, ICommand? mergeBack, ICommand? sync, ICommand? abortMerge)
     {
         WorkspaceDirectory = workspaceDirectory;
-        ForkCommand = fork;
-        MergeBackCommand = mergeBack;
-        SyncCommand = sync;
-        AbortMergeCommand = abortMerge;
-        OnPropertyChanged(nameof(ForkCommand));
-        OnPropertyChanged(nameof(MergeBackCommand));
-        OnPropertyChanged(nameof(SyncCommand));
-        OnPropertyChanged(nameof(AbortMergeCommand));
-        OnPropertyChanged(nameof(HasFork));
-        OnPropertyChanged(nameof(HasMergeBack));
-        OnPropertyChanged(nameof(HasSync));
-        OnPropertyChanged(nameof(HasAbortMerge));
+        var hadFork = HasFork;
+        var hadMerge = HasMergeBack;
+        var hadSync = HasSync;
+        var hadAbort = HasAbortMerge;
+
+        if (!ReferenceEquals(ForkCommand, fork))
+        {
+            ForkCommand = fork;
+            OnPropertyChanged(nameof(ForkCommand));
+        }
+
+        if (!ReferenceEquals(MergeBackCommand, mergeBack))
+        {
+            MergeBackCommand = mergeBack;
+            OnPropertyChanged(nameof(MergeBackCommand));
+        }
+
+        if (!ReferenceEquals(SyncCommand, sync))
+        {
+            SyncCommand = sync;
+            OnPropertyChanged(nameof(SyncCommand));
+        }
+
+        if (!ReferenceEquals(AbortMergeCommand, abortMerge))
+        {
+            AbortMergeCommand = abortMerge;
+            OnPropertyChanged(nameof(AbortMergeCommand));
+        }
+
+        if (hadFork != HasFork) OnPropertyChanged(nameof(HasFork));
+        if (hadMerge != HasMergeBack) OnPropertyChanged(nameof(HasMergeBack));
+        if (hadSync != HasSync) OnPropertyChanged(nameof(HasSync));
+        if (hadAbort != HasAbortMerge) OnPropertyChanged(nameof(HasAbortMerge));
     }
 
     /// <summary>Re-asks every command of the row whether it can run, after an in-memory lifecycle state changed.</summary>
     public void NotifyCommandStates()
     {
-        foreach (var command in new[] { OpenCommand, NewSessionCommand, NewAgentSessionCommand, ArchiveCommand, PromoteCommand, RenameCommand, RevealCommand, RemoveCommand, ForkCommand, MergeBackCommand, SyncCommand, AbortMergeCommand, RestoreCommand, LinkWorkspaceCommand, RenameBranchCommand, OpenInVsCodeCommand })
-        {
-            (command as AsyncRelayCommand)?.NotifyCanExecuteChanged();
-        }
+        (OpenCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
+        (NewSessionCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
+        (NewAgentSessionCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
+        (ArchiveCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
+        (PromoteCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
+        (RenameCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
+        (RevealCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
+        (RemoveCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
+        (ForkCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
+        (MergeBackCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
+        (SyncCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
+        (AbortMergeCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
+        (RestoreCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
+        (LinkWorkspaceCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
+        (RenameBranchCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
+        (OpenInVsCodeCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
     }
 
     /// <summary>Replaces the label state of a reused node without touching its expansion state.</summary>
@@ -710,19 +741,47 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
         ICommand? reveal,
         ICommand? remove)
     {
-        OpenCommand = open;
-        NewSessionCommand = newSession;
-        ArchiveCommand = archive;
-        RenameCommand = rename;
-        RevealCommand = reveal;
-        RemoveCommand = remove;
-        OnPropertyChanged(nameof(HasNewSession));
-        OnPropertyChanged(nameof(OpenCommand));
-        OnPropertyChanged(nameof(NewSessionCommand));
-        OnPropertyChanged(nameof(ArchiveCommand));
-        OnPropertyChanged(nameof(RenameCommand));
-        OnPropertyChanged(nameof(RevealCommand));
-        OnPropertyChanged(nameof(RemoveCommand));
+        var hadNew = HasNewSession;
+        if (!ReferenceEquals(OpenCommand, open))
+        {
+            OpenCommand = open;
+            OnPropertyChanged(nameof(OpenCommand));
+        }
+
+        if (!ReferenceEquals(NewSessionCommand, newSession))
+        {
+            NewSessionCommand = newSession;
+            OnPropertyChanged(nameof(NewSessionCommand));
+        }
+
+        if (!ReferenceEquals(ArchiveCommand, archive))
+        {
+            ArchiveCommand = archive;
+            OnPropertyChanged(nameof(ArchiveCommand));
+        }
+
+        if (!ReferenceEquals(RenameCommand, rename))
+        {
+            RenameCommand = rename;
+            OnPropertyChanged(nameof(RenameCommand));
+        }
+
+        if (!ReferenceEquals(RevealCommand, reveal))
+        {
+            RevealCommand = reveal;
+            OnPropertyChanged(nameof(RevealCommand));
+        }
+
+        if (!ReferenceEquals(RemoveCommand, remove))
+        {
+            RemoveCommand = remove;
+            OnPropertyChanged(nameof(RemoveCommand));
+        }
+
+        if (hadNew != HasNewSession)
+        {
+            OnPropertyChanged(nameof(HasNewSession));
+        }
     }
 
     public void NotifyChildrenChanged() => OnPropertyChanged(nameof(HasToggle));
@@ -903,6 +962,8 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     private static readonly IReadOnlyDictionary<string, GitHead> EmptyHeads =
         new Dictionary<string, GitHead>(StringComparer.OrdinalIgnoreCase);
 
+    private static readonly HashSet<string> EmptyRemoteless = new(StringComparer.Ordinal);
+
     public ProjectTreeViewModel(
         IProjectRegistry projects,
         ISessionCatalog catalog,
@@ -936,7 +997,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         Loc.Instance.LanguageChanged += OnLanguageChanged;
     }
 
-    public ObservableCollection<TreeNodeViewModel> Sections { get; } = [];
+    public List<TreeNodeViewModel> Sections { get; } = [];
 
     /// <summary>The visible rows of the whole tree in display order, one flat list the view virtualizes. Expanding or
     /// collapsing a row splices only that subtree, so the rest of the list keeps its containers and scroll offset.</summary>
@@ -1184,18 +1245,26 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         RefreshRunStates();
     }
 
-    public void MarkRunning(string sessionId, bool isRunning)
+    public bool MarkRunning(string sessionId, bool isRunning)
     {
+        var changed = false;
         foreach (var node in Enumerate(Sections))
         {
             if (node.Kind is TreeNodeKind.Session or TreeNodeKind.AgentSession
-                && string.Equals(node.SessionId, sessionId, StringComparison.Ordinal))
+                && string.Equals(node.SessionId, sessionId, StringComparison.Ordinal)
+                && node.IsRunning != isRunning)
             {
                 node.IsRunning = isRunning;
+                changed = true;
             }
         }
 
-        RefreshRunStates();
+        if (changed)
+        {
+            RefreshRunStates();
+        }
+
+        return changed;
     }
 
     /// <summary>
@@ -1395,20 +1464,27 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
             // The session rows of the tree come from collections the dispatcher owns, so both the running set and the
             // agent trees are snapshotted here, before the planning leaves the UI thread.
+            var generalProjectId = scope == TreeScope.General
+                ? all.FirstOrDefault(static project => project.Kind == ProjectKind.General)?.Id
+                : null;
             var running = RunningSessionIds();
-            var agents = SnapshotAgentTrees(sessions);
+            var agents = SnapshotAgentTrees(sessions, generalProjectId);
             // The root HEADs and the menus' workspace reads are independent: they run side by side, not one after the other.
             var headsRead = ReadProjectHeadsAsync(all, reuseStaleGitReads, ct);
             var gitRead = ReadMenuGitStateAsync(all, roots, reuseStaleGitReads, ct);
             // The "new agent session" submenus read the prompt-template files: on the pool, with the other reads, so that
             // building a row's menu (below, on this thread) never touches the disk.
-            var kindsRead = BackgroundRead.RunAsync(_ => Task.FromResult(ReadAgentKinds(roots)), ct);
+            var kindsRead = scope == TreeScope.General
+                ? Task.FromResult(EmptyAgentKinds)
+                : BackgroundRead.RunAsync(_ => Task.FromResult(ReadAgentKinds(roots)), ct);
             await Task.WhenAll(headsRead, gitRead, kindsRead).ConfigureAwait(true);
             var heads = await headsRead.ConfigureAwait(true);
             var git = await gitRead.ConfigureAwait(true);
             agentKinds = await kindsRead.ConfigureAwait(true);
-            plainProjects = PlainProjectsOf(all, heads.Heads);
-            remotelessProjects = await RemotelessProjectsOfAsync(all, plainProjects, ct).ConfigureAwait(true);
+            plainProjects = scope == TreeScope.General ? EmptyRemoteless : PlainProjectsOf(all, heads.Heads);
+            remotelessProjects = scope == TreeScope.General
+                ? EmptyRemoteless
+                : await RemotelessProjectsOfAsync(all, plainProjects, ct).ConfigureAwait(true);
             var planned = await Task.Run(
                     () => Plan(all, roots, sessions, running, agents, heads.Heads, git),
                     ct)
@@ -1431,7 +1507,9 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     }
 
     /// <summary>One immutable agent list per session; must be called on the dispatcher, which owns the session view models.</summary>
-    private IReadOnlyDictionary<string, IReadOnlyList<AgentNodeSnapshot>> SnapshotAgentTrees(IReadOnlyList<SessionInfo> sessions)
+    private IReadOnlyDictionary<string, IReadOnlyList<AgentNodeSnapshot>> SnapshotAgentTrees(
+        IReadOnlyList<SessionInfo> sessions,
+        string? onlyProjectId = null)
     {
         var provider = AgentTrees;
         var snapshot = new Dictionary<string, IReadOnlyList<AgentNodeSnapshot>>(StringComparer.Ordinal);
@@ -1442,6 +1520,11 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
         foreach (var session in sessions)
         {
+            if (onlyProjectId is not null && !string.Equals(session.ProjectId, onlyProjectId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
             var agents = provider(session.Id);
             if (agents.Count > 0)
             {
@@ -2246,9 +2329,9 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     /// Applies <paramref name="plans"/> to <paramref name="target"/> while keeping every node that is still part of the
     /// tree, so expansion state and the scroll position survive a refresh.
     /// </summary>
-    private void Merge(ObservableCollection<TreeNodeViewModel> target, IReadOnlyList<TreeNodePlan> plans, int depth = 0)
+    private void Merge(List<TreeNodeViewModel> target, IReadOnlyList<TreeNodePlan> plans, int depth = 0)
     {
-        var existing = new Dictionary<string, TreeNodeViewModel>(StringComparer.Ordinal);
+        var existing = new Dictionary<string, TreeNodeViewModel>(target.Count, StringComparer.Ordinal);
         foreach (var node in target)
         {
             if (node.Key.Length > 0)
@@ -2277,7 +2360,8 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             ordered.Add(node);
         }
 
-        CollectionSync.Sync(target, ordered);
+        target.Clear();
+        target.AddRange(ordered);
     }
 
     private TreeNodeViewModel Create(TreeNodePlan plan)

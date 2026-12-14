@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Rendering;
 using Forge.Workspace;
@@ -31,6 +32,8 @@ internal sealed class DiffSyntaxColorizer : DocumentColorizingTransformer
     private static readonly object ContextLock = new();
     private readonly Dictionary<(int File, int Hunk, bool Old), Stream> streams = [];
     private readonly Dictionary<int, string?> scopes = [];
+    private readonly Dictionary<(IBrush Brush, FontStyle Style), Action<VisualLineElement>> partActions = [];
+    private readonly List<(int File, int Hunk, bool Old)> dropStreams = [];
     private IReadOnlyList<FileDiff> diffs = [];
     private DiffRowMap map = DiffRowMap.Empty;
     private DiffGutterSide side;
@@ -39,13 +42,39 @@ internal sealed class DiffSyntaxColorizer : DocumentColorizingTransformer
 
     public void Configure(DiffRowMap rows, IReadOnlyList<FileDiff> files, DiffGutterSide gutterSide, bool dark)
     {
+        var nextTheme = dark ? ThemeName.DarkPlus : ThemeName.LightPlus;
+        if (theme != nextTheme)
+        {
+            partActions.Clear();
+        }
+
         map = rows;
         diffs = files;
         side = gutterSide;
-        theme = dark ? ThemeName.DarkPlus : ThemeName.LightPlus;
+        theme = nextTheme;
         context = null;
         streams.Clear();
         scopes.Clear();
+    }
+
+    public void UpdateFile(DiffRowMap rows, IReadOnlyList<FileDiff> files, int file)
+    {
+        map = rows;
+        diffs = files;
+        scopes.Remove(file);
+        dropStreams.Clear();
+        foreach (var key in streams.Keys)
+        {
+            if (key.File == file)
+            {
+                dropStreams.Add(key);
+            }
+        }
+
+        for (var i = 0; i < dropStreams.Count; i++)
+        {
+            streams.Remove(dropStreams[i]);
+        }
     }
 
     protected override void ColorizeLine(DocumentLine line)
@@ -79,22 +108,48 @@ internal sealed class DiffSyntaxColorizer : DocumentColorizingTransformer
                     continue;
                 }
 
-                var brush = token.Brush;
-                var style = token.Style;
-                ChangeLinePart(line.Offset + from, line.Offset + to, element =>
-                {
-                    element.TextRunProperties.SetForegroundBrush(brush);
-                    if (style != FontStyle.Normal)
-                    {
-                        element.TextRunProperties.SetTypeface(new Typeface(element.TextRunProperties.Typeface.FontFamily, style));
-                    }
-                });
+                ChangeLinePart(line.Offset + from, line.Offset + to, PartActionFor(token.Brush, token.Style));
             }
         }
         catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or IndexOutOfRangeException)
         {
             AppLogs.Diff.ZLogWarning($"syntax colouring failed: {exception.Message}");
         }
+    }
+
+    private Action<VisualLineElement> PartActionFor(IBrush brush, FontStyle style)
+    {
+        var key = (brush, style);
+        if (partActions.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        Action<VisualLineElement> action;
+        if (style == FontStyle.Normal)
+        {
+            action = element => element.TextRunProperties.SetForegroundBrush(brush);
+        }
+        else
+        {
+            FontFamily? cachedFamily = null;
+            Typeface cachedTypeface = default;
+            action = element =>
+            {
+                element.TextRunProperties.SetForegroundBrush(brush);
+                var family = element.TextRunProperties.Typeface.FontFamily;
+                if (!ReferenceEquals(family, cachedFamily))
+                {
+                    cachedFamily = family;
+                    cachedTypeface = new Typeface(family, style);
+                }
+
+                element.TextRunProperties.SetTypeface(cachedTypeface);
+            };
+        }
+
+        partActions[key] = action;
+        return action;
     }
 
     private Token[]? TokensOf(in DiffRow row)
@@ -277,7 +332,7 @@ internal sealed class DiffSyntaxColorizer : DocumentColorizingTransformer
         /// <summary>Tokenizes one line and returns the coloured spans plus the state to carry to the next line.</summary>
         public (Token[] Tokens, IStateStack? State) Tokenize(IGrammar grammar, string text, IStateStack? state)
         {
-            var clean = text.Replace("\r", string.Empty);
+            var clean = text.IndexOf('\r') < 0 ? text : text.Replace("\r", string.Empty);
             var result = grammar.TokenizeLine(clean, state, TimeSpan.FromMilliseconds(20));
             var list = new List<Token>(result.Tokens.Length);
             foreach (var token in result.Tokens)
@@ -314,14 +369,17 @@ internal sealed class DiffSyntaxColorizer : DocumentColorizingTransformer
                 return null;
             }
 
-            if (!brushes.TryGetValue(colorId, out var brush))
+            lock (gate)
             {
-                var text = Theme.GetColor(colorId);
-                brush = !string.IsNullOrEmpty(text) && Color.TryParse(text, out var color) ? new SolidColorBrush(color) : null;
-                brushes[colorId] = brush;
-            }
+                if (!brushes.TryGetValue(colorId, out var brush))
+                {
+                    var text = Theme.GetColor(colorId);
+                    brush = !string.IsNullOrEmpty(text) && Color.TryParse(text, out var color) ? new ImmutableSolidColorBrush(color) : null;
+                    brushes[colorId] = brush;
+                }
 
-            return brush;
+                return brush;
+            }
         }
     }
 

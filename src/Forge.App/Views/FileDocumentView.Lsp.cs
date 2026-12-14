@@ -54,7 +54,8 @@ public partial class FileDocumentView
     private EditorHoverCard? hoverCard;
     private CancellationTokenSource? hoverCloseCts;
     private bool hoverCardPointerInside;
-    private CancellationTokenSource? hoverIdleCts;
+    private DispatcherTimer? hoverIdleTimer;
+    private int hoverIdleOffset = -1;
 
     /// <summary>How long the pointer must rest on one symbol before the card is asked for.</summary>
     private const int HoverIdleMilliseconds = 200;
@@ -721,31 +722,25 @@ public partial class FileDocumentView
             return;
         }
 
-        var cts = ReplaceCts(ref hoverIdleCts);
-        _ = ShowHoverWhenIdleAsync(cts, offset);
+        hoverIdleOffset = offset;
+        if (hoverIdleTimer is null)
+        {
+            hoverIdleTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoverIdleMilliseconds) };
+            hoverIdleTimer.Tick += OnHoverIdleTick;
+        }
+
+        hoverIdleTimer.Stop();
+        hoverIdleTimer.Start();
     }
 
-    private async Task ShowHoverWhenIdleAsync(CancellationTokenSource cts, int offset)
+    private void OnHoverIdleTick(object? sender, EventArgs e)
     {
-        try
+        hoverIdleTimer?.Stop();
+        var offset = hoverIdleOffset;
+        hoverIdleOffset = -1;
+        if (offset >= 0)
         {
-            await Task.Delay(HoverIdleMilliseconds, cts.Token).ConfigureAwait(true);
-            if (!cts.IsCancellationRequested)
-            {
-                TryShowHover(offset);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        finally
-        {
-            if (ReferenceEquals(hoverIdleCts, cts))
-            {
-                hoverIdleCts = null;
-            }
-
-            cts.Dispose();
+            TryShowHover(offset);
         }
     }
 
@@ -1724,6 +1719,8 @@ public partial class FileDocumentView
 
     private void CancelEditorLspWork()
     {
+        hoverIdleTimer?.Stop();
+        hoverIdleOffset = -1;
         completionCts?.Cancel();
         definitionCts?.Cancel();
         codeActionCts?.Cancel();

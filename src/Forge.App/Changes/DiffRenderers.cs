@@ -29,6 +29,8 @@ internal sealed class DiffPalette
 
     public IPen SpacerPen { get; private set; } = new Pen(Brushes.Gray, 1);
 
+    public IBrush SpacerHatch { get; private set; } = Brushes.Transparent;
+
     /// <summary>Bumped on every refresh, so caches keyed by brush can drop themselves.</summary>
     public int Version { get; private set; }
 
@@ -43,7 +45,26 @@ internal sealed class DiffPalette
         GutterText = Get(scope, variant, "TextMutedBrush", GutterText);
         var line = Get(scope, variant, "BorderStrongBrush", Brushes.Gray);
         SpacerPen = new Pen(line, 1);
+        SpacerHatch = BuildHatchBrush(SpacerPen);
         Version++;
+    }
+
+    private static DrawingBrush BuildHatchBrush(IPen pen)
+    {
+        const double step = 6;
+        var geometry = new GeometryGroup();
+        geometry.Children.Add(new LineGeometry(new Point(-1, 1), new Point(1, -1)));
+        geometry.Children.Add(new LineGeometry(new Point(0, step), new Point(step, 0)));
+        geometry.Children.Add(new LineGeometry(new Point(step - 1, step + 1), new Point(step + 1, step - 1)));
+        var drawing = new GeometryDrawing { Geometry = geometry, Pen = pen };
+        var group = new DrawingGroup { ClipGeometry = new RectangleGeometry(new Rect(0, 0, step, step)) };
+        group.Children.Add(drawing);
+        return new DrawingBrush(group)
+        {
+            TileMode = TileMode.Tile,
+            SourceRect = new RelativeRect(0, 0, step, step, RelativeUnit.Absolute),
+            DestinationRect = new RelativeRect(0, 0, step, step, RelativeUnit.Absolute),
+        };
     }
 
     public IBrush? BackgroundOf(DiffRowKind kind) => kind switch
@@ -58,15 +79,8 @@ internal sealed class DiffPalette
         EditorOptionsApplier.Brush(scope, variant, key) ?? fallback;
 
     /// <summary>Diagonal hatching over a spacer row.</summary>
-    public void DrawHatch(DrawingContext context, Rect rect)
-    {
-        using var clip = context.PushClip(rect);
-        const double step = 6;
-        for (var x = rect.Left - rect.Height; x < rect.Right; x += step)
-        {
-            context.DrawLine(SpacerPen, new Point(x, rect.Bottom), new Point(x + rect.Height, rect.Top));
-        }
-    }
+    public void DrawHatch(DrawingContext context, Rect rect) =>
+        context.DrawRectangle(SpacerHatch, null, rect);
 }
 
 /// <summary>Row backgrounds: green for added, red for removed, hatched for the spacers of a split side.</summary>
@@ -133,6 +147,11 @@ internal sealed class DiffLineNumberMargin : AbstractMargin, IReviewGutterMargin
     private int digits = 2;
     private int cacheVersion = -1;
     private double glyphWidth = 8;
+    private FontFamily? measureFontFamily;
+    private double measureFontSize;
+    private Typeface renderTypeface;
+    private FontFamily? renderFontFamily;
+    private double renderFontSize;
     private TextArea? textArea;
     private int dragAnchorLine;
     private bool dragging;
@@ -181,9 +200,15 @@ internal sealed class DiffLineNumberMargin : AbstractMargin, IReviewGutterMargin
 
     protected override Size MeasureOverride(Size availableSize)
     {
-        var typeface = new Typeface(TextView?.GetValue(TextElement.FontFamilyProperty) ?? FontFamily.Default);
+        var family = TextView?.GetValue(TextElement.FontFamilyProperty) ?? FontFamily.Default;
         var size = TextView?.GetValue(TextElement.FontSizeProperty) ?? 12;
-        glyphWidth = new FormattedText("0", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, size, Brushes.Black).Width;
+        if (!ReferenceEquals(family, measureFontFamily) || Math.Abs(size - measureFontSize) > 0.01)
+        {
+            measureFontFamily = family;
+            measureFontSize = size;
+            glyphWidth = new FormattedText("0", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(family), size, Brushes.Black).Width;
+        }
+
         return new Size(Stripe + digits * glyphWidth + 2 * Padding, 0);
     }
 
@@ -215,14 +240,18 @@ internal sealed class DiffLineNumberMargin : AbstractMargin, IReviewGutterMargin
             return;
         }
 
-        if (cacheVersion != palette.Version)
+        var family = textView.GetValue(TextElement.FontFamilyProperty);
+        var size = textView.GetValue(TextElement.FontSizeProperty);
+        if (cacheVersion != palette.Version || !ReferenceEquals(family, renderFontFamily) || Math.Abs(size - renderFontSize) > 0.01)
         {
             cache.Clear();
             cacheVersion = palette.Version;
+            renderFontFamily = family;
+            renderFontSize = size;
+            renderTypeface = new Typeface(family);
         }
 
-        var typeface = new Typeface(textView.GetValue(TextElement.FontFamilyProperty));
-        var size = textView.GetValue(TextElement.FontSizeProperty);
+        var typeface = renderTypeface;
         var scroll = textView.ScrollOffset.Y;
         var width = Bounds.Width;
         foreach (var line in textView.VisualLines)

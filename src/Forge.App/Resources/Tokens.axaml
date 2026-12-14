@@ -137,13 +137,13 @@
   <!-- The flyout menu: one card, one row, one set of numbers for all of them. `Resources/MenuStyles.axaml` is the only
        consumer; the specification's "弹层一个样" section is the authority for these values.
 
-       A menu's rows stop 16 px short of the card's right edge (`MenuScrollGutter`, Fluent's `ScrollBarSize`) so the bar
-       never lands on a row: Avalonia's scroll bar is an overlay (the Fluent ScrollViewer lets the content span both
-       columns), and reserving the strip in every menu - scrolling or not - is what keeps a menu from narrowing by 16 px
-       the moment its content starts to scroll. `MenuPadding` is the card's inset on the other three sides. -->
+       A menu's rows stop 8 px short of the card's right edge (`MenuScrollGutter`: the 6 px bar plus 2 px of air) so the
+       bar never lands on a row: Avalonia's scroll bar is an overlay (the Fluent ScrollViewer lets the content span both
+       columns), and reserving the strip in every menu - scrolling or not - is what keeps a menu from narrowing the
+       moment its content starts to scroll. `MenuPadding` is the card's inset on the other three sides. -->
   <Thickness x:Key="MenuPadding">4</Thickness>
   <Thickness x:Key="MenuBorderThickness">1</Thickness>
-  <Thickness x:Key="MenuScrollGutter">0,0,16,0</Thickness>
+  <Thickness x:Key="MenuScrollGutter">0,0,8,0</Thickness>
   <sys:Double x:Key="MenuMaxHeight">360</sys:Double>
   <!-- A body that shares its card with a pinned block (the model picker's search row and effort dial) caps lower, so the
        card as a whole still fits the space it drops into. -->
@@ -172,6 +172,22 @@
   <Thickness x:Key="MenuFlyoutScrollerMargin">0</Thickness>
   <StaticResource x:Key="MenuFlyoutItemThemePaddingNarrow" ResourceKey="MenuRowPadding" />
   <StaticResource x:Key="MenuFlyoutSeparatorThemePadding" ResourceKey="MenuDividerMargin" />
+
+  <!-- The scroll bar is 6 px wide and stays 6 px: the width is not a resting state with a wider one behind it. Fluent
+       measures the whole bar off `ScrollBarSize` (the bar's own minimum, the thumb, the end buttons), and its expanded
+       state - entered whenever the pointer is over the bar - drops the thumb's scale transform to `none`, which is the
+       "wider bar floats out" behaviour we do not want. Pinning both scale transforms to the identity leaves that state
+       nothing to widen to, so no style has to fight a template value (`RenderTransform` on the thumb is one, and no
+       `Style` setter outranks it). `Resources/Controls.axaml` kills what is left of that state: the track band and the
+       two arrow buttons. -->
+  <sys:Double x:Key="ScrollBarSize">6</sys:Double>
+  <!-- The two end buttons carry an arrow `PathIcon` sized by this key, and a centred 8 px icon sets the whole bar's
+       desired width even though the buttons themselves are invisible: without this the bar measures 8 while the thumb
+       inside it measures 6. Zero keeps the buttons (they still step one line) and takes their content out of the
+       measurement. -->
+  <sys:Double x:Key="ScrollBarButtonArrowIconFontSize">0</sys:Double>
+  <TransformOperations x:Key="VerticalSmallScrollThumbScaleTransform">scaleX(1)</TransformOperations>
+  <TransformOperations x:Key="HorizontalSmallScrollThumbScaleTransform">scaleY(1)</TransformOperations>
 
   <!-- Semantic tokens, one dictionary per theme variant. The two dictionaries must define exactly the same key set:
        a key missing from one theme is a rendering bug that only shows up after a theme switch. -->
@@ -369,6 +385,19 @@
       <!-- A divider that separates two parts of one surface rather than two surfaces (the home page's rule under the
            wordmark): one step lighter than BorderBrush, which stays the line between panels and regions. -->
       <SolidColorBrush x:Key="DividerSubtleBrush" Color="#EEEEF1" />
+
+      <!-- The scroll bar's thumb: one 6 px shape, three shades (the width itself is the `ScrollBarSize` block above).
+           Fluent paints the resting thumb from a Brush and the same thumb's expanded twin from a Color, so the resting
+           shade is spelled in both types - a Color and the Brush built from it, not two numbers - otherwise a pointer
+           passing over the bar repaints it a shade nothing else on the ramp explains. -->
+      <Color x:Key="ScrollBarThumbColor">#C4C5C7</Color>
+      <SolidColorBrush x:Key="ScrollBarThumbBrush" Color="{StaticResource ScrollBarThumbColor}" />
+      <SolidColorBrush x:Key="ScrollBarThumbHoverBrush" Color="#8A8B91" />
+      <SolidColorBrush x:Key="ScrollBarThumbPressedBrush" Color="#63646B" />
+      <StaticResource x:Key="ScrollBarPanningThumbBackground" ResourceKey="ScrollBarThumbBrush" />
+      <StaticResource x:Key="ScrollBarThumbBackgroundColor" ResourceKey="ScrollBarThumbColor" />
+      <StaticResource x:Key="ScrollBarThumbFillPointerOver" ResourceKey="ScrollBarThumbHoverBrush" />
+      <StaticResource x:Key="ScrollBarThumbFillPressed" ResourceKey="ScrollBarThumbPressedBrush" />
 
       <!-- Form controls take Forge's own line colours instead of Fluent's greys: the same hairline as every divider, one
            step deeper under the pointer, and the brand tier for the focused frame (whose thickness token below makes the
@@ -624,6 +653,17 @@
       <SolidColorBrush x:Key="BorderStrongBrush" Color="#3D3E42" />
       <SolidColorBrush x:Key="BorderPressedBrush" Color="#4A4B50" />
       <SolidColorBrush x:Key="DividerSubtleBrush" Color="#26272A" />
+
+      <!-- See the Light dictionary for why the resting thumb is spelled as a Color and a Brush. Dark walks the same ramp
+           towards white, because a fill that reads as "hairline" there has to be lighter than the body, not darker. -->
+      <Color x:Key="ScrollBarThumbColor">#4A4B50</Color>
+      <SolidColorBrush x:Key="ScrollBarThumbBrush" Color="{StaticResource ScrollBarThumbColor}" />
+      <SolidColorBrush x:Key="ScrollBarThumbHoverBrush" Color="#7B7C82" />
+      <SolidColorBrush x:Key="ScrollBarThumbPressedBrush" Color="#A6A8AB" />
+      <StaticResource x:Key="ScrollBarPanningThumbBackground" ResourceKey="ScrollBarThumbBrush" />
+      <StaticResource x:Key="ScrollBarThumbBackgroundColor" ResourceKey="ScrollBarThumbColor" />
+      <StaticResource x:Key="ScrollBarThumbFillPointerOver" ResourceKey="ScrollBarThumbHoverBrush" />
+      <StaticResource x:Key="ScrollBarThumbFillPressed" ResourceKey="ScrollBarThumbPressedBrush" />
 
       <!-- The table's own states: a pressed row is the brand tint and a selected one the selection surface - the brand is
            what marks the row the pointer is acting on, and there is no second blue to mark it with. Hover stays neutral (a

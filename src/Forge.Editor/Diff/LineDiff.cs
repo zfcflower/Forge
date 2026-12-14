@@ -69,9 +69,9 @@ public static class LineDiff
         ArgumentNullException.ThrowIfNull(oldText);
         ArgumentNullException.ThrowIfNull(newText);
         var settings = options ?? new DiffOptions();
-        return settings.IgnoreLineEndings
-            ? Compute(oldText.GetLineTexts(), newText.GetLineTexts(), settings)
-            : Compute(oldText.GetLineTextsWithBreak(), newText.GetLineTextsWithBreak(), settings);
+        var oldHashes = HashSnapshotLines(oldText, settings);
+        var newHashes = HashSnapshotLines(newText, settings);
+        return ComputeFromHashes(oldHashes, newHashes, settings);
     }
 
     public static DiffResult Compute(IReadOnlyList<string> oldLines, IReadOnlyList<string> newLines, DiffOptions? options = null)
@@ -81,7 +81,12 @@ public static class LineDiff
         var settings = options ?? new DiffOptions();
         var oldHashes = HashLines(oldLines, settings);
         var newHashes = HashLines(newLines, settings);
-        var script = new List<DiffLine>(Math.Max(oldLines.Count, newLines.Count) + 16);
+        return ComputeFromHashes(oldHashes, newHashes, settings);
+    }
+
+    private static DiffResult ComputeFromHashes(ulong[] oldHashes, ulong[] newHashes, DiffOptions settings)
+    {
+        var script = new List<DiffLine>(Math.Max(oldHashes.Length, newHashes.Length) + 16);
         Align(oldHashes, newHashes, script);
 
         var equal = 0;
@@ -143,60 +148,102 @@ public static class LineDiff
         return pairs;
     }
 
-    private static ulong[] HashLines(IReadOnlyList<string> lines, DiffOptions options)
+    private static ulong[] HashSnapshotLines(TextSnapshot snapshot, DiffOptions options)
     {
-        var hashes = new ulong[lines.Count];
-        for (var i = 0; i < lines.Count; i++)
+        var lines = snapshot.Lines;
+        var count = lines.LineCount;
+        if (count == 0)
         {
-            var text = lines[i] ?? string.Empty;
-            if (options.IgnoreWhitespace)
-            {
-                text = CollapseWhitespace(text);
-            }
+            return [];
+        }
 
-            if (options.IgnoreCase)
+        var hashes = new ulong[count];
+        var ignoreEndings = options.IgnoreLineEndings;
+        var ignoreWs = options.IgnoreWhitespace;
+        var ignoreCase = options.IgnoreCase;
+        var buffer = System.Buffers.ArrayPool<char>.Shared.Rent(512);
+        try
+        {
+            for (var i = 0; i < count; i++)
             {
-                hashes[i] = Fnv(text.ToLowerInvariant());
+                var start = lines.GetLineStart(i);
+                var end = ignoreEndings ? lines.GetLineEnd(i) : lines.GetLineEndIncludingBreak(i);
+                var len = end - start;
+                if (len <= 0)
+                {
+                    hashes[i] = 14695981039346656037UL;
+                    continue;
+                }
+
+                if (len > buffer.Length)
+                {
+                    System.Buffers.ArrayPool<char>.Shared.Return(buffer);
+                    buffer = System.Buffers.ArrayPool<char>.Shared.Rent(len);
+                }
+
+                snapshot.CopyTo(start, buffer.AsSpan(0, len));
+                hashes[i] = HashSpan(buffer.AsSpan(0, len), ignoreWs, ignoreCase);
             }
-            else
-            {
-                hashes[i] = Fnv(text);
-            }
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<char>.Shared.Return(buffer);
         }
 
         return hashes;
     }
 
-    private static string CollapseWhitespace(string text)
+    private static ulong[] HashLines(IReadOnlyList<string> lines, DiffOptions options)
     {
-        var builder = new System.Text.StringBuilder(text.Length);
-        var pendingSpace = false;
-        foreach (var c in text)
+        var hashes = new ulong[lines.Count];
+        var ignoreWs = options.IgnoreWhitespace;
+        var ignoreCase = options.IgnoreCase;
+        for (var i = 0; i < lines.Count; i++)
         {
-            if (char.IsWhiteSpace(c))
+            var text = lines[i] ?? string.Empty;
+            hashes[i] = HashSpan(text.AsSpan(), ignoreWs, ignoreCase);
+        }
+
+        return hashes;
+    }
+
+    private static ulong HashSpan(ReadOnlySpan<char> span, bool ignoreWhitespace, bool ignoreCase)
+    {
+        if (!ignoreWhitespace && !ignoreCase)
+        {
+            return Rope.Fnv(span);
+        }
+
+        ulong hash = 14695981039346656037UL;
+        if (!ignoreWhitespace)
+        {
+            foreach (var c in span)
             {
-                pendingSpace = builder.Length > 0;
+                hash = (hash ^ char.ToLowerInvariant(c)) * 1099511628211UL;
+            }
+
+            return hash;
+        }
+
+        var anyEmitted = false;
+        var pendingSpace = false;
+        foreach (var raw in span)
+        {
+            if (char.IsWhiteSpace(raw))
+            {
+                pendingSpace = anyEmitted;
                 continue;
             }
 
             if (pendingSpace)
             {
-                builder.Append(' ');
+                hash = (hash ^ ' ') * 1099511628211UL;
                 pendingSpace = false;
             }
 
-            builder.Append(c);
-        }
-
-        return builder.ToString();
-    }
-
-    private static ulong Fnv(string text)
-    {
-        ulong hash = 14695981039346656037UL;
-        foreach (var c in text)
-        {
+            var c = ignoreCase ? char.ToLowerInvariant(raw) : raw;
             hash = (hash ^ c) * 1099511628211UL;
+            anyEmitted = true;
         }
 
         return hash;
@@ -303,31 +350,25 @@ public static class LineDiff
 
     private static List<(int A, int B)> FindAnchors(ulong[] a, ulong[] b, int aLo, int aHi, int bLo, int bHi)
     {
-        var countA = new Dictionary<ulong, int>(aHi - aLo);
-        for (var i = aLo; i < aHi; i++)
-        {
-            countA[a[i]] = countA.TryGetValue(a[i], out var existing) ? existing + 1 : 1;
-        }
-
-        var countB = new Dictionary<ulong, int>(bHi - bLo);
-        for (var j = bLo; j < bHi; j++)
-        {
-            countB[b[j]] = countB.TryGetValue(b[j], out var existing) ? existing + 1 : 1;
-        }
-
         var indexA = new Dictionary<ulong, int>(aHi - aLo);
         for (var i = aLo; i < aHi; i++)
         {
-            if (countA[a[i]] == 1)
-            {
-                indexA[a[i]] = i;
-            }
+            var key = a[i];
+            indexA[key] = indexA.ContainsKey(key) ? -1 : i;
+        }
+
+        var indexB = new Dictionary<ulong, int>(bHi - bLo);
+        for (var j = bLo; j < bHi; j++)
+        {
+            var key = b[j];
+            indexB[key] = indexB.ContainsKey(key) ? -1 : j;
         }
 
         var candidates = new List<(int A, int B)>();
         for (var j = bLo; j < bHi; j++)
         {
-            if (countB[b[j]] == 1 && indexA.TryGetValue(b[j], out var i))
+            var key = b[j];
+            if (indexB[key] >= 0 && indexA.TryGetValue(key, out var i) && i >= 0)
             {
                 candidates.Add((i, j));
             }
@@ -387,46 +428,55 @@ public static class LineDiff
         var n = aHi - aLo;
         var m = bHi - bLo;
         var width = m + 1;
-        var lcs = new int[(n + 1) * width];
-        for (var i = n - 1; i >= 0; i--)
+        var cells = (n + 1) * width;
+        var lcs = System.Buffers.ArrayPool<int>.Shared.Rent(cells);
+        try
         {
-            for (var j = m - 1; j >= 0; j--)
+            Array.Clear(lcs, 0, cells);
+            for (var i = n - 1; i >= 0; i--)
             {
-                lcs[(i * width) + j] = a[aLo + i] == b[bLo + j]
-                    ? lcs[((i + 1) * width) + j + 1] + 1
-                    : Math.Max(lcs[((i + 1) * width) + j], lcs[(i * width) + j + 1]);
+                for (var j = m - 1; j >= 0; j--)
+                {
+                    lcs[(i * width) + j] = a[aLo + i] == b[bLo + j]
+                        ? lcs[((i + 1) * width) + j + 1] + 1
+                        : Math.Max(lcs[((i + 1) * width) + j], lcs[(i * width) + j + 1]);
+                }
+            }
+
+            int x = 0, y = 0;
+            while (x < n && y < m)
+            {
+                if (a[aLo + x] == b[bLo + y])
+                {
+                    output.Add(new DiffLine(DiffLineKind.Equal, aLo + x, bLo + y));
+                    x++;
+                    y++;
+                }
+                else if (lcs[((x + 1) * width) + y] >= lcs[(x * width) + y + 1])
+                {
+                    output.Add(new DiffLine(DiffLineKind.Delete, aLo + x, -1));
+                    x++;
+                }
+                else
+                {
+                    output.Add(new DiffLine(DiffLineKind.Insert, -1, bLo + y));
+                    y++;
+                }
+            }
+
+            while (x < n)
+            {
+                output.Add(new DiffLine(DiffLineKind.Delete, aLo + x++, -1));
+            }
+
+            while (y < m)
+            {
+                output.Add(new DiffLine(DiffLineKind.Insert, -1, bLo + y++));
             }
         }
-
-        int x = 0, y = 0;
-        while (x < n && y < m)
+        finally
         {
-            if (a[aLo + x] == b[bLo + y])
-            {
-                output.Add(new DiffLine(DiffLineKind.Equal, aLo + x, bLo + y));
-                x++;
-                y++;
-            }
-            else if (lcs[((x + 1) * width) + y] >= lcs[(x * width) + y + 1])
-            {
-                output.Add(new DiffLine(DiffLineKind.Delete, aLo + x, -1));
-                x++;
-            }
-            else
-            {
-                output.Add(new DiffLine(DiffLineKind.Insert, -1, bLo + y));
-                y++;
-            }
-        }
-
-        while (x < n)
-        {
-            output.Add(new DiffLine(DiffLineKind.Delete, aLo + x++, -1));
-        }
-
-        while (y < m)
-        {
-            output.Add(new DiffLine(DiffLineKind.Insert, -1, bLo + y++));
+            System.Buffers.ArrayPool<int>.Shared.Return(lcs);
         }
     }
 
