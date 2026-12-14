@@ -218,7 +218,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // The managed history is rebuilt from the session's ledger before the turn's own message joins it: the model reads
         // the fold block plus one entry per finished turn, never the raw exchange of turns that already closed. A session
         // with no ledger rows (or a host without a ledger) keeps whatever history it already carried.
-        await ReloadManagedAsync(instance, ct).ConfigureAwait(false);
+        await ReloadManagedAsync(instance, hasInFlightTurn: false, ct).ConfigureAwait(false);
         var openingSeq = await PersistAsync(instance, input, null, ct).ConfigureAwait(false);
 
         // The turn's ledger row opens right after the opening user message is persisted: that message's seq is the row's
@@ -1593,7 +1593,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // When the finished turns are folded as far as they go and the request is still over the line, what is left to shrink
         // is the turn in flight (or the cut-off one the open tail carries). However many steps that takes, the card gets one
         // notice per request: the size before and after.
-        var after = await FoldAsync(instance, current, policy.KeepRecentTurns, ct).ConfigureAwait(false);
+        var after = await FoldAsync(instance, current, policy.KeepRecentTurns, hasInFlightTurn: true, ct).ConfigureAwait(false);
         var pinned = instance.TryTurnPins?.SnapshotExemptSeqs();
         int? shrunk = null;
         var elidedItems = 0;
@@ -1675,7 +1675,12 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// that has to be read back with <c>read_session</c> (scope turns), and every fold event rewrites the request prefix. The fold range only
     /// grows (the store's UPDATE is monotonic), so a later turn never unfolds what an earlier one folded.
     /// </summary>
-    private async ValueTask<int> FoldAsync(AgentInstance instance, int current, int keepRecentTurns, CancellationToken ct)
+    private async ValueTask<int> FoldAsync(
+        AgentInstance instance,
+        int current,
+        int keepRecentTurns,
+        bool hasInFlightTurn,
+        CancellationToken ct)
     {
         if (services.TurnLedger is not { } store)
         {
@@ -1683,6 +1688,16 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         }
 
         var rows = await store.ListLiveAsync(instance.SessionId, ct).ConfigureAwait(false);
+        if (rows.Count == 0)
+        {
+            return current;
+        }
+
+        if (!hasInFlightTurn)
+        {
+            rows = await ReconcileOrphanPendingAsync(store, instance, rows, hasInFlightTurn: false, ct).ConfigureAwait(false);
+        }
+
         if (rows.Count <= keepRecentTurns)
         {
             return current;
@@ -1694,7 +1709,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         for (var index = 0; index < closed; index++)
         {
             var row = rows[index];
-            if (!row.Folded && row.Status != TurnLedgerStatus.Pending)
+            if (!row.Folded && row.Status != TurnLedgerStatus.Pending && !ManagedContext.IsEmptyCutOff(row))
             {
                 candidates.Add(row);
             }
@@ -1710,7 +1725,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             .ConfigureAwait(false);
         // The rebuild keeps everything past the last settled turn verbatim (see ReloadManagedAsync), which is exactly the turn
         // in flight: a fold can shrink the finished turns but can never rewrite what this turn has produced.
-        await ReloadManagedAsync(instance, ct).ConfigureAwait(false);
+        await ReloadManagedAsync(instance, hasInFlightTurn, ct).ConfigureAwait(false);
         return ContextTokens(instance, instance.Compaction.ToolTokens);
     }
 
@@ -1723,7 +1738,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// entry and is dropped. A turn the harness cut off right before this one is not closed yet (see
     /// <see cref="ManagedContext.ClosedCount"/>), so a turn that continues it reads its tool results, not just its file list.
     /// </summary>
-    private async ValueTask ReloadManagedAsync(AgentInstance instance, CancellationToken ct)
+    private async ValueTask ReloadManagedAsync(AgentInstance instance, bool hasInFlightTurn, CancellationToken ct)
     {
         if (services.TurnLedger is not { } store)
         {
@@ -1737,6 +1752,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             return;
         }
 
+        rows = await ReconcileOrphanPendingAsync(store, instance, rows, hasInFlightTurn, ct).ConfigureAwait(false);
+
         var lastSeq = ManagedContext.LastSeq(rows);
         var managed = ManagedContext.Build(rows);
         instance.HasFoldedBlock = ManagedContext.HasFolded(rows);
@@ -1747,7 +1764,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         var carried = new SortedDictionary<long, AgentMessage>();
         foreach (var held in instance.Messages)
         {
-            if (held.Seq > lastSeq)
+            if (held.Seq > lastSeq && !ManagedContext.IsExcludedEmptyCutOffSeq(rows, held.Seq))
             {
                 carried.TryAdd(held.Seq, held);
             }
@@ -1757,7 +1774,10 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         {
             await foreach (var stored in history.ReadAsync(instance.SessionId, lastSeq + 1, null, ct).ConfigureAwait(false))
             {
-                carried.TryAdd(stored.Seq, new AgentMessage(stored.Message, stored.Seq));
+                if (!ManagedContext.IsExcludedEmptyCutOffSeq(rows, stored.Seq))
+                {
+                    carried.TryAdd(stored.Seq, new AgentMessage(stored.Message, stored.Seq));
+                }
             }
         }
 
@@ -1790,6 +1810,169 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // next turn's range starts after it rather than overlapping it.
         instance.SettledSeq = EndedSeq(rows);
         instance.ReplaceHistory(view);
+    }
+
+    /// <summary>
+    /// Closes any orphan <see cref="TurnLedgerStatus.Pending"/> row left behind by an unclean shutdown (including any
+    /// non-trailing ones, and the trailing one when no turn is in flight), reconstructing evidence from stored messages.
+    /// </summary>
+    private async ValueTask<IReadOnlyList<TurnLedgerEntry>> ReconcileOrphanPendingAsync(
+        ITurnLedgerStore store,
+        AgentInstance instance,
+        IReadOnlyList<TurnLedgerEntry> rows,
+        bool hasInFlightTurn,
+        CancellationToken ct)
+    {
+        var checkLimit = hasInFlightTurn ? rows.Count - 1 : rows.Count;
+        var hasOrphan = false;
+        for (var i = 0; i < checkLimit; i++)
+        {
+            if (rows[i].Status == TurnLedgerStatus.Pending)
+            {
+                hasOrphan = true;
+                break;
+            }
+        }
+
+        if (!hasOrphan)
+        {
+            return rows;
+        }
+
+        var reconciled = new List<TurnLedgerEntry>(rows);
+        var now = DateTimeOffset.UtcNow;
+        for (var index = 0; index < checkLimit; index++)
+        {
+            if (reconciled[index].Status != TurnLedgerStatus.Pending)
+            {
+                continue;
+            }
+
+            var row = reconciled[index];
+            var maxSeq = row.FromSeq;
+            long lastAssistantSeq = 0;
+            var lastAssistantText = string.Empty;
+            var openingSeq = row.FromSeq;
+            var rowMessages = new List<AgentMessage>();
+            long? ceilingSeq = index + 1 < reconciled.Count && reconciled[index + 1].FromSeq > 0
+                ? reconciled[index + 1].FromSeq - 1
+                : null;
+
+            if (services.Store is { } history && row.FromSeq > 0)
+            {
+                await foreach (var stored in history.ReadAsync(instance.SessionId, row.FromSeq, ceilingSeq, ct).ConfigureAwait(false))
+                {
+                    rowMessages.Add(new AgentMessage(stored.Message, stored.Seq));
+                }
+            }
+            else if (row.FromSeq > 0)
+            {
+                foreach (var held in instance.Messages)
+                {
+                    if (held.Seq >= row.FromSeq && (ceilingSeq is not { } max || held.Seq <= max))
+                    {
+                        rowMessages.Add(held);
+                    }
+                }
+            }
+
+            foreach (var entry in rowMessages)
+            {
+                if (entry.Seq > maxSeq)
+                {
+                    maxSeq = entry.Seq;
+                }
+
+                if (entry.Message.Role == MessageRole.User && string.Equals(Text(entry.Message), row.TaskText, StringComparison.Ordinal))
+                {
+                    openingSeq = entry.Seq;
+                }
+
+                if (entry.Message.Role == MessageRole.Assistant)
+                {
+                    lastAssistantSeq = entry.Seq;
+                    lastAssistantText = Text(entry.Message).Trim();
+                }
+            }
+
+            var collector = new TurnLedgerEvidence();
+            for (var i = 0; i < rowMessages.Count; i++)
+            {
+                if (rowMessages[i].Message.Role != MessageRole.Assistant)
+                {
+                    continue;
+                }
+
+                var calls = rowMessages[i].Message.Content.OfType<ToolCallBlock>().ToArray();
+                if (calls.Length == 0)
+                {
+                    continue;
+                }
+
+                var results = new List<ContentBlock>();
+                for (var j = i + 1; j < rowMessages.Count && rowMessages[j].Message.Role == MessageRole.Tool; j++)
+                {
+                    results.AddRange(rowMessages[j].Message.Content.OfType<ToolResultBlock>());
+                }
+
+                if (results.Count > 0)
+                {
+                    collector.Collect(calls, [.. results]);
+                }
+            }
+
+            var userMessages = TurnLedgerEvidence.UserMessages(rowMessages, row.FromSeq, openingSeq);
+            var evidence = new TurnEvidence(
+                collector.ReadFiles,
+                collector.ChangedFiles,
+                collector.Specs,
+                userMessages,
+                row.FromSeq,
+                maxSeq,
+                collector.FailedCalls);
+            var completion = new TurnLedgerCompletion(
+                instance.SessionId,
+                row.TurnSequence,
+                TurnLedgerStatus.Failed,
+                lastAssistantText,
+                evidence,
+                lastAssistantSeq,
+                now,
+                Opened: new TurnLedgerBegin(
+                    instance.SessionId,
+                    row.TurnSequence,
+                    row.TaskText,
+                    row.ProviderId,
+                    row.Model,
+                    row.AgentKind,
+                    row.AgentDepth,
+                    row.FromSeq,
+                    row.CreatedAt));
+            try
+            {
+                await store.CompleteAsync(completion, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                ForgeLog.Warn("ledger", $"orphan pending turn {row.TurnSequence} of '{instance.SessionId}' not settled: {exception.Message}");
+            }
+
+            reconciled[index] = row with
+            {
+                Status = TurnLedgerStatus.Failed,
+                ConclusionText = lastAssistantText,
+                ReadFiles = evidence.ReadFiles,
+                ChangedFiles = evidence.ChangedFiles,
+                Specs = evidence.Specs,
+                Messages = evidence.Messages,
+                ToSeq = maxSeq,
+                AnswerSeq = lastAssistantSeq,
+                FailedCalls = evidence.FailedCalls,
+                UpdatedAt = now,
+            };
+        }
+
+        return reconciled;
     }
 
     /// <summary>The highest <c>toSeq</c> of a turn that ended, however it ended; zero when none has.</summary>
@@ -1845,7 +2028,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
         // The fold alone may already fit the stated window; otherwise the turn shrinks. Every move makes the request smaller, so
         // a smaller size is what says the resend is a different request.
-        var after = await FoldAsync(instance, before, keepRecentTurns: 1, ct).ConfigureAwait(false);
+        var after = await FoldAsync(instance, before, keepRecentTurns: 1, hasInFlightTurn: true, ct).ConfigureAwait(false);
         var pinned = instance.TryTurnPins?.SnapshotExemptSeqs();
         int? shrunk = null;
         var elidedItems = 0;
@@ -1936,7 +2119,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         }
 
         var before = ContextTokens(instance, instance.Compaction.ToolTokens);
-        var after = await FoldAsync(instance, before, CurrentCompaction.KeepRecentTurns, ct).ConfigureAwait(false);
+        var after = await FoldAsync(instance, before, CurrentCompaction.KeepRecentTurns, hasInFlightTurn: false, ct).ConfigureAwait(false);
         if (after >= before)
         {
             return null;

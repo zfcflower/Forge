@@ -103,6 +103,9 @@ internal static class ShellPolicy
     public static string? Check(IReadOnlyList<ShellCommand> commands, IToolRegistry? tools, string? workspace, out string? note)
     {
         note = null;
+        string? firstOwner = null;
+        string? firstWhat = null;
+        var hasNonTrivialShellCommand = false;
         foreach (var command in commands)
         {
             var (refusal, owner) = CheckOne(command, tools, workspace);
@@ -112,7 +115,24 @@ internal static class ShellPolicy
                 return refusal;
             }
 
-            note ??= owner is null ? null : Prefer(LabelOf(command), owner);
+            if (owner is null)
+            {
+                if (!command.FromPipe && !string.Equals(command.Name, "echo", StringComparison.Ordinal))
+                {
+                    hasNonTrivialShellCommand = true;
+                }
+            }
+            else if (firstOwner is null)
+            {
+                firstOwner = owner;
+                firstWhat = LabelOf(command);
+            }
+        }
+
+        if (firstOwner is not null
+            && !(commands.Count > 1 && hasNonTrivialShellCommand && string.Equals(firstOwner, "read", StringComparison.Ordinal)))
+        {
+            note = Prefer(firstWhat!, firstOwner);
         }
 
         return null;
@@ -394,6 +414,11 @@ internal static class ShellPolicy
                 return (null, null);
             }
 
+            if (owner == "ls" && IsRecursiveList(command))
+            {
+                owner = "find";
+            }
+
             return Holds(tools, owner) ? (null, owner) : (WriteOwners.Contains(owner) ? Lacks(command.Name, owner) : null, null);
         }
 
@@ -638,7 +663,7 @@ internal static class ShellPolicy
         {
             var owner = subcommand switch
             {
-                "status" => "git_status",
+                "status" when !HasIgnoredFlag(rest) => "git_status",
                 "log" => "git_log",
                 "diff" => "git_diff",
                 "fetch" => "git_fetch",
@@ -1017,6 +1042,51 @@ internal static class ShellPolicy
         }
 
         return operands <= (patternGiven ? 0 : 1);
+    }
+
+    private static bool HasIgnoredFlag(IReadOnlyList<string> rest) =>
+        rest.Any(static argument =>
+            string.Equals(argument, "--ignored", StringComparison.Ordinal)
+            || argument.StartsWith("--ignored=", StringComparison.Ordinal));
+
+    private static bool IsRecursiveList(ShellCommand command)
+    {
+        foreach (var argument in command.Arguments)
+        {
+            if (command.Name is "get-childitem" or "gci")
+            {
+                if (argument.Equals("-recurse", StringComparison.OrdinalIgnoreCase)
+                    || argument.Equals("-r", StringComparison.OrdinalIgnoreCase)
+                    || argument.Equals("-depth", StringComparison.OrdinalIgnoreCase)
+                    || argument.StartsWith("-depth:", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            else if (command.Name == "ls")
+            {
+                if (argument == "--recursive"
+                    || argument.Equals("-recurse", StringComparison.OrdinalIgnoreCase)
+                    || argument.Equals("-depth", StringComparison.OrdinalIgnoreCase)
+                    || argument.StartsWith("-depth:", StringComparison.OrdinalIgnoreCase)
+                    || (argument.Length > 1 && argument[0] == '-' && argument[1] != '-' && argument.AsSpan(1).Contains('R')))
+                {
+                    return true;
+                }
+            }
+            else if (command.Name == "dir")
+            {
+                if (argument.Equals("/s", StringComparison.OrdinalIgnoreCase)
+                    || argument.Equals("-recurse", StringComparison.OrdinalIgnoreCase)
+                    || argument.Equals("-r", StringComparison.OrdinalIgnoreCase)
+                    || argument.Equals("-depth", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static bool IsNumber(string argument) => argument.Length > 0 && argument.All(char.IsAsciiDigit);

@@ -40,7 +40,30 @@ internal static class SessionHistory
                 var tail = new List<AgentMessage>();
                 await foreach (var stored in store.ReadAsync(sessionId, ManagedContext.LastSeq(rows) + 1, null, ct).ConfigureAwait(false))
                 {
-                    tail.Add(new AgentMessage(stored.Message, stored.Seq));
+                    if (!ManagedContext.IsExcludedEmptyCutOffSeq(rows, stored.Seq))
+                    {
+                        tail.Add(new AgentMessage(stored.Message, stored.Seq));
+                    }
+                }
+
+                // An unsettled trailing Pending row with zero assistant/tool messages behaves like an empty cut-off turn on reopen.
+                if (rows[^1].Status == TurnLedgerStatus.Pending && rows[^1].FromSeq > 0)
+                {
+                    var pendingFrom = rows[^1].FromSeq;
+                    var hasAssistantOrTool = false;
+                    foreach (var msg in tail)
+                    {
+                        if (msg.Seq >= pendingFrom && msg.Message.Role is MessageRole.Assistant or MessageRole.Tool)
+                        {
+                            hasAssistantOrTool = true;
+                            break;
+                        }
+                    }
+
+                    if (!hasAssistantOrTool)
+                    {
+                        tail.RemoveAll(msg => msg.Seq >= pendingFrom);
+                    }
                 }
 
                 result.AddRange(ManagedContext.Paired(tail));

@@ -110,6 +110,7 @@ public sealed class WriteTool() : ToolBase("write", Description, Schema, ToolSid
             var format = exists
                 ? await TextFileReader.ProbeFormatAsync(path, ct).ConfigureAwait(false)
                 : new TextFileFormatInfo(HasUtf8Bom: false, TextLineEnding.Lf);
+            WorkspaceSeed.EnsureContextIgnoreForPath(root, path);
             written = append
                 ? await TextFileWriter.AppendAsync(path, content, format.Encoding, ct).ConfigureAwait(false)
                 : await TextFileWriter.WriteAsync(path, content, format.HasUtf8Bom, ct).ConfigureAwait(false);

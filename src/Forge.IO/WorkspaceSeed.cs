@@ -1,10 +1,11 @@
 using Forge.Abstractions;
+using Forge.IO.Paths;
 
 namespace Forge.IO;
 
 /// <summary>
 /// Creates the artifacts tree under a workspace (<c>.forge/context/</c> plus its subfolders and its
-/// <c>.gitignore</c>), so the folder the prompt tells the model to write into exists before the first write.
+/// <c>.gitignore</c>), so the folder the prompt tells the model to write into exists and stays git-ignored.
 /// </summary>
 /// <remarks>
 /// Best effort by design: a read-only checkout, a path occupied by a file, or a denied write leaves the workspace as it
@@ -14,8 +15,11 @@ namespace Forge.IO;
 /// </remarks>
 public static class WorkspaceSeed
 {
-    /// <summary>True when the tree exists after the call; false when the workspace refused it.</summary>
-    public static bool EnsureArtifacts(string? workspaceRoot)
+    /// <summary>
+    /// Ensures <c>.forge/context/.gitignore</c> exists with <c>*</c> without pre-creating empty artifact subfolders.
+    /// Returns true when the ignore file is in place; false when the workspace refused it.
+    /// </summary>
+    public static bool EnsureContextIgnore(string? workspaceRoot)
     {
         if (string.IsNullOrWhiteSpace(workspaceRoot))
         {
@@ -33,15 +37,65 @@ public static class WorkspaceSeed
             }
 
             Directory.CreateDirectory(context);
-            foreach (var folder in WorkspaceLayout.ContextFolders)
-            {
-                Directory.CreateDirectory(Path.Combine(context, folder));
-            }
-
             var ignore = Path.Combine(context, WorkspaceLayout.IgnoreFileName);
             if (!File.Exists(ignore))
             {
-                File.WriteAllText(ignore, WorkspaceLayout.IgnoreEverything + "\n");
+                try
+                {
+                    using var stream = new FileStream(ignore, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                    stream.Write(System.Text.Encoding.UTF8.GetBytes(WorkspaceLayout.IgnoreEverything + "\n"));
+                }
+                catch (IOException) when (File.Exists(ignore))
+                {
+                    // Another concurrent writer created the ignore file first; keep it untouched.
+                }
+            }
+
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException
+                                              or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Ensures <c>.forge/context/.gitignore</c> when <paramref name="targetPath"/> falls inside <c>.forge/context/</c>.</summary>
+    public static bool EnsureContextIgnoreForPath(string? workspaceRoot, string? targetPath)
+    {
+        if (string.IsNullOrWhiteSpace(workspaceRoot) || string.IsNullOrWhiteSpace(targetPath))
+        {
+            return false;
+        }
+
+        try
+        {
+            var root = WorkspacePath.ResolveRealPath(Path.GetFullPath(workspaceRoot));
+            var context = WorkspaceLayout.ContextPath(root);
+            var resolvedTarget = WorkspacePath.ResolveRealPath(Path.GetFullPath(targetPath));
+            return WorkspacePath.IsUnder(resolvedTarget, context) && EnsureContextIgnore(root);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException
+                                              or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>True when the full artifacts tree exists after the call; false when the workspace refused it.</summary>
+    public static bool EnsureArtifacts(string? workspaceRoot)
+    {
+        if (!EnsureContextIgnore(workspaceRoot))
+        {
+            return false;
+        }
+
+        try
+        {
+            var context = WorkspaceLayout.ContextPath(Path.GetFullPath(workspaceRoot!));
+            foreach (var folder in WorkspaceLayout.ContextFolders)
+            {
+                Directory.CreateDirectory(Path.Combine(context, folder));
             }
 
             return true;

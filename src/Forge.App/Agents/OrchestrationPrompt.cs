@@ -52,7 +52,8 @@ internal static class OrchestrationPrompt
         <workflow-routing>
         - If the user message opens with `<orchestration>`, follow that per-message directive instead of routing.
         - If resuming work already inside an active workflow, continue that workflow without re-routing.
-        - Otherwise, for each new task, load the choosing-a-workflow skill before any other tool call and follow its route.
+        - For pure questions, read-only lookups, explanations, or greetings where nothing user-visible changes, answer directly without loading `choosing-a-workflow`.
+        - Otherwise, for each new task that may change code, tests, specs, or PRs, load the `choosing-a-workflow` skill before any other tool call and follow its route.
         - Load the `todos` skill before creating, updating, or completing plan steps.
         </workflow-routing>
         """;

@@ -51,7 +51,8 @@ public sealed class OrchestrationSkillsTests : IDisposable
             Assert.Contains("- " + name + " — ", text, StringComparison.Ordinal);
         }
 
-        Assert.Contains("load the choosing-a-workflow skill before any other tool call", text, StringComparison.Ordinal);
+        Assert.Contains("answer directly without loading `choosing-a-workflow`", text, StringComparison.Ordinal);
+        Assert.Contains("load the `choosing-a-workflow` skill before any other tool call", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -66,7 +67,7 @@ public sealed class OrchestrationSkillsTests : IDisposable
     }
 
     [Fact]
-    public void The_router_skill_lists_every_built_in_workflow_and_does_not_exclude_questions()
+    public void The_router_skill_lists_every_built_in_workflow_and_exempts_pure_questions_and_lookups()
     {
         var skills = DiscoverBuiltIn();
         var router = skills.Single(skill => skill.Name == "choosing-a-workflow");
@@ -78,7 +79,7 @@ public sealed class OrchestrationSkillsTests : IDisposable
             Assert.Contains($"`skill {{\"name\": \"{workflow.Name}\"}}`", text, StringComparison.Ordinal);
         }
 
-        Assert.DoesNotContain("handle pure questions", router.Description, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Skip for pure questions, read-only lookups", router.Description, StringComparison.Ordinal);
     }
 
     [Fact]

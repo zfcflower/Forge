@@ -235,7 +235,7 @@ internal static class ManagedContext
         for (var index = 0; index < closed; index++)
         {
             var row = rows[index];
-            if (row.Folded && row.Status != TurnLedgerStatus.Pending)
+            if (row.Folded && row.Status != TurnLedgerStatus.Pending && !IsEmptyCutOff(row))
             {
                 return true;
             }
@@ -284,19 +284,53 @@ internal static class ManagedContext
             count--;
         }
 
-        if (count > 0 && rows[count - 1].Status is TurnLedgerStatus.Cancelled or TurnLedgerStatus.Failed or TurnLedgerStatus.Limit)
+        var probe = count;
+        while (probe > 0 && IsEmptyCutOff(rows[probe - 1]))
         {
-            count--;
+            probe--;
+        }
+
+        var openStart = probe;
+        if (openStart > 0
+            && rows[openStart - 1].Status is TurnLedgerStatus.Cancelled or TurnLedgerStatus.Failed or TurnLedgerStatus.Limit
+            && !IsEmptyCutOff(rows[openStart - 1]))
+        {
+            openStart--;
         }
 
         var openQuestions = 0;
-        while (count > 0 && openQuestions < MaxOpenQuestionTurns && rows[count - 1].Status == TurnLedgerStatus.AwaitingInput)
+        while (openStart > 0 && openQuestions < MaxOpenQuestionTurns && rows[openStart - 1].Status == TurnLedgerStatus.AwaitingInput)
         {
-            count--;
+            openStart--;
             openQuestions++;
         }
 
-        return count;
+        // If a real open tail precedes trailing empty cut-offs, keep that open tail open (the empty cut-offs' own seqs
+        // are filtered from tail by IsExcludedEmptyCutOffSeq); otherwise close the empty cut-offs immediately so LastSeq
+        // advances past their orphaned opening prompts.
+        return openStart < probe ? openStart : count;
+    }
+
+    internal static bool IsEmptyCutOff(TurnLedgerEntry row) =>
+        row.Status is TurnLedgerStatus.Cancelled or TurnLedgerStatus.Failed or TurnLedgerStatus.Limit
+        && row.ToSeq <= row.FromSeq
+        && row.AnswerSeq == 0
+        && row.ConclusionText.Length == 0;
+
+    internal static bool IsExcludedEmptyCutOffSeq(IReadOnlyList<TurnLedgerEntry> rows, long seq)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        var closed = ClosedCount(rows);
+        for (var index = closed; index < rows.Count; index++)
+        {
+            var row = rows[index];
+            if (IsEmptyCutOff(row) && row.FromSeq > 0 && seq >= row.FromSeq && seq <= row.ToSeq)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -361,36 +395,21 @@ internal static class ManagedContext
     /// on.</para>
     /// </summary>
     public const string Legend =
-        HarnessMarkers.ReminderStart + "managed context: a finished turn is three messages: the user message that asked, the assistant message that "
-        + "answered, and a harness tool result carrying its receipt. That receipt is data, not text to write: `turn` feeds "
-        + "read_session's `turns` scope (e.g. `read_session {\"scope\":\"turns\",\"fromTurn\":1,\"toTurn\":3}`), `seq` feeds "
-        + "its `messages` scope (e.g. `read_session {\"scope\":\"messages\",\"fromSeq\":10,\"toSeq\":20}`), `end` (only when "
-        + "present) says the turn did not finish on its own - cancelled, failed, limit or stalled - so its answer is only what "
-        + "was said before it was cut off, `reads` are the files opened (`readsMore`: how many more), `writes` the files "
-        + "changed through the file tools or by a command whose run the harness watched (read-and-changed counts as changed; a "
-        + "command's files come from the working tree and are best effort), `specs` the specs looked up, `messages` other user "
-        + "messages inside that turn (a delivered report, a steer, or an ask_user answer) as cut previews to read whole with `read_session` at their "
-        + "seq (`more`: how many were left out), `failed_calls` (only when > 0) how many tool calls errored or exited "
-        + "non-zero during that turn, and `ctx` (when present) the settled context percentage of usable budget after that turn "
-        + "(older turns fold near the compaction threshold). A `[--- compacted: ... ---]` block replaces older turns: their "
-        + "body is no longer in the context, and the two lookups it names are the way back to it.\n\n"
-        + "## Session Timeline & Memory Contract\n"
-        + "After each turn settles, all intermediate tool calls and raw outputs are removed from future context. Only your "
-        + "final reply and the harness `evidence_receipt` (which already records `reads`, `writes`, `specs`, `failed_calls`, "
-        + "`ctx`, and `seq` ranges) remain on the timeline. Older turns may later fold into `[--- compacted: ... ---]` blocks "
-        + "with their bodies removed.\n\n"
-        + "Write your final reply for both the user and your future self (keep it concise plain prose; do not emit boilerplate "
-        + "headings for items that do not apply):\n"
-        + "- Do not repeat file lists already captured in `evidence_receipt`, and do not paste large code blocks or full logs "
-        + "(raw outputs stay retrievable via `read_session` / `read_artifact`).\n"
-        + "- Include what applies and the receipt cannot capture:\n"
-        + "  1. Verified outcomes: build/test pass or fail status, and key error lines if failed.\n"
-        + "  2. Dead ends: approaches tried and ruled out (and why), so later turns do not repeat them.\n"
-        + "  3. Anchors & decisions: key symbols/line ranges modified and the rationale behind non-obvious choices.\n"
-        + "  4. Open state: unresolved constraints, unverified assumptions, or exact next steps.\n"
-        + "- Never guess missing details from brief replies, elided notes, or `compacted` blocks. When exact code, logs, or "
-        + "prior reasoning are needed, call `read_session`, `search_session`, or `read_artifact` using the `turn`, `seq`, or "
-        + "`artifactId` pointers provided." + HarnessMarkers.ReminderEnd;
+        HarnessMarkers.ReminderStart + "## Session Timeline & Memory Contract\n"
+        + "A finished turn compacts to three messages: the user task, your final assistant reply, and a harness `evidence_receipt` tool result (data only, never write it). Intermediate tool calls and raw outputs are removed after the turn settles; older turns fold into `[--- compacted: ... ---]` blocks.\n\n"
+        + "Receipt fields & retrieval:\n"
+        + "- `turn`: turn number for `read_session {\"scope\":\"turns\",\"fromTurn\":1,\"toTurn\":3}`\n"
+        + "- `seq`: message range for `read_session {\"scope\":\"messages\",\"fromSeq\":10,\"toSeq\":20}`\n"
+        + "- `end` (only if non-normal): `cancelled`/`failed`/`limit`/`stalled` (reply was cut off)\n"
+        + "- `reads` (`readsMore`), `writes`, `specs`, `failed_calls` (>0), `ctx` (post-turn budget %)\n"
+        + "- `messages` (`more`): previews of mid-turn user messages or `ask_user` answers with `seq` pointers\n"
+        + "- Never guess missing details from brief replies, elided notes, or `compacted` blocks — retrieve exact history via `read_session`, `search_session`, or `read_artifact`.\n\n"
+        + "Write your final reply for both the user and your future self (concise plain prose; no empty headings; do not repeat receipt file lists or paste large code/logs):\n"
+        + "1. Verified outcomes: build/test status and key error lines if failed.\n"
+        + "2. Dead ends: approaches ruled out and why.\n"
+        + "3. Anchors & decisions: key symbols/line ranges and non-obvious rationale.\n"
+        + "4. Open state: unresolved constraints, unverified assumptions, or exact next steps."
+        + HarnessMarkers.ReminderEnd;
 
     /// <summary>
     /// The managed history as the request carries it: the legend, the folded block (when anything is folded), then one entry per
@@ -415,7 +434,7 @@ internal static class ManagedContext
         for (var index = 0; index < closed; index++)
         {
             var row = rows[index];
-            if (row.Folded && row.Status != TurnLedgerStatus.Pending)
+            if (row.Folded && row.Status != TurnLedgerStatus.Pending && !IsEmptyCutOff(row))
             {
                 (folded ??= []).Add(row);
             }
@@ -429,7 +448,7 @@ internal static class ManagedContext
         for (var index = 0; index < closed; index++)
         {
             var row = rows[index];
-            if (!row.Folded && row.Status != TurnLedgerStatus.Pending)
+            if (!row.Folded && row.Status != TurnLedgerStatus.Pending && !IsEmptyCutOff(row))
             {
                 messages.Add(ChatMessage.User(RenderTask(row)));
                 messages.Add(ChatMessage.Assistant(RenderReply(row)));

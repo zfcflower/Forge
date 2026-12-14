@@ -106,7 +106,7 @@ public abstract class HttpChatProvider : IChatProvider
     /// <summary>A sentence explaining the downgrade, attached to the turn's completion for the shell to show; null when not degraded.</summary>
     protected virtual string? DegradationNotice => null;
 
-    private const int MaxDegrades = 2;
+    private const int MaxDegrades = 4;
 
     public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
         ChatRequest request,

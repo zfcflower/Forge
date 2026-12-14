@@ -148,4 +148,133 @@ public sealed class ProviderToolCallSignatureTests : IDisposable
         Assert.DoesNotContain("sig-1", sent, StringComparison.Ordinal);
         Assert.DoesNotContain(Sentinel, sent, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Reasoning_content_is_preserved_across_interjections_on_tool_call_messages_and_omitted_without_calls()
+    {
+        var handler = new Capture(_ => Answer());
+        var request = new ChatRequest(
+            "sys",
+            [],
+            [
+                ChatMessage.User("turn 1"),
+                new ChatMessage(MessageRole.Assistant, [new ThinkingBlock("open-tail thought"), new ToolCallBlock("c0", "read", "{}")]),
+                new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c0", "ok")]),
+                ChatMessage.User("interjection"),
+                new ChatMessage(MessageRole.Assistant, [new ThinkingBlock("text-only thought"), new TextBlock("interim answer")]),
+                ChatMessage.User("turn 2"),
+                new ChatMessage(MessageRole.Assistant, [new ThinkingBlock("current thought"), new ToolCallBlock("c1", "read", "{}")]),
+                new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", "ok2")]),
+                ChatMessage.Assistant(Forge.Core.Agents.AgentLoop.ContextCarrier),
+                ChatMessage.User("<forge-context>\ndynamic\n</forge-context>"),
+            ],
+            new ModelSettings("m"),
+            new CacheHint(true, CacheThroughMessageIndex: 7));
+
+        await Ask(handler, Provider(handler, OtherUrl), request);
+
+        using var doc = System.Text.Json.JsonDocument.Parse(handler.Bodies[0]);
+        var messages = doc.RootElement.GetProperty("messages");
+        // msg[0]=system, msg[1]=user turn1, msg[2]=assistant c0, msg[3]=tool, msg[4]=user interjection,
+        // msg[5]=assistant text-only (no tool_calls), msg[6]=user turn2, msg[7]=assistant c1
+        Assert.Equal("open-tail thought", messages[2].GetProperty("reasoning_content").GetString());
+        Assert.False(messages[5].TryGetProperty("reasoning_content", out _));
+        Assert.Equal("current thought", messages[7].GetProperty("reasoning_content").GetString());
+    }
+
+    [Fact]
+    public async Task Missing_reasoning_content_400_does_not_degrade_or_poison_provider()
+    {
+        var attempts = 0;
+        var handler = new Capture(_ =>
+        {
+            attempts++;
+            if (attempts == 1)
+            {
+                return new HttpResponseMessage(HttpStatusCode.BadRequest)
+                {
+                    Content = new StringContent("""{"error":{"message":"Missing reasoning_content field in assistant message at index 2"}}""", Encoding.UTF8, "application/json"),
+                };
+            }
+
+            return Answer();
+        });
+        var provider = Provider(handler, OtherUrl);
+        var withThinking = new ChatRequest(
+            "sys",
+            [],
+            [
+                ChatMessage.User("turn 1"),
+                new ChatMessage(MessageRole.Assistant, [new ThinkingBlock("step thought"), new ToolCallBlock("c1", "read", "{}")]),
+                new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", "ok")]),
+            ],
+            new ModelSettings("m"));
+
+        await Assert.ThrowsAsync<ProviderException>(() => Ask(handler, provider, withThinking));
+        Assert.Equal(1, attempts);
+
+        // Next provider instance for the same endpoint must NOT be degraded.
+        await Ask(handler, Provider(handler, OtherUrl), withThinking);
+        Assert.Equal(2, attempts);
+        Assert.Contains("reasoning_content", handler.Bodies[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Assistant_without_thinking_block_writes_no_reasoning_content()
+    {
+        var handler = new Capture(_ => Answer());
+        await Ask(
+            handler,
+            Provider(handler, OtherUrl),
+            Reply(new ToolCallBlock("c1", "read", """{"path":"a.cs"}""")));
+
+        Assert.DoesNotContain("reasoning_content", handler.Bodies[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Reasoning_content_refusal_degrades_once_with_notice_and_is_remembered()
+    {
+        var attempts = 0;
+        var handler = new Capture(_ =>
+        {
+            attempts++;
+            if (attempts == 1)
+            {
+                return new HttpResponseMessage(HttpStatusCode.BadRequest)
+                {
+                    Content = new StringContent("""{"error":{"message":"Unknown parameter: reasoning_content","param":"messages[2].reasoning_content"}}""", Encoding.UTF8, "application/json"),
+                };
+            }
+
+            return Answer();
+        });
+        var provider = Provider(handler, OtherUrl);
+        var request = new ChatRequest(
+            "sys",
+            [],
+            [
+                ChatMessage.User("turn 1"),
+                new ChatMessage(MessageRole.Assistant, [new ThinkingBlock("step thought"), new ToolCallBlock("c1", "read", "{}")]),
+                new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", "ok")]),
+            ],
+            new ModelSettings("m"));
+
+        string? notice = null;
+        await foreach (var evt in provider.StreamAsync(request, TestContext.Current.CancellationToken))
+        {
+            if (evt is MessageCompleted done)
+            {
+                notice = done.Notice;
+            }
+        }
+
+        Assert.Equal(2, attempts);
+        Assert.Contains("reasoning_content", handler.Bodies[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("reasoning_content", handler.Bodies[1], StringComparison.Ordinal);
+        Assert.NotNull(notice);
+
+        await Ask(handler, Provider(handler, OtherUrl), request);
+        Assert.Equal(3, attempts);
+        Assert.DoesNotContain("reasoning_content", handler.Bodies[2], StringComparison.Ordinal);
+    }
 }

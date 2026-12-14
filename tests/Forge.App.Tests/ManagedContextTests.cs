@@ -1820,4 +1820,176 @@ public sealed class ManagedContextTests : IDisposable
         public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
             ValueTask.FromResult(new ToolResult("tool says hi from the raw exchange"));
     }
+
+    [Fact]
+    public async Task Orphan_pending_turn_with_no_assistant_output_is_reconciled_and_never_duplicates_next_turn_prompt()
+    {
+        var store = new NumberedStore();
+        var ledger = new SeededLedger();
+        const string prompt = "目前 @.gitignore 内忽略了哪些文件";
+        var seq1 = await store.AppendAsync("s-orphan-empty", ChatMessage.User(prompt), null, TestContext.Current.CancellationToken);
+        await ledger.BeginAsync(
+            new TurnLedgerBegin("s-orphan-empty", 1, prompt, "p", "m", "main", 0, seq1, DateTimeOffset.UtcNow),
+            TestContext.Current.CancellationToken);
+
+        var provider = new ScriptedProvider(_ => Says(Answered));
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new StubReadTool()],
+            Layers = new PromptLayers("sys", null, null),
+            TurnLedger = ledger,
+            Store = store,
+        });
+        var root = host.CreateRoot("s-orphan-empty", workspace);
+
+        await RunTurnAsync(host, root, prompt);
+        await RunTurnAsync(host, root, "say hi");
+
+        Assert.Equal(TurnLedgerStatus.Failed, ledger.Rows[0].Status);
+        Assert.Equal(1, ledger.Rows[0].ToSeq);
+        Assert.Equal(TurnLedgerStatus.Settled, ledger.Rows[1].Status);
+
+        var turn2Msgs = RequestOf(provider, 0).Messages;
+        Assert.Equal(2, turn2Msgs.Count);
+        Assert.Equal(prompt, Flat(turn2Msgs[1]));
+
+        var turn3Msgs = RequestOf(provider, 1).Messages;
+        Assert.Equal(prompt, Flat(turn3Msgs[1]));
+        var receipt = Assert.IsType<ToolResultBlock>(Assert.Single(turn3Msgs[4].Content)).Content;
+        Assert.Contains("\"turn\":2", receipt, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"turn\":1", receipt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Orphan_pending_turn_with_partial_tool_exchange_reconciles_to_failed_and_preserves_open_tail()
+    {
+        var store = new NumberedStore();
+        var ledger = new SeededLedger();
+        var s1 = await store.AppendAsync("s-orphan-tools", ChatMessage.User("first ask"), null, TestContext.Current.CancellationToken);
+        await ledger.BeginAsync(
+            new TurnLedgerBegin("s-orphan-tools", 1, "first ask", "p", "m", "main", 0, s1, DateTimeOffset.UtcNow),
+            TestContext.Current.CancellationToken);
+        await store.AppendAsync("s-orphan-tools", new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "read", """{"path":"src/A.cs"}""")]), null, TestContext.Current.CancellationToken);
+        await store.AppendAsync("s-orphan-tools", new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", "file body")]), null, TestContext.Current.CancellationToken);
+
+        var provider = new ScriptedProvider(_ => Says(Answered));
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new StubReadTool()],
+            Layers = new PromptLayers("sys", null, null),
+            TurnLedger = ledger,
+            Store = store,
+        });
+        var root = host.CreateRoot("s-orphan-tools", workspace);
+
+        await RunTurnAsync(host, root, "continue");
+        await RunTurnAsync(host, root, "third");
+
+        Assert.Equal(TurnLedgerStatus.Failed, ledger.Rows[0].Status);
+        Assert.Equal(3, ledger.Rows[0].ToSeq);
+        Assert.Equal(2, ledger.Rows[0].AnswerSeq);
+
+        var continued = RequestOf(provider, 0).Messages;
+        Assert.Contains(continued, m => m.Role == MessageRole.Tool && FlatWithBlocks(m).Contains("file body", StringComparison.Ordinal));
+        Assert.Single(continued, m => m.Role == MessageRole.User && Flat(m) == "first ask");
+
+        var after = RequestOf(provider, 1).Messages;
+        Assert.DoesNotContain(after, m => FlatWithBlocks(m).Contains("file body", StringComparison.Ordinal));
+        Assert.Single(after, m => m.Role == MessageRole.User && Flat(m) == "first ask");
+        Assert.Contains("src/A.cs", ledger.Rows[0].ReadFiles);
+    }
+
+    [Fact]
+    public async Task Awaiting_input_followed_by_empty_cutoff_keeps_awaiting_open_and_excludes_orphaned_prompt()
+    {
+        var store = new NumberedStore();
+        var ledger = new SeededLedger();
+        var s1 = await store.AppendAsync("s-await-empty", ChatMessage.User("investigate"), null, TestContext.Current.CancellationToken);
+        await store.AppendAsync("s-await-empty", new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "read", """{"path":"src/A.cs"}""")]), null, TestContext.Current.CancellationToken);
+        var s3 = await store.AppendAsync("s-await-empty", new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", "raw-read-output")]), null, TestContext.Current.CancellationToken);
+        var s4 = await store.AppendAsync("s-await-empty", Says("Proceed?"), null, TestContext.Current.CancellationToken);
+        ledger.Seed("s-await-empty", 1, "investigate", "Proceed?", s1, s4);
+        ledger.Rows[0] = ledger.Rows[0] with { Status = TurnLedgerStatus.AwaitingInput, AnswerSeq = s4 };
+
+        var s5 = await store.AppendAsync("s-await-empty", ChatMessage.User("orphaned ask"), null, TestContext.Current.CancellationToken);
+        ledger.Seed("s-await-empty", 2, "orphaned ask", string.Empty, s5, s5);
+        ledger.Rows[1] = ledger.Rows[1] with { Status = TurnLedgerStatus.Failed, AnswerSeq = 0 };
+
+        Assert.Equal(0, ManagedContext.ClosedCount(ledger.Rows));
+        Assert.False(ManagedContext.HasFolded(ledger.Rows));
+
+        var reloaded = await SessionHistory.LoadAsync(store, "s-await-empty", TestContext.Current.CancellationToken, ledger);
+        Assert.Contains(reloaded, m => m.Message.Role == MessageRole.Tool && FlatWithBlocks(m.Message).Contains("raw-read-output", StringComparison.Ordinal));
+        Assert.DoesNotContain(reloaded, m => m.Message.Role == MessageRole.User && Flat(m.Message) == "orphaned ask");
+
+        var provider = new ScriptedProvider(_ => Says(Answered));
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new StubReadTool()],
+            Layers = new PromptLayers("sys", null, null),
+            TurnLedger = ledger,
+            Store = store,
+        });
+        var root = host.CreateRoot("s-await-empty", workspace);
+
+        await RunTurnAsync(host, root, "yes proceed");
+
+        var sent = RequestOf(provider, 0).Messages;
+        Assert.Contains(sent, m => m.Role == MessageRole.Tool && FlatWithBlocks(m).Contains("raw-read-output", StringComparison.Ordinal));
+        Assert.DoesNotContain(sent, m => m.Role == MessageRole.User && Flat(m) == "orphaned ask");
+    }
+
+    [Fact]
+    public async Task Empty_cutoff_rows_do_not_consume_keep_recent_slots_or_emit_empty_fold_blocks()
+    {
+        var store = new NumberedStore();
+        var ledger = new SeededLedger();
+        ledger.Seed("s-fold-empty", 1, "t1", "a1", 1, 2);
+        ledger.Seed("s-fold-empty", 2, "empty", string.Empty, 3, 3);
+        ledger.Rows[1] = ledger.Rows[1] with { Status = TurnLedgerStatus.Failed, AnswerSeq = 0, Folded = true };
+        ledger.Seed("s-fold-empty", 3, "t3", "a3", 4, 5);
+        ledger.Seed("s-fold-empty", 4, "t4", "a4", 6, 7);
+
+        Assert.False(ManagedContext.HasFolded(ledger.Rows));
+        var built = ManagedContext.Build(ledger.Rows);
+        Assert.DoesNotContain(built, m => Flat(m).Contains("compacted:", StringComparison.Ordinal));
+
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => new ScriptedProvider(_ => Says(Answered)),
+            Tools = [new StubReadTool()],
+            Layers = new PromptLayers("sys", null, null),
+            TurnLedger = ledger,
+            Store = store,
+            Options = new AgentOptions { Compaction = new CompactionPolicy { KeepRecentTurns = 3 } },
+        });
+        var root = host.CreateRoot("s-fold-empty", workspace);
+        root.ReplaceHistory((await SessionHistory.LoadAsync(store, "s-fold-empty", TestContext.Current.CancellationToken, ledger)).ToList());
+
+        var compacted = await host.CompactAsync(root, null, TestContext.Current.CancellationToken);
+        Assert.Null(compacted);
+        Assert.False(ledger.Rows[0].Folded);
+    }
+
+    [Fact]
+    public async Task SessionHistory_load_excludes_empty_orphan_pending_row_consistently_with_loop()
+    {
+        var store = new NumberedStore();
+        var ledger = new SeededLedger();
+        var s1 = await store.AppendAsync("s-hist-pending", ChatMessage.User("q1"), null, TestContext.Current.CancellationToken);
+        var s2 = await store.AppendAsync("s-hist-pending", Says("a1"), null, TestContext.Current.CancellationToken);
+        ledger.Seed("s-hist-pending", 1, "q1", "a1", s1, s2);
+        var s3 = await store.AppendAsync("s-hist-pending", ChatMessage.User("crashed q2"), null, TestContext.Current.CancellationToken);
+        await ledger.BeginAsync(
+            new TurnLedgerBegin("s-hist-pending", 2, "crashed q2", "p", "m", "main", 0, s3, DateTimeOffset.UtcNow),
+            TestContext.Current.CancellationToken);
+
+        var reloaded = await SessionHistory.LoadAsync(store, "s-hist-pending", TestContext.Current.CancellationToken, ledger);
+
+        Assert.DoesNotContain(reloaded, m => m.Message.Role == MessageRole.User && Flat(m.Message) == "crashed q2");
+        Assert.Equal(4, reloaded.Count);
+    }
 }

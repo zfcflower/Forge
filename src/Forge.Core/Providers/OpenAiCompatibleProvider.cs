@@ -37,17 +37,29 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
     /// <summary>This endpoint refused the output cap; the process remembers it so later requests do not repeat the refusal.</summary>
     private bool capDegraded;
 
+    /// <summary>This endpoint refused <c>reasoning_content</c> on tool-call history; the process remembers it.</summary>
+    private bool reasoningDegraded;
+
+    /// <summary>True when the most recent serialized request body actually emitted at least one <c>reasoning_content</c> field.</summary>
+    private bool lastRequestSentReasoning;
+
     /// <summary>Set by <see cref="CanDegrade"/> when the refusal named the output cap rather than a cache field.</summary>
     private bool refusedCap;
 
     /// <summary>Set by <see cref="CanDegrade"/> when the refusal named the retention and nothing else of the cache fields.</summary>
     private bool refusedRetention;
 
+    /// <summary>Set by <see cref="CanDegrade"/> when the refusal named <c>reasoning_content</c> and nothing else.</summary>
+    private bool refusedReasoning;
+
     /// <summary>Identity under which "this endpoint refused the output cap" is remembered, apart from the cache fields' key.</summary>
     private string CapDegradationKey => Id + "|cap|" + Config.BaseUrl;
 
     /// <summary>Identity under which "this endpoint refused the retention" is remembered, apart from the cache fields' key.</summary>
     private string RetentionDegradationKey => Id + "|retention|" + Config.BaseUrl;
+
+    /// <summary>Identity under which "this endpoint refused <c>reasoning_content</c>" is remembered.</summary>
+    private string ReasoningDegradationKey => Id + "|reasoning|" + Config.BaseUrl;
 
     /// <summary>
     /// The attachment kinds Chat Completions has a content part for: images (<c>image_url</c>), PDF (<c>file</c>) and audio
@@ -83,6 +95,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         downgraded = ProviderDegradations.Contains(DegradationKey);
         retentionDegraded = ProviderDegradations.Contains(RetentionDegradationKey);
         capDegraded = ProviderDegradations.Contains(CapDegradationKey);
+        reasoningDegraded = ProviderDegradations.Contains(ReasoningDegradationKey);
     }
 
     /// <summary>Identity under which "this endpoint refused the cache fields" is remembered for the rest of the process.</summary>
@@ -114,15 +127,29 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
 
         // Both halves count: a field named in `error.param` lives only in the body, one named in the sentence lives there.
         var text = ProviderErrors.MatchText(failure);
-        refusedCap = text.Contains("max_completion_tokens", StringComparison.OrdinalIgnoreCase)
-                     || text.Contains("max_tokens", StringComparison.OrdinalIgnoreCase);
-        var namesRetention = text.Contains("prompt_cache_retention", StringComparison.OrdinalIgnoreCase);
-        var namesOther = text.Contains("prompt_cache_key", StringComparison.OrdinalIgnoreCase)
-                         || text.Contains("x-grok-conv-id", StringComparison.OrdinalIgnoreCase)
-                         || text.Contains("X-Interaction-Id", StringComparison.OrdinalIgnoreCase);
+        refusedCap = !capDegraded
+                     && (text.Contains("max_completion_tokens", StringComparison.OrdinalIgnoreCase)
+                         || text.Contains("max_tokens", StringComparison.OrdinalIgnoreCase));
+        var namesRetention = !retentionDegraded && text.Contains("prompt_cache_retention", StringComparison.OrdinalIgnoreCase);
+        var namesOther = !downgraded
+                         && (text.Contains("prompt_cache_key", StringComparison.OrdinalIgnoreCase)
+                             || text.Contains("x-grok-conv-id", StringComparison.OrdinalIgnoreCase)
+                             || text.Contains("X-Interaction-Id", StringComparison.OrdinalIgnoreCase));
+        var namesReasoning = lastRequestSentReasoning
+                             && !reasoningDegraded
+                             && text.Contains("reasoning_content", StringComparison.OrdinalIgnoreCase)
+                             && !IsMissingFieldError(text);
         refusedRetention = !refusedCap && namesRetention && !namesOther;
-        return refusedCap || namesRetention || namesOther;
+        refusedReasoning = !refusedCap && !namesRetention && !namesOther && namesReasoning;
+        return refusedCap || namesRetention || namesOther || refusedReasoning;
     }
+
+    private static bool IsMissingFieldError(string text) =>
+        text.Contains("missing", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("required", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("must be", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("must provide", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("cannot be empty", StringComparison.OrdinalIgnoreCase);
 
     protected override void Degrade()
     {
@@ -141,6 +168,13 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
             return;
         }
 
+        if (refusedReasoning)
+        {
+            reasoningDegraded = true;
+            ProviderDegradations.Add(ReasoningDegradationKey);
+            return;
+        }
+
         downgraded = true;
         ProviderDegradations.Add(DegradationKey);
     }
@@ -151,8 +185,11 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         : refusedRetention
             ? "This model or gateway refused the prompt-cache retention, so the request was resent without it. The answer is "
               + "unaffected; the cache then lives as long as the provider's default."
-            : "This model or gateway refused the prompt-cache fields or headers, so the request was resent without them. The answer is unaffected; "
-              + "caching is then whatever the provider does on its own.";
+            : refusedReasoning
+                ? "This model or gateway refused reasoning_content on tool-call history, so the request was resent without it. "
+                  + "The answer is unaffected."
+                : "This model or gateway refused the prompt-cache fields or headers, so the request was resent without them. The answer is unaffected; "
+                  + "caching is then whatever the provider does on its own.";
 
     /// <summary>
     /// The retention this request asks for, or null when it should not be sent: <c>in_memory</c> is the short lifetime (the default
@@ -243,8 +280,9 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
             writer.WriteString("prompt_cache_retention", retention);
         }
 
+        lastRequestSentReasoning = false;
         writer.WriteStartArray("messages");
-        WriteMessages(writer, request, signsToolCalls);
+        lastRequestSentReasoning = WriteMessages(writer, request, signsToolCalls, !reasoningDegraded);
         writer.WriteEndArray();
 
         if (request.Tools.Count > 0)
@@ -253,7 +291,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         }
     });
 
-    private static void WriteMessages(Utf8JsonWriter writer, ChatRequest request, bool signsToolCalls)
+    private static bool WriteMessages(Utf8JsonWriter writer, ChatRequest request, bool signsToolCalls, bool sendReasoning)
     {
         if (!string.IsNullOrEmpty(request.SystemPrompt))
         {
@@ -263,6 +301,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
             writer.WriteEndObject();
         }
 
+        var sentReasoning = false;
         var messages = request.Messages;
         for (var i = 0; i < messages.Count; i++)
         {
@@ -283,18 +322,20 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
             {
                 WriteToolResults(writer, messages, i, end, request.IncludeToolImages);
             }
-            else
+            else if (WriteMerged(writer, role, messages, i, end, request.IncludeToolImages, signsToolCalls, sendReasoning))
             {
-                WriteMerged(writer, role, messages, i, end, request.IncludeToolImages, signsToolCalls);
+                sentReasoning = true;
             }
 
             i = end;
         }
+
+        return sentReasoning;
     }
 
-    private static void WriteMerged(
+    private static bool WriteMerged(
         Utf8JsonWriter writer, MessageRole role, IReadOnlyList<ChatMessage> messages, int start, int end,
-        bool includeToolImages, bool signsToolCalls)
+        bool includeToolImages, bool signsToolCalls, bool writeReasoning)
     {
         if (role == MessageRole.User)
         {
@@ -310,14 +351,14 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
                 WritePlain(writer, "user", text);
             }
 
-            return;
+            return false;
         }
 
         var calls = CountToolCalls(messages, start, end);
         var assistantText = MergedText(messages, start, end);
         if (assistantText is null && calls == 0)
         {
-            return;
+            return false;
         }
 
         writer.WriteStartObject();
@@ -329,6 +370,13 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         else
         {
             ProviderJson.WriteLongString(writer, "content"u8, assistantText);
+        }
+
+        var sentReasoning = false;
+        if (writeReasoning && calls > 0 && MergedThinking(messages, start, end) is { Length: > 0 } reasoningText)
+        {
+            ProviderJson.WriteLongString(writer, "reasoning_content"u8, reasoningText);
+            sentReasoning = true;
         }
 
         if (calls > 0)
@@ -349,6 +397,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         }
 
         writer.WriteEndObject();
+        return sentReasoning;
     }
 
     private static string? MergedText(IReadOnlyList<ChatMessage> messages, int start, int end)
@@ -377,6 +426,39 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
 
             builder.Append("\n\n");
             builder.Append(text);
+        }
+
+        return builder is not null ? builder.ToString() : first;
+    }
+
+    private static string? MergedThinking(IReadOnlyList<ChatMessage> messages, int start, int end)
+    {
+        string? first = null;
+        StringBuilder? builder = null;
+        for (var i = start; i <= end; i++)
+        {
+            foreach (var block in messages[i].Content)
+            {
+                if (block is not ThinkingBlock thinking || string.IsNullOrEmpty(thinking.Text))
+                {
+                    continue;
+                }
+
+                if (first is null)
+                {
+                    first = thinking.Text;
+                    continue;
+                }
+
+                if (builder is null)
+                {
+                    builder = new StringBuilder(first.Length + thinking.Text.Length + 2);
+                    builder.Append(first);
+                }
+
+                builder.Append("\n\n");
+                builder.Append(thinking.Text);
+            }
         }
 
         return builder is not null ? builder.ToString() : first;

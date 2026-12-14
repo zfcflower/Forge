@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.App.Agents;
 using Forge.Core.Prompts;
 using Forge.App.Services;
 using Forge.Core.Storage;
@@ -320,4 +321,55 @@ public sealed class WorkspaceArtifactsTests : IDisposable
 
     private static string BuildInPromptsArtifacts =>
         BuiltInPrompts.Artifacts.Replace("\r\n", "\n", StringComparison.Ordinal);
+
+    [Fact]
+    public async Task Writing_into_context_lazily_creates_gitignore_and_building_runtime_does_not_seed_workspace()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteSessionStore(workspace);
+        var session = await store.CreateAsync(new SessionCreate(workspace, "ReadOnly"), ct);
+        var services = new AgentRuntimeServices(
+            ProviderFactory: _ => new StaticOkProvider(),
+            HostClient: null,
+            Store: store,
+            Catalog: store,
+            Todos: TempDirectories.Todos(workspace),
+            Model: new ModelSettings("test-model"));
+        using (var runtime = new SessionRuntime(services, session))
+        {
+            await runtime.RunTurnAsync("hi", static _ => { }, ct);
+            Assert.False(Directory.Exists(Path.Combine(workspace, WorkspaceLayout.ForgeDirectory)));
+        }
+
+        var written = await WriteAsync(ContextOf(workspace), ".forge/context/reports/summary.md");
+        Assert.False(written.IsError, written.Content);
+        Assert.Equal("*\n", File.ReadAllText(Path.Combine(Context, WorkspaceLayout.IgnoreFileName)));
+        Assert.False(Directory.Exists(Path.Combine(Context, WorkspaceLayout.MockupsFolder)));
+    }
+
+    [Fact]
+    public async Task Concurrent_ensure_context_ignore_succeeds_without_sharing_violations()
+    {
+        var tasks = Enumerable.Range(0, 16)
+            .Select(_ => Task.Run(() => WorkspaceSeed.EnsureContextIgnore(workspace)))
+            .ToArray();
+
+        var results = await Task.WhenAll(tasks);
+
+        Assert.All(results, Assert.True);
+        Assert.Equal("*\n", File.ReadAllText(Path.Combine(Context, WorkspaceLayout.IgnoreFileName)));
+    }
+
+    private sealed class StaticOkProvider : IChatProvider
+    {
+        public string Id => "static-ok";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            yield return new MessageCompleted(ChatMessage.Assistant("ok"), new TokenUsage(0, 0), StopReason.EndTurn);
+        }
+    }
 }
