@@ -85,14 +85,18 @@ internal sealed class TranscriptFollower
         // The band and the words are two layers: only the band is 80% opaque (the file panel's branch-row grey at 80%), so the
         // transcript shows through the row as it scrolls under while the message's first line stays at full ink. An Opacity on
         // the row itself would have faded the words too.
-        var band = new Border { Opacity = StickyOpacity };
+        // The band carries the hairline as well as the fill: a Border with a thickness that is not the same on all four sides
+        // takes Avalonia's complex border path, and that path draws no BoxShadow at all - the row's drop shadow silently
+        // disappeared for as long as the hairline sat on the shadowed border itself.
+        var band = new Border { Opacity = StickyOpacity, BorderThickness = new Thickness(0, 0, 0, 1) };
         band.Bind(Border.BackgroundProperty, band.GetResourceObservable("PanelBandBrush"));
+        band.Bind(Border.BorderBrushProperty, band.GetResourceObservable("BorderBrush"));
         sticky = new Border
         {
             VerticalAlignment = VerticalAlignment.Top,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Height = PanelChrome.TitleBarHeight,
-            BorderThickness = new Thickness(0, 0, 0, 1),
+            BorderThickness = new Thickness(0),
             IsVisible = false,
             Cursor = new Cursor(StandardCursorType.Hand),
             Child = new Grid { Children = { band, stickyText } },
@@ -102,9 +106,8 @@ internal sealed class TranscriptFollower
         // layout, and a trimmed one-line owner would force MaxLines=1 plus an ellipsis onto the tip itself.
         stickyTip = ToolTipText.Wrap(null);
         ToolTip.SetTip(sticky, stickyTip);
-        // The hairline below stays: the row stands in for a message, it is not a second card. The short drop shadow is what says
-        // the band floats over the transcript rather than ending it.
-        sticky.Bind(Border.BorderBrushProperty, sticky.GetResourceObservable("BorderBrush"));
+        // The drop shadow is what says the band floats over the transcript rather than ending it; it needs this border's
+        // thickness to stay uniform (see the band above).
         sticky.Bind(Border.BoxShadowProperty, sticky.GetResourceObservable("ShadowSticky"));
         sticky.PointerPressed += OnStickyPressed;
 

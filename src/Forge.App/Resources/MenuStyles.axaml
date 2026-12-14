@@ -93,9 +93,18 @@
     <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
   </Style>
 
+  <!-- The framework's tick lives in a 16 box (FluentMenuItemIconTheme), which read a size above every other icon in the window.
+       A menu's marks - this tick and the submenu chevron - sit one step below the icon tier at 8: they punctuate a row rather
+       than being controls of their own. The box is a theme setter, so this sheet does outrank it; the glyph inside is a Viewbox
+       with StretchDirection=DownOnly and follows. The chevron cannot be reached from here (a template value), see Views/MenuGlyphs. -->
+  <Style Selector="MenuItem /template/ ContentControl#PART_ToggleIconPresenter">
+    <Setter Property="Width" Value="8" />
+    <Setter Property="Height" Value="8" />
+  </Style>
+
   <!-- A submenu popup is a plain Border inside the MenuItem template, and its corner radius is a template value
        (`OverlayCornerRadius`, the field tier's 3). A template value outranks every style setter - the same mechanism that
-       made `TreeMenuControls.ShrinkSubmenuChevron` write onto the template child - so a style here would look like it
+       made `Views/MenuGlyphs` write the chevron's size onto the template child - so a style here would look like it
        worked and never apply. The submenu keeps 3; the standard's card radius is the first level's. -->
 
   <!-- A menu's divider is the same hairline as the card's own edge, inset to the rows' text. Fluent's Separator takes

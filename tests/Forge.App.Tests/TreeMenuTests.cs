@@ -138,7 +138,8 @@ public sealed class TreeMenuTests
 
     /// <summary>
     /// The submenu arrow's size is baked into the MenuItem template, where a style cannot reach it: it has to be set on the
-    /// template child (a style setter for `PART_ChevronPath` silently did nothing). This pins the real rendered size.
+    /// template child (a style setter for `PART_ChevronPath` silently did nothing). One menu look means the menu-mark size — 8,
+    /// one step below the 12 px icon tier — not Fluent's 8×16. This pins the real rendered size.
     /// </summary>
     [Fact]
     public Task A_submenu_entry_draws_an_eight_pixel_chevron() => SharedUi.RunAsync(() =>

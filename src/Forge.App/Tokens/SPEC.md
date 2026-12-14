@@ -15,6 +15,7 @@ parent: forge-app
 - **R2** 视图、样式与 `.cs` 不写颜色字面量;`Brushes.X` 这类框架兜底不算。(manual)
 - **R3** 每个令牌都有消费者,`Tokens.axaml` 里不留没有视图读的键。(manual)
 - **R4** 分段时长条按工具分组取族色(思考、`run_code`、files/retrieval/web/git/session/agents/extensions、兜底各一组,每组底/边/墨三枚),每族的底亮度相同、边为同色相深一档;失败只把描边换成 `SegmentErrorEdgeBrush`;完成态 85% 不透明,执行中与悬停 100%。(manual)
+- **R5** 滚动条恒 6px 宽,悬停、拖动与滚动中都不变宽;滑块只换色(常态 / 悬停 / 按下),展开档的轨道带与两端箭头不画。
 
 ## 风格与配色
 
@@ -170,6 +171,10 @@ parent: forge-app
 | `BorderBrush` | `#E4E5E6` | `#2A2B2C` | 1px 分隔线 |
 | `BorderStrongBrush` | `#D8D8D8` | `#3D3E42` | 控件轮廓、列标尺,再深一档 |
 | `BorderPressedBrush` | `#C4C5C7` | `#4A4B50` | 描边按钮按下的边框(底色已是悬停灰,线要再深一档) |
+| `ScrollBarThumbColor` | `#C4C5C7` | `#4A4B50` | 滚动条滑块常态值。Fluent 的常态与展开档分别读 Brush 与 Color,所以同一个值有两种类型 |
+| `ScrollBarThumbBrush` | 由 `ScrollBarThumbColor` 派生 | 同左 | 滑块常态 |
+| `ScrollBarThumbHoverBrush` | `#8A8B91` | `#7B7C82` | 指针压在滑块上:深一档,条的宽度不变 |
+| `ScrollBarThumbPressedBrush` | `#63646B` | `#A6A8AB` | 拖住滑块时:再深一档 |
 | `DividerSubtleBrush` | `#EEEEF1` | `#26272A` | 同一表面内两部分之间的细线(首页字标下的分隔线);面板/区域之间仍用 `BorderBrush` |
 | `FieldEdgeBrush` | `#606060` | `#A6A8AB` | 输入框静息态的底边:字段在一条墨线上收口,顶与侧仍是 `BorderBrush` |
 | `PanelTitleBarBrush` | `#FAFAFD` | `#212225` | chrome 唯一底色;亮色与窗口同值(只靠 1px 线分层),暗色比面板亮一档 |
@@ -233,7 +238,7 @@ parent: forge-app
 - **焦点**:一律由 Fluent 的 focus adorner 画在按钮外侧,四档都不自己描边、不改边框色。
 - **品牌实心按钮的三档色阶**:`BrandFillBrush` → `BrandFillHoverBrush` → `BrandFillPressedBrush`。实心底座不能借灰底表达悬停,所以品牌色阶是唯一需要第三档按下色的地方。这一对填充/字色(`BrandFill*` + `TextOnBrandFillBrush`)只给 `Button.primary`,与 `BrandAction*`/`TextOnBrandBrush` 分开:深色的动作色是亮蓝 `#6FBCDF`,白字压上去只有 2.11:1,所以深色把这一档的底压到 `#297AA0`。图标/勾选方块/计数圆牌/composer 发送箭头那些“亮底配深色小图形”的地方继续用 `BrandActionBrush`/`TextOnBrandBrush`。
 - **图标按钮**(`Button.icon`):28px 方框(与小档同高,同一行里与文字按钮齐平)、圆角 `RadiusSm`(4,方框小,不用按钮的 5)、无边框无底色、图标 14px(标题栏与工具条),悬停 `IconButtonHoverBrush`、按下 `IconButtonPressedBrush`,禁用同样 45%。带文字的按钮不能借图标按钮的几何。40px 高的自绘窗口标题行例外:那里的图标按钮盒是 30×26,由 `Button.title-box` 一个类给出——它把 `MinWidth`/`MinHeight` 清 0 再写 30×26(否则 `Button.icon` 的 28px `MinHeight` 会压过显式 `Height`);`MainWindow` 与 `SettingsWindow` 两处标题行只挂这个类。
-- **带行(`Border.band`)。** 面板正文里的一条横向 chrome:文件面板的范围行与 git 范围行、产物面板的范围行、问题面板的严重度带,以及改动视图的顶栏。28px 高、`PanelBandBrush` 底、底部 1px `BorderBrush`、左右内距 8px。**行里每一个可点盒子都是 24px 并垂直居中(上下各余 1.5px),不靠行去拉满它**:标签 `Button.tab` 固定 24px 高、内距 `8,0`、圆角 `ButtonCornerRadius`,未选中透明,悬停/按下给同样的 1px `BorderBrush` 发丝边(`SurfaceHoverBrush` / `IconButtonHoverBrush` 底),选中是抬起的白药丸(`CardBackgroundBrush` 底 + 1px `BorderBrush` 边 + `ShadowSm` + `BrandActionBrush` 字);徽标 `Border.count-badge`(18px 胶囊,边框常驻 1px、静息透明)在选中标签里翻成 `BrandTintBrush` 底 + `BrandActionBrush` 数字 + `BrandTintBorderBrush` 描边。带内的图标按钮挂 `Button.band-icon`(清掉 `Button.icon` 的 28px 下限,写 24×24),开关挂 `ToggleButton.band-toggle`(关 = 普通图标,开 = 选中标签那枚药丸),picker 由 `Border.band Button.change-picker` 收到 24px。
+- **带行(`Border.band`)。** 面板正文里的一条横向 chrome:文件面板的范围行与 git 范围行、产物面板的范围行、问题面板的严重度带,以及改动视图的顶栏。28px 高、`PanelBandBrush` 底、底部 1px `BorderBrush`、左右内距 8px。**贴在面板底边的带行**(子 Agent 面板的状态行)加 `band-top-line`,那条发丝边挪到上沿:`0,1,0,0`——正文在它上面,边就该在两边相接的那一侧。**行里每一个可点盒子都是 24px 并垂直居中(上下各余 1.5px),不靠行去拉满它**:标签 `Button.tab` 固定 24px 高、内距 `8,0`、圆角 `ButtonCornerRadius`,未选中透明,悬停/按下给同样的 1px `BorderBrush` 发丝边(`SurfaceHoverBrush` / `IconButtonHoverBrush` 底),选中是抬起的白药丸(`CardBackgroundBrush` 底 + 1px `BorderBrush` 边 + `ShadowSm` + `BrandActionBrush` 字);徽标 `Border.count-badge`(18px 胶囊,边框常驻 1px、静息透明)在选中标签里翻成 `BrandTintBrush` 底 + `BrandActionBrush` 数字 + `BrandTintBorderBrush` 描边。带内的图标按钮挂 `Button.band-icon`(清掉 `Button.icon` 的 28px 下限,写 24×24),开关挂 `ToggleButton.band-toggle`(关 = 普通图标,开 = 选中标签那枚药丸),picker 由 `Border.band Button.change-picker` 收到 24px。
 - **分组卡片(`Resources/GroupedCards.axaml`)。** 按来源或类型分组的列表只有这一种形状,由 `App.axaml` 全局挂载,页面直接用 class,不需要自己的 `StyleInclude`,**不得再写一套近似样式**;设置页的技能页是它的参考用法。四件套缺一不可:
   - 组标题 `TextBlock.group-title` 在卡片的**外面**、左上角，与卡片左边缘对齐；组标题不放进卡片。
  - 一组一张 `Border.group-card`:`GroupCardBrush` 底——它是 `SidebarBackgroundBrush` 的**别名**而不是复制的色值(分组卡片借侧栏那层柔和表面,卡片靠 1px 描边而不是靠色阶分辨;两套主题都走这个别名,该表面一变卡片跟着变,令牌在 `Tokens.axaml` 两套字典里都有)、1px `BorderBrush`、`RadiusLg` 圆角、`Padding=0`(内边距由行承担)、`ClipToBounds`(首末行不画出圆角)。
@@ -246,6 +251,11 @@ parent: forge-app
 - **实装位置**:四档与开关在 `Resources/Buttons.axaml`(模板 + 四配色 + 两个高度 + 危险态 + class 别名),`Resources/Controls.axaml` 只留不走主题的 `link` / `tab`。实装里**配色与几何是两个轴**:`ForgeFlatButton` / `ForgeOutlinedButton` / `ForgeTintedButton` / `ForgePrimaryButton` 只写颜色与四态,`Forge*Large` / `Forge*Small` 两个尺寸叶子只写 `MinHeight` + `Padding` + `FontSize`;class 别名把今天用到的组合钉住(`ghost` = outlined 大、`outline` = outlined 小)。视图不再写 `Padding` / `FontSize` / `Height`。守卫:`ButtonTierInkTests.Every_button_in_a_view_carries_a_class`、`FormControlGeometryTests.A_button_has_two_geometries_and_four_palettes`。
 - **代码手搭的弹窗也走这四档**:确认、单行输入、选项、列表选择、通知、工作区交接与分叉、安装确认、二次启动提示这些在代码里拼的窗口统一经 `Views/DialogFrame` 建窗——窗口内容是一个 `WindowShell`(见「独立窗口与浮层」),按钮取 `DialogFrame.Cancel`(`ghost`)与 `DialogFrame.Action`(`primary`),页脚行取 `DialogFrame.Row`(`footer-actions`);一个弹窗只有一个 `primary`,其余动词与取消同为 `ghost`。
 - **样式表的顺序就是优先级**:Avalonia 不做选择器权重比较,同属性由**后声明**的规则覆盖,所以一个类的默认几何块必须写在所有修饰规则之后。
+- **滚动条只有一个宽度:6px,悬停不变宽。** 宽度不是“常态”,没有更宽的第二档:指针压在条上、拖动、滚动中都是同一个
+  6px,滑块只换色(`ScrollBarThumbBrush` → `ScrollBarThumbHoverBrush` → `ScrollBarThumbPressedBrush`)。实装锚点:
+  `Resources/Tokens.axaml` 的 `ScrollBarSize`、两个恒等的滑块变换与箭头图标尺寸,`Resources/Controls.axaml` 的两条
+  展开档规则。滚动条占的留白归壳,见 `forge-app-ui`「独立窗口与窗口级浮层」那张表;菜单体的 `menu-gutter` 是条 6 + 2。
+  守卫:`ScrollBarGeometryTests`。
 **输入控件是一个体系,不是四个控件。** 一个字段 = **四个元素**(`frame` 底色 + 顶/侧 `1px` + 圆角 3;`content` 内距 + 文字/占位 + `InnerLeftContent`/`InnerRightContent` 钩子;`trailing` 下拉折角或数字步进;`edge` 独立的底边填色带)× **四个形态** × **六个状态**。一个 `Border` 只有一根 `BorderBrush`,逐边异色必须靠第二个元素——这是 `FieldStyles.axaml` 三份 `ControlTheme` 存在的全部理由。
 
 - **四个形态**:字段(`TextBox`)、长文本(`TextBox.multiline`)、选择(`ComboBox`)、数字(`NumericUpDown`)。**尺寸只有一档**:高 28(`TextControlThemeMinHeight` / `ComboBoxMinHeight`)、圆角 3(`ControlCornerRadius`)、字号 13(`ControlContentThemeFontSize`)、内距 `10,4` / `12,4,0,4`(下拉尾端让出折角)/ `8,10`(多行)、框厚 `FieldFrameThickness` = `1,1,1,0`、底边 `FieldEdgeCornerRadius` = `0,0,3,3`(填色带 `Height` 1、激活 2、左右各内缩 1px:单边描边两端是方的,1–2px 高的形状承载不了 3px 半径,所以向内缩一个像素)。底 `SurfaceInputBrush`、字 `TextPrimaryBrush`、占位 `TextMutedBrush`。

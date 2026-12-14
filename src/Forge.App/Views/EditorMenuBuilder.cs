@@ -1,6 +1,5 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Interactivity;
 using Forge.App.Editing;
 using Forge.App.Input;
@@ -13,129 +12,165 @@ namespace Forge.App.Views;
 /// Builds the editor menu. One builder feeds two hosts — the editor's <see cref="ContextMenu"/> for right-click and the
 /// toolbar button's <see cref="MenuFlyout"/> — because an Avalonia <see cref="ContextMenu"/> can only be opened on the
 /// control it is attached to (<c>ContextMenu.Open</c> throws otherwise), so the toolbar cannot reuse the editor's menu.
-/// <para>Items carry no bindings on purpose: every host gets its own instances, the state is read when the menu is built
-/// (so a menu never shows a stale checkmark) and written back on click. That is also Native AOT safe — a string-path
-/// binding would need reflection.</para>
+/// <para>
+/// Items carry no bindings on purpose: every host gets its own instances, and the state is read when the menu is built and
+/// re-read by <see cref="Menu.Refresh"/> right before it opens. That is Native AOT safe — a string-path binding would need
+/// reflection — and it keeps the rows alive across openings, which is what a submenu needs: a fresh "显示" tree re-applied
+/// eleven row templates and opened in 30–40 ms, where refreshing the built one opens in ≈10 ms (Editor/SPEC.md「文件预览与编辑器」).
+/// </para>
 /// </summary>
 internal sealed class EditorMenuBuilder(FileDocumentView view)
 {
-    /// <summary>A fresh item tree; a control cannot live in two menus, so each host asks for its own.</summary>
-    public IReadOnlyList<object> Build()
+    /// <summary>One host's menu: its items, and the steps that bring them up to date before it opens.</summary>
+    internal sealed class Menu(IReadOnlyList<object> items, IReadOnlyList<Action> refresh)
     {
-        var settings = EditorSettings.Current;
+        public IReadOnlyList<object> Items => items;
+
+        public void Refresh()
+        {
+            foreach (var step in refresh)
+            {
+                step();
+            }
+        }
+    }
+
+    /// <summary>A fresh item tree for one host.</summary>
+    public Menu Build()
+    {
         var items = new List<object>(24);
-        items.Add(Command("editor-undo", EditorStrings.Keys.EditorMenuUndo, KeymapApplier.Gesture(KeymapActionIds.EditorUndo), view.UndoFromMenu));
-        items.Add(Command("editor-redo", EditorStrings.Keys.EditorMenuRedo, KeymapApplier.Gesture(KeymapActionIds.EditorRedo), view.RedoFromMenu));
+        var refresh = new List<Action>(24);
+
+        MenuItem Command(string automationId, string headerKey, string gestureId, Action action)
+        {
+            var item = new MenuItem();
+            AutomationProperties.SetAutomationId(item, automationId);
+            item.Click += (_, _) => action();
+            refresh.Add(() =>
+            {
+                item.Header = Text(headerKey);
+                item.InputGesture = KeymapApplier.Gesture(gestureId);
+            });
+            return item;
+        }
+
+        MenuItem Item(string automationId, string headerKey, Action? action)
+        {
+            var item = new MenuItem();
+            AutomationProperties.SetAutomationId(item, automationId);
+            if (action is not null)
+            {
+                item.Click += (_, _) => action();
+            }
+
+            refresh.Add(() => item.Header = Text(headerKey));
+            return item;
+        }
+
+        MenuItem Submenu(string automationId, string headerKey)
+        {
+            var item = new MenuItem();
+            AutomationProperties.SetAutomationId(item, automationId);
+            MenuGlyphs.FitSubmenuChevron(item);
+            refresh.Add(() => item.Header = Text(headerKey));
+            return item;
+        }
+
+        // The item's own IsChecked flips before the handler runs, so the new value is derived from the settings instead of
+        // from the control, and the control is then re-read from the settings to stay authoritative.
+        MenuItem Toggle(string automationId, string headerKey, Func<bool> read, Action<bool> write)
+        {
+            var item = new MenuItem { ToggleType = MenuItemToggleType.CheckBox };
+            AutomationProperties.SetAutomationId(item, automationId);
+            item.Click += (_, _) =>
+            {
+                write(!read());
+                item.IsChecked = read();
+            };
+            refresh.Add(() =>
+            {
+                item.Header = Text(headerKey);
+                item.IsChecked = read();
+            });
+            return item;
+        }
+
+        items.Add(Command("editor-undo", EditorStrings.Keys.EditorMenuUndo, KeymapActionIds.EditorUndo, view.UndoFromMenu));
+        items.Add(Command("editor-redo", EditorStrings.Keys.EditorMenuRedo, KeymapActionIds.EditorRedo, view.RedoFromMenu));
         items.Add(new Separator());
-        items.Add(Command("editor-cut", EditorStrings.Keys.EditorMenuCut, KeymapApplier.Gesture(KeymapActionIds.EditorCut), view.CutFromMenu));
-        items.Add(Command("editor-copy", EditorStrings.Keys.EditorMenuCopy, KeymapApplier.Gesture(KeymapActionIds.EditorCopy), view.CopyFromMenu));
-        items.Add(Command("editor-paste", EditorStrings.Keys.EditorMenuPaste, KeymapApplier.Gesture(KeymapActionIds.EditorPaste), view.PasteFromMenu));
-        items.Add(Command("editor-select-all", EditorStrings.Keys.EditorMenuSelectAll, KeymapApplier.Gesture(KeymapActionIds.EditorSelectAll), view.SelectAllFromMenu));
+        items.Add(Command("editor-cut", EditorStrings.Keys.EditorMenuCut, KeymapActionIds.EditorCut, view.CutFromMenu));
+        items.Add(Command("editor-copy", EditorStrings.Keys.EditorMenuCopy, KeymapActionIds.EditorCopy, view.CopyFromMenu));
+        items.Add(Command("editor-paste", EditorStrings.Keys.EditorMenuPaste, KeymapActionIds.EditorPaste, view.PasteFromMenu));
+        items.Add(Command("editor-select-all", EditorStrings.Keys.EditorMenuSelectAll, KeymapActionIds.EditorSelectAll, view.SelectAllFromMenu));
         items.Add(new Separator());
 
         var display = Submenu("editor-menu-display", EditorStrings.Keys.EditorMenuDisplay);
         display.Items.Add(Toggle("editor-toggle-line-numbers", EditorStrings.Keys.EditorSettingsLineNumbers,
-            () => settings.ShowLineNumbers, value => settings.ShowLineNumbers = value));
+            () => EditorSettings.Current.ShowLineNumbers, value => EditorSettings.Current.ShowLineNumbers = value));
         display.Items.Add(Toggle("editor-toggle-wrap", EditorStrings.Keys.EditorSettingsWordWrap,
             () => view.WrapLines, value => view.WrapLines = value));
         display.Items.Add(Toggle("editor-toggle-spaces", EditorStrings.Keys.EditorSettingsSpaces,
-            () => settings.ShowSpaces, value => settings.ShowSpaces = value));
+            () => EditorSettings.Current.ShowSpaces, value => EditorSettings.Current.ShowSpaces = value));
         display.Items.Add(Toggle("editor-toggle-tabs", EditorStrings.Keys.EditorSettingsTabs,
-            () => settings.ShowTabs, value => settings.ShowTabs = value));
+            () => EditorSettings.Current.ShowTabs, value => EditorSettings.Current.ShowTabs = value));
         display.Items.Add(Toggle("editor-toggle-eol", EditorStrings.Keys.EditorSettingsEndOfLine,
-            () => settings.ShowEndOfLine, value => settings.ShowEndOfLine = value));
+            () => EditorSettings.Current.ShowEndOfLine, value => EditorSettings.Current.ShowEndOfLine = value));
         display.Items.Add(Toggle("editor-toggle-control", EditorStrings.Keys.EditorSettingsControlCharacters,
-            () => settings.ShowControlCharacters, value => settings.ShowControlCharacters = value));
+            () => EditorSettings.Current.ShowControlCharacters, value => EditorSettings.Current.ShowControlCharacters = value));
         display.Items.Add(Toggle("editor-toggle-current-line", EditorStrings.Keys.EditorSettingsCurrentLine,
-            () => settings.HighlightCurrentLine, value => settings.HighlightCurrentLine = value));
+            () => EditorSettings.Current.HighlightCurrentLine, value => EditorSettings.Current.HighlightCurrentLine = value));
         display.Items.Add(Toggle("editor-toggle-scroll-below", EditorStrings.Keys.EditorSettingsScrollBelow,
-            () => settings.ScrollBelowDocument, value => settings.ScrollBelowDocument = value));
+            () => EditorSettings.Current.ScrollBelowDocument, value => EditorSettings.Current.ScrollBelowDocument = value));
         display.Items.Add(Toggle("editor-toggle-hyperlinks", EditorStrings.Keys.EditorSettingsHyperlinks,
-            () => settings.Hyperlinks, value => settings.Hyperlinks = value));
+            () => EditorSettings.Current.Hyperlinks, value => EditorSettings.Current.Hyperlinks = value));
         display.Items.Add(Toggle("editor-toggle-folding", EditorStrings.Keys.EditorSettingsFolding,
-            () => settings.AutoFolding, value => settings.AutoFolding = value));
+            () => EditorSettings.Current.AutoFolding, value => EditorSettings.Current.AutoFolding = value));
         display.Items.Add(Toggle("editor-toggle-inlay-hints", EditorStrings.Keys.EditorSettingsInlayHints,
-            () => settings.ShowInlayHints, value => settings.ShowInlayHints = value));
+            () => EditorSettings.Current.ShowInlayHints, value => EditorSettings.Current.ShowInlayHints = value));
         items.Add(display);
 
         var folding = Submenu("editor-menu-folding", EditorStrings.Keys.EditorMenuFolding);
-        folding.Items.Add(Command("editor-fold-toggle", EditorStrings.Keys.EditorMenuToggleFold,
-            KeymapApplier.Gesture(KeymapActionIds.EditorToggleFold), view.ToggleFoldFromMenu));
-        folding.Items.Add(Command("editor-fold-all", EditorStrings.Keys.EditorMenuFoldAll,
-            KeymapApplier.Gesture(KeymapActionIds.EditorFoldAll), view.FoldAllFromMenu));
-        folding.Items.Add(Command("editor-fold-none", EditorStrings.Keys.EditorMenuUnfoldAll,
-            KeymapApplier.Gesture(KeymapActionIds.EditorUnfoldAll), view.UnfoldAllFromMenu));
+        folding.Items.Add(Command("editor-fold-toggle", EditorStrings.Keys.EditorMenuToggleFold, KeymapActionIds.EditorToggleFold, view.ToggleFoldFromMenu));
+        folding.Items.Add(Command("editor-fold-all", EditorStrings.Keys.EditorMenuFoldAll, KeymapActionIds.EditorFoldAll, view.FoldAllFromMenu));
+        folding.Items.Add(Command("editor-fold-none", EditorStrings.Keys.EditorMenuUnfoldAll, KeymapActionIds.EditorUnfoldAll, view.UnfoldAllFromMenu));
         items.Add(folding);
 
         var transform = Submenu("editor-menu-transform", EditorStrings.Keys.EditorMenuCommands);
-        transform.Items.Add(Item("editor-transform-upper", Text(EditorStrings.Keys.EditorMenuUpper), view.ToUpperFromMenu));
-        transform.Items.Add(Item("editor-transform-lower", Text(EditorStrings.Keys.EditorMenuLower), view.ToLowerFromMenu));
-        transform.Items.Add(Item("editor-transform-title", Text(EditorStrings.Keys.EditorMenuTitleCase), view.ToTitleFromMenu));
-        transform.Items.Add(Item("editor-transform-invert", Text(EditorStrings.Keys.EditorMenuInvertCase), view.InvertCaseFromMenu));
+        transform.Items.Add(Item("editor-transform-upper", EditorStrings.Keys.EditorMenuUpper, view.ToUpperFromMenu));
+        transform.Items.Add(Item("editor-transform-lower", EditorStrings.Keys.EditorMenuLower, view.ToLowerFromMenu));
+        transform.Items.Add(Item("editor-transform-title", EditorStrings.Keys.EditorMenuTitleCase, view.ToTitleFromMenu));
+        transform.Items.Add(Item("editor-transform-invert", EditorStrings.Keys.EditorMenuInvertCase, view.InvertCaseFromMenu));
         transform.Items.Add(new Separator());
-        transform.Items.Add(Item("editor-transform-tabs-to-spaces", Text(EditorStrings.Keys.EditorMenuTabsToSpaces), view.LeadingTabsToSpacesFromMenu));
-        transform.Items.Add(Item("editor-transform-spaces-to-tabs", Text(EditorStrings.Keys.EditorMenuSpacesToTabs), view.LeadingSpacesToTabsFromMenu));
-        transform.Items.Add(Item("editor-transform-indent", Text(EditorStrings.Keys.EditorMenuIndent), view.IndentSelectionFromMenu));
-        transform.Items.Add(Item("editor-transform-delete-line", Text(EditorStrings.Keys.EditorMenuDeleteLine), view.DeleteLineFromMenu));
+        transform.Items.Add(Item("editor-transform-tabs-to-spaces", EditorStrings.Keys.EditorMenuTabsToSpaces, view.LeadingTabsToSpacesFromMenu));
+        transform.Items.Add(Item("editor-transform-spaces-to-tabs", EditorStrings.Keys.EditorMenuSpacesToTabs, view.LeadingSpacesToTabsFromMenu));
+        transform.Items.Add(Item("editor-transform-indent", EditorStrings.Keys.EditorMenuIndent, view.IndentSelectionFromMenu));
+        transform.Items.Add(Item("editor-transform-delete-line", EditorStrings.Keys.EditorMenuDeleteLine, view.DeleteLineFromMenu));
         items.Add(transform);
 
-        if (view.CanFormatFromMenu)
+        // Formatting exists only while the language server says it can: the pair stays in the tree, and the refresh is what
+        // shows or hides it, so the menu keeps its rows across openings.
+        var format = Command("editor-format", EditorStrings.Keys.EditorMenuFormat, KeymapActionIds.EditorFormat, view.FormatFromMenu);
+        var formatSeparator = new Separator();
+        items.Add(formatSeparator);
+        items.Add(format);
+        refresh.Add(() =>
         {
-            items.Add(new Separator());
-            items.Add(Command("editor-format", EditorStrings.Keys.EditorMenuFormat, KeymapApplier.Gesture(KeymapActionIds.EditorFormat), view.FormatFromMenu));
-        }
+            format.IsVisible = formatSeparator.IsVisible = view.CanFormatFromMenu;
+        });
 
         items.Add(new Separator());
-        items.Add(Command("editor-menu-find", EditorStrings.Keys.EditorMenuFind, KeymapApplier.Gesture(KeymapActionIds.EditorFind), view.FindFromMenu));
-        items.Add(Command("editor-menu-replace", EditorStrings.Keys.EditorMenuReplace, KeymapApplier.Gesture(KeymapActionIds.EditorReplace), view.ReplaceFromMenu));
+        items.Add(Command("editor-menu-find", EditorStrings.Keys.EditorMenuFind, KeymapActionIds.EditorFind, view.FindFromMenu));
+        items.Add(Command("editor-menu-replace", EditorStrings.Keys.EditorMenuReplace, KeymapActionIds.EditorReplace, view.ReplaceFromMenu));
         items.Add(new Separator());
-        var columnSelection = Item("editor-menu-column-selection", Text(EditorStrings.Keys.EditorMenuColumnSelection), null);
+        var columnSelection = Item("editor-menu-column-selection", EditorStrings.Keys.EditorMenuColumnSelection, null);
         columnSelection.IsEnabled = false;
         items.Add(columnSelection);
-        return items;
+
+        // The same steps that produced the initial labels and checks are the ones run before every opening.
+        var menu = new Menu(items, refresh);
+        menu.Refresh();
+        return menu;
     }
 
     private static string Text(string key) => Loc.Instance[key];
-
-    private static MenuItem Item(string automationId, string header, Action? action)
-    {
-        var item = new MenuItem { Header = header };
-        AutomationProperties.SetAutomationId(item, automationId);
-        if (action is not null)
-        {
-            item.Click += (_, _) => action();
-        }
-
-        return item;
-    }
-
-    private static MenuItem Command(string automationId, string headerKey, KeyGesture? gesture, Action action)
-    {
-        var item = Item(automationId, Text(headerKey), action);
-        item.InputGesture = gesture;
-        return item;
-    }
-
-    private static MenuItem Submenu(string automationId, string headerKey) =>
-        Item(automationId, Text(headerKey), null);
-
-    private static MenuItem Toggle(string automationId, string headerKey, Func<bool> read, Action<bool> write)
-    {
-        var item = new MenuItem
-        {
-            Header = Text(headerKey),
-            ToggleType = MenuItemToggleType.CheckBox,
-            IsChecked = read(),
-        };
-
-        AutomationProperties.SetAutomationId(item, automationId);
-        // The item's own IsChecked flips before this handler runs, so the new value is derived from the settings instead
-        // of from the control, and the control is then re-read from the settings to stay authoritative.
-        item.Click += (_, _) =>
-        {
-            write(!read());
-            item.IsChecked = read();
-        };
-        return item;
-    }
 }

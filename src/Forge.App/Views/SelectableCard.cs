@@ -231,20 +231,16 @@ internal sealed class SelectableCard : Border
     {
         var properties = e.GetCurrentPoint(this).Properties;
 
-        // A right press is the menu's: the selection it was opened on has to survive, and the block that was hit gets the
-        // card's menu (a block that appeared after attach - an expanded tool output - still carries the framework's own
-        // single-block menu at this point). A left press is a new gesture, handled below.
+        // A right press is the menu's: the selection it was opened on has to survive, and every part of the card answers
+        // with the card's menu - a block (a block that appeared after attach, an expanded tool output, still carries the
+        // framework's own single-block menu at this point) and the card itself, so a press on the border's padding or in
+        // the gap between two blocks opens the same menu instead of nothing. A left press is a new gesture, handled below.
         if (properties.IsRightButtonPressed)
         {
             // Collect first: the menu decides "select all" from the blocks this card holds, and a card that was never
             // pressed has not collected them yet.
             Collect();
             contextBlock = BlockOf(e.Source as Visual);
-            if (contextBlock is Control control)
-            {
-                control.ContextFlyout = Menu();
-            }
-
             return;
         }
 
@@ -551,6 +547,7 @@ internal sealed class SelectableCard : Border
         appliedEnd.Clear();
         pressed = null;
         contextBlock = null;
+        ContextFlyout = null;
         selectionMenu = null;
         scroller = null;
         pointer = null;
@@ -669,7 +666,9 @@ internal sealed class SelectableCard : Border
         };
         selectAllItem.Click += (_, _) => SelectAll();
 
-        var menu = new MenuFlyout();
+        // A click outside the menu must both close it and reach the card, otherwise a right click on the card while its own
+        // menu is open only dismisses it and the reader has to click a third time to get it back.
+        var menu = new MenuFlyout { OverlayDismissEventPassThrough = true };
         menu.Items.Add(copyItem);
         menu.Items.Add(selectAllItem);
         menu.Opening += (_, _) =>
@@ -792,6 +791,11 @@ internal sealed class SelectableCard : Border
         appliedStart.Clear();
         appliedEnd.Clear();
         walk.Clear();
+
+        // The card carries the menu too: a press on its padding, or in the gap between two blocks, belongs to no block and
+        // would otherwise show nothing. A block's own flyout still wins where a block is under the pointer, because that
+        // control is nearer.
+        ContextFlyout = Menu();
         for (var index = VisualChildren.Count - 1; index >= 0; index--)
         {
             walk.Push(VisualChildren[index]);

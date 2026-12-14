@@ -1,7 +1,6 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.VisualTree;
 using Forge.App.ViewModels;
 
 namespace Forge.App.Views;
@@ -38,7 +37,7 @@ internal static class TreeMenuControls
 
             if (item.HasKinds)
             {
-                ShrinkSubmenuChevron(menuItem);
+                MenuGlyphs.FitSubmenuChevron(menuItem);
 
                 // The submenu is where the kind is picked: the parent row only opens it.
                 foreach (var kind in item.Kinds)
@@ -72,25 +71,6 @@ internal static class TreeMenuControls
 
         return controls;
     }
-
-    /// <summary>
-    /// The submenu arrow's 8x16 size and its chevron geometry are written into the MenuItem's control template, and a template
-    /// value outranks every style: a style setter for that path never applied. The size is therefore set on the template child
-    /// itself, once the item has one - 8x8, so the arrow sits beside the label instead of standing twice as tall as it.
-    /// </summary>
-    private static void ShrinkSubmenuChevron(MenuItem item) =>
-        // The template's parts exist only once it has been applied: attaching to the visual tree happens before that.
-        item.TemplateApplied += (_, _) =>
-        {
-            foreach (var shape in item.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>())
-            {
-                if (shape.Name == "PART_ChevronPath")
-                {
-                    shape.Width = 8;
-                    shape.Height = 8;
-                }
-            }
-        };
 
     /// <summary>
     /// One kind's row: the name, and under it the kind's own one-line summary. The fixed width is what makes the submenu wider
