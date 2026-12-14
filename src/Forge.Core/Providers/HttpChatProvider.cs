@@ -1,4 +1,5 @@
-﻿using System.Net;
+﻿using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -184,15 +185,15 @@ public abstract class HttpChatProvider : IChatProvider
         }
         catch (TimeoutException ex)
         {
-            throw new ProviderException($"{Id}: stream idle timeout.", retryable: true, inner: ex);
+            throw new ProviderException(FormatStreamError("stream idle timeout", reader), retryable: true, inner: ex);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new ProviderException($"{Id}: response stream timed out.", retryable: true);
+            throw new ProviderException(FormatStreamError("response stream timed out", reader), retryable: true);
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException)
         {
-            throw new ProviderException($"{Id}: response stream failed: {ex.Message}", retryable: true, inner: ex);
+            throw new ProviderException(FormatStreamError("response stream failed", reader, ex.Message, ex), retryable: true, inner: ex);
         }
     }
 
@@ -229,16 +230,53 @@ public abstract class HttpChatProvider : IChatProvider
         }
         catch (TimeoutException ex)
         {
-            throw new ProviderException($"{Id}: stream idle timeout.", retryable: true, inner: ex);
+            throw new ProviderException(FormatStreamError("stream idle timeout", reader), retryable: true, inner: ex);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new ProviderException($"{Id}: response stream timed out.", retryable: true);
+            throw new ProviderException(FormatStreamError("response stream timed out", reader), retryable: true);
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException)
         {
-            throw new ProviderException($"{Id}: response stream failed: {ex.Message}", retryable: true, inner: ex);
+            throw new ProviderException(FormatStreamError("response stream failed", reader, ex.Message, ex), retryable: true, inner: ex);
         }
+    }
+
+    private string FormatStreamError(string headline, SseReader reader, string? detail = null, Exception? ex = null)
+    {
+        var context = StreamContext(reader, ex);
+        if (detail is not null)
+        {
+            return context.Length > 0
+                ? $"{Id}: {headline} ({context}): {detail}"
+                : $"{Id}: {headline}: {detail}";
+        }
+
+        return context.Length > 0
+            ? $"{Id}: {headline} ({context})."
+            : $"{Id}: {headline}.";
+    }
+
+    private static string StreamContext(SseReader reader, Exception? ex)
+    {
+        if (reader.BaseStream is not IdleTimeoutStream stats)
+        {
+            return string.Empty;
+        }
+
+        var prefix = ex is HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded }
+            ? "upstream closed prematurely "
+            : string.Empty;
+        var elapsed = stats.Elapsed.TotalSeconds;
+        if (stats.BytesRead == 0)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{prefix}after {elapsed:0.0}s, 0 bytes");
+        }
+
+        var sinceLast = stats.SinceLastRead.TotalSeconds;
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{prefix}after {elapsed:0.0}s, {sinceLast:0.0}s since last chunk, {stats.BytesRead} bytes");
     }
 
     private static TimeSpan ValidateIdleTimeout(TimeSpan value)

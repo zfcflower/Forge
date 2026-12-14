@@ -759,7 +759,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            return new SubAgentOutcome(instance.Id, $"Sub-agent '{instance.Id}' failed: {exception.Message}", IsError: true)
+            return new SubAgentOutcome(instance.Id, FailedText(instance, exception), IsError: true)
             {
                 Reason = exception.Message,
             };
@@ -1465,7 +1465,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         {
             failure = exception.Message;
             sink.Emit(new AgentFailed(instance.Id, exception.Message));
-            return new SubAgentOutcome(instance.Id, $"Sub-agent '{instance.Id}' failed: {exception.Message}", IsError: true) { Reason = exception.Message };
+            return new SubAgentOutcome(instance.Id, FailedText(instance, exception), IsError: true) { Reason = exception.Message };
         }
         finally
         {
@@ -1606,9 +1606,18 @@ public sealed class SubAgentScheduler : ISubAgentControl
         return builder?.ToString() ?? string.Empty;
     }
 
+    private static string FailedText(AgentInstance instance, Exception exception)
+    {
+        var partial = instance.RunText;
+        var header = $"Sub-agent '{instance.Id}' failed: {exception.Message}";
+        return string.IsNullOrWhiteSpace(partial)
+            ? header
+            : $"{header}\nPartial output before failure:\n{partial}";
+    }
+
     private static string StoppedText(AgentInstance instance, SubAgentRun run)
     {
-        var partial = instance.PartialText;
+        var partial = instance.RunText;
         var builder = new StringBuilder(partial.Length + 96);
         builder.Append("Sub-agent '").Append(instance.Id).Append("' was stopped (").Append(run.StopReason).Append("). Partial output:\n");
         builder.Append(partial.Length == 0 ? "(nothing was produced before it stopped)" : partial);

@@ -114,6 +114,140 @@ public sealed class ProviderCredentialAndTimeoutTests : IDisposable
         Assert.Contains("<unreadable body>", failure.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task HttpChatProvider_stream_failure_includes_elapsed_silence_bytes_and_premature_close_label()
+    {
+        const string firstSseChunk = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n";
+        var chunkBytes = Encoding.UTF8.GetBytes(firstSseChunk);
+
+        // Case 1: ResponseEnded after partial streaming -> labels premature close with elapsed, silence, and byte count.
+        {
+            var clock = new ManualTimeProvider(TimeSpan.FromSeconds(1));
+            var readIndex = 0;
+            var bodyStream = new ScriptedReadStream((buffer, ct) =>
+            {
+                if (readIndex++ == 0)
+                {
+                    clock.Advance(TimeSpan.FromSeconds(12.5));
+                    chunkBytes.CopyTo(buffer);
+                    return ValueTask.FromResult(chunkBytes.Length);
+                }
+
+                clock.Advance(TimeSpan.FromSeconds(4.2));
+                throw new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
+            });
+
+            var handler = new CapturingHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(bodyStream),
+            }));
+            using var http = new HttpClient(handler);
+            var provider = new OpenAiCompatibleProvider(
+                new ProviderConfig("test-p", "openai-compatible", "https://api.example/v1", "test-key"),
+                http,
+                idleTimeout: TimeSpan.FromSeconds(30),
+                time: clock);
+
+            var request = new ChatRequest("system", [], [ChatMessage.User("hi")], new ModelSettings("model-1"));
+            var failure = await Assert.ThrowsAsync<ProviderException>(async () =>
+            {
+                await foreach (var _ in provider.StreamAsync(request, TestContext.Current.CancellationToken))
+                {
+                }
+            });
+
+            Assert.True(failure.Retryable);
+            Assert.IsType<HttpIOException>(failure.InnerException);
+            Assert.Equal(
+                $"test-p: response stream failed (upstream closed prematurely after 16.7s, 4.2s since last chunk, {chunkBytes.Length} bytes): The response ended prematurely. (ResponseEnded)",
+                failure.Message);
+        }
+
+        // Case 2: Transport failure before any bytes arrived -> omits silence interval, reports 0 bytes.
+        {
+            var clock = new ManualTimeProvider(TimeSpan.FromSeconds(1));
+            var bodyStream = new ScriptedReadStream((_, _) =>
+            {
+                clock.Advance(TimeSpan.FromSeconds(3.0));
+                throw new IOException("connection reset");
+            });
+
+            var handler = new CapturingHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(bodyStream),
+            }));
+            using var http = new HttpClient(handler);
+            var provider = new OpenAiCompatibleProvider(
+                new ProviderConfig("test-p", "openai-compatible", "https://api.example/v1", "test-key"),
+                http,
+                idleTimeout: TimeSpan.FromSeconds(30),
+                time: clock);
+
+            var request = new ChatRequest("system", [], [ChatMessage.User("hi")], new ModelSettings("model-1"));
+            var failure = await Assert.ThrowsAsync<ProviderException>(async () =>
+            {
+                await foreach (var _ in provider.StreamAsync(request, TestContext.Current.CancellationToken))
+                {
+                }
+            });
+
+            Assert.True(failure.Retryable);
+            Assert.Equal("test-p: response stream failed (after 3.0s, 0 bytes): connection reset", failure.Message);
+        }
+
+        // Case 3: Stream idle timeout after receiving a chunk -> includes total elapsed, silence duration, and bytes read.
+        {
+            var clock = new ManualTimeProvider(TimeSpan.FromSeconds(1));
+            var timeout = TimeSpan.FromSeconds(20);
+            var stallGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var secondReadEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var readIndex = 0;
+
+            var bodyStream = new ScriptedReadStream(async (buffer, ct) =>
+            {
+                if (readIndex++ == 0)
+                {
+                    clock.Advance(TimeSpan.FromSeconds(1.5));
+                    chunkBytes.CopyTo(buffer);
+                    return chunkBytes.Length;
+                }
+
+                secondReadEntered.TrySetResult();
+                await stallGate.Task.WaitAsync(ct);
+                return 0;
+            });
+
+            var handler = new CapturingHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(bodyStream),
+            }));
+            using var http = new HttpClient(handler);
+            var provider = new OpenAiCompatibleProvider(
+                new ProviderConfig("test-p", "openai-compatible", "https://api.example/v1", "test-key"),
+                http,
+                idleTimeout: timeout,
+                time: clock);
+
+            var request = new ChatRequest("system", [], [ChatMessage.User("hi")], new ModelSettings("model-1"));
+            var streamTask = Task.Run(async () =>
+            {
+                await foreach (var _ in provider.StreamAsync(request, TestContext.Current.CancellationToken))
+                {
+                }
+            }, TestContext.Current.CancellationToken);
+
+            await secondReadEntered.Task.WaitAsync(TestContext.Current.CancellationToken);
+            clock.Advance(timeout);
+
+            var failure = await Assert.ThrowsAsync<ProviderException>(() => streamTask);
+            Assert.True(failure.Retryable);
+            Assert.IsType<TimeoutException>(failure.InnerException);
+            Assert.Equal(
+                $"test-p: stream idle timeout (after 21.5s, 20.0s since last chunk, {chunkBytes.Length} bytes).",
+                failure.Message);
+        }
+    }
+
     #endregion
 
     #region 7. CopilotAuthentication timeout & bounded error body
@@ -350,6 +484,22 @@ public sealed class ProviderCredentialAndTimeoutTests : IDisposable
         public string Id => id;
 
         public IAsyncEnumerable<ChatStreamEvent> StreamAsync(ChatRequest request, CancellationToken ct) => stream(request);
+    }
+
+    private sealed class ScriptedReadStream(Func<Memory<byte>, CancellationToken, ValueTask<int>> read) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            read(buffer, cancellationToken);
     }
 
     private sealed class StalledReadStream(Task gate, TaskCompletionSource? entered = null) : Stream

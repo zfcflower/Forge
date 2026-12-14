@@ -6,12 +6,32 @@ namespace Forge.Core.Providers;
 /// <see cref="OperationCanceledException"/>. Reuses one <see cref="CancellationTokenSource"/> and
 /// registration across sequential reads to avoid per-chunk allocations on hot SSE streams.
 /// </summary>
-internal sealed class IdleTimeoutStream(Stream inner, TimeSpan idleTimeout, TimeProvider? time = null) : Stream
+internal sealed class IdleTimeoutStream : Stream
 {
-    private readonly TimeProvider time = time ?? TimeProvider.System;
+    private readonly Stream inner;
+    private readonly TimeSpan idleTimeout;
+    private readonly TimeProvider time;
+    private readonly long startedAt;
+    private long lastReadAt;
+    private long bytesRead;
     private CancellationTokenSource? cts;
     private CancellationToken registeredToken;
     private CancellationTokenRegistration registration;
+
+    public IdleTimeoutStream(Stream inner, TimeSpan idleTimeout, TimeProvider? time = null)
+    {
+        this.inner = inner;
+        this.idleTimeout = idleTimeout;
+        this.time = time ?? TimeProvider.System;
+        startedAt = this.time.GetTimestamp();
+        lastReadAt = startedAt;
+    }
+
+    internal long BytesRead => bytesRead;
+
+    internal TimeSpan Elapsed => time.GetElapsedTime(startedAt);
+
+    internal TimeSpan SinceLastRead => time.GetElapsedTime(lastReadAt);
 
     public override bool CanRead => inner.CanRead;
 
@@ -38,7 +58,9 @@ internal sealed class IdleTimeoutStream(Stream inner, TimeSpan idleTimeout, Time
     {
         if (idleTimeout == Timeout.InfiniteTimeSpan || idleTimeout <= TimeSpan.Zero)
         {
-            return await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            var direct = await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            RecordRead(direct);
+            return direct;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -56,7 +78,9 @@ internal sealed class IdleTimeoutStream(Stream inner, TimeSpan idleTimeout, Time
 
         try
         {
-            return await inner.ReadAsync(buffer, activeCts.Token).ConfigureAwait(false);
+            var read = await inner.ReadAsync(buffer, activeCts.Token).ConfigureAwait(false);
+            RecordRead(read);
+            return read;
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
@@ -79,6 +103,15 @@ internal sealed class IdleTimeoutStream(Stream inner, TimeSpan idleTimeout, Time
                     // Stream was disposed concurrently while ReadAsync was unwinding.
                 }
             }
+        }
+    }
+
+    private void RecordRead(int count)
+    {
+        if (count > 0)
+        {
+            bytesRead += count;
+            lastReadAt = time.GetTimestamp();
         }
     }
 

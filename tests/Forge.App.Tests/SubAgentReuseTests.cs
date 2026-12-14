@@ -375,6 +375,109 @@ public sealed class SubAgentReuseTests
         }
     }
 
+    // forge-core/R12
+    [Fact]
+    public async Task Failed_subagent_preserves_streamed_output_and_resumed_zero_output_failure_does_not_leak_previous_run()
+    {
+        var call = 0;
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => new StreamingOutcomeProvider((request, ct) =>
+            {
+                var step = Interlocked.Increment(ref call);
+                return step switch
+                {
+                    1 => PartialThenFail("first chunk ", "second chunk", "stream broke"),
+                    2 => CompleteAnswer("previous turn answer"),
+                    _ => FailImmediately("upstream down"),
+                };
+            }),
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+        });
+
+        var root = host.CreateRoot("root", "wd");
+        var context = new ToolContext(root.SessionId, root.WorkingDirectory, root.Depth);
+
+        // 1. Mid-stream failure keeps the text streamed during this run.
+        var failed = await host.SubAgents.SpawnAsync(
+            "Scout",
+            "Inspect streaming failure",
+            resumeId: null,
+            context,
+            new Sink(),
+            root.Id,
+            TestContext.Current.CancellationToken);
+        Assert.True(failed.IsError);
+        Assert.Equal(
+            $"Sub-agent '{failed.AgentId}' failed: stream broke\nPartial output before failure:\nfirst chunk second chunk",
+            failed.Text);
+
+        // 2. Resumed child that fails before streaming any text never leaks the previous run's answer.
+        var succeeded = await host.SubAgents.SpawnAsync(
+            "Scout",
+            "Read src/App.cs",
+            resumeId: null,
+            context,
+            new Sink(),
+            root.Id,
+            TestContext.Current.CancellationToken);
+        Assert.False(succeeded.IsError);
+        Assert.Equal("previous turn answer", succeeded.Text);
+
+        var resumedFailure = await host.SubAgents.SpawnAsync(
+            "Scout",
+            "Follow up on src/App.cs",
+            resumeId: succeeded.AgentId,
+            context,
+            new Sink(),
+            root.Id,
+            TestContext.Current.CancellationToken);
+        Assert.True(resumedFailure.IsError);
+        Assert.Equal($"Sub-agent '{succeeded.AgentId}' failed: upstream down", resumedFailure.Text);
+        Assert.DoesNotContain("previous turn answer", resumedFailure.Text, StringComparison.Ordinal);
+
+        static async IAsyncEnumerable<ChatStreamEvent> PartialThenFail(string first, string second, string error)
+        {
+            await Task.CompletedTask;
+            yield return new TextDelta(first);
+            yield return new TextDelta(second);
+            throw new ProviderException(error, retryable: false);
+        }
+
+        static async IAsyncEnumerable<ChatStreamEvent> CompleteAnswer(string text)
+        {
+            await Task.CompletedTask;
+            yield return new TextDelta(text);
+            yield return new MessageCompleted(ChatMessage.Assistant(text), TokenUsage.Empty, StopReason.EndTurn);
+        }
+
+        static IAsyncEnumerable<ChatStreamEvent> FailImmediately(string error) =>
+            new ThrowingStream(new ProviderException(error, retryable: false));
+    }
+
+    private sealed class ThrowingStream(Exception error) : IAsyncEnumerable<ChatStreamEvent>
+    {
+        public IAsyncEnumerator<ChatStreamEvent> GetAsyncEnumerator(CancellationToken cancellationToken = default) =>
+            new ThrowingEnumerator(error);
+
+        private sealed class ThrowingEnumerator(Exception error) : IAsyncEnumerator<ChatStreamEvent>
+        {
+            public ChatStreamEvent Current => throw error;
+
+            public ValueTask<bool> MoveNextAsync() => ValueTask.FromException<bool>(error);
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class StreamingOutcomeProvider(Func<ChatRequest, CancellationToken, IAsyncEnumerable<ChatStreamEvent>> stream) : IChatProvider
+    {
+        public string Id => "streaming-outcome";
+
+        public IAsyncEnumerable<ChatStreamEvent> StreamAsync(ChatRequest request, CancellationToken ct) => stream(request, ct);
+    }
+
     private sealed class StubStopReadTool(Action onInvoke) : ITool
     {
         public ToolDefinition Definition { get; } = new("read", "read", """{"type":"object","properties":{}}""");

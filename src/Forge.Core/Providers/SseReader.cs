@@ -44,6 +44,8 @@ public sealed class SseReader
         _data = new ArrayBufferWriter<byte>(512);
     }
 
+    internal Stream BaseStream => _stream;
+
     public async ValueTask<SseEvent?> ReadAsync(CancellationToken ct)
     {
         var evt = await ReadUtf8Async(ct).ConfigureAwait(false);
