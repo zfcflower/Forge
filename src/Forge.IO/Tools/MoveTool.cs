@@ -102,6 +102,7 @@ public sealed class MoveTool() : ToolBase("move", Description, Schema, ToolSideE
             foreach (var (source, target) in pairs)
             {
                 ct.ThrowIfCancellationRequested();
+                WorkspaceSeed.EnsureContextIgnoreForPath(root, target);
                 if (Path.GetDirectoryName(target) is { Length: > 0 } parent)
                 {
                     Directory.CreateDirectory(parent);

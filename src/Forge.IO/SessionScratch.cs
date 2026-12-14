@@ -1,3 +1,6 @@
+using Forge.Abstractions;
+using Forge.IO.Paths;
+
 namespace Forge.IO;
 
 /// <summary>
@@ -24,7 +27,19 @@ public static class SessionScratch
 
         try
         {
-            Directory.CreateDirectory(directory);
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+            var scratchParent = Path.GetDirectoryName(full);
+            var contextDir = scratchParent is not null ? Path.GetDirectoryName(scratchParent) : null;
+            var forgeDir = contextDir is not null ? Path.GetDirectoryName(contextDir) : null;
+            var workspaceRoot = forgeDir is not null ? Path.GetDirectoryName(forgeDir) : null;
+            if (workspaceRoot is not null
+                && string.Equals(Path.GetFileName(scratchParent), WorkspaceLayout.ScratchFolder, WorkspacePath.Comparison)
+                && string.Equals(contextDir, WorkspaceLayout.ContextPath(workspaceRoot), WorkspacePath.Comparison))
+            {
+                WorkspaceSeed.EnsureContextIgnore(workspaceRoot);
+            }
+
+            Directory.CreateDirectory(full);
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException

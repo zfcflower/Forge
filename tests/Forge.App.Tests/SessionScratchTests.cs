@@ -157,4 +157,16 @@ public sealed class SessionScratchTests : IDisposable
         Assert.True(SessionScratch.Remove(scratch));
         Assert.False(SessionScratch.Ensure(null));
     }
+
+    [Fact]
+    public void Ensuring_session_scratch_lazily_creates_context_gitignore_without_empty_artifact_folders()
+    {
+        var scratch = Scratch("session-lazy");
+
+        Assert.True(SessionScratch.Ensure(scratch));
+        Assert.True(Directory.Exists(scratch));
+        Assert.Equal("*\n", File.ReadAllText(Path.Combine(WorkspaceLayout.ContextPath(workspace), WorkspaceLayout.IgnoreFileName)));
+        Assert.False(Directory.Exists(Path.Combine(WorkspaceLayout.ContextPath(workspace), WorkspaceLayout.ReportsFolder)));
+        Assert.False(Directory.Exists(Path.Combine(WorkspaceLayout.ContextPath(workspace), WorkspaceLayout.AttachmentsFolder)));
+    }
 }

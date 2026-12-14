@@ -100,6 +100,11 @@ internal static class AttachmentFiles
                 return null;
             }
 
+            if (inWorkspace)
+            {
+                Forge.IO.WorkspaceSeed.EnsureContextIgnore(workspaceRoot);
+            }
+
             Directory.CreateDirectory(folder);
             if (!inWorkspace)
             {

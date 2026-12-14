@@ -101,6 +101,7 @@ public sealed class CopyTool() : ToolBase("copy", Description, Schema, ToolSideE
             foreach (var (source, target) in pairs)
             {
                 ct.ThrowIfCancellationRequested();
+                WorkspaceSeed.EnsureContextIgnoreForPath(root, target);
                 if (Directory.Exists(source))
                 {
                     var part = FileOps.CopyTree(source, target, overwrite, ct);

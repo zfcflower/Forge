@@ -626,4 +626,32 @@ public sealed class ShellPolicyTests : IDisposable
         Assert.False(after.IsError, after.Content);
         Assert.DoesNotContain(runner.Requests, request => request.Arguments.Contains("queued"));
     }
+
+    [Theory]
+    [InlineData("git status --porcelain --ignored")]
+    [InlineData("git status --ignored=matching")]
+    [InlineData("git config --get core.excludesfile; echo \"---\"; Get-Content .git/info/exclude")]
+    public async Task Commands_not_covered_by_a_single_built_in_tool_emit_no_prefer_note(string command)
+    {
+        var (result, runner) = await RunAsync(command, RootTools);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Single(runner.Requests);
+        Assert.DoesNotContain("prefer ", result.Content, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Get-ChildItem -Force -Recurse -Filter .gitignore -Depth 3", "get-childitem", "find")]
+    [InlineData("ls -laR", "ls", "find")]
+    [InlineData("ls -Recurse", "ls", "find")]
+    [InlineData("ls -r", "ls", "ls")]
+    [InlineData("Get-Content .gitignore", "get-content", "read")]
+    public async Task Recursive_listing_nudges_to_find_and_standalone_read_still_nudges_to_read(string command, string what, string owner)
+    {
+        var (result, runner) = await RunAsync(command, RootTools);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Single(runner.Requests);
+        Assert.Contains($"note: '{what}' is the {owner} tool's job; prefer {owner} next time", result.Content, StringComparison.Ordinal);
+    }
 }

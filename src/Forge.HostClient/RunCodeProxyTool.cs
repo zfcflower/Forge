@@ -304,17 +304,13 @@ internal static class RunCodeDescription
 {
     private static readonly (string Form, string Meaning)[] Surface =
     [
-        ("""await Tools.Call(new ReadRequest("a.cs", offset: 1, limit: 50))""", "strongly-typed non-throwing call returning ToolResult<string> (IsSuccess, Value, Error); parameter names/types checked at compile time and validated locally with zero allocation (also EditRequest, WriteRequest, GrepRequest, FindRequest, LsRequest, CopyRequest, MoveRequest, DeleteRequest, ShellRequest, RepoMapRequest, WebFetchRequest, WebSearchRequest, GitStatusRequest, GitLogRequest, GitFetchRequest, FileOutlineRequest, FindSymbolRequest, HoverRequest, GotoDefinitionRequest, FindReferencesRequest, SpecGetRequest, SpecGraphRequest, SpecValidateRequest)"),
-        ("""await Tools.WhenAll(calls)""", "await a batch of Tools.Call / Tools.TryCall tasks in parallel without throwing on individual failures"),
-        ("""await Tools.TryCall("name", new { arg = 1 })""", "non-throwing dynamic call returning ToolResult<string> (or TryCall<T>); use for MCP/plugin tools when partial failures are handled inline"),
-        ("""await Tools.Call("name", new { arg = 1 })""", "the tool's own text back; throws ToolCallException when the call fails or is denied"),
-        ("""await Tools.Call<T>("name", new { arg = 1 })""", "the result deserialized into T"),
-        ("await Edit(path, oldString, newString)", "a held tool as one line (`Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`RepoMap`/`WebFetch`/`WebSearch`/`GitStatus`/`GitLog`/`GitFetch`/`FileOutline`/`FindSymbol`/`Hover`/`GotoDefinition`/`FindReferences`/`SpecGet`/`SpecGraph`/`SpecValidate`), returning the tool's own text as a `string` - no result object, so no `.Content` to read: the tool's own schema argument names, positional and in schema order; `Copy`/`Move`/`Delete` accept a single path or `string[]`/`List<string>`"),
-        ("Tools.List()", "the names this script may call"),
-        ("""Tools.Describe("name")""", "one tool's side effect, description and schema, synchronous; the name is the one `Tools.List()` printed and the arguments are that schema's own property names - read them from the schema, never assume a casing"),
-        ("Tools.Json<T>(jsonText)", "parse JSON text into T"),
-        ("Log(value)", "one output block: a header naming it, then the value"),
-        ("Cancellation", "cancelled when the run times out; call ThrowIfCancellationRequested() in long loops"),
+        ("""await Tools.Call(new ReadRequest("a.cs", offset: 1, limit: 50))""", "typed non-throwing call returning ToolResult<string> (IsSuccess, Value, Error); `<Tool>Request` structs exist for all 24 built-ins below"),
+        ("await Tools.WhenAll(calls)", "run Tools.Call/TryCall tasks in parallel without throwing on individual failures"),
+        ("""await Tools.TryCall("name", new { arg = 1 })""", "dynamic non-throwing ToolResult<string> (or TryCall<T>) for MCP/plugin tools"),
+        ("""await Tools.Call("name", new { arg = 1 })""", "dynamic call returning text (or Call<T>); throws ToolCallException on failure/denial"),
+        ("await Edit(path, oldString, newString)", "one-line helpers (`Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`RepoMap`/`WebFetch`/`WebSearch`/`GitStatus`/`GitLog`/`GitFetch`/`FileOutline`/`FindSymbol`/`Hover`/`GotoDefinition`/`FindReferences`/`SpecGet`/`SpecGraph`/`SpecValidate`) taking schema args in schema order and returning `string` directly (`Copy`/`Move`/`Delete` accept one path or `string[]`/`List<string>`)"),
+        ("""Tools.List() / Tools.Describe("name") / Tools.Json<T>(s)""", "inspect callable tools/schemas (use exact schema property names, never assume a casing) and parse JSON"),
+        ("Log(value) / Cancellation.ThrowIfCancellationRequested()", "emit `[--- log N ... ---]` (capped sequence preview; do not also `return` it) and cooperate with timeout"),
     ];
 
     /// <summary>Tools a script can never call, whatever the agent holds: the harness's own tools - the session, the agent
@@ -327,32 +323,22 @@ internal static class RunCodeDescription
         "subagent_steer", "subagent_followup", "subagent_stop", "message_session",
     ];
 
-    private static readonly int SurfaceWidth = WidestForm() + 2;
-
     public static string Build(RunCodeProxyOptions options, CodeExecutionOptions execution)
     {
         ArgumentNullException.ThrowIfNull(execution);
-        var text = new StringBuilder(2048);
-        text.Append("Run one C# script in an isolated process and return its final value once.\n\n");
-        text.Append("When to use & placement:\n")
-            .Append("- Use `run_code` for dependent multi-call chains (search → read hits → edit → build), cross-file aggregations, parallel fan-outs, or script-only tools (`web_search`, `git_fetch`, MCP, and plugin tools). Return only what decides the next step (with `path:line`).\n")
-            .Append("- Keep single isolated calls direct for always-direct tools: file/shell tools, `repo_map`, code-intelligence tools (`file_outline`/`find_symbol`/`hover`/`goto_definition`/`find_references`), `spec_*`, `web_fetch`, `git_status`, and `git_log`.\n")
-            .Append("- Standalone machine work (bulk rewrites, data conversion, Roslyn): `Write` `.forge/context/_work/scripts/<name>.cs` starting with `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, then `return await Shell(\"dotnet run --file <path>\")` (skill `csharp-file-apps`).\n")
-            .Append("- Sandbox: scripts see only `Tools.List()` and have no direct filesystem, process, or network APIs; every inner tool call is approval-checked like a direct call.\n\n");
-        text.Append("Script surface:\n");
+        var text = new StringBuilder(1536);
+        text.Append("Run one C# script (C# 15 / .NET 11) in an isolated process and return its final value.\n\n")
+            .Append("Use for multi-call chains, cross-file aggregations, parallel fan-outs, or script-only tools (`web_search`, `git_fetch`, MCP, plugins); keep single direct tool calls direct. ")
+            .Append("For standalone file apps, `Write` `.forge/context/_work/scripts/<name>.cs` with `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, then `return await Shell(\"dotnet run --file <path>\")` (skill `csharp-file-apps`). ")
+            .Append("Sandbox blocks direct file/network/process/reflection/`Environment`/`Console`/`Thread`/unsafe/`#r`/`#load` APIs; scripts see `Tools.List()` with per-call approval.\n\n")
+            .Append("Script surface (top-level `await`/`var`/`return`; last expression is result):\n");
         foreach (var (form, meaning) in Surface)
         {
-            text.Append("  ").Append(form.PadRight(SurfaceWidth)).Append(meaning).Append('\n');
+            text.Append("- `").Append(form).Append("`: ").Append(meaning).Append('\n');
         }
 
-        text.Append("  Top-level `await`/`var`/`return` work; the last expression or `return` is the value. Built-in script helpers (`Read`..`SpecValidate`) match their tool's schema arguments verbatim in schema order (optional ones omitted) and return `string` directly (no `.Content`). MCP/plugin tools use `Tools.Call`/`Tools.TryCall` with the exact property names from `Tools.Describe`.\n\n");
-        text.Append("Parallelism:\n")
-            .Append("- Start independent calls before awaiting (`await Tools.WhenAll(...)` with `*Request` for fault-tolerant batches, or `Task.WhenAll(...)` for throwing helpers). `await` inside `foreach` runs serially.\n")
-            .Append("- `Task.WhenAll` waits for all tasks and throws the first failure; read surviving tasks via `IsCompletedSuccessfully`. Keep data-dependent chains serial. Calls past the concurrency limit queue; `Shell` commands serialize per workspace.\n\n");
-        text.Append("Runtime:\n")
-            .Append("- C# 15 on .NET 11: LINQ, collections, `System.Collections.Concurrent`, `Task.Run`/`Task.WhenAll`, `System.Text.Json`, `Regex`, `Path`/`Uri`, plus top-level `record`/`class`/`struct`/`interface`/`enum`/`delegate`, tuples, and anonymous types.\n")
-            .Append("- Blocked at compile time: file/network/process APIs, reflection, `Environment`/`AppContext`/`AppDomain`, assembly loading, `Console`, `Thread`/`ThreadPool`/`TaskFactory`, P/Invoke, `unsafe`, `#r`/`#load`.\n\n");
-        text.Append("Limits: timeout default ")
+        text.Append("\nConcurrency & runtime: start independent calls before `await Tools.WhenAll(...)` / `Task.WhenAll(...)` (`await` in `foreach` is serial; `Shell` serializes per workspace). Supports LINQ, collections, `System.Text.Json`, `Regex`, `Path`/`Uri`, and local types.\n\n")
+            .Append("Limits: timeout default ")
             .Append(Seconds(options.DefaultTimeout))
             .Append(" s / max ")
             .Append(Seconds(options.MaxTimeout))
@@ -360,27 +346,11 @@ internal static class RunCodeDescription
             .Append(execution.MaxConcurrentToolCalls.ToString(CultureInfo.InvariantCulture))
             .Append(" concurrent inner calls; inner results cut at ")
             .Append(execution.MaxInnerResultChars.ToString(CultureInfo.InvariantCulture))
-            .Append(" chars (direct `read`/`grep` stay in the session budget); script output (including `Log`) spills to an artifact past the session budget and is hard-capped at ")
+            .Append(" chars; script output spills past session budget and caps at ")
             .Append(execution.MaxResultChars.ToString(CultureInfo.InvariantCulture))
-            .Append(" chars (`read_artifact` reads the rest).\n\n");
-        text.Append("Output & `Log`:\n")
-            .Append("- Returned value appears under `[--- result ---]` (omitted when void/`null`). Each `Log(x)` emits `[--- log N · call #k: <tool> <subject> ---]` (for a tool result) or `[--- log N · expression: <expr> ---]`; sequences cap at a fixed item count (`first N items · more not read`), so log counts or `Take(n)`. Do not both `Log` and `return` the same call.\n\n");
-        text.Append("Errors, ledger & boundaries:\n")
-            .Append("- Compile or unhandled runtime errors abort the script (preserving prior `Log` blocks); failed/denied inner calls throw `ToolCallException` (or return `IsSuccess == false` via `*Request`/`TryCall`).\n")
-            .Append("- Runs that invoke tools append `[--- calls N total ... ---]` (failures first, up to 50 lines) and `[--- changed N files ---]` if the tree changed. Cannot nest inside another script or plugin callback.\n")
-            .Append("- Never callable from a script: harness tools (session, agent tree, code mode, retrieval), `mcp_tool_search`, `git_diff`, git write tools, review-comment tools, and extension authoring tools.\n");
+            .Append(" chars (`read_artifact`).\n\n")
+            .Append("Errors & boundaries: tool runs append `[--- calls N total ... ---]` and `[--- changed N files ---]` when applicable; cannot nest; excludes harness, `mcp_tool_search`, `git_diff`, git write, review-comment, and extension-authoring tools.\n");
         return text.ToString();
-    }
-
-    private static int WidestForm()
-    {
-        var widest = 0;
-        foreach (var (form, _) in Surface)
-        {
-            widest = Math.Max(widest, form.Length);
-        }
-
-        return widest;
     }
 
     private static string Seconds(TimeSpan value) =>

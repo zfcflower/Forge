@@ -1981,17 +1981,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // restarted session can hand its task to the child that already did it (forge-core "子 Agent 复用").
         await RestoreSubAgentsOnceAsync(built).ConfigureAwait(false);
 
-        // Once per runtime: the artifacts tree the prompt tells the model to write into (forge-core "Artifacts") and this
-        // session's own scratch folder, which `shell` hands its children as their temp root. Best effort on purpose - a
-        // read-only checkout must not fail a session over a folder it can also do without, and the write that needed it
-        // reports its own failure.
-        if (!seededArtifacts)
-        {
-            seededArtifacts = true;
-            WorkspaceSeed.EnsureArtifacts(Session.WorkspacePath);
-            SessionScratch.Ensure(ScratchDirectory);
-        }
-
         return (built, agent);
     }
 
@@ -2031,9 +2020,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             return (host, root);
         }
     }
-
-    /// <summary>Whether this runtime already offered the workspace its artifacts folder (one attempt per runtime).</summary>
-    private bool seededArtifacts;
 
     /// <summary>
     /// The scratch folder this session's <c>shell</c> children write their temporary files into
@@ -2422,7 +2408,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
     }
 
-    /// <summary>True when the workspace has at least one spec file with an id. Only asked when the orchestration is off.</summary>
+    /// <summary>True when the workspace has at least one spec file with an id.</summary>
     private static bool WorkspaceHasSpecs(string workspacePath)
     {
         if (string.IsNullOrWhiteSpace(workspacePath) || !Directory.Exists(workspacePath))
@@ -2508,7 +2494,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         var breakdown = OrchestrationPrompt.Describe(skills.RootSkills);
         orchestration = breakdown.Text;
         Volatile.Write(ref orchestrationBreakdown, orchestration.Length > 0 ? breakdown : OrchestrationBreakdown.Empty);
-        specToolsOn = orchestration.Length > 0 || WorkspaceHasSpecs(Session.WorkspacePath);
+        specToolsOn = WorkspaceHasSpecs(Session.WorkspacePath);
         gitToolsOn = !IsGeneralSession();
         var compaction = services.CurrentCompaction();
         var defaults = new AgentOptions();
