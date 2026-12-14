@@ -90,8 +90,8 @@ public sealed class ChangedRowMenuTests
         Assert.Equal(
             [
                 ChangedRowMenu.OpenInNewTabId, ChangedRowMenu.CopyRelativePathId,
-                "changed-menu-pick-viewed", "changed-menu-pick-unviewed",
-                "changed-menu-commit", "changed-menu-stash", "changed-menu-discard",
+                ChangedRowMenu.PickViewedId, ChangedRowMenu.PickUnviewedId,
+                ChangedRowMenu.CommitId, ChangedRowMenu.StashId, ChangedRowMenu.DiscardId,
             ],
             Ids(Build(row, tree, sync)));
     }
