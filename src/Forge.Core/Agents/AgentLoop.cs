@@ -167,7 +167,6 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             instance.TurnNote = null;
             instance.ReceiptTurn = false;
             instance.ClearAnsweredSessions();
-            instance.ClearTurnPins();
         }
     }
 
@@ -383,8 +382,14 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
                 if (calls.Length == 0)
                 {
-                    if (await ContinueWithControlAsync(instance, control, sink, ct).ConfigureAwait(false))
+                    var continuation = await ContinueWithControlAsync(instance, control, sink, ct).ConfigureAwait(false);
+                    if (continuation != ControlContinuation.None)
                     {
+                        if (continuation == ControlContinuation.FollowedUp && !string.IsNullOrWhiteSpace(answerText))
+                        {
+                            instance.RecordFollowUpSegment(answerText);
+                        }
+
                         askUserDiscussionAwaiting = false;
                         askUserDeclinedAwaiting = false;
                         planApprovalAwaiting = false;
@@ -416,8 +421,10 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                             retryable: true);
                     }
 
+                    var finalText = instance.FinalizeFollowUpText(answerText);
+
                     // The reply the model ended on is what the ledger keeps, exactly as the user saw it.
-                    instance.LastReplyChars = answerText.Trim().Length;
+                    instance.LastReplyChars = finalText.Trim().Length;
                     settledReplyChars = true;
                     var settleStatus =
                         askUserDiscussionAwaiting || askUserDeclinedAwaiting || planApprovalAwaiting || EndsWithQuestion(answerText)
@@ -425,12 +432,12 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                             : TurnLedgerStatus.Settled;
                     if (ledger is not null)
                     {
-                        await SettleLedgerAsync(ledger, instance, tools, answerText, lastSeq, settleStatus, CancellationToken.None)
+                        await SettleLedgerAsync(ledger, instance, tools, finalText, lastSeq, settleStatus, CancellationToken.None)
                             .ConfigureAwait(false);
                     }
 
                     sink.Emit(new AgentTurnCompleted(instance.Id, instance.Usage, stop, instance.StreamElapsed, turnStartedAt, DateTimeOffset.UtcNow, lastSeq));
-                    return new AgentRunResult(answerText, instance.Usage, stop);
+                    return new AgentRunResult(finalText, instance.Usage, stop);
                 }
 
                 var execution = await ExecuteToolsAsync(instance, tools, calls, control, repeats, sink, lastSeq, ct).ConfigureAwait(false);
@@ -528,7 +535,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 {
                     // A queued instruction is the user asking for something else: deliver it and keep going rather than
                     // stopping on top of it. Stopping is what is left when nobody has anything to add.
-                    if (await ContinueWithControlAsync(instance, control, sink, ct).ConfigureAwait(false))
+                    if (await ContinueWithControlAsync(instance, control, sink, ct).ConfigureAwait(false) != ControlContinuation.None)
                     {
                         noEvidenceTurns = 0;
                         askUserDiscussionAwaiting = false;
@@ -614,11 +621,18 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         return await slots.AcquireAsync(ct).ConfigureAwait(false);
     }
 
+    private enum ControlContinuation
+    {
+        None,
+        Steered,
+        FollowedUp,
+    }
+
     /// <summary>
     /// The child would otherwise finish. A pending steer is delivered first (nothing was left to skip), then the
     /// follow-ups the user queued; either one keeps the loop going instead of ending the run.
     /// </summary>
-    private async ValueTask<bool> ContinueWithControlAsync(
+    private async ValueTask<ControlContinuation> ContinueWithControlAsync(
         AgentInstance instance,
         SubAgentRun? control,
         IAgentEventSink sink,
@@ -626,14 +640,14 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     {
         if (control is null)
         {
-            return false;
+            return ControlContinuation.None;
         }
 
         if (control.TakeSteering() is { } redirected)
         {
             sink.Emit(new AgentSubAgentSteered(instance.Id, redirected, 0, DateTimeOffset.UtcNow));
             await PersistAsync(instance, ChatMessage.User(redirected), null, ct).ConfigureAwait(false);
-            return true;
+            return ControlContinuation.Steered;
         }
 
         if (control.TakeFollowUps() is { } followUps)
@@ -643,10 +657,10 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 await PersistAsync(instance, ChatMessage.User(followUp), null, ct).ConfigureAwait(false);
             }
 
-            return true;
+            return ControlContinuation.FollowedUp;
         }
 
-        return false;
+        return ControlContinuation.None;
     }
 
     /// <summary>
@@ -981,8 +995,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
     /// <summary>
     /// The trailing text of one request: whatever the host adds for that agent id, plus the lightweight turn meter (on long
-    /// or high-utilization turns) and any turn-scoped pinned notes. Nothing here is stored or written to history: the tail
-    /// rides one request behind <see cref="ContextCarrier"/> and is gone.
+    /// or high-utilization turns). Nothing here is stored or written to history: the tail rides one request behind
+    /// <see cref="ContextCarrier"/> and is gone.
     /// </summary>
     private string DynamicText(
         AgentInstance instance,
@@ -994,62 +1008,26 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     {
         var hostText = services.DynamicContext?.Invoke(instance.Id);
         var meterText = TurnMeter(instance, tools, step, meterStartedAt, elisions, measuredContext);
-        var pinsText = instance.TryTurnPins is { HasNotes: true } pins ? pins.RenderDynamicBlock() : null;
 
         var hasHost = !string.IsNullOrEmpty(hostText);
         var hasMeter = !string.IsNullOrEmpty(meterText);
-        var hasPins = !string.IsNullOrEmpty(pinsText);
 
-        if (!hasHost && !hasMeter && !hasPins)
+        if (!hasHost && !hasMeter)
         {
             return string.Empty;
         }
 
-        if (hasHost && !hasMeter && !hasPins)
+        if (hasHost && !hasMeter)
         {
             return hostText!;
         }
 
-        if (!hasHost && hasMeter && !hasPins)
+        if (!hasHost)
         {
             return meterText!;
         }
 
-        if (!hasHost && !hasMeter && hasPins)
-        {
-            return pinsText!;
-        }
-
-        var builder = new StringBuilder(
-            (hasHost ? hostText!.Length + 1 : 0)
-            + (hasMeter ? meterText!.Length + 1 : 0)
-            + (hasPins ? pinsText!.Length : 0));
-        if (hasHost)
-        {
-            builder.Append(hostText);
-        }
-
-        if (hasMeter)
-        {
-            if (builder.Length > 0)
-            {
-                builder.Append('\n');
-            }
-
-            builder.Append(meterText);
-        }
-
-        if (hasPins)
-        {
-            if (builder.Length > 0)
-            {
-                builder.Append('\n');
-            }
-
-            builder.Append(pinsText);
-        }
-
-        return builder.ToString();
+        return string.Concat(hostText, "\n", meterText);
     }
 
     private string? TurnMeter(
@@ -1594,12 +1572,11 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // is the turn in flight (or the cut-off one the open tail carries). However many steps that takes, the card gets one
         // notice per request: the size before and after.
         var after = await FoldAsync(instance, current, policy.KeepRecentTurns, hasInFlightTurn: true, ct).ConfigureAwait(false);
-        var pinned = instance.TryTurnPins?.SnapshotExemptSeqs();
         int? shrunk = null;
         var elidedItems = 0;
         if (after >= line)
         {
-            (shrunk, elidedItems) = ShrinkTurnUnder(instance, toolTokens, after, line, pinned);
+            (shrunk, elidedItems) = ShrinkTurnUnder(instance, toolTokens, after, line);
         }
 
         var size = shrunk ?? after;
@@ -1645,7 +1622,6 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         int toolTokens,
         int size,
         int? line,
-        IReadOnlySet<long>? pinnedSeqs,
         bool protectAskUser = true)
     {
         int? moved = null;
@@ -1654,7 +1630,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         {
             foreach (var step in ElisionSteps)
             {
-                if (ShrinkTurn(instance, toolTokens, keep, step, pinnedSeqs, protectAskUser, out var stepItems) is { } shrunk)
+                if (ShrinkTurn(instance, toolTokens, keep, step, protectAskUser, out var stepItems) is { } shrunk)
                 {
                     moved = shrunk;
                     elidedItems += stepItems;
@@ -1793,7 +1769,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             }
             else
             {
-                tail = TurnResultElision.Restore(tail, collapsed, out var reconciled, instance.TryTurnPins?.SnapshotExemptSeqs());
+                tail = TurnResultElision.Restore(tail, collapsed, out var reconciled);
                 instance.Collapsed = reconciled;
             }
         }
@@ -2029,22 +2005,21 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // The fold alone may already fit the stated window; otherwise the turn shrinks. Every move makes the request smaller, so
         // a smaller size is what says the resend is a different request.
         var after = await FoldAsync(instance, before, keepRecentTurns: 1, hasInFlightTurn: true, ct).ConfigureAwait(false);
-        var pinned = instance.TryTurnPins?.SnapshotExemptSeqs();
         int? shrunk = null;
         var elidedItems = 0;
         if (line is null || after >= line)
         {
-            (shrunk, elidedItems) = ShrinkTurnUnder(instance, toolTokens, after, line, pinned);
+            (shrunk, elidedItems) = ShrinkTurnUnder(instance, toolTokens, after, line);
         }
 
         var size = shrunk ?? after;
         // Hard overflow fallback: when the refusal stated no window (line is null, so we must shrink as far as possible) or
-        // honoring pinned seqs / protected ask_user exchanges still did not fit the stated line (or moved nothing), drop all
-        // protections so nothing can lock the session into an unrecoverable 413.
-        if ((pinned is { Count: > 0 } || TurnResultElision.HasProtectedExchange(instance.Messages, instance.ManagedCount))
+        // honoring protected ask_user exchanges still did not fit the stated line (or moved nothing), drop protection so
+        // nothing can lock the session into an unrecoverable 413.
+        if (TurnResultElision.HasProtectedExchange(instance.Messages, instance.ManagedCount)
             && (line is null || size >= before || size >= line))
         {
-            var (forced, forcedItems) = ShrinkTurnUnder(instance, toolTokens, size, line, pinnedSeqs: null, protectAskUser: false);
+            var (forced, forcedItems) = ShrinkTurnUnder(instance, toolTokens, size, line, protectAskUser: false);
             if (forced is { } forcedSize)
             {
                 shrunk = forcedSize;
@@ -2073,14 +2048,13 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         int toolTokens,
         int keep,
         ElisionStep step,
-        IReadOnlySet<long>? pinnedSeqs,
         bool protectAskUser,
         out int elidedCount)
     {
         List<AgentMessage>? replaced;
         if (step == ElisionStep.Collapse)
         {
-            replaced = TurnResultElision.Collapse(instance.Messages, instance.ManagedCount, keep, instance.Collapsed, out var range, out elidedCount, pinnedSeqs, protectAskUser);
+            replaced = TurnResultElision.Collapse(instance.Messages, instance.ManagedCount, keep, instance.Collapsed, out var range, out elidedCount, protectAskUser);
             if (replaced is not null)
             {
                 instance.Collapsed = range;
@@ -2088,11 +2062,11 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         }
         else if (step == ElisionStep.Stale)
         {
-            replaced = TurnResultElision.ApplyStale(instance.Messages, instance.ManagedCount, keep, out elidedCount, pinnedSeqs);
+            replaced = TurnResultElision.ApplyStale(instance.Messages, instance.ManagedCount, keep, out elidedCount);
         }
         else
         {
-            replaced = TurnResultElision.Apply(instance.Messages, instance.ManagedCount, keep, out elidedCount, pinnedSeqs, protectAskUser);
+            replaced = TurnResultElision.Apply(instance.Messages, instance.ManagedCount, keep, out elidedCount, protectAskUser);
         }
 
         if (replaced is null)

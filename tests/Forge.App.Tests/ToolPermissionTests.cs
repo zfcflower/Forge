@@ -876,14 +876,56 @@ public sealed class ToolPermissionTests : IDisposable
         await fallback.LoadAsync(TestContext.Current.CancellationToken);
         Assert.Equal(AppPreferences.DefaultToolsPermission, fallback.Current.ToolsPermission);
     }
-    /// <summary>An authoring seam that does nothing: the tests above read the tool's per-call answers, never a decision.</summary>
-    private sealed class SilentAuthoring : IExtensionAuthoring
+
+    [Fact]
+    public async Task Extension_stage_formats_outcomes_without_duplicating_standard_confirmation_text()
+    {
+        const string StageArgs =
+            """{"extensionId":"smoke","version":"0.0.1","kind":"workflow","files":{"workflow.json":"{\"version\":1,\"steps\":[]}"},"tool":{"name":"forge_smoke_ping","description":"ping","inputSchema":{"type":"object"}}}""";
+
+        var approvedTool = new ExtensionSubmitTool(
+            new SilentAuthoring(_ => new ExtensionSubmitResult(ExtensionSubmitOutcome.Approved, string.Empty, ["forge_smoke_ping"])));
+        var approved = await approvedTool.InvokeAsync(
+            new ToolCall("approve", ExtensionToolNames.Stage, StageArgs),
+            new ToolContext("root", workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(approved.IsError, approved.Content);
+        Assert.Equal(
+            "Approved: extension 'smoke' version '0.0.1' is live and registered 'forge_smoke_ping'. Its tools can be called from your next model request.",
+            approved.Content);
+
+        var rejectedTool = new ExtensionSubmitTool(
+            new SilentAuthoring(_ => new ExtensionSubmitResult(ExtensionSubmitOutcome.Rejected, string.Empty, [])));
+        var rejected = await rejectedTool.InvokeAsync(
+            new ToolCall("reject", ExtensionToolNames.Stage, StageArgs),
+            new ToolContext("root", workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(rejected.IsError, rejected.Content);
+        Assert.Equal(
+            "The user rejected extension 'smoke' version '0.0.1'. The draft was discarded and any live version is unchanged. Do not resend the same draft: ask the user what to change first.",
+            rejected.Content);
+
+        var detailTool = new ExtensionSubmitTool(
+            new SilentAuthoring(_ => new ExtensionSubmitResult(ExtensionSubmitOutcome.Rejected, "discard warning", [])));
+        var withDetail = await detailTool.InvokeAsync(
+            new ToolCall("reject-detail", ExtensionToolNames.Stage, StageArgs),
+            new ToolContext("root", workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(withDetail.IsError, withDetail.Content);
+        Assert.EndsWith("\ndiscard warning", withDetail.Content, StringComparison.Ordinal);
+    }
+
+    /// <summary>An authoring seam that does nothing by default; tests needing outcomes inject a handler.</summary>
+    private sealed class SilentAuthoring(Func<ExtensionDraft, ExtensionSubmitResult>? submit = null) : IExtensionAuthoring
     {
         public Task<IReadOnlyList<ExtensionSummary>> ListAsync(CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<ExtensionSummary>>([]);
 
         public Task<ExtensionSubmitResult> SubmitAsync(ExtensionDraft draft, ToolContext context, CancellationToken ct) =>
-            throw new NotSupportedException();
+            submit is not null ? Task.FromResult(submit(draft)) : throw new NotSupportedException();
 
         public Task<string> DisableAsync(string id, string version, CancellationToken ct) => Task.FromResult("disabled");
 

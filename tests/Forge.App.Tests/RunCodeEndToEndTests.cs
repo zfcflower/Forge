@@ -431,6 +431,54 @@ public sealed class RunCodeEndToEndTests : IDisposable
         }
     }
 
+    // forge-extension-host/R3
+    [Fact]
+    public async Task Real_extension_host_deletes_live_workflow_extension_concurrently_with_status_queries()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = CreateRealHostClient("delete-lock");
+        await client.StartAsync(ct);
+        try
+        {
+            var staged = await client.StageExtensionAsync(
+                new Sdk.ExtensionStageRequest(
+                    "forge-smoke-ping",
+                    "0.0.1",
+                    Sdk.ExtensionKinds.Workflow,
+                    new Dictionary<string, string>(StringComparer.Ordinal) { ["workflow.json"] = """{"version":1,"steps":[]}""" },
+                    [],
+                    [],
+                    new Sdk.ExtensionToolSpec("forge_smoke_ping", "Ping smoke tool", """{"type":"object","properties":{}}""")),
+                ct);
+            Assert.Empty(staged.Diagnostics);
+
+            await client.CommitExtensionAsync(
+                new Sdk.ExtensionCommitRequest(staged.PluginId, staged.SourceHash, staged.DependencyHash, staged.SdkVersion),
+                ct);
+
+            // Hammer plugins.status concurrently while deleting to verify no manifest.json sharing lock blocks deletion on Windows.
+            var statusTask = Task.Run(async () =>
+            {
+                for (var i = 0; i < 10; i++)
+                {
+                    await client.GetPluginStatusesAsync(ct);
+                }
+            }, ct);
+            var deleteTask = client.DeletePluginAsync("forge-smoke-ping", "0.0.1", ct);
+            await Task.WhenAll(statusTask, deleteTask);
+
+            var remaining = await client.GetPluginStatusesAsync(ct);
+            Assert.DoesNotContain(remaining, item => item.PluginId == "forge-smoke-ping");
+
+            await client.StopAsync(ct);
+            Assert.Equal(0, client.HostExitCode);
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+    }
+
     private ExtensionHostClient CreateRealHostClient(string label)
     {
         var repository = FindRepositoryRoot();

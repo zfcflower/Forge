@@ -236,13 +236,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// holds without a lock. The window never reopens, so the counter never has to be reset.</summary>
     private int namingRequests;
 
-    /// <summary>
-    /// Naming nudges already sent to each model-spawned child this tab hosts, by child session id. A child runs under this tab's
-    /// runtime rather than its own view, so its budget is kept beside the root's instead of in its own (there is none) - and it is
-    /// per child, because two children running at once must not spend one counter.
-    /// </summary>
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> childNamingRequests = new(StringComparer.Ordinal);
-
     /// <summary>The card of the turn now running (or just ended). The root's usage lands on the card the turn used, not on
     /// whatever <c>Transcript.Current</c> happens to be when the coalescer's Background flush arrives — a quick next
     /// message would otherwise hand the previous turn's tokens to the new card.</summary>
@@ -694,18 +687,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>The one line that opens this session's naming window, while it is open (see <see cref="DynamicContext"/>).</summary>
     private string? NamingNudge(string agentId)
     {
-        // A model-spawned child holds set_title too, and its window is opened by the runtime when its run starts: the line asking
-        // for the name rides that child's own requests. It has no existing title to quote back - the store's default names it
-        // after its kind and task.
-        if (!string.Equals(agentId, "root", StringComparison.Ordinal)
-            && runtime?.ChildSessionOf(agentId) is { } childSession
-            && runtime.CanNameSession(childSession))
-        {
-            return childNamingRequests.AddOrUpdate(childSession, 1, static (_, sent) => sent + 1) <= 2
-                ? SessionTitles.Nudge(null)
-                : null;
-        }
-
         if (agentSession is null)
         {
             if (automationTurn

@@ -227,17 +227,31 @@ public sealed partial class ExtensionHost
 
         var previousVersion = previous?.Version;
         var previousRecord = previousVersion is null ? null : approvals.Get(pluginId, previousVersion);
-        var trash = staging.MoveLiveAside(pluginId);
+        string? trash;
+        manifestIoLock.EnterWriteLock();
         try
         {
-            Directory.Move(sourceDir, staging.LiveDirectory(pluginId));
+            trash = staging.MoveLiveAside(pluginId);
+            try
+            {
+                Directory.Move(sourceDir, staging.LiveDirectory(pluginId));
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                RestoreLiveDirectory(pluginId, trash);
+                throw new HostOperationException(
+                    "install_failed",
+                    $"The package of '{pluginId}' could not be moved into place: {exception.Message}");
+            }
+
+            lock (sync)
+            {
+                plugins.Remove(pluginId);
+            }
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        finally
         {
-            RestoreLiveDirectory(pluginId, trash);
-            throw new HostOperationException(
-                "install_failed",
-                $"The package of '{pluginId}' could not be moved into place: {exception.Message}");
+            manifestIoLock.ExitWriteLock();
         }
 
         PluginEntry entry;
@@ -330,17 +344,25 @@ public sealed partial class ExtensionHost
     {
         try
         {
-            RestoreLiveDirectory(pluginId, trash);
-            lock (sync)
+            manifestIoLock.EnterWriteLock();
+            try
             {
-                if (previous is null)
+                RestoreLiveDirectory(pluginId, trash);
+                lock (sync)
                 {
-                    plugins.Remove(pluginId);
+                    if (previous is null)
+                    {
+                        plugins.Remove(pluginId);
+                    }
+                    else
+                    {
+                        plugins[pluginId] = previous;
+                    }
                 }
-                else
-                {
-                    plugins[pluginId] = previous;
-                }
+            }
+            finally
+            {
+                manifestIoLock.ExitWriteLock();
             }
 
             if (previousRecord is not null)

@@ -304,13 +304,12 @@ internal static class RunCodeDescription
 {
     private static readonly (string Form, string Meaning)[] Surface =
     [
-        ("""await Tools.Call(new ReadRequest("a.cs", offset: 1, limit: 50))""", "typed non-throwing call returning ToolResult<string> (IsSuccess, Value, Error); `<Tool>Request` structs exist for all 24 built-ins below"),
-        ("await Tools.WhenAll(calls)", "run Tools.Call/TryCall tasks in parallel without throwing on individual failures"),
-        ("""await Tools.TryCall("name", new { arg = 1 })""", "dynamic non-throwing ToolResult<string> (or TryCall<T>) for MCP/plugin tools"),
-        ("""await Tools.Call("name", new { arg = 1 })""", "dynamic call returning text (or Call<T>); throws ToolCallException on failure/denial"),
-        ("await Edit(path, oldString, newString)", "one-line helpers (`Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`RepoMap`/`WebFetch`/`WebSearch`/`GitStatus`/`GitLog`/`GitFetch`/`FileOutline`/`FindSymbol`/`Hover`/`GotoDefinition`/`FindReferences`/`SpecGet`/`SpecGraph`/`SpecValidate`) taking schema args in schema order and returning `string` directly (`Copy`/`Move`/`Delete` accept one path or `string[]`/`List<string>`)"),
-        ("""Tools.List() / Tools.Describe("name") / Tools.Json<T>(s)""", "inspect callable tools/schemas (use exact schema property names, never assume a casing) and parse JSON"),
-        ("Log(value) / Cancellation.ThrowIfCancellationRequested()", "emit `[--- log N ... ---]` (capped sequence preview; do not also `return` it) and cooperate with timeout"),
+        ("""Task<string> Read(...) / Edit(...) / Grep(...) / Shell(...) ...""", "default for the 24 built-in tools — same schema parameters and order as direct calls, returning plain text `string` directly (`string s = await Read(\"a.cs\", offset: 1, limit: 50);` — no `.Content` property; throws `ToolCallException` on error/denial). Helpers: `Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`RepoMap`/`WebFetch`/`WebSearch`/`GitStatus`/`GitLog`/`GitFetch`/`FileOutline`/`FindSymbol`/`Hover`/`GotoDefinition`/`FindReferences`/`SpecGet`/`SpecGraph`/`SpecValidate` (`Copy`/`Move`/`Delete` accept `string` or `string[]`/`List<string>`). Parallel: `string[] results = await Task.WhenAll(calls)` or `await Tools.WhenAll(calls)`"),
+        ("""Task<string> Tools.Call("name", new { arg = 1 })""", "dynamic call for MCP/plugin tools; returns plain `string` and throws `ToolCallException` on error (`Call<T>` parses JSON output only — never use `<T>` on plain-text built-ins)"),
+        ("""ValueTask<ToolResult<string>> Tools.TryCall("name", new { arg = 1 })""", "non-throwing dynamic MCP/plugin call returning `ToolResult<string>` (`bool IsSuccess`, `string? Value`, `string? Error`; `TryCall<T>` for JSON outputs)"),
+        ("""ValueTask<ToolResult<string>> Tools.Call(new ReadRequest("a.cs", offset: 1, limit: 50))""", "non-throwing typed call for fault-tolerant built-in batches (`<Tool>Request` structs exist for all 24 built-ins). Parallel: `ToolResult<string>[] res = await Tools.WhenAll(calls)` (note: `ValueTask` works with `Tools.WhenAll`, never `Task.WhenAll`)"),
+        ("""IReadOnlyList<string> Tools.List() / string Tools.Describe("name") / T? Tools.Json<T>(s)""", "sync helpers (**no `await`**): `List()` returns callable tool names; `Describe(\"name\")` returns one tool's schema/args (use exact schema property names, never assume a casing); `Json<T>(s)` parses JSON text"),
+        ("void Log(value) / void Cancellation.ThrowIfCancellationRequested()", "sync helpers (**no `await`**): emit `[--- log N ... ---]` (capped sequence preview; do not also `return` the logged value) and cooperate with timeout"),
     ];
 
     /// <summary>Tools a script can never call, whatever the agent holds: the harness's own tools - the session, the agent
@@ -318,7 +317,7 @@ internal static class RunCodeDescription
     /// and a test holds this set to the tool catalog and to the codemode skill, so a new harness tool cannot go unclassified.</summary>
     internal static readonly string[] NeverCallable =
     [
-        "run_code", "read_artifact", "read_session", "search_session", "pin_context",
+        "run_code", "read_artifact", "read_session", "search_session",
         "ask_user", "todo", "set_title", "skill", "models", "spawn_agent",
         "subagent_steer", "subagent_followup", "subagent_stop", "message_session",
     ];

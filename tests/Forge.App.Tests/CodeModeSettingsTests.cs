@@ -66,5 +66,7 @@ public sealed class CodeModeSettingsTests
 
         // The raised value is what the model is told, so a dial that has no effect cannot look like it had one.
         Assert.Contains("inner results cut at 64000 chars", text, StringComparison.Ordinal);
+        // Scripts need to know Tools.List() yields tool names (IReadOnlyList<string>), not objects with .Name.
+        Assert.Contains("IReadOnlyList<string>", text, StringComparison.Ordinal);
     }
 }

@@ -1026,6 +1026,18 @@ public sealed class SessionMessagingTests
         Assert.Equal(
             "<system-reminder>会话回复 · 子 Agent Worker (Worker-3) · 状态:完成 · 任务: read_session {\"scope\":\"messages\",\"fromSeq\":52,\"toSeq\":52}</system-reminder>",
             SessionReplies.BuildChildReport("Worker", "Worker-3", SessionReplyStatus.Completed, null, 52, "done").Split('\n')[0]);
+
+        // Reusable model-owned children advertise their exact resumeId in the header so the parent can continue them directly.
+        Assert.Equal(
+            "<system-reminder>会话回复 · 子 Agent Worker (Worker-3) · 状态:完成 · 任务: read_session {\"scope\":\"messages\",\"fromSeq\":52,\"toSeq\":52} · 可复用(resumeId:Worker-3)</system-reminder>",
+            SessionReplies.BuildChildReport("Worker", "Worker-3", SessionReplyStatus.Completed, null, 52, "done", reusable: true).Split('\n')[0]);
+
+        // Ids longer than 32 characters stay untruncated so copy-pasted resumeId always resolves.
+        const string longId = "csharp-performance-investigator-1";
+        Assert.Contains(
+            "· 可复用(resumeId:" + longId + ")",
+            SessionReplies.BuildChildReport("csharp-performance-investigator", longId, SessionReplyStatus.Completed, null, 0, "done", reusable: true).Split('\n')[0],
+            StringComparison.Ordinal);
     }
 
     [Fact]

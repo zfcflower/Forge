@@ -155,7 +155,7 @@ public sealed class SessionTitleNamingTests : IDisposable
     }
 
     [Fact]
-    public async Task The_naming_line_rides_two_requests_of_its_turn_and_a_child_has_its_own_budget()
+    public async Task The_naming_line_rides_two_requests_of_its_turn_and_skips_model_spawned_children()
     {
         Directory.CreateDirectory(directory);
         var (store, runtime, provider) = await Session(
@@ -178,15 +178,11 @@ public sealed class SessionTitleNamingTests : IDisposable
         Assert.Null(provider.SubAgentSuffix);
         Assert.Null(runtime.DynamicContext("worker-1"));
 
-        // A model-spawned child names itself in its first run, with a budget of its own: the root's two lines were already
-        // spent above, and the child still gets its own two and no more.
+        // A model-spawned child never holds set_title and never opens a naming window.
         var started = new AgentSubAgentStarted("root", "worker-1", "Worker", "task", "child-model", "child-session", DateTimeOffset.UnixEpoch);
         runtime.TrackSubAgent(started);
-        Assert.Contains("Session title", runtime.DynamicContext("worker-1"), StringComparison.Ordinal);
-        Assert.Contains("Session title", runtime.DynamicContext("worker-1"), StringComparison.Ordinal);
         Assert.Null(runtime.DynamicContext("worker-1"));
 
-        // Once that run ended the window is shut, and the line with it.
         runtime.TrackSubAgent(new AgentSubAgentFinished("worker-1", SubAgentStatus.Completed, TokenUsage.Empty, TimeSpan.FromSeconds(1), Error: null, DateTimeOffset.UnixEpoch));
         Assert.Null(runtime.DynamicContext("worker-1"));
     }

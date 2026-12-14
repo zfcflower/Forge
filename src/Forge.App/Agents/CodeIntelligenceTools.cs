@@ -550,11 +550,11 @@ internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions>
         options,
         "find_symbol",
         "Find declarations by name: `path:line:col kind name (in container)`. One language server answers each call — `language` "
-        + "picks it by registry id, and omitted it is the workspace's first language whose server starts — so the answer names "
+        + "picks it by registry id, and omitted it prefers active or workspace-matched servers first, then id order — so the answer names "
         + "that language when the workspace has more than one. Use it when you know what something is called and want its definition "
         + "(not a content search; use `grep` for text, `read` to see a body). The match is the server's own, so a method and a "
         + "same-named field are told apart.",
-        """{"type":"object","properties":{"query":{"type":"string","description":"Symbol name, or a prefix of one."},"language":{"type":"string","description":"Optional language server to ask, by registry id (for example `csharp`, `typescript`); omit it to ask the workspace's languages in id order and use the first server that starts."}},"required":["query"],"additionalProperties":false}""")
+        """{"type":"object","properties":{"query":{"type":"string","description":"Symbol name, or a prefix of one."},"language":{"type":"string","description":"Optional language server to ask, by registry id (for example `csharp`, `typescript`); omit it to prefer active or workspace-matched servers first, then id order."}},"required":["query"],"additionalProperties":false}""")
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
     {
@@ -603,7 +603,7 @@ internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions>
         }
         else
         {
-            foreach (var candidate in served)
+            foreach (var candidate in OrderCandidates(served, Pool, workspace))
             {
                 if (await Pool.GetSessionAsync(candidate, workspace, ct).ConfigureAwait(false) is { } started)
                 {
@@ -641,8 +641,18 @@ internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions>
         var symbols = await session.RequestWorkspaceSymbolsAsync(query, ct).ConfigureAwait(false);
         if (symbols is null)
         {
+            var rawError = session.LastError;
+            if (rawError is not null && rawError.Contains("No Project", StringComparison.OrdinalIgnoreCase))
+            {
+                return new ToolResult(
+                    $"the {language.Id} language server has no loaded project for '{query}' "
+                    + $"(e.g. no tsconfig/jsconfig); use `grep` to search declarations across the workspace or `file_outline` on a known file.{Asked(others)}",
+                    IsError: true);
+            }
+
+            var error = FormatServerError(rawError);
             return new ToolResult(
-                $"the language server did not answer for '{query}'{(session.LastError is { Length: > 0 } error ? $": {error}" : ".")}",
+                $"the language server did not answer for '{query}'{(error is { Length: > 0 } ? $": {error}" : ".")}{Asked(others)}",
                 IsError: true);
         }
 
@@ -694,6 +704,232 @@ internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions>
     /// </summary>
     private static string Asked(IReadOnlyCollection<LanguageDefinition> others) =>
         others.Count == 0 ? string.Empty : $" Also served here: {Ids(others)}; pass `language` to ask one of them.";
+
+    /// <summary>
+    /// Orders <paramref name="served"/> for omitted <c>language</c>: active workspace sessions first, then languages
+    /// matching root project manifests/files (disambiguating TypeScript vs JavaScript when only JS/package.json or TS
+    /// config is present), then remaining candidates in registry id order.
+    /// </summary>
+    private static List<LanguageDefinition> OrderCandidates(
+        List<LanguageDefinition> served,
+        LanguageSessionPool pool,
+        string workspace)
+    {
+        if (served.Count <= 1)
+        {
+            return served;
+        }
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var live in pool.Sessions)
+        {
+            if (!string.IsNullOrWhiteSpace(live.LanguageId)
+                && string.Equals(WorkspacePath.ResolveRealPath(live.WorkspacePath), workspace, comparison))
+            {
+                active.Add(live.LanguageId);
+            }
+        }
+
+        var matched = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (Directory.Exists(workspace))
+        {
+            try
+            {
+                var hasPackageJson = false;
+                var hasJsConfig = false;
+                var hasTsSignal = false;
+                var hasJsSignal = false;
+                var rootExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var entry in Directory.EnumerateFiles(workspace))
+                {
+                    var name = Path.GetFileName(entry);
+                    var ext = Path.GetExtension(entry);
+                    if (!string.IsNullOrEmpty(ext))
+                    {
+                        rootExtensions.Add(ext);
+                    }
+
+                    if (string.Equals(name, "package.json", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasPackageJson = true;
+                    }
+                    else if (string.Equals(name, "jsconfig.json", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasJsConfig = true;
+                    }
+                    else if (string.Equals(name, "tsconfig.json", StringComparison.OrdinalIgnoreCase)
+                        || (name.StartsWith("tsconfig.", StringComparison.OrdinalIgnoreCase)
+                            && name.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                        || ext.Equals(".ts", StringComparison.OrdinalIgnoreCase)
+                        || ext.Equals(".tsx", StringComparison.OrdinalIgnoreCase)
+                        || ext.Equals(".mts", StringComparison.OrdinalIgnoreCase)
+                        || ext.Equals(".cts", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasTsSignal = true;
+                    }
+                    else if (ext.Equals(".js", StringComparison.OrdinalIgnoreCase)
+                        || ext.Equals(".jsx", StringComparison.OrdinalIgnoreCase)
+                        || ext.Equals(".mjs", StringComparison.OrdinalIgnoreCase)
+                        || ext.Equals(".cjs", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasJsSignal = true;
+                    }
+                    else if (ext.Equals(".sln", StringComparison.OrdinalIgnoreCase)
+                        || ext.Equals(".slnx", StringComparison.OrdinalIgnoreCase)
+                        || ext.Equals(".csproj", StringComparison.OrdinalIgnoreCase)
+                        || ext.Equals(".cs", StringComparison.OrdinalIgnoreCase))
+                    {
+                        matched.TryAdd("csharp", 0);
+                    }
+                    else if (string.Equals(name, "Cargo.toml", StringComparison.OrdinalIgnoreCase))
+                    {
+                        matched.TryAdd("rust", 0);
+                    }
+                    else if (string.Equals(name, "go.mod", StringComparison.OrdinalIgnoreCase))
+                    {
+                        matched.TryAdd("go", 0);
+                    }
+                    else if (string.Equals(name, "pyproject.toml", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(name, "requirements.txt", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(name, "setup.py", StringComparison.OrdinalIgnoreCase))
+                    {
+                        matched.TryAdd("python", 0);
+                    }
+                    else if (string.Equals(name, "pom.xml", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(name, "build.gradle", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(name, "build.gradle.kts", StringComparison.OrdinalIgnoreCase))
+                    {
+                        matched.TryAdd("java", 0);
+                    }
+                }
+
+                if (hasTsSignal)
+                {
+                    matched["typescript"] = 0;
+                    if (hasJsSignal || hasPackageJson || hasJsConfig)
+                    {
+                        matched.TryAdd("javascript", 1);
+                    }
+                }
+                else if (hasJsSignal || hasPackageJson || hasJsConfig)
+                {
+                    matched["javascript"] = 0;
+                    matched.TryAdd("typescript", 1);
+                }
+
+                if (rootExtensions.Count > 0)
+                {
+                    foreach (var language in served)
+                    {
+                        if (matched.ContainsKey(language.Id))
+                        {
+                            continue;
+                        }
+
+                        foreach (var extension in language.Extensions)
+                        {
+                            if (rootExtensions.Contains(extension))
+                            {
+                                matched[language.Id] = 2;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                AppLogs.Editor.ZLogDebug($"find_symbol: workspace scan skipped for '{workspace}': {exception.Message}");
+            }
+        }
+
+        if (active.Count == 0 && matched.Count == 0)
+        {
+            return served;
+        }
+
+        var ordered = new List<LanguageDefinition>(served);
+        ordered.Sort((left, right) =>
+        {
+            var leftActive = active.Contains(left.Id) ? 0 : 1;
+            var rightActive = active.Contains(right.Id) ? 0 : 1;
+            if (leftActive != rightActive)
+            {
+                return leftActive.CompareTo(rightActive);
+            }
+
+            var leftMatch = matched.TryGetValue(left.Id, out var lm) ? lm : int.MaxValue;
+            var rightMatch = matched.TryGetValue(right.Id, out var rm) ? rm : int.MaxValue;
+            if (leftMatch != rightMatch)
+            {
+                return leftMatch.CompareTo(rightMatch);
+            }
+
+            return string.CompareOrdinal(left.Id, right.Id);
+        });
+        return ordered;
+    }
+
+    /// <summary>Keeps only the first concise diagnostic line from a language-server error, stripping wrapper tags and stack frames.</summary>
+    private static string? FormatServerError(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        string? wrapperFallback = null;
+        string? diagnostic = null;
+        foreach (var line in raw.AsSpan().EnumerateLines())
+        {
+            var cleaned = StripDiagnosticTag(line.Trim());
+            if (cleaned.IsEmpty || cleaned.StartsWith("at ", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (cleaned.StartsWith("TypeScript Server Error", StringComparison.OrdinalIgnoreCase))
+            {
+                wrapperFallback ??= TrimStackTail(cleaned.ToString());
+                continue;
+            }
+
+            diagnostic = TrimStackTail(cleaned.ToString());
+            break;
+        }
+
+        var selected = diagnostic ?? wrapperFallback;
+        if (selected is null)
+        {
+            return null;
+        }
+
+        const int MaxErrorChars = 240;
+        return selected.Length <= MaxErrorChars ? selected : string.Concat(selected.AsSpan(0, MaxErrorChars), "…");
+    }
+
+    private static ReadOnlySpan<char> StripDiagnosticTag(ReadOnlySpan<char> line)
+    {
+        if (line.StartsWith("<syntax>", StringComparison.OrdinalIgnoreCase))
+        {
+            return line["<syntax>".Length..].TrimStart();
+        }
+
+        if (line.StartsWith("<semantic>", StringComparison.OrdinalIgnoreCase))
+        {
+            return line["<semantic>".Length..].TrimStart();
+        }
+
+        return line;
+    }
+
+    private static string TrimStackTail(string line)
+    {
+        var stackAt = line.IndexOf("  at ", StringComparison.Ordinal);
+        return stackAt > 0 ? line[..stackAt].TrimEnd() : line;
+    }
 }
 
 /// <summary>

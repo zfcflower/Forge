@@ -246,17 +246,31 @@ public sealed partial class ExtensionHost
 
         var previousVersion = previous?.Version;
         var previousRecord = previousVersion is null ? null : approvals.Get(pluginId, previousVersion);
-        var trash = staging.MoveLiveAside(pluginId);
+        string? trash;
+        manifestIoLock.EnterWriteLock();
         try
         {
-            Directory.Move(pending, staging.LiveDirectory(pluginId));
+            trash = staging.MoveLiveAside(pluginId);
+            try
+            {
+                Directory.Move(pending, staging.LiveDirectory(pluginId));
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                RestoreLiveDirectory(pluginId, trash);
+                throw new HostOperationException(
+                    "commit_failed",
+                    $"The staged draft of '{pluginId}' could not be moved into place: {exception.Message}");
+            }
+
+            lock (sync)
+            {
+                plugins.Remove(pluginId);
+            }
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        finally
         {
-            RestoreLiveDirectory(pluginId, trash);
-            throw new HostOperationException(
-                "commit_failed",
-                $"The staged draft of '{pluginId}' could not be moved into place: {exception.Message}");
+            manifestIoLock.ExitWriteLock();
         }
 
         PluginEntry entry;
@@ -343,17 +357,25 @@ public sealed partial class ExtensionHost
     {
         try
         {
-            RestoreLiveDirectory(pluginId, trash);
-            lock (sync)
+            manifestIoLock.EnterWriteLock();
+            try
             {
-                if (previous is null)
+                RestoreLiveDirectory(pluginId, trash);
+                lock (sync)
                 {
-                    plugins.Remove(pluginId);
+                    if (previous is null)
+                    {
+                        plugins.Remove(pluginId);
+                    }
+                    else
+                    {
+                        plugins[pluginId] = previous;
+                    }
                 }
-                else
-                {
-                    plugins[pluginId] = previous;
-                }
+            }
+            finally
+            {
+                manifestIoLock.ExitWriteLock();
             }
 
             // Drop the approval this commit wrote for the version that is no longer live, then put the previous version's
@@ -474,69 +496,85 @@ public sealed partial class ExtensionHost
     /// </summary>
     private async Task<IpcEmpty> DeletePluginAsync(PluginVersionRequest request, CancellationToken ct)
     {
-        var (captured, state) = await EnterPluginGateAsync(request.PluginId, ct).ConfigureAwait(false);
+        await refreshGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var entry = Current(captured);
-            RequireNotBuiltIn(entry);
-            var version = RequireVersion(entry, request.Version);
-            await StopPluginAsync(entry, state, ct).ConfigureAwait(false);
-
-            var record = approvals.Get(entry.Id, version);
-            if (record is null)
-            {
-                SyncRecord(entry);
-                record = approvals.Get(entry.Id, version);
-            }
-
-            // The token argument is None, explicit at the call's end: this uninstall's record write is a durable
-            // decision the flow has already made, and the request token governs what follows, never this write.
-            approvals.Upsert((record ?? new PluginRecord
-            {
-                PluginId = entry.Id,
-                Version = version,
-                SourceHash = entry.SourceHash,
-                DependencyHash = entry.DependencyHash,
-                SdkVersion = entry.SdkVersion,
-            }) with
-            {
-                // The approval is dropped with the content it covered; the status alone keeps the version blocked.
-                Status = PluginStatus.Uninstalled,
-                ApprovedHash = null,
-            }, CancellationToken.None);
-
-            lock (sync)
-            {
-                plugins.Remove(entry.Id);
-            }
-
-            // The plugin left discovery and its directory is about to be deleted; nothing can reuse this compilation.
-            EvictCompilation(entry);
-
-            staging.Discard(entry.Id);
+            var (captured, state) = await EnterPluginGateAsync(request.PluginId, ct).ConfigureAwait(false);
             try
             {
-                if (Directory.Exists(entry.Directory))
+                var entry = Current(captured);
+                RequireNotBuiltIn(entry);
+                var version = RequireVersion(entry, request.Version);
+                await StopPluginAsync(entry, state, ct).ConfigureAwait(false);
+
+                var record = approvals.Get(entry.Id, version);
+                if (record is null)
                 {
-                    Directory.Delete(entry.Directory, recursive: true);
+                    SyncRecord(entry);
+                    record = approvals.Get(entry.Id, version);
                 }
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
+
+                // The token argument is None, explicit at the call's end: this uninstall's record write is a durable
+                // decision the flow has already made, and the request token governs what follows, never this write.
+                approvals.Upsert((record ?? new PluginRecord
+                {
+                    PluginId = entry.Id,
+                    Version = version,
+                    SourceHash = entry.SourceHash,
+                    DependencyHash = entry.DependencyHash,
+                    SdkVersion = entry.SdkVersion,
+                }) with
+                {
+                    // The approval is dropped with the content it covered; the status alone keeps the version blocked.
+                    Status = PluginStatus.Uninstalled,
+                    ApprovedHash = null,
+                }, CancellationToken.None);
+
+                // The plugin left discovery and its directory is about to be deleted; nothing can reuse this compilation.
+                EvictCompilation(entry);
+
+                staging.Discard(entry.Id);
+                try
+                {
+                    manifestIoLock.EnterWriteLock();
+                    try
+                    {
+                        lock (sync)
+                        {
+                            plugins.Remove(entry.Id);
+                        }
+
+                        if (Directory.Exists(entry.Directory))
+                        {
+                            Directory.Delete(entry.Directory, recursive: true);
+                        }
+                    }
+                    finally
+                    {
+                        manifestIoLock.ExitWriteLock();
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    await UnregisterAllAsync(entry.Id, CancellationToken.None).ConfigureAwait(false);
+                    await StopWorkerAsync(entry.Id).ConfigureAwait(false);
+                    throw new HostOperationException(
+                        "delete_failed",
+                        $"'{entry.Id}' {version} is marked uninstalled and blocked, but its directory could not be removed: "
+                        + $"{exception.Message}");
+                }
+
                 await UnregisterAllAsync(entry.Id, CancellationToken.None).ConfigureAwait(false);
                 await StopWorkerAsync(entry.Id).ConfigureAwait(false);
-                throw new HostOperationException(
-                    "delete_failed",
-                    $"'{entry.Id}' {version} is marked uninstalled and blocked, but its directory could not be removed: "
-                    + $"{exception.Message}");
             }
-
-            await UnregisterAllAsync(entry.Id, CancellationToken.None).ConfigureAwait(false);
-            await StopWorkerAsync(entry.Id).ConfigureAwait(false);
+            finally
+            {
+                state.Exit();
+            }
         }
         finally
         {
-            state.Exit();
+            refreshGate.Release();
         }
 
         return IpcEmpty.Instance;
@@ -719,7 +757,7 @@ public sealed partial class ExtensionHost
         var path = Path.Combine(directory, relativePath.Replace('/', Path.DirectorySeparatorChar));
         try
         {
-            return File.Exists(path) ? File.ReadAllText(path) : null;
+            return File.Exists(path) ? PluginManifestReader.ReadTextShared(path) : null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

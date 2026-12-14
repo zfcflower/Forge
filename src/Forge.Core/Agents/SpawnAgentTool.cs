@@ -51,7 +51,7 @@ public sealed class SpawnAgentTool : ITool
         "spawn_agent's 'review' object only applies to kind \"Reviewer\": drop it, or name the Reviewer to review the change set.";
 
     private const string SchemaHead =
-        """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind to run, from the kinds listed in this tool's description."},"task":{"type":"string","description":"The complete, self-contained task for the sub-agent."},"resumeId":{"type":"string","description":"Id of a finished sub-agent of the same kind whose context should continue instead of starting fresh."}""";
+        """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind to run, from the kinds listed in this tool's description."},"task":{"type":"string","description":"The complete, self-contained task for the sub-agent (when reusing/resuming an idle child, give only the incremental task and new constraints)."},"resumeId":{"type":"string","description":"Id of a finished sub-agent of the same kind whose context should continue instead of starting fresh."},"fresh":{"type":"boolean","description":"Set true to force a fresh sub-agent instead of auto-reusing an idle one. Cannot be combined with resumeId or kind \"Reviewer\"."}""";
 
     private const string OverrideFields =
         ""","model":{"type":"string","description":"Model id for this spawn only, exactly as the models tool lists it. Omit to run on the agent's saved default; cannot be combined with resumeId."},"provider":{"type":"string","description":"Connected provider id or display name, to disambiguate a model more than one provider lists."},"thinking":{"type":"string","description":"Reasoning step for this spawn only (off, minimal, low, medium, high, xhigh, max); clamped down to one the model accepts."}""";
@@ -126,6 +126,7 @@ public sealed class SpawnAgentTool : ITool
         string kind;
         string task;
         string? resumeId;
+        var fresh = false;
         string? model;
         string? provider;
         string? thinking;
@@ -147,6 +148,16 @@ public sealed class SpawnAgentTool : ITool
             kind = kindElement.GetString()!;
             task = taskElement.GetString()!;
             resumeId = JsonArguments.OptionalText(root, "resumeId");
+            if (root.TryGetProperty("fresh", out var freshElement) && freshElement.ValueKind != JsonValueKind.Null)
+            {
+                if (freshElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                {
+                    return new ToolResult("spawn_agent 'fresh' must be a boolean.", IsError: true);
+                }
+
+                fresh = freshElement.GetBoolean();
+            }
+
             model = StringArgument(root, "model");
             provider = StringArgument(root, "provider");
             thinking = StringArgument(root, "thinking");
@@ -163,6 +174,11 @@ public sealed class SpawnAgentTool : ITool
         if (string.IsNullOrWhiteSpace(kind) || string.IsNullOrWhiteSpace(task))
         {
             return new ToolResult("spawn_agent requires a non-empty 'kind' and 'task'.", IsError: true);
+        }
+
+        if (fresh && resumeId is not null)
+        {
+            return new ToolResult("spawn_agent cannot combine 'fresh' with 'resumeId'.", IsError: true);
         }
 
         model = model?.Trim();
@@ -199,6 +215,13 @@ public sealed class SpawnAgentTool : ITool
             {
                 return new ToolResult(
                     "spawn_agent cannot resume a Reviewer: the kind runs the review pipeline, which starts its own reviewer. Start a fresh Reviewer without 'resumeId'.",
+                    IsError: true);
+            }
+
+            if (fresh)
+            {
+                return new ToolResult(
+                    "spawn_agent cannot combine 'fresh' with kind \"Reviewer\": the kind runs the review pipeline directly.",
                     IsError: true);
             }
 
@@ -298,7 +321,7 @@ public sealed class SpawnAgentTool : ITool
             return resolvedError!;
         }
 
-        var outcome = await SpawnAsync(scope, kind, task, resumeId, context, resolved, ct).ConfigureAwait(false);
+        var outcome = await SpawnAsync(scope, kind, task, resumeId, fresh, context, resolved, ct).ConfigureAwait(false);
         var content = outcome.AgentId.Length == 0
             ? outcome.Text
             : string.Concat(outcome.Text, "\n", HarnessMarkers.Fact("agentId: " + outcome.AgentId + (outcome.Resumed ? " · resumed" : string.Empty)));
@@ -331,6 +354,7 @@ public sealed class SpawnAgentTool : ITool
         string kind,
         string task,
         string? resumeId,
+        bool fresh,
         ToolContext context,
         ModelSettings? model,
         CancellationToken ct)
@@ -344,25 +368,31 @@ public sealed class SpawnAgentTool : ITool
                 scope.Sink,
                 scope.AgentId,
                 model: model,
-                ct: ct)
+                ct: ct,
+                allowAutoReuse: !fresh)
             .ConfigureAwait(false);
         if (started.Refusal is { } refusal)
         {
             return refusal;
         }
 
+        var resumed = started.Reused || resumeId is not null;
         return new SubAgentOutcome(
             started.AgentId,
             new StringBuilder(256)
-                .Append("Started ").Append(kind).Append(" '").Append(started.AgentId).Append("' (session ")
-                .Append(started.ChildSessionId).Append("). It is still running, so there is no report yet: it arrives later as a ")
+                .Append(resumed ? "Resumed " : "Started ").Append(kind).Append(" '").Append(started.AgentId).Append("' (session ")
+                .Append(started.ChildSessionId)
+                .Append(resumed ? ", keeping prior context). It is still running, so there is no report yet: it arrives later as a " : "). It is still running, so there is no report yet: it arrives later as a ")
                 .Append("session-reply message in this conversation - at your next tool boundary, or in one more round if it lands ")
                 .Append("just as your turn would end - and you can keep working on non-overlapping tasks meanwhile. ")
                 .Append("If you spawned multiple sub-agents, each reports separately as it finishes — wait for all of them before integrating. ")
                 .Append("While it runs you can redirect it with subagent_steer, queue more with subagent_followup, or end it with subagent_stop, ")
                 .Append("using id '").Append(started.AgentId).Append("'.")
                 .ToString(),
-            IsError: false);
+            IsError: false)
+        {
+            Resumed = resumed,
+        };
     }
 
     /// <summary>
@@ -537,10 +567,10 @@ public sealed class SpawnAgentTool : ITool
     private static string Describe(IReadOnlyList<AgentDefinition> kinds)
     {
         var builder = new StringBuilder(256);
-        builder.Append("Delegate one self-contained task to an async background sub-agent (it sees none of your conversation, so include goal, files, constraints, and verification).\n")
+        builder.Append("Delegate one self-contained task to an async background sub-agent (it sees none of your previous conversation unless reused/resumed, and has no `ask_user` or `todo` — include goal, files, constraints, and verification).\n")
             .Append("- Async lifecycle & closure: returns immediately on start (no report yet); each child reports back separately as a session-reply message. Only a root or user-driven session wakes when idle on a reply (a model-spawned child that ends its turn finishes its own run). Wait until every spawned id has reported before integrating or finishing a step.\n")
             .Append("- Parallel isolation: parallel spawns run concurrently (depth is limited); never give concurrent Workers overlapping files, and leave shared full builds/tests to the parent after integrating.\n")
-            .Append("- Control & reuse: manage active children with `subagent_steer`, `subagent_followup`, or `subagent_stop`. Idle same-kind sub-agents on the same files/topic continue automatically unless `resumeId` targets a specific finished one.\n\nKinds:\n");
+            .Append("- Control & reuse policy: manage running children with `subagent_steer`, `subagent_followup`, or `subagent_stop`. Prefer reusing an idle finished same-kind child for follow-up or rework on the same files/module/topic (keeps prior context & prompt cache; send only the delta): pass `resumeId` (no model overrides) to target a specific finished child (shown on its completion receipt), or omit `resumeId` with default model and mention the key file/topic names so the gate auto-reuses the best idle match within 1 hour. Unrelated tasks or `fresh: true` start a new child (`Reviewer` never reuses).\n\nKinds:\n");
         foreach (var kind in kinds)
         {
             builder.Append("- ").Append(kind.Name).Append(": ").Append(kind.Description).Append('\n');

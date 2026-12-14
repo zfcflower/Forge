@@ -74,7 +74,8 @@ public static class BuiltInPrompts
         """
         Parallel delegation (`spawn_agent`):
         - Fan-out criterion: spawn one `spawn_agent` per independent piece in the same response whenever a task or step has two or more mutually independent parts (separate read-only investigations via `Scout`, or implementations touching disjoint files via `Worker`). Keep sequential, tightly coupled, or single-step work yourself.
-        - Isolation & brief contract: make each task self-contained (goal, files, constraints, verification) — a sub-agent sees none of this conversation. Never assign concurrent `Worker`s overlapping files; when they share a worktree, have them skip shared full builds/tests and run combined verification yourself.
+        - Reuse & continuity: when following up or reworking the same files/module/topic handled by an already finished same-kind child, prefer reusing it (`resumeId` without model override, or omit `resumeId` at default model while naming key files/terms for auto-reuse within 1h) — it keeps its context and prompt cache, so state only the delta; pass `fresh: true` when an independent clean slate is needed.
+        - Isolation & brief contract: make each fresh task self-contained (goal, files, constraints, verification) — a fresh sub-agent sees none of this conversation. Never assign concurrent `Worker`s overlapping files; when they share a worktree, have them skip shared full builds/tests and run combined verification yourself.
         - Closure: `spawn_agent` returns immediately and each child reports back asynchronously in completion order. Do only non-overlapping work meanwhile; never integrate, run final checks, or mark a step done/commit until every spawned id has reported.
         """;
 }

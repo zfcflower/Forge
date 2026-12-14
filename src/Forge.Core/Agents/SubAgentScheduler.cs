@@ -4,6 +4,7 @@ using System.Text;
 using Forge.Abstractions;
 using Forge.Core.Prompts;
 using Forge.Core.Storage;
+using Forge.Core.Tools;
 
 using Forge.Abstractions.Logging;
 
@@ -47,7 +48,11 @@ public sealed record BackgroundChildReport(
     long PromptSeq,
     SessionReplyStatus Status,
     string? Reason,
-    string Report);
+    string Report)
+{
+    /// <summary>True when this child stays idle and reusable via <c>resumeId</c> in the parent's agent tree.</summary>
+    public bool Reusable { get; init; }
+}
 
 /// <summary>Who drives an instance: the model (<c>spawn_agent</c> and its control tools) or the user (a session the user opened under a root).</summary>
 public enum AgentOwner
@@ -476,7 +481,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         ModelSettings? model = null,
         bool reuse = true)
     {
-        var prepared = await PrepareAsync(kind, task, resumeId, context, sink, parentId, owner, model, reuse, ct).ConfigureAwait(false);
+        var prepared = await PrepareAsync(kind, task, resumeId, context, sink, parentId, owner, model, reuse, allowAutoReuse: true, ct).ConfigureAwait(false);
         if (prepared.Refusal is { } refusal)
         {
             return refusal;
@@ -513,6 +518,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         bool reuse = true,
         Func<SubAgentOutcome, ValueTask<string>>? shapeReport = null,
         Action? onCompleted = null,
+        bool allowAutoReuse = true,
         CancellationToken ct = default)
     {
         // One event, one route: a background child outlives the turn that started it, so the session that owns it - not that
@@ -527,18 +533,18 @@ public sealed class SubAgentScheduler : ISubAgentControl
         {
             if (backgroundClosed)
             {
-                return new BackgroundSpawn(null, StoppedStarting(resumeId));
+                return new BackgroundSpawn(null, StoppedStarting(resumeId), Reused: false);
             }
 
             epochAll = backgroundEpochAll;
             epochSession = backgroundEpochs.GetValueOrDefault(context.SessionId);
         }
 
-        var prepared = await PrepareAsync(kind, task, resumeId, context, events, parentId, owner, model, reuse, ct)
+        var prepared = await PrepareAsync(kind, task, resumeId, context, events, parentId, owner, model, reuse, allowAutoReuse, ct)
             .ConfigureAwait(false);
         if (prepared.Refusal is { } refusal)
         {
-            return new BackgroundSpawn(null, refusal);
+            return new BackgroundSpawn(null, refusal, Reused: false);
         }
 
         var instance = prepared.Instance!;
@@ -571,7 +577,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             }
 
             instance.Release();
-            return new BackgroundSpawn(null, StoppedStarting(resumeId));
+            return new BackgroundSpawn(null, StoppedStarting(resumeId), Reused: false);
         }
         // No await between the registration above and this call, and CompleteInBackgroundAsync reaches DriveAsync (which attaches
         // the run the stop control needs) before its first await: a stop that saw the registration can always stop it.
@@ -588,7 +594,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
         if (!ct.IsCancellationRequested)
         {
-            return new BackgroundSpawn(instance, Refusal: null);
+            return new BackgroundSpawn(instance, Refusal: null, prepared.Reused);
         }
 
         // The cancellation landed after the run was registered but before this call answers: the model will never learn the child's
@@ -602,7 +608,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
             {
                 Stopped = true,
                 Reason = "the tool call that started it was cancelled",
-            });
+            },
+            prepared.Reused);
     }
 
     /// <summary>
@@ -611,7 +618,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// with <see cref="Instance"/> also set it did start and is being stopped (the call was cancelled after the child went live),
     /// so its report still arrives and the caller has nothing left to record.
     /// </summary>
-    public sealed record BackgroundSpawn(AgentInstance? Instance, SubAgentOutcome? Refusal)
+    public sealed record BackgroundSpawn(AgentInstance? Instance, SubAgentOutcome? Refusal, bool Reused = false)
     {
         public string AgentId => Instance?.Id ?? Refusal?.AgentId ?? string.Empty;
 
@@ -843,6 +850,14 @@ public sealed class SubAgentScheduler : ISubAgentControl
             return;
         }
 
+        bool reusable;
+        lock (gate)
+        {
+            reusable = (!owners.TryGetValue(instance.Id, out var owner) || owner == AgentOwner.Model)
+                && !notReusable.Contains(instance.Id)
+                && !string.Equals(instance.Definition.Name, ReviewRunner.ReviewerKind, StringComparison.OrdinalIgnoreCase);
+        }
+
         var report = new BackgroundChildReport(
             context.SessionId,
             parentId,
@@ -852,7 +867,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
             context.MessageSeq,
             StatusOf(outcome),
             outcome.Reason,
-            text);
+            text)
+        {
+            Reusable = reusable,
+        };
         try
         {
             await reports(report).ConfigureAwait(false);
@@ -934,6 +952,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         AgentOwner owner,
         ModelSettings? model,
         bool reuse,
+        bool allowAutoReuse,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -1026,7 +1045,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 }
             }
 
-            if (instance is null && resumeId is null && reuse && owner == AgentOwner.Model && model is null)
+            if (instance is null && resumeId is null && reuse && allowAutoReuse && owner == AgentOwner.Model && model is null)
             {
                 // Nobody named an id, so the scheduler may hand the task to a child that just did this same work: its
                 // context and its cached prompt prefix are exactly what a fresh child would have to rebuild.

@@ -16,6 +16,7 @@ public sealed class AgentInstance
     private readonly Lock historyGate = new();
     private readonly StringBuilder streaming = new();
     private readonly StringBuilder runText = new();
+    private List<string>? followUpSegments;
     private bool runRequestSpoke;
     private readonly Lock interjectionGate = new();
     private List<Interjection>? interjections;
@@ -27,7 +28,6 @@ public sealed class AgentInstance
     private TaskCompletionSource? idle;
     private DateTimeOffset? lastRequestAt;
     private string? cacheTtlInUse;
-    private TurnPins? turnPins;
     private int lastReplyChars;
     private bool lastTurnHasFolded;
     private int lastTurnElidedCount;
@@ -220,7 +220,7 @@ public sealed class AgentInstance
     internal bool IsUserSession { get; init; }
 
     /// <summary>Text produced by this instance so far: the turn in progress when it is streaming, else the last finished turn.</summary>
-    internal string PartialText => streaming.Length > 0 ? streaming.ToString() : lastText;
+    internal string PartialText => CombineWithFollowUp(streaming.Length > 0 ? streaming.ToString() : lastText);
 
     /// <summary>
     /// What the run last said: the text of the newest model request of this run that produced any, so a request that only
@@ -228,7 +228,7 @@ public sealed class AgentInstance
     /// (<see cref="BeginText"/>) and fall back to the previous turn's reply, so this is the only copy that is this run's own.
     /// A settle of a turn the harness ended answers it, and a normal end never does - the reply the run ended on is its answer.
     /// </summary>
-    internal string RunText => runText.ToString();
+    internal string RunText => CombineWithFollowUp(runText.ToString());
 
     /// <summary>
     /// How many leading messages of <see cref="Messages"/> are the managed history - the fold block and the finished turns'
@@ -267,76 +267,6 @@ public sealed class AgentInstance
     {
         get => Volatile.Read(ref lastTurnElidedCount);
         internal set => Volatile.Write(ref lastTurnElidedCount, value);
-    }
-
-    /// <summary>Turn-scoped pinned context (lazy: null until <see cref="PinContextTool"/> is actually used in a turn).</summary>
-    internal TurnPins? TryTurnPins => Volatile.Read(ref turnPins);
-
-    internal TurnPins GetOrCreateTurnPins()
-    {
-        if (Volatile.Read(ref turnPins) is { } existing)
-        {
-            return existing;
-        }
-
-        var created = new TurnPins();
-        return Interlocked.CompareExchange(ref turnPins, created, null) ?? created;
-    }
-
-    internal void ClearTurnPins() => Volatile.Read(ref turnPins)?.Clear();
-
-    /// <summary>
-    /// Finds the stored sequence number of the in-flight tool message carrying <paramref name="callId"/>; returns null when
-    /// no tool result with that id exists in this turn, or 0 when the message was never persisted.
-    /// </summary>
-    internal long? FindToolResultSeq(string callId)
-    {
-        lock (historyGate)
-        {
-            var start = Math.Clamp(ManagedCount, 0, history.Count);
-            for (var index = history.Count - 1; index >= start; index--)
-            {
-                var entry = history[index];
-                if (entry.Message.Role != MessageRole.Tool)
-                {
-                    continue;
-                }
-
-                foreach (var block in entry.Message.Content)
-                {
-                    if (block is ToolResultBlock result && string.Equals(result.CallId, callId, StringComparison.Ordinal))
-                    {
-                        return entry.Seq;
-                    }
-                }
-            }
-
-            return null;
-        }
-    }
-
-    /// <summary>True when <paramref name="seq"/> names an in-flight non-user message of the current turn.</summary>
-    internal bool ContainsInFlightSeq(long seq)
-    {
-        if (seq <= 0)
-        {
-            return false;
-        }
-
-        lock (historyGate)
-        {
-            var start = Math.Clamp(ManagedCount, 0, history.Count);
-            for (var index = history.Count - 1; index >= start; index--)
-            {
-                var entry = history[index];
-                if (entry.Seq == seq && entry.Message.Role != MessageRole.User)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
     }
 
     /// <summary>Snapshot of the persisted context, for diagnostics and retrieval; the loop reads <see cref="Messages"/>.</summary>
@@ -538,7 +468,40 @@ public sealed class AgentInstance
     internal void BeginRunText()
     {
         ClearAndTrim(runText);
+        followUpSegments?.Clear();
         runRequestSpoke = false;
+    }
+
+    internal void RecordFollowUpSegment(string text)
+    {
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            (followUpSegments ??= []).Add(text.Trim());
+        }
+    }
+
+    internal string CombineWithFollowUp(string current)
+    {
+        if (followUpSegments is not { Count: > 0 })
+        {
+            return current;
+        }
+
+        return string.IsNullOrWhiteSpace(current)
+            ? string.Join("\n\n", followUpSegments)
+            : string.Join("\n\n", [.. followUpSegments, current.Trim()]);
+    }
+
+    internal string FinalizeFollowUpText(string finalSegment)
+    {
+        var combined = CombineWithFollowUp(finalSegment);
+        if (followUpSegments is { Count: > 0 })
+        {
+            followUpSegments.Clear();
+            CommitText(combined);
+        }
+
+        return combined;
     }
 
     /// <summary>A model request starts: its first delta replaces <see cref="RunText"/>, a request without text leaves it be.</summary>
