@@ -83,7 +83,7 @@ For each comment — a pull request thread read with `shell` (`gh pr view <n> --
 
 List the threads first, group them by file, and judge all of them before changing anything. Then make the changes through the steps they belong to and publish once. Report the verdict for every thread to the user: they post the answers, and a thread nobody answered is the one failure mode left, so name it instead of leaving it out.
 
-Local comments (`review_comments`, `review_comment_resolve`) are the one place the verdict is recorded in Forge: same judgement, same three verdicts, and `review_comment_resolve` closes the ones you fixed. Only comments that were actually sent can be resolved; a draft has nobody to answer. A comment belongs to the session that wrote it, and one worktree can host more than one session (the root and its agent sessions): you see and answer only your own.
+For a local comment the three judgements above are recorded with `review_comment_resolve` (`apply` / `push_back` / `clarify`). Only a sent comment can be answered — a draft has nobody to answer it — and a comment belongs to the session that wrote it: one worktree can host more than one session (the root and its agent sessions), and you see and answer only your own.
 
 After publishing, watch the checks again: changes made for a review can break CI.
 

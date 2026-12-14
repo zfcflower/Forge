@@ -73,6 +73,7 @@ internal sealed partial class DiffEditorView : UserControl
     private bool building;
     private IDiffFileItem? pendingScroll;
     private Anchor? pendingAnchor;
+    private DiffReviewReveal? pendingReviewReveal;
     private bool split;
 
     public DiffEditorView()
@@ -135,6 +136,78 @@ internal sealed partial class DiffEditorView : UserControl
     internal int FilesBuilt { get; private set; }
 
     internal TextEditor ReviewEditor => split ? SecondaryEditor : PrimaryEditor;
+
+    /// <summary>
+    /// Reveals the line a review panel jump points at (and focuses the stored comment on it when the target names one). A diff
+    /// that has not built its documents yet keeps the request and applies it after the next layout pass.
+    /// </summary>
+    internal void RevealReview(DiffReviewReveal reveal)
+    {
+        ArgumentNullException.ThrowIfNull(reveal);
+        pendingReviewReveal = reveal;
+        ApplyPendingReviewReveal();
+    }
+
+    private void ApplyPendingReviewReveal()
+    {
+        if (pendingReviewReveal is not { } reveal || !attached || items.Count == 0)
+        {
+            return;
+        }
+
+        var file = -1;
+        for (var index = 0; index < items.Count; index++)
+        {
+            if (string.Equals(items[index].Path.Replace('\\', '/'), reveal.Path.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase))
+            {
+                file = index;
+                break;
+            }
+        }
+
+        var baseSide = reveal.Side == ReviewCommentSide.Base;
+        if (file < 0 || (baseSide && !split))
+        {
+            pendingReviewReveal = null;
+            return;
+        }
+
+        var map = baseSide ? primary.Map : split ? secondary.Map : primary.Map;
+        var editor = baseSide || !split ? primary.Editor : secondary.Editor;
+        if (map.Count == 0)
+        {
+            return;
+        }
+
+        pendingReviewReveal = null;
+        var docLine = 0;
+        var firstWanted = Math.Max(reveal.StartLine, 1);
+        for (var line = firstWanted; line <= Math.Max(firstWanted, reveal.EndLine); line++)
+        {
+            if (map.TryFindSideLine(file, line, baseSide, out docLine))
+            {
+                break;
+            }
+        }
+
+        if (docLine <= 0)
+        {
+            ScrollToFile(items[file]);
+            return;
+        }
+
+        ScrollTo(editor.TextArea.TextView.GetVisualTopByDocumentLine(docLine));
+        if (reveal.CommentId is { } commentId)
+        {
+            var overlayForSide = baseSide ? baseOverlay : overlay;
+            if (overlayForSide is not null)
+            {
+                // The scroll event places the overlay against the new viewport; opening the card one tick later keeps its
+                // anchor on the line the reader just landed on.
+                Dispatcher.UIThread.Post(() => overlayForSide.Reveal(commentId), DispatcherPriority.Background);
+            }
+        }
+    }
 
     /// <summary>Scrolls so that the header of <paramref name="file"/> is at the top.</summary>
     public void ScrollToFile(IDiffFileItem file)
@@ -789,6 +862,7 @@ internal sealed partial class DiffEditorView : UserControl
         }
 
         pendingAnchor = null;
+        ApplyPendingReviewReveal();
         UpdateOverlay();
         ReportTopFile();
     }

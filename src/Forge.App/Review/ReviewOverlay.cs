@@ -451,6 +451,27 @@ internal sealed class ReviewOverlay : IDisposable
     }
 
     /// <summary>
+    /// Opens the read-only card of one stored comment after the caller scrolled its lines on screen (the review panel's jump
+    /// target). An unknown id - a comment of another side, or one whose file this surface does not show - is ignored.
+    /// </summary>
+    public void Reveal(long commentId)
+    {
+        if (disposed || controller is null)
+        {
+            return;
+        }
+
+        foreach (var stored in controller.Stored)
+        {
+            if (stored.Comment.Id == commentId)
+            {
+                OpenReadOnly(stored);
+                return;
+            }
+        }
+    }
+
+    /// <summary>
     /// Opens a stored comment in the same card a draft uses, in read-only mode: the body keeps the draft's font, and the
     /// card carries who wrote the comment, how heavy it is and what it waits for. No draft state is touched - nothing here
     /// can be saved, sent or deleted, because the comment belongs to the review record.

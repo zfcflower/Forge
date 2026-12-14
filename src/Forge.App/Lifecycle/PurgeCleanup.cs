@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using Forge.App.Localization;
 using Forge.App.Logging;
 using ZLogger;
@@ -6,10 +7,31 @@ using ZLogger;
 namespace Forge.App.Lifecycle;
 
 /// <summary>
-/// The ids of purged sessions whose files (artifacts, review marks and comments) are not known to be cleaned up yet
-/// (7.5): one id per line in <c>&lt;UserData&gt;/purge-pending.txt</c>. The purge has already removed the session rows,
-/// so this file is the only place such an id survives a restart. Every write replaces the file whole (temp file, then a
-/// move), so a crash leaves the old or the new list, never half of one. Lines that cannot be a session id are ignored.
+/// What a purged session left in its workspace's <c>.forge/context</c> and how it may be cleaned. <see cref="Whole"/> means no
+/// surviving session uses the directory, so the context folder may go as a whole; otherwise only the files the removed
+/// session named and no surviving session named may be removed, and <see cref="Files"/> lists them relative to the folder,
+/// '/'-separated.
+/// </summary>
+internal sealed record WorkspaceContextCleanup(string Directory, bool Whole, IReadOnlyList<string> Files)
+{
+    /// <summary>The whole context folder of <paramref name="directory"/> may be recycled.</summary>
+    public static WorkspaceContextCleanup Everything(string directory) => new(directory, true, []);
+
+    /// <summary>Only these files of <paramref name="directory"/>'s context folder may be recycled.</summary>
+    public static WorkspaceContextCleanup Named(string directory, IReadOnlyList<string> files) => new(directory, false, files);
+}
+
+/// <summary>One purged session's file cleanup: its id, and what to remove from its workspace's context folder, if anything.</summary>
+internal sealed record PurgeCleanupRecord(string SessionId, WorkspaceContextCleanup? Context = null);
+
+/// <summary>
+/// The purged sessions whose files (artifacts, review marks and comments, the stored composer draft and the session's
+/// <c>.forge/context</c> outputs) are not known to be cleaned up yet (7.5): one record per line in
+/// <c>&lt;UserData&gt;/purge-pending.txt</c>. The purge has already removed the session rows, so this file is the only place
+/// such an id - and the context-cleanup plan that needed the session's replies and directories - survives a restart. A line is
+/// either a bare session id (no context cleanup) or <c>id&lt;TAB&gt;base64(dir)&lt;TAB&gt;whole</c> /
+/// <c>id&lt;TAB&gt;base64(dir)&lt;TAB&gt;named[&lt;TAB&gt;base64(relative)...]</c>. Every write replaces the file whole (temp
+/// file, then a move), so a crash leaves the old or the new list, never half of one. Lines that cannot be read are ignored.
 /// </summary>
 internal sealed class PurgeCleanupJournal(string path) : IDisposable
 {
@@ -39,32 +61,33 @@ internal sealed class PurgeCleanupJournal(string path) : IDisposable
         }
     }
 
-    public async Task<IReadOnlyList<string>> ReadAsync(CancellationToken ct) =>
-        await UnderGateAsync<List<string>>(ReadUnlockedAsync, ct).ConfigureAwait(false);
+    public async Task<IReadOnlyList<PurgeCleanupRecord>> ReadAsync(CancellationToken ct) =>
+        await UnderGateAsync<List<PurgeCleanupRecord>>(ReadUnlockedAsync, ct).ConfigureAwait(false);
 
-    public Task AddAsync(string sessionId, CancellationToken ct)
+    public Task AddAsync(PurgeCleanupRecord record, CancellationToken ct)
     {
-        if (!IsSessionId(sessionId))
+        ArgumentNullException.ThrowIfNull(record);
+        if (!IsSessionId(record.SessionId))
         {
-            throw new ArgumentException($"'{sessionId}' is not a session id.", nameof(sessionId));
+            throw new ArgumentException($"'{record.SessionId}' is not a session id.", nameof(record));
         }
 
         return UpdateAsync(
-            ids =>
+            records =>
             {
-                if (ids.Contains(sessionId, StringComparer.Ordinal))
+                if (records.Any(existing => string.Equals(existing.SessionId, record.SessionId, StringComparison.Ordinal)))
                 {
                     return false;
                 }
 
-                ids.Add(sessionId);
+                records.Add(record);
                 return true;
             },
             ct);
     }
 
     public Task RemoveAsync(string sessionId, CancellationToken ct) =>
-        UpdateAsync(ids => ids.RemoveAll(id => string.Equals(id, sessionId, StringComparison.Ordinal)) > 0, ct);
+        UpdateAsync(records => records.RemoveAll(record => string.Equals(record.SessionId, sessionId, StringComparison.Ordinal)) > 0, ct);
 
     /// <summary>
     /// The storage rule for a session id (Core's <c>StoragePaths.SafeSegment</c>): ASCII letters, digits, '-', '_' and '.',
@@ -89,17 +112,130 @@ internal sealed class PurgeCleanupJournal(string path) : IDisposable
         return true;
     }
 
-    private Task UpdateAsync(Func<List<string>, bool> change, CancellationToken ct) =>
+    /// <summary>One journal line for <paramref name="record"/>; a record without a context plan is its bare session id.</summary>
+    internal static string Format(PurgeCleanupRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        if (record.Context is not { } context)
+        {
+            return record.SessionId;
+        }
+
+        var parts = new List<string>
+        {
+            record.SessionId,
+            Encode(context.Directory),
+            context.Whole ? "whole" : "named",
+        };
+        if (!context.Whole)
+        {
+            foreach (var file in context.Files)
+            {
+                parts.Add(Encode(file));
+            }
+        }
+
+        return string.Join('\t', parts);
+    }
+
+    /// <summary>Reads one journal line back; false for anything that is not a record this journal wrote.</summary>
+    internal static bool TryParseRecord(string line, out PurgeCleanupRecord? record)
+    {
+        record = null;
+        var parts = line.Split('\t');
+        if (!IsSessionId(parts[0]))
+        {
+            return false;
+        }
+
+        if (parts.Length == 1)
+        {
+            record = new PurgeCleanupRecord(parts[0]);
+            return true;
+        }
+
+        if (parts.Length < 3 || !TryDecode(parts[1], out var directory) || string.IsNullOrWhiteSpace(directory))
+        {
+            return false;
+        }
+
+        if (parts[2] == "whole")
+        {
+            if (parts.Length != 3)
+            {
+                return false;
+            }
+
+            record = new PurgeCleanupRecord(parts[0], WorkspaceContextCleanup.Everything(directory));
+            return true;
+        }
+
+        if (parts[2] != "named")
+        {
+            return false;
+        }
+
+        var files = new List<string>(parts.Length - 3);
+        for (var index = 3; index < parts.Length; index++)
+        {
+            if (!TryDecode(parts[index], out var file) || !IsSafeRelative(file))
+            {
+                return false;
+            }
+
+            files.Add(file);
+        }
+
+        record = new PurgeCleanupRecord(parts[0], WorkspaceContextCleanup.Named(directory, files));
+        return true;
+    }
+
+    private static string Encode(string value) => Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
+
+    private static bool TryDecode(string text, out string value)
+    {
+        try
+        {
+            value = Encoding.UTF8.GetString(Convert.FromBase64String(text));
+            return true;
+        }
+        catch (FormatException)
+        {
+            value = string.Empty;
+            return false;
+        }
+    }
+
+    /// <summary>A context-relative file: '/' segments, none empty, none a dot segment, no backslash or drive prefix.</summary>
+    private static bool IsSafeRelative(string file)
+    {
+        if (string.IsNullOrWhiteSpace(file) || file.StartsWith('/') || file.Contains('\\') || file.Contains(':'))
+        {
+            return false;
+        }
+
+        foreach (var segment in file.Split('/'))
+        {
+            if (segment.Length == 0 || segment is "." or "..")
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private Task UpdateAsync(Func<List<PurgeCleanupRecord>, bool> change, CancellationToken ct) =>
         UnderGateAsync(
             async token =>
             {
-                var ids = await ReadUnlockedAsync(token).ConfigureAwait(false);
-                if (!change(ids))
+                var records = await ReadUnlockedAsync(token).ConfigureAwait(false);
+                if (!change(records))
                 {
                     return;
                 }
 
-                if (ids.Count == 0)
+                if (records.Count == 0)
                 {
                     File.Delete(path);
                     return;
@@ -111,7 +247,7 @@ internal sealed class PurgeCleanupJournal(string path) : IDisposable
                 }
 
                 var temp = path + ".tmp";
-                await File.WriteAllLinesAsync(temp, ids, token).ConfigureAwait(false);
+                await File.WriteAllLinesAsync(temp, records.Select(Format), token).ConfigureAwait(false);
                 File.Move(temp, path, overwrite: true);
             },
             ct);
@@ -154,7 +290,7 @@ internal sealed class PurgeCleanupJournal(string path) : IDisposable
         }
     }
 
-    private async Task<List<string>> ReadUnlockedAsync(CancellationToken ct)
+    private async Task<List<PurgeCleanupRecord>> ReadUnlockedAsync(CancellationToken ct)
     {
         if (!File.Exists(path))
         {
@@ -162,94 +298,105 @@ internal sealed class PurgeCleanupJournal(string path) : IDisposable
         }
 
         var lines = await File.ReadAllLinesAsync(path, ct).ConfigureAwait(false);
-        var ids = new List<string>(lines.Length);
+        var records = new List<PurgeCleanupRecord>(lines.Length);
         foreach (var line in lines)
         {
-            if (IsSessionId(line) && !ids.Contains(line, StringComparer.Ordinal))
+            if (line.Length == 0)
             {
-                ids.Add(line);
+                continue;
             }
-            else if (line.Length > 0 && !IsSessionId(line))
+
+            if (TryParseRecord(line, out var record) && record is not null)
             {
-                AppLogs.Lifecycle.ZLogWarning($"ignored a line of '{path}' that is not a session id");
+                if (!records.Any(existing => string.Equals(existing.SessionId, record.SessionId, StringComparison.Ordinal)))
+                {
+                    records.Add(record);
+                }
+            }
+            else
+            {
+                AppLogs.Lifecycle.ZLogWarning($"ignored a line of '{path}' that is not a purge record");
             }
         }
 
-        return ids;
+        return records;
     }
 }
 
 /// <summary>
-/// The file cleanup after a purge (7.5), with a retry that survives a restart: the id is written to the journal before
-/// the files are deleted and taken off it once they are, so a failure (or a crash in between) leaves it for the next
-/// start, which tries again. Deleting is by session id only and idempotent, so a retry never touches another session.
+/// The file cleanup after a purge (7.5), with a retry that survives a restart: the record (id and context plan) is written to
+/// the journal before the files are deleted and taken off it once they are, so a failure (or a crash in between) leaves it
+/// for the next start, which tries again. Deleting is by session id only and idempotent, so a retry never touches another
+/// session.
 /// </summary>
 internal sealed class PurgeCleanup(
     PurgeCleanupJournal journal,
-    Func<string, CancellationToken, Task> deleteFiles,
+    Func<PurgeCleanupRecord, CancellationToken, Task> deleteFiles,
     Func<string, CancellationToken, Task<bool>> sessionExists) : IDisposable
 {
     /// <summary>The composition root's teardown edge for the journal this cleanup owns; see
     /// <see cref="PurgeCleanupJournal.Dispose"/> for what it releases and what it deliberately leaves alone.</summary>
     public void Dispose() => journal.Dispose();
-    /// <summary>The cleanup <see cref="RemovalFlow"/> runs per purged id; a failure is thrown (and the id kept for the retry).</summary>
-    public async Task CleanUpAsync(string sessionId, CancellationToken ct)
+
+    /// <summary>The cleanup <see cref="RemovalFlow"/> runs per purged session; a failure is thrown (and the record kept for the retry).</summary>
+    public async Task CleanUpAsync(PurgeCleanupRecord record, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(record);
         Exception? unjournaled = null;
         try
         {
-            await journal.AddAsync(sessionId, ct).ConfigureAwait(false);
+            await journal.AddAsync(record, ct).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
             // The cleanup still runs; only its retry is lost, which the failure message says if it fails. An id the
             // journal refuses is one the stores refuse too, so that cleanup fails and says it is not retried.
-            AppLogs.Lifecycle.ZLogWarning($"could not note '{sessionId}' in '{journal.FilePath}': {exception.Message}");
+            AppLogs.Lifecycle.ZLogWarning($"could not note '{record.SessionId}' in '{journal.FilePath}': {exception.Message}");
             unjournaled = exception;
         }
 
         try
         {
-            await deleteFiles(sessionId, ct).ConfigureAwait(false);
+            await deleteFiles(record, ct).ConfigureAwait(false);
         }
         catch (Exception exception) when (unjournaled is not null && exception is not OperationCanceledException and not OutOfMemoryException)
         {
             throw new IOException(exception.Message + "; " + RemovalStrings.LifecyclePurgeNotRetried(unjournaled.Message), exception);
         }
 
-        await ForgetAsync(sessionId).ConfigureAwait(false);
+        await ForgetAsync(record.SessionId).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Startup: cleans up after every id the journal still holds and returns the failures (those ids stay for the next
-    /// start). An id whose session row exists again was not purged by this journal's purge, so its files are not
-    /// touched and the id is dropped.
+    /// Startup: cleans up after every record the journal still holds and returns the failures (those records stay for the next
+    /// start). A record whose session row exists again was not purged by this journal's purge, so its files are not touched and
+    /// the record is dropped.
     /// </summary>
     public async Task<IReadOnlyList<string>> RetryPendingAsync(CancellationToken ct)
     {
         var failures = new List<string>();
-        foreach (var id in await journal.ReadAsync(ct).ConfigureAwait(false))
+        foreach (var record in await journal.ReadAsync(ct).ConfigureAwait(false))
         {
             ct.ThrowIfCancellationRequested();
             try
             {
-                if (await sessionExists(id, ct).ConfigureAwait(false))
+                if (await sessionExists(record.SessionId, ct).ConfigureAwait(false))
                 {
-                    AppLogs.Lifecycle.ZLogInformation($"'{id}' exists again; its pending purge cleanup is dropped");
+                    AppLogs.Lifecycle.ZLogInformation($"'{record.SessionId}' exists again; its pending purge cleanup is dropped");
                 }
                 else
                 {
-                    await deleteFiles(id, ct).ConfigureAwait(false);
+                    await deleteFiles(record, ct).ConfigureAwait(false);
                 }
             }
             catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
             {
-                AppLogs.Lifecycle.ZLogWarning($"the purge cleanup of '{id}' failed again: {exception.Message}");
-                failures.Add(id + ": " + exception.Message);
+                AppLogs.Lifecycle.ZLogWarning($"the purge cleanup of '{record.SessionId}' failed again: {exception.Message}");
+                failures.Add(record.SessionId + ": " + exception.Message);
                 continue;
             }
 
-            await ForgetAsync(id).ConfigureAwait(false);
+            await ForgetAsync(record.SessionId).ConfigureAwait(false);
         }
 
         return failures;

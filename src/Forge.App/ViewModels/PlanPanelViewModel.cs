@@ -44,7 +44,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
 
     /// <summary>
     /// The review comments of this session (<c>reviews.db</c>), when the panel was given one: a resolve, a dismissal or a
-    /// finding the reviewer just reported changes what the step's review says, so the panel re-reads its verdict lines on every
+    /// finding the reviewer just reported changes what the step's review says, so the panel re-reads its verdict rows on every
     /// change of its own session. Null: the panel only follows the checklist.
     /// </summary>
     private readonly ReviewStore? reviewComments;
@@ -77,7 +77,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
 
     /// <param name="reviews">Where each step's last review verdict is read from; null shows no verdicts.</param>
     /// <param name="reviewComments">
-    /// The session's review comments; their change events make the panel re-read the verdict lines, because a comment that was
+    /// The session's review comments; their change events make the panel re-read the verdict rows, because a comment that was
     /// just resolved or dismissed is a different answer from the one the rows show. Null: nothing is subscribed.
     /// </param>
     public PlanPanelViewModel(ITodoStore store, IPlanPanelHost host, IStepReviewStore? reviews = null, ReviewStore? reviewComments = null)
@@ -587,7 +587,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     }
 
     /// <summary>
-    /// Each step's last review verdict by step id. A store that cannot be read costs the verdict lines, never the plan: the
+    /// Each step's last review verdict by step id. A store that cannot be read costs the verdict rows, never the plan: the
     /// ledger documents that its store may throw.
     /// </summary>
     private async Task<IReadOnlyDictionary<string, StepReviewEntry>> ReadVerdictsAsync(string sessionId, CancellationToken ct)
@@ -991,7 +991,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     }
 
     /// <summary>
-    /// A review comment of this session was written or closed (<c>reviews.db</c>), which is what a step's verdict line reports:
+    /// A review comment of this session was written or closed (<c>reviews.db</c>), which is what a step's verdict row reports:
     /// re-read it. Read by session id alone - the plan panel knows one session, and an id names exactly one - and posted to the
     /// UI thread, because the store raises the event on the thread that committed the write.
     /// </summary>

@@ -343,7 +343,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         Todos = new TodoListViewModel(composition.Todos, composition.TodoStepCommitter, this);
         Reviews = new ReviewPanelViewModel(
             reviews,
-            path => ShowChangesAsync(path),
+            OpenReviewTarget,
             () => CreateReviewServices(),
             // "全部评审": the panel reads the session's plan itself and starts each step's review through the one entry the plan
             // panel's row uses, so a review started from either tab is the same review.
@@ -1452,29 +1452,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// </summary>
     private Task<IReadOnlyList<string>> SessionRepliesAsync(string sessionId, CancellationToken ct) =>
         BackgroundRead.RunAsync(
-            async token =>
-            {
-                var texts = new List<string>();
-                await foreach (var stored in composition.Sessions
-                                   .ReadAsync(sessionId, 1, null, token)
-                                   .ConfigureAwait(false))
-                {
-                    if (stored.Message.Role != MessageRole.Assistant)
-                    {
-                        continue;
-                    }
-
-                    foreach (var block in stored.Message.Content)
-                    {
-                        if (block is TextBlock text && text.Text.Length > 0)
-                        {
-                            texts.Add(text.Text);
-                        }
-                    }
-                }
-
-                return (IReadOnlyList<string>)texts;
-            },
+            token => Services.SessionReplyTexts.ReadAsync(composition.Sessions, sessionId, token),
             ct);
 
     /// <summary>One session row for the batch above; a store failure skips that tab instead of failing the whole restore.</summary>

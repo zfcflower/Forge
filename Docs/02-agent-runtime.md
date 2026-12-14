@@ -131,7 +131,7 @@
   - 无 probe、`NotApplicable` → 放行；`Unknown` → **失败关闭**并写出 git 的原因；`Clean` 且该步骤没有自己的 `CommitId`、也没有基线 → 放行；步骤基线（首次转 `in_progress` 时记下的工作树内容指纹）与当前相等 → 放行；其余要 approve + 有效 verification，且评审结论记录的工作树指纹必须等于当前指纹（评审后内容变过即过期，需重新评审；`Clean` 但内容与基线不同表示代码在步骤自己的提交之外被提交了，同样要评审）。
 - 门禁在写状态**之前**判定：拒绝时条目状态不变、不提交；只上抛取消，probe 其它异常按 `Unknown`。
 - 结论落 per-host `StepReviewLedger`（按 session + step），App 经 `StepReviewLedgerStore` 持久化到 `reviews.db.step_review_verdicts`：重启后恢复仍与当前工作树指纹匹配的结论；未配置 store 的宿主重启后需重新评审。步骤离开 done 时 `Forget` 并删除台账行。
-- 三个相互独立的开关（均在 `settings.json`）：`reviewToolEnabled`（**默认关**）——Agent 能否拿到步骤评审参数（`spawn_agent` 的 `review`）与是否装步骤门禁，建宿主时读取；关掉时管线仍在（评审面板仍能评审这一步、人仍能手工批准），只是没有门禁要求它；`stepReviewRequired`（默认开）——改了代码的步骤标 done 是否要过本节门禁，每次尝试读取；`reviewAutoFix`（默认关）+ `reviewAutoFixMaxRounds`（默认 3，1–10）+ `reviewAutoRereview`（默认开，每个 verdict 最多自动重评一次）——`request changes` 后 Agent 自己修复并再评审，同一步骤已完成的非 approve 评审达到上限时停止并用 `ask_user` 问用户，一次评审的发现要合并在一轮里全部修；关掉自动修复则只向用户汇报并等待。旧总开关 `workflowGatesEnabled` 已删除，仅在加载旧文件时把 `false` 迁移为 `stepReviewRequired=false`。`ledger.Rounds` 在 approve 或步骤离开 done 时清零。非空 verification 是固定行为，不可关。**门禁还读未解决的评审意见**：App 经 `IReviewFindings`（`Git/ReviewFindingSeam.cs`）回答"这个步骤还有几条未解决的 blocking/major 意见"，非空时拒绝并点名（最多 5 条 `rc/<id> @ path:line`）；Reviewer 的结构化发现由评审入口在写结论**之前**经 `IReviewFindingWriter` 落成 `review_comments` 里作者为 `reviewer` 的行，人在评审面板解决或驳回后门禁才放行。该 seam 存在但读失败时门禁失败关闭；宿主没有这个 seam 时这一条不生效（"没有步骤评审参数就没有门禁"同一条规矩）。 **approve 也可以由人给**：评审面板的「完成本轮」按当前工作树指纹写同一条步骤台账（只对本会话进行中的步骤），并另写一行结论表记录「用户批准」；门禁不区分来源，区别只在结论表里。
+- 三个相互独立的开关（均在 `settings.json`）：`reviewToolEnabled`（**默认关**）——Agent 能否拿到步骤评审参数（`spawn_agent` 的 `review`）与是否装步骤门禁，建宿主时读取；关掉时管线仍在（评审面板仍能评审这一步、人仍能手工批准），只是没有门禁要求它；`stepReviewRequired`（默认开）——改了代码的步骤标 done 是否要过本节门禁，每次尝试读取；`reviewAutoFix`（默认关）+ `reviewAutoFixMaxRounds`（默认 3，1–10）+ `reviewAutoRereview`（默认开，每个 verdict 最多自动重评一次）——`request changes` 后 Agent 自己修复并再评审，同一步骤已完成的非 approve 评审达到上限时停止并用 `ask_user` 问用户，一次评审的发现要合并在一轮里全部修；关掉自动修复则只向用户汇报并等待。旧总开关 `workflowGatesEnabled` 已删除，仅在加载旧文件时把 `false` 迁移为 `stepReviewRequired=false`。`ledger.Rounds` 在 approve 或步骤离开 done 时清零。非空 verification 是固定行为，不可关。**门禁还读未解决的评审意见**：App 经 `IReviewFindings`（`Git/ReviewFindingSeam.cs`）回答"这个步骤还有几条未解决的 blocking/major 意见"，非空时拒绝并点名（最多 5 条 `rc/<id> @ path:line`）；Reviewer 的结构化发现由评审入口在写结论**之前**经 `IReviewFindingWriter` 落成 `review_comments` 里作者为 `reviewer` 的行（位置能在 worktree 确认的是行级并带文本锚点；无路径、无行号或位置无效的落评审级 `kind=Review`，两者都参与阻塞），人在评审面板解决或驳回后门禁才放行。该 seam 存在但读失败时门禁失败关闭；宿主没有这个 seam 时这一条不生效（"没有步骤评审参数就没有门禁"同一条规矩）。 **approve 也可以由人给**：评审面板的「完成本轮」按当前工作树指纹写同一条步骤台账（只对本会话进行中的步骤），并另写一行结论表记录「用户批准」；门禁不区分来源，区别只在结论表里。
 
 ### 评审入口（`spawn_agent` 的 Reviewer）
 
@@ -139,14 +139,14 @@
 - **带 `review.stepId` 时在启动前记一条“评审中”**：报告到达前步骤门禁拒绝标 done，说的是“它的评审还在跑，等回执”，而不是“还没有评审结论”（后者会让模型对同一份内容再发起一次评审）。启动失败或被停都会清掉这条标记；步骤在评审期间被 Forget（离开 done / 重开 / 删除）时它也随之失效，那次报告即使写完了也不再记账——旧评审不能冒充重开后的评审。
 - 两种目标：带 `review.stepId` 评该步骤自己的提交（`commit^..commit`，根提交对空树），`task` 是该次评审的意图（步骤标题/摘要/验证作为步骤记录另行进包）；不带 `review.stepId` 评 `review.base`（默认仓库默认分支的 merge-base）+ 未提交与未跟踪的树，`task` 作意图。`review.stepId` 与 `review.base` 同时给是错误；已知参数的 JSON 类型不对也是错误。`review.paths` 收窄变更集（带 `stepId` 时不绑指纹，门禁不接受），`review.focus` 指定关注点。
 - 评审包一次渲染：意图、步骤记录、分支/HEAD/基准/计数/提交清单/文件清单、diff、焦点、最后一句指针。上限默认 diff 48000 字符、提交清单 50 行、文件清单 200 行、每个文本字段 2000 字符，可在 `git` 分区调（1000–500000 / 5–500 / 20–2000 / 200–20000）；截断时提示按 `git_diff {"base": …}` 读其余，收窄过的变更集自述“只看这些路径”。
-- 结论只认 Reviewer 文本里最后一条 `verdict:` 行（大小写不敏感，容忍 `_`、Markdown 强调、列表/标题标记与行尾标点）；没有结论行就是 `Unstructured`，绝不从缺失推断通过。
-- 变更集为空时不启动 Reviewer，返回“没有可评审的内容”；评审被停止或启动失败时回执写明没有结论，且**不解析**结论行。
-- 结论到达时写入台账；App 经 `StepReviewLedgerStore` 持久化到 `reviews.db.step_review_verdicts`（见 2.7）。
-- 结论落 `reviews.db` 的 `review_conclusions`：session、工作目录、`stepId` 或 `base`、HEAD、结论态、Reviewer 原文（截 8000 字符）。结论态五值固定：`0 Unstructured / 1 Approve / 2 RequestChanges / 3 Stopped / 4 Failed`，`Stopped` 与 `Failed` 都不是通过。
+- 结论与发现只认 Reviewer 最终文本里最后一个 ```json 报告块：必填 `verdict`（`approve` / `request_changes`）与 `findings` 数组，可选 `summary` 与 `readingOrder`（至多 12 步）。整块严格校验：坏块、缺/错 verdict、`request_changes` 却零 finding、任一 finding 或 readingOrder 不合规都让整次评审没有结论（`Unstructured`，不记台账、不落发现）；`approve` 可以零 findings，绝不从缺失推断通过。findings 无路径/无行号/位置无效落评审级意见，有效位置落行级意见并带文本锚点。
+- 变更集为空时不启动 Reviewer，返回“没有可评审的内容”；评审被停止或启动失败时回执写明没有结论，且**不解析**报告块。
+- 结论到达时写入台账；App 经 `StepReviewLedgerStore` 持久化到 `reviews.db.step_review_verdicts`（见 2.7）。**approve 但该步骤仍有未解决的 blocking/major 意见时不算定论**：不记台账，结论表记 `ApproveBlocked`，回执写明「已批准但未定论」并让 agent 解决已处理发现后重评同一步骤。
+- 结论落 `reviews.db` 的 `review_conclusions`：session、工作目录、`stepId` 或 `base`、HEAD、结论态、Reviewer 原文（截 8000 字符）。结论态六值固定：`0 Unstructured / 1 Approve / 2 RequestChanges / 3 Stopped / 4 Failed / 5 ApproveBlocked`，后三者与 `Unstructured` 都不是定论通过。
 - 评审没有“方式”开关：Agent 发起的评审走独立的 Reviewer 会话，人也可以在评审面板里评审并批准；自动重评由一个开关（`reviewAutoRereview`）决定。
 - 模型与推理强度：Reviewer 用 `agents.reviewer` 的当前值，每次评审启动现读（设置页保存后下一次评审生效；评审已经跑起来就保持启动时的模型）；`spawn_agent` 的 `model`/`provider`/`thinking` 对 Reviewer 与其它种类同规则——覆盖这一次、与 `resumeId` 互斥、带覆盖不参与复用。
 - 评审与作者自评互不影响：Reviewer 的 `git_diff` 记在它自己的子会话上（`GitReviewLedger` 按 session + worktree 分键），所以一次评审既不会替作者满足任何门禁，也不会被当成作者自评。
-- 评审者与其他子 Agent 同规则复用：同一会话里上一次评审已结束（1 小时内）、类型相同且任务文本与它读过的变更集足够相似时，步骤评审续跑同一个 Reviewer 而不是新开一个。它自己的提示词要求按本次 package 判断，所以上一次的 `verdict:` 行不是这一次的结论；不变量只剩“结论只认它本次最后一条 `verdict:` 行”。
+- 评审者与其他子 Agent 同规则复用：同一会话里上一次评审已结束（1 小时内）、类型相同且任务文本与它读过的变更集足够相似时，步骤评审续跑同一个 Reviewer 而不是新开一个。它自己的提示词要求按本次 package 判断，所以上一次的报告块不是这一次的结论；不变量只剩“结论只认它本次最后一个 ```json 报告块”。
 
 ## 2.8 提问卡（`ask_user`）
 

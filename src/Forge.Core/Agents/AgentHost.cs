@@ -376,7 +376,7 @@ public sealed class AgentHost : IDisposable
         if (options.Reviews is { } reviews)
         {
             runner = new ReviewRunner(
-                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.StepChanges, options.ReviewFindingWriter, options.ReviewGuideWriter, options.ReviewCompleted);
+                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.StepChanges, options.ReviewFindingWriter, options.ReviewGuideWriter, options.ReviewCompleted, options.ReviewFindings);
 
             // The starter exists either way: the panel reviews a step without the agent's tool, and that review's verdict is
             // the same ledger row a person's approval writes.

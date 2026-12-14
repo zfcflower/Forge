@@ -1,0 +1,114 @@
+using System.Globalization;
+using System.Text;
+
+namespace Forge.Core.Tools;
+
+/// <summary>What a review ended with. <see cref="Unstructured"/> is never an approval: the reviewer's report block was missing or invalid.</summary>
+public enum ReviewVerdict
+{
+    // The numbers are stored (the step review ledger in reviews.db): never renumber, only append.
+    Unstructured = 0,
+    Approve = 1,
+    RequestChanges = 2,
+}
+
+/// <summary>
+/// The text half of a review report: the verdict head line, the next-step instruction the caller must follow, and the clamp of
+/// the reviewer's raw text. The verdict itself comes from <see cref="ReviewReportParser"/>.
+/// </summary>
+public static class ReviewReportText
+{
+    /// <summary>Cap on the reviewer's text in the tool result; past this it did not follow its format.</summary>
+    public const int MaxReviewChars = 8_000;
+
+    /// <summary>First line of the tool result: "verdict: approve" / "verdict: request changes" / "verdict: unstructured".</summary>
+    public static string VerdictLine(ReviewVerdict verdict) => verdict switch
+    {
+        ReviewVerdict.Approve => "verdict: approve",
+        ReviewVerdict.RequestChanges => "verdict: request changes",
+        _ => "verdict: unstructured",
+    };
+
+    /// <summary>What the caller must do next, per verdict (2 sentences max).</summary>
+    /// <param name="verdict">What the reviewer's report block said.</param>
+    /// <param name="policy">The auto-fix settings, read on every result; null keeps the default wording.</param>
+    /// <param name="round">How many non-approving review rounds the step already has.</param>
+    /// <param name="blockedByOpenFindings">
+    /// How many open blocking/major findings of the same step still stood when an approving report arrived. Non-zero means the
+    /// step is NOT settled: the verdict is approval, but the verdict was not recorded until the findings are closed and the
+    /// step is reviewed again.
+    /// </param>
+    public static string NextStep(ReviewVerdict verdict, ReviewFixPolicy? policy = null, int round = 0, int blockedByOpenFindings = 0)
+    {
+        if (verdict == ReviewVerdict.Approve)
+        {
+            if (blockedByOpenFindings > 0)
+            {
+                var count = blockedByOpenFindings.ToString(CultureInfo.InvariantCulture);
+                return "Review verdict: approve, but the step is NOT settled: " + count
+                    + (blockedByOpenFindings == 1 ? " earlier finding on this step is" : " earlier findings on this step are")
+                    + " still open in the review panel. Resolve each one you actually addressed with review_comment_resolve (verdict \"apply\"), then request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request). Do not mark the step done while any blocking or major finding is open.";
+            }
+
+            return "Nothing blocking was found. State in the step's verification (or in your reply) what was reviewed and that the review approved.";
+        }
+
+        if (verdict == ReviewVerdict.RequestChanges && policy is { } fix)
+        {
+            if (!fix.AutoFix)
+            {
+                return "Do not fix these findings on your own. Report them to the user, with the verdict, and wait for their decision; do not start another review until they ask for it. Do not report the step as done.";
+            }
+
+            if (round > 0 && round >= Math.Max(1, fix.MaxRounds))
+            {
+                return $"This was review round {round}, the limit of {Math.Max(1, fix.MaxRounds)} automatic rounds. Stop fixing and do not start another review: summarize the findings that still stand and ask the user with ask_user how to proceed. Do not report the step as done.";
+            }
+
+            if (verdict == ReviewVerdict.RequestChanges)
+            {
+                return "Fix all blocking and major findings of this review together in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings via review_comment_resolve, then review the change set again with spawn_agent (kind Reviewer and the same review request)"
+                    + (round > 0 ? $" (round {round} of {Math.Max(1, fix.MaxRounds)} used)" : string.Empty)
+                    + ". Do not report the step as done while any blocking or major finding stands.";
+            }
+        }
+
+        return verdict switch
+        {
+            ReviewVerdict.RequestChanges =>
+                "Fix the blocking and major findings in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings via review_comment_resolve, then review the change set again with spawn_agent (kind Reviewer and the same review request). Do not report the step as done while any blocking or major finding stands.",
+            _ =>
+                "The reviewer returned no valid report block, so this review has no verdict and is not an approval: ask for another review of the same change set before relying on it.",
+        };
+    }
+
+    /// <summary>The reviewer's text, capped at <see cref="MaxReviewChars"/> on a line boundary, with a note when it was cut.</summary>
+    public static string Clamp(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        if (text.Length <= MaxReviewChars)
+        {
+            return text;
+        }
+
+        var cut = text.LastIndexOf('\n', MaxReviewChars - 1, MaxReviewChars);
+        var shown = cut <= 0 ? MaxReviewChars : cut;
+        if (shown > 0 && char.IsHighSurrogate(text[shown - 1]))
+        {
+            shown--;
+        }
+
+        return new StringBuilder(shown + 160)
+            .Append(text, 0, shown)
+            .Append("\n[the review was cut: it is ")
+            .Append(text.Length.ToString(CultureInfo.InvariantCulture))
+            .Append(" characters long and only the first ")
+            .Append(shown.ToString(CultureInfo.InvariantCulture))
+            .Append(" fit in this result]")
+            .ToString();
+    }
+}

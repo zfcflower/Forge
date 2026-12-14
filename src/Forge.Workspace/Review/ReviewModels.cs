@@ -201,13 +201,17 @@ public sealed record NewReviewComment
 }
 
 /// <summary>
-/// One finding of a reviewer review, to be stored as a review comment of its own: the same line shape as
-/// <see cref="NewReviewComment"/>, always authored by the reviewer and always sent (a reviewer has no drafts).
+/// One finding of a reviewer review, to be stored as a review comment of its own: the line shape of <see cref="NewReviewComment"/>
+/// or, when its position could not be located in the worktree, a review-level comment (<see cref="Kind"/> is
+/// <see cref="ReviewCommentKind.Review"/> with an empty path, lines 0 and no anchor). Always authored by the reviewer and always
+/// sent (a reviewer has no drafts).
 /// </summary>
 public sealed record NewReviewFinding
 {
+    /// <summary>The file the finding points at; empty for a <see cref="ReviewCommentKind.Review"/> finding.</summary>
     public required string FilePath { get; init; }
 
+    /// <summary>First line; 0 for a <see cref="ReviewCommentKind.Review"/> finding.</summary>
     public required int NewLineStart { get; init; }
 
     /// <summary>Last line of the finding; defaults to <see cref="NewLineStart"/>.</summary>
@@ -224,6 +228,12 @@ public sealed record NewReviewFinding
     public DiffAnchor? Anchor { get; init; }
 
     public string? BaseCommit { get; init; }
+
+    /// <summary>
+    /// Whether the finding points at a line range or at the review as a whole. A review-level finding must carry no anchor and
+    /// is stored with an empty path and lines 0, the same shape a user's overall comment has.
+    /// </summary>
+    public ReviewCommentKind Kind { get; init; }
 }
 
 /// <summary>

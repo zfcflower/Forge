@@ -117,7 +117,7 @@
 | Plugin Worker | 每插件一个 JIT 进程，只在已验证字节上装载插件 |
 | L0 | 声明式工作流（JSON，步骤 + `after` + JSON 路径映射），不写 C# |
 | L2 | 动态 C# 插件 |
-| verdict | Reviewer 输出末尾的唯一结论行（approve / request changes） |
+| verdict | Reviewer 最终文本最后一个 json 报告块里的结论（approve / request_changes）；approve 但仍有未解决发现时为未定论 |
 | 步骤完成门禁 | 改了代码的 TODO 步骤标 done 前必须已有 approve 结论与有效 verification |
 | 出货（ship） | 分支的发布/PR/合并一组动作，位于文件面板第 1 行 git 头 |
 | 已查看 / 已保留 | diff 审阅的两种标记，按会话存在 `reviews.db` |

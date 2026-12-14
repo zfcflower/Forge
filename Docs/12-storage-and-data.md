@@ -26,7 +26,7 @@
 ├── artifacts/<会话 id>/      # 超长工具输出
 ├── logs/forge-YYYYMMDD_N.log
 ├── updates/<version>/       # 下载暂存、app/、install.log、ok-<version>
-└── purge-pending.txt        # 移除会话后待重试的附属文件清理 id
+└── purge-pending.txt        # 移除会话后待重试的附属文件清理记录（会话 id 与产出物清理计划）
 ```
 
 ## 12.2 `forge.db`
@@ -66,10 +66,10 @@
 
 - 四张表：`review_comments`、`review_marks`、`review_conclusions`、`step_review_verdicts`。
 - **schema 没有版本号**：`EnsureInitializedAsync` 跑一份幂等脚本（`PRAGMA journal_mode=WAL` + `CREATE TABLE/INDEX IF NOT EXISTS`），后续波次加表只是往这份脚本里追加，已有库下次打开即补齐，任何版本都不 drop 或改写列。
-- `step_review_verdicts` 同时收 reviewer 的通过与人给的批准（面板「完成本轮」），后者另写一行 `review_conclusions`（`outcome=1`、正文写明 "Approved by the user"）作为来源审计。`review_comments`：行/块评论、草稿与已发送；`author`（`user`/`reviewer`）、`severity`（0 note / 1 minor / 2 major / 3 blocking，数值只在末尾追加）、`step_id`（reviewer 的发现与人写意见所属的步骤，可空）、`state`（0 无 / 1 待裁决 / 2 等你回答 / 3 已驳回）、`resolved_by`、`kind`（0 行级 / 1 评审级）、`side`（0 新侧 / 1 旧侧）与 `archived_at`（非空即从默认查询里隐藏、也不再参与阻塞）都是后加的列，幂等 `ALTER TABLE ADD COLUMN` 迁移；`sent_at` 幂等（重复标记不改写原始时间）；`reply_verdict`/`reply_text` 是 Agent 的回答（apply / push_back / clarify 与说明）；每个写事务提交后发一次 `ReviewStore.Changed`。
+- `step_review_verdicts` 同时收 reviewer 的通过与人给的批准（面板「完成本轮」），后者另写一行 `review_conclusions`（`outcome=1`、正文写明 "Approved by the user"）作为来源审计。`review_comments`：行/块评论、草稿与已发送；`author`（`user`/`reviewer`）、`severity`（0 note / 1 minor / 2 major / 3 blocking，数值只在末尾追加）、`step_id`（reviewer 的发现与人写意见所属的步骤，可空）、`state`（0 无 / 1 待裁决 / 2 等你回答 / 3 已驳回）、`resolved_by`、`kind`（0 行级 / 1 评审级）、`side`（0 新侧 / 1 旧侧）与 `archived_at`（非空即从默认查询里隐藏、也不再参与阻塞）都是后加的列（reviewer 的行级发现带文本锚点，位置不可确认的落 `kind=Review`），幂等 `ALTER TABLE ADD COLUMN` 迁移；`sent_at` 幂等（重复标记不改写原始时间）；`reply_verdict`/`reply_text` 是 Agent 的回答（apply / push_back / clarify 与说明）；每个写事务提交后发一次 `ReviewStore.Changed`。
 - `step_review_verdicts`：步骤评审台账，主键 (session, step)——verdict 整数、commit、时间、工作树指纹、非 approve 轮数；步骤离开 done 时删行，会话被移除时一并删。
 - `review_marks`：已查看按文件 diff 指纹、已保留按块内容哈希（内容相同的块按出现序号区分）。
-- `review_conclusions`：一次评审一行——session、工作目录、`step_id` 或 `base`、HEAD、`outcome` 整数（`0 Unstructured / 1 Approve / 2 RequestChanges / 3 Stopped / 4 Failed`，只允许在末尾追加新值）、Reviewer 原文、时间。
+- `review_conclusions`：一次评审一行——session、工作目录、`step_id` 或 `base`、HEAD、`outcome` 整数（`0 Unstructured / 1 Approve / 2 RequestChanges / 3 Stopped / 4 Failed / 5 ApproveBlocked`，只允许在末尾追加新值）、Reviewer 原文、时间。
 - 四个 session 表（`review_comments`、`review_marks`、`review_conclusions`、`step_review_verdicts`）都按 session 归属：`CopySessionAsync`（接管/分叉）复制评论、标记与结论并只换 `session_id`，步骤台账不复制；`DeleteSessionAsync`（移除会话）把四者一起删。
 - 不可释放：池化句柄靠 `SqliteSessionStore` 拆除时进程级 `ClearAllPools` 才释放（见 14）。
 
@@ -96,7 +96,7 @@
 | `provider-models.json` | 各提供商 `/models` 的窗口与价格 | 一次刷新只写一次（在池上写，写完才算完成） |
 | `model-catalog.json` | models.dev 紧凑快照 | 损坏或版本不同即当作没有快照；304 只更新 `checkedAt` |
 | `approvals.db` 的旧 `approvals.json` | 旧版审批记录 | 仅一次导入，导入后改名 `.migrated`（失败不影响正确性） |
-| `purge-pending.txt` | 移除会话后待清理的附属文件所属会话 id | 整文件临时替换写入；只接受合法 id；`ui_state` 的会话草稿也在这条清理里 |
+| `purge-pending.txt` | 移除会话后待清理的附属文件记录（会话 id + 工作区 `.forge/context` 产出物清理计划） | 整文件临时替换写入；只接受合法会话 id 与合法相对路径；`ui_state` 的会话草稿也在这条清理里 |
 | `builtin-skills/<hash>/<name>/SKILL.md` | 五份内置编排技能 | 启动时物化、幂等、best-effort 清旧版本；写不出只记日志 |
 | `logs/forge-YYYYMMDD_N.log` | 诊断日志 | 见 13.2 |
 | `forge.instance.lock` | 单实例锁 | 独占打开、不删文件；进程崩溃由 OS 释放 |

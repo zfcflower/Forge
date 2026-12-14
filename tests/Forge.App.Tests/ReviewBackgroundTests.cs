@@ -76,7 +76,7 @@ public sealed class ReviewBackgroundTests : IDisposable
             reported.TrySetResult();
             return ValueTask.CompletedTask;
         };
-        reply.SetResult("verdict: approve\n\nThe change does what the step says.");
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"summary\":\"The change does what the step says.\",\"findings\":[]}\n```");
         await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
 
         Assert.False(ledger.TryGetReviewPending(Session, step.Id, out _));
@@ -182,7 +182,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         Assert.Contains("changed since", refused.NextStep, StringComparison.Ordinal);
         Assert.Contains("spawn_agent", refused.NextStep, StringComparison.Ordinal);
 
-        reply.SetResult("verdict: approve");
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
         await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
     }
 
@@ -210,7 +210,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         // The step leaves the list (or is reopened) while the reviewer is still reading: the gate forgets its verdict, which is
         // what makes the fix be reviewed again. The report that lands afterwards must not put its approve back.
         ledger.Forget(Session, step.Id);
-        reply.SetResult("verdict: approve");
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
         var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
 
         Assert.Null(ledger.Find(Session, step.Id));
@@ -248,8 +248,159 @@ public sealed class ReviewBackgroundTests : IDisposable
 
         Assert.False(started.IsError, started.Content);
         Assert.Contains("Review started", started.Content, StringComparison.Ordinal);
-        reply.SetResult("verdict: approve");
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
         await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+    }
+
+    [Fact]
+    public async Task An_approving_report_with_open_findings_is_not_settled_and_records_no_approval()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var ledger = new StepReviewLedger();
+        var conclusions = new RecordingConclusions();
+        var notices = new List<ReviewCompletion>();
+        var runner = new ReviewRunner(
+            scheduler,
+            new ChangeSets(),
+            todos,
+            conclusions: conclusions,
+            ledger: ledger,
+            changeProbe: new FixedProbe("T1"),
+            reviewCompleted: notice => notices.Add(notice),
+            openFindings: new OpenFindings(new BlockingReviewFinding(41, "src/A.cs", 2, 2)));
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+
+        await Review(Tool(scheduler, runner), step.Id, ct);
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
+        var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+        Assert.Null(ledger.Find(Session, step.Id));
+        Assert.Equal(ReviewConclusionOutcome.ApproveBlocked, Assert.Single(conclusions.Recorded).Outcome);
+        Assert.Equal(ReviewCompletionStatus.ApproveBlocked, Assert.Single(notices).Status);
+        Assert.Contains("NOT settled", delivery.Report, StringComparison.Ordinal);
+        Assert.Contains("1 earlier finding", delivery.Report, StringComparison.Ordinal);
+        Assert.Contains("still open", delivery.Report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_invalid_report_leaves_no_verdict_and_records_no_findings()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var ledger = new StepReviewLedger();
+        var conclusions = new RecordingConclusions();
+        var writer = new RecordingFindingWriter();
+        var runner = new ReviewRunner(
+            scheduler,
+            new ChangeSets(),
+            todos,
+            conclusions: conclusions,
+            ledger: ledger,
+            changeProbe: new FixedProbe("T1"),
+            findingWriter: writer);
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+
+        await Review(Tool(scheduler, runner), step.Id, ct);
+        reply.SetResult("Looks clean to me.");
+        var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+        Assert.Null(ledger.Find(Session, step.Id));
+        Assert.Equal(ReviewConclusionOutcome.Unstructured, Assert.Single(conclusions.Recorded).Outcome);
+        Assert.Empty(writer.Recorded);
+        Assert.StartsWith("verdict: unstructured", delivery.Report, StringComparison.Ordinal);
+        Assert.Contains("report error:", delivery.Report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Findings_without_a_path_are_handed_to_the_finding_writer()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var writer = new RecordingFindingWriter();
+        var runner = new ReviewRunner(
+            scheduler,
+            new ChangeSets(),
+            todos,
+            ledger: new StepReviewLedger(),
+            changeProbe: new FixedProbe("T1"),
+            findingWriter: writer);
+        var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = _ =>
+        {
+            reported.TrySetResult();
+            return ValueTask.CompletedTask;
+        };
+
+        await Review(Tool(scheduler, runner), step.Id, ct);
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[{\"body\":\"no location at all\"}]}\n```");
+        await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+        var finding = Assert.Single(writer.Recorded);
+        Assert.Null(finding.Path);
+        Assert.Null(finding.StartLine);
+        Assert.Equal(ReviewFindingSeverity.Major, finding.Severity);
+        Assert.Equal("no location at all", finding.Body);
+    }
+
+    private sealed class OpenFindings(params BlockingReviewFinding[] open) : IReviewFindings
+    {
+        public Task<IReadOnlyList<BlockingReviewFinding>> OpenBlockingAsync(string sessionId, string stepId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<BlockingReviewFinding>>(open);
+    }
+
+    private sealed class RecordingFindingWriter : IReviewFindingWriter
+    {
+        public List<NewReviewFinding> Recorded { get; } = [];
+
+        public Task RecordAsync(string sessionId, string stepId, IReadOnlyList<NewReviewFinding> findings, CancellationToken ct)
+        {
+            Recorded.AddRange(findings);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class RecordingConclusions : IReviewConclusionStore
+    {
+        public List<ReviewConclusion> Recorded { get; } = [];
+
+        public Task<ReviewConclusion> AddAsync(NewReviewConclusion conclusion, CancellationToken ct = default)
+        {
+            var row = new ReviewConclusion(
+                Recorded.Count + 1,
+                conclusion.WorkspacePath,
+                conclusion.SessionId,
+                conclusion.StepId,
+                conclusion.Base,
+                conclusion.HeadCommit,
+                conclusion.Outcome,
+                conclusion.Text,
+                DateTimeOffset.UtcNow);
+            Recorded.Add(row);
+            return Task.FromResult(row);
+        }
+
+        public Task<IReadOnlyList<ReviewConclusion>> ListAsync(string sessionId, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<ReviewConclusion>>(Recorded);
     }
 
     private static SpawnAgentTool Tool(SubAgentScheduler scheduler, ReviewRunner runner) =>

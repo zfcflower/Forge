@@ -848,6 +848,7 @@ internal sealed class AppComposition : IAsyncDisposable
                 Forge.Core.Tools.ReviewCompletionStatus.Stopped => Loc.Instance[InspectorStrings.Keys.ReviewCompletedStopped],
                 Forge.Core.Tools.ReviewCompletionStatus.Failed => Loc.Instance[InspectorStrings.Keys.ReviewCompletedFailed],
                 Forge.Core.Tools.ReviewCompletionStatus.NothingToReview => Loc.Instance[InspectorStrings.Keys.ReviewCompletedNothing],
+                Forge.Core.Tools.ReviewCompletionStatus.ApproveBlocked => Loc.Instance[InspectorStrings.Keys.ReviewCompletedBlocked],
                 _ => completion.Verdict switch
                 {
                     Forge.Core.Tools.ReviewVerdict.Approve => Loc.Instance[InspectorStrings.Keys.ReviewCompletedApprove],
@@ -970,7 +971,13 @@ internal sealed class AppComposition : IAsyncDisposable
         var purgeComposer = new SessionComposerStore(uiState);
         composition.PurgeCleanup = new PurgeCleanup(
             new PurgeCleanupJournal(Path.Combine(paths.UserDataDirectory, "purge-pending.txt")),
-            (sessionId, ct) => PurgeSessionFilesAsync(artifacts, purgeReviews, purgeComposer, sessionId, ct),
+            (record, ct) => PurgeSessionFilesAsync(
+                artifacts,
+                purgeReviews,
+                purgeComposer,
+                (target, token) => composition.Trash.MoveToTrashAsync(target, token),
+                record,
+                ct),
             async (sessionId, ct) => await sessions.GetSessionAsync(sessionId, ct).ConfigureAwait(false) is not null);
         composition.Removal = new RemovalFlow(
             sessions,
@@ -1045,18 +1052,23 @@ internal sealed class AppComposition : IAsyncDisposable
 
     /// <summary>
     /// What a session removal deletes besides the catalog rows (7.2): the session's artifacts (their <c>artifacts</c> rows
-    /// and its <c>&lt;UserData&gt;/artifacts/&lt;id&gt;</c> folder), its review marks and comments, and its stored composer draft.
-    /// Each part runs even when another failed, so one stuck file does not leave the rest behind; every failure is then
-    /// reported in one exception, which <see cref="RemovalFlow"/> shows as a partial cleanup. Every part deletes by session
-    /// id only and is idempotent.
+    /// and its <c>&lt;UserData&gt;/artifacts/&lt;id&gt;</c> folder), its review marks and comments, its stored composer draft,
+    /// and (when the plan carries one) its workspace <c>.forge/context</c> outputs - the whole folder when no surviving session
+    /// uses the directory, otherwise only the files the removed session named and no survivor named. Each part runs even when
+    /// another failed, so one stuck file does not leave the rest behind; every failure is then reported in one exception, which
+    /// <see cref="RemovalFlow"/> shows as a partial cleanup. Every part deletes by session id only and is idempotent.
     /// </summary>
     internal static async Task PurgeSessionFilesAsync(
         IArtifactStore artifacts,
         ReviewStore reviews,
         SessionComposerStore composer,
-        string sessionId,
+        Func<string, CancellationToken, Task> moveToTrash,
+        PurgeCleanupRecord record,
         CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(moveToTrash);
+        ArgumentNullException.ThrowIfNull(record);
+        var sessionId = record.SessionId;
         List<Exception>? failures = null;
         try
         {
@@ -1085,6 +1097,19 @@ internal sealed class AppComposition : IAsyncDisposable
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             (failures ??= []).Add(exception);
+        }
+
+        ct.ThrowIfCancellationRequested();
+        if (record.Context is { } context)
+        {
+            try
+            {
+                await WorkspaceContextPurge.PurgeAsync(moveToTrash, context, ct).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                (failures ??= []).Add(exception);
+            }
         }
 
         if (failures is not null)

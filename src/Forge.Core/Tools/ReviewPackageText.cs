@@ -28,7 +28,7 @@ public static class ReviewPackageText
     private const string UntrackedNote =
         "The diff is git's output for tracked changes; a file listed as added with no diff section of its own is untracked - read it before you judge.";
 
-    private const string ClosingLine = "Report findings as your instructions describe and end with the verdict line.";
+    private const string ClosingLine = "Report findings as your instructions describe and end with the json report block.";
 
     /// <summary>Renders the package text the reviewer receives as its task within <paramref name="limits"/> (the package defaults when null), and whether the diff inside it is incomplete.</summary>
     public static ReviewPackageBuild Render(ReviewBrief brief, ReviewChangeSet changeSet, ReviewPackageLimits? limits = null)

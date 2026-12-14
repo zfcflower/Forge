@@ -3224,19 +3224,29 @@ Try again once it is idle.</value>
   <data name="review.panel.answer.tip" feature="inspector" xml:space="preserve">
     <value>You answered the question: the comment returns to the open queue (the answer itself goes to the agent in the composer)</value>
   </data>
-  <data name="review.panel.selectAll" feature="inspector" xml:space="preserve">
-    <value>Select all</value>
-    <comment>The box of one review section: it ticks that section only, never the other two.</comment>
-  </data>
   <data name="review.panel.sendSelected" feature="inspector" xml:space="preserve">
     <value>Send {0} selected</value>
   </data>
   <data name="review.panel.deleteSelected" feature="inspector" xml:space="preserve">
     <value>Delete {0} selected</value>
   </data>
-  <data name="review.panel.sendAll" feature="inspector" xml:space="preserve">
-    <value>Send all</value>
-    <comment>The whole-section item of the draft section's ellipsis menu: every draft of the session, ticked or not.</comment>
+  <data name="review.panel.sendAllCount" feature="inspector" xml:space="preserve">
+    <value>Send all {0}</value>
+  </data>
+  <data name="review.panel.selectedCount" feature="inspector" xml:space="preserve">
+    <value>{0} selected</value>
+  </data>
+  <data name="review.panel.fileCounts" feature="inspector" xml:space="preserve">
+    <value>{0} drafts · {1} open · {2} resolved</value>
+  </data>
+  <data name="review.panel.openInCode" feature="inspector" xml:space="preserve">
+    <value>Open in code</value>
+  </data>
+  <data name="review.panel.loading" feature="inspector" xml:space="preserve">
+    <value>Loading…</value>
+  </data>
+  <data name="review.panel.loadFailed" feature="inspector" xml:space="preserve">
+    <value>Couldn't load review comments — click to retry</value>
   </data>
   <data name="review.more" feature="inspector" xml:space="preserve">
     <value>More actions</value>
@@ -3283,6 +3293,9 @@ Try again once it is idle.</value>
   </data>
   <data name="review.completed.nothing" feature="inspector" xml:space="preserve">
     <value>nothing to review</value>
+  </data>
+  <data name="review.completed.blocked" feature="inspector" xml:space="preserve">
+    <value>approved — findings still open (not settled)</value>
   </data>
   <data name="review.panel.completeRound" feature="inspector" xml:space="preserve">
     <value>Finish round</value>
@@ -3383,7 +3396,7 @@ Try again once it is idle.</value>
     <comment>Closes the overall comment editor and drops what was typed.</comment>
   </data>
   <data name="review.panel.empty" feature="inspector" xml:space="preserve">
-    <value>This session has no review comments yet</value>
+    <value>No review comments yet. Select some lines in a file or the diff, then click the comment icon.</value>
   </data>
   <data name="review.panel.blockingCount.one" feature="inspector" xml:space="preserve">
     <value>{0} blocking</value>

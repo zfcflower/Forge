@@ -257,13 +257,45 @@ public partial class FileDocumentView
 
     private void ApplyPendingReveal()
     {
-        if (lspModel is not { } viewModel || Editor.Document is not { } document ||
-            viewModel.TakePendingRevealOffset() is not { } offset || offset > document.TextLength)
+        if (lspModel is not { } viewModel || Editor.Document is not { } document)
         {
             return;
         }
 
-        MoveCaretTo(document, offset);
+        if (viewModel.TakePendingRevealOffset() is { } offset && offset <= document.TextLength)
+        {
+            MoveCaretTo(document, offset);
+            return;
+        }
+
+        if (viewModel.TakePendingLineReveal() is not { } reveal)
+        {
+            return;
+        }
+
+        RevealLines(document, reveal.StartLine, reveal.EndLine);
+        if (viewModel.TakePendingReviewComment() is { } commentId)
+        {
+            review?.Reveal(commentId);
+        }
+    }
+
+    /// <summary>Scrolls to a review line range, selects it and focuses the editor (a review panel jump's destination).</summary>
+    private void RevealLines(EditorDocument document, int startLine, int endLine)
+    {
+        if (document.LineCount == 0)
+        {
+            return;
+        }
+
+        var first = Math.Clamp(startLine, 1, document.LineCount);
+        var last = Math.Clamp(Math.Max(endLine, first), first, document.LineCount);
+        var start = document.GetLineByNumber(first).Offset;
+        var end = document.GetLineByNumber(last).EndOffset;
+        Editor.Select(start, Math.Max(0, end - start));
+        Editor.ScrollTo(first, 1);
+        Editor.TextArea.Caret.BringCaretToView();
+        Editor.TextArea.Focus();
     }
 
     private void MoveCaretTo(EditorDocument document, int offset)

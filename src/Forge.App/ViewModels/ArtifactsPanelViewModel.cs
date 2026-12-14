@@ -36,7 +36,9 @@ internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
     private readonly SemaphoreSlim gate = new(1, 1);
 
     /// <summary>One watcher per worktree's context folder: the panel has no refresh button, so a change must arrive by itself.</summary>
-    private readonly List<FileSystemWatcher> watchers = [];
+    private readonly Dictionary<string, FileSystemWatcher> watchers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock timerGate = new();
+    private bool disposed;
 
     /// <summary>Coalesces a burst of writes (a build of several files) into one rebuild.</summary>
     private System.Threading.Timer? settle;
@@ -166,24 +168,50 @@ internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
 
     private async Task RefreshCoreAsync(CancellationToken ct)
     {
-        if (!context.HasSession || context.WorkingDirectory.Length == 0)
+        var snapshotContext = context;
+        if (!snapshotContext.HasSession || snapshotContext.WorkingDirectory.Length == 0)
         {
             Replace([], 0, 0);
             StopWatching();
             return;
         }
 
+        var showNamed = allSessions;
+        var hideUnnamedSnapshot = hideUnnamed;
+        var expanded = new HashSet<string>(expandedPaths, StringComparer.OrdinalIgnoreCase);
+
         var named = await NamedAsync(ct).ConfigureAwait(true);
+        var (rows, mine, total, worktrees) = await BackgroundRead.RunAsync(
+            _ => BuildArtifactsSnapshot(snapshotContext.WorkingDirectory, named, showNamed, hideUnnamedSnapshot, expanded),
+            ct).ConfigureAwait(true);
+
+        if (!string.Equals(context.SessionId, snapshotContext.SessionId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        Replace(rows, mine, total);
+        Watch(worktrees);
+    }
+
+    private (List<FileNodeViewModel> Rows, int Mine, int Total, IReadOnlyList<string> Worktrees) BuildArtifactsSnapshot(
+        string workingDirectory,
+        IReadOnlyList<string> named,
+        bool showNamed,
+        bool hideUnnamedSnapshot,
+        HashSet<string> expanded)
+    {
         var repliesText = string.Join(' ', named);
 
         // Both scopes are counted over every worktree of the project, so the two badges always mean "how many rows that scope
         // has": this session's view is what its own replies pointed at, the all-sessions view is the whole tree (narrowed by
         // the eye). Only the all-sessions view carries a worktree row per session, so two `reports/` never merge.
-        var worktrees = SiblingWorktrees(context.WorkingDirectory);
-        var mineRoot = Path.GetFullPath(context.WorkingDirectory);
+        var worktrees = SiblingWorktrees(workingDirectory);
+        var mineRoot = Path.GetFullPath(workingDirectory);
         var several = worktrees.Count > 1;
         var roots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var indexed = new List<string>();
+        var namedPaths = showNamed ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : null;
         var mine = 0;
         var total = 0;
         foreach (var worktree in worktrees)
@@ -195,8 +223,8 @@ internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
             }
 
             var isMine = string.Equals(Path.GetFullPath(worktree), mineRoot, StringComparison.OrdinalIgnoreCase);
-            var inScope = allSessions || isMine;
-            var prefix = allSessions && several ? Path.GetFileName(worktree) : string.Empty;
+            var inScope = showNamed || isMine;
+            var prefix = showNamed && several ? Path.GetFileName(worktree) : string.Empty;
             if (inScope)
             {
                 roots[prefix] = folder;
@@ -205,32 +233,35 @@ internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
             foreach (var path in EnumerateFiles(folder))
             {
                 var relative = Relative(folder, path);
-                var key = NamedKey(relative);
-                var pointedAt = Named(repliesText, key);
+                var pointedAt = WorkspaceArtifacts.IsNamed(repliesText, relative);
                 if (isMine && pointedAt)
                 {
                     mine++;
                 }
 
-                if (hideUnnamed && !pointedAt)
+                if (hideUnnamedSnapshot && !pointedAt)
                 {
                     continue;
                 }
 
                 total++;
                 // This session's own view is the hand-over: the files its own replies named, nothing else.
-                if (!inScope || (!allSessions && !pointedAt))
+                if (!inScope || (!showNamed && !pointedAt))
                 {
                     continue;
                 }
 
-                indexed.Add(prefix.Length == 0 ? relative : prefix + "/" + relative);
+                var indexPath = prefix.Length == 0 ? relative : prefix + "/" + relative;
+                indexed.Add(indexPath);
+                if (pointedAt && namedPaths is not null)
+                {
+                    namedPaths.Add(indexPath);
+                }
             }
         }
 
         // The named dot is the one thing the "all sessions" scope adds to a row: there it says "a reply of this session
         // pointed at this file", which is what tells this session's artifacts from every other worktree's.
-        var showNamed = allSessions;
         var actions = new FileRowActions(
             path => openFile(Absolute(roots, path)),
             path => openInNewTab(Absolute(roots, path)),
@@ -238,40 +269,23 @@ internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
             path => reveal(path),
             trash,
             new FileClipboardActions(clipboard.Remember, clipboard.PasteIntoAsync, () => clipboard.HasFile),
-            showNamed ? path => !IsDirectoryPath(roots, path) && Named(repliesText, NamedKeyOf(roots, path)) : null);
+            namedPaths is not null ? path => namedPaths.Contains(path) : null);
 
         var index = FileIndex.FromPaths(indexed);
         var built = new List<FileNodeViewModel>();
-        var expanded = new HashSet<string>(expandedPaths, StringComparer.OrdinalIgnoreCase);
         foreach (var entry in index.List(string.Empty))
         {
             var node = new FileNodeViewModel(entry, index, FileStatusMap.None, actions, 0, null, OnExpansionChanged);
-            Expand(node, expanded);
+            FileNodeViewModel.ExpandMatching(node, expanded);
             built.Add(node);
         }
 
-        Replace(FlatTree<FileNodeViewModel>.Flatten(built), mine, total);
-        Watch(worktrees);
+        return (FlatTree<FileNodeViewModel>.Flatten(built), mine, total, worktrees);
     }
-
-    /// <summary>
-    /// Whether a reply pointed at this path. The match is "the reply's text contains the path" - the model writes the location
-    /// inside a sentence ("已写入 .forge/context/reports/x.md"), so an exact comparison against the whole reply would never hit.
-    /// </summary>
-    private static bool Named(string repliesText, string key) =>
-        repliesText.Length > 0 && key.Length > 0 && repliesText.Contains(key, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The row's real path: its worktree's context folder plus what follows the worktree's segment.</summary>
     private static string Absolute(Dictionary<string, string> roots, string indexPath) =>
         Path.Combine(RootOf(roots, indexPath), RelativeIn(roots, indexPath).Replace('/', Path.DirectorySeparatorChar));
-
-    /// <summary>The worktree-relative form of a row: <c>.forge/context/…</c>, as the agent writes it in a reply.</summary>
-    private static string NamedKeyOf(Dictionary<string, string> roots, string indexPath) => NamedKey(RelativeIn(roots, indexPath));
-
-    /// <summary>Whether an index path is a folder, from the index itself: a folder never takes the named dot.</summary>
-    private static bool IsDirectoryPath(Dictionary<string, string> roots, string indexPath) => Directory.Exists(Absolute(roots, indexPath));
-
-    private static string NamedKey(string contextRelative) => WorkspaceLayout.ContextDirectory + "/" + contextRelative;
 
     private static string RootOf(Dictionary<string, string> roots, string indexPath)
     {
@@ -285,20 +299,26 @@ internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
         return separator > 0 && roots.ContainsKey(indexPath[..separator]) ? indexPath[(separator + 1)..] : indexPath;
     }
 
-    /// <summary>Watches every listed worktree's context folder, replacing whatever was watched before.</summary>
+    /// <summary>Watches every listed worktree's context folder, reusing active watchers whose directory stayed in scope.</summary>
     private void Watch(IReadOnlyList<string> worktrees)
     {
-        StopWatching();
+        var active = new HashSet<string>(worktrees.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var worktree in worktrees)
         {
             var folder = WorkspaceLayout.ContextPath(worktree);
+            if (!Directory.Exists(folder))
+            {
+                continue;
+            }
+
+            active.Add(folder);
+            if (watchers.ContainsKey(folder))
+            {
+                continue;
+            }
+
             try
             {
-                if (!Directory.Exists(folder))
-                {
-                    continue;
-                }
-
                 var watcher = new FileSystemWatcher(folder)
                 {
                     IncludeSubdirectories = true,
@@ -310,18 +330,36 @@ internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
                 watcher.Deleted += OnChanged;
                 watcher.Renamed += OnChanged;
                 watcher.EnableRaisingEvents = true;
-                watchers.Add(watcher);
+                watchers[folder] = watcher;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
             {
                 // A folder the OS refuses to watch costs instant updates, not the tree: the next attach rebuilds it.
             }
         }
+
+        List<string>? stale = null;
+        foreach (var existing in watchers.Keys)
+        {
+            if (!active.Contains(existing))
+            {
+                (stale ??= []).Add(existing);
+            }
+        }
+
+        if (stale is not null)
+        {
+            foreach (var folder in stale)
+            {
+                watchers[folder].Dispose();
+                watchers.Remove(folder);
+            }
+        }
     }
 
     private void StopWatching()
     {
-        foreach (var watcher in watchers)
+        foreach (var watcher in watchers.Values)
         {
             watcher.Dispose();
         }
@@ -334,8 +372,16 @@ internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
     /// <summary>One rebuild per quiet moment: a burst of writes must not rebuild the tree per file.</summary>
     private void Schedule()
     {
-        settle?.Dispose();
-        settle = new System.Threading.Timer(_ => RebuildFromWatcher(), null, 250, Timeout.Infinite);
+        lock (timerGate)
+        {
+            if (disposed)
+            {
+                return;
+            }
+
+            settle ??= new System.Threading.Timer(static state => ((ArtifactsPanelViewModel)state!).RebuildFromWatcher(), this, Timeout.Infinite, Timeout.Infinite);
+            settle.Change(250, Timeout.Infinite);
+        }
     }
 
     private void RebuildFromWatcher()
@@ -371,20 +417,6 @@ internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
         }
 
         tree.ExpansionChanged(node);
-    }
-
-    private static void Expand(FileNodeViewModel node, HashSet<string> expanded)
-    {
-        if (!node.IsDirectory || !expanded.Contains(node.RelativePath))
-        {
-            return;
-        }
-
-        node.IsExpanded = true;
-        foreach (var child in node.Children)
-        {
-            Expand(child, expanded);
-        }
     }
 
     /// <summary>The session's assistant reply texts, off the dispatcher; nothing to match when the session has no replies.</summary>
@@ -459,7 +491,13 @@ internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
-        settle?.Dispose();
+        lock (timerGate)
+        {
+            disposed = true;
+            settle?.Dispose();
+            settle = null;
+        }
+
         StopWatching();
         gate.Dispose();
     }

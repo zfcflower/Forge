@@ -3,18 +3,19 @@ namespace Forge.Core.Tools;
 /// <summary>
 /// How one review ended, as it is recorded (wave W17b). Only a review that actually reached the reviewer is
 /// recorded; the argument, change-set and "nothing to review" outcomes are answers to the caller and leave no row, because
-/// no review happened. <see cref="Stopped"/> and <see cref="Failed"/> exist so a stored history never reads as if a review
-/// had approved: neither of them is an approval, exactly like <see cref="ReviewVerdict.Unstructured"/>.
+/// no review happened. <see cref="Stopped"/>, <see cref="Failed"/> and <see cref="ApproveBlocked"/> exist so a stored history
+/// never reads as if a review had settled an approval: none of them settles the step, exactly like
+/// <see cref="ReviewVerdict.Unstructured"/>.
 /// </summary>
 public enum ReviewConclusionOutcome
 {
-    /// <summary>The reviewer answered without a verdict line: never an approval.</summary>
+    /// <summary>The reviewer's report block was missing or invalid, so there was no verdict: never an approval.</summary>
     Unstructured = 0,
 
-    /// <summary>The reviewer's last verdict line approved.</summary>
+    /// <summary>The reviewer's report block approved.</summary>
     Approve = 1,
 
-    /// <summary>The reviewer's last verdict line asked for changes.</summary>
+    /// <summary>The reviewer's report block asked for changes.</summary>
     RequestChanges = 2,
 
     /// <summary>The reviewer was stopped before it finished; its partial text carries no verdict.</summary>
@@ -22,6 +23,12 @@ public enum ReviewConclusionOutcome
 
     /// <summary>The review could not be started, or the reviewer returned no text at all.</summary>
     Failed = 4,
+
+    /// <summary>
+    /// The reviewer approved, but blocking/major findings of the same step were still open: the step is not settled and the
+    /// approval was not recorded in the ledger until those findings close and the step is reviewed again.
+    /// </summary>
+    ApproveBlocked = 5,
 }
 
 /// <summary>

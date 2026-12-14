@@ -5,6 +5,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using Forge.App.Changes;
 using Forge.App.Input;
+using Forge.App.Review;
 using Forge.App.ViewModels;
 using Forge.App.Logging;
 using ZLogger;
@@ -77,6 +78,7 @@ public partial class ChangesView : UserControl
         {
             viewModel.FocusRequested -= OnFocusRequested;
             viewModel.CopyPathRequested -= OnCopyPathRequested;
+            viewModel.ReviewRevealRequested -= OnReviewRevealRequested;
         }
 
         viewModel = next;
@@ -84,6 +86,19 @@ public partial class ChangesView : UserControl
         {
             viewModel.FocusRequested += OnFocusRequested;
             viewModel.CopyPathRequested += OnCopyPathRequested;
+            viewModel.ReviewRevealRequested += OnReviewRevealRequested;
+            FlushReviewReveal();
+        }
+    }
+
+    private void OnReviewRevealRequested() => FlushReviewReveal();
+
+    /// <summary>Queued behind the file's own focus scroll, so the line and the comment card are what the reader lands on.</summary>
+    private void FlushReviewReveal()
+    {
+        if (viewModel?.TakePendingReviewReveal() is { } reveal)
+        {
+            Dispatcher.UIThread.Post(() => DiffEditor.RevealReview(reveal), DispatcherPriority.Background);
         }
     }
 

@@ -80,10 +80,11 @@ public static class BuiltInAgents
         - Deduplicate across angles (two distinct defects on the same line stay separate). Order most severe first.
 
         Required output format:
-        1. Exactly one fenced ```json block before the verdict line (no comments, no prose inside, no second ```json block):
-           {"summary":"1-2 sentence overview of what the change does.","readingOrder":[{"path":"src/File.cs","why":"Start here because ..."}],"findings":[{"severity":"blocking|major|minor|note","path":"src/File.cs","startLine":12,"endLine":14,"body":"Problem, failure scenario, and concrete fix in 1-2 sentences."}]}
-           Include `summary` and up to 12 `readingOrder` entries for changed files when helpful (both optional; omit empty arrays). Always include `path` on each finding (findings without `path` cannot be stored as review comments or gate the step). When clean, output {"summary":"...","findings":[]}.
-        2. End with exactly one verdict line: `verdict: request changes` if any `blocking` or `major` finding exists, otherwise `verdict: approve`.
+        End your turn with exactly one fenced ```json block and nothing after it:
+        {"verdict":"approve|request_changes","summary":"1-2 sentence overview of what the change does.","readingOrder":[{"path":"src/File.cs","why":"Start here because ..."}],"findings":[{"severity":"blocking|major|minor|note","path":"src/File.cs","startLine":12,"endLine":14,"body":"Problem, failure scenario, and concrete fix in 1-2 sentences."}]}
+        - `verdict` is required: `request_changes` when any `blocking` or `major` finding exists (it must name at least one finding), otherwise `approve`.
+        - `findings` is required (an array; it may be empty only on `approve`). `severity` defaults to `major` when omitted; `path`, `startLine` and `endLine` are optional, and a finding without a confirmable location is still recorded as a review-level comment and still gates the step. Include `path` and the lines when the problem is at a location.
+        - `summary` and up to 12 `readingOrder` entries are optional (omit empty arrays). The block is validated as a whole: a malformed field, finding or verdict makes the whole review invalid. When clean, output {"verdict":"approve","summary":"...","findings":[]}.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),
         ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_diff", "spec_get", "spec_graph", "run_code"]);
