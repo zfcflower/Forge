@@ -5894,7 +5894,16 @@
     <value>未设置时继承 Worker 的默认；Worker 也没有时，使用第一个已连接提供商的第一个模型，思考力度为「关闭」。</value>
   </data>
   <data name="providers.agents.notSet" feature="provider" xml:space="preserve">
-    <value>未设置（继承）</value>
+    <value>未设置</value>
+  </data>
+  <data name="providers.agents.inheritWorker" feature="provider" xml:space="preserve">
+    <value>未设置，继承自 {0}</value>
+  </data>
+  <data name="providers.agents.inheritFirst" feature="provider" xml:space="preserve">
+    <value>未设置，继承自首个已连接模型</value>
+  </data>
+  <data name="providers.agents.clear" feature="provider" xml:space="preserve">
+    <value>清除默认</value>
   </data>
   <data name="providers.agents.main" feature="provider" xml:space="preserve">
     <value>主 Agent</value>
@@ -5910,12 +5919,6 @@
   </data>
   <data name="providers.agents.reviewer" feature="provider" xml:space="preserve">
     <value>Reviewer</value>
-  </data>
-  <data name="providers.agents.model" feature="provider" xml:space="preserve">
-    <value>模型</value>
-  </data>
-  <data name="providers.agents.thinking" feature="provider" xml:space="preserve">
-    <value>思考力度</value>
   </data>
   <data name="providers.agents.saveFailed" feature="provider" xml:space="preserve">
     <value>无法写入 settings.json：{0}</value>

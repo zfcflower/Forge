@@ -1,0 +1,226 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:wc="using:Forge.App.Workbench.Controls"
+             xmlns:loc="using:Forge.App.Localization"
+             xmlns:vm="using:Forge.App.ViewModels"
+             xmlns:views="using:Forge.App.Views"
+             x:Class="Forge.App.Views.ModelPickerView"
+             x:DataType="vm:ModelPickerViewModel">
+  <!-- The model-and-reasoning chip and its picker panel: the composer's toolbar and the settings page's agent cards mount this
+       one control. DataContext is a ModelPickerViewModel. The Flyout element only holds the picker content: the code-behind
+       moves it into a PickerPopup that stays in the overlay layer (a real flyout re-attaches its content on every open, which
+       was the lag). -->
+  <Button x:Name="Chip"
+          Classes="composer-chip"
+          HorizontalAlignment="Stretch"
+          HorizontalContentAlignment="Stretch"
+          IsEnabled="{Binding HasModel}"
+          AutomationProperties.AutomationId="{Binding AutomationId}"
+          AutomationProperties.Name="{Binding ModelLabel}"
+          ToolTip.Tip="{Binding [session.composer.modelTooltip], Source={x:Static loc:Loc.Instance}}">
+    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+      <TextBlock Grid.Column="0"
+                 Text="{Binding ModelLabel}"
+                 MaxWidth="220"
+                 TextTrimming="CharacterEllipsis"
+                 VerticalAlignment="Center" />
+      <ItemsControl Grid.Column="1"
+                    ItemsSource="{Binding EffortBars}"
+                    IsVisible="{Binding !IsUnset}"
+                    VerticalAlignment="Center"
+                    Height="10">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel Orientation="Horizontal" Spacing="1.5" VerticalAlignment="Bottom" />
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:ComposerEffortBarViewModel">
+            <Rectangle Classes="effort-bar" Height="{Binding Height}" Opacity="{Binding Opacity}" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <wc:FluentIcon Grid.Column="2" Data="{DynamicResource IconChevronDown}" Width="12" Height="12" />
+    </Grid>
+    <Button.Flyout>
+      <Flyout Placement="TopEdgeAlignedLeft">
+        <!-- A picker panel, not a plain menu: the same 12 px inset a reading panel has (card 4 + this 8), so the search row, the
+             rows and the effort dial do not start at the card's edge. A StackPanel has no Padding, so the inset is its margin –
+             the width above is the panel's, and the card grows by the two 8s. -->
+        <StackPanel Width="410" Spacing="6" Margin="8" AutomationProperties.AutomationId="{Binding PanelAutomationId}">
+          <!-- Refresh sits on the search row: it re-reads this list, so it belongs next to the field that narrows it. The button
+               system's light outlined tier (`outline`, 28 px, the small geometry) – never the popup's primary action. -->
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBox x:Name="ModelSearch"
+                     Classes="menu-search"
+                     Text="{Binding ModelSearch, Mode=TwoWay}"
+                     PlaceholderText="{Binding [session.composer.searchModels], Source={x:Static loc:Loc.Instance}}"
+                     AutomationProperties.AutomationId="{Binding SearchAutomationId}"
+                     AutomationProperties.Name="{Binding [session.composer.searchModels], Source={x:Static loc:Loc.Instance}}">
+              <TextBox.InnerLeftContent>
+                <wc:FluentIcon Data="{StaticResource IconSearch}"
+                               Width="12"
+                               Height="12"
+                               Margin="8,0,0,0"
+                               Foreground="{DynamicResource TextMutedBrush}" />
+              </TextBox.InnerLeftContent>
+            </TextBox>
+            <Button Grid.Column="1"
+                    Classes="outline"
+                    Margin="6,0,0,0"
+                    VerticalAlignment="Top"
+                    Command="{Binding RefreshCommand}"
+                    ToolTip.Tip="{Binding [session.composer.refresh], Source={x:Static loc:Loc.Instance}}"
+                    AutomationProperties.AutomationId="{Binding RefreshAutomationId}"
+                    AutomationProperties.Name="{Binding [session.composer.refresh], Source={x:Static loc:Loc.Instance}}">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <wc:FluentIcon Data="{DynamicResource IconRefresh}" Width="14" Height="14" />
+                <TextBlock Text="{Binding [session.composer.refresh], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+            </Button>
+          </Grid>
+          <!-- Virtualized: the catalogue is ~180 rows, and only the ~8 that fit are ever built. The body shares its card with the
+               search row above and the effort block below, so its ceiling is the compact one. -->
+          <ItemsControl ItemsSource="{Binding Models}"
+                        MaxHeight="{StaticResource MenuMaxHeightCompact}"
+                        AutomationProperties.AutomationId="{Binding ListAutomationId}">
+            <ItemsControl.Template>
+              <ControlTemplate>
+                <!-- `menu-gutter`: the rows end in the pin button, so the bar's strip stays clear for it. -->
+                <ScrollViewer Classes="menu-body menu-gutter">
+                  <ItemsPresenter x:Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
+                </ScrollViewer>
+              </ControlTemplate>
+            </ItemsControl.Template>
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <VirtualizingStackPanel />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.DataTemplates>
+              <!-- A section (the pinned caption) is a heading, not an entry: the same quiet label the orchestration panel names its
+                   block with, and it starts on the rows' own left edge – the line the model options' 2 px mark draws – so the
+                   picker reads as one card of blocks rather than two type scales. A provider group is an entry – a band whose name
+                   says which block follows and whose chevron sits at the far end, so opening a group never moves the name. Both
+                   come from one shape, which is why the template holds both controls and shows one. -->
+              <DataTemplate DataType="{x:Type vm:ComposerModelGroupOption}" x:DataType="vm:ComposerModelGroupOption">
+                <Panel>
+                  <TextBlock Classes="label"
+                             Margin="0,6,0,2"
+                             IsVisible="{Binding IsSection}"
+                             Text="{Binding Name}" />
+                  <views:MenuRow Classes="menu-band"
+                                 IsVisible="{Binding !IsSection}"
+                                 Command="{Binding ToggleCommand}"
+                                 AutomationProperties.Name="{Binding Name}">
+                    <Grid ColumnDefinitions="*,Auto,Auto">
+                      <TextBlock Classes="provider-name" Text="{Binding Name}" />
+                      <TextBlock Grid.Column="1"
+                                 Margin="8,0,0,0"
+                                 Classes="menu-hint"
+                                 Text="{Binding Count}"
+                                 VerticalAlignment="Center" />
+                      <wc:FluentIcon Grid.Column="2"
+                                     Data="{StaticResource TreeChevronGeometry}"
+                                     Classes="tree-chevron"
+                                     Rotated="{Binding IsExpanded}"
+                                     Width="14"
+                                     Height="14"
+                                     Margin="12,0,0,0"
+                                     HorizontalAlignment="Right"
+                                     VerticalAlignment="Center" />
+                    </Grid>
+                  </views:MenuRow>
+                </Panel>
+              </DataTemplate>
+              <!-- A model is two lines – the name, then the price remark under it (cost per million tokens and the context window,
+                   `menu-hint`) – with a 2 px mark at the row's left edge that turns brand-coloured while this model is the one in
+                   use. The mark is what says "selected": a tick would need a column of its own at every row, which pushed every
+                   name a check column in from the block's left edge for a mark only one row draws. -->
+              <DataTemplate DataType="{x:Type vm:ComposerModelOption}" x:DataType="vm:ComposerModelOption">
+                <Border Classes="model-row">
+                  <Panel>
+                    <Grid ColumnDefinitions="*,Auto,Auto">
+                      <views:MenuRow Classes="menu-plain"
+                                     Command="{Binding SelectCommand}"
+                                     AutomationProperties.Name="{Binding Label}">
+                        <StackPanel Spacing="1">
+                          <TextBlock Classes="menu-label"
+                                     Text="{Binding Label}"
+                                     TextTrimming="CharacterEllipsis" />
+                          <TextBlock Classes="menu-hint"
+                                     IsVisible="{Binding HasPriceText}"
+                                     Text="{Binding PriceText}" />
+                        </StackPanel>
+                      </views:MenuRow>
+                      <views:MenuRow Grid.Column="1"
+                                     Classes="menu-icon-action"
+                                     Command="{Binding TogglePinCommand}"
+                                     AutomationProperties.Name="{Binding [session.composer.pin], Source={x:Static loc:Loc.Instance}}"
+                                     ToolTip.Tip="{Binding [session.composer.pin], Source={x:Static loc:Loc.Instance}}">
+                        <Panel>
+                          <wc:FluentIcon Data="{StaticResource IconPin}"
+                                         Classes="pin-icon"
+                                         Width="14"
+                                         Height="14"
+                                         IsVisible="{Binding !IsPinned}" />
+                          <wc:FluentIcon Data="{StaticResource IconPinSolid}"
+                                         Classes="pin-icon pinned"
+                                         Width="14"
+                                         Height="14"
+                                         IsVisible="{Binding IsPinned}" />
+                        </Panel>
+                      </views:MenuRow>
+                      <views:MenuRow Grid.Column="2"
+                                     Classes="menu-icon-action"
+                                     Click="OnModelCopyClick"
+                                     AutomationProperties.AutomationId="{Binding CopyAutomationId}"
+                                     AutomationProperties.Name="{Binding [session.composer.copyModelId], Source={x:Static loc:Loc.Instance}}"
+                                     ToolTip.Tip="{Binding [session.composer.copyModelId], Source={x:Static loc:Loc.Instance}}">
+                        <wc:FluentIcon Data="{StaticResource IconCopy}"
+                                       Classes="model-action-icon"
+                                       Width="14"
+                                       Height="14" />
+                      </views:MenuRow>
+                    </Grid>
+                    <!-- The option's own 2 px mark, drawn over the row so the hover fill (and its rounded corners) stay one rectangle
+                         behind it. -->
+                    <Border Classes="model-row-mark" Classes.selected="{Binding IsSelected}" />
+                  </Panel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.DataTemplates>
+          </ItemsControl>
+          <TextBlock Classes="menu-note"
+                     Margin="0,0"
+                     IsVisible="{Binding HasNoModels}"
+                     Text="{Binding [session.composer.noModels], Source={x:Static loc:Loc.Instance}}" />
+          <!-- One left edge for the whole picker: the section captions, the effort block and the title of the rows' 2 px selection
+               mark all start on the panel's content edge. Model names sit the row's own 8 px padding in from it, which is also
+               where the divider under the list starts. The dial's ticks keep their thumb-radius inset, which is geometry, not
+               text. -->
+          <Border Classes="menu-divider" Margin="8,2" />
+          <!-- The effort block: one capsule segment per accepted step, in the panel's own width (the step count moves with the
+               model, so a fixed segment width cannot hold). The chosen step is the filled segment – the chip's bars above already
+               say how many steps the model takes. While the settings card is unset there is no model to hang steps on, so the
+               capsule is disabled. -->
+          <StackPanel Margin="0,0" Spacing="5">
+            <TextBlock Classes="label"
+                       Text="{Binding [session.composer.effort], Source={x:Static loc:Loc.Instance}}" />
+            <views:SegmentPicker Labels="{Binding EffortLabels}"
+                                 SelectedIndex="{Binding EffortIndex, Mode=TwoWay}"
+                                 Stretch="True"
+                                 IsEnabled="{Binding !IsUnset}"
+                                 AutomationProperties.AutomationId="{Binding EffortAutomationId}"
+                                 AutomationProperties.Name="{Binding [session.composer.effort], Source={x:Static loc:Loc.Instance}}"
+                                 AutomationProperties.HelpText="{Binding EffortName}" />
+          </StackPanel>
+          <TextBlock Classes="caption"
+                     Margin="8,0"
+                     IsVisible="{Binding HasStatus}"
+                     Text="{Binding Status}" />
+        </StackPanel>
+      </Flyout>
+    </Button.Flyout>
+  </Button>
+</UserControl>
