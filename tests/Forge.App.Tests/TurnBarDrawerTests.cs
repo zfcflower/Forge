@@ -359,6 +359,63 @@ public sealed class TurnBarDrawerTests
         return Task.CompletedTask;
     });
 
+    // forge-app-sessions/R21
+    [Fact]
+    public Task The_drawer_opens_at_the_top_of_its_body_and_another_segment_starts_there_too() => SharedUi.RunAsync(() =>
+    {
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        var longText = string.Join(Environment.NewLine, Enumerable.Range(0, 200).Select(line => "line " + line));
+        var running = new ToolCall("t0", "read", """{"path":"a.cs"}""");
+        var runningRow = card.AddTool(running, At);
+        var live = new LiveToolViewModel(running, At);
+        runningRow.AttachLive(live);
+        live.RecordTail(longText);
+        live.RefreshTail(200);
+        var other = new ToolCall("t1", "read", """{"path":"b.cs"}""");
+        card.AddTool(other, At);
+        card.CompleteTool(other, new ToolResult([new Forge.Abstractions.TextBlock("ok")]), At.AddSeconds(2));
+
+        var bar = Assert.IsType<TurnBarViewModel>(card.LastBar);
+        bar.Select(0, 1);
+        var view = new TurnBarView { DataContext = bar };
+        var list = new ListBox { Height = 600, Items = { view } };
+        var window = new Window { Width = 900, Height = 700, Content = list };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window);
+            var drawer = Assert.Single(view.GetVisualDescendants().OfType<TurnBarDrawer>());
+            var body = drawer.FindControl<ScrollViewer>("DrawerBody");
+            Assert.NotNull(body);
+            Assert.True(body!.Extent.Height > body.Viewport.Height, "the body is long enough to scroll");
+            Assert.Equal(0, body.Offset.Y, 1);
+
+            var bottom = Math.Max(0, body.Extent.Height - body.Viewport.Height);
+            body.Offset = new Vector(0, bottom);
+            SharedUi.Settle(window);
+            Assert.Equal(bottom, body.Offset.Y, 1);
+
+            // The open tool finishing refreshes the same drawer: the reader's position must survive it.
+            card.CompleteTool(running, new ToolResult([new Forge.Abstractions.TextBlock(longText)]), At.AddSeconds(1));
+            SharedUi.Settle(window);
+            Assert.True(body.Offset.Y > bottom / 2, $"the completion scrolled the drawer to {body.Offset.Y}");
+
+            // Another segment reuses the same drawer surface: it must start at the top of the new body, not stay at the old tail.
+            bar.Select(1, 1);
+            SharedUi.Settle(window);
+            Assert.Same(drawer, Assert.Single(view.GetVisualDescendants().OfType<TurnBarDrawer>()));
+            Assert.Equal(0, body.Offset.Y, 1);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        return Task.CompletedTask;
+    });
+
     /// <summary>
     /// A merged run's list is a state of the drawer, not "the selection is the slot's first step": that test looks right and is
     /// wrong, because the run's first child IS that step. Opening row one therefore only re-showed the list — the first step of

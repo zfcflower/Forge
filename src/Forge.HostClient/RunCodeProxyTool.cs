@@ -225,7 +225,7 @@ internal static class RunCodeToolSurface
     }
 
     /// <summary>Hash of the budgets the description states. The description depends on nothing else - the callable tool
-    /// names are deliberately not in it (a script reads them through <c>Tools.List()</c>), so adding or removing a tool
+    /// names are deliberately not in it (a script reads them through <c>Tools.Names</c>), so adding or removing a tool
     /// never changes the tool definition the model is sent and never breaks the prompt cache.</summary>
     internal static int Fingerprint(TimeSpan defaultTimeout, TimeSpan maxTimeout, CodeExecutionOptions execution)
     {
@@ -298,18 +298,23 @@ internal static class RunCodeToolSurface
 
 /// <summary>Builds <c>run_code</c>'s description: the script surface and the enforced budgets. The callable tool names,
 /// descriptions and schemas are deliberately <b>not</b> inlined: the model asks the script for them through
-/// <c>Tools.List()</c> and <c>Tools.Describe</c>. The text depends only on the budgets, so it stays byte-identical while the
+/// <c>Tools.Names</c> and <c>Tools.Describe</c>. The text depends only on the budgets, so it stays byte-identical while the
 /// tool set changes (MCP, plugins, switched-off tools) and does not invalidate the prompt cache.</summary>
 internal static class RunCodeDescription
 {
-    private static readonly (string Form, string Meaning)[] Surface =
+    private static readonly (string Form, string Meaning)[] AsyncSurface =
     [
         ("""Task<string> Read(...) / Edit(...) / Grep(...) / Shell(...) ...""", "24 built-ins, same params/order, returning plain `string` directly (`string s = await Read(\"a.cs\", offset: 1, limit: 50);` — no `.Content`; throws `ToolCallException`): `Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`RepoMap`/`WebFetch`/`WebSearch`/`GitStatus`/`GitLog`/`GitFetch`/`FileOutline`/`FindSymbol`/`Hover`/`GotoDefinition`/`FindReferences`/`SpecGet`/`SpecGraph`/`SpecValidate` (`Copy`/`Move`/`Delete` take `string` or `string[]`/`List<string>`). Best for single/fail-fast calls; for parallel batches prefer non-throwing `Tools.Call(new <Tool>Request(...))` + `Tools.WhenAll`"),
         ("""Task<string> Tools.Call("name", new { arg = 1 })""", "dynamic MCP/plugin call; returns `string`, throws `ToolCallException` (`Call<T>` for JSON output only — never on plain-text built-ins)"),
         ("""ValueTask<ToolResult<string>> Tools.TryCall("name", new { arg = 1 })""", "non-throwing dynamic call -> `ToolResult<string>` (`IsSuccess`, `Value`, `Error`; `TryCall<T>` for JSON)"),
         ("""ValueTask<ToolResult<string>> Tools.Call(new ReadRequest("a.cs", offset: 1, limit: 50))""", "non-throwing typed built-in (`<Tool>Request` for all 24) -> `ToolResult<string>` (`IsSuccess`, `Value`, `Error`). Default for parallel fan-outs/probes: `var res = await Tools.WhenAll(paths.Select(p => Tools.Call(new ReadRequest(p))));` (or `params` mix of any `<Tool>Request`) keeps survivors if any item fails (`ValueTask` never works with `Task.WhenAll`)"),
-        ("""IReadOnlyList<string> Tools.List() / string Tools.Describe("name") / T? Tools.Json<T>(s)""", "sync (**no `await`**): callable names, exact schema/args (never assume a casing), JSON parse"),
-        ("void Log(value) / void Cancellation.ThrowIfCancellationRequested()", "sync (**no `await`**): emit `[--- log N ... ---]` (do not also `return` logged value) and check timeout"),
+    ];
+
+    private static readonly (string Form, string Meaning)[] SyncSurface =
+    [
+        ("""IReadOnlyList<string> Tools.Names / string Tools.Describe("name")""", "local metadata (no `await`): `var names = Tools.Names; var schema = Tools.Describe(\"name\");` (exact schema/args — never assume a casing)"),
+        ("""T ParseJson<T>(s) / JsonElement ParseJson(s)""", "JSON parse (no `await`): `var dto = ParseJson<MyDto>(raw);`"),
+        ("void Log(value) / void Cancellation.ThrowIfCancellationRequested()", "output & timeout check (no `await`): `Log(x);` emits `[--- log N ... ---]` (do not also `return` logged value)"),
     ];
 
     /// <summary>Tools a script can never call, whatever the agent holds: the harness's own tools - the session, the agent
@@ -329,9 +334,15 @@ internal static class RunCodeDescription
         text.Append("Run a C# 15/.NET 11 script in an isolated sandbox and return its final value.\n")
             .Append("Use for multi-call chains, cross-file aggregates, parallel fan-outs, or script-only tools (`web_search`, `git_fetch`, MCP, plugins); keep single direct calls direct. ")
             .Append("Standalone file apps: `Write` `.forge/context/_work/scripts/<name>.cs` with `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, then `return await Shell(\"dotnet run --file <path>\")` (skill `csharp-file-apps`). ")
-            .Append("Sandbox blocks direct file/network/process/reflection/`Environment`/`Console`/`Thread`/unsafe/`#r`/`#load`; scripts see `Tools.List()` with per-call approval.\n\n")
-            .Append("Surface (top-level `await`/`var`/`return`; last expression is result):\n");
-        foreach (var (form, meaning) in Surface)
+            .Append("Sandbox blocks direct file/network/process/reflection/`Environment`/`Console`/`Thread`/unsafe/`#r`/`#load`; scripts see `Tools.Names` with per-call approval.\n\n")
+            .Append("Async surface (top-level `await`/`var`/`return`; last expression is result):\n");
+        foreach (var (form, meaning) in AsyncSurface)
+        {
+            text.Append("- `").Append(form).Append("`: ").Append(meaning).Append('\n');
+        }
+
+        text.Append("\nSync helpers (plain values, never `await`):\n");
+        foreach (var (form, meaning) in SyncSurface)
         {
             text.Append("- `").Append(form).Append("`: ").Append(meaning).Append('\n');
         }

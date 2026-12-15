@@ -15,7 +15,7 @@ namespace Forge.App.Views;
 /// timer, only while it is both running and visible, so a closed drawer costs nothing), the click that opens a script's
 /// reported path in the editor (the target is carried as a plain string, and the row template cannot reach the launcher), and
 /// the panel's height - a share of the transcript it was opened in, which the reader can trade against the transcript with the
-/// grip at the bottom.
+/// grip at the bottom. The body always opens at its beginning and resets to it when another segment is selected.
 /// </summary>
 public partial class TurnBarDrawer : UserControl
 {
@@ -30,6 +30,7 @@ public partial class TurnBarDrawer : UserControl
 
     private DispatcherTimer? clock;
     private TurnBarViewModel? bar;
+    private TurnStepViewModel? shownStep;
     private Control? host;
     private bool dragging;
     private bool dragged;
@@ -70,14 +71,16 @@ public partial class TurnBarDrawer : UserControl
             }
 
             bar = model;
+            shownStep = bar?.Selected;
             if (bar is not null)
             {
                 bar.PropertyChanged += OnBarChanged;
             }
 
-            // Another bar (a recycled row, another turn): the panel opens at its default ceiling, never at the height the
-            // previous one was dragged to - the reader's drag belongs to the panel they dragged.
+            // Another bar (a recycled row, another turn): the panel opens at the top of its default ceiling, never at the
+            // height or the scroll position the previous one was left in - those belong to the segment they were read in.
             DrawerBody.MaxHeight = double.PositiveInfinity;
+            DrawerBody.Offset = default;
             dragged = false;
         }
 
@@ -202,7 +205,18 @@ public partial class TurnBarDrawer : UserControl
         DrawerCard.ResetForReuse();
     }
 
-    private void OnBarChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => EnsureClock();
+    private void OnBarChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (string.Equals(e.PropertyName, nameof(TurnBarViewModel.Selected), StringComparison.Ordinal)
+            && !ReferenceEquals(shownStep, bar?.Selected))
+        {
+            // A new segment starts at the beginning of its body; the scroll position belongs to the segment it was read in.
+            shownStep = bar?.Selected;
+            DrawerBody.Offset = default;
+        }
+
+        EnsureClock();
+    }
 
     /// <summary>One 100 ms clock while a running tool's drawer is open; stopped the moment it is not.</summary>
     private void EnsureClock()

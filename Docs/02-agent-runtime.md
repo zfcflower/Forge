@@ -62,7 +62,7 @@
 | 扩展编写 | `extension_list` | 只读 | 列出已装与待决扩展 |
 | | `extension_stage` | 写 | 一个工具两种意图：`mode: create`（默认，id 不存在才通过）或 `mode: update`（替换已装版本，id 必须存在）；暂存草稿并提交审批卡，阻塞到用户决定 |
 | | `extension_manage` | 写 | 一个工具两种动作：`operation: disable` 注销工具（可恢复，不出卡）/ `operation: delete` 永久封锁（同 id+version 删除后不可恢复，出确认卡） |
-| codemode | `run_code` | 执行 | 不内联工具名与 schema（脚本里 `Tools.List()`/`Tools.Describe()` 按需取）；脚本面只有白名单引用（无 `System.IO`/`System.Net`），作用面就是那些内层调用，它们逐次按边界判定；见 11 |
+| codemode | `run_code` | 执行 | 不内联工具名与 schema（脚本里 `Tools.Names`/`Tools.Describe()` 按需取）；脚本面只有白名单引用（无 `System.IO`/`System.Net`），作用面就是那些内层调用，它们逐次按边界判定；见 11 |
 | MCP | `<server>__<tool>` | 默认执行；服务器声明 `readOnlyHint` 或配置 `readOnlyTools` 的是只读 | 服务器工具适配器，审批卡显示服务器段 |
 | | `mcp_tool_search` | 只读 | 选面上限隐藏工具时的回取入口，命中即 pin 并当场重发工具面 |
 

@@ -230,6 +230,37 @@ public sealed class TranscriptRoundsTests
 
     // forge-app-sessions/R18
     [Fact]
+    public void A_streaming_reply_is_the_answer_and_only_a_cut_stretch_becomes_narration()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        card.AppendText("partial answer");
+        var streaming = Assert.Single(card.Blocks.OfType<TurnTextViewModel>());
+        Assert.True(streaming.IsFinal);
+        Assert.False(streaming.IsIntermediate);
+        Assert.True(streaming.IsStreaming);
+
+        var raised = new List<string?>();
+        streaming.PropertyChanged += (_, change) => raised.Add(change.PropertyName);
+        var call = new ToolCall("t1", "read", "{\"path\":\"a.cs\"}");
+        var row = card.AddTool(call);
+        row.Complete(new ToolResult([new TextBlock("ok")]));
+        Assert.True(streaming.IsIntermediate);
+        Assert.False(streaming.IsFinal);
+        Assert.False(streaming.IsStreaming);
+        Assert.Contains(nameof(TurnTextViewModel.IsFinal), raised);
+
+        card.AppendText("final answer");
+        var answer = card.Blocks.OfType<TurnTextViewModel>().Last();
+        Assert.True(answer.IsFinal);
+        card.Finish(TimeSpan.FromSeconds(2), null);
+        Assert.True(streaming.IsIntermediate);
+        Assert.True(answer.IsFinal);
+    }
+
+    // forge-app-sessions/R18
+    [Fact]
     public void Text_cut_by_a_step_is_narration_and_the_last_text_is_the_answer()
     {
         var transcript = MainTranscript();

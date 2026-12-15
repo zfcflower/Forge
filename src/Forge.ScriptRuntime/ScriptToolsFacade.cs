@@ -178,7 +178,7 @@ internal static class ScriptJsonBuffer
 /// <see cref="ToolDeclaration"/> metadata only, and calls are bounded by a per-run concurrency limit and truncated to
 /// the configured size.
 /// <para>
-/// The same metadata is what a script may read about itself: <see cref="List"/> and <see cref="Describe"/> report the
+/// The same metadata is what a script may read about itself: <see cref="Names"/> and <see cref="Describe"/> report the
 /// callable names and one tool's side effect, description and argument schema from this run's declarations. That is why
 /// the <c>run_code</c> tool definition in the model prompt carries no per-tool schema list: a script looks a tool up by
 /// name when it needs it, at no cost to every turn's prompt.
@@ -191,7 +191,7 @@ public sealed class ToolsFacade : IDisposable
 
     private const int ListedNames = 40;
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    internal static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         PropertyNameCaseInsensitive = true,
         WriteIndented = false,
@@ -244,21 +244,26 @@ public sealed class ToolsFacade : IDisposable
         }
 
         callableMask = mask;
+        if (callable.Count == 0)
+        {
+            Names = Array.Empty<string>();
+        }
+        else
+        {
+            var sortedNames = new string[callable.Count];
+            var index = 0;
+            foreach (var name in callable.Keys)
+            {
+                sortedNames[index++] = name;
+            }
+
+            Array.Sort(sortedNames, StringComparer.Ordinal);
+            Names = Array.AsReadOnly(sortedNames);
+        }
     }
 
     /// <summary>The names this script may call, ordinal-sorted. Read-only: it reports this run's declarations and calls nothing.</summary>
-    public IReadOnlyList<string> List()
-    {
-        var names = new string[callable.Count];
-        var index = 0;
-        foreach (var name in callable.Keys)
-        {
-            names[index++] = name;
-        }
-
-        Array.Sort(names, StringComparer.Ordinal);
-        return names;
-    }
+    public IReadOnlyList<string> Names { get; }
 
     /// <summary>
     /// One callable tool as text: its name, side effect, full description and argument schema. Calls nothing — the answer
@@ -983,7 +988,7 @@ public sealed class ToolsFacade : IDisposable
         {
             throw new ToolCallException(
                 toolName,
-                $"The result of '{toolName}' is not JSON that fits {typeof(T).Name}: {ex.Message}. Parse it yourself with Tools.Json<T>.");
+                $"The result of '{toolName}' is not JSON that fits {typeof(T).Name}: {ex.Message}. Parse it yourself with ParseJson<T>.");
         }
     }
 
@@ -1008,37 +1013,7 @@ public sealed class ToolsFacade : IDisposable
         catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
             return ToolResult<T>.Fail(
-                $"The result of '{toolName}' is not JSON that fits {typeof(T).Name}: {ex.Message}. Parse it yourself with Tools.Json<T>.");
-        }
-    }
-
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "Scripts call it as Tools.Json(...), where Tools is an instance property; static would not compile.")]
-    public JsonElement Json(string json) => Json<JsonElement>(json);
-
-    /// <summary>
-    /// Parses JSON text into <typeparamref name="T"/>, exactly as <c>Tools.Json&lt;T&gt;(text)</c> in the tool description and
-    /// the built-in skills promise. It stays an instance member (CA1822 suppressed below): a script reaches the facade through
-    /// <see cref="ScriptGlobals.Tools"/>, so a static member would be CS0176 for every script that calls it the documented way.
-    /// </summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "Scripts call it as Tools.Json<T>(...), where Tools is an instance property; static would not compile.")]
-    public T Json<T>(string json)
-    {
-        ArgumentNullException.ThrowIfNull(json);
-        try
-        {
-            if (typeof(T) == typeof(JsonElement))
-            {
-                using var document = JsonDocument.Parse(json);
-                return (T)(object)document.RootElement.Clone();
-            }
-
-            return JsonSerializer.Deserialize<T>(json, JsonOptions)!;
-        }
-        catch (Exception ex) when (ex is JsonException or NotSupportedException)
-        {
-            throw new ToolCallException("json", $"Text is not JSON that fits {typeof(T).Name}: {ex.Message}");
+                $"The result of '{toolName}' is not JSON that fits {typeof(T).Name}: {ex.Message}. Parse it yourself with ParseJson<T>.");
         }
     }
 
@@ -1054,9 +1029,8 @@ public sealed class ToolsFacade : IDisposable
     private string AvailableNames()
     {
         var names = new StringBuilder(128);
-        var sorted = List();
         var shown = 0;
-        foreach (var name in sorted)
+        foreach (var name in Names)
         {
             if (shown >= ListedNames)
             {
