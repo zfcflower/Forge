@@ -56,8 +56,8 @@ parent: forge-io
 
 ## 不做
 
-- **不是 provider。** agy 是完整 agent(本机 init 列 60 个工具、自己的循环与权限),不是 `generateContent` 端点;接进 `IChatProvider` 会变成嵌套 agent,并把上下文付两遍。
-- **不做 ACP 全量前端**(独立会话类型、slash 命令、fork/list、附件、MCP 透传):loop 在 agy 那边,Forge 会退化成前端,spec 图/评审/审批/压缩都不再作用于那段对话。
+- **不是 provider(仅指这条委托通道)。** agy 是完整 agent(本机 init 列 60 个工具、自己的循环与权限),不是 `generateContent` 端点;接进 `IChatProvider` 会变成嵌套 agent,并把上下文付两遍。外部 agent 作为可选模型供应商是另一条路径(`forge-acp`),委托工具保留。
+- **不做 ACP 全量前端**(独立会话类型、slash 命令、fork/list、附件、MCP 透传):loop 在 agy 那边,Forge 会退化成前端,spec 图/评审/审批/压缩都不再作用于那段对话。ACP 供应商形态(只做供应商,不含 slash/fork/list/附件/MCP 透传)见 `forge-acp`。
 - **不碰凭据。** 直连 Antigravity token 打 `v1internal` 违反其条款 §6(a),可致账号被停。
 - **不在脚本面提供** `run_code` 内层调用:一次委托要整轮审批与长时间等待,不属于脚本的同步面。
 - **Vertex ADC** 与这条通道无关,另开任务。

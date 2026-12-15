@@ -19,6 +19,7 @@
 
 | 功能 | 现状 |
 |---|---|
+| ACP 供应商（外部 agent 作为可选模型供应商） | **规格已定，尚未实现**：契约见 `forge-acp`、`forge-core-loop`、`forge-app-settings`、`forge-app-sessions` 与 `task-acp-provider`；当前只有 `antigravity` 委托工具（`forge-io-antigravity`） |
 | 插件声明式 UI 面板 | `PanelDeclaration`/`UiSchema` 只做声明记录与 IPC 传递，不注册、不渲染；App 尚无插件面板渲染器 |
 | 多光标 | AvaloniaEdit 12.0.0 没有实现；按用户确认改用**矩形（列）选择**，已在设置与菜单写明 |
 | 语义 token 的 range 请求 | 只用 full/delta；编辑后旧索引不重映射（下一次答案纠正，不做热路径第二份坐标表） |
