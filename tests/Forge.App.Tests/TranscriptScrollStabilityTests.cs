@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
-using Avalonia.VisualTree;
 using Forge.Abstractions;
 using Forge.App.ViewModels;
 using Forge.App.Views;
@@ -37,26 +36,14 @@ public sealed class TranscriptScrollStabilityTests
 
             var point = new Point(20, ViewportHeight / 2);
             var step = list.Panel.ScrollSize.Height;
-            var previous = Positions(list, scroller);
-            var startOffset = scroller.Offset.Y;
+            var previous = TranscriptScrollProbe.Positions(list, scroller);
             for (var tick = 0; tick < 40; tick++)
             {
                 window.MouseWheel(point, new Vector(0, 1));
                 SharedUi.Settle(window);
                 Assert.False(follower.IsFollowing, $"tick {tick}: the upward wheel did not stop following");
-                var current = Positions(list, scroller);
-                foreach (var (index, before) in previous)
-                {
-                    if (!current.TryGetValue(index, out var after) || (!before.Visible && !after.Visible))
-                    {
-                        continue;
-                    }
-
-                    Assert.True(
-                        Math.Abs((after.Y - before.Y) - step) <= 1,
-                        $"tick {tick}: row {index} ({transcript.Rows[index].GetType().Name}) moved {after.Y - before.Y:F1} instead of the wheel step {step:F1} (offset {startOffset:F1} -> {scroller.Offset.Y:F1})");
-                }
-
+                var current = TranscriptScrollProbe.Positions(list, scroller);
+                TranscriptScrollProbe.AssertVisibleRowsMoved(tick, transcript, previous, current, step, scroller.Offset.Y);
                 previous = current;
             }
         }
@@ -89,21 +76,4 @@ public sealed class TranscriptScrollStabilityTests
         return transcript;
     }
 
-    private static Dictionary<int, (double Y, bool Visible)> Positions(TranscriptListView list, ScrollViewer scroller)
-    {
-        var positions = new Dictionary<int, (double Y, bool Visible)>();
-        var viewport = scroller.Viewport.Height;
-        foreach (var container in list.GetRealizedContainers())
-        {
-            if (container.TranslatePoint(default, scroller) is not { } point)
-            {
-                continue;
-            }
-
-            var visible = point.Y < viewport && point.Y + container.Bounds.Height > 0;
-            positions[list.IndexFromContainer(container)] = (point.Y, visible);
-        }
-
-        return positions;
-    }
 }
