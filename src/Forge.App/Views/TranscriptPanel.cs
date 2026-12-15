@@ -94,7 +94,6 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
     private int allowNextBringIntoView;
     private int pendingAlignIndex = -1;
     private double pendingAlignViewportY;
-    private bool explicitOffsetPending;
     private bool notifyingScroll;
 
     public TranscriptPanel()
@@ -472,11 +471,7 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
             {
                 ClearInteractionAnchor();
                 offset = new Vector(0, clampedY);
-                if (InvalidateForOffsetChange(clampedY))
-                {
-                    explicitOffsetPending = true;
-                }
-
+                InvalidateForOffsetChange(clampedY);
                 NotifyScrollChangedIfNeeded();
             }
             else if (Math.Abs(value.Y - offset.Y) > 0.01)
@@ -536,18 +531,17 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
 
     #endregion
 
-    private bool InvalidateForOffsetChange(double nextY)
+    private void InvalidateForOffsetChange(double nextY)
     {
         var coversTop = nextY >= realizedMinDocY || (realized.Count > 0 && realized[0].Index == 0);
         var coversBottom = nextY + viewport.Height <= realizedMaxDocY || (realized.Count > 0 && realized[^1].Index == ItemCount - 1);
         if (realized.Count > 0 && coversTop && coversBottom && IsMeasureValid)
         {
             InvalidateArrange();
-            return false;
+            return;
         }
 
         InvalidateMeasure();
-        return true;
     }
 
     private void NotifyScrollChangedIfNeeded()
@@ -1013,8 +1007,7 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
         var effectiveOffsetY = Math.Clamp(offset.Y, 0, MaxRealOffset);
 
         // Capture anchor BEFORE mutating estimates/measuring realized rows
-        var preservePosition = !followTail && !isThumbDragging && !scrollToEndPending && pendingAlignIndex < 0 && !explicitOffsetPending;
-        explicitOffsetPending = false;
+        var preservePosition = !followTail && !isThumbDragging && !scrollToEndPending && pendingAlignIndex < 0;
         var anchorSlot = preservePosition
             ? PickAnchorSlot(effectiveOffsetY)
             : null;
@@ -1223,7 +1216,6 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        explicitOffsetPending = false;
         if (realized.Count == 0)
         {
             return finalSize;

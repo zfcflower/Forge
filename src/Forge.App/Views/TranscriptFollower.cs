@@ -225,8 +225,12 @@ internal sealed class TranscriptFollower
 
     private void OnWheel(object? sender, PointerWheelEventArgs e)
     {
-        if (e.Source is Visual source
-            && source.GetVisualAncestors().OfType<ScrollViewer>().FirstOrDefault(viewer => !ReferenceEquals(viewer, scroller)) is not null)
+        if (e.Delta.Y == 0)
+        {
+            return;
+        }
+
+        if (e.Source is Visual source && InnerViewerTakesWheel(source, e.Delta.Y))
         {
             return;
         }
@@ -235,6 +239,33 @@ internal sealed class TranscriptFollower
         {
             SetFollowing(false);
         }
+    }
+
+    /// <summary>Whether a scroll viewer between the wheel's source and the transcript consumes this vertical wheel: it may
+    /// scroll vertically and still has room in that direction. A horizontal-only code view does not.</summary>
+    private bool InnerViewerTakesWheel(Visual source, double deltaY)
+    {
+        for (var visual = source; visual is not null; visual = visual.GetVisualParent())
+        {
+            if (visual is ScrollViewer viewer && !ReferenceEquals(viewer, scroller) && ScrollsVertically(viewer, deltaY))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ScrollsVertically(ScrollViewer viewer, double deltaY)
+    {
+        if (viewer.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled
+            || viewer.Extent.Height <= viewer.Viewport.Height + 0.5)
+        {
+            return false;
+        }
+
+        var max = viewer.Extent.Height - viewer.Viewport.Height;
+        return deltaY > 0 ? viewer.Offset.Y > 0.5 : viewer.Offset.Y < max - 0.5;
     }
 
     private void OnKeyDown(object? sender, KeyEventArgs e)
