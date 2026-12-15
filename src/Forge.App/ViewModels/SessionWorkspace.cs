@@ -161,11 +161,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// </summary>
     private readonly SessionComposerStore? sessionComposer;
 
-    /// <summary>The selection waiting to be written, and whether a writer is already draining it (UI thread only).</summary>
+    /// <summary>The selection waiting to be written with the session it belongs to, and whether a writer is already draining it.</summary>
     private readonly Lock selectionGate = new();
-    private SessionComposerSelection? pendingSelection;
+    private (SessionComposerSelection Selection, string SessionId)? pendingSelection;
     private bool savingSelection;
     private Task? selectionSave;
+
+    /// <summary>How long a closing tab waits for its last selection write: one upsert on the store's writer, like the layout save at shutdown.</summary>
+    private static readonly TimeSpan SelectionFlushTimeout = TimeSpan.FromSeconds(2);
 
     /// <summary>
     /// <summary>Tool calls the root agent started during this turn; incremented on the event thread, reset when the turn
@@ -1416,12 +1419,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     /// <summary>
     /// Puts a reopened session's chip back where it was left. The selection the user last picked is the authority — it is
-    /// written as it changes, so a model or step switched and then closed without a turn still comes back. A session from
-    /// before that write (or one whose stored model no configured provider serves any more) falls back to its last recorded
-    /// turn, which is the only model a metrics row can name.
+    /// written as it changes, and a closing tab waits for that write (see <see cref="FlushComposerSelection"/>), so a model or
+    /// step switched and then closed without a turn still comes back. A session from before that write (or one whose stored
+    /// model no configured provider serves any more) falls back to its last recorded turn, which is the only model a metrics
+    /// row can name.
     /// </summary>
     private async Task RestoreComposerSelectionAsync(IReadOnlyList<TurnMetric> metrics, CancellationToken ct)
     {
+        var source = "default";
         if (sessionComposer is { } store && ComposerSelectionSessionId is { } composerId)
         {
             try
@@ -1429,7 +1434,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 if (await store.ReadAsync(composerId, ct).ConfigureAwait(true) is { Model: { Length: > 0 } stored } saved
                     && Composer.RestoreSessionModel(stored, saved.Provider, ParseEffort(saved.Effort)))
                 {
-                    return;
+                    source = "selection";
                 }
             }
             catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException
@@ -1439,14 +1444,24 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             }
         }
 
-        for (var index = metrics.Count - 1; index >= 0; index--)
+        if (source == "default")
         {
-            if (metrics[index].Model is { Length: > 0 } model)
+            for (var index = metrics.Count - 1; index >= 0; index--)
             {
-                Composer.RestoreSessionModel(model, metrics[index].Provider, metrics[index].Effort);
-                return;
+                if (metrics[index].Model is { Length: > 0 } model)
+                {
+                    source = Composer.RestoreSessionModel(model, metrics[index].Provider, metrics[index].Effort)
+                        ? "last-turn"
+                        : "default";
+                    break;
+                }
             }
         }
+
+        // One line per open, because this decision is otherwise invisible: a chip on the default model says nothing about
+        // whether nothing was stored, the store could not name the model, or no provider serves it any more.
+        AppLogs.Session.ZLogInformation(
+            $"composer restored tab={SessionId} source={source} model={Composer.Model} provider={Composer.ProviderId} effort={ThinkingEfforts.Name(Composer.Effort)}");
     }
 
     /// <summary>The stored step name back to a step; a name this build does not know is no step, so the model alone restores.</summary>
@@ -1467,7 +1482,17 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return;
         }
 
-        if (sessionComposer is null || disposed || ComposerSelectionSessionId is null)
+        PersistComposerSelection();
+    }
+
+    /// <summary>
+    /// Schedules the chip's current selection for the store. Nothing is written while an agent-session tab is still a draft (see
+    /// <see cref="ComposerSelectionSessionId"/>); the tab writes the selection it carries once the first turn creates the row
+    /// (<see cref="MaterializeAgentSession"/>), which is the only way a pick made before that first turn survives.
+    /// </summary>
+    private void PersistComposerSelection()
+    {
+        if (sessionComposer is not { } store || disposed || ComposerSelectionSessionId is not { } sessionId)
         {
             return;
         }
@@ -1480,11 +1505,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         };
 
         // The pending value and the writer's own flag move together: the writer may be finishing on a pool thread, and a
-        // selection that landed between its last poll and its retirement would otherwise wait for the next change.
+        // selection that landed between its last poll and its retirement would otherwise wait for the next change. The
+        // session rides with the value because the writer runs off the UI thread and never reads this view.
         bool start;
         lock (selectionGate)
         {
-            pendingSelection = selection;
+            pendingSelection = (selection, sessionId);
             start = !savingSelection;
             if (start)
             {
@@ -1494,7 +1520,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         if (start)
         {
-            selectionSave = SaveComposerSelectionAsync();
+            selectionSave = SaveComposerSelectionAsync(store);
         }
     }
 
@@ -1504,32 +1530,59 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// </summary>
     internal Task ComposerSelectionSaved => selectionSave ?? Task.CompletedTask;
 
-    private async Task SaveComposerSelectionAsync()
+    /// <summary>
+    /// Puts the selection a closing tab still owes the store on disk. The writer has no dispatcher affinity, so waiting it out
+    /// here is safe; a pick made and then closed (or a FORGE quit right after it) is exactly the selection the next open must
+    /// find. Bounded like the layout save at shutdown, and best effort like the write itself.
+    /// </summary>
+    private void FlushComposerSelection()
     {
+        var save = selectionSave;
+        if (save is not { IsCompleted: false })
+        {
+            return;
+        }
+
+        try
+        {
+            if (!save.Wait(SelectionFlushTimeout))
+            {
+                AppLogs.Session.ZLogWarning($"composer selection flush timed out after {SelectionFlushTimeout.TotalSeconds}s");
+            }
+        }
+        catch (AggregateException exception)
+        {
+            // What Wait rethrows from a faulted writer; the writer itself already logged it.
+            AppLogs.Session.ZLogWarning($"composer selection flush skipped: {exception.InnerExceptions.Count} fault(s)");
+        }
+    }
+
+    private async Task SaveComposerSelectionAsync(SessionComposerStore store)
+    {
+        // Off the UI thread end to end: a closing tab waits on this task, and a continuation that needs the dispatcher would
+        // deadlock that wait.
         while (true)
         {
-            SessionComposerSelection? selection;
+            (SessionComposerSelection Selection, string SessionId) pending;
             lock (selectionGate)
             {
-                selection = pendingSelection;
-                pendingSelection = null;
-                if (selection is null)
+                if (pendingSelection is not { } taken)
                 {
                     // Retired under the same lock that schedules the writer, so a selection taken from here on starts its own.
                     savingSelection = false;
                     return;
                 }
-            }
 
-            if (sessionComposer is not { } store || ComposerSelectionSessionId is not { } sessionId)
-            {
-                continue;
+                pending = taken;
+                pendingSelection = null;
             }
 
             try
             {
-                await Task.Run(() => store.WriteAsync(sessionId, selection, CancellationToken.None), CancellationToken.None)
-                    .ConfigureAwait(true);
+                await Task.Run(
+                        () => store.WriteAsync(pending.SessionId, pending.Selection, CancellationToken.None),
+                        CancellationToken.None)
+                    .ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
@@ -4462,6 +4515,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         if (sessionComposer is not null)
         {
             Composer.PropertyChanged -= OnComposerSelectionChanged;
+            // The last pick (or the restore that put it there) has to be on disk before the tab, or FORGE, goes away.
+            FlushComposerSelection();
         }
 
         Composer.Dispose();

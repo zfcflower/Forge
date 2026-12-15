@@ -452,7 +452,9 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
             OnPropertyChanged(nameof(ProviderId));
         }
 
-        if (!Set(ref model, name) && !providerChanged)
+        // The name is raised as <c>Model</c> explicitly: a pick goes through here, and who saves or prices the choice listens
+        // for that property - a notification carrying this method's own name would leave every pick unsaved.
+        if (!Set(ref model, name, nameof(Model)) && !providerChanged)
         {
             return false;
         }
