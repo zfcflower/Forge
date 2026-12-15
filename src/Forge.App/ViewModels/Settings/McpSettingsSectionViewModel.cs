@@ -1001,7 +1001,7 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
 
     private void SetImportToProject(bool value)
     {
-        if (Set(ref importToProject, value))
+        if (Set(ref importToProject, value, nameof(ImportToProject)))
         {
             OnPropertyChanged(nameof(ImportToGlobal));
         }

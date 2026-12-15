@@ -51,7 +51,7 @@ public sealed class SpawnAgentTool : ITool
         "spawn_agent's 'review' object only applies to kind \"Reviewer\": drop it, or name the Reviewer to review the change set.";
 
     private const string SchemaHead =
-        """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind from Kinds above."},"task":{"type":"string","description":"Self-contained task (delta only when reusing/resuming)."},"resumeId":{"type":"string","description":"Finished same-kind child id to resume."},"fresh":{"type":"boolean","description":"Force a new child instead of auto-reuse (incompatible with resumeId or Reviewer)."}""";
+        """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind from Kinds above."},"task":{"type":"string","description":"Self-contained task (delta only when reusing/resuming)."},"resumeId":{"type":"string","description":"Finished same-kind child id to resume."},"fresh":{"type":"boolean","description":"Force a new child instead of auto-reuse (incompatible with resumeId)."}""";
 
     private const string OverrideFields =
         ""","model":{"type":"string","description":"Per-spawn model id from `models` (incompatible with resumeId)."},"provider":{"type":"string","description":"Connected provider id or display name to disambiguate `model`."},"thinking":{"type":"string","description":"Per-spawn reasoning step: off, minimal, low, medium, high, xhigh, max (clamped)."}""";
@@ -68,7 +68,7 @@ public sealed class SpawnAgentTool : ITool
         "\n\nReviewer (`kind: \"Reviewer\"`): runs the review pipeline (never a bare child). Without `review`, reviews branch + uncommitted tree vs default branch with `task` as intent. "
         + "Optional `review`: `stepId` reviews one checklist step (its commit if committed, else branch + uncommitted tree, or delta since prior review); `base` overrides comparison ref (incompatible with `stepId`); `paths` narrows scope; `focus` directs attention. "
         + "Step review without `paths` binds verdict to current worktree for the `todo done` gate (requires `approve` + zero open blocking/major findings); with `paths` it does not satisfy the gate. "
-        + "Supports `model`/`provider`/`thinking` (no `resumeId`); defaults to current kind settings.";
+        + "Supports `model`/`provider`/`thinking` (incompatible with `resumeId`), `resumeId` (reuses the reviewer's prior context while recomputing the change set/delta and verdict), and `fresh: true`; auto-reuses only on identical effective model/thinking settings.";
 
     private readonly SubAgentScheduler scheduler;
     private readonly Func<SpawnModelRequest, SpawnModelChoice>? spawnModels;
@@ -211,20 +211,6 @@ public sealed class SpawnAgentTool : ITool
                 return new ToolResult("The session has no working directory, so there is nothing to review.", IsError: true);
             }
 
-            if (resumeId is not null)
-            {
-                return new ToolResult(
-                    "spawn_agent cannot resume a Reviewer: the kind runs the review pipeline, which starts its own reviewer. Start a fresh Reviewer without 'resumeId'.",
-                    IsError: true);
-            }
-
-            if (fresh)
-            {
-                return new ToolResult(
-                    "spawn_agent cannot combine 'fresh' with kind \"Reviewer\": the kind runs the review pipeline directly.",
-                    IsError: true);
-            }
-
             // A Reviewer takes the same per-spawn override every kind does: the caller's instruction wins over the kind's
             // configured settings, and the review runs on it. The pipeline decides how the review is read, not what it runs on.
             if (!TryResolveOverride(kind, model, provider, thinking, resumeId, context, out var reviewModel, out _, out var overrideError))
@@ -278,7 +264,7 @@ public sealed class SpawnAgentTool : ITool
                     focus: review.Focus,
                     paths: review.Paths);
                 var started = await reviewRunner
-                    .RunAsync(reviewModel is null ? request : request with { Model = reviewModel }, ct)
+                    .RunAsync(request with { Model = reviewModel, ResumeId = resumeId, AllowAutoReuse = !fresh }, ct)
                     .ConfigureAwait(false);
                 return started.Status switch
                 {
@@ -297,7 +283,7 @@ public sealed class SpawnAgentTool : ITool
                 againstBase: review.Base,
                 paths: review.Paths);
             var branch = await reviewRunner
-                .RunAsync(reviewModel is null ? branchRequest : branchRequest with { Model = reviewModel }, ct)
+                .RunAsync(branchRequest with { Model = reviewModel, ResumeId = resumeId, AllowAutoReuse = !fresh }, ct)
                 .ConfigureAwait(false);
             return branch.Status switch
             {
@@ -570,7 +556,7 @@ public sealed class SpawnAgentTool : ITool
         builder.Append("Delegate one self-contained task to an async background sub-agent (no prior conversation unless reused/resumed; no `ask_user`/`todo` — include goal, files, constraints, verification).\n")
             .Append("- Lifecycle: returns immediately; each child reports separately via session-reply. Only root/user-driven sessions wake when idle (model-spawned children finish when their turn ends). Wait for every spawned id before integrating or finishing a step.\n")
             .Append("- Parallelism: concurrent spawns run in parallel (depth-limited); never overlap concurrent Worker files; leave shared full builds/tests to the parent.\n")
-            .Append("- Control & reuse: manage running children via `subagent_steer`/`subagent_followup`/`subagent_stop`. Reuse idle finished same-kind children for follow-up/rework (keeps context/cache; send delta only): pass `resumeId` (no model overrides) from the receipt, or omit `resumeId` at default model with key file/topic names for 1h auto-reuse. Use `fresh: true` for a new child (`Reviewer` forbids `resumeId`/`fresh` and auto-reuses only at default model).\n\nKinds:\n");
+            .Append("- Control & reuse: manage running children via `subagent_steer`/`subagent_followup`/`subagent_stop`. Reuse idle finished same-kind children for follow-up/rework or re-reviews (keeps context/cache; send delta only): pass `resumeId` from a receipt's `可复用(resumeId:<id>)` (no model overrides), or omit `resumeId` with key file/topic names and matching model/thinking settings (default or identical override) for 1h auto-reuse. Pass `fresh: true` for a clean slate.\n\nKinds:\n");
         foreach (var kind in kinds)
         {
             builder.Append("- ").Append(kind.Name).Append(": ").Append(kind.Description).Append('\n');

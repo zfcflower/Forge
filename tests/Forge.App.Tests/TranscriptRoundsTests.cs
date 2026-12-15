@@ -1,6 +1,7 @@
 ﻿using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
+using Forge.Core.Agents;
 using Forge.Core.Storage;
 using Xunit;
 
@@ -710,5 +711,75 @@ public sealed class TranscriptRoundsTests
         Assert.Same(row, Assert.Single(bar.Steps).Tool);
         Assert.Equal("ok", row.Result);
         Assert.Equal(1, card.ToolCount);
+    }
+
+    // forge-app-sessions/R20, forge-app-sessions/「耗时取自事件本身」
+    [Fact]
+    public void Ask_user_step_does_not_accumulate_wait_time_live_or_on_replay()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("need input", At);
+        var card = transcript.BeginTurn(At);
+        var call = new ToolCall(
+            "q1",
+            AskUserTool.Name,
+            """{"questions":[{"header":"Scope","question":"Which?","about":"test","options":[{"label":"A"}]}]}""");
+
+        card.AddTool(call, At);
+        var bar = Assert.IsType<TurnBarViewModel>(Assert.Single(card.Blocks.OfType<TurnBarViewModel>()));
+        var step = Assert.Single(bar.Steps);
+        Assert.True(step.ExcludesWait);
+        Assert.False(bar.HasTickingStep);
+        Assert.Equal(TimeSpan.Zero, step.Duration);
+        Assert.Equal(TimeSpan.Zero, step.DurationAt(At.AddMinutes(3)));
+        Assert.Equal(TimeSpan.Zero, bar.Elapsed);
+
+        // Even after a 3-minute user wait, completing with RunElapsed records only active run time (35ms).
+        var result = new ToolResult([new TextBlock("Scope: A")]) { RunElapsed = TimeSpan.FromMilliseconds(35) };
+        card.CompleteTool(call, result, At.AddMinutes(3));
+        card.AppendText("done", At.AddMinutes(3));
+        card.Finish(TimeSpan.FromMinutes(3), null);
+
+        Assert.Equal(TimeSpan.FromMilliseconds(35), step.Duration);
+        Assert.Equal(TimeSpan.FromMilliseconds(35), bar.Elapsed);
+
+        var records = TurnStepsJson.Decode(card.StepsJson);
+        var askRecord = Assert.Single(records);
+        Assert.Equal(0, askRecord.StartMs);
+        Assert.Equal(35, askRecord.EndMs);
+
+        // Replaying StepsJson restores the 35ms active duration rather than the 3-minute wall-clock wait.
+        var messages = new[]
+        {
+            new StoredMessage(0, ChatMessage.User("need input"), null, At),
+            Assistant(1, new ToolCallBlock("q1", AskUserTool.Name, call.ArgumentsJson)),
+            new StoredMessage(2, new ChatMessage(MessageRole.Tool, [new ToolResultBlock("q1", [new TextBlock("Scope: A")])]), null, At.AddMinutes(3)),
+            Assistant(3, new TextBlock("done")),
+        };
+        var metric = new TurnMetric(
+            "s", 1, At, At.AddMinutes(3), TurnMetricStatus.Completed, LastSeq: 3, StepsJson: card.StepsJson);
+
+        var replayed = MainTranscript();
+        TranscriptReplay.Apply(replayed, messages, [metric]);
+
+        var replayedBar = Assert.Single(replayed.FlatRows().OfType<TurnBarViewModel>());
+        Assert.Equal(TimeSpan.FromMilliseconds(35), Assert.Single(replayedBar.Steps).Duration);
+        Assert.Equal(TimeSpan.FromMilliseconds(35), replayedBar.Elapsed);
+    }
+
+    // forge-app-sessions/「耗时取自事件本身」
+    [Fact]
+    public void Ask_user_step_cancelled_or_closed_without_RunElapsed_does_not_count_wait_duration()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("need input", At);
+        var card = transcript.BeginTurn(At);
+        var call = new ToolCall("q1", AskUserTool.Name, """{"questions":[{"header":"S","question":"Q?","about":"a","options":[{"label":"A"}]}]}""");
+        card.AddTool(call, At);
+
+        card.CompleteTool(call, new ToolResult("cancelled"), At.AddMinutes(4));
+        var bar = Assert.IsType<TurnBarViewModel>(Assert.Single(card.Blocks.OfType<TurnBarViewModel>()));
+        Assert.Equal(TimeSpan.Zero, Assert.Single(bar.Steps).Duration);
+        Assert.Equal(TimeSpan.Zero, bar.Elapsed);
     }
 }

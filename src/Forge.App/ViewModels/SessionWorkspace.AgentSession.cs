@@ -900,7 +900,7 @@ internal sealed partial class SessionWorkspaceViewModel
     /// The session row of this tab exists: its id replaces the draft's, so a reopen finds this tab instead of a second one,
     /// and the tree can draw the row. Late (a second start event of a later turn) is a no-op.
     /// </summary>
-    private void MaterializeAgentSession(string childSessionId)
+    internal void MaterializeAgentSession(string childSessionId)
     {
         if (disposed || agentChildSessionId is not null || string.IsNullOrEmpty(childSessionId) || agentSession is not { } launch)
         {
@@ -924,6 +924,9 @@ internal sealed partial class SessionWorkspaceViewModel
         // The row exists from now on, so it is the id the picker's mentions are granted under and the one the instance the
         // run just created is held by (a receipt that arrives before the next turn has to find it).
         agentInstance ??= runtime?.FindUserChild(childSessionId);
+        // The chip's picks made while this was a draft had no id to be stored under, and the first turn may leave no metrics row
+        // to fall back on: the row that just appeared is the first moment they can be written down.
+        PersistComposerSelection();
         OnPropertyChanged(nameof(SessionId));
         OnPropertyChanged(nameof(TabTitle));
         TabTitleChanged?.Invoke(this, EventArgs.Empty);

@@ -1387,14 +1387,23 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     }
 
     /// <summary>Closes the step a call owns; the row's own outcome decides a finished call, an explicit one overrides it.</summary>
-    private void CloseStep(string callId, TurnStepStatus? outcome = null, DateTimeOffset? at = null)
+    private void CloseStep(string callId, TurnStepStatus? outcome = null, DateTimeOffset? at = null, TimeSpan? measured = null)
     {
         if (!toolSteps.Remove(callId, out var step))
         {
             return;
         }
 
-        step.Close(outcome ?? (step.Tool?.IsError == true ? TurnStepStatus.Error : TurnStepStatus.Ok), at);
+        var resolvedOutcome = outcome ?? (step.Tool?.IsError == true ? TurnStepStatus.Error : TurnStepStatus.Ok);
+        if (measured is TimeSpan elapsed)
+        {
+            step.Close(resolvedOutcome, elapsed);
+        }
+        else
+        {
+            step.Close(resolvedOutcome, at);
+        }
+
         openBar?.RaiseHeader();
         metaRow?.Refresh();
     }
@@ -1405,7 +1414,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         {
             row.Complete(result);
             finishedRows[call.Id] = row;
-            CloseStep(call.Id, at: at);
+            CloseStep(call.Id, at: at, measured: result.RunElapsed);
             NotifyWorking();
             return;
         }
@@ -1420,7 +1429,17 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         var lateStep = new TurnStepViewModel(steps.Count + 1, late, at ?? DateTimeOffset.Now);
         steps.Add(lateStep);
         lateBar.Add(lateStep);
-        lateStep.Close(late.IsError ? TurnStepStatus.Error : TurnStepStatus.Ok, at);
+        var lateOutcome = late.IsError ? TurnStepStatus.Error : TurnStepStatus.Ok;
+        if (result.RunElapsed is TimeSpan elapsed)
+        {
+            lateStep.Close(lateOutcome, elapsed);
+        }
+        else
+        {
+            lateStep.Close(lateOutcome, at);
+        }
+
+        lateBar.RaiseHeader();
         // The round's own line counts tool calls now, and this one was added without the start that normally refreshes it.
         metaRow?.Refresh();
     }
