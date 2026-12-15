@@ -83,13 +83,13 @@ FORGE 的扩展执行全部在进程外：主程序保持 Native AOT、不可变
 - 编译服务常驻 Host（`ScriptCodeCompiler`，唯一缓存所有者），按“编译表面指纹 + 源码 + 全部选项”缓存编译产物与错误；同一缓存键的并发编译共享一次，取消隔离；失败编译也入 LRU。
 - 产物是 PE 映像（`CSharpCompilation` + `Emit`，Embedded PDB、确定性），不是 CSharpScript 提交；`ScriptArtifact` 携带长度、SHA-256、globals MVID、运行时大版本、契约版本、入口名。
 - 脚本白名单与语义检查：固定引用集与命名空间（SurfaceVersion v5，含 `System.Collections.Concurrent` 与 `Forge.Scripting.Tools`），`AllowUnsafe=false`，`#r`/`#load`/`unsafe`/`typeof`/指针在编译前拒绝，禁用命名空间与受限类型（`Environment`、`AppContext`、`Thread`、`TaskFactory` 等）由语义遍历拒绝；`using` 指令与限定名前缀不拒（命名空间名不授予访问），`System.IO` 仅放行 `Path` 的纯字符串成员，`File`/`Directory`/`Path.GetFullPath` 仍拒；支持顶层类型/委托声明（`record`/`class`/`struct`/`interface`/`enum`/`delegate`，按原 `#line` 提升进 `ForgeScriptEntry`）；诊断带行列、条数与字符数有界。这不是进程隔离（内存不限，CPU 空转靠杀进程）。
-- 脚本可见表面（`Forge.ScriptRuntime`）：`ScriptGlobals`（`Tools`/`Log`/`Cancellation`）、`ToolsFacade`（强类型非抛错 `Call<TRequest>(in request)`/`TryCall`/`WhenAll`、动态 `Call`/`Call<T>`、`List()`/`Describe(name)`/`Json`/`Json<T>`）、`ToolCallException` 及 `Forge.Scripting.Tools` 下的 `ToolResult<T>`、`StringOrArray`、24 个 `*Request` 结构体。
-- `Tools.List()`/`Describe(name)` 只读本次运行的元数据、不发 IPC；这是主程序提示里不再逐工具列 schema 的另一半——模型要细节时脚本自己问一句。
+- 脚本可见表面（`Forge.ScriptRuntime`）：`ScriptGlobals`（`Tools`/`Log`/`Cancellation`/`ParseJson`/`ParseJson<T>`）、`ToolsFacade`（强类型非抛错 `Call<TRequest>(in request)`/`TryCall`/`WhenAll`、动态 `Call`/`Call<T>`、只读属性 `Names`/`Describe(name)`）、`ToolCallException` 及 `Forge.Scripting.Tools` 下的 `ToolResult<T>`、`StringOrArray`、24 个 `*Request` 结构体。
+- `Tools.Names`/`Describe(name)` 只读本次运行的元数据、不发 IPC；这是主程序提示里不再逐工具列 schema 的另一半——模型要细节时脚本自己问一句。
 - **内置工具的一行调用与强类型请求**：24 个可调内置工具（文件与 shell 10 个、`repo_map`、web 2 个、只读 git 3 个、LSP 代码智能 5 个、`spec_*` 3 个）均有固定的一行调用（`Read`..`SpecValidate`，`Copy`/`Move`/`Delete` 用 `StringOrArray` 兼容单路径与数组）与对应的 `readonly record struct *Request`（参数名、顺序与 schema 逐字相同，零分配 `Validate()` + 64 位位掩码 + 线程本地 `Utf8JsonWriter` 直写 UTF-8）；MCP 与插件工具用 `Tools.Call` 或 `Tools.TryCall`。
 
 ### 执行层：单文件应用
 
-- 脚本本身不能碰文件、网络和进程；批量改文件、Roslyn 语义重构、数据处理这类重活写成一个 C# 文件应用：`Write` 到 `.forge/context/_work/scripts/<name>.cs`（开头两行 `#:property PublishAot=false`、`#:property TreatWarningsAsErrors=false`），再 `await Shell("dotnet run --file <path>")`；输入放 `<name>.in.json`，stdout 只出 JSON、stderr 写日志，脚本用 `Tools.Json<T>` 解析。需 .NET SDK 10+。
+- 脚本本身不能碰文件、网络和进程；批量改文件、Roslyn 语义重构、数据处理这类重活写成一个 C# 文件应用：`Write` 到 `.forge/context/_work/scripts/<name>.cs`（开头两行 `#:property PublishAot=false`、`#:property TreatWarningsAsErrors=false`），再 `await Shell("dotnet run --file <path>")`；输入放 `<name>.in.json`，stdout 只出 JSON、stderr 写日志，脚本用 `ParseJson<T>` 解析。需 .NET SDK 10+。
 - 写法与配方在内置技能 `csharp-file-apps`（含 Roslyn 语法级重命名配方）；编排层与执行层的分工在技能 `codemode`。
 - 应用按命令行判边界：命令里点名工作区外路径才出卡，应用运行时做什么不在命令行里——后果见 forge-io SPEC「运行一文件 C# 应用按命令行判边界」。它写的文件由上面的工作树快照入账。
 
@@ -146,7 +146,7 @@ FORGE 的扩展执行全部在进程外：主程序保持 Native AOT、不可变
 - `tools` 分区顶部三个 `run_code` 旋钮（并发、单次内部结果上限、可见工具名单）；脚本返回结果的长度由循环的转存统一管（见 forge-core）；三者经 `AgentRuntimeServices.CodeMode` → `RunCodeProxyOptions.ExecutionProvider` 与 `CodeModeToolRegistry` 在**每次使用**时现读，所以改完对下一回合的描述与之后每个脚本生效，不需要重发布工具集。
 - 可见名单只能**收窄**代码定下的候选集（不能加候选之外的工具）；名单外的候选改为直接提供，不丢工具。名单变化会改 `run_code` 的描述字节，因此该工具定义的提示词缓存失效——与“名单变了但缓存还在”不可兼得。
 - `run_code` 是否存在由候选集合是否为空决定：没有装插件也会得到 `run_code`（候选含只读文件/web 工具）；扩展宿主启动期间它以 `IsError` 失败（代理存在、宿主未就绪），不隐藏工具。
-- 描述由主程序代理维护（只列可调用名字，不逐工具列描述与 schema），`Tools.List()`/`Describe(name)` 提供细节；工具声明、变更指纹与 `code.execute` 的 `tools` 声明来自同一份 `RunCodeToolSurface.Snapshot`，三者不会分歧。
+- 描述由主程序代理维护（只列可调用名字，不逐工具列描述与 schema），`Tools.Names`/`Describe(name)` 提供细节；工具声明、变更指纹与 `code.execute` 的 `tools` 声明来自同一份 `RunCodeToolSurface.Snapshot`，三者不会分歧。
 - 转录区：`run_code` 卡片结束后显示调用统计；展开后是按工具合并的调用（文件可点开）、改动文件、脚本（折叠、着色）与脚本的返回（折叠），见 [07-workbench-ui.md](07-workbench-ui.md)。
 
 相关文档：[09-prompts-skills-workflows.md](09-prompts-skills-workflows.md)（L0 工作流与技能）、[10-mcp.md](10-mcp.md)（Host 的另一类扩展来源）、[14-limitations.md](14-limitations.md)（沙箱与平台边界）。

@@ -29,7 +29,7 @@ Scripts have no direct filesystem, process, or network APIs — every effect goe
 
 ## Script surface
 
-Callable: **only tools your agent holds AND on the script surface** (file/shell tools, `repo_map`, code-intelligence tools `file_outline`/`find_symbol`/`hover`/`goto_definition`/`find_references`, spec tools `spec_get`/`spec_graph`/`spec_validate`, web, read-only git except `git_diff`, MCP, and plugin tools). `Tools.List()` is authoritative — calling anything outside it throws (or returns `IsSuccess == false` on `Tools.Call(in request)` / `Tools.TryCall`).
+Callable: **only tools your agent holds AND on the script surface** (file/shell tools, `repo_map`, code-intelligence tools `file_outline`/`find_symbol`/`hover`/`goto_definition`/`find_references`, spec tools `spec_get`/`spec_graph`/`spec_validate`, web, read-only git except `git_diff`, MCP, and plugin tools). `Tools.Names` is authoritative — calling anything outside it throws (or returns `IsSuccess == false` on `Tools.Call(in request)` / `Tools.TryCall`).
 
 Never callable inside `run_code` (always call directly if held):
 - Harness tools: `run_code`, `read_artifact`, `read_session`, `search_session`, `ask_user`, `todo`, `set_title`, `skill`, `models`, `spawn_agent`, `subagent_steer`, `subagent_followup`, `subagent_stop`, `message_session`
@@ -37,9 +37,9 @@ Never callable inside `run_code` (always call directly if held):
 
 See `run_code`'s tool description for live limits and the full helper / `*Request` list. Quick notes:
 - **Default for single / fail-fast built-ins (one-line helpers — matches direct tool schemas verbatim)**: `string hits = await Grep(pattern: "ITool", path: "src");` returns `Task<string>` — the tool's plain text directly as `string` (**no `.Content` property**; throws `ToolCallException` on error). Available for all 24 built-in tools (`Read`, `Edit`, `Write`, `Copy`, `Move`, `Delete`, `Ls`, `Find`, `Grep`, `Shell`, `RepoMap`, `WebFetch`, `WebSearch`, `GitStatus`, `GitLog`, `GitFetch`, `FileOutline`, `FindSymbol`, `Hover`, `GotoDefinition`, `FindReferences`, `SpecGet`, `SpecGraph`, `SpecValidate`). `Copy`/`Move`/`Delete` accept either a single `string` or `string[]`/`List<string>`. For parallel batches prefer `Tools.Call(new <Tool>Request(...))` + `Tools.WhenAll` so one failure never drops surviving results (`Tools.WhenAll` also accepts `Task<string>` when fail-fast is intentional).
-- **Dynamic / MCP / Plugin tools**: `Tools.Describe("tool_name")` (**sync, no `await`**) inspects schema/args; `await Tools.Call("name", new { ... })` returns `Task<string>` (throws on failure; `Call<T>` for JSON results only — never use `<T>` on plain-text built-ins); `await Tools.TryCall("name", new { ... })` returns non-throwing `ValueTask<ToolResult<string>>` (`TryCall<T>` for JSON); `Tools.Json<T>(text)` (**sync, no `await`**) parses JSON.
+- **Dynamic / MCP / Plugin tools**: `var schema = Tools.Describe("tool_name");` (**sync, no `await`**) inspects schema/args; `await Tools.Call("name", new { ... })` returns `Task<string>` (throws on failure; `Call<T>` for JSON results only — never use `<T>` on plain-text built-ins); `await Tools.TryCall("name", new { ... })` returns non-throwing `ValueTask<ToolResult<string>>` (`TryCall<T>` for JSON); `var dto = ParseJson<MyDto>(text);` (**sync, no `await`**) parses JSON.
 - **Default for parallel built-in batches (non-throwing, keeps survivors)**: `ValueTask<ToolResult<string>>` via `var res = await Tools.Call(new ReadRequest("a.cs", offset: 1, limit: 50));` checks parameter names/types at compile time, validates bounds locally with zero allocation, and returns `ToolResult<string>` (`IsSuccess`, `Value`, `Error`) without throwing. Fan out with `await Tools.WhenAll(paths.Select(p => Tools.Call(new ReadRequest(p))))` (or `Tools.WhenAll(Tools.Call(new ReadRequest(...)), Tools.Call(new GrepRequest(...)))`) → `ToolResult<string>[]` (`ValueTask` works with `Tools.WhenAll`, never `Task.WhenAll`).
-- **Sync helpers (never `await`)**: `IReadOnlyList<string> Tools.List()`, `string Tools.Describe(name)`, `T? Tools.Json<T>(s)`, `void Log(x)`, `void Cancellation.ThrowIfCancellationRequested()`.
+- **Sync helpers (plain values — never `await`)**: `IReadOnlyList<string> Tools.Names`, `string Tools.Describe(name)`, `T ParseJson<T>(s)` / `JsonElement ParseJson(s)`, `void Log(x)`, `void Cancellation.ThrowIfCancellationRequested()` — e.g. `var names = Tools.Names; var schema = Tools.Describe("name"); var obj = ParseJson<MyType>(raw); Log(obj);`.
 - **Top-level types**: `record`, `class`, `struct`, `interface`, `enum`, and `delegate` declarations are supported at top level in scripts (lifted into the script entry type), alongside tuples and anonymous types.
 - `Log(x)` appends one output block: a header fact naming it and then x. The header is `[--- log 3 · call #2: grep src ---]` when x is a tool result (the call number is the one the ledger prints) and `[--- log 3 · expression: hits.Count ---]` otherwise. Log the call (or a variable named after it) when two similar results must stay apart. The body follows one rule for every type: a `ToolResult<string>` prints the tool's text, another `ToolResult<T>` prints `ok: <value>`, and a failure prints `Error: <reason>` — never a structure dump. A logged sequence is read only up to a fixed item cap and the block then says `first N items · more not read` — `Log(huge)` never shows all of it, so log a count or `Take(n)`; the returned value is never cut this way. A script that returns nothing writes no `[--- result ---]` line at all — the logged blocks are the whole result.
 - Any run that invokes tools ends with a `[--- calls N total · M failed ---]` ledger and one `#k name · outcome · subject — detail` line per call: the calls that did not succeed come first (`failed`/`denied`/`refused`), then the successful ones, up to 50 lines, and the header gives the numbers that did not succeed. A call cut off by the run ending is listed too - it may have half-run.
@@ -100,6 +100,15 @@ var per = Regex.Matches(hits, @"^([^\r\n:]+):(\d+):", RegexOptions.Multiline)
 var excerpts = await Tools.WhenAll(per.Select(x => Tools.Call(new ReadRequest(x.Path, offset: x.Offset, limit: 20))));
 return string.Join("\n---\n", excerpts.Select((r, i) =>
     r.IsSuccess ? $"{per[i].Path}:{per[i].Offset}\n{r.Value}" : $"{per[i].Path}:{per[i].Offset} ERR: {r.Error}"));
+```
+
+**Discover & call a dynamic/MCP/plugin tool (sync helpers have no `await`):**
+```csharp
+var names = Tools.Names.Where(n => n.StartsWith("github__", StringComparison.Ordinal)).ToArray();
+var schema = Tools.Describe(names[0]);
+var raw = await Tools.Call(names[0], new { owner = "org", repo = "app" });
+var data = ParseJson(raw);
+return data.GetProperty("default_branch").GetString();
 ```
 
 ## Rules for usable results

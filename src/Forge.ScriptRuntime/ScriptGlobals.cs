@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Forge.Plugin.Sdk;
 using Forge.Scripting.Tools;
 using HarnessMarkers = Forge.Abstractions.HarnessMarkers;
@@ -80,6 +81,29 @@ public class ScriptGlobals
     private static string Expression(string? expression) => string.IsNullOrWhiteSpace(expression)
         ? "(no expression)"
         : ToolCallSubject.OneLine(expression);
+
+    /// <summary>Synchronously parses JSON text into a <see cref="JsonElement"/>.</summary>
+    public static JsonElement ParseJson(string json) => ParseJson<JsonElement>(json);
+
+    /// <summary>Synchronously parses JSON text into <typeparamref name="T"/>.</summary>
+    public static T ParseJson<T>(string json)
+    {
+        ArgumentNullException.ThrowIfNull(json);
+        try
+        {
+            if (typeof(T) == typeof(JsonElement))
+            {
+                using var document = JsonDocument.Parse(json);
+                return (T)(object)document.RootElement.Clone();
+            }
+
+            return JsonSerializer.Deserialize<T>(json, ToolsFacade.JsonOptions)!;
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException)
+        {
+            throw new ToolCallException("json", $"Text is not JSON that fits {typeof(T).Name}: {ex.Message}");
+        }
+    }
 
     // Strongly-typed one-line helpers for every built-in script-callable tool (forge-script-runtime R6).
     // Parameters match each tool's schema argument names and order verbatim, and route through Tools.InvokeBuiltInAsync

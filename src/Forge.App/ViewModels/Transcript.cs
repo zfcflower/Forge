@@ -208,7 +208,7 @@ internal sealed class TurnTextViewModel : TurnBlockViewModel
 
     /// <summary>
     /// True for the stretches of reply text that were cut by a later step: they are the turn's narration, shown muted and
-    /// clamped, and only the turn's last text is the answer. Set by the card when the text takes over or the turn ends.
+    /// clamped. A streaming stretch is the answer until a step cuts it off - the card sets this when it seals the text.
     /// </summary>
     public bool IsIntermediate
     {
@@ -223,7 +223,7 @@ internal sealed class TurnTextViewModel : TurnBlockViewModel
         }
     }
 
-    private bool isIntermediate = true;
+    private bool isIntermediate;
     private bool isExpanded;
     private RelayCommand? toggleCommand;
 
@@ -1293,7 +1293,6 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         {
             openText = new TurnTextViewModel
             {
-                IsIntermediate = true,
                 Offset = (at ?? DateTimeOffset.Now) - startedAt,
             };
             AddBlock(openText);
@@ -1499,7 +1498,13 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
 
     private void SealText()
     {
-        openText?.Complete();
+        if (openText is { } text)
+        {
+            // A later step cut this stretch off: it was narration, not the turn's answer.
+            text.IsIntermediate = true;
+            text.Complete();
+        }
+
         openText = null;
         NotifyWorking();
     }

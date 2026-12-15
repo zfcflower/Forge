@@ -345,11 +345,11 @@ public sealed class RunCodeEndToEndTests : IDisposable
                 new ToolCall(
                     "c2",
                     "run_code",
-                    """{"code":"var a = await Tools.Call(\"echo\"); var b = await Tools.Call(\"echo\", Tools.Json(\"{\\\"step\\\":2}\")); var c = await Tools.Call(\"echo\", (object?)null); return a + \"|\" + b + \"|\" + c;"}"""),
+                    """{"code":"var names = string.Join(\",\", Tools.Names); var a = await Tools.Call(\"echo\"); var b = await Tools.Call(\"echo\", ParseJson(\"{\\\"step\\\":2}\")); var c = await Tools.Call(\"echo\", (object?)null); return names + \"|\" + a + \"|\" + b + \"|\" + c;"}"""),
                 context,
                 ct);
             Assert.False(second.IsError, second.Content);
-            Assert.Equal("[--- result ---]\necho:{}|echo:{\"step\":2}|echo:{}", second.Content);
+            Assert.Equal("[--- result ---]\necho|echo:{}|echo:{\"step\":2}|echo:{}", second.Content);
             Assert.Equal("[--- calls 3 total ---]\n#1 echo · ok\n#2 echo · ok\n#3 echo · ok", second.Footer);
 
             var invalidArgs = await runCode.InvokeAsync(

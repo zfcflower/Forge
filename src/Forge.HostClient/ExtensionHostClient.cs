@@ -186,7 +186,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
     public event Action<HostStatus, string?>? StatusChanged;
 
     /// <summary>Creates the AOT-safe <c>run_code</c> proxy. Its description carries only the budgets and its schema is
-    /// fixed - neither depends on <paramref name="tools"/>, which a script reads through <c>Tools.List</c>/<c>Tools.Describe</c>.
+    /// fixed - neither depends on <paramref name="tools"/>, which a script reads through <c>Tools.Names</c>/<c>Tools.Describe</c>.
     /// The arguments are validated locally, and one <c>code.execute</c> request carries the script, its budget and the
     /// tool surface; compilation and execution stay in the Extension Host.</summary>
     public ITool CreateRunCodeTool(IToolRegistry tools, RunCodeProxyOptions? options = null)

@@ -101,23 +101,29 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Equal("[--- result ---]\ncut at 32000", result.Content);
     }
 
-    // forge-script-runtime/R6: the facade's JSON helpers are reached as `Tools.Json<T>(...)`, i.e. through an *instance*
-    // property (`ScriptGlobals.Tools`). A static member there would be CS0176 for every script that follows the tool
-    // description, so this compiles and runs one of those scripts.
+    // forge-script-runtime/R9: tool names are exposed as the read-only property `Tools.Names` (ordinal-sorted, excluding
+    // `run_code`), and JSON parsing lives at top level as `ScriptGlobals.ParseJson` / `ParseJson<T>` (usable both at
+    // top level and inside lifted script types).
     [Fact]
-    public async Task The_facades_json_helpers_are_reachable_as_Tools_Json_from_a_script()
+    public async Task Tools_Names_and_top_level_ParseJson_work_without_await_including_inside_lifted_types()
     {
         var result = await RunAsync(
             """
-            var parsed = Tools.Json<Dictionary<string, int>>("{\"a\":1,\"b\":2}");
-            var element = Tools.Json("{\"c\":3}");
-            return parsed["a"] + "|" + parsed["b"] + "|" + element.GetProperty("c").GetInt32();
+            record Helper()
+            {
+                public static int ReadPort(string raw) => ParseJson<Dictionary<string, int>>(raw)["a"];
+            }
+
+            var names = string.Join(",", Tools.Names);
+            var parsed = ParseJson<Dictionary<string, int>>("{\"a\":1,\"b\":2}");
+            var element = ParseJson("{\"c\":3}");
+            return names + "|" + parsed["a"] + "|" + parsed["b"] + "|" + element.GetProperty("c").GetInt32() + "|" + Helper.ReadPort("{\"a\":9}");
             """,
             new RecordingHost(),
-            []);
+            [Declared("zeta"), Declared("run_code"), Declared("alpha")]);
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("[--- result ---]\n1|2|3", result.Content);
+        Assert.Equal("[--- result ---]\nalpha,zeta|1|2|3|9", result.Content);
     }
 
     // forge-script-runtime/R6
@@ -174,7 +180,7 @@ public sealed class ScriptBuiltInCallsTests
         var text = RunCodeDescription.Build(new RunCodeProxyOptions(), new CodeExecutionOptions());
 
         var missing = typeof(ScriptGlobals)
-            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
             .Where(static method => !method.IsSpecialName)
             .Select(static method => method.Name)
             .Where(name => !text.Contains(name, StringComparison.Ordinal))
@@ -183,10 +189,18 @@ public sealed class ScriptBuiltInCallsTests
         Assert.True(missing.Count == 0, "not in the run_code description: " + string.Join(", ", missing));
         // The hand-written-JSON entry point is the trap that cost a real session 25 compile failures.
         Assert.DoesNotContain("Tools.CallJson", text, StringComparison.Ordinal);
+        // Removed sync method names must not linger in the model-facing description.
+        Assert.DoesNotContain("Tools.List", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Tools.Json", text, StringComparison.Ordinal);
         // forge-script-runtime/R6: an MCP or plugin schema may use snake_case, so the description must not promise camelCase -
         // it sends the model to the schema itself, which is the only source that is right for every tool.
         Assert.DoesNotContain("(camelCase)", text, StringComparison.Ordinal);
         Assert.Contains("never assume a casing", text, StringComparison.Ordinal);
+        Assert.Contains("Tools.Names", text, StringComparison.Ordinal);
+        Assert.Contains("ParseJson<T>", text, StringComparison.Ordinal);
+        var asyncAt = text.IndexOf("Async surface", StringComparison.Ordinal);
+        var syncAt = text.IndexOf("Sync helpers", StringComparison.Ordinal);
+        Assert.True(asyncAt >= 0 && syncAt > asyncAt, "Async surface must precede Sync helpers.");
     }
 
     // forge-script-runtime/R6, forge-script-runtime/R8: one vocabulary, in the same order. Every built-in helper and
@@ -821,7 +835,7 @@ public sealed class ScriptBuiltInCallsTests
             """
             var counts = new System.Collections.Generic.Dictionary<string, int> { ["a"] = 1, ["b"] = 2 };
             Log(counts);
-            Log(Tools.Json("{\"c\":3}").GetProperty("c"));
+            Log(ParseJson("{\"c\":3}").GetProperty("c"));
             return "ok";
             """,
             new RecordingHost(),
@@ -830,7 +844,7 @@ public sealed class ScriptBuiltInCallsTests
         Assert.False(result.IsError, result.Content);
         Assert.Equal(
             "[--- result ---]\nok\n\n[--- log 1 · expression: counts ---]\n{\"a\":1,\"b\":2}" +
-            "\n\n[--- log 2 · expression: Tools.Json(\"{\\\"c\\\":3}\").GetProperty(\"c\") ---]\n3",
+            "\n\n[--- log 2 · expression: ParseJson(\"{\\\"c\\\":3}\").GetProperty(\"c\") ---]\n3",
             result.Content);
     }
 

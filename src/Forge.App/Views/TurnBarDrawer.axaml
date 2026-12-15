@@ -69,8 +69,7 @@
         <ScrollViewer x:Name="DrawerBody"
                       Padding="10,8"
                       HorizontalScrollBarVisibility="Disabled"
-                      VerticalScrollBarVisibility="Auto"
-                      views:StreamFollow.Follow="True">
+                      VerticalScrollBarVisibility="Auto">
           <StackPanel Spacing="9">
             <!-- A reasoning stretch: the text behind a thin rule, as the prototype draws it. -->
             <StackPanel Spacing="4" IsVisible="{Binding IsSingleThinking}">
