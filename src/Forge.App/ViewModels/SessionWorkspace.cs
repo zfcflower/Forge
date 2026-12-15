@@ -515,6 +515,17 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>Hot reload: the next turn runs on freshly read prompts (see <see cref="SessionRuntime.HotReloadPrompts"/>).</summary>
     internal bool HotReloadPrompts() => runtime?.HotReloadPrompts() ?? false;
 
+    /// <summary>The Antigravity reading moves on a background thread; the window redraws on the next UI tick.</summary>
+    private void OnAntigravityQuotaChanged() => Forge.App.Approval.UiThreadDispatcher.Instance.Post(() =>
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        RunningResourcesChanged?.Invoke(this, EventArgs.Empty);
+    });
+
     private void OnRuntimePromptsStaleChanged() => Forge.App.Approval.UiThreadDispatcher.Instance.Post(() =>
     {
         if (disposed)
@@ -802,6 +813,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // popup this lands in are all UI-owned collections.
         runtime.TitleNamed += OnTitleNamed;
         runtime.PromptsStaleChanged += OnRuntimePromptsStaleChanged;
+        runtime.AntigravityQuotaChanged += OnAntigravityQuotaChanged;
         // A host picked up after its files already changed (a tab reopened onto a runtime that outlived it) is stale before
         // the first event: the strip's dot is seeded from the runtime, not only from changes that arrive later.
         Instruments.NotePromptsStale(runtime.PromptsStale);
@@ -818,6 +830,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         runtime.ClearDynamicContext(this);
         runtime.TitleNamed -= OnTitleNamed;
         runtime.PromptsStaleChanged -= OnRuntimePromptsStaleChanged;
+        runtime.AntigravityQuotaChanged -= OnAntigravityQuotaChanged;
         // The funnel this tab registered from its runs: closed, read-only or taken over means no view to deliver to, and a
         // background child's next event must not reach a released view model. A draft never registered its own id; an agent
         // session registers its row's id, which is what both of these cover.

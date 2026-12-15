@@ -1,0 +1,414 @@
+using System.Collections.Concurrent;
+using System.IO.Pipelines;
+using System.Text;
+using System.Text.Json;
+
+namespace Forge.App.Tests;
+
+/// <summary>
+/// A scripted ACP agent over two in-memory pipes. It answers <c>initialize</c>, <c>session/new</c>,
+/// <c>session/set_config_option</c> and <c>session/close</c> the way <c>agy</c> 1.5.28 does, and runs whatever a test's
+/// <see cref="PromptHandler"/> says for <c>session/prompt</c> — chunks, permission requests, a stop reason. No process, no
+/// network, no clock: the same bytes every run.
+/// </summary>
+internal sealed class FakeAcpAgent : IAsyncDisposable
+{
+    private static readonly JsonSerializerOptions Json = new() { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
+
+    private readonly Pipe toClient = new();
+    private readonly Pipe toAgent = new();
+    private readonly Stream clientInput;
+    private readonly Stream clientOutput;
+    private readonly Stream agentInput;
+    private readonly Stream agentOutput;
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly SemaphoreSlim writeLock = new(1, 1);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonElement>> pending = new();
+    private readonly List<(string Method, JsonElement Params)> received = [];
+    private readonly Lock receivedGate = new();
+    private readonly Task loop;
+    private readonly TaskCompletionSource cancelObserved = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int requestIds;
+    private (JsonElement? Id, TaskCompletionSource Signal)? currentPrompt;
+
+    public FakeAcpAgent()
+    {
+        clientInput = toClient.Reader.AsStream();
+        clientOutput = toAgent.Writer.AsStream();
+        agentInput = toAgent.Reader.AsStream();
+        agentOutput = toClient.Writer.AsStream();
+        loop = Task.Run(RunAsync);
+    }
+
+    /// <summary>What the agent does for one <c>session/prompt</c>; the default answers one chunk and ends the turn.</summary>
+    public Func<FakePrompt, Task>? PromptHandler { get; set; }
+
+    /// <summary>The model and thinking level the scripted session currently reports.</summary>
+    public string Model { get; private set; } = "gemini-4-neon";
+
+    public string? Thinking { get; private set; } = "high";
+
+    /// <summary>True once a <c>session/cancel</c> notification arrived.</summary>
+    public bool CancelRequested { get; private set; }
+
+    /// <summary>Completes when the <c>session/cancel</c> notification has been read; the client's write only reached the pipe.</summary>
+    public Task WhenCancelObservedAsync() => cancelObserved.Task;
+
+    /// <summary>Whether the connection is closed for further prompts (a crashed agent).</summary>
+    public bool CrashOnNextPrompt { get; set; }
+
+    /// <summary>False reproduces an agent that ignores <c>session/cancel</c>: the turn stays open, so the client must kill it.</summary>
+    public bool HonorCancel { get; set; } = true;
+
+    /// <summary>Fails the next <c>session/new</c> with a JSON-RPC error, as a refused session creation would.</summary>
+    public bool FailNextNewSession { get; set; }
+
+    /// <summary>What the client's input produced, in order; the params are clones.</summary>
+    public IReadOnlyList<(string Method, JsonElement Params)> Received
+    {
+        get
+        {
+            lock (receivedGate)
+            {
+                return [.. received];
+            }
+        }
+    }
+
+    public Stream ClientInput => clientInput;
+
+    public Stream ClientOutput => clientOutput;
+
+    public async ValueTask DisposeAsync()
+    {
+        lifetime.Cancel();
+        await toAgent.Writer.CompleteAsync();
+        await toClient.Writer.CompleteAsync();
+        try
+        {
+            await loop.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
+        {
+        }
+
+        lifetime.Dispose();
+    }
+
+    /// <summary>Ends the connection as a crashed agent would: the client's next read sees the output end.</summary>
+    public async Task CrashAsync()
+    {
+        await toClient.Writer.CompleteAsync();
+        try
+        {
+            await loop.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task RunAsync()
+    {
+        using var reader = new StreamReader(agentInput, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: false);
+        try
+        {
+            while (await reader.ReadLineAsync(lifetime.Token) is { } line)
+            {
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    continue;
+                }
+
+                JsonDocument document;
+                try
+                {
+                    document = JsonDocument.Parse(line);
+                }
+                catch (JsonException)
+                {
+                    continue;
+                }
+
+                using (document)
+                {
+                    var root = document.RootElement;
+                    if (root.TryGetProperty("method", out var methodElement))
+                    {
+                        HandleRequest(methodElement.GetString() ?? string.Empty, root);
+                    }
+                    else if (root.TryGetProperty("id", out var idElement) && pending.TryRemove(idElement.GetString() ?? string.Empty, out var reply))
+                    {
+                        reply.TrySetResult(root.TryGetProperty("result", out var result) ? result.Clone() : default);
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception) when (exception is IOException or ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            foreach (var reply in pending.Values)
+            {
+                reply.TrySetException(new IOException("The fake agent stopped."));
+            }
+        }
+    }
+
+    private void HandleRequest(string method, JsonElement root)
+    {
+        var id = root.TryGetProperty("id", out var idElement) ? idElement.Clone() : (JsonElement?)null;
+        var parameters = root.TryGetProperty("params", out var paramsElement) ? paramsElement.Clone() : default;
+        lock (receivedGate)
+        {
+            received.Add((method, parameters));
+        }
+
+        switch (method)
+        {
+            case "initialize":
+                Respond(id, new { protocolVersion = 1, agentCapabilities = new { } });
+                return;
+            case "session/new":
+                if (FailNextNewSession)
+                {
+                    FailNextNewSession = false;
+                    RespondError(id, -32603, "the session could not be created");
+                    return;
+                }
+
+                Respond(id, new { sessionId = "s-1", configOptions = ConfigOptions() });
+                return;
+            case "session/set_config_option":
+                if (!TryApplyOption(parameters, out var error))
+                {
+                    RespondError(id, -32602, error);
+                    return;
+                }
+
+                Respond(id, new { configOptions = ConfigOptions() });
+                return;
+            case "session/close":
+                Respond(id, new { });
+                return;
+            case "session/prompt":
+                if (CrashOnNextPrompt)
+                {
+                    _ = CrashAsync();
+                    return;
+                }
+
+                var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                currentPrompt = (id?.Clone(), signal);
+                _ = Task.Run(() => RunPromptAsync(id, parameters, signal));
+                return;
+            case "session/cancel":
+                CancelRequested = true;
+                cancelObserved.TrySetResult();
+                if (HonorCancel && currentPrompt is { } pending)
+                {
+                    pending.Signal.TrySetResult();
+                    if (pending.Id is { } pendingId)
+                    {
+                        _ = FinishAsync(pendingId, "cancelled", new { inputTokens = 1, outputTokens = 1 });
+                    }
+                }
+
+                return;
+            case "$/cancel_request":
+                return;
+            default:
+                RespondError(id, -32601, $"The fake agent has no '{method}'.");
+                return;
+        }
+    }
+
+    private async Task RunPromptAsync(JsonElement? id, JsonElement parameters, TaskCompletionSource signal)
+    {
+        var sessionId = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("sessionId", out var session) ? session.GetString() ?? "s-1" : "s-1";
+        try
+        {
+            if (PromptHandler is { } handler)
+            {
+                await handler(new FakePrompt(this, id, sessionId, signal)).ConfigureAwait(false);
+                return;
+            }
+
+            await SendUpdateAsync(sessionId, new { sessionUpdate = "agent_message_chunk", content = new { type = "text", text = "delegated work done" } }).ConfigureAwait(false);
+            await FinishAsync(id, "end_turn", new { inputTokens = 120, outputTokens = 8, thoughtTokens = 2, cachedReadTokens = 40 }).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is IOException or ObjectDisposedException or OperationCanceledException)
+        {
+        }
+    }
+
+    private bool TryApplyOption(JsonElement parameters, out string error)
+    {
+        error = string.Empty;
+        if (parameters.ValueKind != JsonValueKind.Object)
+        {
+            return true;
+        }
+
+        var id = parameters.TryGetProperty("configId", out var config) ? config.GetString() : null;
+        var value = parameters.TryGetProperty("value", out var chosen) ? chosen.GetString() : null;
+        if (string.Equals(id, "model", StringComparison.Ordinal))
+        {
+            if (value is null || !Models.Contains(value, StringComparer.Ordinal))
+            {
+                error = $"Unknown model '{value}'.";
+                return false;
+            }
+
+            Model = value;
+            // agy offers no thinking level for the orchestrators; the fake reports the same shape so a test can rely on it.
+            Thinking = Levels().Length == 0 ? null : Thinking ?? "high";
+            return true;
+        }
+
+        if (string.Equals(id, "thought_level", StringComparison.Ordinal))
+        {
+            if (value is null || !Levels().Contains(value, StringComparer.Ordinal))
+            {
+                error = $"Thinking level \"{value}\" is not offered for model \"{Model}\".";
+                return false;
+            }
+
+            Thinking = value;
+        }
+
+        return true;
+    }
+
+    private static readonly string[] Models = ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-pro-orchestrator-neon", "claude-opus-5-5"];
+
+    private string[] Levels() => Model switch
+    {
+        "gemini-pro-orchestrator-neon" => [],
+        "gemini-4-carbon" => ["low", "medium", "high"],
+        _ => ["low", "medium", "high", "xhigh"],
+    };
+
+    private object[] ConfigOptions()
+    {
+        var models = Models.Select(value => new { value, name = value }).ToArray();
+        var thoughts = Levels().Select(value => new { value, name = value }).ToArray();
+
+        if (Thinking is null)
+        {
+            return [new { id = "model", name = "Model", category = "model", type = "select", currentValue = Model, options = models }];
+        }
+
+        return
+        [
+            new { id = "model", name = "Model", category = "model", type = "select", currentValue = Model, options = models },
+            new { id = "thought_level", name = "Thinking Level", category = "thought_level", type = "select", currentValue = Thinking, options = thoughts },
+        ];
+    }
+
+    internal Task SendUpdateAsync(string sessionId, object update) =>
+        SendAsync(new { jsonrpc = "2.0", method = "session/update", @params = new { sessionId, update } });
+
+    internal async Task<string?> RequestPermissionAsync(string sessionId, object toolCall, object[] options)
+    {
+        var id = "req-" + Interlocked.Increment(ref requestIds).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var reply = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        pending[id] = reply;
+        await SendAsync(new { jsonrpc = "2.0", id, method = "session/request_permission", @params = new { sessionId, toolCall, options } }).ConfigureAwait(false);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var registration = timeout.Token.Register(() => reply.TrySetCanceled());
+        var result = await reply.Task.ConfigureAwait(false);
+        if (result.ValueKind == JsonValueKind.Object
+            && result.TryGetProperty("outcome", out var outcome)
+            && outcome.ValueKind == JsonValueKind.Object
+            && outcome.TryGetProperty("outcome", out var kind)
+            && kind.GetString() == "selected"
+            && outcome.TryGetProperty("optionId", out var option))
+        {
+            return option.GetString();
+        }
+
+        return null;
+    }
+
+    internal Task FinishAsync(JsonElement? id, string stopReason, object? usage) =>
+        RespondAsync(id, new { stopReason, usage });
+
+    private void Respond(JsonElement? id, object result) => _ = RespondAsync(id, result);
+
+    private void RespondError(JsonElement? id, int code, string message) =>
+        _ = SendAsync(new { jsonrpc = "2.0", id = id?.Clone(), error = new { code, message } });
+
+    private async Task RespondAsync(JsonElement? id, object result)
+    {
+        if (id is not { } value)
+        {
+            return;
+        }
+
+        await SendAsync(new { jsonrpc = "2.0", id = value.Clone(), result }).ConfigureAwait(false);
+    }
+
+    private async Task SendAsync(object message)
+    {
+        var json = JsonSerializer.Serialize(message, Json) + "\n";
+        var bytes = Encoding.UTF8.GetBytes(json);
+        await writeLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await agentOutput.WriteAsync(bytes).ConfigureAwait(false);
+            await agentOutput.FlushAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+            // The client is gone.
+        }
+        finally
+        {
+            writeLock.Release();
+        }
+    }
+}
+
+/// <summary>One <c>session/prompt</c> a test scripts: what to stream, what to ask, how to end.</summary>
+internal sealed class FakePrompt(FakeAcpAgent agent, JsonElement? id, string sessionId, TaskCompletionSource signal)
+{
+    public string SessionId => sessionId;
+
+    /// <summary>Completes when the fake receives <c>session/cancel</c>; the turn is then already ending with <c>cancelled</c>.</summary>
+    public Task WhenCancelledAsync() => signal.Task;
+
+    public Task ChunkAsync(string text) =>
+        agent.SendUpdateAsync(sessionId, new { sessionUpdate = "agent_message_chunk", content = new { type = "text", text } });
+
+    public Task ThoughtAsync(string text) =>
+        agent.SendUpdateAsync(sessionId, new { sessionUpdate = "agent_thought_chunk", content = new { type = "text", text } });
+
+    public Task ToolCallAsync(string toolCallId, string title, string kind, string status, object? locations = null, object? args = null) =>
+        agent.SendUpdateAsync(sessionId, new
+        {
+            sessionUpdate = "tool_call",
+            toolCallId,
+            title,
+            kind,
+            status,
+            locations,
+            rawInput = args,
+        });
+
+    public Task<string?> AskAsync(string toolCallId, string title, string kind, object? locations = null, object? args = null) =>
+        agent.RequestPermissionAsync(
+            sessionId,
+            new { toolCallId, title, kind, status = "pending", locations, args },
+            [
+                new { optionId = "allow", name = "Allow", kind = "allow_once" },
+                new { optionId = "deny", name = "Deny", kind = "reject_once" },
+            ]);
+
+    public Task FinishAsync(string stopReason = "end_turn", long input = 120, long output = 8, long cached = 40) =>
+        agent.FinishAsync(id, stopReason, new { inputTokens = input, outputTokens = output, thoughtTokens = 2, cachedReadTokens = cached });
+}

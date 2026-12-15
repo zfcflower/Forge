@@ -2432,13 +2432,16 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         + $"`await Tools.Call(\"{name}\", new {{ ... }})`, its arguments from `Tools.Describe(\"{name}\")`.";
 
     /// <summary>
-    /// Whether a call can change files its arguments do not name: <c>shell</c>, and a script whose code reaches a command
-    /// (the <c>Shell(</c> helper, or any mention of a shell by name). A plain-text check of the script is enough: it decides
-    /// only whether the working tree is looked at, never what counts; a false positive costs one snapshot.
+    /// Whether a call can change files its arguments do not name: <c>shell</c>, a script whose code reaches a command
+    /// (the <c>Shell(</c> helper, or any mention of a shell by name), and <c>antigravity</c> — the delegated agent edits and runs
+    /// inside this workspace, and the loop has to look at the tree around the call or the review gate would never see those
+    /// edits. A plain-text check of a script is enough: it decides only whether the working tree is looked at, never what
+    /// counts; a false positive costs one snapshot.
     /// </summary>
-    private bool RunsCommands(ToolCall call) =>
+    private bool MayChangeTree(ToolCall call) =>
         services.WorkingTree is not null
         && (string.Equals(call.Name, "shell", StringComparison.Ordinal)
+            || string.Equals(call.Name, ExternalAgentToolNames.Antigravity, StringComparison.Ordinal)
             || (string.Equals(call.Name, ToolRegistry.ScriptToolName, StringComparison.Ordinal)
                 && (call.ArgumentsJson.Contains("shell", StringComparison.OrdinalIgnoreCase)
                     || call.ArgumentsJson.Contains("bash", StringComparison.OrdinalIgnoreCase))));
@@ -2900,7 +2903,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
             // A command changes files no argument names (a build's generated file, a one-file app's rewrite): the working
             // tree before and after it is the only record of what it touched.
-            var before = RunsCommands(call) ? await SnapshotAsync(instance.WorkingDirectory, callSource.Token).ConfigureAwait(false) : null;
+            var before = MayChangeTree(call) ? await SnapshotAsync(instance.WorkingDirectory, callSource.Token).ConfigureAwait(false) : null;
             result = await tool.InvokeAsync(call, callContext, callSource.Token).ConfigureAwait(false);
 
             // The one place untrusted text enters the context: a file's own bytes, a command's output, a web page, an MCP

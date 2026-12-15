@@ -8586,4 +8586,52 @@
   <data name="turn.changedFiles" feature="turn" xml:space="preserve">
     <value>改动文件</value>
   </data>
+  <data name="antigravity.section" feature="antigravity" xml:space="preserve">
+    <value>Antigravity</value>
+  </data>
+  <data name="antigravity.model" feature="antigravity" xml:space="preserve">
+    <value>默认模型</value>
+  </data>
+  <data name="antigravity.modelHint" feature="antigravity" xml:space="preserve">
+    <value>委派没有指定模型时使用。列表来自已安装的 CLI，思考档位包含在 id 里。</value>
+  </data>
+  <data name="antigravity.modelFollow" feature="antigravity" xml:space="preserve">
+    <value>跟随 Antigravity 当前模型</value>
+  </data>
+  <data name="antigravity.notListed" feature="antigravity" xml:space="preserve">
+    <value>{0}（CLI 未列出）</value>
+  </data>
+  <data name="antigravity.reload" feature="antigravity" xml:space="preserve">
+    <value>刷新模型列表</value>
+  </data>
+  <data name="antigravity.loading" feature="antigravity" xml:space="preserve">
+    <value>正在读取模型列表…</value>
+  </data>
+  <data name="antigravity.loadFailed" feature="antigravity" xml:space="preserve">
+    <value>CLI 没有列出模型；默认值保持不变。</value>
+  </data>
+  <data name="antigravity.path" feature="antigravity" xml:space="preserve">
+    <value>CLI</value>
+  </data>
+  <data name="antigravity.pathHint" feature="antigravity" xml:space="preserve">
+    <value>Antigravity 登录由官方 agy CLI 持有。Forge 只运行它，不读取凭据。</value>
+  </data>
+  <data name="antigravity.missing" feature="antigravity" xml:space="preserve">
+    <value>本机没有安装 Antigravity CLI（agy），因此不提供该工具。安装后重启 Forge 即可。</value>
+  </data>
+  <data name="antigravity.quotaTitle" feature="antigravity" xml:space="preserve">
+    <value>Antigravity</value>
+  </data>
+  <data name="antigravity.quotaHint" feature="antigravity" xml:space="preserve">
+    <value>本会话最近一次用 agy usage 读到的账号窗口；与 Antigravity 应用及所有委派会话共用。</value>
+  </data>
+  <data name="antigravity.quotaObserved" feature="antigravity" xml:space="preserve">
+    <value>读取于 {0}</value>
+  </data>
+  <data name="antigravity.quotaLeft" feature="antigravity" xml:space="preserve">
+    <value>剩 {0}%</value>
+  </data>
+  <data name="antigravity.quotaResetsIn" feature="antigravity" xml:space="preserve">
+    <value>{0} 后重置</value>
+  </data>
 </root>

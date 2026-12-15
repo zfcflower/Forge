@@ -39,7 +39,15 @@ public sealed class ResourceInspectorViewTests
 
         public ProviderUsageView? ProviderUsage { get; set; }
 
+        public AntigravityUsageView? AntigravityUsage { get; set; }
+
         public ProviderUsageView? DescribeProviderUsage() => ProviderUsage;
+
+        public AntigravityUsageView? DescribeAntigravityUsage() => AntigravityUsage;
+
+        public void RequestAntigravityQuotaRefresh()
+        {
+        }
 
         public void OpenAgent(SubAgentViewModel agent)
         {

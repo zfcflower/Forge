@@ -74,6 +74,34 @@ internal sealed partial class SessionWorkspaceViewModel : IResourceInspectorSour
     }
 
     /// <summary>
+    /// The Antigravity account windows this session's conversation last read. The channel keeps the reading and the block only
+    /// maps it, so there is no second cache that could disagree with the tool that produced it.
+    /// </summary>
+    AntigravityUsageView? IResourceInspectorSource.DescribeAntigravityUsage()
+    {
+        if (disposed)
+        {
+            return null;
+        }
+
+        return AntigravityUsageView.For(runtime?.AntigravityChannel?.Quota, DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>
+    /// A re-read in the background, and only once this session has a reading: the CLI's round trip takes seconds, so opening the
+    /// window of a session that never delegated must not pay for it.
+    /// </summary>
+    void IResourceInspectorSource.RequestAntigravityQuotaRefresh()
+    {
+        if (disposed || runtime?.AntigravityChannel is not { Quota: not null } channel)
+        {
+            return;
+        }
+
+        _ = channel.RequestQuotaRefreshAsync(CancellationToken.None);
+    }
+
+    /// <summary>
     /// Which agent of the runtime this tab's window describes: an agent-session tab asks for its own kind's surface (depth 1, a
     /// user session) rather than the root's, which is what the tab's own turn would send. Null when there is no such agent - a
     /// tab whose kind file this build no longer has refuses every message (see <see cref="ApplyLaunchKind"/>), so there is no

@@ -60,6 +60,17 @@ internal static class RuntimeSettingsComposition
             SettingsGroups.Agent,
             "IconBot"));
 
+        // The Antigravity delegation's default model: the list is the installed CLI's own, so the section reads it when it
+        // opens rather than storing a copy that Antigravity's next update would stale.
+        SectionViewTemplate.Register<AntigravitySettingsSectionViewModel>(static () => new AntigravitySettingsSectionView());
+        settings.Add(new SettingsSection(
+            SettingsSectionIds.Antigravity,
+            AntigravityStrings.Keys.AntigravitySection,
+            SettingsSectionIds.AntigravityOrder,
+            new AntigravitySettingsSectionViewModel(preferences, composition.Antigravity),
+            SettingsGroups.Agent,
+            "IconSparkle"));
+
         SectionViewTemplate.Register<IdleArchiveSettingsSectionViewModel>(static () => new IdleArchiveSettingsSectionView());
         settings.Add(new SettingsSection(
             SettingsSectionIds.IdleArchive,
