@@ -136,7 +136,8 @@ dock 与分支行都排在文件列表下方;分支行底色 `PanelBandBrush`(�
 
 **重开的会话回到它关掉时的模型与推理级别。** 两处来源,按顺序:
 
-- **chip 的选择本身**(`SessionComposerStore`,`ui_state` 的 `composer:<会话id>` 一行,v1):模型、提供商、推理档在**每次变化时**写入(合并写,滑块拖动只落最后一档)。用户在最后一轮之后换了模型/档位就关掉、没发过消息,只有这条写能留住它。
+- **chip 的选择本身**(`SessionComposerStore`,`ui_state` 的 `composer:<会话id>` 一行,v1):模型、提供商、推理档在**每次变化时**写入(合并写,滑块拖动只落最后一档)。用户在最后一轮之后换了模型/档位就关掉、没发过消息,只有这条写能留住它。**点选也是一次变化**:选择器里点一行走的是 `ModelPickerViewModel.SwitchModel`(先提供商、后模型、再档位),它抬的模型通知必须就是 `Model`——保存与定价只认这个名字。写入同时要赶在标签消失之前:`Dispose` 等这一笔落地(有上限,与关机时的布局保存同一口径,`FlushComposerSelection`),否则“选完就关/就退出”丢掉正是下一次打开要恢复的那一条。**草稿 Agent 会话没有行可写**(临时 id 会被下一个草稿复用):它把 chip 当前的选择留到第一轮建出行那一刻写在子会话 id 下(`MaterializeAgentSession`),因为那一轮可能一行指标都不落。
+- **恢复自己留一行日志**:`composer restored tab=<会话> source=selection|last-turn|default model=… provider=… effort=…`。“chip 停在默认模型上”否则分不清三种原因:什么都没存、存了但当前提供商都不列它、或者根本没走到恢复。
 - **Agent 会话标签同样两处都走**(`SessionWorkspace.AgentSession.cs`):它有自己的 chip 与自己的指标行(子会话按自己的会话 id 写 `turn_metrics`);`SelectAgentSessionKind` 只在构造时选种类,恢复在 `LoadHistoryAsync` 之后发生,所以最后一轮的模型/档位赢过种类默认。
 - **最后一轮记录**(`turn_metrics`):没有上面那一行,或存下的模型已经没有已配置提供商在服务(提供商被删/改名)时,取**最后一条 Model 非空的指标行**,连它的 `effort` 一起。
 
