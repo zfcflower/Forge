@@ -64,160 +64,6 @@ internal sealed class ComposerOrchestrationOption : ObservableObject
     }
 }
 
-/// <summary>One row of the model picker's flat row list: a provider group's header, the pinned section's header, or a model.</summary>
-internal interface IComposerModelRow;
-
-/// <summary>One row of the model picker.</summary>
-internal sealed class ComposerModelOption : ObservableObject, IComposerModelRow
-{
-    private readonly Func<string>? priceSource;
-    private bool isPinned;
-    private bool isSelected;
-
-    public ComposerModelOption(string name, string providerId, string providerName, bool pinned, Func<string>? priceSource = null)
-    {
-        Name = name;
-        ProviderId = providerId;
-        ProviderName = providerName;
-        this.priceSource = priceSource;
-        isPinned = pinned;
-        SelectCommand = new RelayCommand(() => Selected?.Invoke(this));
-        TogglePinCommand = new RelayCommand(() => PinToggled?.Invoke(this));
-    }
-
-    public string Name { get; }
-
-    /// <summary>The provider that serves this model, so picking a row also picks where it runs.</summary>
-    public string ProviderId { get; }
-
-    public string ProviderName { get; }
-
-    /// <summary>
-    /// The price line on the right of the row: "每百万 $0.15 / $0.6 · 1M" (input / output per million tokens, then the context
-    /// window). Read from the catalogue on each request rather than captured once: the models.dev snapshot lands on the pool
-    /// after the rows exist, so a value taken at build time would stay blank until the picker was rebuilt.
-    /// </summary>
-    public string PriceText => priceSource?.Invoke() ?? string.Empty;
-
-    public bool HasPriceText => PriceText.Length > 0;
-
-    /// <summary>Re-reads the price line after the catalogue's metadata changed underneath it.</summary>
-    public void RefreshPrice()
-    {
-        OnPropertyChanged(nameof(PriceText));
-        OnPropertyChanged(nameof(HasPriceText));
-    }
-
-    public bool IsPinned
-    {
-        get => isPinned;
-        set
-        {
-            if (Set(ref isPinned, value))
-                OnPropertyChanged(nameof(Label));
-        }
-    }
-
-    /// <summary>
-    /// The model as it is named outside the picker: <c>provider/model</c>, the shape the session readouts use too. A model no
-    /// provider lists any more has no name to qualify it and stays bare.
-    /// </summary>
-    public string QualifiedName => ProviderName.Length > 0 ? $"{ProviderName}/{Name}" : Name;
-
-    /// <summary>
-    /// What the copy action writes: one line with the two facts a reader (or an agent asked to use this model) hands to the tools
-    /// separately - the provider <em>id</em> and the model id exactly as the provider spells it - each behind the name of the
-    /// argument that takes it. The provider is the id and not the display name because that is what the provider matcher compares
-    /// first and what the models tool prints as its block header; the arrow is not a character any id uses, so neither half has to
-    /// be guessed out of a joined string. A model no provider lists any more has no provider to name and carries the model alone.
-    /// </summary>
-    public string ClipboardText => ProviderName.Length > 0 ? $"provider: {ProviderId} → model: {Name}" : $"model: {Name}";
-
-    /// <summary>
-    /// What the row shows as its title. The pinned section flattens the provider groups away, so its rows carry the provider
-    /// in the name ("Pi/claude-sonnet-4-5"); the group's own rows already sit under their provider's band and stay bare.
-    /// </summary>
-    public string Label => IsPinned ? QualifiedName : Name;
-
-    public bool IsSelected
-    {
-        get => isSelected;
-        set => Set(ref isSelected, value);
-    }
-
-    public RelayCommand SelectCommand { get; }
-
-    public RelayCommand TogglePinCommand { get; }
-
-    internal event Action<ComposerModelOption>? Selected;
-
-    internal event Action<ComposerModelOption>? PinToggled;
-}
-
-/// <summary>
-/// A header row of the model picker: one provider's collapsed/expanded group, or the pinned section's caption (which has no
-/// chevron, no count and no toggle).
-/// </summary>
-internal sealed class ComposerModelGroupOption : ObservableObject, IComposerModelRow
-{
-    private bool isExpanded;
-    private int count;
-
-    public ComposerModelGroupOption(string name, bool isSection)
-    {
-        Name = name;
-        IsSection = isSection;
-        ToggleCommand = new RelayCommand(
-            () => Toggled?.Invoke(this),
-            () => !isSection);
-    }
-
-    public string Name { get; }
-
-    /// <summary>How many models the group lists right now (after hiding, before the search filter); zero on the pinned caption.</summary>
-    public int Count
-    {
-        get => count;
-        set => Set(ref count, value);
-    }
-
-    /// <summary>The pinned section's caption, not a provider group.</summary>
-    public bool IsSection { get; }
-
-    public bool IsExpanded
-    {
-        get => isExpanded;
-        set => Set(ref isExpanded, value);
-    }
-
-    public RelayCommand ToggleCommand { get; }
-
-    internal event Action<ComposerModelGroupOption>? Toggled;
-}
-
-/// <summary>One bar of the composer's effort readout: the accepted steps of the current model, filled up to the chosen one.</summary>
-internal sealed class ComposerEffortBarViewModel : NotifyingObject
-{
-    private bool isActive;
-
-    public ComposerEffortBarViewModel(double height, bool isActive)
-    {
-        Height = height;
-        this.isActive = isActive;
-    }
-
-    /// <summary>The bar's height: a ramp from the lowest accepted step to the highest.</summary>
-    public double Height { get; }
-
-    public bool IsActive
-    {
-        get => isActive;
-        set => SetAndNotify(ref isActive, value, nameof(Opacity));
-    }
-
-    public double Opacity => isActive ? 1 : 0.3;
-}
-
 /// <summary>A message waiting above the input: queued for after the running turn, or interjected and not yet delivered.</summary>
 internal sealed class QueuedMessageViewModel : ObservableObject
 {
@@ -415,37 +261,19 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
 
     /// <summary>The <c>settings.json</c> default of one agent kind, the store the session's hosts resolve their kinds with; null leaves the template's own model.</summary>
     private readonly Func<string, ModelSettings?>? agentDefaults;
-    private ProviderCatalog catalog;
+
+    /// <summary>The live catalogue: replaced whole on every provider save, so readers never see a half-applied edit.</summary>
+    private ProviderCatalog catalog => services.Catalog;
     private readonly Func<CancellationToken, Task<IReadOnlyList<string>>> fileSource;
     private readonly Func<IReadOnlyList<SlashEntry>> skillSource;
     private readonly Func<PromptTemplateSet> templateSource;
     private PromptTemplateSet? templates;
-    private readonly Func<CancellationToken, Task> modelRefresh;
-    private readonly Func<string?, string?, IReadOnlyList<ThinkingEffort>> thinkingLevels;
-    private readonly List<ComposerModelOption> allModels = [];
-
-    /// <summary>One provider's header plus the models it lists, in catalogue order; the pinned caption lives apart from these.</summary>
-    private readonly List<ComposerModelProviderGroup> providerGroups = [];
-    private readonly ComposerModelGroupOption pinnedSection = new(SessionStrings.SessionComposerPinnedSection, isSection: true);
-
-    /// <summary>Reused by <see cref="FilterModels"/>: a keystroke must not allocate a list of the whole catalogue.</summary>
-    private readonly List<ComposerModelOption> visiblePinned = [];
-    private readonly List<ComposerModelOption> visibleGroupModels = [];
-    private readonly List<IComposerModelRow> visibleRows = [];
-    private IReadOnlyList<ThinkingEffort> effortSteps = [ThinkingEffort.Off];
-    private string providerId = string.Empty;
 
     /// <summary>The tab is an agent session; see <see cref="IsAgentSession"/>.</summary>
     private bool agentSession;
     private List<ComposerOrchestrationOption>? orchestrations;
     private ComposerOrchestrationOption? selectedOrchestration;
 
-    private string model = string.Empty;
-    private ThinkingEffort effort;
-    // The capsule's labels, built once per accepted-step set: one name per step, in the picker's short spelling.
-    private IReadOnlyList<string>? effortLabels;
-    private string modelSearch = string.Empty;
-    private string? status;
     private IReadOnlyList<SlashEntry>? skills;
     private IReadOnlyList<string>? files;
     private Task? filesLoading;
@@ -489,30 +317,15 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         ArgumentNullException.ThrowIfNull(apply);
         ArgumentNullException.ThrowIfNull(preferences);
         services = providers;
-        catalog = providers.Catalog;
         this.apply = apply;
         this.preferences = preferences;
         this.appPreferences = appPreferences;
         this.agentDefaults = agentDefaults;
-        // The hidden set lives in the preferences, which are edited on the settings page while a composer stays open: the
-        // composer only re-filters, it never rebuilds the rows, so a hidden flag costs one property notification.
-        if (appPreferences is not null)
-        {
-            appPreferences.PropertyChanged += OnAppPreferencesChanged;
-        }
-
-        // The models.dev snapshot and the provider model lists land on the pool after the rows exist: their prices show up when
-        // the catalogue says so, without rebuilding the list (which would drop the group the user just opened).
-        services.ModelCatalog.Changed += OnModelCatalogChanged;
-
         this.workspace = workspace ?? string.Empty;
         this.fileSource = fileSource ?? ListWorkspaceFilesAsync;
         this.skillSource = skillSource ?? DiscoverSkills;
         this.templateSource = templateSource ??
                               (() => new PromptTemplateService(AgentRuntimeServices.UserDirectory()).Resolve(this.workspace));
-        // The picker's 刷新 re-fetches every provider that can list models; the refresh itself is injectable.
-        this.modelRefresh = modelRefresh ?? RefreshAllProvidersAsync;
-        this.thinkingLevels = thinkingLevels ?? ((modelId, provider) => services.Catalog.ThinkingStepsFor(modelId, provider));
         this.imageCodec = imageCodec ?? AvaloniaImageCodec.Instance;
         this.imageInputs = imageInputs ??
                            ((modelId, provider) => services.Catalog.MetadataFor(modelId, provider).Capabilities?.Inputs);
@@ -522,36 +335,55 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         Attachments = [];
         Files = [];
 
+        // The picker itself is the shared control (the settings page's agent cards mount the same one): it owns the model
+        // list, the pins, the reasoning steps and the refresh, and re-reads the hidden set and the catalogue's prices live.
+        Picker = new ModelPickerViewModel(
+            providers,
+            preferences,
+            appPreferences,
+            modelRefresh,
+            thinkingLevels,
+            automationId: "composer-model",
+            refreshStarted: () =>
+            {
+                skills = null;
+                files = null;
+                if (orchestrations is not null)
+                {
+                    // The skills may have changed on disk: rescan (off the UI thread) and keep the current pick where it still exists.
+                    _ = LoadWorkflowsAsync();
+                }
+            });
+
         var defaultProvider = catalog.Default;
-        providerId = defaultProvider?.Id ?? string.Empty;
-        model = defaultProvider?.DefaultModel ?? string.Empty;
-        effort = defaultProvider?.Definition.Thinking ?? ThinkingEffort.Off;
+        var initialProvider = defaultProvider?.Id ?? string.Empty;
+        var initialModel = defaultProvider?.DefaultModel ?? string.Empty;
+        var initialEffort = defaultProvider?.Definition.Thinking ?? ThinkingEffort.Off;
         if (defaultProvider is not null && agentDefaults?.Invoke(AgentIds.Main) is { } main && !string.IsNullOrWhiteSpace(main.Model))
         {
-            model = main.Model;
-            providerId = main.ProviderId is { Length: > 0 } pinned && catalog.Find(pinned) is not null
+            initialModel = main.Model;
+            initialProvider = main.ProviderId is { Length: > 0 } pinned && catalog.Find(pinned) is not null
                 ? pinned
-                : ResolveProviderFor(main.Model) ?? providerId;
-            effort = main.Thinking;
+                : Picker.ResolveProviderFor(main.Model) ?? initialProvider;
+            initialEffort = main.Thinking;
         }
 
-        RefreshEffortSteps();
+        Picker.Initialize(initialModel, initialProvider, initialEffort);
+        Picker.SelectionChanged += OnPickerSelectionChanged;
+        Picker.PropertyChanged += OnPickerPropertyChanged;
         Suggestions = [];
-        Models = [];
-        RebuildModels();
-        RefreshCommand = new AsyncRelayCommand(RefreshAsync, onError: OnRefreshFailed);
         Apply();
     }
 
-    /// <summary>Ends the preferences subscription; the session that owns the composer calls this from its own dispose.</summary>
+    /// <summary>The picker behind the toolbar's model chip.</summary>
+    internal ModelPickerViewModel Picker { get; }
+
+    /// <summary>Ends the picker's subscriptions; the session that owns the composer calls this from its own dispose.</summary>
     public void Dispose()
     {
-        if (appPreferences is not null)
-        {
-            appPreferences.PropertyChanged -= OnAppPreferencesChanged;
-        }
-
-        services.ModelCatalog.Changed -= OnModelCatalogChanged;
+        Picker.SelectionChanged -= OnPickerSelectionChanged;
+        Picker.PropertyChanged -= OnPickerPropertyChanged;
+        Picker.Dispose();
     }
 
     /// <summary>
@@ -710,105 +542,60 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
 
     private void OnOrchestrationSelected(ComposerOrchestrationOption option) => SelectedOrchestration = option;
 
-    public bool HasModel => catalog.IsConfigured;
+    public bool HasModel => Picker.HasModel;
 
     /// <summary>The visible model rows: the search filter applied, pinned ones first.</summary>
-    public RangeObservableCollection<IComposerModelRow> Models { get; }
+    public RangeObservableCollection<IComposerModelRow> Models => Picker.Models;
 
-    public bool HasNoModels { get; private set; } = true;
-
+    public bool HasNoModels => Picker.HasNoModels;
 
     public string Model
     {
-        get => model;
-        set
-        {
-            value = (value ?? string.Empty).Trim();
-            if (!catalog.IsConfigured || value.Length == 0 || !Set(ref model, value))
-            {
-                return;
-            }
-
-            MarkSelectedOption();
-            OnPropertyChanged(nameof(ModelLabel));
-            RefreshEffortSteps();
-            Apply();
-        }
+        get => Picker.Model;
+        set => Picker.Model = value;
     }
 
     /// <summary>The provider of the current model; the session readout prices tokens with it.</summary>
-    public string ProviderId => providerId;
+    public string ProviderId => Picker.ProviderId;
 
-    public string ModelLabel => model.Length == 0 ? "—" : model;
+    public string ModelLabel => Picker.ModelLabel;
 
     public string ModelSearch
     {
-        get => modelSearch;
-        set
-        {
-            if (Set(ref modelSearch, value ?? string.Empty))
-            {
-                FilterModels();
-            }
-        }
+        get => Picker.ModelSearch;
+        set => Picker.ModelSearch = value;
     }
 
     public ThinkingEffort Effort
     {
-        get => effort;
-        set
-        {
-            // The picker never offers a step the model does not accept, and a value set from code is clamped the same way.
-            var accepted = ThinkingEfforts.Clamp(value, effortSteps);
-            if (!Set(ref effort, accepted))
-            {
-                return;
-            }
-
-            UpdateEffortBars();
-            OnPropertyChanged(nameof(EffortIndex));
-            OnPropertyChanged(nameof(EffortName));
-            Apply();
-        }
+        get => Picker.Effort;
+        set => Picker.Effort = value;
     }
 
     /// <summary>The steps the current model accepts, ascending and always starting with off.</summary>
-    public IReadOnlyList<ThinkingEffort> EffortSteps => effortSteps;
+    public IReadOnlyList<ThinkingEffort> EffortSteps => Picker.EffortSteps;
 
     /// <summary>The step names, one per accepted step, in the picker's own short spelling (this is the capsule's labels).</summary>
-    public IReadOnlyList<string> EffortLabels =>
-        effortLabels ??= [.. effortSteps.Select(SessionStrings.ComposerEffortTickName)];
+    public IReadOnlyList<string> EffortLabels => Picker.EffortLabels;
 
     /// <summary>Which accepted step is chosen: the capsule's selected segment, two-way with <see cref="Effort"/>.</summary>
     public int EffortIndex
     {
-        get => ThinkingEfforts.IndexOf(effort, effortSteps);
-        set
-        {
-            if (effortSteps.Count == 0)
-            {
-                return;
-            }
-
-            Effort = effortSteps[Math.Clamp(value, 0, effortSteps.Count - 1)];
-        }
+        get => Picker.EffortIndex;
+        set => Picker.EffortIndex = value;
     }
 
-    public string EffortName => SessionStrings.ComposerEffortName(effort);
+    public string EffortName => Picker.EffortName;
 
     /// <summary>The small bars on the model chip: one per accepted step, lit up to the chosen one.</summary>
-    public ObservableCollection<ComposerEffortBarViewModel> EffortBars { get; } = [];
+    public ObservableCollection<ComposerEffortBarViewModel> EffortBars => Picker.EffortBars;
 
     /// <summary>The result of the last refresh, written under the model list; empty when there is none.</summary>
-    public string? Status
-    {
-        get => status;
-        private set => SetAndNotify(ref status, value, nameof(HasStatus));
-    }
+    public string? Status => Picker.Status;
 
-    public bool HasStatus => !string.IsNullOrEmpty(status);
+    public bool HasStatus => Picker.HasStatus;
 
-    public AsyncRelayCommand RefreshCommand { get; }
+    public AsyncRelayCommand RefreshCommand => Picker.RefreshCommand;
 
     /// <summary>
     /// Drops the cached skill list so the next <c>/</c> reads the session's current set; called when the host's skill snapshot
@@ -816,23 +603,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     /// </summary>
     internal void InvalidateSkills() => skills = null;
 
-    internal async Task RefreshAsync(CancellationToken cancellationToken)
-    {
-        Status = null;
-        skills = null;
-        files = null;
-        if (orchestrations is not null)
-        {
-            // The skills may have changed on disk: rescan (off the UI thread) and keep the current pick where it still exists.
-            _ = LoadWorkflowsAsync();
-        }
-
-        await modelRefresh(cancellationToken).ConfigureAwait(true);
-        catalog = services.Catalog;
-        RebuildModels();
-        RefreshEffortSteps();
-        Status = SessionStrings.ComposerModelsFetched(allModels.Count);
-    }
+    internal Task RefreshAsync(CancellationToken cancellationToken) => Picker.RefreshAsync(cancellationToken);
 
     /// <summary>
     /// The model chip's whole selection - model, effort, provider and the cap the user pinned for it - as a definition has to
@@ -843,15 +614,15 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     {
         get
         {
-            var provider = catalog.Find(providerId);
+            var provider = catalog.Find(Picker.ProviderId);
             // Only a cap the user pinned (per-model modelMeta, else the provider-level figure) may reach the wire: the
             // catalogue's limit is the model's capability and feeds the compaction budget through its own chain, never the
             // request. An unpinned model sends no cap at all and gets the provider's default.
             return new ModelSettings(
-                model,
-                effort,
-                provider?.WireMaxOutput(model),
-                providerId);
+                Picker.Model,
+                Picker.Effort,
+                provider?.WireMaxOutput(Picker.Model),
+                Picker.ProviderId);
         }
     }
 
@@ -859,19 +630,19 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     /// The display name of the provider the picker points at (the id when the catalogue no longer has it): what the resource
     /// window names above the account windows, so the two read as one sentence.
     /// </summary>
-    public string ProviderDisplayName => catalog.Find(providerId)?.Definition.DisplayName ?? providerId;
+    public string ProviderDisplayName => catalog.Find(Picker.ProviderId)?.Definition.DisplayName ?? Picker.ProviderId;
 
     /// <summary>The definition the root agent should run with, or null for the untouched default.</summary>
     public AgentDefinition? CurrentDefinition()
     {
-        var provider = catalog.Find(providerId);
+        var provider = catalog.Find(Picker.ProviderId);
         if (provider is null)
         {
             return null;
         }
 
-        if (string.Equals(model, provider.DefaultModel, StringComparison.Ordinal) &&
-            effort == provider.Definition.Thinking &&
+        if (string.Equals(Picker.Model, provider.DefaultModel, StringComparison.Ordinal) &&
+            Picker.Effort == provider.Definition.Thinking &&
             string.Equals(provider.Id, catalog.Default?.Id, StringComparison.Ordinal))
         {
             return null;
@@ -1119,14 +890,8 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             OnPropertyChanged(nameof(OrchestrationLabel));
         }
 
-        OnPropertyChanged(nameof(EffortName));
-        effortLabels = null;
-        OnPropertyChanged(nameof(EffortLabels));
-
         RefreshImageText();
-        // The row labels, the price line and the pinned caption are localised, so the picker's rows are rebuilt for the new language.
-        RebuildModels();
-        Status = null;
+        Picker.RefreshText();
     }
 
     private void Select(int index)
@@ -1262,42 +1027,6 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
 
     // ---------------------------------------------------------------- agent, model and effort
 
-    private void OnModelSelected(ComposerModelOption option)
-    {
-        if (SwitchModel(option.Name, option.ProviderId))
-        {
-            Apply();
-        }
-    }
-
-    /// <summary>
-    /// Points the model chip at another model of (possibly) another provider; false when neither moved. Two providers can
-    /// serve a model with the same id: the name alone would not change, but the selection did, so the rows follow it anyway.
-    /// </summary>
-    private bool SwitchModel(string name, string provider)
-    {
-        var providerChanged = !string.Equals(providerId, provider, StringComparison.Ordinal);
-        providerId = provider;
-        if (providerChanged)
-        {
-            // Two providers can serve one model id: the name does not move, what runs the next request does, and the sessions
-            // that persist or price by provider have to hear about it.
-            OnPropertyChanged(nameof(ProviderId));
-        }
-
-        if (!Set(ref model, name) && !providerChanged)
-        {
-            return false;
-        }
-
-        MarkSelectedOption();
-        // The current model is exempt from hiding, so a hidden model the session just left has to drop out of the list now.
-        FilterModels();
-        OnPropertyChanged(nameof(ModelLabel));
-        RefreshEffortSteps();
-        return true;
-    }
-
     /// <summary>
     /// Moves the model chip onto the model the kind is configured with: an agent-session tab runs a fixed kind, so it starts
     /// on that kind's model (forge-app "Agent 会话"). Run once per tab, by the view that created it; a model the user picks
@@ -1322,8 +1051,8 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         // follows that provider instead of whichever connected provider happens to list the model first.
         var provider = configured.ProviderId is { Length: > 0 } pinned && catalog.Find(pinned) is not null
             ? pinned
-            : ResolveProviderFor(configured.Model) ?? providerId;
-        SwitchModel(configured.Model, provider);
+            : Picker.ResolveProviderFor(configured.Model) ?? Picker.ProviderId;
+        Picker.SwitchModel(configured.Model, provider);
     }
 
     /// <summary>
@@ -1348,14 +1077,14 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             && catalog.Find(recorded) is { } serving
             && serving.Models.Contains(model, StringComparer.Ordinal)
                 ? recorded
-                : ResolveProviderFor(model);
+                : Picker.ResolveProviderFor(model);
         if (resolved is null)
         {
             return false;
         }
 
         // The same path a pick takes, so the next turn runs on the restored model and the strip prices with it.
-        if (SwitchModel(model, resolved))
+        if (Picker.SwitchModel(model, resolved))
         {
             Apply();
         }
@@ -1370,331 +1099,24 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         return true;
     }
 
-    /// <summary>
-    /// Re-reads the current model's accepted steps and clamps the chosen effort to them. Called whenever the model or the
-    /// catalogue changes: the capsule must never keep a step the new model rejects.
-    /// </summary>
-    private void RefreshEffortSteps()
-    {
-        var accepted = thinkingLevels(model, providerId);
-        effortSteps = accepted is { Count: > 0 } ? accepted : [ThinkingEffort.Off];
-        effort = ThinkingEfforts.Clamp(effort, effortSteps);
-        effortLabels = null;
-        RebuildEffortBars();
-        UpdateEffortBars();
-        RefreshImageGate();
-        OnPropertyChanged(nameof(EffortSteps));
-        OnPropertyChanged(nameof(EffortLabels));
-        OnPropertyChanged(nameof(EffortIndex));
-        OnPropertyChanged(nameof(EffortName));
-    }
-
-    private void RebuildEffortBars()
-    {
-        EffortBars.Clear();
-        for (var index = 0; index < effortSteps.Count; index++)
-        {
-            var height = effortSteps.Count == 1 ? 10 : 4 + (6.0 * index / (effortSteps.Count - 1));
-            EffortBars.Add(new ComposerEffortBarViewModel(height, isActive: false));
-        }
-    }
-
-    private void UpdateEffortBars()
-    {
-        var selected = ThinkingEfforts.IndexOf(effort, effortSteps);
-        for (var index = 0; index < EffortBars.Count; index++)
-        {
-            EffortBars[index].IsActive = index <= selected;
-        }
-    }
-
-    /// <summary>Puts the check mark on the one row that matches both the model and its provider.</summary>
-    private void MarkSelectedOption()
-    {
-        foreach (var option in allModels)
-        {
-            option.IsSelected = string.Equals(option.Name, model, StringComparison.Ordinal) &&
-                                (providerId.Length == 0 || string.Equals(option.ProviderId, providerId, StringComparison.Ordinal));
-        }
-    }
-
-    private void OnPinToggled(ComposerModelOption option)
-    {
-        option.IsPinned = !option.IsPinned;
-        preferences.SetPinned(option.Name, option.IsPinned);
-        FilterModels();
-    }
-
-    private void RebuildModels()
-    {
-        foreach (var option in allModels)
-        {
-            option.Selected -= OnModelSelected;
-            option.PinToggled -= OnPinToggled;
-        }
-
-        foreach (var group in providerGroups)
-        {
-            group.Header.Toggled -= OnGroupToggled;
-        }
-
-        allModels.Clear();
-        providerGroups.Clear();
-        if (catalog.IsConfigured)
-        {
-            foreach (var provider in catalog.Providers)
-            {
-                var group = new ComposerModelProviderGroup(provider.DisplayName);
-                group.Header.Toggled += OnGroupToggled;
-                foreach (var name in provider.Models)
-                {
-                    var option = new ComposerModelOption(
-                        name,
-                        provider.Id,
-                        provider.DisplayName,
-                        preferences.IsPinned(name),
-                        () => SessionStrings.ComposerModelMeta(catalog.MetadataFor(name, provider.Id)))
-                    {
-                        IsSelected = string.Equals(name, model, StringComparison.Ordinal) &&
-                                     string.Equals(provider.Id, providerId, StringComparison.Ordinal),
-                    };
-                    option.Selected += OnModelSelected;
-                    option.PinToggled += OnPinToggled;
-                    allModels.Add(option);
-                    group.Models.Add(option);
-                }
-
-                providerGroups.Add(group);
-            }
-
-            // A pinned model that no connected provider lists any more still shows, so a pin is not silently lost.
-            foreach (var pinned in preferences.PinnedModels)
-            {
-                if (!allModels.Exists(option => string.Equals(option.Name, pinned, StringComparison.Ordinal)))
-                {
-                    var option = new ComposerModelOption(pinned, providerId, string.Empty, pinned: true)
-                    {
-                        IsSelected = string.Equals(pinned, model, StringComparison.Ordinal),
-                    };
-                    option.Selected += OnModelSelected;
-                    option.PinToggled += OnPinToggled;
-                    allModels.Add(option);
-                }
-            }
-        }
-
-        // The group holding the session's own model opens; the rest start collapsed, which is the picker's default shape.
-        foreach (var group in providerGroups)
-        {
-            group.Header.IsExpanded = group.Models.Exists(IsCurrentModel);
-        }
-
-        FilterModels();
-    }
-
-    private void OnGroupToggled(ComposerModelGroupOption header)
-    {
-        header.IsExpanded = !header.IsExpanded;
-        FilterModels();
-    }
+    /// <summary>The user moved the model or the reasoning step in the picker: the next turn runs on it.</summary>
+    private void OnPickerSelectionChanged(object? sender, EventArgs e) => Apply();
 
     /// <summary>
-    /// Builds the picker's flat row list: the pinned section first (its rows stay at the top, out of the provider groups), then
-    /// one header per provider with that provider's surviving models under it. A search overrides the collapsed state — typing
-    /// is a request to see matches, not to click a group open afterwards — and drops the groups that matched nothing.
+    /// Re-raises the picker's property changes for this view model's own bindings, and re-reads the image gate whenever the
+    /// accepted step set was rebuilt (a model switch, a catalogue change or a refresh).
     /// </summary>
-    private void FilterModels()
+    private void OnPickerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        var query = modelSearch.Trim();
-        var searching = query.Length > 0;
-
-        visiblePinned.Clear();
-        foreach (var option in allModels)
+        if (e.PropertyName == nameof(ModelPickerViewModel.EffortSteps))
         {
-            if (option.IsPinned && Shows(option, query))
-            {
-                visiblePinned.Add(option);
-            }
+            RefreshImageGate();
         }
 
-        visibleRows.Clear();
-        if (visiblePinned.Count > 0)
+        if (e.PropertyName is not null)
         {
-            pinnedSection.Count = visiblePinned.Count;
-            visibleRows.Add(pinnedSection);
-            foreach (var option in visiblePinned)
-            {
-                visibleRows.Add(option);
-            }
+            OnPropertyChanged(e.PropertyName);
         }
-
-        var modelsShowing = 0;
-        foreach (var group in providerGroups)
-        {
-            visibleGroupModels.Clear();
-            foreach (var option in group.Models)
-            {
-                // A pinned model is listed once, in the pinned section, so the group is what is left of it.
-                if (!option.IsPinned && Shows(option, query))
-                {
-                    visibleGroupModels.Add(option);
-                }
-            }
-
-            group.Header.Count = visibleGroupModels.Count;
-            if (visibleGroupModels.Count == 0)
-            {
-                continue;
-            }
-
-            modelsShowing += visibleGroupModels.Count;
-            visibleRows.Add(group.Header);
-            if (searching || group.Header.IsExpanded)
-            {
-                foreach (var option in visibleGroupModels)
-                {
-                    visibleRows.Add(option);
-                }
-            }
-        }
-
-        modelsShowing += visiblePinned.Count;
-        if (SameAsVisible())
-        {
-            return;
-        }
-
-        // One Reset instead of ~180 Add notifications: the picker rebuilds its rows once.
-        Models.ReplaceAll(visibleRows);
-
-        if (HasNoModels != (modelsShowing == 0))
-        {
-            HasNoModels = modelsShowing == 0;
-            OnPropertyChanged(nameof(HasNoModels));
-        }
-    }
-
-    /// <summary>One provider's header and the models it lists; <see cref="FilterModels"/> folds them into the row list.</summary>
-    private sealed class ComposerModelProviderGroup(string name)
-    {
-        public ComposerModelGroupOption Header { get; } = new(name, isSection: false);
-
-        public List<ComposerModelOption> Models { get; } = [];
-    }
-
-    /// <summary>
-    /// Whether one row survives the search box and the hidden set. The current model and a pinned one are never filtered
-    /// out: hiding is for the long tail of the catalogue, and a pin is the user saying "keep this one in reach".
-    /// </summary>
-    private bool Shows(ComposerModelOption option, string query)
-    {
-        if (appPreferences?.IsModelHidden(option.Name) == true && !IsCurrentModel(option) && !option.IsPinned)
-        {
-            return false;
-        }
-
-        return query.Length == 0 ||
-               option.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-               option.ProviderName.Contains(query, StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>The row the session runs on: hiding a model never takes the current state out of the picker.</summary>
-    private bool IsCurrentModel(ComposerModelOption option) =>
-        string.Equals(option.Name, model, StringComparison.Ordinal) &&
-        (providerId.Length == 0 || string.Equals(option.ProviderId, providerId, StringComparison.Ordinal));
-
-    private bool SameAsVisible()
-    {
-        if (Models.Count != visibleRows.Count)
-        {
-            return false;
-        }
-
-        for (var index = 0; index < visibleRows.Count; index++)
-        {
-            if (!ReferenceEquals(Models[index], visibleRows[index]))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private void OnModelCatalogChanged(object? sender, EventArgs e) =>
-        Avalonia.Threading.Dispatcher.UIThread.Post(
-            () =>
-            {
-                foreach (var option in allModels)
-                {
-                    option.RefreshPrice();
-                }
-            },
-            Avalonia.Threading.DispatcherPriority.Background);
-
-    /// <summary>A hidden flag moved on the settings page: re-filter in place, the rows themselves are unchanged.</summary>
-    private void OnAppPreferencesChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (string.Equals(e.PropertyName, nameof(AppPreferences.ModelsHidden), StringComparison.Ordinal))
-        {
-            FilterModels();
-        }
-    }
-
-    /// <summary>
-    /// The picker's refresh: asks every connected provider that can list models for its current list. One provider failing
-    /// does not stop the others; the first failure is reported (and announced, like any other model-fetch failure), and the
-    /// lists that did come back are already in the cache.
-    /// </summary>
-    private async Task RefreshAllProvidersAsync(CancellationToken cancellationToken)
-    {
-        Exception? failure = null;
-        foreach (var provider in catalog.Providers)
-        {
-            if (!provider.Definition.Preset.SupportsModelListing)
-            {
-                continue;
-            }
-
-            try
-            {
-                await services.RefreshModelsAsync(provider, cancellationToken).ConfigureAwait(true);
-            }
-            catch (Exception exception) when (exception is ProviderException or HttpRequestException or TimeoutException)
-            {
-                failure ??= exception;
-            }
-        }
-
-        if (failure is not null)
-        {
-            OnRefreshFailed(failure);
-        }
-    }
-
-    /// <summary>The first connected provider that offers this model, for a default chosen before the picker was built.</summary>
-    private string? ResolveProviderFor(string modelName)
-    {
-        foreach (var provider in catalog.Providers)
-        {
-            if (provider.Models.Contains(modelName, StringComparer.Ordinal))
-            {
-                return provider.Id;
-            }
-        }
-
-        return null;
-    }
-
-    private void OnRefreshFailed(Exception exception)
-    {
-        var failure = SessionStrings.SessionComposerModelFetchFailed(exception.Message);
-        Status = failure;
-        NotificationCenter.Current?.Notify(
-            NotificationLevel.Warning,
-            NotificationsStrings.NotificationsTitleProviderMissingText(),
-            LocText.Literal(failure),
-            "model-fetch");
     }
 
     private void Apply() => apply(CurrentDefinition());

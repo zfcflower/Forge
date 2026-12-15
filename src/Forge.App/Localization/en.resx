@@ -5894,7 +5894,16 @@ Try again once it is idle.</value>
     <value>An unset row inherits the Worker's defaults; when the Worker is unset too, the first model of the first connected provider runs at Off.</value>
   </data>
   <data name="providers.agents.notSet" feature="provider" xml:space="preserve">
-    <value>Not set (inherit)</value>
+    <value>Not set</value>
+  </data>
+  <data name="providers.agents.inheritWorker" feature="provider" xml:space="preserve">
+    <value>Not set, inherits from {0}</value>
+  </data>
+  <data name="providers.agents.inheritFirst" feature="provider" xml:space="preserve">
+    <value>Not set, inherits from the first connected model</value>
+  </data>
+  <data name="providers.agents.clear" feature="provider" xml:space="preserve">
+    <value>Clear default</value>
   </data>
   <data name="providers.agents.main" feature="provider" xml:space="preserve">
     <value>Main</value>
@@ -5910,12 +5919,6 @@ Try again once it is idle.</value>
   </data>
   <data name="providers.agents.reviewer" feature="provider" xml:space="preserve">
     <value>Reviewer</value>
-  </data>
-  <data name="providers.agents.model" feature="provider" xml:space="preserve">
-    <value>Model</value>
-  </data>
-  <data name="providers.agents.thinking" feature="provider" xml:space="preserve">
-    <value>Thinking</value>
   </data>
   <data name="providers.agents.saveFailed" feature="provider" xml:space="preserve">
     <value>Could not write settings.json: {0}</value>

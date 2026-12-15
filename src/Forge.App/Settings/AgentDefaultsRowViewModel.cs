@@ -1,189 +1,117 @@
-using System.Collections.ObjectModel;
-using Forge.Abstractions;
 using Forge.App.Agents;
-using Forge.App.Localization;
 using Forge.App.Preferences;
 using Forge.App.Providers;
+using Forge.App.Services;
 using Forge.App.ViewModels;
-using Forge.Core.Providers;
 
 namespace Forge.App.Settings;
 
-/// <summary>One choice of the model combo: a provider and model, or the empty "not set" row that inherits the rule.</summary>
-internal sealed record AgentModelChoice(string? ProviderId, string Model, string Display)
-{
-    /// <summary>True for the "not set" row: the agent then follows the Worker, or the first connected model.</summary>
-    public bool IsInherited => Model.Length == 0;
-}
-
-/// <summary>One choice of the thinking combo: an accepted step and its localized name.</summary>
-internal sealed record AgentThinkingChoice(ThinkingEffort Effort, string Name);
-
 /// <summary>
-/// One row of the settings page's built-in agent defaults: the agent's name, the model it runs on and how hard it thinks.
-/// It owns the two combos' state and the clamp between them: picking a model that accepts fewer steps lowers the thinking
-/// choice instead of leaving an unsupported one. Every user change is handed to the page, which writes settings.json.
+/// One card of the settings page's built-in agent defaults: the agent's name, the model chip and the clear action. The chip is
+/// the composer's own model picker (<see cref="ModelPickerViewModel"/>): searching, refreshing, pinning, prices and the
+/// reasoning capsule are that control's, not a second copy. The row owns the agent's stored entry: a pick or a reasoning step
+/// becomes an <see cref="AgentDefault"/>, the clear button removes it again (the agent then inherits the Worker, or the first
+/// connected model) - every change goes to the page, which writes settings.json.
 /// </summary>
 internal sealed class AgentDefaultsRowViewModel : ObservableObject
 {
-    private readonly Dictionary<string, string> providerNames = new(StringComparer.Ordinal);
-    private readonly Func<string?, string?, IReadOnlyList<ThinkingEffort>> levels;
+    private readonly Func<string> inheritedLabel;
     private readonly Action<AgentDefaultsRowViewModel> changed;
-    private AgentModelChoice selectedModel;
-    private AgentThinkingChoice selectedThinking = new(ThinkingEffort.Off, string.Empty);
-    private bool updating;
+    private AgentDefault? stored;
 
     public AgentDefaultsRowViewModel(
         string agentId,
         string name,
         AgentDefault? stored,
-        ProviderCatalog catalog,
-        string notSetText,
-        Func<string?, string?, IReadOnlyList<ThinkingEffort>>? levels = null,
-        Action<AgentDefaultsRowViewModel>? changed = null,
-        AppPreferences? preferences = null)
+        ProviderServices services,
+        ComposerPreferences composerPreferences,
+        AppPreferences? preferences,
+        Func<string> inheritedLabel,
+        Action<AgentDefaultsRowViewModel> changed)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
-        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(composerPreferences);
+        ArgumentNullException.ThrowIfNull(inheritedLabel);
+        ArgumentNullException.ThrowIfNull(changed);
         AgentId = agentId;
         Name = name;
-        this.levels = levels ?? ((modelId, providerId) => catalog.ThinkingStepsFor(modelId, providerId));
-        this.changed = changed ?? (_ => { });
-
-        var choices = new List<AgentModelChoice> { new(null, string.Empty, notSetText) };
-        foreach (var provider in catalog.Providers)
+        this.inheritedLabel = inheritedLabel;
+        this.changed = changed;
+        this.stored = stored;
+        Picker = new ModelPickerViewModel(
+            services,
+            composerPreferences,
+            preferences,
+            keepUnlistedSelection: true,
+            automationId: "agent-model-" + agentId);
+        Picker.SelectionChanged += OnPickerSelectionChanged;
+        Picker.UnsetLabel = inheritedLabel();
+        if (this.stored is { } entry)
         {
-            providerNames[provider.Id] = provider.DisplayName;
-            foreach (var model in provider.Models)
-            {
-                // A hidden model is not on offer; when it is the stored default, Match below appends it like any other
-                // model no provider lists any more, because the agent really runs on it.
-                if (preferences?.IsModelHidden(model) == true)
-                {
-                    continue;
-                }
-
-                choices.Add(new AgentModelChoice(provider.Id, model, provider.DisplayName + " · " + model));
-            }
+            // A saved entry with no provider id belongs to the first provider that lists the model, the same way the old
+            // model combo matched it; an entry that names a provider keeps it (the picker still lists the stored model when
+            // that provider no longer serves it).
+            Picker.Initialize(entry.Model, entry.ProviderId ?? Picker.ResolveProviderFor(entry.Model), entry.Thinking);
         }
 
-        var match = Match(stored, choices);
-        if (match is not null && !choices.Contains(match))
-        {
-            // A stored model no provider lists any more: append it so the combo shows the value the agent actually runs on
-            // instead of falling back to the blank "not set" row, and the user can still pick it or replace it.
-            choices.Add(match);
-        }
-
-        Models = choices;
-        selectedModel = match ?? choices[0];
-        RefreshThinking(stored?.Thinking ?? ThinkingEffort.Off);
+        ClearCommand = new RelayCommand(Clear);
     }
 
     public string AgentId { get; }
 
-    /// <summary>The localized row label (Main, Scout, Worker, Plan, Reviewer).</summary>
+    /// <summary>The localized card label (Main, Scout, Worker, Plan, Reviewer), or a user agent's own name.</summary>
     public string Name { get; }
 
-    /// <summary>
-    /// The "not set" row first, then every model of every connected provider as "provider · model", and last the stored model
-    /// when no provider lists it any more (or when it is hidden) so the combo still shows what the agent runs on.
-    /// </summary>
-    public IReadOnlyList<AgentModelChoice> Models { get; }
+    /// <summary>The composer's model picker, bound to this card's chip and panel.</summary>
+    public ModelPickerViewModel Picker { get; }
 
-    public ObservableCollection<AgentThinkingChoice> ThinkingChoices { get; } = [];
+    /// <summary>Whether the agent has an explicit entry; only then is the clear button shown.</summary>
+    public bool IsSet => stored is not null;
 
-    public AgentModelChoice SelectedModel
-    {
-        get => selectedModel;
-        set
-        {
-            if (updating || value is null || !Set(ref selectedModel, value))
-            {
-                return;
-            }
+    /// <summary>The entry to persist: <c>null</c> when the agent inherits (no entry in <c>settings.json</c>).</summary>
+    public AgentDefault? Current => stored;
 
-            RefreshThinking(selectedThinking.Effort);
-            changed(this);
-        }
-    }
-
-    public AgentThinkingChoice SelectedThinking
-    {
-        get => selectedThinking;
-        set
-        {
-            if (updating || value is null || selectedModel.IsInherited || !Set(ref selectedThinking, value))
-            {
-                return;
-            }
-
-            changed(this);
-        }
-    }
-
-    /// <summary>An inherited row has no model to hang steps on, so its thinking combo is disabled.</summary>
-    public bool CanChooseThinking => !selectedModel.IsInherited;
-
-    /// <summary>The entry to persist: <c>null</c> for "not set" (inherit), otherwise the chosen model and step.</summary>
-    public AgentDefault? Current =>
-        selectedModel.IsInherited ? null : new AgentDefault(selectedModel.ProviderId, selectedModel.Model, selectedThinking.Effort);
+    /// <summary>The card's clear action: drops the entry so the agent inherits again.</summary>
+    public RelayCommand ClearCommand { get; }
 
     /// <summary>
-    /// Rebuilds the thinking choices for the selected model and keeps the nearest accepted step, never one the model rejects.
+    /// Re-reads the text an unset card shows ("未设置，继承自 Worker" or "未设置，继承自首个已连接模型"): the Worker's entry decides
+    /// what every other unset agent inherits from, so saving or clearing the Worker changes their chips too.
     /// </summary>
-    private void RefreshThinking(ThinkingEffort preferred)
+    public void RefreshInherited()
     {
-        updating = true;
-        try
-        {
-            var steps = levels(selectedModel.IsInherited ? null : selectedModel.Model, selectedModel.ProviderId);
-            if (steps is not { Count: > 0 })
-            {
-                steps = [ThinkingEffort.Off];
-            }
-
-            var clamped = ThinkingEfforts.Clamp(preferred, steps);
-            ThinkingChoices.Clear();
-            foreach (var step in steps)
-            {
-                ThinkingChoices.Add(new AgentThinkingChoice(step, SessionStrings.ComposerEffortName(step)));
-            }
-
-            selectedThinking = ThinkingChoices.FirstOrDefault(choice => choice.Effort == clamped) ?? ThinkingChoices[0];
-            OnPropertyChanged(nameof(ThinkingChoices));
-            OnPropertyChanged(nameof(SelectedThinking));
-            OnPropertyChanged(nameof(CanChooseThinking));
-        }
-        finally
-        {
-            updating = false;
-        }
+        Picker.UnsetLabel = inheritedLabel();
     }
 
-    /// <summary>The stored entry as one of the combo's rows; a model no provider lists any more gets its own row.</summary>
-    private AgentModelChoice? Match(AgentDefault? stored, List<AgentModelChoice> listed)
+    private void OnPickerSelectionChanged(object? sender, EventArgs e)
     {
-        if (stored is null || stored.Model.Length == 0)
+        if (Picker.Model.Length == 0)
         {
-            return null;
+            return;
         }
 
-        foreach (var choice in listed)
-        {
-            if (choice.IsInherited || !string.Equals(choice.Model, stored.Model, StringComparison.Ordinal))
-            {
-                continue;
-            }
+        stored = new AgentDefault(
+            Picker.ProviderId.Length == 0 ? null : Picker.ProviderId,
+            Picker.Model,
+            Picker.Effort);
+        OnPropertyChanged(nameof(IsSet));
+        OnPropertyChanged(nameof(Current));
+        changed(this);
+    }
 
-            if (stored.ProviderId is null || string.Equals(choice.ProviderId, stored.ProviderId, StringComparison.Ordinal))
-            {
-                return choice;
-            }
+    private void Clear()
+    {
+        if (stored is null)
+        {
+            return;
         }
 
-        var providerName = stored.ProviderId is { } id && providerNames.TryGetValue(id, out var name) ? name : stored.ProviderId;
-        var display = string.IsNullOrEmpty(providerName) ? stored.Model : providerName + " · " + stored.Model;
-        return new AgentModelChoice(stored.ProviderId, stored.Model, display);
+        stored = null;
+        Picker.ClearSelection();
+        Picker.UnsetLabel = inheritedLabel();
+        OnPropertyChanged(nameof(IsSet));
+        OnPropertyChanged(nameof(Current));
+        changed(this);
     }
 }

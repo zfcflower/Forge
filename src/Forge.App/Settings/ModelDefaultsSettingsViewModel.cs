@@ -1,10 +1,10 @@
 using System.Collections.ObjectModel;
-using System.ComponentModel;
 using Forge.App.Agents;
 using Forge.App.Localization;
 using Forge.App.Preferences;
 using Forge.App.Providers;
 using Forge.App.Prompts;
+using Forge.App.Services;
 using Forge.App.ViewModels;
 using Forge.Core.Providers;
 
@@ -31,6 +31,7 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
     private readonly AgentDefaultsStore agentDefaults;
     private readonly PromptTemplateService promptTemplates;
     private readonly AppPreferences? preferences;
+    private readonly ComposerPreferences composerPreferences;
     private readonly Action<Action> post;
 
     /// <summary>The thread the section was built on (the UI thread); a catalogue notification from another one is not ours.</summary>
@@ -46,22 +47,21 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
         PromptTemplateService? promptTemplates = null,
         Action<Action>? post = null,
         CompactionSettingsStore? compaction = null,
-        AppPreferences? preferences = null)
+        AppPreferences? preferences = null,
+        ComposerPreferences? composerPreferences = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         this.services = services;
         this.agentDefaults = agentDefaults ?? new AgentDefaultsStore(services.Store.SettingsPath);
         this.promptTemplates = promptTemplates ?? new PromptTemplateService(AgentRuntimeServices.UserDirectory());
         this.preferences = preferences;
+        // The same pinned-models list the composer's picker writes: a pin toggled on a card is the pin the toolbar sees.
+        this.composerPreferences = composerPreferences ?? ComposerPreferences.Shared;
         this.post = post ?? (static action => action());
         Compaction = new CompactionSettingsViewModel(compaction ?? new CompactionSettingsStore(services.Store.SettingsPath), preferences);
 
         services.Changed += OnProvidersChanged;
         this.promptTemplates.Changed += OnPromptTemplatesChanged;
-        if (preferences is not null)
-        {
-            preferences.PropertyChanged += OnPreferencesChanged;
-        }
 
         Loc.Instance.LanguageChanged += OnLanguageChanged;
     }
@@ -99,11 +99,6 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
     public string AgentsTitle => ProviderStrings.ProvidersAgentsTitle;
 
     public string AgentsHint => ProviderStrings.ProvidersAgentsHint;
-
-    /// <summary>The two column headings of the agent rows.</summary>
-    public string AgentsModelHeader => ProviderStrings.ProvidersAgentsModel;
-
-    public string AgentsThinkingHeader => ProviderStrings.ProvidersAgentsThinking;
 
     /// <summary>
     /// Re-reads what the block shows: the stored window, the agent rows from the live catalogue, and the compaction values.
@@ -160,10 +155,6 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
         disposed = true;
         services.Changed -= OnProvidersChanged;
         promptTemplates.Changed -= OnPromptTemplatesChanged;
-        if (preferences is not null)
-        {
-            preferences.PropertyChanged -= OnPreferencesChanged;
-        }
 
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         Compaction.Dispose();
@@ -178,32 +169,42 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
         }
 
         AgentRows.Clear();
-        var catalog = services.Catalog;
-        var notSet = ProviderStrings.ProvidersAgentsNotSet;
         foreach (var agentId in AgentIds.All)
         {
-            AgentRows.Add(new AgentDefaultsRowViewModel(
-                agentId,
-                AgentLabel(agentId),
-                agentDefaults.Get(agentId),
-                catalog,
-                notSet,
-                changed: OnAgentChanged,
-                preferences: preferences));
+            AgentRows.Add(CreateRow(agentId, AgentLabel(agentId)));
         }
 
         // User agents follow the built-ins. Their label is the agent's own name: it is the user's content, not localized.
         foreach (var (agentId, name) in UserAgents())
         {
-            AgentRows.Add(new AgentDefaultsRowViewModel(
-                agentId,
-                name,
-                agentDefaults.Get(agentId),
-                catalog,
-                notSet,
-                changed: OnAgentChanged,
-                preferences: preferences));
+            AgentRows.Add(CreateRow(agentId, name));
         }
+    }
+
+    private AgentDefaultsRowViewModel CreateRow(string agentId, string name) => new(
+        agentId,
+        name,
+        agentDefaults.Get(agentId),
+        services,
+        composerPreferences,
+        preferences,
+        () => InheritedLabel(agentId),
+        OnAgentChanged);
+
+    /// <summary>
+    /// What an unset card inherits from: the Worker's entry when there is one (and the card is not the Worker itself), else
+    /// the first model of the first connected provider; no connected provider at all leaves the card simply "not set".
+    /// </summary>
+    private string InheritedLabel(string agentId)
+    {
+        if (!string.Equals(agentId, AgentIds.Worker, StringComparison.Ordinal) && agentDefaults.Get(AgentIds.Worker) is not null)
+        {
+            return ProviderStrings.ProvidersAgentsInheritWorker(AgentLabel(AgentIds.Worker));
+        }
+
+        return services.Catalog.Providers.Count > 0
+            ? ProviderStrings.ProvidersAgentsInheritFirst
+            : ProviderStrings.ProvidersAgentsNotSet;
     }
 
     /// <summary>The agents of the global template scope that are not one of the fixed rows, as id and name; empty when unreadable.</summary>
@@ -254,6 +255,7 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
             if (!disposed)
             {
                 Problem = null;
+                RefreshInheritedLabels();
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
@@ -262,6 +264,18 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
             {
                 Problem = ProviderStrings.ProvidersAgentsSaveFailed(exception.Message);
             }
+        }
+    }
+
+    /// <summary>
+    /// The Worker's entry is what every other unset card inherits from: after a save (or clear) lands in the store, the unset
+    /// cards re-read the sentence their chips show.
+    /// </summary>
+    private void RefreshInheritedLabels()
+    {
+        foreach (var row in AgentRows)
+        {
+            row.RefreshInherited();
         }
     }
 
@@ -288,21 +302,6 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
         }
     });
 
-    /// <summary>A model hidden or shown in a model window must reach the agent-defaults combos that are already built.</summary>
-    private void OnPreferencesChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(AppPreferences.ModelsHidden))
-        {
-            post(() =>
-            {
-                if (!disposed)
-                {
-                    RebuildAgentRows();
-                }
-            });
-        }
-    }
-
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
         if (disposed || Environment.CurrentManagedThreadId != uiThread)
@@ -314,8 +313,6 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
         OnPropertyChanged(nameof(DefaultContextWindowHint));
         OnPropertyChanged(nameof(AgentsTitle));
         OnPropertyChanged(nameof(AgentsHint));
-        OnPropertyChanged(nameof(AgentsModelHeader));
-        OnPropertyChanged(nameof(AgentsThinkingHeader));
         RebuildAgentRows();
     }
 }

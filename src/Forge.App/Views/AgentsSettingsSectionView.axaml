@@ -3,10 +3,32 @@
              xmlns:loc="using:Forge.App.Localization"
              xmlns:set="using:Forge.App.Settings"
              xmlns:views="using:Forge.App.Views"
+             xmlns:wc="using:Forge.App.Workbench.Controls"
              x:Class="Forge.App.Views.AgentsSettingsSectionView"
              x:DataType="set:AgentsSettingsSectionViewModel">
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <!-- The card's clear action: the chrome's 22px icon box, quiet until the pointer is on it. The card, the row paddings and
+         the title come from the shared grouped-card sheet and are not restated here. -->
+    <Style Selector="Button.agent-clear">
+      <Setter Property="MinWidth" Value="22" />
+      <Setter Property="MinHeight" Value="22" />
+      <Setter Property="Padding" Value="3" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.agent-clear:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+    <Style Selector="Button.agent-clear:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource IconButtonPressedBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    </Style>
   </UserControl.Styles>
   <!-- The merged `agents` page: sub-agent cap, the review settings, then the conversation (chat) display settings. Every
        value is a live preference; each block carries a caption saying what the setting changes. -->
@@ -29,53 +51,44 @@
                Text="{Binding [agents.maxParallelHint], Source={x:Static loc:Loc.Instance}}" />
 
     <!-- Built-in agent defaults: which model and thinking step each built-in agent runs on. Moved here from the provider
-         page - a row names a provider and a model, but what it sets is how the agent starts, not how the provider is
-         reached. -->
+         page - a card names a provider and a model, but what it sets is how the agent starts, not how the provider is
+         reached. Three cards to a row; each is the shared grouped-card shape and mounts the composer's own model picker
+         (search, refresh, pins, prices and the reasoning capsule), with the clear action as the only card-specific control. -->
     <TextBlock Classes="h2" Margin="0,18,0,0" Text="{Binding Defaults.AgentsTitle}" />
     <TextBlock Classes="caption"
                TextWrapping="Wrap"
                Text="{Binding Defaults.AgentsHint}" />
 
-    <Grid ColumnDefinitions="120,*,170" ColumnSpacing="8" Margin="0,6,0,0">
-      <TextBlock Grid.Column="1" Classes="label" Text="{Binding Defaults.AgentsModelHeader}" />
-      <TextBlock Grid.Column="2" Classes="label" Text="{Binding Defaults.AgentsThinkingHeader}" />
-    </Grid>
-
-    <ItemsControl ItemsSource="{Binding Defaults.AgentRows}" AutomationProperties.AutomationId="agents-builtin-defaults">
+    <ItemsControl ItemsSource="{Binding Defaults.AgentRows}"
+                  Margin="0,8,0,0"
+                  AutomationProperties.AutomationId="agents-builtin-defaults">
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate>
+          <UniformGrid Columns="3" ColumnSpacing="10" RowSpacing="10" />
+        </ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
       <ItemsControl.ItemTemplate>
         <DataTemplate x:DataType="set:AgentDefaultsRowViewModel">
-          <Border Classes="provider-row">
-            <Grid ColumnDefinitions="120,*,170" ColumnSpacing="8">
-              <TextBlock Text="{Binding Name}"
-                         VerticalAlignment="Center" />
-
-              <ComboBox Grid.Column="1"
-                        HorizontalAlignment="Stretch"
-                        ItemsSource="{Binding Models}"
-                        SelectedItem="{Binding SelectedModel, Mode=TwoWay}"
-                        AutomationProperties.AutomationId="{Binding AgentId, StringFormat=agent-model-{0}}"
-                        AutomationProperties.Name="{Binding Name}">
-                <ComboBox.ItemTemplate>
-                  <DataTemplate x:DataType="set:AgentModelChoice">
-                    <TextBlock Text="{Binding Display}" TextTrimming="CharacterEllipsis" />
-                  </DataTemplate>
-                </ComboBox.ItemTemplate>
-              </ComboBox>
-
-              <ComboBox Grid.Column="2"
-                        HorizontalAlignment="Stretch"
-                        ItemsSource="{Binding ThinkingChoices}"
-                        SelectedItem="{Binding SelectedThinking, Mode=TwoWay}"
-                        IsEnabled="{Binding CanChooseThinking}"
-                        AutomationProperties.AutomationId="{Binding AgentId, StringFormat=agent-thinking-{0}}"
-                        AutomationProperties.Name="{Binding Name}">
-                <ComboBox.ItemTemplate>
-                  <DataTemplate x:DataType="set:AgentThinkingChoice">
-                    <TextBlock Text="{Binding Name}" />
-                  </DataTemplate>
-                </ComboBox.ItemTemplate>
-              </ComboBox>
-            </Grid>
+          <Border Classes="group-card">
+            <Border Classes="group-row">
+              <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                  <TextBlock Classes="group-row-title"
+                             Text="{Binding Name}"
+                             VerticalAlignment="Center" />
+                  <Button Grid.Column="1"
+                          Classes="agent-clear"
+                          IsVisible="{Binding IsSet}"
+                          Command="{Binding ClearCommand}"
+                          ToolTip.Tip="{Binding [providers.agents.clear], Source={x:Static loc:Loc.Instance}}"
+                          AutomationProperties.AutomationId="{Binding AgentId, StringFormat=agent-clear-{0}}"
+                          AutomationProperties.Name="{Binding [providers.agents.clear], Source={x:Static loc:Loc.Instance}}">
+                    <wc:FluentIcon Data="{StaticResource IconClose}" Width="10" Height="10" />
+                  </Button>
+                </Grid>
+                <views:ModelPickerView DataContext="{Binding Picker}" />
+              </StackPanel>
+            </Border>
           </Border>
         </DataTemplate>
       </ItemsControl.ItemTemplate>

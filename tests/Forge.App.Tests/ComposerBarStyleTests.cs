@@ -142,7 +142,7 @@ public sealed class ComposerBarStyleTests : IDisposable
 
         // 1. Refresh is the button system's small outlined tier: 28 high, white fill, a real 1px edge - not the picker's own
         //    brand-tinted 26px button it used to be.
-        var refresh = Button(window, "composer-refresh");
+        var refresh = Button(window, "composer-model-refresh");
         Assert.Same(Resource(refresh, "ForgeOutlinedSmall"), refresh.Theme);
         Assert.Equal(Assert.IsType<double>(Resource(refresh, "ButtonHeightSmall")), refresh.MinHeight);
         Assert.Equal(new Thickness(1), refresh.BorderThickness);
@@ -196,7 +196,7 @@ public sealed class ComposerBarStyleTests : IDisposable
         var search = window.GetVisualDescendants().OfType<TextBox>()
             .Single(box => AutomationProperties.GetAutomationId(box) == "composer-model-search");
         Assert.Equal(28, search.Bounds.Height);
-        Assert.Equal(28, Button(window, "composer-refresh").Bounds.Height);
+        Assert.Equal(28, Button(window, "composer-model-refresh").Bounds.Height);
 
         // 2. A provider group is a band one step under a hover, its name bold at the row's left edge and its chevron at the far
         //    end, 14px and 12px clear of the count. The pinned section of the same template is collapsed: only the real group

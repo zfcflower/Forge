@@ -9,30 +9,28 @@
        the composer's own header band (`SidebarBackgroundBrush`, the instrument strip above the input) at rest and two deeper
        greys under the pointer, so a chip reads as a button without drawing a second outline inside the card's own and without
        a second surface inside a card that already has one. -->
-    <!-- The chips live only in the composer toolbar. Scoped by type, not by class: a class rule is "sometimes" for every element of its type in the window, and each one carries an idle instance of it. -->
-    <Style Selector="views|ComposerToolbar">
-      <Style Selector="^ Button.composer-chip">
-        <Setter Property="MinHeight" Value="24" />
-        <Setter Property="Padding" Value="7,2" />
-        <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-        <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
-        <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
-        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-      </Style>
-      <Style Selector="^ Button.composer-chip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
-        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      </Style>
-      <Style Selector="^ Button.composer-chip:pressed /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
-        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      </Style>
-      <Style Selector="^ Button.composer-chip:disabled /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
-        <Setter Property="Opacity" Value="0.45" />
-      </Style>
+    <!-- The chips live only in the composer toolbar and the shared model picker (the settings page's agent cards mount it too). Scoped by type, not by class: a class rule is "sometimes" for every element of its type in the window, and each one carries an idle instance of it. -->
+    <Style Selector="views|ComposerToolbar Button.composer-chip, views|ModelPickerView Button.composer-chip">
+      <Setter Property="MinHeight" Value="24" />
+      <Setter Property="Padding" Value="7,2" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+    </Style>
+    <Style Selector="views|ComposerToolbar Button.composer-chip:pointerover /template/ ContentPresenter#PART_ContentPresenter, views|ModelPickerView Button.composer-chip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+    <Style Selector="views|ComposerToolbar Button.composer-chip:pressed /template/ ContentPresenter#PART_ContentPresenter, views|ModelPickerView Button.composer-chip:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+    <Style Selector="views|ComposerToolbar Button.composer-chip:disabled /template/ ContentPresenter#PART_ContentPresenter, views|ModelPickerView Button.composer-chip:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SidebarBackgroundBrush}" />
+      <Setter Property="Opacity" Value="0.45" />
     </Style>
     <!-- The composer bar's icon buttons live only in a session view's composer. -->
     <Style Selector="views|SessionView">

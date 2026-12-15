@@ -1,57 +1,52 @@
-using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
-using Forge.App.Localization;
-using Forge.App.Logging;
 using Forge.App.ViewModels;
-using ZLogger;
 
 namespace Forge.App.Views;
 
 /// <summary>
-/// The composer's model and orchestration chips. The <c>Flyout</c> elements in the XAML only hold each picker's content:
-/// it is moved into a <see cref="PickerPopup"/> that lives in the overlay layer, which opens several times faster than a flyout
-/// that re-attaches its content on every click.
+/// The composer's model and orchestration chips. The model chip is the shared <see cref="ModelPickerView"/> (the settings
+/// page's agent cards mount the same control), whose <c>Flyout</c> content its own code-behind moves into a
+/// <see cref="PickerPopup"/>. The orchestration chip's <c>Flyout</c> element here only holds its picker's content: it is
+/// moved into a <see cref="PickerPopup"/> that lives in the overlay layer, which opens several times faster than a flyout that
+/// re-attaches its content on every click.
 /// </summary>
 public partial class ComposerToolbar : UserControl
 {
-    private readonly PickerPopup model;
+    private readonly ModelPickerView modelChip;
     private readonly PickerPopup orchestration;
 
     public ComposerToolbar()
     {
         InitializeComponent();
-        model = Take("ModelChip");
+        modelChip = this.FindControl<ModelPickerView>("ModelChip")!;
         orchestration = Take("OrchestrationChip");
     }
 
     /// <summary>The picker behind a chip, for the benchmark to open without a pointer.</summary>
     internal PickerPopup Picker(string chipName) => chipName switch
     {
-        "ModelChip" => model,
+        "ModelChip" => modelChip.Picker,
         _ => orchestration,
     };
 
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
-        model.SetDataContext(DataContext);
         orchestration.SetDataContext(DataContext);
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        // Build the pickers once the window has drawn its first frame, not in the middle of creating the session.
+        // Build the orchestration picker once the window has drawn its first frame, not in the middle of creating the session.
         Dispatcher.UIThread.Post(
             () =>
             {
                 if (TopLevel.GetTopLevel(this) is not null)
                 {
-                    model.Warm();
                     orchestration.Warm();
                 }
             },
@@ -60,7 +55,6 @@ public partial class ComposerToolbar : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        model.Detach();
         orchestration.Detach();
         base.OnDetachedFromVisualTree(e);
     }
@@ -81,33 +75,4 @@ public partial class ComposerToolbar : UserControl
     /// and the steps a model accepts change with the model - closing on the pick would make the user reopen it to set the step.
     /// </summary>
     private void OnOrchestrationPicked(object? sender, RoutedEventArgs e) => orchestration.Close(restoreFocus: true);
-
-    /// <summary>
-    /// Copies the provider id and the model id as two labelled lines, which is what the tools want separately: the provider goes
-    /// to the models tool's filter, the model id is passed on exactly as listed. A failed copy is a log line: the picker stays
-    /// open and the user can retry.
-    /// </summary>
-    private void OnModelCopyClick(object? sender, RoutedEventArgs e)
-    {
-        var row = sender as StyledElement;
-        var id = (row?.DataContext as ComposerModelOption)?.ClipboardText;
-        if (id is not { Length: > 0 } || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
-        {
-            return;
-        }
-
-        _ = CopyAsync(clipboard, id);
-    }
-
-    private static async Task CopyAsync(IClipboard clipboard, string text)
-    {
-        try
-        {
-            await clipboard.SetTextAsync(text).ConfigureAwait(true);
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or System.Runtime.InteropServices.ExternalException)
-        {
-            AppLogs.Composer.ZLogWarning($"copying the model id failed: {exception.Message}");
-        }
-    }
 }

@@ -471,7 +471,7 @@ internal sealed partial class ComposerViewModel
     {
         try
         {
-            return imageInputs(model, providerId);
+            return imageInputs(Picker.Model, Picker.ProviderId);
         }
         catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
         {
@@ -483,7 +483,7 @@ internal sealed partial class ComposerViewModel
     {
         try
         {
-            return wireCarries(providerId, mediaType);
+            return wireCarries(Picker.ProviderId, mediaType);
         }
         catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
         {
