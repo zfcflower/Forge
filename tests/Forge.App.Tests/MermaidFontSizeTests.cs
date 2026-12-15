@@ -8,7 +8,8 @@ namespace Forge.App.Tests;
 /// <summary>
 /// Mermaider writes its four text steps as <c>rem</c> unless it is told a size, and Svg.Skia cannot convert a <c>rem</c> value at
 /// all: it drops the <c>font-size</c> and draws every label at its own default, a warning per label in the log. The render asks
-/// for pixels instead, and this pins the SVG that actually reaches Skia. (forge-app-sessions/R8)
+/// for pixels instead, and the preprocessor hands those pixel values to Skia inlined on each label rather than as CSS
+/// custom properties in a dropped style block. This pins the SVG that actually reaches Skia. (forge-app-sessions/R8)
 /// </summary>
 public sealed class MermaidFontSizeTests
 {
@@ -28,7 +29,7 @@ public sealed class MermaidFontSizeTests
         Assert.NotNull(svg);
         Assert.DoesNotContain("rem", svg, StringComparison.Ordinal);
         Assert.Equal(
-            ["12px", "14px", "16px", "18px"],
-            Regex.Matches(svg, @"--fs-[a-z]+:\s*([^;]+);").Select(static match => match.Groups[1].Value.Trim()));
+            ["14px"],
+            Regex.Matches(svg, "font-size=\"([^\"]+)\"").Select(static match => match.Groups[1].Value).Distinct());
     }
 }
