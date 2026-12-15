@@ -1,4 +1,5 @@
-﻿using Forge.App.ViewModels;
+﻿using Forge.Abstractions;
+using Forge.App.ViewModels;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -173,5 +174,32 @@ public sealed class TurnBarLayoutTests
         Assert.Equal(6, count);
         Assert.Equal(30, Span(count, slots), 3);
         Assert.All(slots.AsSpan(0, count).ToArray(), slot => Assert.True(slot.Width > 0));
+    }
+
+    // forge-app-sessions/R16
+    [Fact]
+    public void Stage_name_picks_highest_frequency_tool_and_breaks_interleaved_ties_by_first_appearance()
+    {
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        var at = new DateTimeOffset(2026, 12, 3, 12, 0, 0, TimeSpan.Zero);
+        transcript.AddUserMessage("go", at);
+        var card = transcript.BeginTurn(at);
+
+        foreach (var (id, name) in new[] { ("1", "read"), ("2", "bash"), ("3", "grep"), ("4", "bash"), ("5", "read") })
+        {
+            var call = new ToolCall(id, name, "{}");
+            card.AddTool(call, at);
+            card.CompleteTool(call, new ToolResult([new Forge.Abstractions.TextBlock("ok")]), at.AddSeconds(1));
+        }
+
+        var bar = Assert.IsType<TurnBarViewModel>(Assert.Single(card.Blocks.OfType<TurnBarViewModel>()));
+        // read and bash are tied at 2 each, interleaved by grep; read appeared first so it wins the tie.
+        Assert.Equal("read", bar.StageName);
+
+        var extra = new ToolCall("6", "bash", "{}");
+        card.AddTool(extra, at.AddSeconds(1));
+        card.CompleteTool(extra, new ToolResult([new Forge.Abstractions.TextBlock("ok")]), at.AddSeconds(2));
+        // bash now has 3 vs read's 2, so StageName updates cleanly.
+        Assert.Equal("bash", bar.StageName);
     }
 }

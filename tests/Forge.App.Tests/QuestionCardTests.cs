@@ -97,6 +97,92 @@ public sealed class QuestionCardTests
         Assert.Equal(string.Empty, question.Options[1].Note);
     }
 
+    // forge-app-sessions/「耗时取自事件本身」
+    [Fact]
+    public async Task Ask_user_RunElapsed_records_only_active_time_and_excludes_user_wait()
+    {
+        var clock = new SteppingClock(TimeSpan.FromMilliseconds(5));
+        var handler = new WaitingQuestionHandler(
+            () => clock.Advance(TimeSpan.FromMinutes(5)),
+            _ => new UserQuestionResponse(
+                UserQuestionOutcome.Answered,
+                [new UserQuestionAnswer("q1", ["Only the diff"])]));
+        var tool = new AskUserTool(handler, clock);
+
+        var result = await tool.InvokeAsync(
+            new ToolCall("call", AskUserTool.Name, Arguments),
+            new ToolContext("session", Path.GetTempPath()),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError);
+        // Pre-wait parse step (5ms) + post-wait format step (5ms) count; the 5-minute user wait does not.
+        Assert.Equal(TimeSpan.FromMilliseconds(10), result.RunElapsed);
+    }
+
+    // forge-app-sessions/「耗时取自事件本身」
+    [Fact]
+    public async Task Ask_user_RunElapsed_excludes_wait_when_cancelled_or_handler_fails()
+    {
+        var cancelClock = new SteppingClock(TimeSpan.FromMilliseconds(5));
+        var cancelledTool = new AskUserTool(
+            new WaitingQuestionHandler(
+                () => cancelClock.Advance(TimeSpan.FromMinutes(2)),
+                _ => throw new OperationCanceledException()),
+            cancelClock);
+        var cancelled = await cancelledTool.InvokeAsync(
+            new ToolCall("c1", AskUserTool.Name, Arguments),
+            new ToolContext("session", Path.GetTempPath()),
+            TestContext.Current.CancellationToken);
+        Assert.False(cancelled.IsError);
+        Assert.Equal("cancelled", cancelled.Content);
+        Assert.Equal(TimeSpan.FromMilliseconds(5), cancelled.RunElapsed);
+
+        var errorClock = new SteppingClock(TimeSpan.FromMilliseconds(5));
+        var failingTool = new AskUserTool(
+            new WaitingQuestionHandler(
+                () => errorClock.Advance(TimeSpan.FromMinutes(2)),
+                _ => throw new InvalidOperationException("dialog closed")),
+            errorClock);
+        var failed = await failingTool.InvokeAsync(
+            new ToolCall("c2", AskUserTool.Name, Arguments),
+            new ToolContext("session", Path.GetTempPath()),
+            TestContext.Current.CancellationToken);
+        Assert.True(failed.IsError);
+        Assert.Contains("dialog closed", failed.Content, StringComparison.Ordinal);
+        Assert.Equal(TimeSpan.FromMilliseconds(5), failed.RunElapsed);
+    }
+
+    private sealed class WaitingQuestionHandler(Action onWait, Func<UserQuestionRequest, UserQuestionResponse> respond)
+        : IUserQuestionHandler
+    {
+        public ValueTask<UserQuestionResponse> AskAsync(UserQuestionRequest request, CancellationToken ct)
+        {
+            onWait();
+            return ValueTask.FromResult(respond(request));
+        }
+    }
+
+    private sealed class SteppingClock(TimeSpan step) : TimeProvider
+    {
+        private long ticks;
+        private bool started;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public void Advance(TimeSpan delta) => Interlocked.Add(ref ticks, delta.Ticks);
+
+        public override long GetTimestamp()
+        {
+            if (!started)
+            {
+                started = true;
+                return Interlocked.Read(ref ticks);
+            }
+
+            return Interlocked.Add(ref ticks, step.Ticks);
+        }
+    }
+
     private sealed class StubQuestionHandler(UserQuestionResponse response) : IUserQuestionHandler
     {
         public int Calls { get; private set; }

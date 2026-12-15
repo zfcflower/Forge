@@ -10,8 +10,8 @@ namespace Forge.App.Tests;
 /// A <c>spawn_agent</c> hands the task to a child that just did the same work instead of starting a new one: the child's
 /// conversation and its provider-side prompt cache are the two things a fresh child would have to rebuild, and they only
 /// pay off when the task really is the same work. These pin the selection rules — same kind, the model's own, idle, inside
-/// the reuse window, and above the affinity threshold — plus the escape hatches that must never reuse (a model override, an
-/// automation child), and the roster a rebuilt host takes over.
+/// the reuse window, and above the affinity threshold — plus the escape hatches that must never reuse (a mismatched
+/// model override, an automation child, empty assistant context), and the roster a rebuilt host takes over.
 /// </summary>
 public sealed class SubAgentReuseTests
 {
@@ -636,6 +636,182 @@ public sealed class SubAgentReuseTests
             TestContext.Current.CancellationToken);
         Assert.True(invalid.IsError);
         Assert.Contains("cannot combine 'fresh' with 'resumeId'", invalid.Content, StringComparison.Ordinal);
+    }
+
+    // forge-core-loop/「没给 resumeId 时自动复用」
+    [Fact]
+    public async Task An_identical_effective_model_and_thinking_override_auto_reuses_and_differing_thinking_starts_new()
+    {
+        var clock = new Clock();
+        var scheduler = Scheduler(clock, Kind("Worker"));
+        var overrideHigh = new ModelSettings("override-model", ThinkingEffort.High, 4096, "p1");
+        var overrideLow = new ModelSettings("override-model", ThinkingEffort.Low, 4096, "p1");
+
+        var first = await Spawn(scheduler, "Worker", BadgeTask, model: overrideHigh);
+        clock.Now += TimeSpan.FromMinutes(5);
+        var second = await Spawn(scheduler, "Worker", BadgeTask, model: overrideHigh);
+        var third = await Spawn(scheduler, "Worker", BadgeTask, model: overrideLow);
+
+        Assert.False(first.IsError, first.Text);
+        Assert.False(first.Resumed);
+        Assert.True(second.Resumed);
+        Assert.Equal(first.AgentId, second.AgentId);
+        Assert.False(third.Resumed);
+        Assert.NotEqual(first.AgentId, third.AgentId);
+    }
+
+    // forge-core-loop/「没给 resumeId 时自动复用」, forge-core-loop/「回执消息」
+    [Fact]
+    public async Task An_empty_assistant_context_child_is_excluded_from_auto_reuse_and_reusable_report()
+    {
+        var clock = new Clock();
+        var scheduler = new SubAgentScheduler(
+            new AgentCatalog([Kind("Worker")]),
+            new PromptLayers(string.Empty, null, null),
+            new PromptComposer(),
+            null,
+            new AgentOptions { SubAgentReuseClock = clock, MaxSubAgentDepth = 2 });
+
+        var run = 0;
+        scheduler.Runner = (instance, message, sink, ct) =>
+        {
+            run++;
+            instance.Add(message, 1);
+            if (run == 1)
+            {
+                // First child ends with zero assistant output/tool calls (failed empty shell).
+                return Task.FromResult(new AgentRunResult(string.Empty, TokenUsage.Empty, StopReason.EndTurn));
+            }
+
+            instance.Add(ChatMessage.Assistant("done."), 2);
+            return Task.FromResult(new AgentRunResult("done.", TokenUsage.Empty, StopReason.EndTurn));
+        };
+
+        var reports = new List<BackgroundChildReport>();
+        var firstReport = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            reports.Add(report);
+            firstReport.TrySetResult();
+            return ValueTask.CompletedTask;
+        };
+
+        var pool = new AgentSlotPool(4);
+        using var permit = pool.TryAcquire();
+        Assert.NotNull(permit);
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
+        var context = new ToolContext("session", "wd") { AgentId = "main", AgentName = "main", MessageSeq = 4 };
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: null, reviewArguments: false);
+
+        var start1 = await tool.InvokeAsync(
+            new ToolCall("c1", SpawnAgentTool.Name, $$"""{"kind":"Worker","task":"{{BadgeTask}}"}"""),
+            context,
+            TestContext.Current.CancellationToken);
+        Assert.False(start1.IsError, start1.Content);
+        await firstReport.Task;
+
+        Assert.False(reports[0].Reusable);
+        var formatted = SessionReplies.BuildChildReport(
+            reports[0].Kind,
+            reports[0].AgentId,
+            reports[0].Status,
+            reports[0].Reason,
+            reports[0].PromptSeq,
+            reports[0].Report,
+            reusable: reports[0].Reusable);
+        Assert.DoesNotContain("可复用(", formatted, StringComparison.Ordinal);
+
+        // Next spawn with overlapping files must NOT reuse the empty-context child.
+        var next = await Spawn(scheduler, "Worker", BadgeTask);
+        Assert.False(next.Resumed);
+        Assert.Equal("Worker-2", next.AgentId);
+    }
+
+    // forge-core-loop/「回执消息」, forge-core-sessions/R8
+    [Fact]
+    public async Task Eligible_background_worker_and_reviewer_emit_shortest_reusable_header_and_respect_ineligible_cases()
+    {
+        var clock = new Clock();
+        var scheduler = Scheduler(clock, Kind("Worker"), Kind("Reviewer"));
+        var reports = new List<BackgroundChildReport>();
+        var waiters = new Queue<TaskCompletionSource>();
+        var delivered = 0;
+        scheduler.BackgroundReports = report =>
+        {
+            lock (reports)
+            {
+                reports.Add(report);
+                delivered++;
+                if (waiters.Count > 0)
+                {
+                    delivered--;
+                    waiters.Dequeue().TrySetResult();
+                }
+            }
+
+            return ValueTask.CompletedTask;
+        };
+
+        Task WaitNextAsync()
+        {
+            lock (reports)
+            {
+                if (delivered > 0)
+                {
+                    delivered--;
+                    return Task.CompletedTask;
+                }
+
+                var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                waiters.Enqueue(tcs);
+                return tcs.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            }
+        }
+
+        var ct = TestContext.Current.CancellationToken;
+        var context = new ToolContext("session", "wd") { AgentId = "main", AgentName = "main", MessageSeq = 7 };
+        await scheduler.StartBackgroundAsync("Worker", BadgeTask, resumeId: null, context, new Sink(), "main", model: new ModelSettings("claude-opus-4-6"), ct: ct);
+        await WaitNextAsync();
+        await scheduler.StartBackgroundAsync("Reviewer", BadgeTask, resumeId: null, context, new Sink(), "main", ct: ct);
+        await WaitNextAsync();
+        await scheduler.StartBackgroundAsync("Worker", BadgeTask, resumeId: null, context, new Sink(), "main", reuse: false, ct: ct);
+        await WaitNextAsync();
+
+        Assert.Equal(3, reports.Count);
+        Assert.True(reports[0].Reusable);
+        Assert.True(reports[1].Reusable);
+        Assert.False(reports[2].Reusable);
+
+        var workerHeader = SessionReplies.BuildChildReport(
+            reports[0].Kind,
+            reports[0].AgentId,
+            reports[0].Status,
+            reports[0].Reason,
+            reports[0].PromptSeq,
+            reports[0].Report,
+            reusable: reports[0].Reusable).Split('\n')[0];
+        Assert.EndsWith(" · 可复用(resumeId:Worker-1)</system-reminder>", workerHeader, StringComparison.Ordinal);
+        Assert.DoesNotContain("claude-opus-4-6", workerHeader, StringComparison.Ordinal);
+
+        var reviewerHeader = SessionReplies.BuildChildReport(
+            reports[1].Kind,
+            reports[1].AgentId,
+            reports[1].Status,
+            reports[1].Reason,
+            reports[1].PromptSeq,
+            reports[1].Report,
+            reusable: reports[1].Reusable).Split('\n')[0];
+        Assert.EndsWith(" · 可复用(resumeId:Reviewer-1)</system-reminder>", reviewerHeader, StringComparison.Ordinal);
+
+        var freshHeader = SessionReplies.BuildChildReport(
+            reports[2].Kind,
+            reports[2].AgentId,
+            reports[2].Status,
+            reports[2].Reason,
+            reports[2].PromptSeq,
+            reports[2].Report,
+            reusable: reports[2].Reusable).Split('\n')[0];
+        Assert.DoesNotContain("可复用(", freshHeader, StringComparison.Ordinal);
     }
 
     private static SubAgentScheduler Scheduler(TimeProvider clock, params AgentDefinition[] kinds)

@@ -33,6 +33,7 @@ internal sealed class FamilyDot : Border
         Width = 7;
         Height = 7;
         CornerRadius = new CornerRadius(999);
+        ActualThemeVariantChanged += OnThemeChanged;
     }
 
     public StepFamily Family
@@ -47,9 +48,15 @@ internal sealed class FamilyDot : Border
         set => SetValue(IsErrorProperty, value);
     }
 
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        key = string.Empty;
+        Relink();
+    }
+
     /// <summary>
-    /// A row template builds the dot before it reaches a window, where no theme dictionary can answer: the bind happens when
-    /// the dot is attached (and again whenever the family changes while it is on screen).
+    /// A row template builds the dot before it reaches a window, where no theme dictionary can answer: the lookup happens when
+    /// the dot is attached (and again whenever the family or theme changes while it is on screen).
     /// </summary>
     private void Relink()
     {
@@ -59,10 +66,13 @@ internal sealed class FamilyDot : Border
         }
 
         var wanted = IsError ? "SegmentErrorEdgeBrush" : SegmentFamilies.Fill(Family);
-        if (!string.Equals(wanted, key, StringComparison.Ordinal) || !IsSet(BackgroundProperty))
+        if (!string.Equals(wanted, key, StringComparison.Ordinal) || Background is null)
         {
             key = wanted;
-            this.Bind(BackgroundProperty, this.GetResourceObservable(key));
+            if (this.TryFindResource(wanted, ActualThemeVariant, out var value) && value is IBrush brush)
+            {
+                Background = brush;
+            }
         }
     }
 
