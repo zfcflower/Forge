@@ -19,6 +19,7 @@ parent: forge-core
 - **R6** 步骤完成门禁在 approve、内容指纹与 verification 之外,还要求该步骤没有未解决的 `blocking`/`major` 评审意见;意见来源缺失(宿主没有实现该 seam)时这一条不生效,与「没有步骤评审参数就没有门禁」同一条规矩。**approve 可以由人给出**(面板「完成本轮」→ `AgentHost.ApproveStepReviewAsync`:探针取当前工作树指纹、写同一条台账、另写一行 `review_conclusions` 作为"谁批的"的审计;只对**本会话 `in_progress`** 的步骤生效)。门禁看不到来源差异——覆盖就是覆盖,区别只留在结论表里。(manual)
 - **R7** 回执是发起方的任务:空闲就起一轮,正在跑回合就折进那一轮(批次边界交付、收尾前兜底排空);折进回合的回执照常声明 `message_session`,但只能拒回给刚回复的那个会话,起于回执的那一轮整轮拒投。
 - **R8** 评审入口只有一个管线:`spawn_agent(kind: "Reviewer")` 就是唯一的评审入口,经 `ReviewRunner` 建包(带 `review.stepId` 是步骤评审、绑定工作树指纹,不带 `review` 评分支、任务文本作意图),不再裸派只读子 Agent,也没有第二个评审工具;宿主没有评审管线时该调用以解释性错误拒绝,`preferences.reviewToolEnabled` 决定 `review` 参数与步骤门禁是否可用。
+- **R9** ACP agent 会话状态属于根会话:归档/恢复、换分支或目录即作废;续接失败新开 agent 会话并按 `forge-acp` 以 FORGE 转录有界摘要回灌;子 Agent 与自动化不可选 ACP 供应商。(manual)
 
 ## 关键决策
 
@@ -48,6 +49,8 @@ parent: forge-core
 ### 会话、TODO 与门禁
 
 **会话目录与恢复。** 会话元数据(项目、worktree、分支、父会话、Agent 种类、任务、归档状态、最后活动)是 `sessions` 表的列,`ISessionCatalog` 与 `ISessionStore` 由同一 `SqliteSessionStore` 实现,能力经 `SessionCatalogs.From` 读取。子会话带 `ParentSessionId`/`AgentKind`/`Task` 并继承父会话的 worktree 与项目;每回合持久化后 `TouchAsync`。`ResumeRootAsync` 与 `SessionHistory.LoadAsync` 走同一条重建路径(见 forge-core-storage「会话上下文与提供商缓存」)。一个 `AgentHost` 对应一个主会话;`AgentScope` 为 AsyncLocal,名额池与 id 计数在实例内,多主会话可并发。`AgentHost` 可释放(`IDisposable`),释放的只是它独有的两件原语:循环的审批闸与 messenger 的停止闸,两件都等“无人再用”才真正 `Dispose`(审批闸等最后一个在途审批离开,之后的审批一律拒;停止闸换新代际、不取消,等最后一个投递工离开)。所以拆一个还有回合在收尾的宿主不会把 `ObjectDisposedException` 砸进后台回合;App 在运行时拆除与提示词热重载替换宿主两处调用它(见 forge-app「会话运行」)。
+
+**ACP 供应商的会话状态。** agent 会话续接状态存 `provider_sessions`(表与清理见 `forge-core-storage`),挂在根会话上:归档/恢复、换分支或换目录即作废;续接失败按 `forge-acp` 用 FORGE 转录的有界摘要回灌新会话。ACP 供应商只在根会话可选,子 Agent 与自动化不可选(共享谓词见 `forge-app-settings`)。
 
 **`todo` 工具。** 按参数决定副作用(list 与 plan_summary_get 只读,其余写入),审批策略与只读并发分批看到单次调用的真实副作用;update/remove/promote 先确认条目属于 `ToolContext.SessionId`。清单按**分组**组织:add 带 `group`(按标题找,没有就新建)把条目收进该组的步骤,不带 `group` 则进会话的**待排散项队列**;`promote` 把一条散项升成分组(条目移出队列;若本会话已存在去空白后同名的分组则复用该分组,否则新建继承其 id 与标题的分组),`afterId` 只在同一层内插入。同一时刻只有一步 in_progress(存储层保证,写成 in_progress 会把会话里别的 in_progress 退回 pending);`paused` 表示在等外部输入或依赖,永不触发步骤提交。update 接受 `commitSubject`/`summary`/`verification`;**状态变为 done 先过步骤完成门禁**,通过后才经 `AgentHostOptions.StepCommitter`(`IStepCommitter`,契约在 `Forge.Abstractions`,由 App 实现)提交这一步,结果(短 sha 或失败原因)写进工具结果,提交失败不回滚 done 状态。list 按分组输出(每组标题 + `done/total` 进度、组内步骤带 id/状态/note 摘要),散项列在末尾;批准闸门开着时**表头先写一行批准状态**(`PlanApproval.Status`,与拒绝文案同源)。计划摘要(`plan_summaries` 表,供 PR 正文渲染)**没有独立写操作**:`plan_summary_get` 只读,写入走清单写入本身的 `planSummary` 参数。会话还没有摘要时,**把步骤加进组的那次 `add` 必须带 `planSummary`**(散项 `add` 从不要求);其余 `add` 与所有 `update` 的 `planSummary` 选填;`update` 不带 `id`、只带 `planSummary` 时只重写整份摘要,`id` 与 `planSummary` 都没有才拒绝。顺序是先校验 `title`、再写摘要、最后 `add` 条目:`add` 失败只留下"有摘要无步骤"这一无害状态。
 

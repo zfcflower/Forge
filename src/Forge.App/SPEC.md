@@ -7,7 +7,7 @@ parent: forge-architecture
 
 # Forge.App
 
-Forge 的 Native AOT 桌面主程序(Avalonia 12.2.x,仅桌面)。承载组合根与停靠式工作台:把 `forge-core`、`forge-workspace`、`forge-mcp`、`forge-editor`、`forge-host-client` 与 `forge-approval` 串成一个进程。
+Forge 的 Native AOT 桌面主程序(Avalonia 12.2.x,仅桌面)。承载组合根与停靠式工作台:把 `forge-core`、`forge-workspace`、`forge-mcp`、`forge-acp`、`forge-editor`、`forge-host-client` 与 `forge-approval` 串成一个进程。
 
 ## Rules
 

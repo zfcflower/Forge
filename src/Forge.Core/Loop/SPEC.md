@@ -12,19 +12,20 @@ Agent 循环与工具面、托管上下文、轮末收尾与工具交互。
 ## Rules
 
 - **R1** 可选字符串参数的空白等于省略;缺省与空白都交回工具自己的默认值。(manual)
-- **R2** 一轮没有请求数上限;连续 `NoEvidenceTurnLimit` 个批次没有新证据先提示、再正常收尾;单轮每满 `ElapsedReminderMinutes`(10)分钟(按 `CacheTtlClock` 从回合取得运行槽起算)在批次末追加一行「已在本单轮工作超过 N 分钟,勿偏离任务主线」,对全部 Agent 有效且不终止回合。(manual)
+- **R2** 一轮无请求数上限;连续 `NoEvidenceTurnLimit` 个批次无新证据先提示再正常收尾;单轮每满 `ElapsedReminderMinutes`(10)分钟(`CacheTtlClock` 从取得运行槽起算)批次末追加一行超时提醒,对全部 Agent 有效且不终止回合。(manual)
 - **R3** 模型历史按消息折叠:一轮的首个 user 消息是任务原文,摘要是追加的 assistant 行,不改写历史。(manual)
 - **R4** 工具面是(版本, 注册表)的不可变快照;循环在每个模型请求前取当前版本,版本未变不重建定义。(manual)
-- **R5** 取回按条目边界分页:装不下就在边界停并给一条可照抄的 `next` 指针;单条自身超 budget 时整体返回并转存 artifact,不静默截断、不出现取不回的内容。(manual)
-- **R6** 一个量、一种单位:内联预算与 `read_artifact` 窗口都是字符,同取 `OutputBudget.InlineChars`(默认 32,000,用户 4,000–256,000);`read_session` 另有 200,000 字符硬上限。(manual)
+- **R5** 取回按条目边界分页:装不下就停在边界并给可照抄的 `next` 指针;单条自身超 budget 时整体返回并转存 artifact,不静默截断、不出现取不回的内容。(manual)
+- **R6** 一个量、一种单位:内联预算与 `read_artifact` 窗口都是字符,同取 `OutputBudget.InlineChars`;`read_session` 另有 200,000 字符硬上限。(manual)
 - **R7** `read_artifact` 只读本会话的 artifact;别的会话的 id 与不存在返回同一句。(manual)
 - **R8** 两个指针取回工具在所有深度保留,搜索工具只给非叶;叶 = 模型派生的最深子 Agent(`depth > 0 && !userSession && depth >= MaxSubAgentDepth`)。(manual)
-- **R10** 单轮步数 ≥ 10、上下文达可用预算 50% 或本轮已发生收缩时,动态尾附一行轻量 Meter(水位/步数/耗时/收缩次数);短轮且低水位时不发,零缓存与零分配开销。
-- **R11** 轮内收缩先收回确定已过期的旧结果(后续被改写或重读的 `read`、同命令重跑前的失败 `shell`)再收其余旧结果,并为 `shell`/`grep` 注记保留命令/退出码/尾行或模式/行数摘要。
-- **R12** 仅根会话与用户驱动会话在持有 `spawn_agent` 时于 `# Role` 携带主动并行派生引导(`BuiltInPrompts.Delegation`):两个以上彼此无依赖的只读调研或文件不相交实现并发派 `Scout`/`Worker`,收齐逐个到达的回执后再集成与提交;模型派生的子 Agent 不带该段。
-- **R13** 回合内消息(子 Agent 报告、会话回执、用户插话)在工具批次边界交付,回合将结束前再排空一次并补一轮;排空之后才到的消息让回合正常结束、成为下一条任务。
-- **R14** 空答案永不冒充完成:完成无文本也无工具调用按可重试 `ProviderException` 收尾(控制项与插话排空之后判定),子 Agent 正常结束却无文本按失败回执。
-- **R15** 委托给外部 agent 的调用(`antigravity`)与 `shell`/`run_code` 同级进入「可能改树」:循环在它前后取工作树快照,它改的文件进入该轮 `[changed]` 与评审闸门的输入。
+- **R10** 单轮步数 ≥ 10、上下文达可用预算 50% 或本轮已发生收缩时,动态尾附一行轻量 Meter(水位/步数/耗时/收缩次数);短轮低水位不发,零缓存与零分配开销。
+- **R11** 轮内收缩先收回已过期的旧结果(后被改写或重读的 `read`、同命令重跑前的失败 `shell`)再收其余,并为 `shell`/`grep` 注记保留命令/退出码/尾行或模式/行数摘要。
+- **R12** 仅根与用户驱动会话持有 `spawn_agent` 时于 `# Role` 携带并行派生引导(`BuiltInPrompts.Delegation`);模型派生子 Agent 不带。
+- **R13** 回合内消息(子 Agent 报告、会话回执、用户插话)在工具批次边界交付,结束前再排空一次补一轮;排空后才到的消息让回合正常结束、成为下一条任务。
+- **R14** 空答案永不冒充完成:无文本也无工具调用按可重试 `ProviderException` 收尾(控制项与插话排空后判),子 Agent 正常结束却无文本按失败回执。
+- **R15** 外部 agent 调用(`antigravity` 与 ACP provider 拥有型调用)与 `shell`/`run_code` 同级进入「可能改树」(按调用来源判定):循环前后取工作树快照,其改动进入该轮 `[changed]` 与评审输入。
+- **R16** provider 拥有型回合(ACP,见 `forge-acp`):不拼提示词/工具定义、不压缩,关闭无进展收尾/溢出重发/回合内插话(插话排为下一条 prompt);工具调用交外部桥,审批只经循环绑给桥的委托。(manual)
 
 ## 关键决策
 
@@ -36,7 +37,7 @@ Agent 循环与工具面、托管上下文、轮末收尾与工具交互。
 
 **轮内收缩（`TurnResultElision`）。** 一轮**没有请求数上限**（见「一轮没有请求数上限」），折叠又只能移走已结算的轮，所以一个很长的单轮只能靠收缩自己留在窗口里。`FoldIfNeededAsync` 折完仍在线上时（回合首请求用触发线，回合内用回合内线 `CompactionPolicy.EmergencyRatio`，未设置时等于触发线），以及提供商判超长后的那次重发里，对进行中的轮（含开放尾带进来的待提问轮与被截断轮）按阶梯收缩：逐字保留的批次数依次为 4、2、1（`TurnResultElision.Ladder`），每一阶依次做三级，每级之后够了就停：(1) `ApplyStale`——优先收回**确定已过期**的旧大结果与大参数（同一路径已被后续 `edit`/`write`/`delete`/`move` 改写或被后续完整/同参数 `read` 覆盖的旧 `read`；同一命令已被后续 `shell` 重跑的旧失败 `shell`）；往往清完这层即跌回阈值以下、保留其余未过期旧结果。(2) `Apply`——其余旧大工具结果（≥4,000 字符或带图片）换成注记：摘要头行 + `[--- result moved out of context · N characters · read_session {"scope":"messages","fromSeq":S,"toSeq":S} ---]`；`read` 保留首行文件名，`shell` 保留 `$ <cmd>`、`exit:` 行与末尾诊断行，`grep` 保留模式与命中行数及首行，其余工具保留首行（≤160 字符）；旧的大调用参数（`ArgumentsJson` ≥4,000 字符：长脚本、整文件写入）换成合法 JSON `{"moved_out_of_context":"N characters of input · read_session {\"scope\":\"messages\",\"fromSeq\":S,\"toSeq\":S}"}`，调用的 id 与名字不变，结果仍与它配对；正常路径跳过全部 `ask_user` 调用与结果。(3) `Collapse`——仍不够时，把本轮最新 N 个批次（N 为当前阶）之前除受保护消息外的 assistant 与 tool 消息整体换成一条 user 注记 `[--- earlier part of this turn moved out of context · N tool-call and result messages · read_session {"scope":"messages","fromSeq":A,"toSeq":B} ---]`；本轮的 user 消息（任务、steering、插话、送达）、**以及 `ask_user` 调用+结果配对与纯文本 assistant 消息（如开放尾里向用户提问/澄清的回复）**原位保留。一轮只有一条这样的注记：再次整段收缩时扩大它的区间、替换旧注记，已移出的区间记在实例上（`AgentInstance.Collapsed`），重新加载上下文（溢出重发前的折叠、开放尾带进下一轮）时按记录再移出（同样保留受保护提问配对，若上次已降级放弃保护则按放弃后的区间恢复），不把原文从存储搬回来再收一遍；该轮关闭成 entry 后记录随之清除。**硬溢出兜底**：提供商拒绝超长且保留 `ask_user`/纯文本保护走完阶梯仍放不下（或未缩小）时，再允许放弃提问保护收缩一次，确保保护机制永不把会话锁死在不可恢复的 413 上。共同规则：S/A/B 是存储 seq，只改实例内存，存储一字未动；每轮最新的 N 个批次（连同开启最旧那批的调用消息）逐字保留，先保 4 批，4 批本身仍超线才降阶，最新一批永远不动——下一个请求回答的正是它的结果；区间内有未编号消息时不动（没有取回入口）；幂等；一次把符合条件的全做掉，而不是每个请求收一点——每次都会从第一处改动起改写请求前缀，破缓存。零模型调用、不摘要，与折叠同一条规则；每次过线（折叠连同整段阶梯）只发一条 `AgentCompacted`（起止大小），卡片上一请求至多一条提示；阶梯走到底仍不够才发 `AgentCompactionStalled`。
 
-**轮内轻量 Meter。** 单轮无请求数上限，为避免模型在长单轮中对上下文水位与耗时无感，循环在满足以下任一条件时向动态尾 `<forge-context>` 追加一行固定格式读数：`step >= 10`（本轮第 10 次及以上模型请求）、上下文估算达可用预算 `50%`、或本轮已发生过轮内收缩（`elisions > 0`）。有已知窗口时输出 `[--- meter: ctx P% (Ck/Uk · shrink at T%) · step S · elapsed E ---]`（发生过收缩时附 `· elisions N`），无窗口时省略百分比与上限。读数经 `ContextCarrier` 隔离在缓存分歧点之后、不落库不进历史；普通短轮且低水位时不发出，零消息与零分配增量。
+**轮内轻量 Meter。** 单轮无请求数上限，为避免模型在长单轮中对上下文水位与耗时无感，循环在满足以下任一条件时向动态尾 `<forge-context>` 追加一行固定格式读数：`step >= 10`（本轮第 10 次及以上模型请求）、上下文估算达可用预算 `50%`、或本轮已发生过轮内收缩（`elisions > 0`）。有已知窗口时输出 `[--- meter: ctx P% (Ck/Uk · shrink at T%) · step S · elapsed E ---]`（发生过收缩时附 `· elisions N`），无窗口时省略百分比与上限。读数经 `ContextCarrier` 隔离在缓存分歧点之后、不落库不进历史；普通短轮且低水位时不发出，零消息与零分配增量。普通回合的逐时提醒文案是「已在本单轮工作超过 N 分钟,勿偏离任务主线」,在批次末追加、不进历史。
 
 **转存阈值(默认 32,000 字符)的依据。** 对 186 条真实会话的工具结果重放"内联的输入成本 vs 预览加读回的概率成本"(读回概率 p 未测量,样本只有 3 份会话),最优阈值随 p 从 4k 移到 32k。`read`/`grep` 的 p≈1,自限工具自己分页;其余工具与 `read` 共用同一个可配数字(默认 32k):读一次文件与转存一次结果预算一致,用户只有一个旋钮。`turn tools` 的 `spills`/`artifact_reads` 积累够后据此重估。
 
@@ -72,6 +73,20 @@ Agent 循环与工具面、托管上下文、轮末收尾与工具交互。
 - 停止只取消该子 Agent:待决工具补 "Cancelled.",待决审批被取消释放;父 Agent 收到**非错误**结果 "Sub-agent '<id>' was stopped (<reason>). Partial output: …",由父决定后续。
 - 生命周期 Started(父发出)→ 仅在确实等名额时 Queued → Running → 每个 run 恰一次 Finished(在调度器 `finally` 中,含异常与父取消;父取消记为 Stopped "parent cancelled")。用量为本 run 增量,耗时从 spawn 起算。
 - `runs` 只保存运行中的 run,结束即移除并释放其 CTS 与父令牌注册;已结束 id 记入紧凑集合 `finished` 以继续返回 `AlreadyFinished`;`instances` 保留活跃与窗口内实例以支持按 id 续跑,但闲置且超过 `AgentOptions.SubAgentReuseWindow` 的可复用模型子 Agent 会被淘汰以回收历史内存(与重启 `RestoreAsync` 窗口语义一致,不复用其 id,也不移除 `finished` 标记)。
+
+### 循环拥有型回合(ACP)
+
+**形状。** ACP 供应商(见 `forge-acp`)自己跑完整循环,FORGE 仍跑 `AgentLoop`:一次 `session/prompt` 被段映射器切成若干条 assistant 消息(文本/思考 + 0..n 个工具调用),每条消息的工具调用不查 FORGE 工具注册表,而是交给外部工具桥等待 agent 报来的结果;结果写成 FORGE 的工具结果块并落库。只有 prompt 真正结束才允许产出无工具调用的段(否则 FORGE 会当回合结束);prompt 结束而无文本时由适配器产一条占位段,不触发 R14 的空完成异常。
+
+**不拼 FORGE 提示词。** 这类回合 `BuildRequest` 不拼系统提示与工具定义,不跑提示指纹与缓存断点;不向 agent 注入 FORGE 系统提示/项目指令;不产生每模型请求的用量,只取 `session/prompt` 的结果作为本轮 `MessageCompleted.Usage`,缺的字段未知/0。
+
+**显式关闭的自愈与协作机制。** 上下文压缩(自动与手动)、溢出重发、无进展收尾与提醒、`ElapsedReminder`、回合内插话交付、控制延续、托管上下文重载对这类回合全部关闭:agent 自己循环与压缩,FORGE 的判定会把仍在跑的 prompt 提前结束或与 agent 的状态机错位。用户插话不打断进行中的 prompt,排为下一条 `session/prompt`。这些关闭只作用于循环拥有型回合,普通 HTTP 供应商回合照旧。
+
+**审批只有一处。** 循环把「`Policy.Evaluate` + `IsApprovedAsync`」组成一个委托绑给桥(保留 `approvalGate` 的逐张放行与宿主释放期拒绝语义),桥在 JSON-RPC 读泵上调用它以按时应答 `session/request_permission`;循环分支不再对 provider 拥有型调用评估策略。权限请求的映射、选项选择与域判定见 `forge-acp` R6;域判定词汇(`CallScope` 与 shell 片段规则)在 `Forge.Abstractions`,与 `Forge.IO` 共用一份。
+
+**按调用来源标记,不按工具名。** provider 拥有型调用带来源标记,四处据它判断:目录授予(`OutsideDirectoryGrants.Offer` 返回 null,不给「本会话允许此目录」)、改动快照(R15:`MayChangeTree` 取前后快照,改的文件进 `[changed]` 与评审输入)、账本证据(`TurnLedgerEvidence` 计入)、审批不重复评估。工具名名单只继续服务 `antigravity` 与内置工具,不枚举 agent 的工具名。
+
+**会话状态。** 每会话一个通道与一个 ACP 会话状态(`provider_sessions`),挂在会话运行时上;续接、作废与摘要回灌见 `forge-acp` 与 `forge-core-storage`,生命周期归 `forge-core-sessions`。ACP 供应商只在根会话可选(见 `forge-app-settings` 的共享谓词)。
 
 ### 工具热加载与审批路径
 

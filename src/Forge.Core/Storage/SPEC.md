@@ -15,6 +15,7 @@ SQLite 存储与迁移:会话消息、摘要、Artifact 索引与轮次台账。
 - **R2** 摘要行只追加不改写;折叠标记与摘要分开存。(manual)
 - **R3** `turn_metrics` 缺表时读取按空处理、写入直接跳过,不阻塞会话。(manual)
 - **R4** 全文检索只走 FTS5(`messages_fts`/`turn_ledger_fts`):随包 SQLite 自带该模块,建不出索引就让打开失败,不降级成 LIKE 或回退表。(manual)
+- **R5** `provider_sessions` 存根会话的 ACP agent 会话状态(会话、供应商、agent 会话 id、cwd、branch、agent id 与版本),随会话删除清理;归档/恢复、换分支或目录即作废。(manual)
 
 ## 关键决策
 
@@ -30,6 +31,8 @@ SQLite 存储与迁移:会话消息、摘要、Artifact 索引与轮次台账。
   - `messages_fts` 与阶梯解耦:首次建表与回填同事务,单条坏消息只跳过(派生数据)。FTS5 不是可选能力——随包的 `e_sqlite3` 编译带该模块,所以不探测、不降级:索引建不出来就让打开失败,不用 LIKE 顶替(R4)。
   - 消息与台账两条搜索都只走 FTS5(`bm25` 排序 + `snippet` 片段,`SqliteSessionStore.SearchAsync` / `SqliteTurnLedgerStore.SearchAsync`);搜索行与它镜像的那张表在同一事务里写与删,所以索引既不缺行也不留孤儿,打开时只建缺的表,不做回填与修剪。
   - 已删除的 `messages_text` / `turn_ledger_text` 回退表在每次打开时 `DROP TABLE IF EXISTS`(派生数据,没有任何构建再读它;留着会让已被 `PurgeAsync` 清除的会话文本继续留在盘上)。
+
+**ACP 会话状态(`provider_sessions`)。** 每个根会话一行:会话、供应商、agent 会话 id、cwd、branch、agent id 与版本。新表按 schema 阶梯新增一档建出并直接进 V1 建表脚本;随会话删除的逐表清理同行(`SqliteSessionStore.Lifecycle.cs`);归档/恢复、换分支或换目录即作废(判定规则见 `forge-acp` 与 `forge-core-sessions`)。`cwd` 存归一后的路径(大小写与尾分隔符按 `OccupancyKey.Compute` 的规则)。
 
 **会话标题来源。** `sessions.title_source`(`derived`/`agent`/`user`,NULL = 仍是创建默认标题)记录“谁起的这个名字”;`ISessionCatalog.TryTitleAsync(sessionId, title, source)` 是唯一的替换入口,优先级写在一条条件 UPDATE 里:`derived` 只覆盖 NULL,`agent` 覆盖 NULL 或 `derived`,对话框改名的 `RenameAsync` 恒写 `user`——用户改名永远赢,并发的“还以为没命名”盖不掉刚落下的名字;返回 false 表示一行没写(标题仍是别人定的)。`set_title` 工具(`Agents/SetTitleTool.cs`)只改这一列:名字由宿主经 `AgentHostOptions.RenameSession` 写(没有该委派时工具不出现,固定工具段因此逐字节稳定),写的是**调用者自己的会话**(接缝带 `ToolContext.SessionId`),工具本身不碰文件、不碰 git——worktree 分支与目录用的是创建时的标题,改名绝不让 checkout 挪位。App 只在一个会话的第一轮打开写入面,此后一律拒绝。空名或没有字母数字的名字返回错误结果;长度归宿主规整(`SessionTitles` 截成标签长度),工具用落库后的名字回话。工具声明是静态常量,留在固定工具段。它不写工作区,App 的会话策略放行(见 Forge.App「会话标题」)。
 

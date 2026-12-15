@@ -12,28 +12,29 @@ parent: forge-app
 ## Rules
 
 - **R1** 转录按行扁平虚拟化,行控件按类型复用;回复只建一棵 Markdown 树。
-- **R2** 一张卡片是一个文本选择域,选择不跨卡片;右键在卡片任一位置弹菜单(复制无选区给整卡/全选)。
+- **R2** 一张卡片是一个文本选择域,选择不跨卡片;右键任意处弹菜单(复制无选区给整卡/全选)。
 - **R3** 子 Agent 标签带所属主会话,不跨会话,只在主区正显示该会话时打开;关标签不丢在跑的那一轮。(manual)
-- **R4** 审批卡与提问卡按会话串行;无人值守的回合直接拒绝。(manual)
-- **R5** 一次工具调用只有一个分段:开始与结果的到达顺序不改段数与计数。
-- **R6** 子 Agent 事件恰好投一次,投给拥有它的标签;无标签不投(存储与回执承担),不缓存不并联。
-- **R7** 子 Agent 终局事件只处理一次:已结束的行收到第二个直接返回,状态、时刻、错误与用量都不动。
-- **R8** 交给 Svg.Skia 的 Mermaid SVG 字号用 px:它读不了 `rem`,会把 `font-size` 整条丢掉。
-- **R9** 用户气泡限高 240 DIP、超出内滚;换行成多行即占满正文列,单行收在文字上;滚气泡不停跟随、不抢滚动条。
-- **R10** 子 Agent 面板底部 28px 带行的左侧写本轮模型引用与时长;主会话面板没有这条状态行。
-- **R11** 移除工作区的分支只在开关打开、已合并且非默认分支时删;删不掉只提示,不回滚移除。
-- **R12** 「新建工作区」点完不再确认:是否建根会话只由弹窗开关决定。(manual)
-- **R13** 子 Agent 结束不发通知:终局只在孩子标签状态行与树行状态点上,原因进轮卡脚注。
-- **R14** 同一工作树上有别的活跃根/用户驱动会话时,每个请求尾加一行声明它;只提醒,不阻止写入。
-- **R15** Markdown 里的 HTML 字符引用解成它代表的字符;代码、围栏与数学保持字面。
-- **R16** 轮内过程只画单行分段时长条:一次思考或一次工具调用 = 一段,宽度按耗时占比线性、总宽等于容器宽、右缘留 1px。(manual)
-- **R17** 失败与被拒段永不合并、≥9px;相邻 <6px 的非错误段合并成聚合块(≥16px 可点),活跃段豁免;文字不越出本段。(manual)
-- **R18** 流式 `ASSISTANT` 即答案卡;被截断的中间 `ASSISTANT` 是过程旁白(次要色、3 行截断、无复制/重试)。
-- **R19** 贯穿线 1px 落卡片圆角切线(内容列左沿 + `RadiusMd`),从气泡下沿连到回答卡上沿;每阶段节点居中于阶段标题行;轮号只在元信息行一次。(manual)
-- **R20** 每步耗时随 `turn_metrics.steps_json` 落库,旧库在 schema 23 补列;回放按 `callId` 与分段认领、步长取起止差;无存储步骤时思考段从上一消息起算,不读 `0ms`。
-- **R21** 未展开不建视图、不物化文本;全转录只开一个;开/换段从顶部显示;≤100ms 拉流输出;开高 = min(内容, 40% 转录高),无二级滚动。(manual)
-- **R22** 轮统计行写步数·段数·工具数·轮墙钟,阶段头写步数·工具数·各步之和;随一秒时钟与调用刷新;轮末波浪线只留 token·速率·成本·R·RC。
-- **R23** 吸顶行是 `PanelBandBrush` 90% 的替身行;点击把该轮气泡上沿停在悬浮行下方 1px。
+- **R4** 审批卡与提问卡按会话串行;无人值守回合直接拒绝。(manual)
+- **R5** 一次工具调用只有一个分段:开始与结果的顺序不改段数与计数。
+- **R6** 子 Agent 事件只投一次,投给拥有它的标签;无标签不投(存储与回执承担),不缓存不并联。
+- **R7** 子 Agent 终局事件只处理一次:已结束的行收到第二个直接返回,状态/时刻/错误/用量都不动。
+- **R8** Mermaid SVG 交给 Svg.Skia 前字号用 px:它读不了 `rem`,会整条丢掉 `font-size`。
+- **R9** 用户气泡限高 240 DIP、超出内滚;多行即占满正文列,单行收在文字上;滚气泡不停跟随不抢滚动条。
+- **R10** 子 Agent 面板底部 28px 带行左侧写本轮模型引用与时长;主会话面板无这条状态行。
+- **R11** 移除工作区的分支只在开关打开、已合并且非默认分支时删;删不掉只提示,不回滚。
+- **R12** 「新建工作区」点完不再确认:是否建根会话只由弹窗开关定。(manual)
+- **R13** 子 Agent 结束不发通知:终局只在孩子标签状态行与树行状态点,原因进轮卡脚注。
+- **R14** 同一工作树上有别的活跃根/用户驱动会话时,每个请求尾加一行声明;只提醒,不阻止写。
+- **R15** Markdown 的 HTML 字符引用解成代表字符;代码、围栏与数学保持字面。
+- **R16** 轮内过程只画单行分段时长条:一次思考或工具调用 = 一段,宽按耗时占比线性、总宽等于容器宽、右缘留 1px。(manual)
+- **R17** 失败与被拒段永不合并、≥9px;相邻 <6px 非错误段合并成聚合块(≥16px 可点),活跃段豁免;文字不越段。(manual)
+- **R18** 流式 `ASSISTANT` 即答案卡;截断的中间 `ASSISTANT` 是过程旁白(次要色、3 行截断、无复制重试)。
+- **R19** 贯穿线 1px 落卡片圆角切线(内容列左沿 + `RadiusMd`),连气泡下沿到回答卡上沿;阶段节点居中于阶段标题行;轮号只在元信息行一次。(manual)
+- **R20** 每步耗时随 `turn_metrics.steps_json` 落库(旧库补列);回放按 `callId` 与分段认领、步长取起止差;无存储步骤时思考段从上一消息起算,不读 `0ms`。
+- **R21** 未展开不建视图、不物化正文(按需读库);全转录只开一个;开/换段从顶部显示;≤100ms 拉流输出;开高=min(内容,40% 转录高),无二级滚动。(manual)
+- **R22** 轮统计行写步数·段数·工具数·轮墙钟,阶段头写步数·工具数·步长和;随一秒时钟与调用刷新;轮末波浪线只留 token·速率·成本·R·RC。
+- **R23** 吸顶行是 `PanelBandBrush` 90% 替身行;点击把该轮气泡上沿停在悬浮行下 1px。
+- **R24** ACP 转录显示 agent 工具卡,审批走既有卡、无目录授予。(manual)
 
 ## 关键决策
 
@@ -43,6 +44,7 @@ parent: forge-app
   - 在项目上新建会话 = 新 worktree(`SiblingOfRepository`:`<仓库>.worktrees/<slug>`),分支名与起点在“新建分支”对话框里选:起点是共享分支选择器(与改动面板的比较基线同一个 `BranchPickerViewModel`/`BranchPickerView`,不隐藏当前分支),名称预填 `forge/session-MMdd-HHmmss`、输入后 250ms 防抖校验(空 / `git check-ref-format --branch` 不过 / 本地已有同名分支;校验在线程池、结果回 UI 线程、过期结果丢弃),只有合法且未被占用的名字才允许创建;取消/Esc/关窗不建任何东西,绕过对话框的非法名或已存在分支走既有失败通知;**新分支从所选起点分叉**:起点先解析成提交再交给 `git worktree add -b`,所以选 `origin/main` 也不会把上游设成 `origin/main`(新分支不跟踪任何远程分支,`↑a ↓b` 要用户自己 `push -u`);常规会话在 `scratch/<日期-标题>/`。
   - 会话工具 = 宿主工具 + `run_code`(没有插件也注册;代价是每回合多一份描述,内容与口径见 forge-host-client「run_code 是显式代理」) + git 工具(`SessionRuntime.BuildTools()`,`AgentRuntimeServices.Git` 可空注入;进 `run_code` 脚本注册表的只有下条列出的只读 git 工具)+ 文件与 shell 工具(`AgentRuntimeServices.FileTools`,由 `Forge.IO.FileTools` 一次构造、全会话共享,取会话 worktree 作为工作区)。
   - **外部 Agent 委托**:装了 `agy` 时会话的条件段多一个 `antigravity` 工具(根与用户驱动会话可见;内置种类的白名单不含它)。一个会话一个惰性 `agy acp` 子进程与一个 ACP 会话,建在 `SessionRuntime` 上而不是宿主里:提示词重载不重启会话,随会话释放;工具本身没有副作用参数之外的权限(见 `forge-io-antigravity`)。
+  - **ACP 供应商会话(循环拥有型,见 `forge-acp`)**:根会话选了 ACP 供应商时,每会话一个惰性 agent 子进程与一个 ACP 会话,同样建在 `SessionRuntime` 上、随会话释放、提示词重载不重启;同一供应商同一时刻只服务一个根会话(占用时提示或排队)。转录按段显示 agent 的文本、思考与工具卡(名字/状态/输入/结果,未知工具名照常显示);审批卡复用现有卡片,ACP 动作按 `forge-acp` R6 走策略免问/出卡,回合结束撤回未决卡;与 `antigravity` 一样不提供「本会话允许此目录」。用户插话不打断进行中的 prompt,排为下一条 prompt;输入条上下文占用取 `usage_update`,费用未知时不显示假值。ACP 供应商只在根会话可选:模型选择器与子 Agent 种类默认、`spawn_agent` 覆盖、自动化、`models` 工具共用一个谓词禁掉非根处。
  - **`run_code` 的脚本注册表(全面 Code Mode)**:`CollectExternalTools` 同一次遍历里额外收集一份候选——插件工具 + 全部文件与 shell 工具(`read`/`ls`/`find`/`grep`/`write`/`edit`/`copy`/`move`/`delete`/`shell`)、`repo_map`、五件代码智能工具(`file_outline`/`find_symbol`/`hover`/`goto_definition`/`find_references`,`CodeToolNames.All`)、三件 `spec_*`(`spec_get`/`spec_graph`/`spec_validate`,`CodeModeTools.SpecToolNames`)、web 工具、只读 git 工具(**`git_diff` 除外**:diff 要以工具调用的形式进对话,脚本读完只回摘要读不到全文)与全部 MCP 适配器(MCP 搜索工具不是适配器,不进)——git 写工具与扩展编写工具不进;候选集合由代码在 `SessionRuntime` 里定,`tools` 分区的“可见工具名单”只能在其上收窄(`Agents/CodeModeToolRegistry.cs` 每次解析现读设置)。**全面 Code Mode 的放置**:放置是**持有的投影、按 Agent 算**。`CollectExternalTools` 在 Extension Host `Running` 时把脚本候选中**除直出集合外**(`CodeModeTools.AlwaysDirect`,判据见下条)、且被可见名单放行的名字发布为 `ExternalTools.ScriptOnly`;Core 的 `ToolRegistry.Select` 对**持有 `run_code`** 的 Agent 把这些工具移出 `Definitions`(仍可 `TryGet`,`IsScriptOnly` 为真),不持有 `run_code` 的 Agent 照旧全部直出。持有、`ToolContext.Tools`、`RunCodeToolSurface.IsHeld`、插件/工作流的 `router.Resolve`(按已发布的全量注册表)一概不变——只改“给模型看什么”,不改“谁能调什么”。Host 未就绪(启动中、失败、缺失)或用户关掉了 `run_code` 时 `ScriptOnly` 为空,工具面即今天的直出面(含 MCP 上限与 `mcp_tool_search`);就绪、`run_code` 开着且可见名单为空时 MCP 不设上限、全部持有并只经脚本调用,不再需要搜索工具——名单非空时可能有 MCP 工具直出,上限与搜索工具照旧。宿主状态变化(`StatusChanged`)触发重发布(有运行中的回合/子 Agent 时推迟到下一回合开始);可见名单活读,回合开始 `RefreshPlacement` 比对后必要时重发布。每次切换使工具定义从对应段起失效一次缓存(只在就绪/断开时发生)。模型直调一个只在脚本内提供的工具时,循环不执行它,回答“在 run_code 里调用”的指路文本(`AgentLoop.ScriptOnlyMessage`);不注册桩工具。
   - **直出判据(一次调用即终结的读取)**:产物本身就是这一步的答案、一次调用就能终结这一步的读取一律直出——十个文件/shell 工具(`read`/`write`/`edit`/`ls`/`find`/`grep`/`copy`/`move`/`delete`/`shell`)、三件终止性读取(`web_fetch`/`git_status`/`git_log`,`CodeModeTools.TerminalReads`)、`repo_map`、五件代码智能工具(`file_outline`/`find_symbol`/`hover`/`goto_definition`/`find_references`,`CodeToolNames.All`)与三件 `spec_*`(`spec_get`/`spec_graph`/`spec_validate`,`CodeModeTools.SpecToolNames`)共二十二个(`CodeModeTools.AlwaysDirect`):`repo_map` 的答案就是“这个仓库长什么样”,代码智能五件给位置或定义正文、`spec_*` 给 spec 的正文,都不需要再按它去读别的文件才成型,所以与一次性读取同列。留在脚本面的只有链头、整形/fan-out 与远程写:`web_search`(片段是链头,要再点进去读)、`git_fetch`(会动远程)、全部 MCP 适配器与插件工具。已直出的工具在脚本里同样可调——放置只决定“给模型看什么”,批量的同一问仍写进一个脚本。
   - 写/执行类进脚本面不增加授权:脚本里每个内层调用仍经 `SessionToolCallRouter.ApproveAsync` 走同一份策略(域外写仍出卡,等待审批的时间不计入脚本预算,见 forge-host-client);整文件 `write` 的“先读后覆盖”检查在脚本内照常生效(每 run 一份读取账本,见 forge-host-client)。插件工具整体进入脚本面(插件作者声明的东西就是它的契约)。
@@ -257,7 +259,7 @@ parent: forge-app
 - 策略:`extension_list`/`extension_stage`/`extension_manage` 为 `Allow`(只写暂存区,真正的闸门是插件卡;`extension_manage` 的 delete 动作由工具自己经 `IToolCallConfirmation` 逐调用要求确认)。
 - **全局档位与调用边界。** 原则只有一条:**读一律放开**(文件、git,工作区内外都不问);**网络范围不限制**;**写与执行在工作区内放开,工作区外询问**;设置里的 `All` 档全部放开。**工作区的范围包括它自己的远端协作面**:git 远端(`git_sync` 推送)与用户配置的 MCP 服务器(执行类工具)都按工作区内处理;`gh`/`glab` 的 PR/CI 改动不属于边界问题——Forge 没有写 PR 的工具,它们一律被 `shell` 拒绝;`shell` 向任意主机发送数据属于网络范围,同样不出卡。**工作区外的写只指本机上工作区之外的路径。** 读类工具是 `ReadOnly`,`copy` 只按目标判界。判定顺序与“策略只求值、边界由调用方算”(`DefaultApprovalPolicy`、`ToolScopes.Of`、`ApprovalRequest.Scope`)见 forge-core「审批:策略只求值」;副作用类别、`IToolCallScope` 的逐参数判界(绝对路径域外、`~`(展开后)、`..` 逃逸)与 `shell` 的片段规则(`ToolScopes.AddShellFragments`:无字母数字的片段、`cmd /c` 这类开关、正则(`\s+`)、`/dev/null` 与 `\host\x`(含单 `\`)照写判定,解释器与脚本文件内部不再深入)见 forge-io「工具面」与「运行一文件 C# 应用按命令行判边界」。这是护栏不是沙箱。
 - 审批卡上的会话标题来自 `ApprovalSessionDirectory`:最近 1024 个注册的会话记住标题(改名只改值不动位置),更早的会话回落到会话 id。守卫:`RetentionWithoutUiTests.The_approval_directory_keeps_the_newest_titles_and_forgets_the_oldest`。
-- **域外卡可「本会话允许此目录」。** 记住按钮与「放行本次运行余下调用」不出现,但卡上列出这次调用点名的域外目录(`OutsideDirectoryGrants.Offer`:目录本身,或文件的父目录;glob 取通配符前的部分),「本会话允许此目录」把这些目录记进该会话处理器的内存授权(不落盘,会话结束即失效)。之后的域外调用**只在它点名的每一处域外路径(`ToolScopes.OutsidePaths`)都落在已授权目录内时**免卡;授权的是目录而不是工具。未展开的 `~` 形式（`~user`、解不出主目录）、用户主目录本身、文件系统根、解析不出任何域外路径的调用不提供这个按钮（`~/sub/…` 的目录照常可授权）。**`antigravity` 永不提供这个按钮。** 它的参数是任务而不是路径,参数界不住另一个 agent 的触达(`OutsideDirectoryGrants.Offer` 对它返回 null),一次「允许这个目录」会放大成整目录授权。**`shell` 也参与,但只在整行都是文件操作时**(`ShellTool` 与 `ShellReach.NamesEverythingItTouches`:白名单,见 forge-io「目录授权问的是…」):`cp/mv/rm/mkdir/touch/Set-Content/Out-File/…` 照常列目录,解释器、`make/msbuild/dotnet`、`git`、`source`/`.`、按名字直接跑的脚本都逐次问。
+- **域外卡可「本会话允许此目录」。** 记住按钮与「放行本次运行余下调用」不出现,但卡上列出这次调用点名的域外目录(`OutsideDirectoryGrants.Offer`:目录本身,或文件的父目录;glob 取通配符前的部分),「本会话允许此目录」把这些目录记进该会话处理器的内存授权(不落盘,会话结束即失效)。之后的域外调用**只在它点名的每一处域外路径(`ToolScopes.OutsidePaths`)都落在已授权目录内时**免卡;授权的是目录而不是工具。未展开的 `~` 形式（`~user`、解不出主目录）、用户主目录本身、文件系统根、解析不出任何域外路径的调用不提供这个按钮（`~/sub/…` 的目录照常可授权）。**外部 agent 的 provider 拥有型调用(`antigravity` 与 ACP 供应商)永不提供这个按钮。** 它们的参数是任务或别的 agent 自己的工具输入,参数界不住触达(`OutsideDirectoryGrants.Offer` 对 provider 拥有型调用返回 null),一次「允许这个目录」会放大成整目录授权。**`shell` 也参与,但只在整行都是文件操作时**(`ShellTool` 与 `ShellReach.NamesEverythingItTouches`:白名单,见 forge-io「目录授权问的是…」):`cp/mv/rm/mkdir/touch/Set-Content/Out-File/…` 照常列目录,解释器、`make/msbuild/dotnet`、`git`、`source`/`.`、按名字直接跑的脚本都逐次问。
 - **越界只有被允许的调用才真的执行。** 决定 `Allow` 且 `Scope == OutsideWorkspace` 时,`AgentLoop` / `ExtensionHostClient` 给 `ToolContext.OutOfWorkspaceAllowed` 置位,`Forge.IO` 才按 `allowOutside` 解析路径;工作区内的调用不带这个标记。`run_code` 的脚本面只有白名单引用(没有 `System.IO`/`System.Net`),它的作用面就是那些逐次判定的内层调用。
 - **自动化回合不等卡片。** 回合由自动化发起时(`SessionRuntime` 里按**会话 id** 记的集合:`IsUnattendedTurn(sessionId)`/`MarkUnattendedTurn(sessionId, on)`)工具调用与 `ask_user` 的 `Ask` 一律**直接拒**(记一条 `refused because an automation turn has nobody to ask`,问题返回 `Declined`),不再排队等一张没人看的卡。用户此前给过的目录授权仍然先被尊重。**按会话而不是按 runtime**(一个 runtime 同时服务根与它的各个 Agent 标签页):判定按卡所属的会话查(`AgentSessionCardOwner` 解析出的那个 id),所以子 Agent 的调用随它的根一起被拒,并发里的用户回合照常出卡。标记由回合自己在 `finally` 里清。
 - `ExtensionAuthoringService` 实现 Core 的 `IExtensionAuthoring`:暂存 → 有诊断则直接把诊断返给 Agent(不入队)→ 插件卡入队 → 批准时把卡上展示的哈希原样传给 `extensions.commit`、拒绝则 `extensions.discard`。插件卡新建显示全文、更新显示与线上版本的逐文件 Diff,另示权限、依赖、三种哈希与诊断;只有“批准/拒绝”。重启后 `extensions.pending` 的项以“重启前提交”卡出现,不阻塞任何 Agent。`SessionRuntime` 订阅 `ToolsChanged` 并调用 `AgentHost.ReplaceExternalTools` 热加载:有回合、回合外子 Agent 或后台子 Agent 在跑时只记 `toolsStale`,下一个回合开始才发布(工具面是缓存前缀的字节,运行中绝不改写)。设置分区 `extensions`(`SettingsSectionIds.Extensions`):已安装扩展(启用/禁用/删除,删除二次确认;enable 只在这里提供)、待审批项;文案在 `Localization/Strings.Extensions.cs`。
