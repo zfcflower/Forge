@@ -1,3 +1,5 @@
+using System.Xml.Linq;
+using Avalonia.Controls;
 using Avalonia.Media;
 using Forge.App.Appearance;
 using Forge.App.Localization;
@@ -18,6 +20,73 @@ public sealed class AppearanceFontChainTests
     private static readonly int[] ChainTagOrders = [1, 2];
     private static readonly string[] RemainingNames = ["Microsoft YaHei"];
     private static readonly string[] InstalledChainNames = ["PingFang SC", "Segoe UI"];
+    private static readonly string[] ExpectedDefaultUiChain = OperatingSystem.IsWindows()
+        ? ["Segoe UI"]
+        : OperatingSystem.IsMacOS() ? ["Helvetica Neue"] : ["Noto Sans", "DejaVu Sans"];
+    private static readonly string[] StaticUiChain = ["Segoe UI", "Helvetica Neue", "Noto Sans", "DejaVu Sans", "sans-serif"];
+
+    private const string XamlNamespace = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+    [Fact]
+    public void The_default_ui_chain_names_only_the_latin_face_and_leaves_cjk_to_system_fallback()
+    {
+        var chain = FontFamilyChain.Split(AppPreferences.DefaultUiFontFamily);
+
+        Assert.Equal(ExpectedDefaultUiChain, chain);
+        Assert.DoesNotContain(chain, static name => name.Contains("YaHei", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(chain, static name => name.Contains("PingFang", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void The_static_font_token_is_the_cjk_free_cross_platform_chain()
+    {
+        var fontUi = LoadTokens().Descendants()
+            .Single(static element => element.Name.LocalName == "FontFamily"
+                && (string?)element.Attribute(XName.Get("Key", XamlNamespace)) == "FontUi")
+            .Value;
+
+        Assert.Equal(StaticUiChain, FontFamilyChain.Split(fontUi));
+    }
+
+    [Fact]
+    public void A_missing_ui_chain_takes_the_new_platform_default()
+    {
+        var preferences = new AppPreferences();
+        preferences.ApplyLoaded(new PreferencesSection(), Localization.Loc.System);
+
+        Assert.Equal(AppPreferences.DefaultUiFontFamily, preferences.UiFontFamily);
+        Assert.Equal(ExpectedDefaultUiChain, FontFamilyChain.Split(preferences.UiFontFamily));
+    }
+
+    [Fact]
+    public void A_saved_old_default_chain_is_kept_and_reset_writes_the_new_platform_default()
+    {
+        var preferences = new AppPreferences();
+        preferences.ApplyLoaded(new PreferencesSection { UiFontFamily = "Segoe UI, Microsoft YaHei" }, Localization.Loc.System);
+
+        Assert.Equal("Segoe UI, Microsoft YaHei", preferences.UiFontFamily);
+        var group = new FontGroupViewModel(preferences, FontGroupKind.Ui);
+        Assert.Equal(ChainNames, group.Tags.Select(static tag => tag.Name).ToArray());
+
+        group.ResetCommand.Execute(null);
+
+        Assert.Equal(AppPreferences.DefaultUiFontFamily, preferences.UiFontFamily);
+        Assert.Equal(ExpectedDefaultUiChain, group.Tags.Select(static tag => tag.Name).ToArray());
+        Assert.Equal(AppPreferences.DefaultUiFontSize, preferences.UiFontSize);
+    }
+
+    [Fact]
+    public void The_applier_installs_the_new_default_chain_on_the_ui_font_token()
+    {
+        var preferences = new AppPreferences();
+        var resources = new ResourceDictionary();
+        using var applier = new AppearanceApplier(preferences, resources);
+
+        var font = Assert.IsType<FontFamily>(applier.Tokens[FontResourceKeys.Ui]);
+        Assert.Equal(ExpectedDefaultUiChain, font.FamilyNames);
+        Assert.Same(font, applier.Tokens["ContentControlThemeFontFamily"]);
+        Assert.Contains(applier.Tokens, resources.MergedDictionaries);
+    }
 
     [Fact]
     public void Picking_families_appends_them_in_order_and_dropping_one_keeps_the_rest()
@@ -102,5 +171,19 @@ public sealed class AppearanceFontChainTests
         // Dropping it is the only way out, and it leaves the rest of the chain alone.
         group.Remove(group.Tags[0]);
         Assert.Equal("Segoe UI", preferences.UiFontFamily);
+    }
+
+    private static XDocument LoadTokens()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var path = Path.Combine(directory.FullName, "src", "Forge.App", "Resources", "Tokens.axaml");
+            if (File.Exists(path))
+            {
+                return XDocument.Load(path);
+            }
+        }
+
+        throw new InvalidOperationException("Tokens.axaml was not found above " + AppContext.BaseDirectory);
     }
 }
