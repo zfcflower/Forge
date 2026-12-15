@@ -11,6 +11,13 @@ using Forge.App.Localization;
 
 namespace Forge.App.Views;
 
+/// <summary>A visual that presents its selectable blocks itself, in reading order, instead of exposing them as descendant
+/// visuals - a virtualized Markdown panel whose off-screen blocks have no controls.</summary>
+internal interface ISelectableBlockSource
+{
+    void CollectSelectableBlocks(List<ISelectableBlock> target);
+}
+
 /// <summary>One run of selectable text inside a card: a <see cref="SelectableTextBlock"/> is the only implementation today.</summary>
 internal interface ISelectableBlock
 {
@@ -468,6 +475,23 @@ internal sealed class SelectableCard : Border
         Apply();
     }
 
+    /// <summary>Re-collects the blocks after a virtualized host realized or virtualized a block, keeping the card's selection
+    /// range applied to whatever now represents those characters.</summary>
+    internal void RefreshBlocks()
+    {
+        if (!hasSelection)
+        {
+            return;
+        }
+
+        Collect();
+        Apply();
+        if (contextBlock is not null && !range.Contains(contextBlock))
+        {
+            contextBlock = null;
+        }
+    }
+
     /// <summary>Clears transient selection and pointer state before this card is recycled for another row.</summary>
     internal void ResetForReuse()
     {
@@ -560,7 +584,7 @@ internal sealed class SelectableCard : Border
             builder.Append("\n\n");
         }
 
-        if (block is MarkdownCodeTextBlock)
+        if (block is MarkdownCodeTextBlock or VirtualSelectableSegment { IsCode: true })
         {
             builder.Append("```\n").Append(part).Append("\n```");
         }
@@ -870,7 +894,26 @@ internal sealed class SelectableCard : Border
         while (walk.Count > 0)
         {
             var visual = walk.Pop();
-            if (visual is ISelectableBlock block)
+            if (visual is ISelectableBlockSource source)
+            {
+                if (visual is Control host)
+                {
+                    host.ContextFlyout = Menu();
+                }
+
+                var before = range.Count;
+                source.CollectSelectableBlocks(range);
+                for (var index = before; index < range.Count; index++)
+                {
+                    appliedStart.Add(-1);
+                    appliedEnd.Add(-1);
+                    if (range[index] is Control control)
+                    {
+                        control.ContextFlyout = Menu();
+                    }
+                }
+            }
+            else if (visual is ISelectableBlock block)
             {
                 range.Add(block);
                 appliedStart.Add(-1);
@@ -1027,4 +1070,91 @@ internal class SelectableBlock : SelectableTextBlock, ISelectableBlock
 
 /// <summary>A code block's text: the same card selection, and the copy command fences it because it is code.</summary>
 internal sealed class MarkdownCodeTextBlock : SelectableBlock;
+
+/// <summary>The text of one selectable block while its control is virtualized away: it holds the exact text, its code-block
+/// status and the selection range so the card can still select, copy and re-apply a range across it.</summary>
+internal sealed class VirtualSelectableSegment(string text, bool isCode) : ISelectableBlock
+{
+    private int selectionStart;
+    private int selectionEnd;
+
+    public bool IsCode { get; } = isCode;
+
+    public string Text { get; } = text;
+
+    public int TextLength => Text.Length;
+
+    public string SelectedText
+    {
+        get
+        {
+            var start = Math.Min(selectionStart, selectionEnd);
+            var end = Math.Max(selectionStart, selectionEnd);
+            return start == end || end > Text.Length ? string.Empty : Text[start..end];
+        }
+    }
+
+    public int SelectionStart
+    {
+        get => selectionStart;
+        set => selectionStart = Math.Clamp(value, 0, Text.Length);
+    }
+
+    public int SelectionEnd
+    {
+        get => selectionEnd;
+        set => selectionEnd = Math.Clamp(value, 0, Text.Length);
+    }
+
+    public void SelectAll()
+    {
+        selectionStart = 0;
+        selectionEnd = Text.Length;
+    }
+
+    public void ClearSelection() => selectionEnd = selectionStart;
+
+    public int IndexAt(Point point) => 0;
+}
+
+/// <summary>Collects the selectable blocks of a visual subtree in reading order, the same walk the card performs.</summary>
+internal static class SelectableBlockWalk
+{
+    public static void Collect(Visual root, List<ISelectableBlock> target)
+    {
+        var stack = new Stack<Visual>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var visual = stack.Pop();
+            if (visual is ISelectableBlockSource source)
+            {
+                source.CollectSelectableBlocks(target);
+                continue;
+            }
+
+            if (visual is ISelectableBlock block)
+            {
+                target.Add(block);
+                continue;
+            }
+
+            if (visual.GetVisualChildren() is IReadOnlyList<Visual> children)
+            {
+                for (var index = children.Count - 1; index >= 0; index--)
+                {
+                    stack.Push(children[index]);
+                }
+            }
+            else
+            {
+                var materialised = visual.GetVisualChildren().ToList();
+                for (var index = materialised.Count - 1; index >= 0; index--)
+                {
+                    stack.Push(materialised[index]);
+                }
+            }
+        }
+    }
+}
 
