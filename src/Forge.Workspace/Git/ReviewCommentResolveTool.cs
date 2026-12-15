@@ -11,12 +11,10 @@ namespace Forge.Workspace;
 internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) : GitToolBase(
     git,
     ReviewCommentResolveTool.Name,
-    "Answer one sent local review comment of this session (a user comment or a reviewer finding). " +
-    "`apply` resolves it after you fix the code; `push_back` requires `note`, marks it `disputed` and keeps it open - it cannot be answered again while the user decides, is dismissed if they accept the push back and reopens for a new answer if they reject it; `clarify` requires `note`, marks it awaiting an answer, and it can be answered again later. " +
-    "Refuses drafts (never sent), other sessions' comments, and `disputed` comments; on an already resolved or dismissed comment `apply` is a no-op while `push_back`/`clarify` is refused. " +
-    "The verdict and note are stored with the comment and shown in the review panel; a later answer replaces an earlier one.",
+    "Answer a sent local review comment of this session: `apply` resolves after fixing code; `push_back` (requires `note`) marks `disputed` and stays open while user decides (cannot be re-answered; dismissed if accepted, reopened if rejected); `clarify` (requires `note`) marks awaiting answer (can be re-answered later). " +
+    "Refuses drafts, other sessions' comments, and `disputed` comments; on resolved/dismissed, `apply` is a no-op and `push_back`/`clarify` is refused. Later answers replace earlier ones.",
     """
-    {"type":"object","properties":{"commentId":{"type":"integer","description":"Comment id from review_comments."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"What you concluded about the comment."},"note":{"type":"string","description":"What you changed, why you disagree, or your question; required for push_back and clarify."}},"required":["commentId","verdict"],"additionalProperties":false}
+    {"type":"object","properties":{"commentId":{"type":"integer","description":"Comment id from `review_comments`."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"Resolution verdict."},"note":{"type":"string","description":"Summary of fix, disagreement reason, or question (required for `push_back`/`clarify`)."}},"required":["commentId","verdict"],"additionalProperties":false}
     """,
     ToolSideEffect.Write)
 {

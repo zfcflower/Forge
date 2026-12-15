@@ -11,12 +11,11 @@ namespace Forge.Workspace;
 internal sealed class GitLogTool(GitCli git) : GitToolBase(
     git,
     GitTools.LogName,
-    "List commits newest first (short sha and subject). Read the last 20 subjects before writing a commit subject and match " +
-    "repository style (Conventional Commits or prose). With `patch: true`, includes each commit's diff (`paths` filters both); " +
-    "before resolving conflicts, inspect both sides via `revision` \"<branch>..origin/<base>\" and \"origin/<base>..<branch>\" " +
-    "with `paths: [\"<file>\"]` and `patch: true`.",
+    "List commits newest first (short sha + subject). Read the last 20 before writing a commit subject to match repo style " +
+    "(Conventional Commits or prose). `patch: true` includes diffs (`paths` filters both); before resolving conflicts, inspect " +
+    "both sides via `revision` \"<branch>..origin/<base>\" and \"origin/<base>..<branch>\" with `paths: [\"<file>\"]` and `patch: true`.",
     """
-    {"type":"object","properties":{"revision":{"type":"string","description":"Revision or range to log, e.g. HEAD or main..HEAD; default HEAD."},"paths":{"type":"array","items":{"type":"string"},"description":"Only commits that touch these paths; with patch, only their diffs."},"patch":{"type":"boolean","description":"Show each commit's diff after its line; default false."},"limit":{"type":"integer","description":"Commits to list; default 20, at most 200 (a larger value is capped, and the answer says so).","minimum":1}},"additionalProperties":false}
+    {"type":"object","properties":{"revision":{"type":"string","description":"Revision or range (e.g. `HEAD`, `main..HEAD`; default `HEAD`)."},"paths":{"type":"array","items":{"type":"string"},"description":"Filter commits (and patches) to these paths."},"patch":{"type":"boolean","description":"Include each commit's diff (default false)."},"limit":{"type":"integer","description":"Max commits (default 20, max 200).","minimum":1}},"additionalProperties":false}
     """,
     ToolSideEffect.ReadOnly)
 {

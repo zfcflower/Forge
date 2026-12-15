@@ -7,11 +7,11 @@ namespace Forge.Workspace;
 internal sealed class GitBranchTool(GitCli git) : GitToolBase(
     git,
     GitTools.BranchName,
-    "Create, switch, set upstream of, or delete a branch. `create` creates without switching (`name`, optional `startPoint`); " +
-    "`switch` refuses dirty tracked files and creates a tracking branch from `origin/<name>` if only the remote exists; " +
-    "`set_upstream` sets `upstream` (e.g. `origin/main`) on `name` or current branch; `delete` refuses the current branch, any worktree branch, and unmerged commits unless `force: true`.",
+    "Manage branches. `create` creates without switching (`name`, optional `startPoint`); " +
+    "`switch` refuses dirty tracked files and tracks `origin/<name>` if only remote exists; " +
+    "`set_upstream` sets `upstream` (e.g. `origin/main`) on `name` or current branch; `delete` refuses current/worktree branches and unmerged commits unless `force: true`.",
     """
-    {"type":"object","properties":{"operation":{"type":"string","enum":["create","switch","set_upstream","delete"],"description":"What to do."},"name":{"type":"string","description":"Branch name; required for create, switch and delete, optional (current branch) for set_upstream."},"startPoint":{"type":"string","description":"Where to create the branch; default HEAD."},"upstream":{"type":"string","description":"Upstream ref for set_upstream, e.g. origin/main."},"force":{"type":"boolean","description":"Delete even when the branch is not fully merged; default false."}},"required":["operation"],"additionalProperties":false}
+    {"type":"object","properties":{"operation":{"type":"string","enum":["create","switch","set_upstream","delete"],"description":"Action to perform."},"name":{"type":"string","description":"Branch name (required for create/switch/delete; optional for set_upstream)."},"startPoint":{"type":"string","description":"Start commit/ref for create (default HEAD)."},"upstream":{"type":"string","description":"Upstream ref for set_upstream (e.g. origin/main)."},"force":{"type":"boolean","description":"Force-delete unmerged branch (default false)."}},"required":["operation"],"additionalProperties":false}
     """,
     ToolSideEffect.Write)
 {

@@ -16,7 +16,7 @@ namespace Forge.IO.Tools;
 public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolver
 {
     private const string Schema = """
-        {"type":"object","properties":{"command":{"type":"string","description":"The command line to run."},"timeoutSeconds":{"type":"integer","description":"Kill the command and its children after this many seconds (1-600; the default is the configured tool timeout, 120 s unless changed; a larger value is capped, and the result says so).","minimum":1},"workdir":{"type":"string","description":"Directory to run in; defaults to the workspace root. A workdir outside the workspace asks the user for that call; `~/…` is your home directory."}},"required":["command"],"additionalProperties":false}
+        {"type":"object","properties":{"command":{"type":"string","description":"Command line to run."},"timeoutSeconds":{"type":"integer","description":"Kill command and children after N seconds (default 120s or configured, max 600s).","minimum":1},"workdir":{"type":"string","description":"Working directory (default: workspace root; outside workspace prompts)."}},"required":["command"],"additionalProperties":false}
         """;
 
     /// <summary>
@@ -64,12 +64,11 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
     public ShellTool(IProcessRunner runner, Func<ToolOptions> options, ExecutionGate executionGate)
         : base(
             "shell",
-            "Run a command in the workspace and return exit code, duration, stdout, and stderr (exit 0 with empty stdout means no output; only startup/policy failures are tool errors). " +
+            "Run a command and return exit code, duration, stdout, stderr (exit 0 + empty stdout = no output; only startup/policy failures are errors). " +
             Dialect() +
-            "Use for builds, tests, package managers, and CLIs not covered by built-in tools. Prefer built-in tools (`read`/`write`/`edit`/`ls`/`find`/`grep`/`copy`/`move`/`delete`/`git_*`/`web_fetch`) for bounded, harness-recorded calls; git branch/sync writes require `git_branch`/`git_sync`, other repository writes require a write git tool (`git_commit` where you hold it), pull-request and CI changes are refused for every caller, and git aliases/add-ons are refused. " +
-            $"Approval: pure read-only `|` pipelines (no redirection/`~`; no globs on `find`) run anywhere without prompting; other commands prompt only when naming paths outside the workspace (network is open), and non-read-only commands naming the OS temp folder (`/tmp`, `/var/tmp`, `AppData/Local/Temp`) are refused (use `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/` instead; the child's `TMPDIR`/`TMP`/`TEMP` already point at this session's folder there, so `mktemp` and the tools that follow it stay inside the workspace). " +
-            "For throwaway programs, use C# (`run_code` if available, or `dotnet run --file`), never python, node, or long shell scripts. " +
-            "Non-trivial commands serialize per workspace (queue wait does not count toward `timeoutSeconds`).",
+            "Use for builds, tests, package managers, and CLIs without built-in tools; prefer built-in tools (`read`/`write`/`edit`/`ls`/`find`/`grep`/`copy`/`move`/`delete`/`git_*`/`web_fetch`). Git branch/sync writes require `git_branch`/`git_sync`; other git writes require a write git tool (`git_commit` if held); PR/CI changes and git aliases/add-ons are refused. " +
+            $"Approval: pure read-only `|` pipelines (no redirection/`~`/globs on `find`) never prompt; others prompt only on out-of-workspace paths (network open); non-read-only OS temp targets (`/tmp`, `/var/tmp`, `AppData/Local/Temp`) are refused (use `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/`; `TMPDIR`/`TMP`/`TEMP` point there). " +
+            "Throwaway programs: C# (`run_code` or `dotnet run --file`), never python/node/long shell scripts. Non-trivial commands serialize per workspace (queue wait excluded from `timeoutSeconds`).",
             Schema,
             ToolSideEffect.Execute)
     {
@@ -88,13 +87,12 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
     /// </summary>
     private static string Dialect() =>
         OperatingSystem.IsWindows()
-            ? "Shell dialect: PowerShell 7 (`pwsh -Command`; `cmd.exe` only when PowerShell 7 is missing). Write PowerShell - `Get-ChildItem`, "
-                + "`$env:NAME`, `;`, `|` and `&&` work; POSIX spellings (`export X=1`, `ls -la`, `$VAR`, `/bin/sh` paths, `\\` continuations) are "
-                + "errors or wrong commands here. The result's `[--- mode: ... ---]` line names the dialect that ran; for multi-line scripts or complex "
-                + "quoting, write a file and run it. "
-            : "Shell dialect: bash (`-c`; `/bin/sh` when bash is missing). Write POSIX shell - `export X=1`, `ls -la`, `$VAR` and `&&` work; "
-                + "PowerShell spellings (`$env:NAME`, `Get-ChildItem`) fail here. The result's `[--- mode: ... ---]` line names the dialect that ran; for "
-                + "multi-line scripts or complex quoting, write a file and run it. ";
+            ? "Dialect: PowerShell 7 (`pwsh -Command`; `cmd.exe` fallback). Use PowerShell (`Get-ChildItem`, `$env:NAME`, `;`, `|`, `&&`); "
+                + "POSIX spellings (`export X=1`, `ls -la`, `$VAR`, `/bin/sh`, `\\` continuations) fail. `[--- mode: ... ---]` shows actual dialect; "
+                + "write a file for multi-line/complex quoting. "
+            : "Dialect: bash (`-c`; `/bin/sh` fallback). Use POSIX shell (`export X=1`, `ls -la`, `$VAR`, `&&`); "
+                + "PowerShell spellings (`$env:NAME`, `Get-ChildItem`) fail. `[--- mode: ... ---]` shows actual dialect; "
+                + "write a file for multi-line/complex quoting. ";
 
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) => CallScope.OfCommand(workingDirectory, call);
 

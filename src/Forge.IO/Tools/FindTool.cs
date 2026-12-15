@@ -17,7 +17,7 @@ public sealed class FindTool : ToolBase
     private const string DefaultPattern = "*";
 
     private const string Schema =
-        """{"type":"object","properties":{"glob":{"type":"string","description":"Path glob, matched against the path relative to the workspace root (or to the searched directory when `path` lies outside it): `*` matches inside one path segment, `**` across segments, `?` one character, `[...]` a class, `{a,b}` either alternative. A pattern without `/` matches a name at any depth; default `*`."},"path":{"type":"string","description":"Directory to search: workspace-relative, absolute (inside or outside the workspace), or `~/…`; default the root."},"depth":{"type":"integer","description":"Levels to descend; default 16, at most 64 (a larger value is capped, and the answer says so).","minimum":1},"totalChars":{"type":"integer","description":"Character budget for the whole answer; the default and the ceiling are this session's inline answer budget, and a larger value is capped. The listing fills it and says what it left out."},"includeIgnored":{"type":"boolean","description":"Also search what the project ignores: .gitignore rules and the build-output directory list stand down for this call. `.git` is never entered and links are never followed, whatever this says; default false."}},"additionalProperties":false}""";
+        """{"type":"object","properties":{"glob":{"type":"string","description":"Path glob (`*`, `**`, `?`, `[...]`, `{a,b}`; without `/` matches name at any depth; default `*`)."},"path":{"type":"string","description":"Directory to search (default: workspace root)."},"depth":{"type":"integer","description":"Max levels to descend (default 16, max 64).","minimum":1},"totalChars":{"type":"integer","description":"Char budget (default/max: session inline budget)."},"includeIgnored":{"type":"boolean","description":"Include `.gitignore`/build-output entries (default false; `.git`/symlinks stay skipped)."}},"additionalProperties":false}""";
 
     private readonly Func<ToolOptions> options;
 
@@ -34,13 +34,9 @@ public sealed class FindTool : ToolBase
     public FindTool(Func<ToolOptions> options)
         : base(
             "find",
-            "Find files and directories by path glob below a directory, one path per line, in walk order "
-            + "(not a content search; use `grep` for text). "
-            + "Applies .gitignore and the build-output directory list below the path it is given, never to that "
-            + "path itself: a path named in full is searched as-is, like `ls`; `includeIgnored` searches those ignored "
-            + "directories too. Paths are workspace-relative, and absolute for a "
-            + "directory outside the workspace (reading there needs no approval). Directories end with `/`. The answer fills "
-            + "its character budget (`totalChars`, the session's inline budget by default) and says how many entries it left out.",
+            "Find files and directories by path glob below a directory in walk order, one path per line (dirs end with `/`; use `grep` for content). "
+            + "Applies `.gitignore`/build-dir exclusions below `path` (never to `path` itself; `includeIgnored: true` disables them; `.git`/symlinks always skipped). "
+            + "Returns workspace-relative paths (absolute outside workspace) up to `totalChars`, reporting omitted count.",
             Schema,
             ToolSideEffect.ReadOnly)
     {

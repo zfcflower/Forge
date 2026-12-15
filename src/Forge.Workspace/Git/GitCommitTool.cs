@@ -17,10 +17,10 @@ namespace Forge.Workspace;
 internal sealed class GitCommitTool(GitCli git, ISessionCommitScopeSource scopes) : GitToolBase(
     git,
     GitTools.CommitName,
-    "Commit only the files your own turns changed on this session's branch (leaving other worktree changes untouched). " +
-    "Writes `subject` as the first line and optional `body` after a blank line. Use only when your scoped task is finished and verified; never pushes, switches branches, or opens a PR. " +
-    "Never use when working through a `todo` checklist: marking a step `done` commits that step's delta automatically.",
-    """{"type":"object","properties":{"subject":{"type":"string","description":"First line of the commit message, imperative, in the repository's own style."},"body":{"type":"string","description":"Optional text after a blank line: what changed and why."}},"required":["subject"],"additionalProperties":false}""",
+    "Commit only files changed by your turns on this session's branch (leaves other worktree changes untouched). " +
+    "Use only after verifying your scoped task; never pushes, switches branches, or opens a PR. " +
+    "Never use inside a `todo` checklist (`todo done` commits steps automatically).",
+    """{"type":"object","properties":{"subject":{"type":"string","description":"Imperative first line in repo commit style."},"body":{"type":"string","description":"Optional commit body (what changed and why)."}},"required":["subject"],"additionalProperties":false}""",
     ToolSideEffect.Write)
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(

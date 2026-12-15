@@ -1,10 +1,9 @@
 ---
 name: csharp-file-apps
 description: >-
-  Use when a task needs a throwaway program on the machine (where you would otherwise write python, node, or a complex
-  shell script): converting/reshaping data (JSON, CSV, logs), generating or rewriting many files, semantic Roslyn
-  refactorings, driving other CLIs, or parsing huge/binary files. Write a one-file C# app and run `dotnet run --file`.
-  Not for simple reads/searches (`read`/`grep`), multi-tool orchestration (`codemode`), or project build/test commands.
+  Use for throwaway local programs instead of python/node/complex shell scripts (data conversion, bulk file rewrites,
+  Roslyn refactors, driving CLIs, huge/binary files) via one-file C# + `dotnet run --file`. Not for simple
+  reads/searches, `codemode`, or project build/test.
 ---
 
 # One-file C# apps (`dotnet run --file`)

@@ -16,7 +16,7 @@ public sealed class SubAgentSteerTool : ITool
     public const string Name = "subagent_steer";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"agentId":{"type":"string","description":"Id of the sub-agent, as reported by spawn_agent."},"instruction":{"type":"string","description":"New instruction to redirect the sub-agent at its next tool-batch boundary."}},"required":["agentId","instruction"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"agentId":{"type":"string","description":"Sub-agent id from spawn_agent."},"instruction":{"type":"string","description":"Redirect instruction."}},"required":["agentId","instruction"],"additionalProperties":false}""";
 
     private readonly ISubAgentControl control;
 
@@ -26,7 +26,7 @@ public sealed class SubAgentSteerTool : ITool
         this.control = control;
         Definition = new ToolDefinition(
             Name,
-            "Redirect a running sub-agent. When the tool calls it is running right now finish, the remaining calls of that batch are skipped and the instruction takes over. A sub-agent that is still queued gets the instruction appended to its task.",
+            "Redirect a running sub-agent at its next tool-batch boundary (skips remaining calls in current batch), or append to a queued sub-agent's task.",
             SchemaJson);
     }
 
@@ -47,7 +47,7 @@ public sealed class SubAgentFollowUpTool : ITool
     public const string Name = "subagent_followup";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"agentId":{"type":"string","description":"Id of the sub-agent, as reported by spawn_agent."},"instruction":{"type":"string","description":"The follow-up instruction, delivered as a new user message."}},"required":["agentId","instruction"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"agentId":{"type":"string","description":"Sub-agent id from spawn_agent."},"instruction":{"type":"string","description":"Follow-up instruction."}},"required":["agentId","instruction"],"additionalProperties":false}""";
 
     private readonly ISubAgentControl control;
 
@@ -57,7 +57,7 @@ public sealed class SubAgentFollowUpTool : ITool
         this.control = control;
         Definition = new ToolDefinition(
             Name,
-            "Queue an instruction for a sub-agent to run after it finishes its current task instead of completing. The sub-agent keeps its context.",
+            "Queue a follow-up user message for a sub-agent to run after its current task while keeping its context.",
             SchemaJson);
     }
 
@@ -78,7 +78,7 @@ public sealed class SubAgentStopTool : ITool
     public const string Name = "subagent_stop";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"agentId":{"type":"string","description":"Id of the sub-agent, as reported by spawn_agent."},"reason":{"type":"string","description":"Why it is stopped; reported with the partial output."}},"required":["agentId"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"agentId":{"type":"string","description":"Sub-agent id from spawn_agent."},"reason":{"type":"string","description":"Stop reason (included with partial output)."}},"required":["agentId"],"additionalProperties":false}""";
 
     private readonly ISubAgentControl control;
 
@@ -88,7 +88,7 @@ public sealed class SubAgentStopTool : ITool
         this.control = control;
         Definition = new ToolDefinition(
             Name,
-            "Stop a running or queued sub-agent now without affecting the caller or sibling sub-agents. Its partial output arrives later as a session-reply message.",
+            "Stop a running or queued sub-agent without affecting caller or siblings; partial output arrives later as a session-reply.",
             SchemaJson);
     }
 

@@ -14,12 +14,12 @@ namespace Forge.Workspace;
 internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitToolBase(
     git,
     ReviewCommentsTool.Name,
-    "List local review comments for this session only (user review-panel comments and step-reviewer findings; isolated per session even in a shared worktree). " +
-    "Each has an id, file:lines (a comment on a file region - an image rectangle, a table block, a notebook cell - prints that instead), author (user or reviewer), severity (note, minor, major, blocking) and state (open, disputed, awaiting an answer, resolved, dismissed), and whether it was sent: ignore `draft` comments unless asked. " +
-    "Open `major`/`blocking` comments block step completion (`todo done`) until resolved via `review_comment_resolve` (`apply`) or dismissed by the user; `push_back` keeps one open and blocking. Only a comment bound to a step can block: one about the branch as a whole is always a note. " +
-    "Open comments only by default (`all: true` includes resolved/dismissed ones). Judge every comment first (apply, push_back or clarify), then change code, then close each one with `review_comment_resolve`. Read-only.",
+    "List this session's local review comments (user comments + step-reviewer findings; isolated per session in shared worktrees). " +
+    "Shows id, file:lines (or region), author, severity (`note`/`minor`/`major`/`blocking`), state (`open`/`disputed`/`awaiting an answer`/`resolved`/`dismissed`), and sent/draft (ignore `draft` unless asked). " +
+    "Open step-bound `major`/`blocking` comments block `todo done` until `apply` via `review_comment_resolve` or user dismissal (`push_back` stays open/blocking; branch-wide comments are always `note`). " +
+    "Judge all open comments first, edit code, then resolve each with `review_comment_resolve`.",
     """
-    {"type":"object","properties":{"all":{"type":"boolean","description":"Also list resolved and dismissed comments; default false (open comments only)."}},"additionalProperties":false}
+    {"type":"object","properties":{"all":{"type":"boolean","description":"Include resolved and dismissed comments (default false: open only)."}},"additionalProperties":false}
     """,
     ToolSideEffect.ReadOnly)
 {

@@ -18,7 +18,7 @@ internal sealed class RunCodeProxyTool : ITool
     internal const string Name = "run_code";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"code":{"type":"string","description":"C# script body. Top-level await/var/return are allowed and the final expression is the result."},"timeoutSeconds":{"type":"integer","minimum":1,"description":"Whole seconds of wall-clock budget for the whole script; a larger value is clamped to the maximum, and a run that hits it says so."}},"required":["code"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"code":{"type":"string","description":"C# script body (top-level await/var/return; final expression is result)."},"timeoutSeconds":{"type":"integer","minimum":1,"description":"Wall-clock timeout in whole seconds (clamped to max)."}},"required":["code"],"additionalProperties":false}""";
 
     private readonly ExtensionHostClient client;
     private readonly IToolRegistry registry;
@@ -304,12 +304,12 @@ internal static class RunCodeDescription
 {
     private static readonly (string Form, string Meaning)[] Surface =
     [
-        ("""Task<string> Read(...) / Edit(...) / Grep(...) / Shell(...) ...""", "default for the 24 built-in tools — same schema parameters and order as direct calls, returning plain text `string` directly (`string s = await Read(\"a.cs\", offset: 1, limit: 50);` — no `.Content` property; throws `ToolCallException` on error/denial). Helpers: `Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`RepoMap`/`WebFetch`/`WebSearch`/`GitStatus`/`GitLog`/`GitFetch`/`FileOutline`/`FindSymbol`/`Hover`/`GotoDefinition`/`FindReferences`/`SpecGet`/`SpecGraph`/`SpecValidate` (`Copy`/`Move`/`Delete` accept `string` or `string[]`/`List<string>`). Parallel: `string[] results = await Task.WhenAll(calls)` or `await Tools.WhenAll(calls)`"),
-        ("""Task<string> Tools.Call("name", new { arg = 1 })""", "dynamic call for MCP/plugin tools; returns plain `string` and throws `ToolCallException` on error (`Call<T>` parses JSON output only — never use `<T>` on plain-text built-ins)"),
-        ("""ValueTask<ToolResult<string>> Tools.TryCall("name", new { arg = 1 })""", "non-throwing dynamic MCP/plugin call returning `ToolResult<string>` (`bool IsSuccess`, `string? Value`, `string? Error`; `TryCall<T>` for JSON outputs)"),
-        ("""ValueTask<ToolResult<string>> Tools.Call(new ReadRequest("a.cs", offset: 1, limit: 50))""", "non-throwing typed call for fault-tolerant built-in batches (`<Tool>Request` structs exist for all 24 built-ins). Parallel: `ToolResult<string>[] res = await Tools.WhenAll(calls)` (note: `ValueTask` works with `Tools.WhenAll`, never `Task.WhenAll`)"),
-        ("""IReadOnlyList<string> Tools.List() / string Tools.Describe("name") / T? Tools.Json<T>(s)""", "sync helpers (**no `await`**): `List()` returns callable tool names; `Describe(\"name\")` returns one tool's schema/args (use exact schema property names, never assume a casing); `Json<T>(s)` parses JSON text"),
-        ("void Log(value) / void Cancellation.ThrowIfCancellationRequested()", "sync helpers (**no `await`**): emit `[--- log N ... ---]` (capped sequence preview; do not also `return` the logged value) and cooperate with timeout"),
+        ("""Task<string> Read(...) / Edit(...) / Grep(...) / Shell(...) ...""", "24 built-ins, same params/order, returning plain `string` directly (`string s = await Read(\"a.cs\", offset: 1, limit: 50);` — no `.Content`; throws `ToolCallException`): `Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`RepoMap`/`WebFetch`/`WebSearch`/`GitStatus`/`GitLog`/`GitFetch`/`FileOutline`/`FindSymbol`/`Hover`/`GotoDefinition`/`FindReferences`/`SpecGet`/`SpecGraph`/`SpecValidate` (`Copy`/`Move`/`Delete` take `string` or `string[]`/`List<string>`). Best for single/fail-fast calls; for parallel batches prefer non-throwing `Tools.Call(new <Tool>Request(...))` + `Tools.WhenAll`"),
+        ("""Task<string> Tools.Call("name", new { arg = 1 })""", "dynamic MCP/plugin call; returns `string`, throws `ToolCallException` (`Call<T>` for JSON output only — never on plain-text built-ins)"),
+        ("""ValueTask<ToolResult<string>> Tools.TryCall("name", new { arg = 1 })""", "non-throwing dynamic call -> `ToolResult<string>` (`IsSuccess`, `Value`, `Error`; `TryCall<T>` for JSON)"),
+        ("""ValueTask<ToolResult<string>> Tools.Call(new ReadRequest("a.cs", offset: 1, limit: 50))""", "non-throwing typed built-in (`<Tool>Request` for all 24) -> `ToolResult<string>` (`IsSuccess`, `Value`, `Error`). Default for parallel fan-outs/probes: `var res = await Tools.WhenAll(paths.Select(p => Tools.Call(new ReadRequest(p))));` (or `params` mix of any `<Tool>Request`) keeps survivors if any item fails (`ValueTask` never works with `Task.WhenAll`)"),
+        ("""IReadOnlyList<string> Tools.List() / string Tools.Describe("name") / T? Tools.Json<T>(s)""", "sync (**no `await`**): callable names, exact schema/args (never assume a casing), JSON parse"),
+        ("void Log(value) / void Cancellation.ThrowIfCancellationRequested()", "sync (**no `await`**): emit `[--- log N ... ---]` (do not also `return` logged value) and check timeout"),
     ];
 
     /// <summary>Tools a script can never call, whatever the agent holds: the harness's own tools - the session, the agent
@@ -326,29 +326,29 @@ internal static class RunCodeDescription
     {
         ArgumentNullException.ThrowIfNull(execution);
         var text = new StringBuilder(1536);
-        text.Append("Run one C# script (C# 15 / .NET 11) in an isolated process and return its final value.\n\n")
-            .Append("Use for multi-call chains, cross-file aggregations, parallel fan-outs, or script-only tools (`web_search`, `git_fetch`, MCP, plugins); keep single direct tool calls direct. ")
-            .Append("For standalone file apps, `Write` `.forge/context/_work/scripts/<name>.cs` with `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, then `return await Shell(\"dotnet run --file <path>\")` (skill `csharp-file-apps`). ")
-            .Append("Sandbox blocks direct file/network/process/reflection/`Environment`/`Console`/`Thread`/unsafe/`#r`/`#load` APIs; scripts see `Tools.List()` with per-call approval.\n\n")
-            .Append("Script surface (top-level `await`/`var`/`return`; last expression is result):\n");
+        text.Append("Run a C# 15/.NET 11 script in an isolated sandbox and return its final value.\n")
+            .Append("Use for multi-call chains, cross-file aggregates, parallel fan-outs, or script-only tools (`web_search`, `git_fetch`, MCP, plugins); keep single direct calls direct. ")
+            .Append("Standalone file apps: `Write` `.forge/context/_work/scripts/<name>.cs` with `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, then `return await Shell(\"dotnet run --file <path>\")` (skill `csharp-file-apps`). ")
+            .Append("Sandbox blocks direct file/network/process/reflection/`Environment`/`Console`/`Thread`/unsafe/`#r`/`#load`; scripts see `Tools.List()` with per-call approval.\n\n")
+            .Append("Surface (top-level `await`/`var`/`return`; last expression is result):\n");
         foreach (var (form, meaning) in Surface)
         {
             text.Append("- `").Append(form).Append("`: ").Append(meaning).Append('\n');
         }
 
-        text.Append("\nConcurrency & runtime: start independent calls before `await Tools.WhenAll(...)` / `Task.WhenAll(...)` (`await` in `foreach` is serial; `Shell` serializes per workspace). Supports LINQ, collections, `System.Text.Json`, `Regex`, `Path`/`Uri`, and local types.\n\n")
-            .Append("Limits: timeout default ")
+        text.Append("\nRuntime: start independent calls before `await Tools.WhenAll(...)` — use non-throwing `Tools.Call(new <Tool>Request(...))` (or `Tools.TryCall`) instead of `Task.WhenAll` on batches so one missing file or bad pattern never drops surviving results (`await` in `foreach` is serial; `Shell` serializes per workspace). Supports LINQ, collections, `System.Text.Json`, `Regex`, `Path`/`Uri`, local types.\n")
+            .Append("Limits: timeout ")
             .Append(Seconds(options.DefaultTimeout))
-            .Append(" s / max ")
+            .Append("s default / ")
             .Append(Seconds(options.MaxTimeout))
-            .Append(" s (`timeoutSeconds`); max ")
+            .Append("s max; ")
             .Append(execution.MaxConcurrentToolCalls.ToString(CultureInfo.InvariantCulture))
-            .Append(" concurrent inner calls; inner results cut at ")
+            .Append(" concurrent calls; inner results cut at ")
             .Append(execution.MaxInnerResultChars.ToString(CultureInfo.InvariantCulture))
-            .Append(" chars; script output spills past session budget and caps at ")
+            .Append(" chars; output spills past session budget, cap ")
             .Append(execution.MaxResultChars.ToString(CultureInfo.InvariantCulture))
-            .Append(" chars (`read_artifact`).\n\n")
-            .Append("Errors & boundaries: tool runs append `[--- calls N total ... ---]` and `[--- changed N files ---]` when applicable; cannot nest; excludes harness, `mcp_tool_search`, `git_diff`, git write, review-comment, and extension-authoring tools.\n");
+            .Append(" chars (`read_artifact`).\n")
+            .Append("Boundaries: appends `[--- calls N total ... ---]`/`[--- changed N files ---]`; no nesting; excludes harness, `mcp_tool_search`, `git_diff`, git write, review-comment, and extension-authoring tools.\n");
         return text.ToString();
     }
 

@@ -105,11 +105,11 @@ public sealed class ReadSessionTool : ITool
     private const int PointerReserve = 200;
 
     private const string SchemaJson = """
-        {"type":"object","properties":{"scope":{"type":"string","enum":["messages","turns"],"description":"messages (the default) addresses stored messages by seq; turns addresses one finished turn as the request carries it - its task, the reply it produced and its receipt."},
-        "fromSeq":{"type":"integer","description":"scope messages: first sequence number: the start of a receipt's \"seq\" range (\"9-14\"), the fromSeq a note or pointer prints, a folded block's `originals:` line, or a `search_session` hit."},
-        "toSeq":{"type":"integer","description":"scope messages: last sequence number to read; defaults to the newest message."},
-        "fromTurn":{"type":"integer","description":"scope turns: first turn to read - a receipt's \"turn\" value, or the first number of a compacted block's `turns a-b`."},
-        "toTurn":{"type":"integer","description":"scope turns: last turn to read; omit to read up to the newest finished turn. At most 50 turns per call."}},"additionalProperties":false}
+        {"type":"object","properties":{"scope":{"type":"string","enum":["messages","turns"],"description":"messages (default, by seq) or turns (by turn number)."},
+        "fromSeq":{"type":"integer","description":"scope messages: starting seq."},
+        "toSeq":{"type":"integer","description":"scope messages: ending seq (default: newest)."},
+        "fromTurn":{"type":"integer","description":"scope turns: starting turn number."},
+        "toTurn":{"type":"integer","description":"scope turns: ending turn number (default: newest; max 50 turns)."}},"additionalProperties":false}
         """;
 
     internal static string TurnsCall(long fromTurn, long? toTurn = null) =>
@@ -162,13 +162,10 @@ public sealed class ReadSessionTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Read this session's own past back by range. `scope: \"messages\"` (the default) reads stored messages by seq: the turns " +
-        "a [--- compacted: … ---] block replaced, a result a note says was moved out of the context, an earlier stretch of a turn. " +
-        "`scope: \"turns\"` reads one finished turn as the request carries it - its task, the reply it produced and its receipt, " +
-        "whose seq range then feeds scope messages. Sequence numbers come from a receipt's \"seq\", a note or pointer that " +
-        "prints the call, or `search_session`; turn numbers from a receipt's \"turn\" or a [--- compacted: … ---] block. One entry larger " +
-        "than the page budget comes back whole; when artifact spilling is on, the loop spills it and read_artifact continues it " +
-        "by line. What is still in the conversation needs no replay.",
+        "Read this session's past by range (skip if still in conversation).\n" +
+        "- `scope: \"messages\"` (default): raw messages by seq (`fromSeq`/`toSeq`) from receipt `seq`, moved-out result notes, folded `originals:`, or `search_session`.\n" +
+        "- `scope: \"turns\"`: finished turns (task, reply, receipt) by turn number (`fromTurn`/`toTurn`, max 50) from receipt `turn` or `[--- compacted: … ---]` blocks.\n" +
+        "Entries larger than page budget return whole (spilled to `read_artifact` when spilling is on).",
         SchemaJson);
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
@@ -408,9 +405,7 @@ public sealed class SearchSessionTool : ITool
     private const int MaxLimit = 50;
 
     private const string SchemaJson = """
-        {"type":"object","properties":{"query":{"type":"string","description":"Text to find: with scope turns, over finished turns' task and answer; with scope messages, over the stored messages and tool output."},
-        "scope":{"type":"string","enum":["messages","turns"],"description":"messages (the default) searches the stored messages; turns searches finished turns' task and answer."},
-        "limit":{"type":"integer","description":"Maximum hits to return; default 10, at most 50 (a larger value is capped, and the answer says so).","minimum":1}},"required":["query"],"additionalProperties":false}
+        {"type":"object","properties":{"query":{"type":"string","description":"Text to search."},"scope":{"type":"string","enum":["messages","turns"],"description":"messages (default) or turns."},"limit":{"type":"integer","description":"Max hits (default 10, max 50).","minimum":1}},"required":["query"],"additionalProperties":false}
         """;
 
     internal static string TurnsCall(long fromTurn, long? toTurn = null) =>
@@ -456,9 +451,8 @@ public sealed class SearchSessionTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Search this session's own past by full text. `scope: \"messages\"` (the default) searches the stored messages and tool " +
-        "output; `scope: \"turns\"` searches finished turns' task and answer. A hit gives what the readers take: a message hit its " +
-        "seq, a turn hit its turn number and the turn's seq range - read either back with read_session.",
+        "Full-text search this session's past. `scope: \"messages\"` (default) searches stored messages/tool output (returns seq); " +
+        "`scope: \"turns\"` searches finished turns' task/answer (returns turn + seq range). Replay hits with `read_session`.",
         SchemaJson);
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;

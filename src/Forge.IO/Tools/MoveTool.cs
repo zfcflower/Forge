@@ -15,12 +15,11 @@ namespace Forge.IO.Tools;
 public sealed class MoveTool() : ToolBase("move", Description, Schema, ToolSideEffect.Write), IToolCallScope, IToolCallRefusal
 {
     private const string Schema =
-        """{"type":"object","properties":{"from":{"description":"What to move: a path, a glob pattern (* ? [a-z] ** {a,b}) or an array of them; workspace-relative, absolute, or `~/…`.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"to":{"type":"string","description":"The new name, or the directory to move into: a trailing /, several sources, a pattern, or a file whose destination is an existing directory all mean the latter (each source keeps its own name). Parent directories are created; `~/…` is your home directory."},"overwrite":{"type":"boolean","description":"Replace an existing destination file; default false. A destination directory is never replaced."}},"required":["from","to"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"from":{"description":"Path, glob (`* ? [a-z] ** {a,b}`), or array of them.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"to":{"type":"string","description":"Destination path or target directory (trailing `/` = into dir)."},"overwrite":{"type":"boolean","description":"Replace existing file (default false; never replaces a dir)."}},"required":["from","to"],"additionalProperties":false}""";
 
     private const string Description =
-        "Move or rename files and directories (mv). `from` takes paths, glob patterns, or an array: a single plain file moves to the exact path `to` unless `to` is an existing directory (then moved inside); a single plain directory targets exact path `to`; multiple sources, patterns, or trailing `/` move into directory `to`. "
-        + "Workspace paths run straight away; paths outside ask the user, and OS temp destinations are refused. Existing destinations fail unless `overwrite: true`; an existing directory is never replaced. "
-        + "A pattern skips dot-names unless its segment starts with a dot, and matching nothing is an error.";
+        "Move or rename files/directories (`mv`; creates parent dirs). Target rule: single plain file -> exact `to` (or inside `to` if existing dir); single plain dir -> exact `to`; multiple sources, globs, or trailing `/` -> inside dir `to`. "
+        + "Existing targets fail unless `overwrite: true` (existing dirs are never replaced). Globs skip dot-names unless segment starts with `.`, and empty match errors.";
 
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) =>
         CallScope.Of(workingDirectory, call, "from", "to");

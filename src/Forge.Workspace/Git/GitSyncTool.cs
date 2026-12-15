@@ -7,12 +7,12 @@ namespace Forge.Workspace;
 internal sealed class GitSyncTool(GitCli git, GitToolSettings settings) : GitToolBase(
     git,
     GitTools.SyncName,
-    "Synchronise this branch with the remote. `pull` uses the user's configured strategy (fast-forward only by default). " +
-    "`push` re-reads the remote tip via `ls-remote` immediately before pushing (`forceWithLease` leases that fresh sha; no plain force; `setUpstream` defaults true when no upstream exists). " +
-    "`rebase`/`merge` never fetch (`onto` defaults to upstream, else last-fetched `origin/<default branch>` — fetch first if remote moved). " +
-    "On conflicts, inspect both sides per file with `git_log` (`patch: true`, `paths: [<file>]`), resolve combining both intents, stage (`git add` via `shell`), then run `continue` (or `abort`).",
+    "Sync branch with remote. `pull` uses configured strategy (fast-forward only by default). " +
+    "`push` checks remote tip via `ls-remote` immediately first (`forceWithLease` leases that fresh sha; no plain force; `setUpstream` defaults true when absent). " +
+    "`rebase`/`merge` never fetch (`onto` defaults to upstream, else last-fetched `origin/<default>`). " +
+    "On conflicts, inspect both sides via `git_log` (`patch: true`, `paths: [<file>]`), resolve combining both intents, stage (`git add` via `shell`), then `continue` (or `abort`).",
     """
-    {"type":"object","properties":{"operation":{"type":"string","enum":["pull","push","rebase","merge","continue","abort"],"description":"What to do."},"onto":{"type":"string","description":"Commit or ref to rebase or merge onto; default the branch's upstream, else origin/<default branch> as last fetched."},"remote":{"type":"string","description":"Remote to push to; default the branch's push remote, else origin."},"setUpstream":{"type":"boolean","description":"Push with -u; default true when the branch has no upstream."},"forceWithLease":{"type":"boolean","description":"Push with --force-with-lease=<ref>:<sha observed just now>; default false."}},"required":["operation"],"additionalProperties":false}
+    {"type":"object","properties":{"operation":{"type":"string","enum":["pull","push","rebase","merge","continue","abort"],"description":"Sync action."},"onto":{"type":"string","description":"Target ref for rebase/merge (default: upstream or last-fetched `origin/<default>`)."},"remote":{"type":"string","description":"Push remote (default: branch push remote or `origin`)."},"setUpstream":{"type":"boolean","description":"Push with `-u` (default true if no upstream)."},"forceWithLease":{"type":"boolean","description":"Push with `--force-with-lease=<ref>:<live sha>` (default false)."}},"required":["operation"],"additionalProperties":false}
     """,
     ToolSideEffect.Write)
 {

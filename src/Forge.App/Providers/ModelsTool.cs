@@ -23,16 +23,12 @@ internal sealed class ModelsTool(Func<ProviderCatalog> catalog, Func<string, boo
     private const int MaxModelLines = 400;
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"provider":{"type":"string","description":"Provider id or display name, to list one provider only."},"model":{"type":"string","description":"Model id or a fragment of one. Matched the way spawn_agent resolves a model: exact, normalised, snapshot or substring. Providers with no match are left out."}},"additionalProperties":false}""";
+        """{"type":"object","properties":{"provider":{"type":"string","description":"Filter to one provider id or display name."},"model":{"type":"string","description":"Filter by model id or fragment (exact/normalised/snapshot/substring; omits unmatched providers)."}},"additionalProperties":false}""";
 
     // Four facts and nothing else: what comes back, which two arguments narrow it, and the one rule the caller must follow with
-    // the ids (spawn_agent takes them exactly as printed). The old text spent a sentence on the hidden models and another on
-    // "a gateway can serve hundreds" - the first is an edge case the caller never needs to reason about, the second is what
-    // 'provider' and 'model' are for.
+    // the ids (spawn_agent takes them exactly as printed).
     private const string Description =
-        "List the connected providers' models with the reasoning steps each accepts, for spawn_agent's model, provider and "
-        + "thinking. 'provider' (id or display name) lists one provider; 'model' (id or fragment) finds specific models. Pass "
-        + "ids to spawn_agent exactly as listed.";
+        "List connected providers' models and supported thinking steps for `spawn_agent` (`model`/`provider`/`thinking`). Pass returned ids verbatim to `spawn_agent`.";
 
     protected override ValueTask<ToolResult> InvokeCoreAsync(
         JsonElement arguments,

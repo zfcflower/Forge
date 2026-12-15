@@ -2,9 +2,9 @@
 name: hardening-tests
 workflow: true
 description: >-
-  Use after choosing-a-workflow routes test-hardening work here: hardening a critical module's tests, pinning behavior
-  for an important refactor, or running a one-off/scheduled test audit. Finds untested contracts, confirms gaps via
-  isolated probes, and writes tests that close them. Not for features/bugs (`brainstorming`), one-off suite runs, or PR delivery (`shipping-a-pr`).
+  Use when choosing-a-workflow routes test-hardening work: critical-module test hardening, refactor pinning, or test
+  audits (finds untested contracts, proves gaps via isolated probes, adds tests). Not for features/bugs
+  (`brainstorming`), one-off runs, or PR delivery (`shipping-a-pr`).
 ---
 
 # Hardening tests

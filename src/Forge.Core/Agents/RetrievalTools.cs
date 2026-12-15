@@ -41,7 +41,7 @@ public sealed class ReadArtifactTool : ITool
     private const int MaxWindowBytes = 4 << 20;
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"artifactId":{"type":"string","description":"Artifact id from a truncated tool result's note, or from the `full report: artifact '…'` fact of a session receipt."},"offset":{"type":"integer","description":"First line to return, 1-based; negative counts from the end (-400 = the last 400 lines). Default 1."},"limit":{"type":"integer","description":"Lines to return; default 2000, at most 4000 (a larger value is capped, and the answer says so). The window is one answer budget in characters and stops at a line boundary; a single line longer than that is cut inside the line - continue it with `column`.","minimum":1},"column":{"type":"integer","description":"Character (code point) inside the first line to start at, 0-based; only needed to continue a line the answer reported as cut. Default 0."}},"required":["artifactId"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"artifactId":{"type":"string","description":"Artifact id from truncation note or receipt."},"offset":{"type":"integer","description":"1-based start line; negative counts from end (default 1)."},"limit":{"type":"integer","description":"Max lines (default 2000, max 4000; also bounded by char window).","minimum":1},"column":{"type":"integer","description":"0-based code-point offset to continue a cut line (default 0)."}},"required":["artifactId"],"additionalProperties":false}""";
 
     private readonly IArtifactStore artifacts;
 
@@ -55,11 +55,9 @@ public sealed class ReadArtifactTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Read part or all of a stored artifact by line range: the whole text a truncated tool result points at, or the " +
-        "full report a session receipt's `[--- full report: artifact '…' ---]` fact names. `offset` is " +
-        "a 1-based line; a negative offset counts from the end (-400 = the last 400 lines). `limit` is lines, default 2000. " +
-        "The answer names the lines it shows and where to continue them; a single line longer than the window is continued " +
-        "with `offset` (that line) plus `column`, in characters; a negative `offset` cannot be combined with `column`.",
+        "Read a stored artifact by line range (truncated tool result note or receipt `[--- full report: artifact '…' ---]`). " +
+        "Negative `offset` counts from the end (-400 = last 400 lines) and cannot combine with `column`. " +
+        "Long single lines cut mid-line; continue with `offset` + `column`.",
         SchemaJson);
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;

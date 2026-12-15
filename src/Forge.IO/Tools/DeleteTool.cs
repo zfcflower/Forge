@@ -13,12 +13,11 @@ namespace Forge.IO.Tools;
 public sealed class DeleteTool : ToolBase, IToolCallRefusal, IToolCallScope
 {
     private const string Schema =
-        """{"type":"object","properties":{"path":{"description":"What to delete: a path, a glob pattern (* ? [a-z] ** {a,b}) or an array of them; workspace-relative, absolute, or `~/…`.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"recursive":{"type":"boolean","description":"Delete non-empty directories with everything below them; default false."},"includeIgnored":{"type":"boolean","description":"Let a pattern match what the project ignores: .gitignore rules and the build-output directory list stand down for this call. `.git` is never matched and links are never followed, whatever this says; default false. A plain path is never filtered."}},"required":["path"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"description":"Path, glob (`* ? [a-z] ** {a,b}`), or array of them.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"recursive":{"type":"boolean","description":"Delete non-empty directories recursively (default false)."},"includeIgnored":{"type":"boolean","description":"Allow globs to match `.gitignore`/build-output entries (default false; `.git`/symlinks stay excluded)."}},"required":["path"],"additionalProperties":false}""";
 
     private const string Description =
-        "Delete files and directories (rm -r); deleted files are not recoverable. `path` takes paths, glob patterns, or an array. "
-        + "Workspace paths run straight away; paths outside ask the user, and OS temp targets are refused. A non-empty directory needs `recursive: true`. A symbolic link is removed without touching its target. The workspace root, home directory, and `.git` cannot be deleted. "
-        + "Glob patterns obey `.gitignore` and build-output directory exclusions unless `includeIgnored: true` (plain paths are never filtered), skip dot-names unless a segment starts with a dot, and fail if nothing matches.";
+        "Permanently delete files/directories (`rm -r`; unrecoverable). Non-empty dirs require `recursive: true`; symlinks unlink without touching target; workspace root, home dir, and `.git` cannot be deleted. "
+        + "Globs obey `.gitignore`/build-dir exclusions unless `includeIgnored: true` (plain paths never filtered), skip dot-names unless segment starts with `.`, and fail if unmatched.";
 
     private readonly Func<ToolOptions> options;
 

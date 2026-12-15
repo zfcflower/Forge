@@ -1,9 +1,9 @@
 ---
 name: writing-specs
 description: >-
-  Use before creating or editing a spec file, and when moving durable rules from a task spec into the owning spec.
-  Defines spec ownership, normative content standards (what belongs vs. what is forbidden), exact frontmatter and
-  `## Rules` validation rules, and graph hygiene. Not for deciding what to build (`brainstorming`) or edits touching no spec.
+  Use before creating/editing a spec or promoting durable rules from a task spec: ownership, normative rules,
+  frontmatter/`## Rules` validation, and graph hygiene. Not for deciding what to build (`brainstorming`) or non-spec
+  edits.
 ---
 
 # Writing specs

@@ -162,10 +162,9 @@ public sealed class SpecTools
     private sealed class SpecGetTool(Func<string, SpecGraph> resolve) : SpecToolBase(
         resolve,
         "spec_get",
-        "Read a spec by id, or by a code path to get the specs that own it, nearest first. Returns the frontmatter, the links, "
-        + "the outline of its sections and its '## Rules' section; pass section to read one section's text. Before changing code, "
-        + "call it with that path and read only the sections you need, not the whole spec file.",
-        """{"type":"object","properties":{"id":{"type":"string","description":"Spec id from the frontmatter."},"path":{"type":"string","description":"A file or directory, absolute or relative to the workspace; answers with the specs that own it. Give id or path, not both."},"section":{"type":"string","description":"A heading of the spec (the nearest owner for path); returns that section's text, its subsections included, instead of the outline."}},"additionalProperties":false}""",
+        "Read a spec by `id`, or by code `path` (owning specs, nearest first). Returns frontmatter, links, section outline, and `## Rules`; "
+        + "pass `section` for one section's full text (incl. subsections). Call with target path before changing code and read only needed sections.",
+        """{"type":"object","properties":{"id":{"type":"string","description":"Spec id from frontmatter (provide `id` or `path`, not both)."},"path":{"type":"string","description":"File/dir inside the workspace (relative or absolute) to find owning specs (provide `id` or `path`, not both)."},"section":{"type":"string","description":"Heading to read in full (nearest owner for `path`)."}},"additionalProperties":false}""",
         ToolSideEffect.ReadOnly)
     {
         /// <summary>How many owners beyond the nearest one a path lookup lists.</summary>
@@ -249,9 +248,9 @@ public sealed class SpecTools
     private sealed class SpecGraphTool(Func<string, SpecGraph> resolve) : SpecToolBase(
         resolve,
         "spec_graph",
-        "Walk the spec tree from one id: descendants, ancestors, or the links of one edge kind in both directions.",
+        "Walk the spec tree from `id`: descendants (`subtree`), `ancestors`, or bidirectional `neighbors` of one `edge` kind.",
         """
-        {"type":"object","properties":{"id":{"type":"string","description":"Spec id to start from."},"direction":{"type":"string","enum":["subtree","ancestors","neighbors"],"description":"Traversal direction; default subtree."},"edge":{"type":"string","enum":["parent","depends-on","references","implements","covers"],"description":"Edge kind for neighbors; default depends-on."},"depth":{"type":"integer","description":"Hops to expand; default 1, at most 10 (a larger value is capped, and the answer says so).","minimum":1}},"required":["id"],"additionalProperties":false}
+        {"type":"object","properties":{"id":{"type":"string","description":"Starting spec id."},"direction":{"type":"string","enum":["subtree","ancestors","neighbors"],"description":"Traversal direction (default subtree)."},"edge":{"type":"string","enum":["parent","depends-on","references","implements","covers"],"description":"Edge kind for neighbors (default depends-on)."},"depth":{"type":"integer","description":"Hops to expand (default 1, max 10).","minimum":1}},"required":["id"],"additionalProperties":false}
         """,
         ToolSideEffect.ReadOnly)
     {
@@ -330,7 +329,7 @@ public sealed class SpecTools
     private sealed class SpecValidateTool(Func<string, SpecGraph> resolve) : SpecToolBase(
         resolve,
         "spec_validate",
-        "Validate the spec graph (duplicate ids, missing parents, dangling links, parent cycles) and every module/submodule spec's ## Rules section (present, first ## section, single-line '- **R<n>** ...' format, unique numbers, <= 1500 chars).",
+        "Validate spec graph (duplicate ids, missing parents, dangling links, parent cycles) and module/submodule `## Rules` (present, first `##`, single-line `- **R<n>** ...`, unique numbers, <= 1500 chars).",
         """{"type":"object","properties":{},"additionalProperties":false}""",
         ToolSideEffect.ReadOnly)
     {

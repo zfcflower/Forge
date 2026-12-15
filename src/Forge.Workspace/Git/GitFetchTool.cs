@@ -7,10 +7,9 @@ namespace Forge.Workspace;
 internal sealed class GitFetchTool(GitCli git, GitToolSettings settings) : GitToolBase(
     git,
     GitTools.FetchName,
-    "Fetch from the remote (all remotes when none is named), pruning remote branches that were deleted, then report " +
-    "the new ahead/behind. Read-only for the working tree: it only updates remote-tracking refs.",
+    "Fetch remote(s) (default: all), prune deleted remote branches, and report updated ahead/behind. Updates remote-tracking refs only.",
     """
-    {"type":"object","properties":{"remote":{"type":"string","description":"Remote to fetch, e.g. origin; default every remote."}},"additionalProperties":false}
+    {"type":"object","properties":{"remote":{"type":"string","description":"Remote name (e.g. origin; default all)."}},"additionalProperties":false}
     """,
     ToolSideEffect.ReadOnly)
 {

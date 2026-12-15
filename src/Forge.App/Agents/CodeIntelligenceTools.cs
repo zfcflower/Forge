@@ -87,10 +87,10 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
 
     private const string LocationProperties =
         """
-        "path":{"type":"string","description":"File to look in: workspace-relative or absolute."},
-        "line":{"type":"integer","description":"1-based line the symbol sits on (e.g., from `file_outline`, `find_symbol`, or `grep`).","minimum":1},
-        "symbol":{"type":"string","description":"The identifier as it is written on that line; its column is found for you, so a column number is never needed."},
-        "column":{"type":"integer","description":"Optional 1-based column, only when the identifier appears more than once on the line: without it the first occurrence is the one asked about.","minimum":1}
+        "path":{"type":"string","description":"Target file path."},
+        "line":{"type":"integer","description":"1-based line of the symbol.","minimum":1},
+        "symbol":{"type":"string","description":"Identifier as written on that line (column auto-detected)."},
+        "column":{"type":"integer","description":"Optional 1-based column if identifier appears multiple times on the line (default: first).","minimum":1}
         """;
 
     public ToolDefinition Definition { get; } = new(name, description, schema);
@@ -472,11 +472,9 @@ internal sealed class FileOutlineTool(LanguageSessionPool pool, Func<ToolOptions
         pool,
         options,
         "file_outline",
-        "List the symbols one file declares — names, kind and line numbers, indented by nesting — without reading the file. "
-        + "Use it before reading a long file to pick the part worth reading (not a content search; use `grep` for text, "
-        + "`find_symbol` for where a name is declared). The answer comes from the file's language server, so it is exact "
-        + "about which symbol contains which.",
-        """{"type":"object","properties":{"path":{"type":"string","description":"File to outline: workspace-relative or absolute."}},"required":["path"],"additionalProperties":false}""")
+        "List symbols declared in a file (name, kind, line, nested) from its language server without reading it whole. "
+        + "Use before reading long files (`grep` for text, `find_symbol` for declarations by name).",
+        """{"type":"object","properties":{"path":{"type":"string","description":"File to outline."}},"required":["path"],"additionalProperties":false}""")
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
     {
@@ -549,12 +547,10 @@ internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions>
         pool,
         options,
         "find_symbol",
-        "Find declarations by name: `path:line:col kind name (in container)`. One language server answers each call — `language` "
-        + "picks it by registry id, and omitted it prefers active or workspace-matched servers first, then id order — so the answer names "
-        + "that language when the workspace has more than one. Use it when you know what something is called and want its definition "
-        + "(not a content search; use `grep` for text, `read` to see a body). The match is the server's own, so a method and a "
-        + "same-named field are told apart.",
-        """{"type":"object","properties":{"query":{"type":"string","description":"Symbol name, or a prefix of one."},"language":{"type":"string","description":"Optional language server to ask, by registry id (for example `csharp`, `typescript`); omit it to prefer active or workspace-matched servers first, then id order."}},"required":["query"],"additionalProperties":false}""")
+        "Find symbol declarations by name via one language server: `path:line:col kind name (in container)`. "
+        + "Omit `language` to prefer active/workspace-matched servers then id order (multi-server workspaces name which answered). "
+        + "Use when you know a symbol's name (`grep` for text, `read` for body).",
+        """{"type":"object","properties":{"query":{"type":"string","description":"Symbol name or prefix."},"language":{"type":"string","description":"Optional server registry id (e.g. `csharp`, `typescript`)."}},"required":["query"],"additionalProperties":false}""")
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
     {
@@ -941,9 +937,7 @@ internal sealed class GotoDefinitionTool(LanguageSessionPool pool, Func<ToolOpti
         pool,
         options,
         "goto_definition",
-        "Find where the symbol at a file position is defined: `path:line:col` of its declaration. Name the identifier as it is written "
-        + "on that line (the column is found for you). Use it to learn what an unfamiliar call or type actually is; "
-        + "`find_references` is the opposite question (who uses it), `find_symbol` searches by name in one language.",
+        "Go to where the symbol at a file position is declared (`path:line:col`). Opposite of `find_references`; use `find_symbol` to search by name.",
         PositionSchema)
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
@@ -1013,11 +1007,8 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
         pool,
         options,
         "find_references",
-        "List every place the symbol at a file position is used — the uses and the declaration itself (`includeDeclaration: true` is what "
-        + "this tool sends) — one `path:line:col` per reference, sorted by file and line. Name the identifier "
-        + "as written on that line (the column is found for you). Use it before changing a signature or a contract to see who "
-        + "it breaks; `goto_definition` is the opposite question (where it is declared), and the answer is the server's own "
-        + "binding, not a same-name text match.",
+        "List all semantic uses of the symbol at a file position plus its declaration (`includeDeclaration: true`), as sorted `path:line:col`. "
+        + "Use before changing signatures/contracts; opposite of `goto_definition`.",
         PositionSchema)
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
@@ -1107,10 +1098,8 @@ internal sealed class HoverTool(LanguageSessionPool pool, Func<ToolOptions> opti
         pool,
         options,
         "hover",
-        "Show what the symbol at a file position is: its type or signature and any documentation the server has, as the editor's "
-        + "tooltip shows it. Name the identifier as written on that line (the column is found for you). Use it to learn a "
-        + "parameter's type or a method's contract without reading the declaration; `goto_definition` gives the place itself, "
-        + "`find_symbol` searches by name.",
+        "Show the language server's type, signature, and docs for the symbol at a file position (like editor tooltip) without reading the declaration. "
+        + "Use `goto_definition` for location, `find_symbol` by name.",
         PositionSchema)
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)

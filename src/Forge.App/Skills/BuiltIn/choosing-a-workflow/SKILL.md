@@ -1,10 +1,9 @@
 ---
 name: choosing-a-workflow
 description: >-
-  Use once per new task that may change code, tests, specs, or PRs to route it to exactly one workflow
-  (`brainstorming`, `hardening-tests`, `reviewing-a-pr`, `shipping-a-pr`) or to no route when nothing user-visible
-  changes. Skip for pure questions, read-only lookups, explanations, and greetings. Never use to execute work or
-  re-route active workflow work.
+  Use once per new task that may change code, tests, specs, or PRs to route to one workflow (`brainstorming`,
+  `hardening-tests`, `reviewing-a-pr`, `shipping-a-pr`) or no route if nothing user-visible changes. Skip for pure
+  questions, read-only lookups, explanations, or greetings; never re-route active workflow work.
 ---
 
 # Choosing a workflow
