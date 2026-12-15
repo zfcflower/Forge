@@ -91,7 +91,7 @@ public sealed class AgentDefaultsCardsTests : IDisposable
         row.Picker.ModelSearch = ReasoningModel;
         SharedUi.Settle(window);
         var option = row.Picker.Models.OfType<ComposerModelOption>().Single(candidate => candidate.Name == ReasoningModel);
-        option.SelectCommand.Execute(null);
+        option.SelectCommand.Execute(option);
         Assert.Equal(new AgentDefault(Provider, ReasoningModel, ThinkingEffort.Off), await selected);
 
         // The same panel carries the reasoning capsule: the steps are the model's own, and a step rewrites the entry.

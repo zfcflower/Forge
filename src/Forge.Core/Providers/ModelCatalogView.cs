@@ -88,6 +88,9 @@ public sealed class ModelCatalogView
     public static string? ProviderIdForPreset(string? presetId) =>
         string.IsNullOrWhiteSpace(presetId) ? null : PresetProviders.GetValueOrDefault(presetId);
 
+    /// <summary>The normalized model id the lookup compares on: a cache keys its rows by the same normalization the view matches them with.</summary>
+    public static string NormalizeModelId(string? modelId) => ModelIdRules.Normalize(modelId);
+
     /// <summary>The catalog entry for one model on one provider, or <c>null</c> when the catalog says nothing about it.</summary>
     /// <param name="presetId">The preset the provider was created from; a preset this build can map names the catalog provider.</param>
     /// <param name="providerId">The connected provider's own id; when it names a catalog provider, that entry is the drawer.</param>

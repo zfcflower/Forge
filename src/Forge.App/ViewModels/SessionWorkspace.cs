@@ -395,7 +395,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         this.instrumentSources = instrumentSourcesResolved;
         this.sessionComposer = sessionComposer;
         this.saveAsInstruction = saveAsInstruction;
-        Transcript = new TranscriptViewModel(collapseOlderTurns: false) { Workspace = session.WorkspacePath };
+        Transcript = new TranscriptViewModel(collapseOlderTurns: false)
+        {
+            Workspace = session.WorkspacePath,
+            MessageSource = TranscriptMessageSource.Create(store, SessionId),
+        };
         ComposerHistory = new ComposerHistoryViewModel(() => Transcript);
 
         // A failed turn that ran no tool is replayed through this session's own turn entry. The button itself lives on the
@@ -1268,7 +1272,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
             // The older page pairs its own rows inside the replay, before it joins the transcript: pairing through the
             // merged transcript could also stamp a run in progress.
-            var (older, _) = TranscriptReplay.ReplayPage(load);
+            var (older, _) = TranscriptReplay.ReplayPage(load, messageSource: Transcript.MessageSource);
             Transcript.PrependRounds(older);
             historyBeforeSeq = load.Page.Messages[0].Seq;
             historyTurnsBefore = load.Page.TurnsBefore;
@@ -1419,6 +1423,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return TokenUsage.Empty;
         }
 
+        transcript.MessageSource ??= TranscriptMessageSource.Create(store, sessionId);
         return TranscriptReplay.Apply(transcript, load.Page.Messages, load.Metrics);
     }
 
@@ -1655,11 +1660,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             if (dockedInsideWindow && subAgentById.TryAdd(row.AgentId, row))
             {
                 row.IsReadOnly = false;
+                row.Transcript.MessageSource = TranscriptMessageSource.Create(store, child.Id);
                 subAgents.Add(row);
                 docked = true;
             }
             else
             {
+                row.Transcript.MessageSource = TranscriptMessageSource.Create(store, child.Id);
                 finished.Add(row);
             }
 
@@ -3432,7 +3439,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 // running (see TrackTool: the session's own agent needs a turn, a live child does not). A call the policy asked
                 // about wears the waiting mark instead and gets its live state on AgentToolRunning, so a stop is only offered
                 // once there is something to stop. The session clock reads the tail, so nothing is dispatched here.
-                if (Card(started.AgentId)?.AddTool(started.Call, at) is { } row)
+                if (Card(started.AgentId)?.AddTool(started.Call, at, started.MessageSeq) is { } row)
                 {
                     if (started.AwaitingApproval)
                     {
@@ -3474,6 +3481,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 break;
             case AgentToolResultAmended amended:
                 Card(amended.AgentId)?.AmendTool(amended.Call, amended.Result);
+                break;
+            case AgentAssistantPersisted assistantPersisted:
+                Card(assistantPersisted.AgentId)?.AttachAssistantPersisted(assistantPersisted.Seq, assistantPersisted.ThinkingBlocks);
+                break;
+            case AgentToolPersisted toolPersisted:
+                Card(toolPersisted.AgentId)?.AttachToolPersisted(toolPersisted.CallId, toolPersisted.Seq);
                 break;
             case AgentToolFinished finishedTool:
                 FinishTool(finishedTool.AgentId, finishedTool.Call.Id);
@@ -4306,6 +4319,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         };
         // The task is a user message - Core persists it as one, so a replayed tab draws it - and the live tab draws it
         // here too: one transcript, the same rows live as replayed.
+        agent.Transcript.MessageSource = TranscriptMessageSource.Create(store, started.ChildSessionId);
         agent.Transcript.AddUserMessage(started.Task, started.At);
         subAgentById[started.ChildId] = agent;
         subAgents.Add(agent);
@@ -4329,6 +4343,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     {
         resumed.IsReadOnly = false;
         resumed.MarkResumed();
+        resumed.Transcript.MessageSource ??= TranscriptMessageSource.Create(store, resumed.ChildSessionId);
         // The new run was started with its own step (a resumed child may have been handed a different one): the rounds it
         // begins from here name what this run actually runs with.
         resumed.Thinking = started.Thinking;

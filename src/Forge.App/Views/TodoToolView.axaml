@@ -5,6 +5,9 @@
              xmlns:loc="using:Forge.App.Localization"
              x:Class="Forge.App.Views.TodoToolView"
              x:DataType="vm:TodoListViewModel">
+  <UserControl.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
+  </UserControl.Styles>
   <UserControl.Resources>
     <!-- 待办的状态标记、排条目的用户标记与折叠箭头都是 Resources/Icons.axaml 里的图标,本视图不再有几何定义。 -->
 

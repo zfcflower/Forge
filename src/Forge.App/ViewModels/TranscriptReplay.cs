@@ -176,9 +176,12 @@ internal static class TranscriptReplay
     /// Replays a page into a transcript of its own, numbered from the rounds that precede it: the caller either takes it as the
     /// first content of a tab or prepends it in front of what is already on screen.
     /// </summary>
-    public static (TranscriptViewModel Page, TokenUsage Usage) ReplayPage(Load load, bool collapseOlderTurns = false)
+    public static (TranscriptViewModel Page, TokenUsage Usage) ReplayPage(
+        Load load,
+        bool collapseOlderTurns = false,
+        TranscriptMessageSource? messageSource = null)
     {
-        var transcript = new TranscriptViewModel(collapseOlderTurns);
+        var transcript = new TranscriptViewModel(collapseOlderTurns) { MessageSource = messageSource };
         transcript.SeedRoundCounter(load.Page.TurnsBefore);
         var usage = Apply(transcript, load.Page.Messages, load.Metrics);
         return (transcript, usage);
@@ -420,6 +423,7 @@ internal static class TranscriptReplay
                 // starts where the block before it ended - the previous message, or the piece of this one that preceded it -
                 // and the block after it closes it, so the segment spans the interval the store can actually witness.
                 var from = previousAt;
+                var thinkingBlock = 0;
                 foreach (var block in message.Content)
                 {
                     switch (block)
@@ -428,10 +432,10 @@ internal static class TranscriptReplay
                             card.AppendText(piece.Text, stored.At);
                             break;
                         case ThinkingBlock thinking when thinking.Text.Length > 0:
-                            card.AppendThinking(thinking.Text, from);
+                            card.AppendThinkingStored(thinking.Text, from, stored.Seq, thinkingBlock++);
                             break;
                         case ToolCallBlock call:
-                            card.AddTool(new ToolCall(call.Id, call.Name, call.ArgumentsJson), stored.At);
+                            card.AddTool(new ToolCall(call.Id, call.Name, call.ArgumentsJson), stored.At, stored.Seq);
                             break;
                     }
 
@@ -453,7 +457,8 @@ internal static class TranscriptReplay
                         target.CompleteTool(
                             new ToolCall(result.CallId, string.Empty, string.Empty),
                             new ToolResult(result.Blocks, result.IsError),
-                            stored.At);
+                            stored.At,
+                            stored.Seq);
                     }
                 }
 

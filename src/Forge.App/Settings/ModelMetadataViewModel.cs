@@ -204,7 +204,7 @@ internal sealed class ModelMetadataViewModel : NotifyingObject, IDisposable
         var report = services.Cache.Get(providerId, model);
         // The same identity a session would resolve with (preset, then the provider's own name), so the preview shows
         // the drawer the user's provider opens rather than some global entry for the model id.
-        var snapshot = services.ModelCatalog.View.Lookup(
+        var snapshot = services.ModelCatalog.Lookup(
             provider.Definition.PresetId,
             provider.Definition.Id,
             provider.Definition.DisplayName,

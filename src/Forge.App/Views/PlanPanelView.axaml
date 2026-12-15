@@ -11,6 +11,7 @@
   <UserControl.Styles>
     <!-- Markdown presentation is shared with the diff preview; this control only adds the panel's own frame. -->
     <StyleInclude Source="avares://Forge.App/Resources/MarkdownStyles.axaml" />
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
 
     <!-- The card's frame (radius, one shadow, 1 px rule) is the shell's; the grid behind it takes the click that dismisses
          the panel and does not dim what is behind it. -->

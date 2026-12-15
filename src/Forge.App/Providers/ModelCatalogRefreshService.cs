@@ -142,12 +142,12 @@ internal sealed class ModelCatalogRefreshService : IDisposable
                 return Finish(new ModelCatalogRefreshResult(ModelCatalogRefreshOutcome.Skipped));
             }
 
-            var current = providers.ModelCatalog.View.Snapshot;
+            var current = providers.ModelCatalog.Stamp;
             var sourceUrl = providers.Catalog.ModelCatalogSourceUrl;
             var now = time.GetUtcNow();
             // A validator belongs to the source that issued it: after the address changed, the old ETag must not travel to
             // the new host (a 304 for a validator it never issued would pin the app to the old source's data forever).
-            var etag = current is not null && string.Equals(current.SourceUrl, sourceUrl, StringComparison.Ordinal)
+            var etag = current.FetchedAt != DateTimeOffset.MinValue && string.Equals(current.SourceUrl, sourceUrl, StringComparison.Ordinal)
                 ? current.ETag
                 : null;
             var fetched = await ModelCatalogFetcher.FetchAsync(http, sourceUrl, etag, now, ct: ct).ConfigureAwait(false);
@@ -162,22 +162,22 @@ internal sealed class ModelCatalogRefreshService : IDisposable
                     providers.ModelCatalog.Apply(snapshot);
                     break;
 
-                case ModelCatalogFetchStatus.NotModified when current is { } unchanged:
+                case ModelCatalogFetchStatus.NotModified when current.FetchedAt != DateTimeOffset.MinValue:
                     // Nothing new, but the source was asked: record the check so "today's catalog is here" stays true.
-                    providers.ModelCatalog.Apply(unchanged with { CheckedAt = now });
+                    providers.ModelCatalog.MarkChecked(now);
                     break;
             }
 
             var updated = fetched.Status == ModelCatalogFetchStatus.Updated;
-            var view = providers.ModelCatalog.View;
+            var catalog = providers.ModelCatalog;
             var lists = mode == ModelCatalogRefreshMode.Startup
                 ? (Refreshed: 0, Problems: (IReadOnlyList<string>)Array.Empty<string>())
                 : await RefreshProviderListsAsync(ct).ConfigureAwait(false);
 
             return Finish(new ModelCatalogRefreshResult(
                 updated ? ModelCatalogRefreshOutcome.Updated : ModelCatalogRefreshOutcome.NotModified,
-                view.ProviderCount,
-                view.ModelCount,
+                catalog.ProviderCount,
+                catalog.ModelCount,
                 lists.Refreshed,
                 ProviderProblems: lists.Problems));
         }

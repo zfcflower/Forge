@@ -6,7 +6,9 @@ using System.Text;
 using System.Text.Json;
 using Forge.App.Agents;
 using Forge.App.Localization;
+using Forge.App.Logging;
 using Forge.Core.Storage;
+using ZLogger;
 
 namespace Forge.App.ViewModels;
 
@@ -103,7 +105,7 @@ internal sealed class TurnStepViewModel : ObservableObject
     public TurnStepViewModel(int index, TurnThinkingViewModel thinking, DateTimeOffset startedAt)
         : this(index, TurnStepKind.Thinking, string.Empty, string.Empty, startedAt) => Thinking = thinking;
 
-    /// <summary>A tool call: the row keeps arguments, result and live tail, so the drawer has nothing of its own to store.</summary>
+    /// <summary>A tool call: the row keeps its facts and live tail; the drawer reads dropped text back from the store.</summary>
     public TurnStepViewModel(int index, ToolRowViewModel tool, DateTimeOffset startedAt)
         : this(index, TurnStepKind.Tool, tool.Name, tool.CallId, startedAt) => Tool = tool;
 
@@ -925,7 +927,11 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         ? tool.IsRunning ? tool.LiveOutputText : tool.OutputBody
         : string.Empty;
 
-    public bool HasOutput => OutputText.Length > 0;
+    /// <summary>Whether the output section exists: a fact from the result, so the section stays put while its text is read back
+    /// from the store; a running call asks whether a tail has streamed yet.</summary>
+    public bool HasOutput => Selected?.Tool is { } tool
+        ? tool.IsRunning ? tool.LiveOutputText.Length > 0 : tool.HasOutputBody
+        : false;
 
     /// <summary>The connection failed or was refused: the output block wears the danger edge.</summary>
     public bool IsFailedStep => Selected is { IsError: true };
@@ -1018,6 +1024,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
 
         slotFirst = Math.Clamp(firstStep, 0, Math.Max(0, steps.Count - 1));
         slotCount = Math.Clamp(count, 1, Math.Max(1, steps.Count - slotFirst));
+        LeaveSelection();
         selected = steps[slotFirst];
         showingCluster = slotCount > 1;
         FillCluster();
@@ -1026,14 +1033,17 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         // reader never has to find two of them or guess which one a second click belongs to.
         Card.Owner?.CloseDrawers(except: this);
         RaiseDrawer();
+        StartTextLoad();
     }
 
     /// <summary>Opens one child of the open cluster in the same drawer; the cluster stays the way back.</summary>
     internal void OpenChild(TurnStepViewModel step)
     {
+        LeaveSelection();
         selected = step;
         showingCluster = false;
         RaiseDrawer();
+        StartTextLoad();
     }
 
     /// <summary>Returns from a cluster child to its list.</summary>
@@ -1041,6 +1051,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     {
         if (slotCount > 1 && slotFirst < steps.Count)
         {
+            LeaveSelection();
             selected = steps[slotFirst];
             showingCluster = true;
             FillCluster();
@@ -1051,6 +1062,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
 
     internal void Close()
     {
+        LeaveSelection();
         selected = null;
         slotCount = 0;
         showingCluster = false;
@@ -1090,28 +1102,184 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     /// </summary>
     private ToolRowViewModel? hooked;
 
+    /// <summary>The thinking stretch of the selection, hooked like the tool so a streamed stretch's text being dropped after the
+    /// message persisted starts a stored read instead of leaving the drawer blank.</summary>
+    private TurnThinkingViewModel? hookedThinking;
+
+    /// <summary>The row whose stored text the drawer asked for (loading or settled); a selection change resets it.</summary>
+    private TurnStepViewModel? textLoadAttempted;
+    private CancellationTokenSource? textLoad;
+    private int textLoadVersion;
+    private bool leavingSelection;
+
+    /// <summary>The store read the open drawer started, for a caller that must await its text (a live card's test); null
+    /// when the selection started none.</summary>
+    internal Task? TextLoad { get; private set; }
+
     private void HookSelectedTool()
     {
         var tool = selected?.Tool;
         if (ReferenceEquals(tool, hooked))
         {
+            // The thinking side is hooked below; the tool side has nothing to do when the row did not move.
+        }
+        else
+        {
+            if (hooked is { } previous)
+            {
+                previous.PropertyChanged -= OnSelectedToolChanged;
+            }
+
+            hooked = tool;
+            if (tool is not null)
+            {
+                tool.PropertyChanged += OnSelectedToolChanged;
+            }
+        }
+
+        var thinking = selected?.Thinking;
+        if (ReferenceEquals(thinking, hookedThinking))
+        {
             return;
         }
 
-        if (hooked is { } previous)
+        if (hookedThinking is { } previousThinking)
         {
-            previous.PropertyChanged -= OnSelectedToolChanged;
+            previousThinking.PropertyChanged -= OnSelectedThinkingChanged;
         }
 
-        hooked = tool;
-        if (tool is not null)
+        hookedThinking = thinking;
+        if (thinking is not null)
         {
-            tool.PropertyChanged += OnSelectedToolChanged;
+            thinking.PropertyChanged += OnSelectedThinkingChanged;
+        }
+    }
+
+    private void OnSelectedThinkingChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (leavingSelection)
+        {
+            return;
+        }
+
+        if (string.Equals(e.PropertyName, nameof(TurnThinkingViewModel.Text), StringComparison.Ordinal))
+        {
+            StartTextLoad();
+        }
+    }
+
+    /// <summary>
+    /// Releases the previous selection's loaded text and cancels its store read before <see cref="selected"/> moves (or the
+    /// drawer closes): the drawer keeps only one step's text, and what the drawer was showing must go with the selection.
+    /// </summary>
+    private void LeaveSelection()
+    {
+        leavingSelection = true;
+        try
+        {
+            CancelTextLoad();
+            if (selected is { } previous)
+            {
+                previous.Tool?.ReleaseDrawerText();
+                previous.Thinking?.ReleaseDrawerText();
+            }
+
+            textLoadAttempted = null;
+            TextLoad = null;
+            drawnArguments = default;
+            drawnArgumentsSource = string.Empty;
+        }
+        finally
+        {
+            leavingSelection = false;
+        }
+    }
+
+    private void CancelTextLoad()
+    {
+        var running = textLoad;
+        textLoad = null;
+        textLoadVersion++;
+        running?.Cancel();
+    }
+
+    /// <summary>
+    /// Starts reading the selected step's dropped text from the session store, once per selection (a failed or empty read is
+    /// not retried until the selection changes). A streaming live stretch has its text inline and starts none until the
+    /// message persists and the text is dropped.
+    /// </summary>
+    private void StartTextLoad()
+    {
+        if (leavingSelection || IsCluster || selected is not { } step || textLoad is not null || ReferenceEquals(textLoadAttempted, step))
+        {
+            return;
+        }
+
+        var tool = step.Tool;
+        var thinking = step.Thinking;
+        var needsTool = tool is { NeedsDrawerText: true };
+        var needsThinking = thinking is { NeedsDrawerText: true };
+        if (!needsTool && !needsThinking)
+        {
+            return;
+        }
+
+        textLoadAttempted = step;
+        var cts = new CancellationTokenSource();
+        textLoad = cts;
+        var version = ++textLoadVersion;
+        TextLoad = RunTextLoadAsync(tool, thinking, needsTool, needsThinking, cts, version);
+    }
+
+    private async Task RunTextLoadAsync(
+        ToolRowViewModel? tool,
+        TurnThinkingViewModel? thinking,
+        bool needsTool,
+        bool needsThinking,
+        CancellationTokenSource cts,
+        int version)
+    {
+        try
+        {
+            if (needsTool && tool is not null)
+            {
+                await tool.LoadDrawerTextAsync(cts.Token).ConfigureAwait(true);
+            }
+
+            if (needsThinking && thinking is not null)
+            {
+                await thinking.LoadDrawerTextAsync(cts.Token).ConfigureAwait(true);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException
+            or ObjectDisposedException or InvalidDataException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            if (version == textLoadVersion)
+            {
+                AppLogs.Session.ZLogWarning($"drawer text read failed: {exception.GetType().Name}: {exception.Message}");
+            }
+        }
+        finally
+        {
+            cts.Dispose();
+            if (version == textLoadVersion)
+            {
+                textLoad = null;
+                RaiseDrawer();
+            }
         }
     }
 
     private void OnSelectedToolChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (leavingSelection)
+        {
+            return;
+        }
+
         if (string.Equals(e.PropertyName, nameof(ToolRowViewModel.LiveOutputText), StringComparison.Ordinal))
         {
             OnPropertyChanged(nameof(OutputText));
@@ -1125,6 +1293,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
             return;
         }
 
+        StartTextLoad();
         RaiseDrawer();
     }
 

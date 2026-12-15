@@ -106,12 +106,16 @@ internal sealed class FileIndex
             return;
         }
 
+        // A leaf keeps the listed path string itself (already held by the files list) instead of a re-joined copy: the walk,
+        // git ls-files and the artifact list all hand '/'-separated relative paths without empty segments.
+        var leafReusesPath = !path.Contains("//", StringComparison.Ordinal)
+            && !path.StartsWith('/') && !path.EndsWith('/');
         var directory = string.Empty;
         for (var i = 0; i < segments.Length; i++)
         {
             var isLeaf = i == segments.Length - 1;
             var name = segments[i];
-            var entryPath = directory.Length == 0 ? name : directory + "/" + name;
+            var entryPath = isLeaf && leafReusesPath ? path : directory.Length == 0 ? name : directory + "/" + name;
             if (!byDirectory.TryGetValue(directory, out var children))
             {
                 children = [];

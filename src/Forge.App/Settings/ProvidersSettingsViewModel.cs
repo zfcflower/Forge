@@ -149,14 +149,14 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
     {
         get
         {
-            if (services.ModelCatalog.View.FetchedAt is not { } fetched)
+            if (services.ModelCatalog.FetchedAt is not { } fetched)
             {
                 return ModelCatalogStrings.ModelCatalogNever;
             }
 
             var text = ModelCatalogStrings.UpdatedAt(fetched);
-            var view = services.ModelCatalog.View;
-            return view.ModelCount == 0 ? text : text + " · " + ModelCatalogStrings.Counts(view.ProviderCount, view.ModelCount);
+            var catalog = services.ModelCatalog;
+            return catalog.ModelCount == 0 ? text : text + " · " + ModelCatalogStrings.Counts(catalog.ProviderCount, catalog.ModelCount);
         }
     }
 

@@ -53,6 +53,10 @@ internal partial class MenuRow : Border
     [GeneratedStyledProperty]
     public partial ICommand? Command { get; set; }
 
+    /// <summary>The value handed to <see cref="Command"/> when the row runs; a list of shared per-instance commands passes its row here.</summary>
+    [GeneratedStyledProperty]
+    public partial object? CommandParameter { get; set; }
+
     public bool IsAvailable
     {
         get => GetValue(IsAvailableProperty);
@@ -75,9 +79,10 @@ internal partial class MenuRow : Border
             return;
         }
 
-        if (Command is { } command && command.CanExecute(null))
+        var parameter = CommandParameter;
+        if (Command is { } command && command.CanExecute(parameter))
         {
-            command.Execute(null);
+            command.Execute(parameter);
         }
 
         RaiseEvent(new RoutedEventArgs(ClickEvent, this));

@@ -143,6 +143,7 @@
                     <Grid ColumnDefinitions="*,Auto,Auto">
                       <views:MenuRow Classes="menu-plain"
                                      Command="{Binding SelectCommand}"
+                                     CommandParameter="{Binding}"
                                      AutomationProperties.Name="{Binding Label}">
                         <StackPanel Spacing="1">
                           <TextBlock Classes="menu-label"
@@ -156,6 +157,7 @@
                       <views:MenuRow Grid.Column="1"
                                      Classes="menu-icon-action"
                                      Command="{Binding TogglePinCommand}"
+                                     CommandParameter="{Binding}"
                                      AutomationProperties.Name="{Binding [session.composer.pin], Source={x:Static loc:Loc.Instance}}"
                                      ToolTip.Tip="{Binding [session.composer.pin], Source={x:Static loc:Loc.Instance}}">
                         <Panel>

@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.VisualTree;
+using Forge.App.Resources;
 
 namespace Forge.App.Views;
 
@@ -28,6 +29,7 @@ internal sealed class TranscriptListView : Decorator
 
     public TranscriptListView()
     {
+        Styles.Add(new TranscriptStyles());
         panel = new TranscriptPanel();
         scroller = new ScrollViewer
         {

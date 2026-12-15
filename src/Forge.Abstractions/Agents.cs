@@ -25,7 +25,14 @@ public sealed record AgentThinkingDelta(string AgentId, string Text) : AgentEven
 /// user. <see cref="AwaitingApproval"/> says which half it is in; a call that had to ask carries <see cref="AgentToolRunning"/>
 /// once the gate lets it through.
 /// </summary>
-public sealed record AgentToolStarted(string AgentId, ToolCall Call, bool AwaitingApproval = false) : AgentEvent(AgentId);
+public sealed record AgentToolStarted(string AgentId, ToolCall Call, bool AwaitingApproval = false) : AgentEvent(AgentId)
+{
+    /// <summary>
+    /// The seq the assistant message carrying this call's block was stored under (0 when the host has no store): the
+    /// transcript row binds its arguments to it instead of keeping the arguments text.
+    /// </summary>
+    public long MessageSeq { get; init; }
+}
 
 /// <summary>
 /// The approval gate let a call through and it is about to be invoked. Emitted only for a call that started with
@@ -34,6 +41,21 @@ public sealed record AgentToolStarted(string AgentId, ToolCall Call, bool Awaiti
 public sealed record AgentToolRunning(string AgentId, ToolCall Call) : AgentEvent(AgentId);
 
 public sealed record AgentToolFinished(string AgentId, ToolCall Call, ToolResult Result) : AgentEvent(AgentId);
+
+/// <summary>
+/// The assistant message of one model response was persisted under <paramref name="Seq"/>; emitted before any call the
+/// message carries starts, and not at all when the host has no store. <paramref name="ThinkingBlocks"/> is the number of
+/// non-empty reasoning blocks the stored message holds, in order: a live reasoning row binds its stored position by it so
+/// the transcript can drop the reasoning text and read it back from the store.
+/// </summary>
+public sealed record AgentAssistantPersisted(string AgentId, long Seq, int ThinkingBlocks) : AgentEvent(AgentId);
+
+/// <summary>
+/// One call's result was stored in the turn's <c>tool</c> message under <paramref name="Seq"/> (emitted once per result
+/// block after that message is written; nothing is emitted when the host has no store). The call row binds its result
+/// text to the seq and stops keeping it - the drawer reads the text back from the store on demand.
+/// </summary>
+public sealed record AgentToolPersisted(string AgentId, string CallId, long Seq) : AgentEvent(AgentId);
 
 /// <summary>
 /// The harness appended a note to a result <see cref="AgentToolFinished"/> already reported (the loop's no-progress nudge):
