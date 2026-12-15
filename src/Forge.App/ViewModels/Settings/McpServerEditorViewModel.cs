@@ -420,7 +420,7 @@ internal sealed class McpServerEditorViewModel : NotifyingObject
 
     private void SetSaveToProject(bool value)
     {
-        if (Set(ref saveToProject, value))
+        if (Set(ref saveToProject, value, nameof(SaveToProject)))
         {
             OnPropertyChanged(nameof(SaveToGlobal));
             OnPropertyChanged(nameof(TargetPath));

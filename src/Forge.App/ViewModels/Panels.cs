@@ -3115,9 +3115,6 @@ internal sealed class ReviewEntryViewModel : ObservableObject
 
     public AsyncRelayCommand AnswerCommand { get; }
 
-    /// <summary>Sets the tick without telling the panel (a bulk selection); the panel notifies once.</summary>
-    internal void SetSelected(bool value) => Set(ref isSelected, value);
-
     /// <summary>Numbers a draft inside its file: "1.", "2.", ...; other rows ignore it.</summary>
     internal void SetOrdinal(int value)
     {

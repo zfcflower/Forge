@@ -27,7 +27,7 @@ Forge 的 Native AOT 桌面主程序(Avalonia 12.2.x,仅桌面)。承载组合�
 
 ## 边界
 
-- **AOT 的具体形态。** `IsAotCompatible` + `PublishAot`;只用源生成 JSON(`PreferencesJsonContext`、`ProvidersJsonContext`、`WorkbenchJsonContext` 等);手写 `INotifyPropertyChanged` + `ICommand`。setter 还要通知派生属性(如 `X` 之于 `HasX`)时用 `ViewModels/NotifyingObject.SetAndNotify`:零分配(`nameof` 常量走 `ObservableObject` 的 args 缓存),不写回 `if (Set(...)) OnPropertyChanged(nameof(...))` 的旧形态。
+- **AOT 的具体形态。** `IsAotCompatible` + `PublishAot`;只用源生成 JSON(`PreferencesJsonContext`、`ProvidersJsonContext`、`WorkbenchJsonContext` 等);手写 `INotifyPropertyChanged` + `ICommand`。setter 还要通知派生属性(如 `X` 之于 `HasX`)时用 `ViewModels/NotifyingObject.SetAndNotify`:零分配(`nameof` 常量走 `ObservableObject` 的 args 缓存),不写回 `if (Set(...)) OnPropertyChanged(nameof(...))` 的旧形态。**变更名就是属性名**:`Set(ref field, value)` 的名字来自 `[CallerMemberName]`,写在 setter 之外(方法、批量路径)必须显式给 `nameof(属性)`,否则抬出去的是方法名——绑定与只认该名字的监听者都收不到;确实要静默的批量路径(离 UI 线程重建行、只改字典的状态)在注释里写明不抬通知,并显式抬它真正改变的那个派生属性。
 - **存储与 Git 只经接口组合**:`ISessionStore`/`ISessionCatalog`/`IProjectRegistry`/`ITodoStore`/`IUiStateStore`/`ITurnCheckpointStore`、`GitCli`、`WorktreeManager`、`SpecGraph`、`ReviewStore`。审批数据库只读:哈希经 `plugins.status` 取,状态面用只读连接数 `plugin_approval` 的行数,进程里不持有可写审批连接、不建表、不迁移;文件不存在(不打开、不创建 `-wal`/`-shm`)或没有该表时返回 0,其余错误上抛,`extensions` 页底那块审批记录显示“不可读”——损坏或锁住的库不显示成“没有插件”。
 - **UI 线程不碰存储。** Microsoft.Data.Sqlite 的 `*Async` 是同步执行的,所以存储调用(含归档、重命名、`ui_state` 写入、TODO 增删)一律经后台助手;唯一的例外是退出时最后一次布局保存在后台执行,UI 线程最多等 3 秒(超时只记日志)。
 - **工作台布局自写**(`Workbench/`),不用停靠框架。
