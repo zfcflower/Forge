@@ -131,6 +131,9 @@ internal static class SettingsSectionIds
     /// <summary>Sub-agent limits (wave W1).</summary>
     public const string Agents = "agents";
 
+    /// <summary>The Antigravity delegation: the default model a delegated task runs on.</summary>
+    public const string Antigravity = "antigravity";
+
     /// <summary>Idle-workspace archiving (wave W1).</summary>
     public const string IdleArchive = "idle-archive";
 
@@ -177,6 +180,9 @@ internal static class SettingsSectionIds
     public const int PromptsOrder = 130;
 
     public const int AgentsOrder = 120;
+
+    /// <summary>Right after the sub-agent limits: both describe the agents a session may hand work to.</summary>
+    public const int AntigravityOrder = 125;
     public const int PaletteOrder = 380;
     public const int ProjectsOrder = 510;
     public const int IdleArchiveOrder = 570;

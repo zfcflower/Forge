@@ -1,0 +1,65 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Forge.App.Localization"
+             xmlns:settings="using:Forge.App.Settings"
+             x:Class="Forge.App.Views.AntigravitySettingsSectionView"
+             x:DataType="settings:AntigravitySettingsSectionViewModel">
+  <!-- The `antigravity` section body: the model a delegated task runs on when the caller names none, and the CLI it runs on.
+       The list is the installed CLI's own and is read when the page opens; a machine without it gets one explanation instead
+       of an empty picker. -->
+  <StackPanel Spacing="6">
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               IsVisible="{Binding !IsInstalled}"
+               Text="{Binding [antigravity.missing], Source={x:Static loc:Loc.Instance}}" />
+    <StackPanel Spacing="6" IsVisible="{Binding IsInstalled}">
+      <Grid ColumnDefinitions="180,*" Margin="0,3,0,3">
+        <TextBlock Classes="label"
+                   VerticalAlignment="Center"
+                   Text="{Binding [antigravity.model], Source={x:Static loc:Loc.Instance}}" />
+        <ComboBox Grid.Column="1"
+                  MinWidth="260"
+                  ItemsSource="{Binding Models}"
+                  SelectedItem="{Binding SelectedModel, Mode=TwoWay}"
+                  AutomationProperties.AutomationId="antigravity-model"
+                  AutomationProperties.Name="{Binding [antigravity.model], Source={x:Static loc:Loc.Instance}}">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="settings:AntigravityModelOption">
+              <TextBlock Text="{Binding Label}" />
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+      </Grid>
+      <TextBlock Classes="caption"
+                 TextWrapping="Wrap"
+                 Text="{Binding [antigravity.modelHint], Source={x:Static loc:Loc.Instance}}" />
+      <StackPanel Orientation="Horizontal" Spacing="10">
+        <Button Classes="link"
+                Content="{Binding [antigravity.reload], Source={x:Static loc:Loc.Instance}}"
+                Command="{Binding ReloadCommand}"
+                IsEnabled="{Binding !IsLoading}"
+                AutomationProperties.AutomationId="antigravity-reload" />
+        <TextBlock Classes="caption"
+                   VerticalAlignment="Center"
+                   IsVisible="{Binding IsLoading}"
+                   Text="{Binding [antigravity.loading], Source={x:Static loc:Loc.Instance}}" />
+        <TextBlock Classes="caption"
+                   VerticalAlignment="Center"
+                   IsVisible="{Binding HasProblem}"
+                   Text="{Binding [antigravity.loadFailed], Source={x:Static loc:Loc.Instance}}" />
+      </StackPanel>
+      <Grid ColumnDefinitions="180,*" Margin="0,6,0,3">
+        <TextBlock Classes="label"
+                   VerticalAlignment="Center"
+                   Text="{Binding [antigravity.path], Source={x:Static loc:Loc.Instance}}" />
+        <SelectableTextBlock Grid.Column="1"
+                             Classes="mono"
+                             TextWrapping="Wrap"
+                             Text="{Binding Executable}" />
+      </Grid>
+      <TextBlock Classes="caption"
+                 TextWrapping="Wrap"
+                 Text="{Binding [antigravity.pathHint], Source={x:Static loc:Loc.Instance}}" />
+    </StackPanel>
+  </StackPanel>
+</UserControl>

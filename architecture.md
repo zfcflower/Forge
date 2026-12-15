@@ -17,7 +17,7 @@ depends-on: [forge-goal]
 | 项目 | 职责 |
 |---|---|
 | `Forge.Abstractions` | 主程序内部共享契约(工具、审批、存储、提示词、Agent 事件),以及**全产品唯一一套日志实现**(`ForgeLog` 门面 + `ForgeLogStart` 写入器);零项目依赖,但带 `Microsoft.Extensions.Logging` + `ZLogger` |
-| `Forge.IO` | 文件与进程原语 + Agent 的十个 `ITool`(`read`/`write`/`edit`/`ls`/`find`/`grep`/`copy`/`move`/`delete`/`shell`);只依赖 BCL 与 `Abstractions` |
+| `Forge.IO` | 文件与进程原语 + Agent 的十个文件/搜索/shell `ITool`,以及 Antigravity 的 ACP 委托通道与 `antigravity` 工具(内化自 CodeAlta,BSD-2);只依赖 BCL 与 `Abstractions` |
 | `Forge.Ipc` | 命名管道 + 4 字节长度前缀 MessagePack 帧的传输、帧编解码、请求关联、协议版本;AOT 兼容 |
 | `Forge.Ipc.Protocol` | 宿主内部各操作的类型化负载(插件执行、Worker、`host.tool_call`、终端);依赖 `Ipc`、`Plugin.Sdk`,不属插件 SDK |
 | `Forge.Plugin.Sdk` | 供插件源码引用的稳定 SDK 与契约,独立版本化,不依赖 Core |

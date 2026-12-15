@@ -22,6 +22,14 @@ internal sealed class OutsideDirectoryGrants
     /// </summary>
     public static IReadOnlyList<string>? Offer(ApprovalRequest request)
     {
+        // An Antigravity action is another agent's tool call, and the places it names do not bound what it does: one command
+        // can write anywhere it likes. A directory allowed here would then answer every later action in it without a card, so
+        // these cards keep asking and never hand out a grant (see the channel's scope judgement for why the boundary still holds).
+        if (request.ToolName == ExternalAgentToolNames.Antigravity)
+        {
+            return null;
+        }
+
         // A shell line names places in its text, so the directories it names are what a later call of the session has to stay
         // inside - except for the shapes whose behaviour is another text's (a one-file C# app, an interpreter's payload, a
         // script file, a redirection): a directory allowed for a name in the line must never answer what that text does.

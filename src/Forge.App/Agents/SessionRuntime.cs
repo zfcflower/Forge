@@ -12,6 +12,7 @@ using Forge.Core.Storage;
 using Forge.Core.Tools;
 using Forge.HostClient;
 using Forge.IO;
+using Forge.IO.Antigravity;
 using Forge.Mcp;
 using Forge.Workspace;
 using Forge.App.Logging;
@@ -106,6 +107,13 @@ internal sealed record AgentRuntimeServices(
     /// <c>AgentHostOptions.SubAgentCheckpoint</c>), so background <c>Worker</c> edits stay in their parent's commit scope.
     /// Null skips child checkpointing.</summary>
     public Forge.Core.Agents.ISubAgentCheckpoint? SubAgentCheckpoint { get; set; }
+
+    /// <summary>
+    /// The Antigravity delegation (its installation, process runner and settings default), when this machine has the
+    /// official <c>agy</c> CLI. Null = the tool is not offered and not listed: a tool that could only answer "not installed"
+    /// costs its definition in every request's cached prefix.
+    /// </summary>
+    public AntigravityServices? Antigravity { get; set; }
 
     /// <summary>
     /// Whether completing a checklist step that changed code needs an approving review (<c>preferences.stepReviewRequired</c>),
@@ -448,6 +456,12 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     private SessionApprovalHandler? approvalHandler;
     private SessionQuestionHandler? questionHandler;
     private AgentHost? builtHost;
+
+    /// <summary>
+    /// This session's Antigravity conversation, built on the first host that offers the tool and released with the session.
+    /// It lives outside the host on purpose: a rebuilt host (prompt reload) must keep the conversation and its cache.
+    /// </summary>
+    private AntigravityChannel? antigravityChannel;
     private ExtensionHostClient? listenedClient;
 
     /// <summary>
@@ -2981,6 +2995,20 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             conditional.AddRange(web);
         }
 
+        if (services.Antigravity is { } antigravity)
+        {
+            // One channel per session: created on the first host that offers the tool, kept across host rebuilds, and
+            // released with the session. Its process starts on the first delegation, not here.
+            if (antigravityChannel is not { } channel)
+            {
+                channel = antigravity.CreateChannel(Session.WorkspacePath);
+                channel.QuotaChanged += OnAntigravityQuotaChanged;
+                antigravityChannel = channel;
+            }
+
+            conditional.Add(new AntigravityTool(channel, Policy, approvalHandler, antigravity.Defaults));
+        }
+
         // A plugin tool never shadows a tool the product owns: the names above win, as they did when plugins came first in
         // one list and the later duplicate replaced the earlier.
         var tools = new List<ITool>(fixedTools.Count + conditional.Count + plugins.Count + 8);
@@ -3289,6 +3317,17 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     internal ExternalTools BuildTools() => CollectExternalTools();
 
     /// <summary>
+    /// This session's Antigravity conversation, or null before a host offered the tool. The resource window reads its last
+    /// quota reading; the conversation itself is used only by the tool.
+    /// </summary>
+    internal AntigravityChannel? AntigravityChannel => antigravityChannel;
+
+    /// <summary>Raised on a background thread when a new Antigravity quota reading lands.</summary>
+    public event Action? AntigravityQuotaChanged;
+
+    private void OnAntigravityQuotaChanged() => AntigravityQuotaChanged?.Invoke();
+
+    /// <summary>
     /// The host's currently published tool registry: a new instance exactly when a new tool set was published, so its identity
     /// can be compared across turns to prove that the prompt cache was (or was not) invalidated. Null before the first turn.
     /// </summary>
@@ -3311,6 +3350,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         string[] aliases;
         AgentHost? hostToRelease;
         AgentHost? builtToRelease;
+        AntigravityChannel? antigravityToRelease;
         // A spawned child outlives the turn that started it, so dropping the host is not enough to end it: it is asked to
         // stop here, before the store and the tool router this runtime shares are released under it.
         if (CloseBackgroundChildren("the session is closing") > 0)
@@ -3336,6 +3376,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             questionHandler = null;
             client = listenedClient;
             listenedClient = null;
+            antigravityToRelease = antigravityChannel;
+            antigravityChannel = null;
         }
 
         if (services.CompactionChanges is { } changes)
@@ -3364,6 +3406,14 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // and only then hands its gate over. Both fields usually name the same host; disposing it twice is a no-op.
         hostToRelease?.Dispose();
         builtToRelease?.Dispose();
+
+        // The Antigravity conversation goes with the session. It is released asynchronously: stopping the child may take a
+        // moment, and this disposal runs on the UI thread.
+        if (antigravityToRelease is not null)
+        {
+            antigravityToRelease.QuotaChanged -= OnAntigravityQuotaChanged;
+            antigravityToRelease.Shutdown();
+        }
 
         // The session's own temporary folder goes with it: what a compiler or a package manager left there is exactly what
         // nobody will read again. Best effort - a child that still holds a file keeps the folder alive, and the housekeeping

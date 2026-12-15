@@ -198,6 +198,9 @@ internal sealed class AppPreferences : ObservableObject
     // the repository index starts empty so a fresh profile only shows installed extensions and local zip installs.
     public const string DefaultUpdatesManifestUrl = "https://github.com/zfcflower/Forge/releases/download/manifest/updates.json";
     public const string DefaultExtensionRepositoryUrl = "";
+
+    /// <summary>The Antigravity default model: empty follows whatever the installed CLI reports as current.</summary>
+    public const string DefaultAntigravityModel = "";
     public const string DefaultTerminalFontFamily = "";
     public const double MinTerminalFontSize = 8;
     public const double MaxTerminalFontSize = 32;
@@ -287,6 +290,7 @@ internal sealed class AppPreferences : ObservableObject
     private string updatesChannel = DefaultUpdatesChannel;
     private string updatesManifestUrl = DefaultUpdatesManifestUrl;
     private string extensionRepositoryUrl = DefaultExtensionRepositoryUrl;
+    private string antigravityModel = DefaultAntigravityModel;
     private IReadOnlyList<string> keymapOverrides = [];
     private string terminalFontFamily = DefaultTerminalFontFamily;
     private double? terminalFontSize;
@@ -784,6 +788,13 @@ internal sealed class AppPreferences : ObservableObject
     /// <summary>The extension repository index URL (wave W10a); empty means no remote repository, local zip installs still work.</summary>
     public string ExtensionRepositoryUrl { get => extensionRepositoryUrl; set => Set(ref extensionRepositoryUrl, Text(value, DefaultExtensionRepositoryUrl)); }
 
+    /// <summary>
+    /// The Antigravity model a delegation uses when the caller names none: an id as <c>agy models</c> prints it
+    /// (<c>gemini-4-neon-high</c>, <c>claude-opus-5-5-high</c>), or empty to follow whatever the agent reports as current.
+    /// Validated against the session's live options when a task is delegated, not here: the list belongs to the installed CLI.
+    /// </summary>
+    public string AntigravityModel { get => antigravityModel; set => Set(ref antigravityModel, Text(value, DefaultAntigravityModel)); }
+
     /// <summary>Keymap overrides as <c>actionId|gesture</c> entries (wave W10e); absent actions use the catalog default.</summary>
     public IReadOnlyList<string> KeymapOverrides
     {
@@ -993,6 +1004,7 @@ internal sealed class AppPreferences : ObservableObject
         updatesChannel = Token(section.UpdatesChannel, UpdatesChannelTokens, DefaultUpdatesChannel);
         updatesManifestUrl = Text(section.UpdatesManifestUrl, DefaultUpdatesManifestUrl);
         extensionRepositoryUrl = Text(section.ExtensionRepositoryUrl, DefaultExtensionRepositoryUrl);
+        antigravityModel = Text(section.AntigravityModel, DefaultAntigravityModel);
         keymapOverrides = NormalizeKeymapOverrides(section.KeymapOverrides);
         terminalFontFamily = Text(section.TerminalFontFamily, DefaultTerminalFontFamily);
         terminalFontSize = section.TerminalFontSize is { } terminalFontSizeLoaded && terminalFontSizeLoaded > 0
@@ -1083,6 +1095,7 @@ internal sealed class AppPreferences : ObservableObject
             UpdatesChannel = updatesChannel,
             UpdatesManifestUrl = updatesManifestUrl,
             ExtensionRepositoryUrl = extensionRepositoryUrl,
+            AntigravityModel = antigravityModel.Length == 0 ? null : antigravityModel,
             KeymapOverrides = keymapOverrides.Count == 0 ? null : [.. keymapOverrides],
             TerminalFontFamily = terminalFontFamily,
             TerminalFontSize = terminalFontSize,
@@ -1498,6 +1511,11 @@ internal sealed class PreferencesSection
 
     [JsonPropertyName("extensionRepositoryUrl")]
     public string? ExtensionRepositoryUrl { get; set; }
+
+    /// <summary>The Antigravity default model id; absent when a delegation follows the agent's own current model.</summary>
+    [JsonPropertyName("antigravityModel")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AntigravityModel { get; set; }
 
     /// <summary>Keymap overrides as <c>actionId|gesture</c>; absent when every action uses its default.</summary>
     [JsonPropertyName("keymapOverrides")]

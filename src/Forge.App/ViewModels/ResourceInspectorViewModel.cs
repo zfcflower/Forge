@@ -1,10 +1,12 @@
 ﻿using System.Collections.ObjectModel;
+using System.Globalization;
 using Avalonia.Threading;
 using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.Composition;
 using Forge.App.Localization;
 using Forge.App.Logging;
+using Forge.IO.Antigravity;
 using Forge.Mcp;
 using ZLogger;
 
@@ -43,6 +45,19 @@ internal interface IResourceInspectorSource
     /// answered yet (or the picker moved to another provider). Not persisted: it is what this session saw, not a global ledger.
     /// </summary>
     ProviderUsageView? DescribeProviderUsage();
+
+    /// <summary>
+    /// UI thread: the Antigravity account windows this session last read, or null when it never delegated. Like the provider's
+    /// block, it belongs to this session: another tab's reading is a different conversation's, even though the windows are the
+    /// same account's.
+    /// </summary>
+    AntigravityUsageView? DescribeAntigravityUsage();
+
+    /// <summary>
+    /// Asks for one background re-read of those windows when this session already has a reading; a no-op before the first
+    /// delegation, so opening the window never pays the CLI's network round trip for a session that does not delegate.
+    /// </summary>
+    void RequestAntigravityQuotaRefresh();
 
     /// <summary>True while the prompt files changed on disk since the snapshot the host holds was taken.</summary>
     bool PromptsStale { get; }
@@ -126,6 +141,81 @@ internal sealed record ProviderUsageChip(string Name, string Percent, string Res
 /// answer, which is why the window can show nothing rather than zeroes.
 /// </summary>
 internal sealed record ProviderUsageView(string ProviderName, ProviderRateLimit Reading, DateTimeOffset ObservedAt);
+
+/// <summary>
+/// One Antigravity quota window, drawn like a provider chip but reading a <em>remaining</em> share: the CLI reports what is
+/// left ("Weekly Limit Remaining 14%"), so the bar is a fuel gauge and its width is the share still available.
+/// </summary>
+/// <param name="Name">The window's short name (weekly, 5h), localized.</param>
+/// <param name="Percent">"14% left", or an em dash when the CLI reported no number.</param>
+/// <param name="ResetText">"resets in 2h41m", or empty when there is no reset to count down to.</param>
+/// <param name="BarWidth">The remaining width in pixels at the bar's 64 px track; 0 when the share is unknown.</param>
+/// <param name="IsWarning">True when a tenth or less is left.</param>
+internal sealed record AntigravityQuotaChip(string Name, string Percent, string ResetText, double BarWidth, bool IsWarning)
+{
+    /// <summary>Whether there is a reset to count down to (a window without one draws no text after the share).</summary>
+    public bool HasReset => ResetText.Length > 0;
+}
+
+/// <summary>One group of models that shares a quota (Gemini, Claude and GPT).</summary>
+internal sealed record AntigravityQuotaGroupView(string Name, IReadOnlyList<AntigravityQuotaChip> Chips);
+
+/// <summary>The Antigravity account windows one session read, and when.</summary>
+internal sealed record AntigravityUsageView(string ObservedText, IReadOnlyList<AntigravityQuotaGroupView> Groups)
+{
+    /// <summary>
+    /// Maps one CLI reading, or null when nothing is drawable (no group has a window that applies). A disabled window is
+    /// left out rather than drawn empty: the CLI says it does not apply right now (a 5h window under a spent weekly one).
+    /// </summary>
+    public static AntigravityUsageView? For(AntigravityQuota? reading, DateTimeOffset now)
+    {
+        if (reading is null)
+        {
+            return null;
+        }
+
+        var groups = new List<AntigravityQuotaGroupView>(reading.Groups.Count);
+        foreach (var group in reading.Groups)
+        {
+            var chips = new List<AntigravityQuotaChip>(group.Buckets.Count);
+            foreach (var bucket in group.Buckets)
+            {
+                if (bucket.Disabled)
+                {
+                    continue;
+                }
+
+                var remaining = bucket.Remaining is { } share ? Math.Clamp(share, 0, 1) : (double?)null;
+                chips.Add(new AntigravityQuotaChip(
+                    WindowName(bucket),
+                    remaining is { } left
+                        ? AntigravityStrings.AntigravityQuotaLeft(Math.Round(left * 100, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture))
+                        : "—",
+                    bucket.ResetAt is { } reset && reset > now
+                        ? AntigravityStrings.AntigravityQuotaResetsIn(InstrumentsStrings.QuotaCountdown(reset - now))
+                        : string.Empty,
+                    remaining is { } width ? Math.Round(width * 64, 1) : 0,
+                    remaining is { } warn && warn <= 0.1));
+            }
+
+            if (chips.Count > 0)
+            {
+                groups.Add(new AntigravityQuotaGroupView(group.Name, chips));
+            }
+        }
+
+        return groups.Count == 0
+            ? null
+            : new AntigravityUsageView(AntigravityStrings.AntigravityQuotaObserved(TextFormat.ShortStamp(reading.ReadAt)), groups);
+
+        static string WindowName(AntigravityQuotaBucket bucket) => bucket.Window switch
+        {
+            "weekly" => InstrumentsStrings.QuotaWindowName(RateLimitWindow.Weekly),
+            "5h" => InstrumentsStrings.QuotaWindowName(RateLimitWindow.FiveHour),
+            _ => bucket.Name,
+        };
+    }
+}
 
 /// <summary>One tool of a group: its name and what its definition costs; a tool reached only inside run_code costs nothing
 /// and says where it is instead.</summary>
@@ -540,6 +630,7 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
     private PromptReloadState reloadState;
     private ProviderUsageView? providerUsage;
     private IReadOnlyList<ProviderUsageChip> providerUsageChips = [];
+    private AntigravityUsageView? antigravityUsage;
     private bool skillsExpanded;
     private int refreshQueued;
 
@@ -716,8 +807,25 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
         ? ResourceInspectorStrings.ResourcesUsageObserved(TextFormat.ShortStamp(reading.ObservedAt))
         : string.Empty;
 
-    /// <summary>Reads the session and the MCP manager once, so the window is drawn populated on its first frame.</summary>
-    public void Start() => Refresh();
+    /// <summary>The Antigravity block's title and hint; its groups carry the CLI's own names.</summary>
+    public string AntigravityUsageTitle => AntigravityStrings.AntigravityQuotaTitle;
+
+    public string AntigravityUsageHint => AntigravityStrings.AntigravityQuotaHint;
+
+    /// <summary>True once this session delegated a task and its reading landed; the block is absent before that.</summary>
+    public bool HasAntigravityUsage => antigravityUsage is not null;
+
+    public IReadOnlyList<AntigravityQuotaGroupView> AntigravityUsageGroups => antigravityUsage?.Groups ?? [];
+
+    public string AntigravityUsageObservedText => antigravityUsage?.ObservedText ?? string.Empty;
+
+    /// <summary>Reads the session and the MCP manager once, so the window is drawn populated on its first frame, and asks for a
+    /// fresh Antigravity reading when this session already has one (the CLI takes seconds, so it never blocks the frame).</summary>
+    public void Start()
+    {
+        source.RequestAntigravityQuotaRefresh();
+        Refresh();
+    }
 
     /// <summary>
     /// Queues one refresh; further requests before it runs are absorbed. Safe from any thread (the refresh itself runs where
@@ -765,6 +873,16 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
         OnPropertyChanged(nameof(ProviderUsageProvider));
         OnPropertyChanged(nameof(ProviderUsageChips));
         OnPropertyChanged(nameof(ProviderUsageObservedText));
+
+        var hadAntigravityUsage = HasAntigravityUsage;
+        antigravityUsage = source.DescribeAntigravityUsage();
+        if (hadAntigravityUsage != HasAntigravityUsage)
+        {
+            OnPropertyChanged(nameof(HasAntigravityUsage));
+        }
+
+        OnPropertyChanged(nameof(AntigravityUsageGroups));
+        OnPropertyChanged(nameof(AntigravityUsageObservedText));
 
         var usage = usageSnapshot;
         var hadTools = HasTools;
