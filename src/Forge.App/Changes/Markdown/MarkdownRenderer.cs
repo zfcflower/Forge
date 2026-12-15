@@ -15,7 +15,7 @@ using ZLogger;
 namespace Forge.App.Changes.Markdown;
 
 /// <summary>A selectable text block whose links (web addresses and local files) open on a plain click.</summary>
-internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
+internal sealed class MarkdownTextBlock : SelectableBlock
 {
     private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
 
@@ -45,23 +45,12 @@ internal sealed class MarkdownTextBlock : SelectableTextBlock, ISelectableBlock
     private IBrush? linkBrush;
     private bool hasHandCursor;
 
-    protected override Type StyleKeyOverride => typeof(SelectableTextBlock);
-
     public MarkdownTextBlock()
     {
         ActualThemeVariantChanged += (_, _) => RefreshStyledInlinesIfThemeChanged();
     }
 
     internal IReadOnlyList<(int Start, int End, string Url)> Links => links ?? (IReadOnlyList<(int Start, int End, string Url)>)[];
-
-    /// <summary>
-    /// The text a card's selection counts into. A rendered paragraph is built from <see cref="TextBlock.Inlines"/>, so
-    /// <see cref="TextBlock.Text"/> is null on it and every offset would clamp to zero without this.
-    /// </summary>
-    string? ISelectableBlock.Text => Text ?? Inlines?.Text;
-
-    /// <summary>The card's drag maps a point on this block to the character under it.</summary>
-    public int IndexAt(Avalonia.Point point) => SelectableTextHit.IndexAt(this, (Text ?? Inlines?.Text)?.Length ?? 0, point);
 
     internal void SetInlines(IReadOnlyList<MdInline> source)
     {

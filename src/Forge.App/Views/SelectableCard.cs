@@ -1,10 +1,10 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
-using Avalonia.Media.TextFormatting;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Forge.App.Localization;
@@ -15,6 +15,12 @@ namespace Forge.App.Views;
 internal interface ISelectableBlock
 {
     string? Text { get; }
+
+    /// <summary>
+    /// The length of <see cref="Text"/> without materialising it: a block whose content lives in inlines answers from a
+    /// cached length instead of rebuilding the whole string for every block the card paints on every drag move.
+    /// </summary>
+    int TextLength { get; }
 
     string SelectedText { get; }
 
@@ -31,39 +37,61 @@ internal interface ISelectableBlock
 }
 
 /// <summary>
-/// Point-to-character for a selectable block. <see cref="TextLayout"/> has no point hit test of its own any more, so the line
-/// under the point is found by accumulating line heights and the character by asking that line for the hit at an x offset.
+/// Point-to-character for a selectable block, in the block's own coordinates. The framework's own hit test over the
+/// block's <see cref="TextLayout"/> does the line lookup (no allocation) - the same call <c>SelectableTextBlock</c>'s pointer
+/// handling makes - so the card's drag and a block's own click agree on the character. The layout sits inside the
+/// control's padding, so the padding is removed first.
 /// </summary>
 internal static class SelectableTextHit
 {
     public static int IndexAt(SelectableTextBlock block, int length, Point point)
     {
-        if (block.TextLayout is not { } layout || layout.TextLines.Count == 0)
+        if (block.TextLayout is not { } layout)
         {
             return 0;
         }
 
-        var top = 0.0;
-        TextLine? hitLine = null;
-        foreach (var line in layout.TextLines)
+        var padding = block.Padding;
+        var position = layout.HitTestPoint(new Point(point.X - padding.Left, point.Y - padding.Top)).TextPosition;
+        return Math.Clamp(position, 0, length);
+    }
+
+    /// <summary>
+    /// The length of the text the inlines spell, without building it: the same concatenation
+    /// <see cref="InlineCollection.Text"/> performs (a run's text, a span's children, a line break, a one-character
+    /// placeholder for an embedded control). -1 when the collection holds an inline kind this walk does not know, so the
+    /// caller can fall back to the string.
+    /// </summary>
+    public static int Length(InlineCollection? inlines)
+    {
+        if (inlines is null || inlines.Count == 0)
         {
-            if (point.Y < top + line.Height)
+            return 0;
+        }
+
+        var length = 0;
+        foreach (var inline in inlines)
+        {
+            var part = Length(inline);
+            if (part < 0)
             {
-                hitLine = line;
-                break;
+                return -1;
             }
 
-            top += line.Height;
+            length += part;
         }
 
-        if (hitLine is null)
-        {
-            hitLine = layout.TextLines[^1];
-        }
-
-        var hit = hitLine.GetCharacterHitFromDistance(point.X - hitLine.Start);
-        return Math.Clamp(hit.FirstCharacterIndex + hit.TrailingLength, 0, length);
+        return length;
     }
+
+    private static int Length(Inline inline) => inline switch
+    {
+        Run run => run.Text?.Length ?? 0,
+        Span span => Length(span.Inlines),
+        LineBreak => Environment.NewLine.Length,
+        InlineUIContainer => 1,
+        _ => -1,
+    };
 }
 
 /// <summary>
@@ -363,7 +391,7 @@ internal sealed class SelectableCard : Border
             }
             else if (point.Y > Bounds.Height)
             {
-                selection = selection with { HeadBlock = range.Count - 1, HeadChar = range[^1].Text?.Length ?? 0 };
+                selection = selection with { HeadBlock = range.Count - 1, HeadChar = range[^1].TextLength };
             }
 
             Apply();
@@ -379,13 +407,15 @@ internal sealed class SelectableCard : Border
         for (var index = 0; index < range.Count; index++)
         {
             var block = range[index];
-            var (start, end) = selection.For(index, block.Text?.Length ?? 0);
+            var (start, end) = selection.For(index, block.TextLength);
             if (appliedStart[index] == start && appliedEnd[index] == end)
             {
                 continue;
             }
 
-            // An empty range is not a selection: ClearSelection keeps the state the copy command reads consistent.
+            // An empty range is not a selection: ClearSelection keeps the state the copy command reads consistent. Nothing
+            // was written into the block, so the remembered state stays "holds no range": the first non-empty range after
+            // this writes both halves, including a start of 0.
             if (start < 0 || end <= start)
             {
                 if (appliedStart[index] >= 0)
@@ -393,15 +423,25 @@ internal sealed class SelectableCard : Border
                     block.ClearSelection();
                 }
 
-                appliedStart[index] = start;
-                appliedEnd[index] = end;
+                appliedStart[index] = -1;
+                appliedEnd[index] = -1;
                 continue;
+            }
+
+            // Setting either property - even to the value it already holds - makes the framework drop the block's text
+            // layout and re-measure it, so only the half whose share actually moved is written.
+            if (appliedStart[index] != start)
+            {
+                block.SelectionStart = start;
+            }
+
+            if (appliedEnd[index] != end)
+            {
+                block.SelectionEnd = end;
             }
 
             appliedStart[index] = start;
             appliedEnd[index] = end;
-            block.SelectionStart = start;
-            block.SelectionEnd = end;
         }
     }
 
@@ -424,7 +464,7 @@ internal sealed class SelectableCard : Border
 
         owner = this;
         hasSelection = true;
-        selection = new CardSelection(0, 0, range.Count - 1, range[^1].Text?.Length ?? 0);
+        selection = new CardSelection(0, 0, range.Count - 1, range[^1].TextLength);
         Apply();
     }
 
@@ -845,10 +885,20 @@ internal sealed class SelectableCard : Border
             else
             {
                 // Children are pushed so that the pop order is reading order, and a nested container's children keep theirs.
-                var children = visual.GetVisualChildren().ToList();
-                for (var index = children.Count - 1; index >= 0; index--)
+                if (visual.GetVisualChildren() is IReadOnlyList<Visual> children)
                 {
-                    walk.Push(children[index]);
+                    for (var index = children.Count - 1; index >= 0; index--)
+                    {
+                        walk.Push(children[index]);
+                    }
+                }
+                else
+                {
+                    var materialised = visual.GetVisualChildren().ToList();
+                    for (var index = materialised.Count - 1; index >= 0; index--)
+                    {
+                        walk.Push(materialised[index]);
+                    }
                 }
             }
         }
@@ -908,6 +958,8 @@ internal sealed class SelectableCard : Border
 /// <summary>A code block's text: the same card selection, with the hit test its own <see cref="SelectableTextBlock"/> needs.</summary>
 internal class SelectableBlock : SelectableTextBlock, ISelectableBlock
 {
+    private int textLength = -1;
+
     protected override Type StyleKeyOverride => typeof(SelectableTextBlock);
 
     /// <summary>The text this block's offsets count into; a block built from inlines has it in <see cref="TextBlock.Inlines"/>.</summary>
@@ -915,7 +967,62 @@ internal class SelectableBlock : SelectableTextBlock, ISelectableBlock
 
     string? ISelectableBlock.Text => EffectiveText;
 
-    public int IndexAt(Point point) => SelectableTextHit.IndexAt(this, EffectiveText.Length, point);
+    /// <summary>
+    /// The length of the text this block's offsets count into, without building it: a block whose content lives in
+    /// <see cref="TextBlock.Inlines"/> walks the inlines once and keeps the number until the content changes, instead of
+    /// spelling the whole paragraph into a string for every block the card paints on every drag move.
+    /// <para>The cached number follows <see cref="TextBlock.Text"/>, replacement of <see cref="TextBlock.Inlines"/> and
+    /// collection-level edits of the inlines (the <see cref="InlineCollection.Invalidated"/> event, which covers a
+    /// streaming <c>SetInlines</c> clear-and-refill). It assumes inlines are filled before they are attached to the
+    /// collection, as every producer does: assigning <c>Run.Text</c> or editing a nested span's collection after it was
+    /// added raises no event and would leave the cache stale.</para>
+    /// </summary>
+    int ISelectableBlock.TextLength
+    {
+        get
+        {
+            if (Text is { } text)
+            {
+                return text.Length;
+            }
+
+            if (textLength >= 0)
+            {
+                return textLength;
+            }
+
+            var length = SelectableTextHit.Length(Inlines);
+            return length >= 0 ? textLength = length : Inlines?.Text?.Length ?? 0;
+        }
+    }
+
+    public int IndexAt(Point point) => SelectableTextHit.IndexAt(this, ((ISelectableBlock)this).TextLength, point);
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        if (change.Property == TextProperty)
+        {
+            textLength = -1;
+        }
+        else if (change.Property == InlinesProperty)
+        {
+            if (change.OldValue is InlineCollection old)
+            {
+                old.Invalidated -= OnInlinesInvalidated;
+            }
+
+            if (change.NewValue is InlineCollection added)
+            {
+                added.Invalidated += OnInlinesInvalidated;
+            }
+
+            textLength = -1;
+        }
+
+        base.OnPropertyChanged(change);
+    }
+
+    private void OnInlinesInvalidated(object? sender, EventArgs e) => textLength = -1;
 }
 
 /// <summary>A code block's text: the same card selection, and the copy command fences it because it is code.</summary>
