@@ -7,11 +7,14 @@ namespace Forge.App.Views;
 
 /// <summary>
 /// Renders a streaming reply as Markdown. The view model hands over a <see cref="StreamingMarkdown"/> document: a committed
-/// block prefix that is published once, and a live tail that is re-parsed on every append. This view keeps one control per
-/// block, appends a control when a block is committed, and refreshes only the last live block - in place for the two kinds it
-/// can be (a paragraph or heading gets new inlines, a code block gets new text, a list or table keeps the rows that came from
-/// ended lines and rebuilds only the last one), rebuilt only when the block's kind changed. A whole reply is therefore never
-/// re-laid out: the cost of a flush is the size of the tail.
+/// block prefix that is published once, and a live tail that is re-parsed on every append. This view keeps one panel entry
+/// per block, appends an entry when a block is committed, and refreshes only the last live block - in place for the two
+/// kinds it can be (a paragraph or heading gets new inlines, a code block gets new text, a list or table keeps the rows that
+/// came from ended lines and rebuilds only the last one), rebuilt only when the block's kind changed. A whole reply is
+/// therefore never re-laid out: the cost of a flush is the size of the tail.
+/// <para>Committed blocks outside the viewport are virtualized by <see cref="MarkdownBlockPanel"/>: they give up their
+/// controls, text layout and shaped glyphs, keeping only their measured height and selectable text. Scrolling back into
+/// them rebuilds the control from the block (reusing the text/code pools).</para>
 /// <para>The rendered tree is kept while the view is detached (a session in a background tab keeps streaming): the
 /// subscription pauses, and the next attach catches up through <see cref="Sync"/>. That also keeps the view out of the view
 /// model's lifetime once the tab is gone.</para>
@@ -19,15 +22,21 @@ namespace Forge.App.Views;
 public partial class ChatMarkdownView : UserControl
 {
     private const int MaxTextPool = 16;
+    private const int MaxCodePool = 8;
 
-    private readonly List<(MdBlock Block, Control Control, int CompleteLines)> blocks = [];
     private readonly Stack<MarkdownTextBlock> textPool = new();
+    private readonly Stack<MarkdownCodeBlock> codePool = new();
     private TurnTextViewModel? model;
     private int committed;
     private int revision;
     private bool listening;
 
-    public ChatMarkdownView() => InitializeComponent();
+    public ChatMarkdownView()
+    {
+        InitializeComponent();
+        Body.ControlFactory = BuildControl;
+        Body.ControlReclaimer = ReclaimControl;
+    }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
@@ -42,6 +51,7 @@ public partial class ChatMarkdownView : UserControl
         if (model is null)
         {
             textPool.Clear();
+            codePool.Clear();
         }
 
         base.OnDetachedFromVisualTree(e);
@@ -142,8 +152,8 @@ public partial class ChatMarkdownView : UserControl
         {
             // Promote any matching live prefix controls already rendered in place before truncating & adding the rest.
             while (committed < stable.Count
-                   && committed < blocks.Count
-                   && StreamingMarkdown.SameBlock(blocks[committed].Block, stable[committed]))
+                   && committed < Body.Count
+                   && StreamingMarkdown.SameBlock(Body[committed].Block, stable[committed]))
             {
                 committed++;
             }
@@ -161,6 +171,7 @@ public partial class ChatMarkdownView : UserControl
         }
 
         SyncLive(model.Document.Live);
+        Body.MarkStable(committed);
         InvalidateMeasure();
     }
 
@@ -171,7 +182,7 @@ public partial class ChatMarkdownView : UserControl
         for (var index = 0; index < live.Count; index++)
         {
             var position = committed + index;
-            if (position >= blocks.Count || !Reusable(blocks[position].Block, live[index], index == last))
+            if (position >= Body.Count || !Reusable(Body[position].Block, live[index], index == last))
             {
                 Truncate(position);
                 for (var tail = index; tail < live.Count; tail++)
@@ -192,7 +203,7 @@ public partial class ChatMarkdownView : UserControl
     }
 
     /// <summary>
-    /// Whether a rendered control can serve the next parse of the same block. Everything but the tail must be the identical
+    /// Whether a rendered block can serve the next parse of the same block. Everything but the tail must be the identical
     /// block; the tail may still grow (a code block gaining a line, a paragraph gaining text), so for it only the kind and the
     /// first line matter - <see cref="Refresh"/> replaces its whole content anyway.
     /// </summary>
@@ -208,12 +219,23 @@ public partial class ChatMarkdownView : UserControl
     /// </summary>
     private void Refresh(int position, MdBlock block)
     {
-        var (rendered, control, completeLines) = blocks[position];
+        var entry = Body[position];
+        var rendered = entry.Block;
+        var control = entry.Control;
         var now = model?.Document.CompleteLines ?? 0;
+        if (control is null)
+        {
+            Truncate(position);
+            Add(block);
+            return;
+        }
+
         if (block.Kind is MdBlockKind.Paragraph or MdBlockKind.Heading && control is MarkdownTextBlock text)
         {
             text.SetInlines(block.Inlines);
-            blocks[position] = (block, control, now);
+            entry.Block = block;
+            entry.CompleteLines = now;
+            Body.NotifyContentChanged();
             return;
         }
 
@@ -229,7 +251,9 @@ public partial class ChatMarkdownView : UserControl
             }
 
             code.Update(block.Text, MarkdownRenderer.CodeInfo(block));
-            blocks[position] = (block, control, now);
+            entry.Block = block;
+            entry.CompleteLines = now;
+            Body.NotifyContentChanged();
             return;
         }
 
@@ -238,13 +262,17 @@ public partial class ChatMarkdownView : UserControl
             // The block decides what to do with an open fence (show the source) and with a closed one (render); the view only
             // hands it the current text and whether the fence just closed.
             mermaid.Update(block.Text, MarkdownRenderer.CodeInfo(block), block.FenceClosed);
-            blocks[position] = (block, control, now);
+            entry.Block = block;
+            entry.CompleteLines = now;
+            Body.NotifyContentChanged();
             return;
         }
 
-        if (MarkdownRenderer.TryGrow(control, rendered, block, completeLines))
+        if (MarkdownRenderer.TryGrow(control, rendered, block, now))
         {
-            blocks[position] = (block, control, now);
+            entry.Block = block;
+            entry.CompleteLines = now;
+            Body.NotifyContentChanged();
             return;
         }
 
@@ -254,6 +282,26 @@ public partial class ChatMarkdownView : UserControl
 
     private void Add(MdBlock block)
     {
+        var entry = new MarkdownBlockEntry
+        {
+            Block = block,
+            CompleteLines = model?.Document.CompleteLines ?? 0,
+        };
+        var control = BuildControl(entry);
+        if (Body.Count > 0 && IsFragment(Body[Body.Count - 1].Block, block))
+        {
+            // A paragraph committed in fragments (an over-long one, see StreamingMarkdown) reads as one paragraph while it
+            // streams: the panel's block spacing would otherwise open a gap at every fragment line.
+            control.Margin = new Thickness(0, -Body.Spacing, 0, 0);
+        }
+
+        entry.Margin = control.Margin;
+        Body.Add(entry, control);
+    }
+
+    private Control BuildControl(MarkdownBlockEntry entry)
+    {
+        var block = entry.Block;
         Control? control = null;
         if (block.Kind is MdBlockKind.Paragraph or MdBlockKind.Heading && textPool.TryPop(out var reused))
         {
@@ -267,40 +315,32 @@ public partial class ChatMarkdownView : UserControl
             }
         }
 
-        control ??= MarkdownRenderer.Render(block);
-        if (blocks.Count > 0 && IsFragment(blocks[^1].Block, block))
+        if (control is null && MarkdownRenderer.IsPlainCode(block) && codePool.TryPop(out var reusedCode))
         {
-            // A paragraph committed in fragments (an over-long one, see StreamingMarkdown) reads as one paragraph while it
-            // streams: the panel's block spacing would otherwise open a gap at every fragment line.
-            control.Margin = new Thickness(0, -Body.Spacing, 0, 0);
+            reusedCode.Update(block.Text, MarkdownRenderer.CodeInfo(block));
+            control = reusedCode;
         }
 
-        blocks.Add((block, control, model?.Document.CompleteLines ?? 0));
-        Body.Children.Add(control);
+        return control ?? MarkdownRenderer.Render(block);
+    }
+
+    private void ReclaimControl(MarkdownBlockEntry entry, Control control)
+    {
+        if (control is MarkdownTextBlock tb && tb.GetType() == typeof(MarkdownTextBlock) && textPool.Count < MaxTextPool)
+        {
+            tb.ResetForReuse();
+            textPool.Push(tb);
+        }
+        else if (control is MarkdownCodeBlock code && codePool.Count < MaxCodePool)
+        {
+            code.Update(string.Empty, string.Empty);
+            codePool.Push(code);
+        }
     }
 
     /// <summary>Two paragraphs on adjacent lines are fragments of one: a single parse never produces them.</summary>
     private static bool IsFragment(MdBlock previous, MdBlock block) =>
         previous.Kind == MdBlockKind.Paragraph && block.Kind == MdBlockKind.Paragraph && block.StartLine == previous.EndLine + 1;
 
-    private void Truncate(int count)
-    {
-        if (blocks.Count <= count)
-        {
-            return;
-        }
-
-        var removeCount = blocks.Count - count;
-        for (var i = count; i < blocks.Count; i++)
-        {
-            if (blocks[i].Control is MarkdownTextBlock tb && tb.GetType() == typeof(MarkdownTextBlock) && textPool.Count < MaxTextPool)
-            {
-                tb.ResetForReuse();
-                textPool.Push(tb);
-            }
-        }
-
-        blocks.RemoveRange(count, removeCount);
-        Body.Children.RemoveRange(count, Body.Children.Count - count);
-    }
+    private void Truncate(int count) => Body.Truncate(count);
 }

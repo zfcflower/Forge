@@ -12,13 +12,13 @@ namespace Forge.App.Views;
 /// looks like a reply card and behaves the same on a language or theme switch. Unlike <see cref="ChatMarkdownView"/> there is
 /// no streaming model behind it: the text arrives whole, so it is parsed once per value, and a value that did not change
 /// re-renders nothing — and when a new text arrives (hover cards, recycled panels) existing text and code block controls
-/// are reused in place instead of tearing down and rebuilding the visual tree.
+/// are reused in place instead of tearing down and rebuilding the visual tree. Like the chat view, blocks outside the
+/// viewport are virtualized by the panel.
 /// </summary>
 public partial class MarkdownTextView : UserControl
 {
     private const int MaxPoolPerKind = 8;
 
-    private readonly StackPanel bodyStack = new() { Spacing = 8 };
     private readonly Stack<MarkdownTextBlock> textPool = new();
     private readonly Stack<MarkdownCodeBlock> codePool = new();
     private (string Text, bool WrapCode)? rendered;
@@ -27,7 +27,8 @@ public partial class MarkdownTextView : UserControl
     public MarkdownTextView()
     {
         InitializeComponent();
-        Body.Children.Add(bodyStack);
+        Body.ControlFactory = BuildControl;
+        Body.ControlReclaimer = ReclaimControl;
     }
 
     /// <summary>The Markdown to show; empty or null leaves the view blank.</summary>
@@ -71,7 +72,7 @@ public partial class MarkdownTextView : UserControl
         }
 
         rendered = (text, wrapCode);
-        RecycleBody();
+        Body.Truncate(0);
         if (text.Length == 0)
         {
             return;
@@ -82,19 +83,25 @@ public partial class MarkdownTextView : UserControl
             var parsed = MarkdownBlockParser.Parse(SplitLines(text), final: true);
             for (var i = 0; i < parsed.Count; i++)
             {
-                bodyStack.Children.Add(RentOrRender(parsed[i], wrapCode));
+                var entry = new MarkdownBlockEntry { Block = parsed[i], IsStable = true };
+                var control = BuildControl(entry);
+                entry.Margin = control.Margin;
+                Body.Add(entry, control);
             }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             // The text is agent-written: a parse failure shows it as plain text instead of an empty card.
             AppLogs.Markdown.ZLogWarning($"could not render markdown: {exception.Message}");
-            bodyStack.Children.Add(new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
+            Body.Truncate(0);
+            var entry = new MarkdownBlockEntry { Block = new MdBlock(MdBlockKind.Rule, 1, 1), IsStable = true };
+            Body.Add(entry, new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, canVirtualize: false);
         }
     }
 
-    private Control RentOrRender(MdBlock block, bool wrap)
+    private Control BuildControl(MarkdownBlockEntry entry)
     {
+        var block = entry.Block;
         if (block.Kind is MdBlockKind.Paragraph or MdBlockKind.Heading && textPool.TryPop(out var reusedText))
         {
             if (MarkdownRenderer.TryPopulateTextBlock(reusedText, block))
@@ -105,14 +112,10 @@ public partial class MarkdownTextView : UserControl
             textPool.Push(reusedText);
         }
 
-        if ((block.Kind == MdBlockKind.Html || (block.Kind == MdBlockKind.Code
-                && !(block.FenceClosed && MarkdownRenderer.CodeInfo(block).AsSpan().Trim().Equals("math", StringComparison.OrdinalIgnoreCase))
-                && !MarkdownRenderer.IsMermaid(MarkdownRenderer.CodeInfo(block))
-                && !(block.FenceClosed && MarkdownRenderer.IsSvg(MarkdownRenderer.CodeInfo(block)))))
-            && codePool.TryPop(out var reusedCode))
+        if (MarkdownRenderer.IsPlainCode(block) && codePool.TryPop(out var reusedCode))
         {
             reusedCode.Update(block.Text, MarkdownRenderer.CodeInfo(block));
-            if (wrap)
+            if (wrapCode)
             {
                 reusedCode.WrapCode();
             }
@@ -120,26 +123,21 @@ public partial class MarkdownTextView : UserControl
             return reusedCode;
         }
 
-        return MarkdownRenderer.Render(block, wrap);
+        return MarkdownRenderer.Render(block, wrapCode);
     }
 
-    private void RecycleBody()
+    private void ReclaimControl(MarkdownBlockEntry entry, Control control)
     {
-        for (var i = 0; i < bodyStack.Children.Count; i++)
+        if (control is MarkdownTextBlock tb && textPool.Count < MaxPoolPerKind)
         {
-            var child = bodyStack.Children[i];
-            if (child is MarkdownTextBlock tb && textPool.Count < MaxPoolPerKind)
-            {
-                tb.ResetForReuse();
-                textPool.Push(tb);
-            }
-            else if (child is MarkdownCodeBlock cb && codePool.Count < MaxPoolPerKind)
-            {
-                codePool.Push(cb);
-            }
+            tb.ResetForReuse();
+            textPool.Push(tb);
         }
-
-        bodyStack.Children.Clear();
+        else if (control is MarkdownCodeBlock cb && codePool.Count < MaxPoolPerKind)
+        {
+            cb.Update(string.Empty, string.Empty);
+            codePool.Push(cb);
+        }
     }
 
     private static string[] SplitLines(string text)

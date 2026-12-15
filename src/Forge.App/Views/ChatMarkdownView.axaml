@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:markdown="using:Forge.App.Changes.Markdown"
              x:Class="Forge.App.Views.ChatMarkdownView">
   <!--
     The rendered Markdown of one streaming reply. The blocks live in the code-behind: the view model publishes a committed
@@ -9,5 +10,5 @@
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/MarkdownStyles.axaml" />
   </UserControl.Styles>
-  <StackPanel x:Name="Body" Spacing="8" />
+  <markdown:MarkdownBlockPanel x:Name="Body" Spacing="8" />
 </UserControl>
