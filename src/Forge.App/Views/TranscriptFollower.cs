@@ -225,7 +225,7 @@ internal sealed class TranscriptFollower
 
     private void OnWheel(object? sender, PointerWheelEventArgs e)
     {
-        if (e.Delta.Y == 0)
+        if (e.Delta.Y == 0 || e.KeyModifiers == KeyModifiers.Shift)
         {
             return;
         }

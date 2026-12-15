@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.VisualTree;
 using Forge.App.Changes.Markdown;
 using Forge.App.ViewModels;
@@ -74,6 +75,19 @@ public sealed class TranscriptWheelFollowTests
             Assert.True(viewer.Offset.Y < innerBefore, $"the bubble did not scroll (offset {innerBefore} -> {viewer.Offset.Y})");
             Assert.Equal(outerBefore, scroller.Offset.Y, 1);
             Assert.True(follower.IsFollowing, "a wheel that scrolled only the bubble stopped following");
+
+            // At the bubble's top the inner viewer cannot scroll further: Avalonia chains the wheel to the transcript.
+            viewer.Offset = default;
+            SharedUi.Settle(window);
+            var outerAtBottom = scroller.Offset.Y;
+            window.MouseWheel(point, new Vector(0, 1));
+            SharedUi.Settle(window);
+
+            Assert.Equal(0, viewer.Offset.Y, 1);
+            Assert.True(
+                scroller.Offset.Y < outerAtBottom - 1,
+                $"the wheel at the bubble's top did not chain to the transcript (offset {outerAtBottom:F1} -> {scroller.Offset.Y:F1})");
+            Assert.False(follower.IsFollowing, "a wheel chained out of the bubble did not stop following");
         }
         finally
         {
@@ -110,17 +124,24 @@ public sealed class TranscriptWheelFollowTests
                 .FirstOrDefault(x => x.Code.IsEffectivelyVisible && x.Point is { } p && p.Y > 20 && p.Y < window.Height - 20);
             var point = code.Point ?? throw new InvalidOperationException("no code block of a reply is on screen");
 
-            var previous = scroller.Offset.Y;
+            // Shift turns the vertical wheel into a horizontal gesture in Avalonia's scroll presenter: it never scrolls the
+            // transcript, so it must leave following on.
+            window.MouseWheel(point, new Vector(0, 1), RawInputModifiers.Shift);
+            SharedUi.Settle(window);
+            Assert.True(follower.IsFollowing, "a Shift+wheel horizontal gesture stopped following");
+            Assert.Equal(bottom, scroller.Offset.Y, 1);
+
+            var step = list.Panel.ScrollSize.Height;
+            var previous = TranscriptScrollProbe.Positions(list, scroller);
             for (var tick = 0; tick < 12; tick++)
             {
                 window.MouseWheel(point, new Vector(0, 1));
                 SharedUi.Settle(window);
 
                 Assert.False(follower.IsFollowing, $"tick {tick} is still following");
-                Assert.True(
-                    scroller.Offset.Y < previous,
-                    $"tick {tick} did not move up (offset {previous} -> {scroller.Offset.Y}, bottom {scroller.Extent.Height - scroller.Viewport.Height})");
-                previous = scroller.Offset.Y;
+                var current = TranscriptScrollProbe.Positions(list, scroller);
+                TranscriptScrollProbe.AssertVisibleRowsMoved(tick, transcript, previous, current, step, scroller.Offset.Y);
+                previous = current;
             }
 
             Assert.True(
