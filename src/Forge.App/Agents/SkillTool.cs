@@ -23,13 +23,10 @@ internal sealed class SkillTool : ITool
     public const string Name = "skill";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"name":{"type":"string","description":"Skill name as the skill index or the / picker lists it."}},"required":["name"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"name":{"type":"string","description":"Skill name from the skill index or `/` picker."}},"required":["name"],"additionalProperties":false}""";
 
     private const string Description =
-        "Read one skill's full instructions (its SKILL.md) by name. Skills are the playbooks this workspace, the user "
-        + "directory and Forge itself provide; the skill index in your prompt lists the names and what each is for. "
-        + "Read a skill before following it and follow the text you read, never a skill from memory. "
-        + "An unknown name returns the names that are available.";
+        "Read a skill's full `SKILL.md` by name (from the prompt's skill index). Read before following and follow the text read, never from memory; unknown names list available skills.";
 
     private readonly Func<SkillSnapshot?> snapshot;
 

@@ -1,9 +1,9 @@
 ---
 name: todos
 description: >-
-  Use whenever work uses a shared checklist: plan groups, loose queue items, step status/commits, review gates, plan
-  approval, and the plan summary that becomes the PR body. Read before adding, promoting, or finishing steps, or when
-  a review returns `request changes`. Not for tasks that need no plan.
+  Use whenever work uses the shared `todo` checklist (plan groups, loose queue, step commits, review/plan-approval
+  gates, PR plan summary) — read before adding/promoting/finishing steps or handling `request changes`. Not for planless
+  tasks.
 ---
 
 # The shared plan (`todo`)

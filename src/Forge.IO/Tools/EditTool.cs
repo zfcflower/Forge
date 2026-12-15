@@ -16,11 +16,10 @@ namespace Forge.IO.Tools;
 public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
 {
     private const string Schema =
-        """{"type":"object","properties":{"path":{"type":"string","description":"File to edit: workspace-relative, absolute, or `~/…` for your home directory."},"oldString":{"type":"string","description":"Exact text to replace; must occur once unless replaceAll is true."},"newString":{"type":"string","description":"Replacement text; an empty string deletes the match."},"replaceAll":{"type":"boolean","description":"Replace every occurrence instead of requiring a unique one; default false."}},"required":["path","oldString","newString"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"type":"string","description":"File to edit."},"oldString":{"type":"string","description":"Exact text to match (must be unique unless `replaceAll: true`)."},"newString":{"type":"string","description":"Replacement text (empty string deletes match)."},"replaceAll":{"type":"boolean","description":"Replace all occurrences (default false)."}},"required":["path","oldString","newString"],"additionalProperties":false}""";
 
     private const string Description =
-        "Replace an exact string in a text file and write it back atomically. Workspace paths run straight away; paths outside ask the user. "
-        + "Fails without touching the file when `oldString` is missing or occurs more than once (`replaceAll: true` replaces every occurrence). OS temp folders are refused.";
+        "Atomically replace an exact string in a text file. Fails untouched if `oldString` is absent or matches multiple times (unless `replaceAll: true`).";
 
     private readonly Func<ToolOptions> options;
 

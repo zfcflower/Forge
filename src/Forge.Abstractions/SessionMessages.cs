@@ -27,7 +27,7 @@ public static class SessionReplies
     /// guess. <c>message</c> is what the target reads as its next user message.
     /// </summary>
     public const string InputSchemaJson =
-        """{"type":"object","properties":{"target":{"type":"string","description":"Session to deliver to, by the name the tree and the @ picker show (the root's name when a child posts back to its root). Names are unique among one root's children."},"message":{"type":"string","description":"What the target reads as its next user message. Delivery is async: this call returns once the message is queued, and the reply arrives later as a receipt message."}},"required":["target","message"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"target":{"type":"string","description":"Target session name from tree/`@` picker (or root name from a child; unique per root)."},"message":{"type":"string","description":"Next user message for the target session."}},"required":["target","message"],"additionalProperties":false}""";
 
     /// <summary>The report is cut at this many characters, or <see cref="ReportLineLimit"/> lines, whichever comes first.</summary>
     public const int ReportCharLimit = 4000;

@@ -2,9 +2,9 @@
 name: brainstorming
 workflow: true
 description: >-
-  Use after choosing-a-workflow routes a product behavior change (feature, behavior change, bug fix, or proposal) here.
-  Runs phased interviews (product, then design), records a temporary task spec, plans via `todo`, and implements in
-  reviewed steps. Not for questions, read-only lookups, non-behavior edits, or PR delivery (`shipping-a-pr`).
+  Use when choosing-a-workflow routes a product behavior change (feature, behavior change, bug fix, proposal): phased
+  product/design interviews, task spec, `todo` plan, reviewed steps. Not for questions, read-only lookups, non-behavior
+  edits, or PR delivery (`shipping-a-pr`).
 ---
 
 # Brainstorming

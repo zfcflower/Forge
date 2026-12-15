@@ -51,24 +51,24 @@ public sealed class SpawnAgentTool : ITool
         "spawn_agent's 'review' object only applies to kind \"Reviewer\": drop it, or name the Reviewer to review the change set.";
 
     private const string SchemaHead =
-        """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind to run, from the kinds listed in this tool's description."},"task":{"type":"string","description":"The complete, self-contained task for the sub-agent (when reusing/resuming an idle child, give only the incremental task and new constraints)."},"resumeId":{"type":"string","description":"Id of a finished sub-agent of the same kind whose context should continue instead of starting fresh."},"fresh":{"type":"boolean","description":"Set true to force a fresh sub-agent instead of auto-reusing an idle one. Cannot be combined with resumeId or kind \"Reviewer\"."}""";
+        """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind from Kinds above."},"task":{"type":"string","description":"Self-contained task (delta only when reusing/resuming)."},"resumeId":{"type":"string","description":"Finished same-kind child id to resume."},"fresh":{"type":"boolean","description":"Force a new child instead of auto-reuse (incompatible with resumeId or Reviewer)."}""";
 
     private const string OverrideFields =
-        ""","model":{"type":"string","description":"Model id for this spawn only, exactly as the models tool lists it. Omit to run on the agent's saved default; cannot be combined with resumeId."},"provider":{"type":"string","description":"Connected provider id or display name, to disambiguate a model more than one provider lists."},"thinking":{"type":"string","description":"Reasoning step for this spawn only (off, minimal, low, medium, high, xhigh, max); clamped down to one the model accepts."}""";
+        ""","model":{"type":"string","description":"Per-spawn model id from `models` (incompatible with resumeId)."},"provider":{"type":"string","description":"Connected provider id or display name to disambiguate `model`."},"thinking":{"type":"string","description":"Per-spawn reasoning step: off, minimal, low, medium, high, xhigh, max (clamped)."}""";
 
     private const string ReviewFields =
-        ""","review":{"type":"object","description":"What the Reviewer reads, beyond the task. Only with kind \"Reviewer\".","properties":{"stepId":{"type":"string","description":"Checklist step id from `todo`. Reviews that step's commit if already committed, otherwise the branch plus uncommitted working tree (or delta since the last review of that step); a review of it without `paths` binds the verdict to the current worktree, which `todo done` reads."},"base":{"type":"string","description":"Commit or ref to review against (default: repository's default branch). Cannot be combined with `stepId`; without `stepId` it scopes the branch review."},"paths":{"type":"array","items":{"type":"string"},"description":"Limit the review to these paths. With `stepId` the review does not bind to the worktree fingerprint and will not satisfy the step completion gate."},"focus":{"type":"string","description":"Specific areas for the reviewer to concentrate on."}},"additionalProperties":false}""";
+        ""","review":{"type":"object","description":"Reviewer options (only with kind \"Reviewer\").","properties":{"stepId":{"type":"string","description":"Checklist step id from `todo`; omit `paths` to bind verdict for `todo done`."},"base":{"type":"string","description":"Base commit/ref for branch review (default: default branch; incompatible with `stepId`)."},"paths":{"type":"array","items":{"type":"string"},"description":"Restrict review to these paths (with `stepId`, skips worktree gate binding)."},"focus":{"type":"string","description":"Specific areas to focus on."}},"additionalProperties":false}""";
 
     private const string SchemaTail = """},"required":["kind","task"],"additionalProperties":false}""";
 
     private const string OverrideHelp =
-        "\n\nModel override (this spawn only; never changes saved defaults): pass 'model' (exact id from `models`), optional 'provider' to disambiguate, and optional 'thinking' (clamped to model-supported steps). Cannot be combined with `resumeId`.";
+        "\n\nModel override (this spawn only; never changes saved defaults): `model` (exact id from `models`), optional `provider`, optional `thinking` (clamped). Incompatible with `resumeId`.";
 
     private const string ReviewHelp =
-        "\n\nReviewer (`kind: \"Reviewer\"`) runs the review pipeline, never a bare read-only child. Without `review` it reviews the branch plus the uncommitted tree against the default branch, with `task` as the intent. "
-        + "The optional `review` object is the rest of the request: `stepId` reviews one checklist step (its own commit if committed, else the branch plus the uncommitted tree, and on re-review the delta since the prior review); `base` sets the commit or ref to review against and is rejected together with `stepId`; `paths` narrows the change set; `focus` directs the reviewer. "
-        + "A step review without `paths` binds its verdict to the current worktree, which is what a code-changing step needs before `todo done` (plus an `approve` and zero open blocking/major findings); with `paths` it does not satisfy that gate. "
-        + "A Reviewer takes the same `model`/`provider`/`thinking` overrides (it takes no `resumeId`); without one it runs the kind's current settings, read when the review starts.";
+        "\n\nReviewer (`kind: \"Reviewer\"`): runs the review pipeline (never a bare child). Without `review`, reviews branch + uncommitted tree vs default branch with `task` as intent. "
+        + "Optional `review`: `stepId` reviews one checklist step (its commit if committed, else branch + uncommitted tree, or delta since prior review); `base` overrides comparison ref (incompatible with `stepId`); `paths` narrows scope; `focus` directs attention. "
+        + "Step review without `paths` binds verdict to current worktree for the `todo done` gate (requires `approve` + zero open blocking/major findings); with `paths` it does not satisfy the gate. "
+        + "Supports `model`/`provider`/`thinking` (no `resumeId`); defaults to current kind settings.";
 
     private readonly SubAgentScheduler scheduler;
     private readonly Func<SpawnModelRequest, SpawnModelChoice>? spawnModels;
@@ -567,10 +567,10 @@ public sealed class SpawnAgentTool : ITool
     private static string Describe(IReadOnlyList<AgentDefinition> kinds)
     {
         var builder = new StringBuilder(256);
-        builder.Append("Delegate one self-contained task to an async background sub-agent (it sees none of your previous conversation unless reused/resumed, and has no `ask_user` or `todo` — include goal, files, constraints, and verification).\n")
-            .Append("- Async lifecycle & closure: returns immediately on start (no report yet); each child reports back separately as a session-reply message. Only a root or user-driven session wakes when idle on a reply (a model-spawned child that ends its turn finishes its own run). Wait until every spawned id has reported before integrating or finishing a step.\n")
-            .Append("- Parallel isolation: parallel spawns run concurrently (depth is limited); never give concurrent Workers overlapping files, and leave shared full builds/tests to the parent after integrating.\n")
-            .Append("- Control & reuse policy: manage running children with `subagent_steer`, `subagent_followup`, or `subagent_stop`. Prefer reusing an idle finished same-kind child for follow-up or rework on the same files/module/topic (keeps prior context & prompt cache; send only the delta): pass `resumeId` (no model overrides) to target a specific finished child (shown on its completion receipt), or omit `resumeId` with default model and mention the key file/topic names so the gate auto-reuses the best idle match within 1 hour. Unrelated tasks or `fresh: true` start a new child (`Reviewer` never reuses).\n\nKinds:\n");
+        builder.Append("Delegate one self-contained task to an async background sub-agent (no prior conversation unless reused/resumed; no `ask_user`/`todo` — include goal, files, constraints, verification).\n")
+            .Append("- Lifecycle: returns immediately; each child reports separately via session-reply. Only root/user-driven sessions wake when idle (model-spawned children finish when their turn ends). Wait for every spawned id before integrating or finishing a step.\n")
+            .Append("- Parallelism: concurrent spawns run in parallel (depth-limited); never overlap concurrent Worker files; leave shared full builds/tests to the parent.\n")
+            .Append("- Control & reuse: manage running children via `subagent_steer`/`subagent_followup`/`subagent_stop`. Reuse idle finished same-kind children for follow-up/rework (keeps context/cache; send delta only): pass `resumeId` (no model overrides) from the receipt, or omit `resumeId` at default model with key file/topic names for 1h auto-reuse. Use `fresh: true` for a new child (`Reviewer` forbids `resumeId`/`fresh` and auto-reuses only at default model).\n\nKinds:\n");
         foreach (var kind in kinds)
         {
             builder.Append("- ").Append(kind.Name).Append(": ").Append(kind.Description).Append('\n');

@@ -29,6 +29,7 @@ public static class BuiltInPrompts
         - Never discard, revert, or overwrite workspace changes you did not make; if they block you, report it.
         - Decide on your own judgment and state what you decided; ask only for user-owned decisions (scope, requirements, irreversible actions). Model-spawned sub-agents have no `ask_user` and return blockers in their report.
         - Throwaway programs are C#, never python or node. When `run_code` is in your tools, put dependent multi-call chains (read → edit → build) or cross-file aggregates into one script, keep single isolated calls direct, and reach script-only tools via `await Tools.Call(...)`. For standalone machine work (bulk rewrites, data conversion, driving external CLIs), write a one-file C# app and run `dotnet run --file`.
+        - Tool conventions: file-tool paths accept workspace-relative, absolute, or `~/…` (home); reads need no approval, writes run inside the workspace, ask outside it, and refuse OS temp folders; capped numeric limits clamp to their maximum.
         - After changing code, run the project's relevant checks (build, tests, lint) before finishing if you have the tools.
 
         Output:
@@ -73,9 +74,8 @@ public static class BuiltInPrompts
     public const string Delegation =
         """
         Parallel delegation (`spawn_agent`):
-        - Fan-out criterion: spawn one `spawn_agent` per independent piece in the same response whenever a task or step has two or more mutually independent parts (separate read-only investigations via `Scout`, or implementations touching disjoint files via `Worker`). Keep sequential, tightly coupled, or single-step work yourself.
-        - Reuse & continuity: when following up or reworking the same files/module/topic handled by an already finished same-kind child, prefer reusing it (`resumeId` without model override, or omit `resumeId` at default model while naming key files/terms for auto-reuse within 1h) — it keeps its context and prompt cache, so state only the delta; pass `fresh: true` when an independent clean slate is needed.
-        - Isolation & brief contract: make each fresh task self-contained (goal, files, constraints, verification) — a fresh sub-agent sees none of this conversation. Never assign concurrent `Worker`s overlapping files; when they share a worktree, have them skip shared full builds/tests and run combined verification yourself.
-        - Closure: `spawn_agent` returns immediately and each child reports back asynchronously in completion order. Do only non-overlapping work meanwhile; never integrate, run final checks, or mark a step done/commit until every spawned id has reported.
+        - Fan-out: emit parallel `spawn_agent` calls in one turn whenever a task/step has 2+ independent parts (disjoint read-only `Scout`s or disjoint-file `Worker`s). Keep sequential, tightly coupled, or single-step work yourself.
+        - Reuse: for follow-up/rework on the same files or topic, prefer reusing a finished same-kind child (`resumeId` or default-model auto-reuse) and send only the delta; pass `fresh: true` for a clean slate.
+        - Isolation & closure: make fresh briefs self-contained (goal, files, constraints, verification); never overlap concurrent `Worker` files, and run shared full builds/tests yourself after all spawned ids report back. Do only non-overlapping work while waiting; never integrate or mark a step done/commit early.
         """;
 }

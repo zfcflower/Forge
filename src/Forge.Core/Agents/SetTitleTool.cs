@@ -18,16 +18,12 @@ public sealed class SetTitleTool : ITool
     public const string Name = "set_title";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"title":{"type":"string","description":"3-6 words naming this conversation in the user's language, like a commit subject but about the task."}},"required":["title"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"title":{"type":"string","description":"3–6 outcome-focused words in the user's language."}},"required":["title"],"additionalProperties":false}""";
 
     private const string Description =
-        "Name this conversation, once, in this chat's first turn: the tab and the tree show the name, and the host fills a placeholder "
-        + "from the first message, so this replaces that placeholder with the real subject. "
-        + "Write it in the user's language: 3-6 words, the outcome rather than the process (\"修复登录跳转\", not \"看一下\"); the "
-        + "host cuts a longer one down to one tab label. "
-        + "A name a person typed, one this tool already set, or the name an earlier turn settled on is kept - the result says so, "
-        + "and then do not call it again. "
-        + "It renames nothing on disk: the worktree branch and directory are fixed at creation.";
+        "Set this chat's tab/tree title once on turn 1 (replaces auto-placeholder; renames nothing on disk). "
+        + "Write 3–6 words in the user's language describing the outcome (\"修复登录跳转\", not \"看一下\"). "
+        + "If already set by user, earlier turn, or prior call, it is kept — do not retry.";
 
     private readonly Func<string, string, CancellationToken, ValueTask<string?>> rename;
 

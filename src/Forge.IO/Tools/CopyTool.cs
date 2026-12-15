@@ -16,12 +16,11 @@ namespace Forge.IO.Tools;
 public sealed class CopyTool() : ToolBase("copy", Description, Schema, ToolSideEffect.Write), IToolCallScope, IToolCallRefusal
 {
     private const string Schema =
-        """{"type":"object","properties":{"from":{"description":"What to copy: a path, a glob pattern (* ? [a-z] ** {a,b}) or an array of them; workspace-relative, absolute, or `~/…`.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"to":{"type":"string","description":"The new name, or the directory to copy into: a trailing /, several sources, a pattern, or a file whose destination is an existing directory all mean the latter (each source keeps its own name). Parent directories are created; `~/…` is your home directory."},"overwrite":{"type":"boolean","description":"Replace existing files and merge into existing directories; default false."}},"required":["from","to"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"from":{"description":"Path, glob (`* ? [a-z] ** {a,b}`), or array of them.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"to":{"type":"string","description":"Destination path or target directory (trailing `/` = into dir)."},"overwrite":{"type":"boolean","description":"Replace existing files / merge into existing dirs (default false)."}},"required":["from","to"],"additionalProperties":false}""";
 
     private const string Description =
-        "Copy files and directories (cp -r). `from` takes paths, glob patterns, or an array: a single plain file copies to the exact path `to` unless `to` is an existing directory (then copied inside); a single plain directory targets exact path `to` (merging into an existing directory when `overwrite: true`); multiple sources, patterns, or trailing `/` copy into directory `to`. "
-        + "Sources may be anywhere (reading never asks); a destination outside the workspace asks the user, and OS temp destinations are refused. Existing destinations fail unless `overwrite: true`. "
-        + "Symbolic links and `.git` inside a copied directory are skipped and counted. A pattern skips dot-names unless its segment starts with a dot, and matching nothing is an error.";
+        "Copy files/directories (`cp -r`; creates parent dirs). Target rule: single plain file -> exact `to` (or inside `to` if existing dir); single plain dir -> exact `to` (merges if `overwrite: true`); multiple sources, globs, or trailing `/` -> inside dir `to`. "
+        + "Existing targets fail unless `overwrite: true`. Skips/counts symlinks and `.git` inside copied dirs; globs skip dot-names unless segment starts with `.`, and empty match errors.";
 
     /// <summary>Only the destination is a boundary: copying reads its sources, and reading is open wherever they are.</summary>
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) =>

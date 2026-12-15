@@ -9,8 +9,7 @@ namespace Forge.Workspace;
 internal sealed class GitStatusTool(GitCli git) : GitToolBase(
     git,
     GitTools.StatusName,
-    "Report the worktree's git state: current branch, HEAD, upstream with ahead/behind since the last fetch, remotes, " +
-    "any in-progress rebase/merge, conflicted files, and the changed files (first 200). Takes no arguments.",
+    "Report git state: branch, HEAD, upstream ahead/behind (since last fetch), remotes, in-progress rebase/merge, conflicted files, and changed files (first 200).",
     """{"type":"object","properties":{},"additionalProperties":false}""",
     ToolSideEffect.ReadOnly)
 {

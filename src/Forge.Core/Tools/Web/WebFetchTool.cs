@@ -44,10 +44,10 @@ public sealed class WebFetchTool : ITool
     public const string Name = "web_fetch";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"url":{"type":"string","description":"Absolute http or https URL."},"maxChars":{"type":"integer","minimum":0,"description":"Truncate the returned text to this many characters; omit (or 0) for the whole page."}},"required":["url"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"url":{"type":"string","description":"Absolute http(s) URL."},"maxChars":{"type":"integer","minimum":0,"description":"Max chars to return (0 or omit = whole page)."}},"required":["url"],"additionalProperties":false}""";
 
     private const string Description =
-        "Fetch an http(s) URL and return readable text (HTML converted to Markdown-like text; JSON and plain text as-is). Refuses binary content, and refuses loopback/private-network addresses by default (unless enabled in Web tools settings).";
+        "Fetch an http(s) URL as readable text (HTML -> Markdown-like text; JSON/plain text as-is). Refuses binary content and loopback/private networks by default (unless enabled in Web tools settings).";
 
     private readonly HttpClient http;
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> resolve;

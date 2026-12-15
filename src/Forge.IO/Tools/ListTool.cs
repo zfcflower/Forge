@@ -15,7 +15,7 @@ namespace Forge.IO.Tools;
 public sealed class ListTool : ToolBase
 {
     private const string Schema =
-        """{"type":"object","properties":{"path":{"type":"string","description":"Directory to list: workspace-relative, absolute (inside or outside the workspace), or `~/…`; default the root."},"totalChars":{"type":"integer","description":"Character budget for the whole answer; the default and the ceiling are this session's inline answer budget, and a larger value is capped. The listing fills it and says what it left out."},"includeIgnored":{"type":"boolean","description":"Treat ignored entries as ordinary: .gitignore rules and the build-output directory list stand down, nothing is marked. At the default (false) they are still listed, and the last line names which ones the project ignores. `.git` is never entered and links are never followed, whatever this says."}},"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"type":"string","description":"Directory to list (default: workspace root)."},"totalChars":{"type":"integer","description":"Char budget (default/max: session inline budget)."},"includeIgnored":{"type":"boolean","description":"Omit ignored-entry marking (default false; `.git` is never entered and links are never followed)."}},"additionalProperties":false}""";
 
     private readonly Func<ToolOptions> options;
 
@@ -32,11 +32,9 @@ public sealed class ListTool : ToolBase
     public ListTool(Func<ToolOptions> options)
         : base(
             "ls",
-            "List one directory level, sorted by path: `d <path>/` for directories, `f <path>` for files, `l <path>` for links. "
-            + "Every entry on disk is listed, and the last line names the ones the project ignores. Deeper levels are `find`'s job. "
-            + "Never enters .git. Returns workspace-relative paths (absolute outside the workspace; reading needs no approval). "
-            + "The answer fills its character budget (`totalChars`, the session's inline budget by default) and says how many "
-            + "entries it left out.",
+            "List one directory level sorted by path: `d <path>/`, `f <path>`, `l <path>` (use `find` for deeper levels; never enters `.git`). "
+            + "Lists all entries and notes ignored ones on the last line unless `includeIgnored: true`. "
+            + "Returns workspace-relative paths (absolute outside workspace) up to `totalChars`, reporting omitted count.",
             Schema,
             ToolSideEffect.ReadOnly)
     {

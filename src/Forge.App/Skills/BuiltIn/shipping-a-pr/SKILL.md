@@ -3,10 +3,8 @@ name: shipping-a-pr
 workflow: true
 allowed-tools: git_sync git_commit git_diff git_log git_status spawn_agent review_comments review_comment_resolve todo shell
 description: >-
-  Use when finished work has to become a pull request, or when an existing pull request needs tending: cutting the
-  branch that can be shipped, bringing it up to date with its base, driving review findings and CI failures back into
-  the code, or keeping the description true. Do not use it for work that is not being delivered as a pull request,
-  and do not use it to merge.
+  Use to ship finished work as a PR or tend an existing PR (cutting/updating branch, addressing review findings/CI
+  failures, keeping description accurate). Not for non-PR work or merging.
 ---
 
 # Shipping a pull request

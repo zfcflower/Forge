@@ -449,10 +449,10 @@ public sealed class WebSearchTool : ITool
     public const string Name = "web_search";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"query":{"type":"string","description":"What to search the web for, in the words a page answering it would use."},"limit":{"type":"integer","minimum":1,"description":"Number of results, default 5; at most 10 (a larger value is capped, and the answer says so)."}},"required":["query"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"query":{"type":"string","description":"Web search query."},"limit":{"type":"integer","minimum":1,"description":"Max results (default 5, max 10)."}},"required":["query"],"additionalProperties":false}""";
 
     private const string Description =
-        "Search the web and return a numbered list of results (title, URL, snippet). Follow up with web_fetch to read a result. If it reports that no search backend is configured, tell the user instead of retrying.";
+        "Search the web and return numbered results (title, URL, snippet); follow up with `web_fetch`. If no search backend is configured, tell the user instead of retrying.";
 
     /// <summary>What a call returns when no backend is configured (the model is told where the user sets one).</summary>
     public const string NotConfiguredMessage =

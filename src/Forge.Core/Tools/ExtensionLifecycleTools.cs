@@ -19,13 +19,12 @@ public sealed class ExtensionManageTool : ITool, IToolCallConfirmation
     public const string DeleteOperation = "delete";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"operation":{"type":"string","enum":["disable","delete"],"description":"disable (the default) switches the version off and keeps the approval, so the user can enable it again; delete removes it for good and asks the user first."},"extensionId":{"type":"string","description":"Extension id from extension_list."},"version":{"type":"string","description":"Installed version from extension_list."}},"required":["extensionId","version"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"operation":{"type":"string","enum":["disable","delete"],"description":"disable (default) or delete (asks user)."},"extensionId":{"type":"string","description":"Extension id from extension_list."},"version":{"type":"string","description":"Installed version from extension_list."}},"required":["extensionId","version"],"additionalProperties":false}""";
 
     private const string Description =
-        "Manage one installed extension version. `operation: \"disable\"` (the default) unregisters its tools until the user enables "
-        + "it again in settings; `operation: \"delete\"` removes it for good, and the user is asked to confirm that call, after "
-        + "which the same id and version stay blocked so a later draft needs a new version. Takes the id and version exactly as "
-        + "extension_list reports them. Only delete when the user asked for it.";
+        "Disable or permanently delete an installed extension version (exact id/version from `extension_list`). "
+        + "`operation: \"disable\"` (default) unregisters tools until re-enabled in settings; `\"delete\"` asks user confirmation, "
+        + "removes it permanently, and blocks reusing that id+version. Only delete when the user asked.";
 
     private readonly IExtensionAuthoring authoring;
 

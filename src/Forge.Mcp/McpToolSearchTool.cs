@@ -22,10 +22,10 @@ public sealed class McpToolSearchTool : ITool
     private const int DefaultLimit = 5;
 
     private const string Description =
-        "Search the tools of the configured MCP servers by words in their name, description or server name, and make the matches callable. Use it when the tool you need is not in the current tool list: the MCP tool surface is trimmed per request, so a server's tools appear only once they matched what the conversation is about. Read-only; it never runs a server tool.";
+        "Search configured MCP tools by name, description, or server name and make matches callable (use when a needed MCP tool is trimmed from the current tool list). Read-only; never runs a server tool.";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"query":{"type":"string","description":"Words to look for in an MCP tool's name, description or server name."},"limit":{"type":"integer","minimum":1,"description":"How many matches to make callable. Defaults to 5; at most 20 (a larger value is capped, and the answer says so)."}},"required":["query"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"query":{"type":"string","description":"Search terms matching tool name, description, or server."},"limit":{"type":"integer","minimum":1,"description":"Matches to make callable (default 5, max 20)."}},"required":["query"],"additionalProperties":false}""";
 
     private readonly Func<string, int, IReadOnlyList<McpToolAdapter>> pin;
 

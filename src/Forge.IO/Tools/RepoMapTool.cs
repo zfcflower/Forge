@@ -48,7 +48,7 @@ public sealed class RepoMapTool : ToolBase
     private static readonly string[] BuildExtensions = [".slnx", ".sln", ".csproj", ".fsproj", ".vbproj", ".vcxproj"];
 
     private const string Schema =
-        """{"type":"object","properties":{"path":{"type":"string","description":"Directory to map: workspace-relative, absolute (inside or outside the workspace), or `~/…`; default the root."},"depth":{"type":"integer","description":"Directory levels shown in the skeleton: 1 is the direct children, default 2, at most 4 (a larger value is capped, and the answer says so). Ignore rules and the statistics cover the whole tree, not just these levels.","minimum":1}},"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"type":"string","description":"Directory to map (default: workspace root)."},"depth":{"type":"integer","description":"Skeleton depth (1 = direct children, default 2, max 4; stats still cover full tree).","minimum":1}},"additionalProperties":false}""";
 
     private readonly Func<ToolOptions> options;
 
@@ -65,11 +65,8 @@ public sealed class RepoMapTool : ToolBase
     public RepoMapTool(Func<ToolOptions> options)
         : base(
             Name,
-            "Map a repository's shape in one call: its directory skeleton with the file count of each directory, the build "
-            + "entry points (solution, project and manifest files), and the file count per extension. Use to orient in an "
-            + "unfamiliar repository, then read specific files (not a content search; use `grep` for text, `ls` for one level, `find` for a glob). "
-            + "Applies .gitignore and the build-output directory list, so generated output is not part of the skeleton. Every "
-            + "section is bounded and says what it left out.",
+            "Map a repository's shape in one call: directory skeleton with file counts, build entry points (solution/project/manifest), and file counts per extension (`grep` for content, `ls` for one level, `find` for globs). "
+            + "Excludes `.gitignore`/build-output dirs; sections are bounded and report omissions.",
             Schema,
             ToolSideEffect.ReadOnly)
     {

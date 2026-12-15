@@ -9,13 +9,11 @@ namespace Forge.Workspace;
 internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int> inlineChars) : GitToolBase(
     git,
     GitTools.DiffName,
-    "Show the changes of this branch: git diff <base>...HEAD followed by the uncommitted working-tree diff, with " +
-    "untracked files included. base defaults to the repository's default branch. One read carries as much diff as this " +
-    "session's answer budget holds and names every file it left out; read those with paths. Pass statOnly for just the file " +
-    "list. PR creation requires that every changed file was shown at the current HEAD (reads with paths count), " +
-    "starting from one read without paths.",
+    "Show branch diff (`git diff <base>...HEAD`) plus uncommitted working-tree diff and untracked files (`base` defaults to repo's default branch). " +
+    "Stops at session inline budget and lists omitted files (read them with `paths`); pass `statOnly: true` for file counts only. " +
+    "PR creation requires viewing every changed file at current HEAD (starting from one read without `paths`).",
     """
-    {"type":"object","properties":{"base":{"type":"string","description":"Commit or ref to compare against, e.g. origin/main; default the repository's default branch."},"paths":{"type":"array","items":{"type":"string"},"description":"Limit the diff to these paths."},"statOnly":{"type":"boolean","description":"Return per-file line counts instead of the diff text; default false."}},"additionalProperties":false}
+    {"type":"object","properties":{"base":{"type":"string","description":"Base commit/ref (default: repo's default branch)."},"paths":{"type":"array","items":{"type":"string"},"description":"Limit diff to these paths."},"statOnly":{"type":"boolean","description":"Return per-file line counts instead of diff text (default false)."}},"additionalProperties":false}
     """,
     ToolSideEffect.ReadOnly)
 {

@@ -1181,9 +1181,9 @@ public sealed class MessageSessionTool : ITool, ITurnRepeatableTool
     public const string Name = SessionReplies.ToolName;
 
     private const string Description =
-        "Send an async message to another active session in this tree (root ↔ user-opened agent sessions), naming `target` as shown in the tree or `@` picker. Returns a dispatch number immediately (never the reply); the target runs one turn and returns a receipt (`status`, `report`) later — at the next tool boundary if you are still running, or by starting a turn if you are idle.\n"
-        + "- Guards: identical `target`+`message` calls in one turn are deduplicated. Cannot be called during a turn started by a receipt, and cannot reply back to a session whose receipt already arrived in this turn.\n"
-        + "- `@`-mentions: call this before replying, write a clear self-contained task in `message` from your own understanding (never copy the user's raw prompt verbatim, and keep work meant for you), then reply in one short line with the dispatch number/status and stop.";
+        "Send an async message to another active session in this tree (root ↔ user-opened agent sessions). Returns a dispatch number immediately; target runs one turn and posts a receipt (`status`, `report`) later (at next tool boundary or by waking you when idle).\n"
+        + "- Guards: duplicate `target`+`message` in one turn is deduplicated; forbidden during a receipt-started turn or back to a session whose receipt arrived this turn.\n"
+        + "- `@`-mentions: call before replying with a self-contained task from your own understanding (never copy raw user prompt verbatim; keep your own work), then reply in one short line with dispatch number/status and stop.";
 
     private readonly SessionMessenger messenger;
 
