@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
@@ -10,19 +10,41 @@ namespace Forge.App.ViewModels;
 
 // ToolRowViewModel is split by owner: this file is the row itself (call, status, result text) and the live state a running
 // call shares with the resource inspector (wave W8); Transcript.ToolImages.cs holds the result image blocks and thumbnails
-// (wave W4).
+// (wave W4). Transcript.Question.cs holds the ask_user card.
 /// <summary>
-/// One tool call: "▸ name · argument summary · ✓" collapsed, full arguments and result when expanded.
+/// One tool call: "▸ name · argument summary · ✓" collapsed. The row keeps only its facts (summary, path, artifact, images,
+/// script ledger rows) - the arguments and result text themselves are dropped once the stored message they live in is known
+/// and read back from the store by the drawer on demand (<see cref="TranscriptMessageSource"/>).
 /// </summary>
-internal sealed partial class ToolRowViewModel(string name, string argumentsJson, string callId = "")
+internal sealed partial class ToolRowViewModel(
+    string name,
+    string argumentsJson,
+    string callId = "",
+    TranscriptMessageSource? source = null,
+    long argumentsSeq = 0)
     : TurnBlockViewModel
 {
     private const int SummaryLimit = 160;
 
-    /// <summary>A result past this many lines (or characters) gets the "show all" toggle; a short one never needs it.</summary>
-
     /// <summary>The keys a call's own file link is read from.</summary>
     private static readonly string[] PathKeys = ["file_path", "filePath", "path"];
+
+    /// <summary>The stored arguments JSON until the row drops it; null once dropped (read back by the drawer).</summary>
+    private string? inlineArguments = argumentsJson;
+
+    /// <summary>The shown result text until the row drops it; null once dropped (read back by the drawer).</summary>
+    private string? inlineResult;
+
+    /// <summary>A synthesized placeholder result (no tool answered: cancelled, no result, denied) - localized, kept inline.</summary>
+    private LocText? localizedContent;
+
+    /// <summary>What the drawer loaded for the selected row; populated only while this row is the open drawer's step.</summary>
+    private string? loadedArguments;
+    private string? loadedResult;
+    private string? loadedOutputBody;
+
+    /// <summary>The message_session row line (a small fact): shown instead of the raw result text.</summary>
+    private string? mentionLine;
 
     private string? targetPath;
     private bool argumentsRead;
@@ -31,26 +53,38 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
     /// <summary>The artifact the loop stored this result's full text in; empty when the tool answered within its own size.</summary>
     private string artifactId = string.Empty;
 
-    private LocText result;
     private bool hasResult;
+    private bool hasOutputBody;
     private bool isError;
     private bool isRunning = true;
     private bool isAwaitingApproval;
     private LiveToolViewModel? live;
+    private ScriptReport? report;
 
     public string Name { get; } = name;
 
     /// <summary>The provider's id for this call; the card maps a finished result back to its row through it.</summary>
     public string CallId { get; } = callId;
 
-    public string Arguments { get; } = argumentsJson;
+    /// <summary>The arguments JSON: inline until dropped, otherwise what the drawer loaded for the selected row.</summary>
+    public string Arguments => inlineArguments ?? loadedArguments ?? string.Empty;
 
     public string ArgumentSummary { get; } = Compact(argumentsJson, SummaryLimit);
 
-    /// <summary>The tool's answer in the current language; null until it returned something.</summary>
-    public string? Result => hasResult ? result.Resolve() : null;
+    /// <summary>The tool's answer text: inline or loaded; null until it returned something (and null for a dropped, unloaded row).</summary>
+    public string? Result => !hasResult
+        ? null
+        : mentionLine is { } mention
+            ? mention
+            : localizedContent is { } localized
+                ? localized.Resolve()
+                : inlineResult ?? loadedResult;
 
     public bool HasResult => hasResult;
+
+    /// <summary>Whether the drawer's output section has text - a fact computed when the result arrived, so the section does not
+    /// appear or hide while the text is being read back from the store.</summary>
+    public bool HasOutputBody => hasOutputBody;
 
     public bool IsError
     {
@@ -109,9 +143,14 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
         }
 
         argumentsRead = true;
+        if (inlineArguments is not { Length: > 0 } raw)
+        {
+            return;
+        }
+
         try
         {
-            using var document = JsonDocument.Parse(Arguments);
+            using var document = JsonDocument.Parse(raw);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 return;
@@ -217,19 +256,25 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
 
     // ---------------------------------------------------------------- result
 
-    private ScriptReport? report;
-
     /// <summary>A <c>run_code</c> call: its arguments are the script, so it has no file of its own to open.</summary>
     public bool IsScript => string.Equals(Name, "run_code", StringComparison.Ordinal);
 
     /// <summary>The result split into the tool's own text and the harness's calls-ledger and changed-files fact blocks.</summary>
-    private ScriptReport Report => report ??= ScriptReport.Parse(Result ?? string.Empty);
+    private ScriptReport Report => report ??= ScriptReport.Parse(inlineResult ?? loadedResult ?? string.Empty);
 
     /// <summary>
     /// What the tool said, with the harness's own blocks - a script's calls ledger, a command's changed files - taken out: the
     /// drawer lists those on their own, so the output section never repeats them.
     /// </summary>
-    public string OutputBody => hasResult && Report.HasBlocks ? Report.Body : Result ?? string.Empty;
+    public string OutputBody => !hasResult
+        ? string.Empty
+        : mentionLine is { } mention
+            ? mention
+            : localizedContent is { } localized
+                ? localized.Resolve()
+                : inlineResult is { } inline
+                    ? (Report.HasBlocks ? Report.Body : inline)
+                    : loadedOutputBody ?? string.Empty;
 
     /// <summary>A script's calls that did not succeed, each on its own row with the reason; listed before the rest.</summary>
     public IReadOnlyList<ScriptCallRow> ScriptFailedCalls => Report.Failed;
@@ -249,7 +294,6 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
 
     private void RaiseReport()
     {
-        report = null;
         OnPropertyChanged(nameof(OutputBody));
         OnPropertyChanged(nameof(ScriptFailedCalls));
         OnPropertyChanged(nameof(ScriptCallGroups));
@@ -260,17 +304,30 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
         OnPropertyChanged(nameof(HasReportChanged));
     }
 
-    public void Complete(ToolResult toolResult)
+    public void Complete(ToolResult toolResult, long resultSeq = 0)
     {
+        ArgumentNullException.ThrowIfNull(toolResult);
+        var content = toolResult.Content;
         // A delivery speaks with its own line: the tool answers with the dispatch number alone, and the row is where the user
         // matches that number to the session and the message it went to (the receipt opens with the same number).
         var line = toolResult.IsError || !string.Equals(Name, "message_session", StringComparison.Ordinal)
             ? null
-            : MentionDelivery.ToolLine(Arguments, toolResult.Content);
-        Complete(LocText.Literal(line ?? toolResult.Content), toolResult.IsError);
-        CaptureArtifact(toolResult.Content);
+            : inlineArguments is { } arguments
+                ? MentionDelivery.ToolLine(arguments, content)
+                : mentionLine;
+        mentionLine = line;
+        if (resultSeq > 0)
+        {
+            this.resultSeq = resultSeq;
+        }
+
+        localizedContent = null;
+        CompleteCore(line ?? content, toolResult.IsError, synthesized: false);
+        CaptureArtifact(content);
         CaptureImages(toolResult.Blocks);
     }
+
+    private long resultSeq;
 
     /// <summary>
     /// Reads the artifact id out of a spilled result. Parsed rather than carried on the event: the transcript rebuilt from
@@ -295,21 +352,188 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
     /// </summary>
     public void Complete(LocText content, bool isError)
     {
-        result = content;
-        hasResult = !string.IsNullOrEmpty(content.Resolve());
+        localizedContent = content;
+        inlineResult = null;
+        CompleteCore(content.Resolve(), isError, synthesized: true);
+    }
+
+    private void CompleteCore(string shown, bool isError, bool synthesized)
+    {
+        if (!synthesized)
+        {
+            inlineResult = shown;
+        }
+
+        hasResult = !string.IsNullOrEmpty(shown);
         // The state moves first, the binding notifications follow: every derived mark reads the new state when the view
         // asks for it. A call completed while it was still waiting (the user refused it) leaves that
         // state too, so no card can keep a waiting mark after its result is in.
         isRunning = false;
         isAwaitingApproval = false;
         IsError = isError;
+        report = null;
+
+        // The result text is dropped once the message it was persisted in is known (precomputed facts stay); the body is
+        // parsed up front only when the text carries a harness fact marker - that is the only way a ledger/changed block
+        // can exist, and the drawer parses the text again from the store when it loads it.
+        var keepsResult = source is null || resultSeq <= 0 || IsAskUser || synthesized;
+        var bodyLength = 0;
+        if (hasResult)
+        {
+            if (shown.Contains(HarnessMarkers.FactStart, StringComparison.Ordinal))
+            {
+                var probe = ScriptReport.Parse(shown);
+                bodyLength = probe.HasBlocks ? probe.Body.Length : shown.Length;
+                if (keepsResult)
+                {
+                    report = probe;
+                }
+            }
+            else
+            {
+                bodyLength = shown.Length;
+            }
+        }
+
+        hasOutputBody = bodyLength > 0;
+
+        // The arguments JSON is dropped once the message it was persisted in is known; read the path out of it first so the
+        // drawer's file link and output language survive the drop. The ask_user card parses its arguments again on a language
+        // switch, so it keeps them.
+        if (source is not null && argumentsSeq > 0 && !IsAskUser)
+        {
+            ReadArguments();
+            inlineArguments = null;
+            OnPropertyChanged(nameof(Arguments));
+        }
+
+        if (!keepsResult)
+        {
+            DropResultText();
+        }
+
         OnPropertyChanged(nameof(IsRunning));
         OnPropertyChanged(nameof(IsAwaitingApproval));
         OnPropertyChanged(nameof(Result));
         OnPropertyChanged(nameof(HasResult));
+        OnPropertyChanged(nameof(HasOutputBody));
         RaiseReport();
         RaiseLiveText();
         RaiseQuestionCard();
+    }
+
+    /// <summary>
+    /// The tool message carrying this call's result was stored under <paramref name="seq"/>: drop the inline result text and
+    /// let the drawer read it back from the store. A synthesized placeholder is already localized and never reloaded; a row
+    /// without a message source keeps its text.
+    /// </summary>
+    internal void AttachResultSeq(long seq)
+    {
+        if (seq <= 0 || source is null || IsAskUser || localizedContent is not null)
+        {
+            return;
+        }
+
+        resultSeq = seq;
+        DropResultText();
+    }
+
+    private void DropResultText()
+    {
+        if (inlineResult is null && report is null)
+        {
+            return;
+        }
+
+        inlineResult = null;
+        report = null;
+        OnPropertyChanged(nameof(Result));
+        OnPropertyChanged(nameof(OutputBody));
+    }
+
+    /// <summary>Whether the drawer needs the store to show this row's arguments or output text.</summary>
+    internal bool NeedsDrawerText
+    {
+        get
+        {
+            if (source is null)
+            {
+                return false;
+            }
+
+            var needsArguments = inlineArguments is null && loadedArguments is null && argumentsSeq > 0;
+            var needsResult = hasResult && mentionLine is null && localizedContent is null && inlineResult is null
+                && loadedResult is null && loadedOutputBody is null && resultSeq > 0;
+            return needsArguments || needsResult;
+        }
+    }
+
+    /// <summary>
+    /// Reads the dropped arguments and result of this row from the session store (the drawer calls this for its one selected
+    /// step). Missing messages/blocks settle to empty text rather than retrying; store failures propagate.
+    /// </summary>
+    internal async Task LoadDrawerTextAsync(CancellationToken ct)
+    {
+        if (source is null)
+        {
+            return;
+        }
+
+        var needsArguments = inlineArguments is null && loadedArguments is null && argumentsSeq > 0;
+        var needsResult = hasResult && mentionLine is null && localizedContent is null && inlineResult is null
+            && loadedResult is null && loadedOutputBody is null && resultSeq > 0;
+        if (!needsArguments && !needsResult)
+        {
+            return;
+        }
+
+        var arguments = needsArguments ? await source.ReadToolArgumentsAsync(argumentsSeq, CallId, ct).ConfigureAwait(true) : null;
+        var result = needsResult ? await source.ReadToolResultAsync(resultSeq, CallId, ct).ConfigureAwait(true) : null;
+        ct.ThrowIfCancellationRequested();
+
+        if (needsArguments)
+        {
+            loadedArguments = arguments ?? string.Empty;
+            OnPropertyChanged(nameof(Arguments));
+        }
+
+        if (needsResult)
+        {
+            loadedResult = result ?? string.Empty;
+            report = null;
+            var parsed = ScriptReport.Parse(loadedResult);
+            loadedOutputBody = loadedResult.Length == 0 ? string.Empty : (parsed.HasBlocks ? parsed.Body : loadedResult);
+            if (loadedResult.Length > 0)
+            {
+                report = parsed;
+            }
+
+            OnPropertyChanged(nameof(Result));
+            OnPropertyChanged(nameof(OutputBody));
+            RaiseReport();
+        }
+    }
+
+    /// <summary>Drops what the drawer loaded for this row (the selection moved or the drawer closed).</summary>
+    internal void ReleaseDrawerText()
+    {
+        if (loadedArguments is null && loadedResult is null && loadedOutputBody is null)
+        {
+            return;
+        }
+
+        loadedArguments = null;
+        loadedResult = null;
+        loadedOutputBody = null;
+        if (inlineResult is null)
+        {
+            report = null;
+        }
+
+        OnPropertyChanged(nameof(Arguments));
+        OnPropertyChanged(nameof(Result));
+        OnPropertyChanged(nameof(OutputBody));
+        RaiseReport();
     }
 
     public override void RefreshText()
@@ -335,7 +559,7 @@ internal sealed partial class ToolRowViewModel(string name, string argumentsJson
             }
 
             // The space a run of whitespace owes counts against the cap before the next character is admitted: without
-            // it the space and the character together could push the line past the cap before the ellipsis lands.
+            // it the space and the character together could push the line past the limit before the ellipsis lands.
             if (builder.Length + (pendingSpace ? 1 : 0) >= limit)
             {
                 // A cut inside a surrogate pair would end the line on half a character; the orphan half is dropped so
@@ -507,7 +731,8 @@ internal sealed class LiveToolViewModel : NotifyingObject
     /// <summary>
     /// UI thread: the call returned (or its turn ended); the live tail goes away, and the snapshot is released - a finished
     /// row keeps the entry for good (its transcript outlives the call), and the result already carries
-    /// the whole output, so holding the last 16 KiB of it for the rest of the session would be pure waste.
+    /// the whole output, so holding the last 16 KiB of it for the rest of the session would be pure waste. The running
+    /// script's call list goes with it: the finished result's ledger replaces it (<see cref="ScriptReport"/>).
     /// </summary>
     public void Finish()
     {
@@ -521,8 +746,15 @@ internal sealed class LiveToolViewModel : NotifyingObject
         trimmedSource = string.Empty;
         trimmedLines = 0;
         shownTail = string.Empty;
+        lock (innerCalls)
+        {
+            innerCalls.Clear();
+        }
+
+        shownInnerCalls = [];
         OnPropertyChanged(nameof(IsRunning));
         OnPropertyChanged(nameof(TailText));
         OnPropertyChanged(nameof(HasTail));
+        OnPropertyChanged(nameof(InnerCalls));
     }
 }

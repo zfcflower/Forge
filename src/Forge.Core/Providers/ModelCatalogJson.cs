@@ -19,6 +19,15 @@ public static class ModelCatalogJson
 {
     public const int Version = 1;
 
+    /// <summary>The cache file's header and size, read without building the model rows (what a startup keeps in memory).</summary>
+    public sealed record ModelCatalogHeader(
+        string SourceUrl,
+        string? ETag,
+        DateTimeOffset FetchedAt,
+        DateTimeOffset? CheckedAt,
+        int ProviderCount,
+        int ModelCount);
+
     /// <summary>The file's bytes, with no indentation: this is a cache, not something a user reads in a diff.</summary>
     public static byte[] Write(ModelCatalogSnapshot snapshot)
     {
@@ -217,6 +226,158 @@ public static class ModelCatalogJson
 
         snapshot = new ModelCatalogSnapshot(sourceUrl, etag, fetched, map) { CheckedAt = checkedAt };
         return true;
+    }
+
+    /// <summary>
+    /// Reads only the header fields and the provider/model counts of a cache file: what a startup keeps in memory instead of
+    /// the model rows. Validates the same shape rules as <see cref="TryRead"/> and scans the providers without allocating the
+    /// entries (a model counts when its object carries a field the reader recognises).
+    /// </summary>
+    public static bool TryReadHeader(byte[] payload, out ModelCatalogHeader? header, out string? error)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        header = null;
+        error = null;
+
+        int? version = null;
+        DateTimeOffset? fetchedAt = null;
+        DateTimeOffset? checkedAt = null;
+        var sourceUrl = string.Empty;
+        string? etag = null;
+        var hasProviders = false;
+        var providerCount = 0;
+        var modelCount = 0;
+        try
+        {
+            var reader = new Utf8JsonReader(payload, CatalogReader.Options);
+            CatalogReader.Root(ref reader);
+            if (reader.TokenType != JsonTokenType.StartObject)
+            {
+                reader.Skip();
+                CatalogReader.End(ref reader);
+                error = "model-catalog.json must be an object.";
+                return false;
+            }
+
+            while (CatalogReader.NextProperty(ref reader))
+            {
+                var name = reader.ValueTextEquals("version") ? 1
+                    : reader.ValueTextEquals("fetchedAt") ? 2
+                    : reader.ValueTextEquals("checkedAt") ? 3
+                    : reader.ValueTextEquals("sourceUrl") ? 4
+                    : reader.ValueTextEquals("etag") ? 5
+                    : reader.ValueTextEquals("providers") ? 6
+                    : 0;
+                CatalogReader.Value(ref reader);
+                switch (name)
+                {
+                    case 1:
+                        version = reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var number) ? number : null;
+                        break;
+                    case 2:
+                        fetchedAt = Time(ref reader);
+                        break;
+                    case 3:
+                        checkedAt = Time(ref reader);
+                        break;
+                    case 4:
+                        sourceUrl = reader.TokenType == JsonTokenType.String ? reader.GetString() ?? string.Empty : string.Empty;
+                        break;
+                    case 5:
+                        etag = reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
+                        break;
+                    case 6:
+                        if (reader.TokenType == JsonTokenType.StartObject)
+                        {
+                            hasProviders = true;
+                            CountProviders(ref reader, ref providerCount, ref modelCount);
+                        }
+
+                        break;
+                }
+
+                reader.Skip();
+            }
+
+            CatalogReader.End(ref reader);
+        }
+        catch (JsonException exception)
+        {
+            error = "model-catalog.json is not valid JSON: " + exception.Message;
+            return false;
+        }
+
+        if (version != Version)
+        {
+            error = "model-catalog.json was written by a different version.";
+            return false;
+        }
+
+        if (fetchedAt is not { } fetched)
+        {
+            error = "model-catalog.json has no readable fetchedAt.";
+            return false;
+        }
+
+        if (!hasProviders)
+        {
+            error = "model-catalog.json has no providers section.";
+            return false;
+        }
+
+        header = new ModelCatalogHeader(sourceUrl, etag, fetched, checkedAt, providerCount, modelCount);
+        return true;
+    }
+
+    private static void CountProviders(ref Utf8JsonReader reader, ref int providerCount, ref int modelCount)
+    {
+        while (CatalogReader.NextProperty(ref reader))
+        {
+            CatalogReader.Value(ref reader);
+            if (reader.TokenType != JsonTokenType.StartObject)
+            {
+                reader.Skip();
+                continue;
+            }
+
+            var models = 0;
+            while (CatalogReader.NextProperty(ref reader))
+            {
+                CatalogReader.Value(ref reader);
+                if (reader.TokenType == JsonTokenType.StartObject && HasModelField(ref reader))
+                {
+                    models++;
+                }
+                else
+                {
+                    reader.Skip();
+                }
+            }
+
+            if (models > 0)
+            {
+                providerCount++;
+                modelCount += models;
+            }
+        }
+    }
+
+    private static bool HasModelField(ref Utf8JsonReader reader)
+    {
+        var recognised = false;
+        while (CatalogReader.NextProperty(ref reader))
+        {
+            if (reader.ValueTextEquals("context") || reader.ValueTextEquals("maxOutput") || reader.ValueTextEquals("cost")
+                || reader.ValueTextEquals("inputs") || reader.ValueTextEquals("reasoning") || reader.ValueTextEquals("efforts"))
+            {
+                recognised = true;
+            }
+
+            CatalogReader.Value(ref reader);
+            reader.Skip();
+        }
+
+        return recognised;
     }
 
     private static DateTimeOffset? Time(ref Utf8JsonReader reader) =>

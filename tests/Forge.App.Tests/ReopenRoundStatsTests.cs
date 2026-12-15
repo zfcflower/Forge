@@ -378,7 +378,7 @@ public sealed class ReopenRoundStatsTests : IDisposable
         // The row a click on the picker runs: another model on the same provider, so nothing but the model notification can
         // carry this pick to the store.
         var row = Assert.Single(session.Composer.Models.OfType<ComposerModelOption>(), option => option.Name == "glm-5.3");
-        row.SelectCommand.Execute(null);
+        row.SelectCommand.Execute(row);
         await session.ComposerSelectionSaved;
 
         var stored = await selections.ReadAsync(root.Id, CancellationToken.None);

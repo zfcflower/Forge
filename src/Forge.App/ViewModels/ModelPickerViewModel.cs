@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using Forge.Abstractions;
+using ICommand = System.Windows.Input.ICommand;
 using Forge.App.Localization;
 using Forge.App.Notifications;
 using Forge.App.Preferences;
@@ -16,19 +17,26 @@ internal interface IComposerModelRow;
 /// <summary>One row of the model picker.</summary>
 internal sealed class ComposerModelOption : ObservableObject, IComposerModelRow
 {
-    private readonly Func<string>? priceSource;
+    private readonly ProviderCatalog? catalog;
     private bool isPinned;
     private bool isSelected;
 
-    public ComposerModelOption(string name, string providerId, string providerName, bool pinned, Func<string>? priceSource = null)
+    public ComposerModelOption(
+        string name,
+        string providerId,
+        string providerName,
+        bool pinned,
+        ProviderCatalog? catalog,
+        ICommand selectCommand,
+        ICommand togglePinCommand)
     {
         Name = name;
         ProviderId = providerId;
         ProviderName = providerName;
-        this.priceSource = priceSource;
+        this.catalog = catalog;
         isPinned = pinned;
-        SelectCommand = new RelayCommand(() => Selected?.Invoke(this));
-        TogglePinCommand = new RelayCommand(() => PinToggled?.Invoke(this));
+        SelectCommand = selectCommand;
+        TogglePinCommand = togglePinCommand;
     }
 
     public string Name { get; }
@@ -43,7 +51,9 @@ internal sealed class ComposerModelOption : ObservableObject, IComposerModelRow
     /// window). Read from the catalogue on each request rather than captured once: the models.dev snapshot lands on the pool
     /// after the rows exist, so a value taken at build time would stay blank until the picker was rebuilt.
     /// </summary>
-    public string PriceText => priceSource?.Invoke() ?? string.Empty;
+    public string PriceText => catalog is null || ProviderName.Length == 0
+        ? string.Empty
+        : SessionStrings.ComposerModelMeta(catalog.MetadataFor(Name, ProviderId));
 
     public bool HasPriceText => PriceText.Length > 0;
 
@@ -97,13 +107,10 @@ internal sealed class ComposerModelOption : ObservableObject, IComposerModelRow
     /// </summary>
     public string CopyAutomationId { get; set; } = "composer-model-copy";
 
-    public RelayCommand SelectCommand { get; }
+    /// <summary>The picker's shared commands (the row comes in as the parameter), so a list of rows costs no command per row.</summary>
+    public ICommand SelectCommand { get; }
 
-    public RelayCommand TogglePinCommand { get; }
-
-    internal event Action<ComposerModelOption>? Selected;
-
-    internal event Action<ComposerModelOption>? PinToggled;
+    public ICommand TogglePinCommand { get; }
 }
 
 /// <summary>
@@ -198,6 +205,8 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
     private readonly Action? refreshStarted;
 
     private readonly List<ComposerModelOption> allModels = [];
+    private readonly ICommand selectModelCommand;
+    private readonly ICommand togglePinCommand;
 
     /// <summary>One provider's header plus the models it lists, in catalogue order; the pinned caption lives apart from these.</summary>
     private readonly List<ComposerModelProviderGroup> providerGroups = [];
@@ -248,6 +257,20 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
         // the catalogue says so, without rebuilding the list (which would drop the group the user just opened).
         services.ModelCatalog.Changed += OnModelCatalogChanged;
 
+        selectModelCommand = new ItemCommand<ComposerModelOption>(option =>
+        {
+            if (option is not null)
+            {
+                OnModelSelected(option);
+            }
+        });
+        togglePinCommand = new ItemCommand<ComposerModelOption>(option =>
+        {
+            if (option is not null)
+            {
+                OnPinToggled(option);
+            }
+        });
         Models = [];
         RefreshEffortSteps();
         RebuildModels();
@@ -577,12 +600,6 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
 
     private void RebuildModels()
     {
-        foreach (var option in allModels)
-        {
-            option.Selected -= OnModelSelected;
-            option.PinToggled -= OnPinToggled;
-        }
-
         foreach (var group in providerGroups)
         {
             group.Header.Toggled -= OnGroupToggled;
@@ -604,13 +621,13 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
                         provider.Id,
                         provider.DisplayName,
                         preferences.IsPinned(name),
-                        () => SessionStrings.ComposerModelMeta(catalog.MetadataFor(name, provider.Id)))
+                        catalog,
+                        selectModelCommand,
+                        togglePinCommand)
                     {
                         IsSelected = string.Equals(name, model, StringComparison.Ordinal) &&
                                      string.Equals(provider.Id, providerId, StringComparison.Ordinal),
                     };
-                    option.Selected += OnModelSelected;
-                    option.PinToggled += OnPinToggled;
                     option.CopyAutomationId = CopyAutomationId;
                     allModels.Add(option);
                     group.Models.Add(option);
@@ -624,12 +641,17 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
             {
                 if (!allModels.Exists(option => string.Equals(option.Name, pinned, StringComparison.Ordinal)))
                 {
-                    var option = new ComposerModelOption(pinned, providerId, string.Empty, pinned: true)
+                    var option = new ComposerModelOption(
+                        pinned,
+                        providerId,
+                        string.Empty,
+                        true,
+                        null,
+                        selectModelCommand,
+                        togglePinCommand)
                     {
                         IsSelected = string.Equals(pinned, model, StringComparison.Ordinal),
                     };
-                    option.Selected += OnModelSelected;
-                    option.PinToggled += OnPinToggled;
                     option.CopyAutomationId = CopyAutomationId;
                     allModels.Add(option);
                 }
@@ -650,12 +672,12 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
                         providerId,
                         catalog.Find(providerId)?.DisplayName ?? providerId,
                         preferences.IsPinned(model),
-                        () => SessionStrings.ComposerModelMeta(catalog.MetadataFor(model, providerId)))
+                        catalog,
+                        selectModelCommand,
+                        togglePinCommand)
                     {
                         IsSelected = true,
                     };
-                    option.Selected += OnModelSelected;
-                    option.PinToggled += OnPinToggled;
                     option.CopyAutomationId = CopyAutomationId;
                     allModels.Add(option);
                     group.Models.Add(option);

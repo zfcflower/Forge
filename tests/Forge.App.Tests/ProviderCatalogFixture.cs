@@ -67,6 +67,20 @@ internal sealed class ProviderCatalogFixture : IDisposable
             };
         }
 
+        if (store is not null)
+        {
+            // The store materializes the connected providers' model rows: apply the snapshot first (it wrote the file), then
+            // lay the catalogue's rows over it, the same order the app runs at startup.
+            store.UpdateProvidersAsync(
+                    [.. definitions.Select(static definition => new ModelCatalogProviderRow(
+                        definition.PresetId,
+                        definition.Id,
+                        definition.DisplayName,
+                        definition.Models,
+                        definition.DefaultModel))])
+                .GetAwaiter().GetResult();
+        }
+
         return ProviderCatalog.Create(
             definitions,
             defaultId,

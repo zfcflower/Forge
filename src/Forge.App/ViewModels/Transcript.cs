@@ -329,14 +329,20 @@ internal sealed class TurnTextViewModel : TurnBlockViewModel
 /// <summary>
 /// One stretch of the model's reasoning, in its turn card's own place in the block order. It streams like reply text but
 /// carries no Markdown: collapsed (the default) the row shows the first line, opened it shows the whole text, so a long chain
-/// of thought never pushes the answer out of sight. Reasoning lives only in the event stream - it is not stored - so a
-/// replayed session has no thinking rows.
+/// of thought never pushes the answer out of sight. The row keeps only the gist once the stored message is known
+/// (<see cref="TurnThinkingViewModel.FromStored"/> / <see cref="TurnThinkingViewModel.AttachSource"/>); the drawer reads
+/// the text back from the store when the stretch is selected.
 /// </summary>
 internal sealed class TurnThinkingViewModel : TurnBlockViewModel
 {
     private string? raw;
     private StringBuilder? text;
     private string? materialized;
+    private string? gist;
+    private string? loadedText;
+    private TranscriptMessageSource? source;
+    private long sourceSeq;
+    private int sourceBlock;
     private bool isStreaming = true;
     /// <summary>True while the model is still reasoning: the timeline node wears the running state until it stops.</summary>
     public bool IsStreaming
@@ -354,6 +360,11 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
     {
         get
         {
+            if (loadedText is not null)
+            {
+                return loadedText;
+            }
+
             if (materialized is not null)
             {
                 return materialized;
@@ -374,6 +385,73 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
 
             return string.Empty;
         }
+    }
+
+    /// <summary>
+    /// A reasoning stretch rebuilt from a stored message: only its gist and stored position are kept; the text itself is
+    /// read back by the drawer when the step is selected (<see cref="LoadDrawerTextAsync"/>).
+    /// </summary>
+    internal static TurnThinkingViewModel FromStored(string storedText, TranscriptMessageSource messageSource, long seq, int blockIndex)
+    {
+        var collapsed = Collapse(storedText);
+        return new TurnThinkingViewModel
+        {
+            source = messageSource,
+            sourceSeq = seq,
+            sourceBlock = blockIndex,
+            gist = FirstLine(collapsed),
+        };
+    }
+
+    /// <summary>Whether the drawer needs the store to show this stretch's text.</summary>
+    internal bool NeedsDrawerText =>
+        source is not null && sourceSeq > 0 && loadedText is null && raw is null && text is null && materialized is null;
+
+    /// <summary>Reads the stored block this stretch was written as (the drawer's one selected step).</summary>
+    internal async Task LoadDrawerTextAsync(CancellationToken ct)
+    {
+        if (source is null || sourceSeq <= 0)
+        {
+            return;
+        }
+
+        var stored = await source.ReadThinkingAsync(sourceSeq, sourceBlock, ct).ConfigureAwait(true);
+        ct.ThrowIfCancellationRequested();
+        loadedText = stored is null ? string.Empty : Collapse(stored);
+        OnPropertyChanged(nameof(Text));
+    }
+
+    /// <summary>Drops what the drawer loaded for this stretch (the selection moved or the drawer closed).</summary>
+    internal void ReleaseDrawerText()
+    {
+        if (loadedText is null)
+        {
+            return;
+        }
+
+        loadedText = null;
+        OnPropertyChanged(nameof(Text));
+    }
+
+    /// <summary>
+    /// Binds a live stretch to the stored message it became and drops the text it streamed, keeping only its gist: the
+    /// drawer reads the text back by the stored position from now on.
+    /// </summary>
+    internal void AttachSource(TranscriptMessageSource messageSource, long seq, int blockIndex)
+    {
+        if (sourceSeq > 0)
+        {
+            return;
+        }
+
+        source = messageSource;
+        sourceSeq = seq;
+        sourceBlock = blockIndex;
+        gist = ComputeGist();
+        raw = null;
+        text = null;
+        materialized = null;
+        OnPropertyChanged(nameof(Text));
     }
 
     private static string Collapse(string raw)
@@ -438,23 +516,22 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
     /// Only the head of the buffer is read, so a step still streaming costs one small copy, and an already-read stretch reuses
     /// the string it materialized.
     /// </summary>
-    internal string Gist
+    internal string Gist => gist ?? ComputeGist();
+
+    private string ComputeGist()
     {
-        get
+        if (materialized is { } whole)
         {
-            if (materialized is { } whole)
-            {
-                return FirstLine(whole);
-            }
-
-            var head = raw is { } value
-                ? value.AsSpan(0, Math.Min(value.Length, GistScan))
-                : text is { } buffer ? buffer.ToString(0, Math.Min(buffer.Length, GistScan)) : string.Empty;
-
-            // A scan that ended mid-line cannot tell whether the line goes on: the cap is what marks it as cut.
-            var cut = head.Length == GistScan && head.IndexOfAny('\r', '\n') < 0;
-            return FirstLine(head.ToString()) + (cut ? "…" : string.Empty);
+            return FirstLine(whole);
         }
+
+        var head = raw is { } value
+            ? value.AsSpan(0, Math.Min(value.Length, GistScan))
+            : text is { } buffer ? buffer.ToString(0, Math.Min(buffer.Length, GistScan)) : string.Empty;
+
+        // A scan that ended mid-line cannot tell whether the line goes on: the cap is what marks it as cut.
+        var cut = head.Length == GistScan && head.IndexOfAny('\r', '\n') < 0;
+        return FirstLine(head.ToString()) + (cut ? "…" : string.Empty);
     }
 
     /// <summary>How much of a reasoning stretch the one-line gist reads; a row shows ~120 characters at 11px in the drawer.</summary>
@@ -574,6 +651,10 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     private readonly List<TurnStepViewModel> steps = [];
     private readonly Dictionary<string, TurnStepViewModel> toolSteps = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TurnBarViewModel> callBars = new(StringComparer.Ordinal);
+
+    /// <summary>Live reasoning stretches since the last stored assistant message: the card binds them to their stored positions
+    /// when <c>AgentAssistantPersisted</c> reports the message's seq (see <see cref="AttachAssistantPersisted"/>).</summary>
+    private readonly List<TurnThinkingViewModel> unboundThinking = [];
 
     /// <summary>
     /// Whether this card is being built from stored messages: each bar then keeps the reasoning view its message produced and
@@ -1315,6 +1396,10 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
             // notes cut a stage, so a think-tool-think run is one bar instead of one bar per step.
             SealText();
             openThinking = new TurnThinkingViewModel();
+            if (Owner?.MessageSource is not null && !IsReplay)
+            {
+                unboundThinking.Add(openThinking);
+            }
             var bar = OpenBar();
             if (IsReplay)
             {
@@ -1334,6 +1419,77 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         NotifyWorking();
     }
 
+    /// <summary>
+    /// Replays one stored reasoning block: with a message source the view keeps only its gist and stored position (the
+    /// drawer reads the text back by seq); without one it is built the live way and keeps its text.
+    /// </summary>
+    internal void AppendThinkingStored(string text, DateTimeOffset? at, long seq, int blockIndex)
+    {
+        if (Owner?.MessageSource is not { } source)
+        {
+            AppendThinking(text, at);
+            return;
+        }
+
+        if (openThinking is not null)
+        {
+            // A second stored stretch without anything between would merge into the first live view; keep the stored
+            // position of each instead (one segment per stored block).
+            SealThinking(at);
+        }
+
+        SealText();
+        openThinking = TurnThinkingViewModel.FromStored(text, source, seq, blockIndex);
+        var bar = OpenBar();
+        if (IsReplay)
+        {
+            bar.KeepReplayThinking(openThinking);
+        }
+
+        var step = new TurnStepViewModel(steps.Count + 1, openThinking, at ?? DateTimeOffset.Now);
+        steps.Add(step);
+        bar.Add(step);
+        openThinkingStep = step;
+        metaRow?.Refresh();
+        NotifyWorking();
+    }
+
+    /// <summary>
+    /// The assistant message of this card was stored under <paramref name="seq"/>: bind the live reasoning stretches it
+    /// carried to their stored positions (when the counts line up - a merged or split live stretch stays inline) and let them
+    /// drop the streamed text.
+    /// </summary>
+    internal void AttachAssistantPersisted(long seq, int thinkingBlocks)
+    {
+        if (Owner?.MessageSource is not { } source)
+        {
+            unboundThinking.Clear();
+            return;
+        }
+
+        if (unboundThinking.Count == thinkingBlocks)
+        {
+            for (var index = 0; index < thinkingBlocks; index++)
+            {
+                unboundThinking[index].AttachSource(source, seq, index);
+            }
+        }
+
+        unboundThinking.Clear();
+    }
+
+    /// <summary>
+    /// The tool message of this batch was stored under <paramref name="seq"/>: the row whose call it carried can drop its
+    /// inline result text (the drawer reads it back from the store).
+    /// </summary>
+    internal void AttachToolPersisted(string callId, long seq)
+    {
+        if (finishedRows.TryGetValue(callId, out var row) || toolRows.TryGetValue(callId, out row))
+        {
+            row.AttachResultSeq(seq);
+        }
+    }
+
     /// <summary>The bar the next step joins: consecutive steps share one bar until something else takes the line.</summary>
     private TurnBarViewModel OpenBar()
     {
@@ -1349,7 +1505,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     }
 
     /// <summary>Adds a running tool call's row and hands it back: the session attaches the live state (wave W8).</summary>
-    public ToolRowViewModel AddTool(ToolCall call, DateTimeOffset? at = null)
+    public ToolRowViewModel AddTool(ToolCall call, DateTimeOffset? at = null, long messageSeq = 0)
     {
         // A result can overtake the call's own start event: CompleteTool already showed that row, and adding a second one here
         // would show one call twice - the live card is where the user counts them, and the turn's tool count would say two.
@@ -1360,7 +1516,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
 
         SealText();
         SealThinking(at);
-        var row = new ToolRowViewModel(call.Name, call.ArgumentsJson, call.Id);
+        var row = new ToolRowViewModel(call.Name, call.ArgumentsJson, call.Id, Owner?.MessageSource, messageSeq);
         toolRows[call.Id] = row;
         toolCallsTotal++;
 
@@ -1407,11 +1563,11 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         metaRow?.Refresh();
     }
 
-    public void CompleteTool(ToolCall call, ToolResult result, DateTimeOffset? at = null)
+    public void CompleteTool(ToolCall call, ToolResult result, DateTimeOffset? at = null, long resultSeq = 0)
     {
         if (toolRows.Remove(call.Id, out var row))
         {
-            row.Complete(result);
+            row.Complete(result, resultSeq);
             finishedRows[call.Id] = row;
             CloseStep(call.Id, at: at, measured: result.RunElapsed);
             NotifyWorking();
@@ -1421,8 +1577,8 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         // A result whose call the card never opened (a replayed tool message without its call block): it still counts, and it
         // joins the bar its start would have opened so the call is never invisible.
         toolCallsTotal++;
-        var late = new ToolRowViewModel(call.Name, call.ArgumentsJson, call.Id);
-        late.Complete(result);
+        var late = new ToolRowViewModel(call.Name, call.ArgumentsJson, call.Id, Owner?.MessageSource);
+        late.Complete(result, resultSeq);
         finishedRows[call.Id] = late;
         var lateBar = OpenBar();
         var lateStep = new TurnStepViewModel(steps.Count + 1, late, at ?? DateTimeOffset.Now);
@@ -1920,6 +2076,12 @@ internal sealed class TranscriptViewModel : ObservableObject
 
     /// <summary>The latest user message not yet claimed by a turn; the next <c>BeginTurn</c> anchors its blocks after it.</summary>
     private UserMessageViewModel? pendingUserMessage;
+
+    /// <summary>
+    /// Reads stored messages for the rows that keep only their facts (the drawer loads the selected step's text on demand);
+    /// null when this transcript has no session store (tests, a store-less host) - rows then keep their text inline.
+    /// </summary>
+    internal TranscriptMessageSource? MessageSource { get; set; }
 
     /// <summary>
     /// Numbers the rounds that follow this call. A transcript read backwards from the end of a session starts part-way in: the

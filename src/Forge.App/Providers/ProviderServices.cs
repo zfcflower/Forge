@@ -62,7 +62,17 @@ internal sealed class ProviderServices
         // first provider status line, and decrypting on the UI thread is exactly what the shell must not do.
         _ = Secrets.WarmAsync();
         catalog = Store.Load(Secrets, Credentials, Cache, ModelCatalog);
+        _ = ModelCatalog.UpdateProvidersAsync(CatalogRows(catalog));
     }
+
+    /// <summary>The rows the catalog cache materializes: every connected provider's configured models (the applied rows).</summary>
+    private static IReadOnlyList<ModelCatalogProviderRow> CatalogRows(ProviderCatalog catalog) =>
+        [.. catalog.Providers.Select(provider => new ModelCatalogProviderRow(
+            provider.Definition.PresetId,
+            provider.Id,
+            provider.DisplayName,
+            provider.Definition.Models,
+            provider.Definition.DefaultModel))];
 
     public ProviderStore Store { get; }
 
@@ -90,8 +100,9 @@ internal sealed class ProviderServices
         // A reload is the moment the account or its settings may have changed, so what this process learned about refused betas is
         // forgotten: an account that was fixed must not stay on the reduced shape until the next launch.
         ProviderDegradations.Clear();
-        Memo.Invalidate();
         catalog = Store.Load(Secrets, Credentials, Cache, ModelCatalog);
+        ModelCatalog.UpdateProvidersAsync(CatalogRows(catalog)).GetAwaiter().GetResult();
+        Memo.Invalidate();
         Changed?.Invoke(this, EventArgs.Empty);
         return catalog;
     }
@@ -110,6 +121,7 @@ internal sealed class ProviderServices
             },
             cancellationToken).ConfigureAwait(true);
         ProviderDegradations.Clear();
+        await ModelCatalog.UpdateProvidersAsync(CatalogRows(loaded)).ConfigureAwait(true);
         Memo.Invalidate();
         catalog = loaded;
         Changed?.Invoke(this, EventArgs.Empty);
@@ -134,8 +146,9 @@ internal sealed class ProviderServices
         await Task.Run(() => Store.Save(frozen, defaultId, defaultContextWindow, sourceUrl), cancellationToken).ConfigureAwait(true);
         // Re-read rather than rebuild from the arguments: the file also holds the wire claim, and a catalogue assembled from the save
         // call alone would silently drop it until the next launch.
-        Memo.Invalidate();
         catalog = await Task.Run(() => Store.Load(Secrets, Credentials, Cache, ModelCatalog), cancellationToken).ConfigureAwait(true);
+        await ModelCatalog.UpdateProvidersAsync(CatalogRows(catalog)).ConfigureAwait(true);
+        Memo.Invalidate();
         Changed?.Invoke(this, EventArgs.Empty);
     }
 

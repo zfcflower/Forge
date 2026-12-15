@@ -6,6 +6,7 @@
              x:Class="Forge.App.Views.SkillsSettingsSectionView"
              x:DataType="set:SkillsSettingsSectionViewModel">
   <UserControl.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
     <!-- The row's own arrangement on top of the shared grouped-card classes (Resources/GroupedCards.axaml): the switch on the
          right, the collection chips, and the icon-only reveal action. The card, the row paddings and the divider come from the
          shared sheet and are not restated here. -->

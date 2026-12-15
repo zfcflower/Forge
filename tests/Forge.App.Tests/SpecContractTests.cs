@@ -1092,6 +1092,35 @@ public sealed class SpecContractTests
     }
 
     /// <summary>
+    /// forge-app-tokens 「分组卡片」: the grouped-card sheet is no longer mounted application-wide (an idle StyleInstance on
+    /// every TextBlock/Border); its four host views include it themselves, and the next page that uses grouped cards must
+    /// add the same include.
+    /// </summary>
+    [Fact]
+    public void The_grouped_card_sheet_is_included_by_its_host_views_not_the_application()
+    {
+        const string include = "avares://Forge.App/Resources/GroupedCards.axaml";
+        string[] hosts =
+        [
+            "src/Forge.App/Views/AgentsSettingsSectionView.axaml",
+            "src/Forge.App/Views/PlanPanelView.axaml",
+            "src/Forge.App/Views/SkillsSettingsSectionView.axaml",
+            "src/Forge.App/Views/TodoToolView.axaml",
+        ];
+
+        var app = XDocument.Load(Path.Combine(RepositoryRoot, "src", "Forge.App", "App.axaml"));
+        Assert.DoesNotContain(app.Descendants().Where(static element => element.Name.LocalName == "StyleInclude"),
+            element => ((string?)element.Attribute("Source"))?.Contains("GroupedCards.axaml", StringComparison.Ordinal) == true);
+
+        foreach (var host in hosts)
+        {
+            var document = XDocument.Load(Path.Combine(RepositoryRoot, host));
+            Assert.Contains(document.Descendants().Where(static element => element.Name.LocalName == "StyleInclude"),
+                element => (string?)element.Attribute("Source") == include);
+        }
+    }
+
+    /// <summary>
     /// forge-app 「应用级样式表里的类规则按类型收窄作用域」: a selector that names one of the app's own types matches by style key,
     /// exactly. A type that hands its key to another type (<c>StyleKeyOverride</c>, as <c>MenuRow</c> → <c>Border</c> or every
     /// <c>Window</c> subclass → <c>Window</c>) is never matched by its own name, so a type-scoped group or a

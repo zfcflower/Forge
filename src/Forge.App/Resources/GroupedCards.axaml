@@ -1,7 +1,8 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <!-- 分组卡片：本产品里「按来源或类型分组的列表」的唯一形状，由 App.axaml 全局挂载，任何页面直接用 class 即可，不需要自己的
-       StyleInclude，也不得另写一套近似样式。见 src/Forge.App/SPEC.md「分组卡片」。
+  <!-- 分组卡片：本产品里「按来源或类型分组的列表」的唯一形状，页面直接用 class，不得另写一套近似样式；由用到它的视图
+       各自 StyleInclude（AgentsSettingsSectionView / PlanPanelView / SkillsSettingsSectionView / TodoToolView），不再挂
+       App.axaml——全局挂载会让每个 TextBlock/Border 都为 `Type.class` 规则建空转 StyleInstance。见 src/Forge.App/Tokens/SPEC.md「分组卡片」。
 
        结构（三件套，缺一不可）：
          TextBlock.group-title   组标题，在卡片**外面**的左上角，与卡片左边缘对齐

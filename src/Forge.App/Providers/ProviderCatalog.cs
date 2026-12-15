@@ -367,7 +367,7 @@ internal sealed class ConnectedProvider
 
         var metadata = ModelMetadataResolver.Resolve(
             modelId,
-            modelCatalog?.View.Lookup(Definition.PresetId, Definition.Id, Definition.DisplayName, modelId),
+            modelCatalog?.Lookup(Definition.PresetId, Definition.Id, Definition.DisplayName, modelId),
             cache.Get(Id, modelId),
             Definition.Overrides.TryGetValue(modelId, out var overridden) ? overridden : null);
         memo?.Set(Id, modelId, metadata);
@@ -410,7 +410,7 @@ internal sealed class ConnectedProvider
         var known = ThinkingLevels.For(modelId);
         return known.Count > 1
             ? known
-            : modelCatalog?.View.ReasoningStepsFor(Definition.PresetId, Definition.Id, Definition.DisplayName, modelId) ?? known;
+            : modelCatalog?.ReasoningStepsFor(Definition.PresetId, Definition.Id, Definition.DisplayName, modelId) ?? known;
     }
 
     /// <summary>
@@ -744,7 +744,7 @@ internal sealed class ProviderCatalog
             }
         }
 
-        var table = ModelMetadataResolver.Resolve(modelId, modelCatalog?.View.Lookup(null, null, null, modelId), providerMetadata: null, userOverride: null);
+        var table = ModelMetadataResolver.Resolve(modelId, modelCatalog?.Lookup(null, null, null, modelId), providerMetadata: null, userOverride: null);
         var effective = DefaultContextWindow.Resolve(table.ContextWindow);
         return effective == table.ContextWindow ? table : table with { ContextWindow = effective };
     }

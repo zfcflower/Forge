@@ -8,6 +8,7 @@
              x:DataType="set:AgentsSettingsSectionViewModel">
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
     <!-- The card's clear action: the chrome's 22px icon box, quiet until the pointer is on it. The card, the row paddings and
          the title come from the shared grouped-card sheet and are not restated here. -->
     <Style Selector="Button.agent-clear">

@@ -660,7 +660,7 @@ internal static partial class TranscriptScenarios
                 ("FilesToolView", () => new Forge.App.Views.FilesToolView(), ["ChromeStyles", "GitStyles", "TreeStyles", "ChangeMenuStyles"]),
                 ("ProjectView", () => new Forge.App.Views.ProjectView(), ["ChromeStyles", "TreeStyles"]),
                 ("SpecTreeToolView", () => new Forge.App.Views.SpecTreeToolView(), ["TreeStyles"]),
-                ("BranchPickerView", () => new Forge.App.Views.BranchPickerView(), ["ChromeStyles", "TreeStyles", "ChangeMenuStyles"]),
+                ("BranchPickerView", () => new Forge.App.Views.BranchPickerView(), ["ChromeStyles", "TreeStyles"]),
                 ("NotificationOverlay", () => new Forge.App.Views.NotificationOverlay(), ["ToastStyles"]),
                 ("ApprovalQueueOverlay", () => new Forge.App.Approval.ApprovalQueueOverlay(), ["ChromeStyles", "DiffStyles"]),
                 ("ResourceInspectorView", () => new Forge.App.Views.ResourceInspectorView(), ["ChromeStyles"]),
@@ -670,12 +670,21 @@ internal static partial class TranscriptScenarios
                 ("ChangesView", () => new Forge.App.Views.ChangesView(), ["DiffStyles"]),
                 ("DiffFileHeader", () => new Forge.App.Changes.DiffFileHeader(), ["DiffStyles"]),
                 ("DiffBlockBar", () => new Forge.App.Changes.DiffBlockBar(), ["DiffStyles"]),
+                ("AgentsSettingsSectionView", () => new Forge.App.Views.AgentsSettingsSectionView(), ["ChromeStyles", "GroupedCards"]),
+                ("PlanPanelView", () => new Forge.App.Views.PlanPanelView(), ["MarkdownStyles", "GroupedCards"]),
+                ("SkillsSettingsSectionView", () => new Forge.App.Views.SkillsSettingsSectionView(), ["GroupedCards"]),
+                ("TodoToolView", () => new Forge.App.Views.TodoToolView(), ["GroupedCards"]),
+                ("TranscriptListView", () => new Forge.App.Views.TranscriptListView(), ["TranscriptStyles"]),
             };
             var report = new List<string>();
 
-            // The classes that live in ChromeStyles must not be defined at the application level any more (every row control
-            // of the transcript would pay a match for each): the sheet holds them, the views above include it.
-            string[] chromeClasses = [".h2", ".glyph", ".primary", ".breadcrumb", ".tab", ".count-badge", ".card", ".divider", ".panel", ".toolbar", ".status-dot"];
+            // The classes that live in the scoped sheets (ChromeStyles, GroupedCards, TranscriptStyles) must not be defined at
+            // the application level any more (every TextBlock/Border/Button would pay an idle StyleInstance for each): the
+            // sheets hold them and their views include them.
+            string[] chromeClasses = [".h2", ".glyph", ".breadcrumb", ".tab", ".count-badge", ".card", ".divider", ".panel", ".toolbar", ".status-dot"];
+            string[] groupedClasses = [".group-title", ".group-card", ".group-row", ".group-divider", ".group-badge", ".group-badge-text", ".group-row-problem"];
+            string[] transcriptClasses = [".caption.user", ".tip-card", ".rail", ".rail-node", ".turn-pill", ".narration", ".cluster-row", ".user-bubble", ".assistant-card", ".drawer-card"];
+            var scopedClasses = chromeClasses.Concat(groupedClasses).Concat(transcriptClasses).ToArray();
             var leaked = new List<string>();
             var checkedStyles = 0;
             void Walk(Avalonia.Styling.Styles styles)
@@ -689,7 +698,9 @@ internal static partial class TranscriptScenarios
                             break;
                         case Avalonia.Styling.Style { Selector: { } } when ++checkedStyles < 0:
                             break;
-                        case Avalonia.Styling.Style { Selector: { } selector } when !selector.ToString()!.Contains(',') && chromeClasses.Any(c => selector.ToString()!.Contains(c, StringComparison.Ordinal)):
+                        // State modifiers (Button.tab:disabled ...) stay in Controls.axaml by design; the guard looks for
+                        // base `Type.class` rules left application-wide.
+                        case Avalonia.Styling.Style { Selector: { } selector } when !selector.ToString()!.Contains(',') && !selector.ToString()!.Contains(':') && scopedClasses.Any(c => selector.ToString()!.Contains(c, StringComparison.Ordinal)):
                             leaked.Add(selector.ToString()!);
                             break;
                     }
@@ -699,7 +710,7 @@ internal static partial class TranscriptScenarios
             Walk(Application.Current!.Styles);
             if (leaked.Count > 0)
             {
-                throw new InvalidOperationException("Application-level styles for classes that belong to ChromeStyles: " + string.Join("; ", leaked.Take(8)));
+                throw new InvalidOperationException("Application-level styles for classes that belong to scoped sheets: " + string.Join("; ", leaked.Take(8)));
             }
 
             foreach (var (typeName, make, sheets) in views)

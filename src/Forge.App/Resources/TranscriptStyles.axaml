@@ -1,0 +1,188 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:Forge.App.Views"
+        x:Class="Forge.App.Resources.TranscriptStyles">
+
+  <!-- 转录专用的类样式：用户气泡/回复卡/抽屉卡、引导线与节点、轮次状态药丸、旁白淡出、时长条 tip、合并行按钮。
+       由 TranscriptListView 自己挂（App.axaml 的 DataTemplates 把它们画在列表里，列表就是行模板的宿主）；放在全局
+       样式表会让应用里每个 TextBlock/Border/Button 都为空转的 `Type.class` 规则建 StyleInstance 与 DynamicResourceExpression。
+       见 src/Forge.App/Sessions/SPEC.md「样式表按面板/类型收窄」。 -->
+
+  <!-- A caption that carries the user's own words (a delivered interjection): body size, primary colour, no ellipsis. -->
+  <Style Selector="TextBlock.caption.user">
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="TextTrimming" Value="None" />
+  </Style>
+
+  <!-- The same card as the ToolTip rule for the one tip the app opens itself: a duration bar's segment anchors its tip to
+       that segment, so it builds the card instead of asking the tooltip service for one. Colour, hairline, radius and padding
+       still come from the tokens above; a change to the tip's shape belongs in both rules. -->
+  <Style Selector="Border.tip-card">
+    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
+    <Setter Property="Padding" Value="8,5" />
+  </Style>
+
+  <!-- 一轮的那条引导线:1px 分隔线色,落在卡片的圆角切线上(`TranscriptRailMargin`),所以它上下两端能接住用户气泡
+       与最终回答卡的圆角。它总是自己占满所在行的高度,行的上下空隙也算在内 —— 只有整行不断,一条轮才连得起来。 -->
+  <Style Selector="Border.rail">
+    <Setter Property="Width" Value="1" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+    <Setter Property="Margin" Value="{StaticResource TranscriptRailMargin}" />
+    <Setter Property="Background" Value="{DynamicResource BorderBrush}" />
+  </Style>
+
+  <!-- 每个阶段在引导线上的节点:6px 圆点,横向居中于线(线在 x=8…9,圆心 8.5,所以左距 5.5),纵向居中于该阶段的标题行
+       (卡头 28px 的中心,即行顶下 14px)。已结束的阶段用浅品牌色,正在跑或抽屉开着的那个换成品牌色并呼吸。 -->
+  <Style Selector="Border.rail-node">
+    <Setter Property="Width" Value="6" />
+    <Setter Property="Height" Value="6" />
+    <Setter Property="Margin" Value="5.5,11,0,0" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="VerticalAlignment" Value="Top" />
+    <Setter Property="CornerRadius" Value="999" />
+    <Setter Property="Background" Value="{DynamicResource BrandSoftBrush}" />
+  </Style>
+
+  <Style Selector="Border.rail-node.current">
+    <Setter Property="Background" Value="{DynamicResource BrandActionBrush}" />
+    <Style.Animations>
+      <Animation Duration="0:0:1.6" IterationCount="INFINITE" Easing="SineEaseInOut">
+        <KeyFrame Cue="0%">
+          <Setter Property="Opacity" Value="1" />
+        </KeyFrame>
+        <KeyFrame Cue="50%">
+          <Setter Property="Opacity" Value="0.45" />
+        </KeyFrame>
+        <KeyFrame Cue="100%">
+          <Setter Property="Opacity" Value="1" />
+        </KeyFrame>
+      </Animation>
+    </Style.Animations>
+  </Style>
+
+  <Style Selector="views|SelectableCard.user-bubble">
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="Padding" Value="10,8" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BrandTintBorderBrush}" />
+    <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+  </Style>
+
+  <!-- The turn's one state pill: the meta line above the process block and the drawer's header both wear it, so a step's state
+       reads the same in the two places. A pill is a light bottom of the status colour with an edge of the same hue one step
+       deeper (the brand pair demonstrates it); the ink is the readable status colour, never a raw status brush on a light
+       bottom. `.completed` is the quietest of the four - a turn that simply finished has nothing to announce. -->
+  <Style Selector="Border.turn-pill">
+    <Setter Property="CornerRadius" Value="999" />
+    <Setter Property="Padding" Value="7,0" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill TextBlock">
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill.running">
+    <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BrandTintBorderBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill.running TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill.completed">
+    <Setter Property="Background" Value="{DynamicResource StatusSuccessTintBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StatusSuccessTintEdgeBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill.completed TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill.failed">
+    <Setter Property="Background" Value="{DynamicResource StatusErrorTintBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StatusErrorTintEdgeBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill.failed TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill.stopped">
+    <Setter Property="Background" Value="{DynamicResource StatusWarningTintBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StatusWarningTintEdgeBrush}" />
+  </Style>
+
+  <Style Selector="Border.turn-pill.stopped TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+  </Style>
+
+  <!-- The reply's own surface: a card on the text column's left edge, matching the user bubble opposite it. A neutral near-white
+       rather than the page white, so a long answer reads as one surface instead of having to outshine the row beside it; the
+       outline is the same hairline the regions and panels divide on, so a card never draws a second, tinted edge of its own. -->
+  <Style Selector="views|SelectableCard.assistant-card">
+    <Setter Property="Background" Value="{DynamicResource AssistantCardBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="Padding" Value="10,8" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+  </Style>
+
+  <!-- The drawer's body is a card too, but an invisible one: it exists for the selection and the right-click copy, and the
+       panel around it already draws the surface. -->
+  <Style Selector="views|SelectableCard.drawer-card">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+  </Style>
+
+  <!-- The narration's fade: alpha only, so it reads the same in both themes, and only while the text is clamped. -->
+  <Style Selector="Panel.narration.clamped">
+    <Setter Property="OpacityMask" Value="{StaticResource NarrationFadeMask}" />
+  </Style>
+
+  <!-- One step of a merged run: a 28px row the reader clicks anywhere on. Not one of the four button tiers - a row is not an
+       action, so it takes its own geometry instead of inheriting a tier's height and padding. -->
+  <Style Selector="Button.cluster-row">
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Height" Value="28" />
+    <Setter Property="Padding" Value="8,0" />
+    <Setter Property="Margin" Value="0,1" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Button.cluster-row /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+
+  <Style Selector="Button.cluster-row:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+  </Style>
+
+  <Style Selector="Button.cluster-row:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+  </Style>
+
+</Styles>

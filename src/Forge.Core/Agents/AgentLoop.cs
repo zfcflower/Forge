@@ -377,6 +377,10 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 var calls = ToolCalls(assistant);
                 instance.CommitText(answerText);
                 var lastSeq = await PersistAsync(instance, assistant, usage, ct).ConfigureAwait(false);
+                if (lastSeq > 0)
+                {
+                    sink.Emit(new AgentAssistantPersisted(instance.Id, lastSeq, CountThinkingBlocks(assistant)));
+                }
                 ReportContext(instance, sink, ContextTokens(instance, tools.DefinitionTokens(instance.Compaction, services.TokenCounter)));
                 await TouchAsync(instance, ct).ConfigureAwait(false);
 
@@ -516,8 +520,9 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     nextElapsedReminder = elapsed + TimeSpan.FromMinutes(ElapsedReminderMinutes);
                 }
 
-                await PersistAsync(instance, new ChatMessage(MessageRole.Tool, execution.Results), null, CancellationToken.None)
+                var toolSeq = await PersistAsync(instance, new ChatMessage(MessageRole.Tool, execution.Results), null, CancellationToken.None)
                     .ConfigureAwait(false);
+                EmitToolPersisted(sink, instance.Id, execution.Results, toolSeq);
                 if (execution.Steering is { } steering)
                 {
                     await PersistAsync(instance, ChatMessage.User(steering), null, ct).ConfigureAwait(false);
@@ -2690,12 +2695,12 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
                 if (end == index)
                 {
-                    results[index] = await RunOneAsync(instance, tools, calls[index], context, log, repeats, sink, ct).ConfigureAwait(false);
+                    results[index] = await RunOneAsync(instance, tools, calls[index], context, log, repeats, sink, messageSeq, ct).ConfigureAwait(false);
                     index++;
                 }
                 else
                 {
-                    await RunBatchAsync(instance, tools, calls, results, index, end, context, log, repeats, sink, ct).ConfigureAwait(false);
+                    await RunBatchAsync(instance, tools, calls, results, index, end, context, log, repeats, sink, messageSeq, ct).ConfigureAwait(false);
                     index = end;
                 }
             }
@@ -2709,8 +2714,10 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         catch (Exception)
         {
             var fallback = ct.IsCancellationRequested ? "Cancelled." : "The tool call did not complete.";
-            await PersistAsync(instance, new ChatMessage(MessageRole.Tool, Complete(calls, results, fallback)), null, CancellationToken.None)
+            var completed = Complete(calls, results, fallback);
+            var storedSeq = await PersistAsync(instance, new ChatMessage(MessageRole.Tool, completed), null, CancellationToken.None)
                 .ConfigureAwait(false);
+            EmitToolPersisted(sink, instance.Id, completed, storedSeq);
             throw;
         }
 
@@ -2728,6 +2735,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         BatchLog log,
         Dictionary<string, ToolResult> repeats,
         IAgentEventSink sink,
+        long messageSeq,
         CancellationToken ct)
     {
         await RunCallsAsync(
@@ -2735,7 +2743,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 results,
                 from,
                 to,
-                call => RunOneAsync(instance, tools, call, context, log, repeats, sink, ct))
+                call => RunOneAsync(instance, tools, call, context, log, repeats, sink, messageSeq, ct))
             .ConfigureAwait(false);
 
         // The whole set has answered, each call into its own slot; only then does a cancelled turn end the run, so the tool
@@ -2804,6 +2812,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         BatchLog log,
         Dictionary<string, ToolResult> repeats,
         IAgentEventSink sink,
+        long messageSeq,
         CancellationToken ct)
     {
         var call = new ToolCall(block.Id, block.Name, block.ArgumentsJson);
@@ -2826,7 +2835,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         var repeatKey = tool is ITurnRepeatableTool repeatable ? string.Concat(call.Name, ":", repeatable.RepeatKey(call)) : null;
         if (repeatKey is not null && FirstRepeatedCall(repeats, repeatKey) is { } first)
         {
-            sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false));
+            sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
             var repeated = new ToolResult(first.Content + SameCallAgain, first.IsError);
             sink.Emit(new AgentToolFinished(instance.Id, call, repeated));
             return new ToolResultBlock(call.Id, repeated.Content, repeated.IsError);
@@ -2852,7 +2861,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             && tool is IToolCallRefusal gate
             && gate.RefusalOf(call, context) is { } refused)
         {
-            sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false));
+            sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
             var refusal = new ToolResult(refused, IsError: true);
             sink.Emit(new AgentToolFinished(instance.Id, call, refusal));
             return new ToolResultBlock(call.Id, refusal.Content, refusal.IsError);
@@ -2867,7 +2876,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         var policy = services.Policy.Evaluate(request);
         var mode = policy == ApprovalMode.Allow && IToolCallConfirmation.Of(tool, call) ? ApprovalMode.Ask : policy;
         var awaitingApproval = mode == ApprovalMode.Ask;
-        sink.Emit(new AgentToolStarted(instance.Id, call, awaitingApproval));
+        sink.Emit(new AgentToolStarted(instance.Id, call, awaitingApproval) { MessageSeq = messageSeq });
 
         if (!await IsApprovedAsync(mode, request, ct).ConfigureAwait(false))
         {
@@ -3230,6 +3239,42 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             : await services.Store.AppendAsync(instance.SessionId, message, usage, ct).ConfigureAwait(false);
         instance.Add(message, seq);
         return seq;
+    }
+
+    /// <summary>The number of non-empty reasoning blocks the stored assistant message holds, in order.</summary>
+    private static int CountThinkingBlocks(ChatMessage message)
+    {
+        var count = 0;
+        foreach (var block in message.Content)
+        {
+            if (block is ThinkingBlock { Text.Length: > 0 })
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>
+    /// Reports the stored position of each result of a persisted tool message: the transcript binds a call row's result
+    /// text to the seq instead of keeping it (the drawer reads it back from the store). Nothing is reported for a host
+    /// without a store (seq 0) - the row simply keeps its text.
+    /// </summary>
+    private static void EmitToolPersisted(IAgentEventSink sink, string agentId, ContentBlock[] results, long seq)
+    {
+        if (seq <= 0)
+        {
+            return;
+        }
+
+        foreach (var block in results)
+        {
+            if (block is ToolResultBlock result && result.CallId.Length > 0)
+            {
+                sink.Emit(new AgentToolPersisted(agentId, result.CallId, seq));
+            }
+        }
     }
 
     /// <summary>Best-effort activity marker for the session list; a store failure must not fail the turn.</summary>

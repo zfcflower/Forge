@@ -449,10 +449,6 @@
 
   <Application.Styles>
     <FluentTheme />
-    <!-- The narration's fade: alpha only, so it reads the same in both themes, and only while the text is clamped. -->
-    <Style Selector="Panel.narration.clamped">
-      <Setter Property="OpacityMask" Value="{StaticResource NarrationFadeMask}" />
-    </Style>
     <StyleInclude Source="avares://Forge.App/Views/ComposerStyles.axaml" />
     <Style Selector=":is(Window)">
       <Setter Property="Icon" Value="avares://Forge.App/Assets/forge.ico" />
@@ -461,9 +457,6 @@
     <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
     <StyleInclude Source="avares://Forge.App/Resources/Controls.axaml" />
     <StyleInclude Source="avares://Forge.App/Resources/FieldStyles.axaml" />
-    <!-- 分组卡片（group-title / group-card / group-row / group-divider）的唯一来源：全局挂载，页面直接用 class，
-         不各自再写一套。样式本身与契约见 Resources/GroupedCards.axaml 与 SPEC.md「分组卡片」。 -->
-    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
     <!-- The one button system: template + four palettes x two standard heights, last so its class aliases outrank the
          shared `Button.link`/`Button.icon` geometry and the per-view sheets. -->
     <StyleInclude Source="avares://Forge.App/Resources/Buttons.axaml" />
