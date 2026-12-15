@@ -61,6 +61,24 @@ internal static class TextFormat
     internal readonly record struct DurationReading(DurationUnit Unit, long Major, long Minor, double Seconds);
 
     /// <summary>
+    /// Zero-allocation value key matching the exact string <see cref="Duration"/> produces, so live clocks and label
+    /// caches can detect whether the printed duration changed without formatting a string.
+    /// </summary>
+    internal readonly record struct DurationStamp(DurationUnit Unit, long Major, long Minor);
+
+    /// <summary>Returns the exact display key for <see cref="Duration(TimeSpan)"/> without allocating.</summary>
+    internal static DurationStamp DurationStampOf(TimeSpan elapsed)
+    {
+        var reading = Read(elapsed);
+        return reading.Unit switch
+        {
+            DurationUnit.Milliseconds => new(DurationUnit.Milliseconds, reading.Major, 0),
+            DurationUnit.Seconds => new(DurationUnit.Seconds, (long)Math.Round(reading.Seconds * 10), 0),
+            _ => new(reading.Unit, reading.Major, reading.Minor),
+        };
+    }
+
+    /// <summary>
     /// Picks the unit: <c>320ms</c>, <c>4.2s</c>, <c>3m 05s</c>, <c>2h 41m</c>, <c>3d 04h</c>. A tier boundary is decided on
     /// the value as displayed, so 59.96 s is <c>1m 00s</c> and never a rounded <c>60.0s</c>; the compound tiers truncate the
     /// smaller unit, so it can never show 60 of it either.
@@ -107,18 +125,40 @@ internal static class TextFormat
     /// </summary>
     public static string Duration(TimeSpan elapsed)
     {
-        var reading = Read(elapsed);
-        return reading.Unit switch
+        var stamp = DurationStampOf(elapsed);
+        Span<char> buffer = stackalloc char[32];
+        int written;
+        switch (stamp.Unit)
         {
-            DurationUnit.Milliseconds => reading.Major.ToString(CultureInfo.InvariantCulture) + "ms",
-            DurationUnit.Seconds => reading.Seconds.ToString("0.0", CultureInfo.InvariantCulture) + "s",
-            DurationUnit.Minutes => reading.Major.ToString(CultureInfo.InvariantCulture)
-                + "m " + reading.Minor.ToString("00", CultureInfo.InvariantCulture) + "s",
-            DurationUnit.Hours => reading.Major.ToString(CultureInfo.InvariantCulture)
-                + "h " + reading.Minor.ToString("00", CultureInfo.InvariantCulture) + "m",
-            _ => reading.Major.ToString(CultureInfo.InvariantCulture)
-                + "d " + reading.Minor.ToString("00", CultureInfo.InvariantCulture) + "h",
-        };
+            case DurationUnit.Milliseconds:
+                stamp.Major.TryFormat(buffer, out written, default, CultureInfo.InvariantCulture);
+                buffer[written++] = 'm';
+                buffer[written++] = 's';
+                return new string(buffer[..written]);
+            case DurationUnit.Seconds:
+                (stamp.Major / 10).TryFormat(buffer, out written, default, CultureInfo.InvariantCulture);
+                buffer[written++] = '.';
+                buffer[written++] = (char)('0' + (stamp.Major % 10));
+                buffer[written++] = 's';
+                return new string(buffer[..written]);
+            case DurationUnit.Minutes:
+                return FormatCompound(buffer, stamp.Major, 'm', stamp.Minor, 's');
+            case DurationUnit.Hours:
+                return FormatCompound(buffer, stamp.Major, 'h', stamp.Minor, 'm');
+            default:
+                return FormatCompound(buffer, stamp.Major, 'd', stamp.Minor, 'h');
+        }
+    }
+
+    private static string FormatCompound(Span<char> buffer, long major, char majorUnit, long minor, char minorUnit)
+    {
+        major.TryFormat(buffer, out var written, default, CultureInfo.InvariantCulture);
+        buffer[written++] = majorUnit;
+        buffer[written++] = ' ';
+        buffer[written++] = (char)('0' + (minor / 10));
+        buffer[written++] = (char)('0' + (minor % 10));
+        buffer[written++] = minorUnit;
+        return new string(buffer[..written]);
     }
 
     /// <summary>

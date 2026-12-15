@@ -43,6 +43,12 @@ public sealed record ToolResult(IReadOnlyList<ContentBlock> Blocks, bool IsError
     /// <summary>Whether the result carries a picture, without building a list of them.</summary>
     public bool HasImages => ToolResultBlocks.HasImage(Blocks);
 
+    /// <summary>
+    /// Active execution time reported by tools whose wall clock includes user waiting time (such as <c>ask_user</c>).
+    /// Null for ordinary tools, whose duration is measured from start to finish events.
+    /// </summary>
+    public TimeSpan? RunElapsed { get; init; }
+
     public bool Equals(ToolResult? other) =>
         other is not null && IsError == other.IsError && ToolResultBlocks.SequenceEqual(Blocks, other.Blocks);
 

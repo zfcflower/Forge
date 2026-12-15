@@ -28,11 +28,13 @@ public sealed class AskUserTool : ITool
         + "Results return labels, notes, free text, `(skipped)`, or `(discussion requested)` (explain in plain text without calling `ask_user` in the same message, then re-ask only unresolved items). If dismissed, use best judgment or ask in plain text.";
 
     private readonly IUserQuestionHandler handler;
+    private readonly TimeProvider time;
 
-    public AskUserTool(IUserQuestionHandler handler)
+    public AskUserTool(IUserQuestionHandler handler, TimeProvider? time = null)
     {
         ArgumentNullException.ThrowIfNull(handler);
         this.handler = handler;
+        this.time = time ?? TimeProvider.System;
         Definition = new ToolDefinition(Name, Description, SchemaJson);
     }
 
@@ -44,35 +46,49 @@ public sealed class AskUserTool : ITool
     {
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(context);
+        var runStart = time.GetTimestamp();
         var problem = Parse(call.ArgumentsJson, out var questions);
         if (problem is not null)
         {
-            return new ToolResult($"{Name}: {problem}", IsError: true);
+            return new ToolResult($"{Name}: {problem}", IsError: true)
+            {
+                RunElapsed = NonNegative(time.GetElapsedTime(runStart)),
+            };
         }
 
         if (ct.IsCancellationRequested)
         {
-            return new ToolResult("cancelled");
+            return new ToolResult("cancelled")
+            {
+                RunElapsed = NonNegative(time.GetElapsedTime(runStart)),
+            };
         }
 
+        var beforeWait = NonNegative(time.GetElapsedTime(runStart));
         UserQuestionResponse response;
         try
         {
+            // Wait time on the user is intentionally excluded from RunElapsed: only active parse and formatting time count.
             response = await handler
                 .AskAsync(new UserQuestionRequest(context.SessionId, context.AgentId, context.AgentName, questions), ct)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            return new ToolResult("cancelled");
+            return new ToolResult("cancelled") { RunElapsed = beforeWait };
         }
         catch (Exception exception)
         {
-            return new ToolResult($"{Name} failed: {exception.Message}", IsError: true);
+            return new ToolResult($"{Name} failed: {exception.Message}", IsError: true) { RunElapsed = beforeWait };
         }
 
-        return Format(response, questions);
+        var afterWaitStart = time.GetTimestamp();
+        var formatted = Format(response, questions);
+        var totalRun = beforeWait + NonNegative(time.GetElapsedTime(afterWaitStart));
+        return formatted with { RunElapsed = totalRun };
     }
+
+    private static TimeSpan NonNegative(TimeSpan elapsed) => elapsed > TimeSpan.Zero ? elapsed : TimeSpan.Zero;
 
     /// <summary>Validates the arguments; returns the problem text, or null with the questions filled in.</summary>
     internal static string? Parse(string argumentsJson, out IReadOnlyList<UserQuestion> questions)

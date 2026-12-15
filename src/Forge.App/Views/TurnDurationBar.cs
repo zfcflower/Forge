@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
@@ -5,6 +6,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Forge.App.Agents;
 using Forge.App.Localization;
@@ -44,21 +46,18 @@ internal sealed class TurnDurationBar : Control
     /// <summary>A closed segment sits back; a running or hovered one comes forward.</summary>
     private const double DoneOpacity = 0.85;
 
-    private double[] durations = new double[16];
-    private byte[] flags = new byte[16];
-    private TurnBarSlot[] slots = new TurnBarSlot[16];
-    private LabelCache[] labels = new LabelCache[16];
+    private const double MinMeasurableLabelWidth = (LabelPadding * 2) + 4;
+
+    private TurnBarSlot[] slots = [];
+    private LabelCache[] labels = [];
     private int slotCount;
-    private int labelCount;
+    private int usedLabels;
     private TurnBarViewModel? measuredFor;
+    private int measuredVersion = -1;
+    private double measuredWidth = -1;
+    private TopLevel? topLevel;
     private DispatcherTimer? pulse;
-    private Face?[] faces = new Face?[Families];
-    private IBrush? clusterFill;
-    private IBrush? clusterEdge;
-    private IBrush? clusterInk;
-    private Pen? clusterPen;
-    private Pen? hatchPen;
-    private Pen? errorPen;
+    private Palette? palette;
     private int hotSlot = -1;
     private Border? tip;
     private TextBlock? tipText;
@@ -75,8 +74,16 @@ internal sealed class TurnDurationBar : Control
     /// <summary>The gap between a segment's top edge and the bottom of its tip.</summary>
     private const double TipGap = 6;
 
+    /// <summary>Stack buffer cutoff in <see cref="Render"/>; anything larger rents pooled buffers instead of stack-overflowing.</summary>
+    private const int StackLimit = 64;
+
     /// <summary>How many <see cref="StepFamily"/> values there are: one face per value, indexed by the enum.</summary>
     private static readonly int Families = Enum.GetValues<StepFamily>().Length;
+
+    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+    private static readonly Typeface DefaultTypeface = new(FontFamily.Default);
+    private static readonly object PaletteGate = new();
+    private static readonly Dictionary<ThemeVariant, Palette> SharedPalettes = [];
 
     static TurnDurationBar() =>
         AffectsRender<TurnDurationBar>(BarProperty);
@@ -96,24 +103,26 @@ internal sealed class TurnDurationBar : Control
 
         if (change.GetOldValue<TurnBarViewModel?>() is { } previous)
         {
-            previous.PropertyChanged -= OnBarChanged;
+            previous.VisualInvalidated -= OnBarVisualInvalidated;
         }
 
         if (change.GetNewValue<TurnBarViewModel?>() is { } current)
         {
-            current.PropertyChanged += OnBarChanged;
+            current.VisualInvalidated += OnBarVisualInvalidated;
         }
 
         InvalidateVisual();
     }
 
-    private void OnBarChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => InvalidateVisual();
+    private void OnBarVisualInvalidated() => InvalidateVisual();
+
+    private void OnThemeVariantChanged(object? sender, EventArgs e) => InvalidateBrushes();
 
     public TurnDurationBar()
     {
         ClipToBounds = true;
-        Cursor = new Cursor(StandardCursorType.Hand);
-        ActualThemeVariantChanged += (_, _) => InvalidateBrushes();
+        Cursor = HandCursor;
+        ActualThemeVariantChanged += OnThemeVariantChanged;
     }
 
     public TurnBarViewModel? Bar
@@ -128,12 +137,12 @@ internal sealed class TurnDurationBar : Control
     protected override Size ArrangeOverride(Size finalSize) => finalSize;
 
     /// <summary>
-    /// The frame clock of the running bar: only this control subscribes, only while one of its steps is still running, and
-    /// it asks for one repaint of its own rectangle - no layout pass, no other row.
+    /// The frame clock of the running bar: only this control subscribes, only while a step whose duration ticks is still
+    /// running, and it asks for one repaint of its own rectangle - no layout pass, no other row.
     /// </summary>
     private void EnsurePulse()
     {
-        var running = Bar is { } bar && bar.Active is not null;
+        var running = Bar is { HasTickingStep: true };
         if (!running)
         {
             pulse?.Stop();
@@ -144,7 +153,7 @@ internal sealed class TurnDurationBar : Control
         {
             pulse = new DispatcherTimer(TimeSpan.FromMilliseconds(33), DispatcherPriority.Render, (_, _) =>
             {
-                if (Bar is { } current && current.Active is not null)
+                if (Bar is { HasTickingStep: true })
                 {
                     InvalidateVisual();
                 }
@@ -164,12 +173,13 @@ internal sealed class TurnDurationBar : Control
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        topLevel = TopLevel.GetTopLevel(this);
         InvalidateBrushes();
         if (Bar is { } bar)
         {
             // A tab switch detaches and re-attaches the same controls: without this the bar stops noticing new steps.
-            bar.PropertyChanged -= OnBarChanged;
-            bar.PropertyChanged += OnBarChanged;
+            bar.VisualInvalidated -= OnBarVisualInvalidated;
+            bar.VisualInvalidated += OnBarVisualInvalidated;
         }
 
         EnsurePulse();
@@ -185,19 +195,17 @@ internal sealed class TurnDurationBar : Control
             tipLayer = null;
         }
 
+        topLevel = null;
         pulse?.Stop();
         if (Bar is { } bar)
         {
-            bar.PropertyChanged -= OnBarChanged;
+            bar.VisualInvalidated -= OnBarVisualInvalidated;
         }
     }
 
     private void InvalidateBrushes()
     {
-        faces = new Face?[Families];
-        clusterFill = clusterEdge = clusterInk = null;
-        clusterPen = hatchPen = errorPen = null;
-        labelCount = 0;
+        palette = null;
         InvalidateVisual();
     }
 
@@ -221,38 +229,30 @@ internal sealed class TurnDurationBar : Control
         var steps = bar.Steps;
         if (steps.Count == 0)
         {
+            slotCount = 0;
             return;
         }
 
-        if (!ReferenceEquals(measuredFor, bar) || labelCount != steps.Count)
+        var activePalette = EnsureBrushes();
+
+        if (!ReferenceEquals(measuredFor, bar))
         {
+            ResetStepLabels();
             measuredFor = bar;
-            labelCount = steps.Count;
-            labels = new LabelCache[steps.Count];
+            measuredVersion = -1;
+            measuredWidth = -1;
         }
 
-        if (durations.Length < steps.Count)
+        var usableWidth = Math.Max(0, Bounds.Width - Inset);
+        var scale = (topLevel ??= TopLevel.GetTopLevel(this))?.RenderScaling ?? 1.0;
+        var barVersion = bar.LayoutVersion;
+        if (measuredVersion != barVersion || measuredWidth != usableWidth || bar.HasTickingStep)
         {
-            durations = new double[steps.Count];
-            flags = new byte[steps.Count];
-            slots = new TurnBarSlot[steps.Count];
+            EnsureSlotCapacity(steps.Count);
+            slotCount = ComputeSlots(steps, usableWidth);
+            measuredVersion = barVersion;
+            measuredWidth = usableWidth;
         }
-
-        for (var index = 0; index < steps.Count; index++)
-        {
-            var step = steps[index];
-            durations[index] = step.Duration.TotalMilliseconds;
-            flags[index] = (byte)((step.IsError ? TurnBarLayout.FlagError : 0) | (step.IsRunning ? TurnBarLayout.FlagActive : 0));
-        }
-
-        var scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
-        slotCount = TurnBarLayout.Compute(
-            durations.AsSpan(0, steps.Count),
-            flags.AsSpan(0, steps.Count),
-            Math.Max(0, Bounds.Width - Inset),
-            slots);
-
-        EnsureBrushes();
 
         // A bar that lost the hovered slot (a rebuild, a collapse) must drop the tip with it.
         if (hotSlot >= slotCount)
@@ -261,24 +261,103 @@ internal sealed class TurnDurationBar : Control
             HideTip();
         }
 
+        var pulseBucket = bar.HasTickingStep
+            ? (int)((Environment.TickCount64 % 1400) * Palette.PulseSteps / 1400)
+            : 0;
         var x = 0.0;
         for (var slot = 0; slot < slotCount; slot++)
         {
             var geometry = slots[slot];
             var left = Snap(x, scale);
             var right = Snap(x + Math.Max(0, geometry.Width), scale);
-            DrawSlot(context, bar, slot, new Rect(left, 0.5, Math.Max(0, right - left), BarHeight - Inset));
+            DrawSlot(context, bar, activePalette, pulseBucket, slot, geometry, new Rect(left, 0.5, Math.Max(0, right - left), BarHeight - Inset));
             x += geometry.Width + TurnBarLayout.Gap;
         }
     }
 
-    private void EnsureBrushes()
+    private void ResetStepLabels()
     {
-        if (faces[(int)StepFamily.Thinking] is not null)
+        if (usedLabels > 0)
+        {
+            Array.Clear(labels, 0, Math.Min(usedLabels, labels.Length));
+            usedLabels = 0;
+        }
+    }
+
+    private void EnsureSlotCapacity(int stepCount)
+    {
+        if (slots.Length >= stepCount)
         {
             return;
         }
 
+        var size = Math.Max(8, slots.Length == 0 ? 8 : slots.Length * 2);
+        while (size < stepCount)
+        {
+            size *= 2;
+        }
+
+        slots = new TurnBarSlot[size];
+    }
+
+    private int ComputeSlots(IReadOnlyList<TurnStepViewModel> steps, double usableWidth)
+    {
+        var count = steps.Count;
+        if (count <= StackLimit)
+        {
+            Span<double> durations = stackalloc double[count];
+            Span<byte> flags = stackalloc byte[count];
+            FillLayoutInputs(steps, durations, flags);
+            return TurnBarLayout.Compute(durations, flags, usableWidth, slots);
+        }
+
+        var pooledDurations = ArrayPool<double>.Shared.Rent(count);
+        var pooledFlags = ArrayPool<byte>.Shared.Rent(count);
+        try
+        {
+            var durations = pooledDurations.AsSpan(0, count);
+            var flags = pooledFlags.AsSpan(0, count);
+            FillLayoutInputs(steps, durations, flags);
+            return TurnBarLayout.Compute(durations, flags, usableWidth, slots);
+        }
+        finally
+        {
+            ArrayPool<double>.Shared.Return(pooledDurations);
+            ArrayPool<byte>.Shared.Return(pooledFlags);
+        }
+    }
+
+    private static void FillLayoutInputs(IReadOnlyList<TurnStepViewModel> steps, Span<double> durations, Span<byte> flags)
+    {
+        for (var index = 0; index < steps.Count; index++)
+        {
+            var step = steps[index];
+            durations[index] = step.Duration.TotalMilliseconds;
+            flags[index] = (byte)((step.IsError ? TurnBarLayout.FlagError : 0) | (step.IsRunning ? TurnBarLayout.FlagActive : 0));
+        }
+    }
+
+    private Palette EnsureBrushes()
+    {
+        var theme = ActualThemeVariant;
+        var culture = CultureInfo.CurrentUICulture;
+        if (palette is { } active && ReferenceEquals(active.Theme, theme) && ReferenceEquals(active.Culture, culture))
+        {
+            return active;
+        }
+
+        var anchor = Brush(SegmentFamilies.Fill(StepFamily.Thinking));
+        lock (PaletteGate)
+        {
+            if (SharedPalettes.TryGetValue(theme, out var shared)
+                && ReferenceEquals(shared.AnchorBrush, anchor)
+                && ReferenceEquals(shared.Culture, culture))
+            {
+                return palette = shared;
+            }
+        }
+
+        var faces = new Face[Families];
         foreach (var family in Enum.GetValues<StepFamily>())
         {
             faces[(int)family] = Face.Of(
@@ -289,20 +368,43 @@ internal sealed class TurnDurationBar : Control
 
         // A merged run is not one kind of step, so it wears the brand's pale pair instead of any family's saturated fill: the
         // reader sees "several steps together", and the hatching has an ink dark enough to survive a 16px block.
-        clusterFill = Brush("BrandTintBrush");
-        clusterEdge = Brush("BrandTintBorderBrush");
-        clusterInk = Brush("BrandActionBrush");
-        clusterPen = new Pen(clusterEdge, 1);
-        hatchPen = new Pen(Tint(clusterInk, HatchStrength), 1);
-        errorPen = new Pen(Brush("SegmentErrorEdgeBrush"), 1);
+        var clusterFill = Brush("BrandTintBrush");
+        var clusterEdge = Brush("BrandTintBorderBrush");
+        var clusterInk = Brush("BrandActionBrush");
+        var built = new Palette(
+            theme,
+            culture,
+            anchor,
+            faces,
+            clusterFill,
+            PenOf(clusterEdge),
+            clusterInk,
+            PenOf(Tint(clusterInk, HatchStrength)),
+            PenOf(Brush("SegmentErrorEdgeBrush")));
+
+        lock (PaletteGate)
+        {
+            if (!SharedPalettes.TryGetValue(theme, out var existing) || ReferenceEquals(existing.AnchorBrush, anchor))
+            {
+                SharedPalettes[theme] = built;
+            }
+        }
+
+        return palette = built;
     }
 
     /// <summary>Snaps a horizontal position onto the device pixel grid, so no edge lands on a half-scanline.</summary>
     private static double Snap(double value, double scale) => scale > 0 ? Math.Round(value * scale) / scale : value;
 
-    private void DrawSlot(DrawingContext context, TurnBarViewModel bar, int slot, Rect rect)
+    private void DrawSlot(
+        DrawingContext context,
+        TurnBarViewModel bar,
+        Palette activePalette,
+        int pulseBucket,
+        int slot,
+        TurnBarSlot geometry,
+        Rect rect)
     {
-        var geometry = slots[slot];
         var step = bar.Steps[geometry.First];
 
         // The slot the open drawer belongs to stays at full strength while every other closed segment sits back: the panel below
@@ -311,35 +413,28 @@ internal sealed class TurnDurationBar : Control
 
         if (geometry.IsCluster)
         {
-            context.DrawRectangle(clusterFill, clusterPen, rect, Radius, Radius);
-            DrawHatch(context, rect);
-            DrawLabel(context, rect, Label(slot, geometry, step, clusterInk!), clusterInk!);
+            context.DrawRectangle(activePalette.ClusterFill, activePalette.ClusterPen, rect, Radius, Radius);
+            DrawHatch(context, activePalette.HatchPen, rect);
+            DrawClusterLabel(context, activePalette, geometry.Count, rect);
         }
         else
         {
-            var face = faces[(int)step.Family]!;
+            var face = activePalette.Faces[(int)step.Family];
 
             // Hover and the open selection lift a closed segment to full opacity; the running one is already there. Failure keeps
             // the family's fill and only turns its edge red - there is no success colour to lose.
             var full = current || slot == hotSlot || step.IsRunning;
             var fill = full ? face.Fill : face.DoneFill;
-            var edge = step.IsError ? errorPen! : full ? face.EdgePen : face.DoneEdgePen;
+            var edge = step.IsError ? activePalette.ErrorPen : full ? face.EdgePen : face.DoneEdgePen;
             context.DrawRectangle(fill, edge, rect, Radius, Radius);
 
-            if (step.IsRunning)
+            if (step.IsRunning && !step.ExcludesWait && face.PulseBrushes[pulseBucket] is { } wash)
             {
                 // The pulse: a wash of the family's own ink breathing over the fill, with the growing width as the real hint.
-                var phase = (DateTimeOffset.Now.Millisecond % 1400) / 1400.0;
-                var strength = 0.06 + 0.10 * Math.Sin(phase * Math.PI * 2);
-                context.DrawRectangle(
-                    face.Ink is ISolidColorBrush ink ? new ImmutableSolidColorBrush(ink.Color, Math.Max(0, strength)) : null,
-                    null,
-                    rect,
-                    Radius,
-                    Radius);
+                context.DrawRectangle(wash, null, rect, Radius, Radius);
             }
 
-            DrawLabel(context, rect, Label(slot, geometry, step, face.Ink), face.Ink);
+            DrawStepLabel(context, activePalette, face, geometry.First, step, rect);
         }
     }
 
@@ -348,15 +443,55 @@ internal sealed class TurnDurationBar : Control
     /// when only that fits, and nothing at all below that. Text never leaves its segment, so a narrow neighbour is never read
     /// through - the tooltip carries the rest.
     /// </summary>
-    private void DrawLabel(DrawingContext context, Rect rect, LabelPair pair, IBrush ink)
+    private static void DrawClusterLabel(DrawingContext context, Palette activePalette, int count, Rect rect)
     {
-        var text = Fits(rect, pair.Full) ? pair.Full : Fits(rect, pair.Short) ? pair.Short : null;
-        if (text is null)
+        if (rect.Width < MinMeasurableLabelWidth)
+        {
+            return;
+        }
+
+        var text = activePalette.ClusterText(count);
+        if (!Fits(rect, text))
         {
             return;
         }
 
         context.DrawText(text, new Point(rect.X + ((rect.Width - text.Width) / 2), (BarHeight - text.Height) / 2));
+    }
+
+    private void DrawStepLabel(
+        DrawingContext context,
+        Palette activePalette,
+        Face face,
+        int stepIndex,
+        TurnStepViewModel step,
+        Rect rect)
+    {
+        if (rect.Width < MinMeasurableLabelWidth)
+        {
+            return;
+        }
+
+        if (!step.IsRunning
+            && stepIndex < labels.Length
+            && labels[stepIndex] is { Closed: true, Full: { } cachedFull } cached
+            && ReferenceEquals(cached.Step, step)
+            && ReferenceEquals(cached.Palette, activePalette)
+            && Fits(rect, cachedFull))
+        {
+            context.DrawText(cachedFull, new Point(rect.X + ((rect.Width - cachedFull.Width) / 2), (BarHeight - cachedFull.Height) / 2));
+            return;
+        }
+
+        var shortText = activePalette.ShortText(step.Family, step.Label, face.Ink);
+        if (!Fits(rect, shortText))
+        {
+            return;
+        }
+
+        var fullText = GetOrBuildFullLabel(activePalette, face, stepIndex, step);
+        var drawn = Fits(rect, fullText) ? fullText! : shortText;
+        context.DrawText(drawn, new Point(rect.X + ((rect.Width - drawn.Width) / 2), (BarHeight - drawn.Height) / 2));
     }
 
     private static bool Fits(Rect rect, FormattedText? text) =>
@@ -368,56 +503,62 @@ internal sealed class TurnDurationBar : Control
     /// as one compositor render resource, so a shared mutable geometry moved from block to block collapses every block's clip
     /// onto the last one - the earlier aggregates drew their hatch into a clip that no longer covered them.
     /// </summary>
-    private void DrawHatch(DrawingContext context, Rect rect)
+    private static void DrawHatch(DrawingContext context, IPen hatchPen, Rect rect)
     {
         using (context.PushClip(new RoundedRect(rect, Radius, Radius)))
         {
-            for (var offset = -BarHeight; offset < rect.Width + BarHeight; offset += 5)
+            for (var offset = -BarHeight; offset < rect.Width; offset += 5)
             {
-                context.DrawLine(hatchPen!, new Point(rect.X + offset, rect.Bottom), new Point(rect.X + offset + BarHeight, rect.Y));
+                context.DrawLine(hatchPen, new Point(rect.X + offset, rect.Bottom), new Point(rect.X + offset + BarHeight, rect.Y));
             }
         }
     }
 
-    private LabelPair Label(int slot, TurnBarSlot geometry, TurnStepViewModel step, IBrush ink)
+    private FormattedText GetOrBuildFullLabel(Palette activePalette, Face face, int stepIndex, TurnStepViewModel step)
     {
-        if (labels.Length <= slot)
+        if (labels.Length <= stepIndex)
         {
-            Array.Resize(ref labels, Math.Max(slot + 1, labels.Length * 2));
-        }
-
-        var cache = labels[slot];
-        var frozen = !step.IsRunning;
-        if (frozen && cache.Cached && cache.Cluster == geometry.IsCluster
-            && cache.First == geometry.First && cache.Count == geometry.Count)
-        {
-            return cache.Pair;
-        }
-
-        // `bash 2.4s` on a single segment, `+9` on a merged run: the label says which step it was and how long it took.
-        var pair = geometry.IsCluster
-            ? new LabelPair(Text("+" + geometry.Count.ToString(CultureInfo.InvariantCulture), ink), null)
-            : new LabelPair(Text(step.Label + " " + step.DurationText, ink), Text(step.Label, ink));
-        if (frozen)
-        {
-            labels[slot] = new LabelCache
+            var size = Math.Max(8, labels.Length == 0 ? 8 : labels.Length * 2);
+            while (size <= stepIndex)
             {
-                Cached = true,
-                Cluster = geometry.IsCluster,
-                First = geometry.First,
-                Count = geometry.Count,
-                Pair = pair,
-            };
+                size *= 2;
+            }
+
+            Array.Resize(ref labels, size);
         }
 
-        return pair;
+        if (stepIndex >= usedLabels)
+        {
+            usedLabels = stepIndex + 1;
+        }
+
+        ref var cache = ref labels[stepIndex];
+        var frozen = !step.IsRunning;
+        var stamp = frozen ? default : TextFormat.DurationStampOf(step.Duration);
+        if (cache.Full is { } existing
+            && ReferenceEquals(cache.Step, step)
+            && ReferenceEquals(cache.Palette, activePalette)
+            && cache.Closed == frozen
+            && (frozen || cache.Stamp == stamp))
+        {
+            return existing;
+        }
+
+        // `bash 2.4s` on a single segment: the label says which step it was and how long it took.
+        var full = Text(string.Concat(step.Label, " ", step.DurationText), face.Ink, activePalette.Culture);
+        cache.Step = step;
+        cache.Palette = activePalette;
+        cache.Closed = frozen;
+        cache.Stamp = stamp;
+        cache.Full = full;
+        return full;
     }
 
-    private static FormattedText Text(string text, IBrush ink) => new(
+    private static FormattedText Text(string text, IBrush ink, CultureInfo culture) => new(
         text,
-        CultureInfo.CurrentUICulture,
+        culture,
         FlowDirection.LeftToRight,
-        new Typeface(FontFamily.Default),
+        DefaultTypeface,
         10,
         ink);
 
@@ -427,16 +568,115 @@ internal sealed class TurnDurationBar : Control
             ? new ImmutableSolidColorBrush(solid.Color, opacity)
             : brush;
 
-    /// <summary>A segment's two label widths; either may be null when that width is never drawn.</summary>
-    private readonly record struct LabelPair(FormattedText? Full, FormattedText? Short);
+    private static IPen PenOf(IBrush brush) => brush switch
+    {
+        IImmutableBrush immutable => new ImmutablePen(immutable, 1),
+        ISolidColorBrush solid => new ImmutablePen(new ImmutableSolidColorBrush(solid.Color, solid.Opacity), 1),
+        _ => new Pen(brush, 1),
+    };
 
     private struct LabelCache
     {
-        public bool Cached;
-        public bool Cluster;
-        public int First;
-        public int Count;
-        public LabelPair Pair;
+        public TurnStepViewModel? Step;
+        public Palette? Palette;
+        public bool Closed;
+        public TextFormat.DurationStamp Stamp;
+        public FormattedText? Full;
+    }
+
+    /// <summary>Shared theme palette, pens, pulse brushes, and invariant label text for one theme and UI culture.</summary>
+    private sealed class Palette
+    {
+        internal const int PulseSteps = 32;
+        private const int PrewarmedClusterLimit = 64;
+        private const int MaxShortLabelsPerFamily = 128;
+
+        private readonly Lock cacheGate = new();
+        private readonly FormattedText?[] clusterTexts = new FormattedText?[PrewarmedClusterLimit + 1];
+        private readonly Dictionary<string, FormattedText>[] shortTexts;
+
+        internal Palette(
+            ThemeVariant theme,
+            CultureInfo culture,
+            IBrush anchorBrush,
+            Face[] faces,
+            IBrush clusterFill,
+            IPen clusterPen,
+            IBrush clusterInk,
+            IPen hatchPen,
+            IPen errorPen)
+        {
+            Theme = theme;
+            Culture = culture;
+            AnchorBrush = anchorBrush;
+            Faces = faces;
+            ClusterFill = clusterFill;
+            ClusterPen = clusterPen;
+            ClusterInk = clusterInk;
+            HatchPen = hatchPen;
+            ErrorPen = errorPen;
+            shortTexts = new Dictionary<string, FormattedText>[Families];
+            for (var index = 0; index < Families; index++)
+            {
+                shortTexts[index] = new Dictionary<string, FormattedText>(StringComparer.Ordinal);
+            }
+        }
+
+        internal ThemeVariant Theme { get; }
+
+        internal CultureInfo Culture { get; }
+
+        internal IBrush AnchorBrush { get; }
+
+        internal Face[] Faces { get; }
+
+        internal IBrush ClusterFill { get; }
+
+        internal IPen ClusterPen { get; }
+
+        internal IBrush ClusterInk { get; }
+
+        internal IPen HatchPen { get; }
+
+        internal IPen ErrorPen { get; }
+
+        internal FormattedText ClusterText(int count)
+        {
+            if (count > 0 && count <= PrewarmedClusterLimit)
+            {
+                if (clusterTexts[count] is { } existing)
+                {
+                    return existing;
+                }
+
+                lock (cacheGate)
+                {
+                    return clusterTexts[count] ??= Text("+" + count.ToString(CultureInfo.InvariantCulture), ClusterInk, Culture);
+                }
+            }
+
+            return Text("+" + count.ToString(CultureInfo.InvariantCulture), ClusterInk, Culture);
+        }
+
+        internal FormattedText ShortText(StepFamily family, string label, IBrush ink)
+        {
+            var map = shortTexts[(int)family];
+            lock (cacheGate)
+            {
+                if (map.TryGetValue(label, out var cached))
+                {
+                    return cached;
+                }
+
+                var built = Text(label, ink, Culture);
+                if (map.Count < MaxShortLabelsPerFamily)
+                {
+                    map[label] = built;
+                }
+
+                return built;
+            }
+        }
     }
 
     /// <summary>One segment family, read from the token sheet once per theme: fill, edge and ink of one kind of step.</summary>
@@ -445,10 +685,23 @@ internal sealed class TurnDurationBar : Control
         private Face(IBrush fill, IBrush edge, IBrush ink)
         {
             Fill = fill;
-            EdgePen = new Pen(edge, 1);
+            EdgePen = PenOf(edge);
             Ink = ink;
             DoneFill = Tint(fill, DoneOpacity);
-            DoneEdgePen = new Pen(Tint(edge, DoneOpacity), 1);
+            DoneEdgePen = PenOf(Tint(edge, DoneOpacity));
+            PulseBrushes = new ImmutableSolidColorBrush?[Palette.PulseSteps];
+            if (ink is ISolidColorBrush solid)
+            {
+                for (var step = 0; step < Palette.PulseSteps; step++)
+                {
+                    var phase = (double)step / Palette.PulseSteps;
+                    var strength = 0.06 + 0.10 * Math.Sin(phase * Math.PI * 2);
+                    if (strength > 0)
+                    {
+                        PulseBrushes[step] = new ImmutableSolidColorBrush(solid.Color, strength);
+                    }
+                }
+            }
         }
 
         internal IBrush Fill { get; }
@@ -460,6 +713,8 @@ internal sealed class TurnDurationBar : Control
         internal IBrush DoneFill { get; }
 
         internal IPen DoneEdgePen { get; }
+
+        internal ImmutableSolidColorBrush?[] PulseBrushes { get; }
 
         internal static Face Of(IBrush fill, IBrush edge, IBrush ink) => new(fill, edge, ink);
     }
@@ -630,30 +885,59 @@ internal sealed class TurnDurationBar : Control
         }
 
         var total = TimeSpan.Zero;
-        for (var offset = 0; offset < geometry.Count; offset++)
+        var count = geometry.Count;
+        var names = ArrayPool<string>.Shared.Rent(count);
+        var tallies = ArrayPool<int>.Shared.Rent(count);
+        var unique = 0;
+        try
         {
-            total += bar.Steps[geometry.First + offset].Duration;
-        }
-
-        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var offset = 0; offset < geometry.Count; offset++)
-        {
-            var label = bar.Steps[geometry.First + offset].Label;
-            counts[label] = counts.TryGetValue(label, out var seen) ? seen + 1 : 1;
-        }
-
-        var parts = new System.Text.StringBuilder();
-        foreach (var (name, count) in counts)
-        {
-            if (parts.Length > 0)
+            for (var offset = 0; offset < count; offset++)
             {
-                parts.Append(" · ");
+                var step = bar.Steps[geometry.First + offset];
+                total += step.Duration;
+                var label = step.Label;
+                var found = false;
+                for (var index = 0; index < unique; index++)
+                {
+                    if (string.Equals(names[index], label, StringComparison.Ordinal))
+                    {
+                        tallies[index]++;
+                        found = true;
+                        break;
+                    }
+                }
+
+                if (!found)
+                {
+                    names[unique] = label;
+                    tallies[unique] = 1;
+                    unique++;
+                }
             }
 
-            parts.Append(name).Append('×').Append(count.ToString(CultureInfo.InvariantCulture));
-        }
+            var header = TurnBarText.Cluster + " · " + TurnBarText.Steps(count) + " · " + TextFormat.Elapsed(total);
+            var builder = new System.Text.StringBuilder(header.Length + 1 + (unique * 16));
+            builder.Append(header).Append('\n');
+            Span<char> number = stackalloc char[16];
+            for (var index = 0; index < unique; index++)
+            {
+                if (index > 0)
+                {
+                    builder.Append(" · ");
+                }
 
-        return TurnBarText.Cluster + " · " + TurnBarText.Steps(geometry.Count) + " · " + TextFormat.Elapsed(total)
-            + "\n" + parts;
+                builder.Append(names[index]).Append('×');
+                tallies[index].TryFormat(number, out var written, provider: CultureInfo.InvariantCulture);
+                builder.Append(number[..written]);
+            }
+
+            return builder.ToString();
+        }
+        finally
+        {
+            Array.Clear(names, 0, unique);
+            ArrayPool<string>.Shared.Return(names);
+            ArrayPool<int>.Shared.Return(tallies);
+        }
     }
 }

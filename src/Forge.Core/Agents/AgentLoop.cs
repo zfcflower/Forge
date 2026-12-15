@@ -3213,7 +3213,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             lines > 400 ? -400 : 1));
         var spilled = new List<ContentBlock> { new TextBlock(builder.ToString()) };
         spilled.AddRange(result.Blocks.OfType<ImageBlock>());
-        return new ToolResult(spilled, result.IsError);
+        return result with { Blocks = spilled };
     }
 
     /// <summary>

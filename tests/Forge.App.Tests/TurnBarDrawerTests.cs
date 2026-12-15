@@ -3,6 +3,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Styling;
 using Avalonia.VisualTree;
 using Forge.Abstractions;
 using Forge.App.Localization;
@@ -392,6 +393,51 @@ public sealed class TurnBarDrawerTests
             Assert.False(bar.IsCluster);
             Assert.True(bar.IsSingleTool);
             Assert.Equal("t0", bar.Selected?.CallId);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        return Task.CompletedTask;
+    });
+
+    // forge-app-sessions/R16, forge-app-sessions/R17
+    [Fact]
+    public Task Duration_bar_handles_incremental_steps_selection_and_theme_switch() => SharedUi.RunAsync(() =>
+    {
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        var read = new ToolCall("t1", "read", """{"path":"a.cs"}""");
+        card.AddTool(read, At);
+        card.CompleteTool(read, new ToolResult([new Forge.Abstractions.TextBlock("ok")]), At.AddSeconds(2));
+
+        var bar = Assert.IsType<TurnBarViewModel>(card.LastBar);
+        var view = new TurnBarView { DataContext = bar, Width = 720 };
+        var window = new Window { Width = 760, Height = 200, Content = view, RequestedThemeVariant = ThemeVariant.Dark };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window);
+
+            // Add another closed step while already rendered, select a slot, and toggle Light theme:
+            // shared brush/label caches must re-render cleanly without throwing or keeping stale state.
+            var bash = new ToolCall("t2", "bash", """{"command":"ls"}""");
+            card.AddTool(bash, At.AddSeconds(2));
+            card.CompleteTool(bash, new ToolResult([new Forge.Abstractions.TextBlock("ok")]), At.AddSeconds(5));
+            bar.Select(1, 1);
+            SharedUi.Settle(window);
+
+            Assert.Same(bash.Id, bar.Selected?.CallId);
+            Assert.Equal(2, bar.StepCount);
+
+            window.RequestedThemeVariant = ThemeVariant.Light;
+            SharedUi.Settle(window);
+
+            var durationBar = view.GetVisualDescendants().OfType<TurnDurationBar>().Single();
+            Assert.Same(bar, durationBar.Bar);
+            Assert.Equal(ThemeVariant.Light, durationBar.ActualThemeVariant);
         }
         finally
         {

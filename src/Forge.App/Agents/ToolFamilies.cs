@@ -1,4 +1,5 @@
-﻿using Forge.Abstractions;
+﻿using System.Collections.Frozen;
+using Forge.Abstractions;
 
 namespace Forge.App.Agents;
 
@@ -36,7 +37,7 @@ internal enum StepFamily
 /// </summary>
 internal static class ToolFamilies
 {
-    private static readonly Dictionary<string, StepFamily> Table = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, StepFamily> Table = new Dictionary<string, StepFamily>(StringComparer.Ordinal)
     {
         // The file and shell tools, the repository map, and the five code-intelligence tools the catalog files under files.
         ["read"] = StepFamily.Files,
@@ -96,7 +97,7 @@ internal static class ToolFamilies
         ["extension_manage"] = StepFamily.Extensions,
 
         [ToolCatalog.RunCode] = StepFamily.Script,
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>The family a tool's segments wear; an unknown name is <see cref="StepFamily.Other"/>, never a guess.</summary>
     public static StepFamily Of(string name) =>
