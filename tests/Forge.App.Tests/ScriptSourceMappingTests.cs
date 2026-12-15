@@ -139,7 +139,7 @@ public sealed class ScriptSourceMappingTests
         var topRecord = await CompileAsync(
             """
             record Hit(string Path, int Line);
-            var hit = Tools.Json<Hit>("{\"path\":\"a.cs\",\"line\":7}");
+            var hit = ParseJson<Hit>("{\"path\":\"a.cs\",\"line\":7}");
             return $"{hit.Path}:{hit.Line}";
             """);
         Assert.True(topRecord.Ok, topRecord.Error);
@@ -183,5 +183,39 @@ public sealed class ScriptSourceMappingTests
             """);
         Assert.False(bannedApi.Ok);
         Assert.Contains("line 4, column 36: banned API: System.IO.File.ReadAllText", bannedApi.Error, StringComparison.Ordinal);
+    }
+
+    // forge-scripting/R9
+    [Theory]
+    [InlineData("return await Tools.Names;")]
+    [InlineData("return await Tools.Describe(\"read\");")]
+    [InlineData("return await ParseJson<int>(\"1\");")]
+    [InlineData("return await ParseJson(\"{\\\"a\\\":1}\");")]
+    [InlineData("await Log(\"hi\");")]
+    [InlineData("await Cancellation.ThrowIfCancellationRequested();")]
+    [InlineData("return Tools.List();")]
+    [InlineData("return Tools.Names();")]
+    [InlineData("return Tools.Json(\"{\\\"a\\\":1}\");")]
+    [InlineData("return await Tools.DescribeAsync(\"read\");")]
+    [InlineData("return await ParseJsonAsync<int>(\"1\");")]
+    public async Task Sync_helper_misuse_reports_targeted_hint(string code)
+    {
+        var compilation = await CompileAsync(code);
+
+        Assert.False(compilation.Ok);
+        Assert.Contains("remove `await`", compilation.Error, StringComparison.Ordinal);
+        Assert.Contains("Tools.Names", compilation.Error, StringComparison.Ordinal);
+    }
+
+    // forge-scripting/R9
+    [Theory]
+    [InlineData("return await 42;")]
+    [InlineData("var s = \"abc\"; return await s;")]
+    public async Task Unrelated_await_error_does_not_emit_sync_helper_hint(string code)
+    {
+        var compilation = await CompileAsync(code);
+
+        Assert.False(compilation.Ok);
+        Assert.DoesNotContain("remove `await`", compilation.Error, StringComparison.Ordinal);
     }
 }
