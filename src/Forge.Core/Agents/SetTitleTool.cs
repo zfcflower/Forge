@@ -10,6 +10,9 @@ namespace Forge.Core.Agents;
 /// <para>It names the calling instance's own session, taken from the tool context: a session that hangs under another one
 /// (the user's Agent session) is titled by its own name rather than the root's, and the host answers "kept" for a session
 /// whose naming window is not open - which is what a model-spawned child gets.</para>
+/// <para>The definition stays neutral on purpose: it says what the tool does and that a settled name is kept, never when to
+/// call it or how to word the name. The cue to name a chat is the app's per-request tail, injected only while the session is
+/// unnamed, so a session that already has a name is never prompted to rename itself.</para>
 /// <para>It carries no file, network or git effect: the worktree branch and directory keep the name they were created with,
 /// so a rename can never move a checkout out from under a review or a commit.</para>
 /// </summary>
@@ -18,12 +21,11 @@ public sealed class SetTitleTool : ITool
     public const string Name = "set_title";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"title":{"type":"string","description":"3–6 outcome-focused words in the user's language."}},"required":["title"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"title":{"type":"string","description":"The new title for this chat's tab."}},"required":["title"],"additionalProperties":false}""";
 
     private const string Description =
-        "Set this chat's tab/tree title once on turn 1 (replaces auto-placeholder; renames nothing on disk). "
-        + "Write 3–6 words in the user's language describing the outcome (\"修复登录跳转\", not \"看一下\"). "
-        + "If already set by user, earlier turn, or prior call, it is kept — do not retry.";
+        "Set this chat's tab/tree title (renames nothing on disk; the worktree branch and directory keep their names). "
+        + "A name already set by a person, an earlier turn, or a prior call is kept.";
 
     private readonly Func<string, string, CancellationToken, ValueTask<string?>> rename;
 

@@ -56,10 +56,11 @@ public sealed record AgentHostOptions
     public ITodoStore? Todos { get; init; }
 
     /// <summary>
-    /// The per-turn state facts (forge-core "终结模板与 Turn Ledger", stage one): one row per task turn, opened when the
-    /// turn's user message lands and settled when it ends - and the model's whole history is rendered from it. The
-    /// completion template (<c># Turn Completion</c>) is composed into the stable prefix only when this is set. Null means
-    /// the feature is entirely absent: no section, no rows, and the composed prefix byte-identical to a host without it.
+    /// The per-turn state-facts ledger (forge-core "终结模板与 Turn Ledger", stage one): one row per task turn, opened when
+    /// the turn's user message lands and settled when it ends, and the model's history is rebuilt from it. Setting it also
+    /// registers the dispatch-only <c>evidence_receipt</c> tool and lets the retrieval tools' <c>turns</c> scope answer
+    /// without a <see cref="Store"/>. Null leaves the host without ledger rows. The ledger adds no section to the prompt
+    /// prefix, so a host's prefix bytes do not depend on it.
     /// </summary>
     public ITurnLedgerStore? TurnLedger { get; init; }
 
@@ -170,14 +171,6 @@ public sealed record AgentHostOptions
     /// </summary>
     public IStepReviewStore? StepReviewStore { get; init; }
 
-    /// <summary>
-    /// The prompt templates this host was built from (<see cref="Prompts.Templates.PromptTemplateStore.Resolve"/>). The
-    /// completion contract (stage 1 of the markdown ledger) is read from the <c>turn.completion</c> slot.
-    /// The system slot is not read from here: it is <see cref="Layers"/>' <see cref="PromptLayers.System"/>.
-    /// </summary>
-    public Prompts.Templates.PromptTemplateSet? Templates { get; init; }
-
-
     public ITokenCounter TokenCounter { get; init; } = new ApproximateTokenCounter();
 
     public AgentOptions Options { get; init; } = new();
@@ -264,11 +257,6 @@ public sealed class AgentHost : IDisposable
     private readonly IStepChangeProbe? stepChangeProbe;
     private readonly ITodoStore? stepTodos;
     private readonly IReviewConclusionStore? reviewConclusions;
-
-    /// <summary>
-    /// The turn completion section every prompt of this tree carries, resolved from the <c>turn.completion</c> slot; null
-    /// when the host runs without a turn ledger, which is what keeps those hosts' prefix bytes unchanged.
-    /// </summary>
 
     /// <summary>The session ledger this host writes its turns into and rebuilds the managed history from; null = no ledger.</summary>
     private readonly ITurnLedgerStore? turnLedger;

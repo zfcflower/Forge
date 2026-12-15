@@ -203,8 +203,8 @@ internal sealed class McpToolExposure
     }
 
     /// <summary>
-    /// The tools matching a search, pinned so the next request offers them. Pinning is what makes the answer true: the model is
-    /// told the tools are callable, so they must be.
+    /// The tools matching a search, pinned so the next turn's surface (<see cref="Select"/>) offers them. Pinning is what makes
+    /// the answer true: the model is told the tools are callable from the next turn, so they must be.
     /// </summary>
     public IReadOnlyList<McpToolAdapter> Search(IReadOnlyList<McpToolAdapter> catalog, string? query, int limit)
     {
