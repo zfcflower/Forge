@@ -16,8 +16,14 @@ internal static class TurnBarText
     /// <summary>The word a reasoning segment wears.</summary>
     public static string Thinking => Loc.Instance[TimelineStrings.Keys.TimelineNameThinking];
 
-    public static string Format(string key, params object?[] args) =>
-        string.Format(CultureInfo.CurrentCulture, Loc.Instance[key], args);
+    public static string Format(string key, string arg0) =>
+        string.Format(CultureInfo.CurrentCulture, Loc.Instance[key], arg0);
+
+    public static string Format(string key, string arg0, string arg1) =>
+        string.Format(CultureInfo.CurrentCulture, Loc.Instance[key], arg0, arg1);
+
+    public static string Format(string key, string arg0, string arg1, string arg2) =>
+        string.Format(CultureInfo.CurrentCulture, Loc.Instance[key], arg0, arg1, arg2);
 
     public static string Stage(int stage) => Format(TurnStrings.Keys.TurnStage, TextFormat.Number(stage));
 
@@ -74,8 +80,13 @@ internal static class TurnBarText
 /// </summary>
 internal sealed class TurnStepViewModel : ObservableObject
 {
+    private readonly StepFamily family;
+    private readonly bool excludesWait;
+    private TurnBarViewModel? owner;
     private TurnStepStatus status = TurnStepStatus.Ok;
     private DateTimeOffset endedAt;
+    private string? cachedDurationText;
+    private string? cachedIndexText;
 
     private TurnStepViewModel(int index, TurnStepKind kind, string name, string callId, DateTimeOffset startedAt)
     {
@@ -84,6 +95,8 @@ internal sealed class TurnStepViewModel : ObservableObject
         Name = name;
         CallId = callId;
         StartedAt = startedAt;
+        family = kind == TurnStepKind.Thinking ? StepFamily.Thinking : ToolFamilies.Of(name);
+        excludesWait = kind == TurnStepKind.Tool && string.Equals(name, Forge.Core.Agents.AskUserTool.Name, StringComparison.Ordinal);
     }
 
     /// <summary>A reasoning stretch: its text arrives live, and a replayed turn has the duration but not the text.</summary>
@@ -93,6 +106,10 @@ internal sealed class TurnStepViewModel : ObservableObject
     /// <summary>A tool call: the row keeps arguments, result and live tail, so the drawer has nothing of its own to store.</summary>
     public TurnStepViewModel(int index, ToolRowViewModel tool, DateTimeOffset startedAt)
         : this(index, TurnStepKind.Tool, tool.Name, tool.CallId, startedAt) => Tool = tool;
+
+    internal bool ExcludesWait => excludesWait;
+
+    internal void Attach(TurnBarViewModel bar) => owner = bar;
 
     /// <summary>1-based position inside the turn, the number the tooltip and the drawer show.</summary>
     public int Index { get; private set; }
@@ -106,7 +123,9 @@ internal sealed class TurnStepViewModel : ObservableObject
         }
 
         Index = index;
+        cachedIndexText = null;
         OnPropertyChanged(nameof(Index));
+        OnPropertyChanged(nameof(IndexText));
         OnPropertyChanged(nameof(Title));
     }
 
@@ -134,18 +153,29 @@ internal sealed class TurnStepViewModel : ObservableObject
     /// <summary>A step that failed or was refused: never merged into a cluster, so the failure stays clickable.</summary>
     public bool IsError => status is TurnStepStatus.Error or TurnStepStatus.Denied;
 
-    /// <summary>How long the step took, or has taken so far while it runs.</summary>
-    public TimeSpan Duration
+    /// <summary>How long the step took, or has taken so far while it runs (<c>ask_user</c> excludes user wait time).</summary>
+    public TimeSpan Duration => DurationAt(DateTimeOffset.Now);
+
+    internal TimeSpan DurationAt(DateTimeOffset now)
     {
-        get
+        if (endedAt == default)
         {
-            var end = endedAt == default ? DateTimeOffset.Now : endedAt;
-            var duration = end - StartedAt;
-            return duration > TimeSpan.Zero ? duration : TimeSpan.Zero;
+            if (excludesWait)
+            {
+                return TimeSpan.Zero;
+            }
+
+            var live = now - StartedAt;
+            return live > TimeSpan.Zero ? live : TimeSpan.Zero;
         }
+
+        var duration = endedAt - StartedAt;
+        return duration > TimeSpan.Zero ? duration : TimeSpan.Zero;
     }
 
-    public string DurationText => TextFormat.Duration(Duration);
+    public string DurationText => IsRunning
+        ? TextFormat.Duration(Duration)
+        : (cachedDurationText ??= TextFormat.Duration(Duration));
 
     /// <summary>The label the segment, the tooltip and the drawer use: the tool's name, or the word for reasoning.</summary>
     public string Label => Kind == TurnStepKind.Tool ? Name : TurnBarText.Thinking;
@@ -169,8 +199,34 @@ internal sealed class TurnStepViewModel : ObservableObject
         }
 
         status = outcome;
-        var end = at ?? DateTimeOffset.Now;
-        endedAt = end > StartedAt ? end : StartedAt;
+        if (excludesWait)
+        {
+            // Tools that pause on user input must not record user waiting time when closed without an active RunElapsed.
+            endedAt = StartedAt;
+        }
+        else
+        {
+            var end = at ?? DateTimeOffset.Now;
+            endedAt = end > StartedAt ? end : StartedAt;
+        }
+
+        cachedDurationText = null;
+        owner?.OnStepClosed(this);
+        RaiseText();
+    }
+
+    /// <summary>Closes a step using an explicit active execution duration measured by the tool itself.</summary>
+    internal void Close(TurnStepStatus outcome, TimeSpan runElapsed)
+    {
+        if (endedAt != default)
+        {
+            return;
+        }
+
+        status = outcome;
+        endedAt = StartedAt + (runElapsed > TimeSpan.Zero ? runElapsed : TimeSpan.Zero);
+        cachedDurationText = null;
+        owner?.OnStepClosed(this);
         RaiseText();
     }
 
@@ -180,6 +236,8 @@ internal sealed class TurnStepViewModel : ObservableObject
         StartedAt = startedAt;
         status = outcome;
         this.endedAt = endedAt > startedAt ? endedAt : startedAt;
+        cachedDurationText = null;
+        owner?.RecomputeStepStats();
         RaiseText();
     }
 
@@ -197,15 +255,10 @@ internal sealed class TurnStepViewModel : ObservableObject
     /// a tool call takes the family of the tool's catalog group (see <see cref="ToolFamilies"/>). The family never depends on
     /// the outcome: a failure only reddens the segment's edge.
     /// </summary>
-    public StepFamily Family => Kind == TurnStepKind.Thinking ? StepFamily.Thinking : ToolFamilies.Of(Name);
-
-    /// <summary>The mini bar under a cluster row, in pixels of its 62px track; set when the cluster is filled.</summary>
-    public double ShareWidth { get; private set; }
-
-    internal void SetShare(double share) => ShareWidth = 8 + Math.Clamp(share, 0, 1) * 62;
+    public StepFamily Family => family;
 
     /// <summary>`#12` for the cluster rows; the drawer's title prints the same number with the label.</summary>
-    public string IndexText => "#" + Index.ToString(CultureInfo.InvariantCulture);
+    public string IndexText => cachedIndexText ??= "#" + Index.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>The tip's first line: <c>#12 bash · 2.4s · 完成</c> — what ran, how long it took and how it ended, on one line.</summary>
     public string Title => "#" + Index.ToString(CultureInfo.InvariantCulture) + " " + Label + " · " + DurationText + " · " + StateText;
@@ -318,12 +371,39 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     private RelayCommand? closeCommand;
     private RelayCommand? backCommand;
 
+    private int layoutVersion;
+    private int toolCount;
+    private long closedDurationTicks;
+    private int runningSteps;
+    private int runningTickingSteps;
+    private string? stageName;
+    private int stageNameCount;
+    private int stageNameFirstIndex = int.MaxValue;
+    private string? cachedHeaderText;
+    private (int Stage, int Steps, int Tools, string StageName, TextFormat.DurationStamp Elapsed) header;
+    private (TurnStepViewModel? Active, TextFormat.DurationStamp Elapsed, bool Working) liveKey;
+    private string cachedLiveText = string.Empty;
+    private int lastNotifiedStepCount;
+    private int lastNotifiedToolCount;
+    private bool lastNotifiedIsCurrent;
+    private string lastNotifiedStageName = string.Empty;
+    private TurnStepViewModel? lastNotifiedActive;
+    private bool lastNotifiedIsRunning;
+
     public TurnBarViewModel(TurnCardViewModel card, int stage)
     {
         Card = card;
         Stage = stage;
         ClusterSteps = new ReadOnlyObservableCollection<TurnStepViewModel>(clusterSteps);
+        lastNotifiedIsRunning = card.IsRunning;
+        lastNotifiedIsCurrent = IsCurrent;
     }
+
+    internal event Action? VisualInvalidated;
+
+    internal int LayoutVersion => layoutVersion;
+
+    internal bool HasTickingStep => runningTickingSteps > 0;
 
     public TurnCardViewModel Card { get; }
 
@@ -346,9 +426,125 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
 
     internal void Add(TurnStepViewModel step)
     {
+        step.Attach(this);
+        var insertedIndex = steps.Count;
         steps.Add(step);
-        stageName = null;
+        layoutVersion++;
+
+        if (step.Kind == TurnStepKind.Tool)
+        {
+            toolCount++;
+            UpdateStageNameForAddedTool(step.Name, insertedIndex);
+        }
+        else if (toolCount == 0 && stageName is null)
+        {
+            stageName = TurnBarText.Thinking;
+        }
+
+        if (step.IsRunning)
+        {
+            runningSteps++;
+            if (!step.ExcludesWait)
+            {
+                runningTickingSteps++;
+            }
+        }
+        else
+        {
+            closedDurationTicks += step.Duration.Ticks;
+        }
+
         RaiseHeader();
+        VisualInvalidated?.Invoke();
+    }
+
+    private void UpdateStageNameForAddedTool(string name, int insertedIndex)
+    {
+        if (stageNameCount == 0)
+        {
+            stageName = name;
+            stageNameCount = 1;
+            stageNameFirstIndex = insertedIndex;
+            return;
+        }
+
+        if (string.Equals(name, stageName, StringComparison.Ordinal))
+        {
+            stageNameCount++;
+            return;
+        }
+
+        var count = 0;
+        var first = int.MaxValue;
+        for (var index = 0; index < steps.Count; index++)
+        {
+            var candidate = steps[index];
+            if (candidate.Kind == TurnStepKind.Tool && string.Equals(candidate.Name, name, StringComparison.Ordinal))
+            {
+                if (count == 0)
+                {
+                    first = index;
+                }
+
+                count++;
+            }
+        }
+
+        if (count > stageNameCount || (count == stageNameCount && first < stageNameFirstIndex))
+        {
+            stageName = name;
+            stageNameCount = count;
+            stageNameFirstIndex = first;
+        }
+    }
+
+    internal void OnStepClosed(TurnStepViewModel step)
+    {
+        if (runningSteps > 0)
+        {
+            runningSteps--;
+        }
+
+        if (!step.ExcludesWait && runningTickingSteps > 0)
+        {
+            runningTickingSteps--;
+        }
+
+        closedDurationTicks += step.Duration.Ticks;
+        layoutVersion++;
+        VisualInvalidated?.Invoke();
+    }
+
+    internal void RecomputeStepStats()
+    {
+        toolCount = 0;
+        closedDurationTicks = 0;
+        runningSteps = 0;
+        runningTickingSteps = 0;
+        for (var index = 0; index < steps.Count; index++)
+        {
+            var step = steps[index];
+            if (step.Kind == TurnStepKind.Tool)
+            {
+                toolCount++;
+            }
+
+            if (step.IsRunning)
+            {
+                runningSteps++;
+                if (!step.ExcludesWait)
+                {
+                    runningTickingSteps++;
+                }
+            }
+            else
+            {
+                closedDurationTicks += step.Duration.Ticks;
+            }
+        }
+
+        layoutVersion++;
+        VisualInvalidated?.Invoke();
     }
 
     /// <summary>Takes another bar's steps when a replay re-cut the turn and two adjacent bars are really one stage.</summary>
@@ -356,6 +552,8 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     {
         foreach (var step in other.steps)
         {
+            step.OpenCommand = null;
+            step.Attach(this);
             steps.Add(step);
         }
 
@@ -366,6 +564,11 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         }
 
         other.steps.Clear();
+        other.RecomputeStepStats();
+        stageName = null;
+        stageNameCount = 0;
+        stageNameFirstIndex = int.MaxValue;
+        RecomputeStepStats();
         RaiseHeader();
     }
 
@@ -373,7 +576,17 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     {
         steps.Clear();
         header = default;
+        cachedHeaderText = null;
+        liveKey = default;
+        cachedLiveText = string.Empty;
         stageName = null;
+        stageNameCount = 0;
+        stageNameFirstIndex = int.MaxValue;
+        toolCount = 0;
+        closedDurationTicks = 0;
+        runningSteps = 0;
+        runningTickingSteps = 0;
+        layoutVersion++;
         clusterSteps.Clear();
         selected = null;
         slotCount = 0;
@@ -400,13 +613,23 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     {
         get
         {
-            var total = TimeSpan.Zero;
-            foreach (var step in steps)
+            if (runningTickingSteps == 0)
             {
-                total += step.Duration;
+                return TimeSpan.FromTicks(closedDurationTicks);
             }
 
-            return total;
+            var now = DateTimeOffset.Now;
+            var total = closedDurationTicks;
+            for (var index = 0; index < steps.Count; index++)
+            {
+                var step = steps[index];
+                if (step.IsRunning && !step.ExcludesWait)
+                {
+                    total += step.DurationAt(now).Ticks;
+                }
+            }
+
+            return TimeSpan.FromTicks(total);
         }
     }
 
@@ -436,64 +659,89 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
                 return string.Empty;
             }
 
+            if (toolCount == 0)
+            {
+                return stageName = TurnBarText.Thinking;
+            }
+
             string? best = null;
             var bestCount = 0;
-            foreach (var step in steps)
+            var bestFirst = int.MaxValue;
+            for (var index = 0; index < steps.Count; index++)
             {
+                var step = steps[index];
                 if (step.Kind != TurnStepKind.Tool)
                 {
                     continue;
                 }
 
-                var count = 0;
-                foreach (var other in steps)
+                var seenBefore = false;
+                for (var prev = 0; prev < index; prev++)
                 {
-                    if (string.Equals(other.Name, step.Name, StringComparison.Ordinal))
+                    if (steps[prev].Kind == TurnStepKind.Tool && string.Equals(steps[prev].Name, step.Name, StringComparison.Ordinal))
+                    {
+                        seenBefore = true;
+                        break;
+                    }
+                }
+
+                if (seenBefore)
+                {
+                    continue;
+                }
+
+                var count = 1;
+                for (var next = index + 1; next < steps.Count; next++)
+                {
+                    if (steps[next].Kind == TurnStepKind.Tool && string.Equals(steps[next].Name, step.Name, StringComparison.Ordinal))
                     {
                         count++;
                     }
                 }
 
-                if (count > bestCount)
+                if (count > bestCount || (count == bestCount && index < bestFirst))
                 {
                     best = step.Name;
                     bestCount = count;
+                    bestFirst = index;
                 }
             }
 
+            stageNameCount = bestCount;
+            stageNameFirstIndex = bestFirst;
             return stageName = best ?? TurnBarText.Thinking;
         }
     }
 
-    /// <summary>The name is computed once per step list: a streaming turn raises the header on every flush.</summary>
-    private string? stageName;
-
-    public string HeaderText => TurnBarText.Stage(Stage)
-        + " · " + StageName
-        + " · " + TurnBarText.Steps(steps.Count)
-        + " · " + TurnBarText.Tools(ToolCount)
-        + " · " + TextFormat.Duration(Elapsed);
-
-    /// <summary>
-    /// How many tool calls this stage ran: the "工具 N" the stage header prints. Read from the live step list, so a call that
-    /// starts or answers moves the number on the same beat as the duration.
-    /// </summary>
-    public int ToolCount
+    public string HeaderText
     {
         get
         {
-            var calls = 0;
-            foreach (var step in steps)
+            var elapsed = Elapsed;
+            var stamp = TextFormat.DurationStampOf(elapsed);
+            var currentStageName = StageName;
+            var key = (Stage, steps.Count, toolCount, currentStageName, stamp);
+            if (cachedHeaderText is not null && key == header)
             {
-                if (step.Kind == TurnStepKind.Tool)
-                {
-                    calls++;
-                }
+                return cachedHeaderText;
             }
 
-            return calls;
+            header = key;
+            return cachedHeaderText = FormatHeader(Stage, currentStageName, steps.Count, toolCount, elapsed);
         }
     }
+
+    private static string FormatHeader(int stage, string currentStageName, int stepCount, int tools, TimeSpan elapsed) =>
+        TurnBarText.Stage(stage)
+        + " · " + currentStageName
+        + " · " + TurnBarText.Steps(stepCount)
+        + " · " + TurnBarText.Tools(tools)
+        + " · " + TextFormat.Duration(elapsed);
+
+    /// <summary>
+    /// How many tool calls this stage ran: the "工具 N" the stage header prints. Maintained incrementally on step updates.
+    /// </summary>
+    public int ToolCount => toolCount;
 
     /// <summary>
     /// The bar's top-right state: `运行中 · bash 2.4s` while one of its steps runs, `思考中…` when the turn waits on the model and
@@ -504,14 +752,22 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     {
         get
         {
-            if (Active is { } active)
+            var active = Active;
+            var activeDuration = active?.Duration ?? TimeSpan.Zero;
+            var activeStamp = active is not null ? TextFormat.DurationStampOf(activeDuration) : default;
+            var working = active is null && Card.IsWorking && ReferenceEquals(Card.LastBar, this);
+            var key = (active, activeStamp, working);
+            if (key != liveKey)
             {
-                return TurnBarText.Running(active.Label, TextFormat.Duration(active.Duration));
+                liveKey = key;
+                cachedLiveText = active is not null
+                    ? TurnBarText.Running(active.Label, TextFormat.Duration(activeDuration))
+                    : working
+                        ? SessionStrings.TurnWorking
+                        : string.Empty;
             }
 
-            return Card.IsWorking && ReferenceEquals(Card.LastBar, this)
-                ? SessionStrings.TurnWorking
-                : string.Empty;
+            return cachedLiveText;
         }
     }
 
@@ -819,21 +1075,10 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
             return;
         }
 
-        var longest = TimeSpan.Zero;
-        for (var offset = 0; offset < slotCount && slotFirst + offset < steps.Count; offset++)
-        {
-            var duration = steps[slotFirst + offset].Duration;
-            if (duration > longest)
-            {
-                longest = duration;
-            }
-        }
-
         for (var offset = 0; offset < slotCount && slotFirst + offset < steps.Count; offset++)
         {
             var step = steps[slotFirst + offset];
-            step.OpenCommand = new RelayCommand(() => OpenChild(step));
-            step.SetShare(longest > TimeSpan.Zero ? step.Duration.Ticks / (double)longest.Ticks : 1);
+            step.OpenCommand ??= new RelayCommand(() => OpenChild(step));
             clusterSteps.Add(step);
         }
     }
@@ -865,12 +1110,29 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         }
     }
 
-    private void OnSelectedToolChanged(object? sender, PropertyChangedEventArgs e) => RaiseDrawer();
+    private void OnSelectedToolChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (string.Equals(e.PropertyName, nameof(ToolRowViewModel.LiveOutputText), StringComparison.Ordinal))
+        {
+            OnPropertyChanged(nameof(OutputText));
+            OnPropertyChanged(nameof(HasOutput));
+            return;
+        }
+
+        if (string.Equals(e.PropertyName, nameof(ToolRowViewModel.LiveCalls), StringComparison.Ordinal)
+            || string.Equals(e.PropertyName, nameof(ToolRowViewModel.HasLiveCalls), StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        RaiseDrawer();
+    }
 
     /// <summary>Re-reads the drawer after a selection, a child or a cluster changed.</summary>
     internal void RaiseDrawer()
     {
         HookSelectedTool();
+        VisualInvalidated?.Invoke();
         OnPropertyChanged(nameof(Selected));
         OnPropertyChanged(nameof(HasDrawer));
         // The stage's node on the rail is brand while its drawer is open.
@@ -905,58 +1167,101 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         OnPropertyChanged(nameof(CanGoBack));
     }
 
-    /// <summary>
-    /// What <see cref="HeaderText"/> currently prints, so a streaming turn does not rebuild the same line on every delta: the
-    /// stage number, the step count, the tool count, and - only while a step still runs - the elapsed time in tenths of a second.
-    /// A bar that stopped running gets its one exact relabel when the step closes (the duration is frozen from then on).
-    /// </summary>
-    private (int Stage, int Steps, int Tools, long Tenths) header;
-
-    /// <summary>Re-reads the header while the turn runs or a step closed; the widths read <see cref="TurnStepViewModel.Duration"/>.</summary>
+    /// <summary>Re-reads the header while the turn runs or a step closed; only notifies properties whose value moved.</summary>
     internal void RaiseHeader()
     {
-        OnPropertyChanged(nameof(StepCount));
-        OnPropertyChanged(nameof(ToolCount));
-        OnPropertyChanged(nameof(IsCurrent));
-        OnPropertyChanged(nameof(Elapsed));
-        OnPropertyChanged(nameof(StageName));
-        OnPropertyChanged(nameof(Active));
-        OnPropertyChanged(nameof(IsRunning));
-
-        // Three formats and a concat behind one line: the transcript raises this on every streamed delta of the turn, while the
-        // line itself changes at most ten times a second.
-        var now = (Stage, steps.Count, ToolCount, Active is null ? -1 : (long)(Elapsed.TotalMilliseconds / 100));
-        if (now != header)
+        var count = steps.Count;
+        if (count != lastNotifiedStepCount)
         {
-            header = now;
+            lastNotifiedStepCount = count;
+            OnPropertyChanged(nameof(StepCount));
+        }
+
+        if (toolCount != lastNotifiedToolCount)
+        {
+            lastNotifiedToolCount = toolCount;
+            OnPropertyChanged(nameof(ToolCount));
+        }
+
+        var current = IsCurrent;
+        if (current != lastNotifiedIsCurrent)
+        {
+            lastNotifiedIsCurrent = current;
+            OnPropertyChanged(nameof(IsCurrent));
+        }
+
+        var active = Active;
+        if (!ReferenceEquals(active, lastNotifiedActive))
+        {
+            lastNotifiedActive = active;
+            OnPropertyChanged(nameof(Active));
+        }
+
+        var running = IsRunning;
+        if (running != lastNotifiedIsRunning)
+        {
+            lastNotifiedIsRunning = running;
+            OnPropertyChanged(nameof(IsRunning));
+        }
+
+        var currentStageName = StageName;
+        if (!string.Equals(currentStageName, lastNotifiedStageName, StringComparison.Ordinal))
+        {
+            lastNotifiedStageName = currentStageName;
+            OnPropertyChanged(nameof(StageName));
+        }
+
+        var elapsed = Elapsed;
+        var elapsedStamp = TextFormat.DurationStampOf(elapsed);
+        var nextHeader = (Stage, count, toolCount, currentStageName, elapsedStamp);
+        if (nextHeader != header || cachedHeaderText is null)
+        {
+            header = nextHeader;
+            cachedHeaderText = FormatHeader(Stage, currentStageName, count, toolCount, elapsed);
+            OnPropertyChanged(nameof(Elapsed));
             OnPropertyChanged(nameof(HeaderText));
         }
 
-        // The state line follows the same clock through a guard of its own: the running step's tail, and the waiting line when
-        // no tail is there, both move on this beat.
-        var live = LiveText;
-        if (!string.Equals(live, renderedLive, StringComparison.Ordinal))
+        var activeDuration = active?.Duration ?? TimeSpan.Zero;
+        var activeStamp = active is not null ? TextFormat.DurationStampOf(activeDuration) : default;
+        var working = active is null && Card.IsWorking && ReferenceEquals(Card.LastBar, this);
+        var nextLive = (active, activeStamp, working);
+        if (nextLive != liveKey)
         {
-            renderedLive = live;
+            var hadLive = cachedLiveText.Length > 0;
+            liveKey = nextLive;
+            cachedLiveText = active is not null
+                ? TurnBarText.Running(active.Label, TextFormat.Duration(activeDuration))
+                : working
+                    ? SessionStrings.TurnWorking
+                    : string.Empty;
             OnPropertyChanged(nameof(LiveText));
-            OnPropertyChanged(nameof(HasLiveText));
+            if ((cachedLiveText.Length > 0) != hadLive)
+            {
+                OnPropertyChanged(nameof(HasLiveText));
+            }
         }
     }
-
-    /// <summary>What <see cref="LiveText"/> last read, for the same reason <see cref="header"/> exists.</summary>
-    private string? renderedLive;
 
     public override void RefreshText()
     {
         // A language switch rewrites the line even when nothing about it moved.
         header = default;
-        renderedLive = null;
+        cachedHeaderText = null;
+        liveKey = default;
+        if (toolCount == 0)
+        {
+            stageName = null;
+        }
+
         RaiseHeader();
         foreach (var step in steps)
         {
             step.RaiseTooltip();
             step.RaiseText();
         }
+
+        VisualInvalidated?.Invoke();
     }
 
     /// <summary>
@@ -969,7 +1274,8 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         foreach (var step in steps)
         {
             var start = ToMilliseconds(step.StartedAt, turnStartedAt);
-            var end = ToMilliseconds(step.IsRunning ? DateTimeOffset.Now : step.EndedAt, turnStartedAt);
+            var endAt = step.IsRunning ? step.StartedAt + step.Duration : step.EndedAt;
+            var end = ToMilliseconds(endAt, turnStartedAt);
             into.Add(new TurnStepRecord(
                 step.Kind,
                 step.Name,
@@ -1054,6 +1360,11 @@ internal static class TurnBarLayout
             {
                 if (open < 0)
                 {
+                    if (slotCount >= slots.Length)
+                    {
+                        break;
+                    }
+
                     open = slotCount++;
                     slots[open] = new TurnBarSlot { First = index };
                 }
@@ -1062,64 +1373,60 @@ internal static class TurnBarLayout
                 continue;
             }
 
+            if (slotCount >= slots.Length)
+            {
+                break;
+            }
+
             open = -1;
             slots[slotCount++] = new TurnBarSlot { First = index, Count = 1 };
         }
 
+        // Every step belongs to one slot, so the sum of slot weights equals total without a third pass.
         var available = Math.Max(0, width - Gap * (slotCount - 1));
-        var slotTotal = 0d;
-        for (var slot = 0; slot < slotCount; slot++)
-        {
-            slotTotal += SlotWeight(durations, slots[slot].First, slots[slot].Count);
-        }
-
+        var invTotal = total > 0 ? available / total : 0d;
         var sumWidths = 0d;
+        var minimumTotal = 0d;
+        var slack = 0d;
         for (var slot = 0; slot < slotCount; slot++)
         {
-            var geometry = slots[slot];
-            var own = Math.Max(Floor(geometry, flags), SlotWeight(durations, geometry.First, geometry.Count) / slotTotal * available);
-            slots[slot].Width = own;
+            ref var geometry = ref slots[slot];
+            var floor = Floor(geometry, flags);
+            var share = SlotWeight(durations, geometry.First, geometry.Count) * invTotal;
+            var own = share > floor ? share : floor;
+            geometry.Width = own;
+            geometry.IsCluster = geometry.Count > 1;
             sumWidths += own;
+            minimumTotal += floor;
+            if (own > floor)
+            {
+                slack += own - floor;
+            }
         }
 
         if (sumWidths > available)
         {
-            var minimumTotal = 0d;
-            for (var slot = 0; slot < slotCount; slot++)
-            {
-                minimumTotal += Floor(slots[slot], flags);
-            }
-
             if (minimumTotal >= available)
             {
-                var scale = available / sumWidths;
+                var scale = sumWidths > 0 ? available / sumWidths : 0d;
                 for (var slot = 0; slot < slotCount; slot++)
                 {
-                    slots[slot].Width *= scale;
+                    slots[slot].Width = Math.Max(0, slots[slot].Width * scale);
                 }
             }
             else
             {
-                var slack = 0d;
+                var shrink = slack > 0 ? (sumWidths - available) / slack : 0d;
                 for (var slot = 0; slot < slotCount; slot++)
                 {
-                    slack += Math.Max(0, slots[slot].Width - Floor(slots[slot], flags));
-                }
-
-                var excess = sumWidths - available;
-                for (var slot = 0; slot < slotCount; slot++)
-                {
-                    var geometry = slots[slot];
-                    var own = Math.Max(0, geometry.Width - Floor(geometry, flags));
-                    slots[slot].Width -= slack <= 0 ? 0 : own / slack * excess;
+                    ref var geometry = ref slots[slot];
+                    var floor = Floor(geometry, flags);
+                    if (geometry.Width > floor)
+                    {
+                        geometry.Width = Math.Max(0, geometry.Width - ((geometry.Width - floor) * shrink));
+                    }
                 }
             }
-        }
-
-        for (var slot = 0; slot < slotCount; slot++)
-        {
-            slots[slot].Width = Math.Max(0, slots[slot].Width);
-            slots[slot].IsCluster = slots[slot].Count > 1;
         }
 
         return slotCount;

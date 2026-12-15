@@ -850,12 +850,21 @@ public sealed class SubAgentScheduler : ISubAgentControl
             return;
         }
 
+        var now = options.SubAgentReuseClock.GetUtcNow();
+        var hasContext = HasReusableContext(instance.SnapshotHistory());
         bool reusable;
         lock (gate)
         {
-            reusable = (!owners.TryGetValue(instance.Id, out var owner) || owner == AgentOwner.Model)
+            PruneExpiredModelSubAgentsLocked(now);
+            reusable = hasContext
+                && instances.TryGetValue(instance.Id, out var active)
+                && ReferenceEquals(active, instance)
+                && (!owners.TryGetValue(instance.Id, out var owner) || owner == AgentOwner.Model)
                 && !notReusable.Contains(instance.Id)
-                && !string.Equals(instance.Definition.Name, ReviewRunner.ReviewerKind, StringComparison.OrdinalIgnoreCase);
+                && lastFinishedAt.TryGetValue(instance.Id, out var finishedAt)
+                && now - finishedAt <= options.SubAgentReuseWindow
+                && Catalog.TryGet(instance.Definition.Name, out var currentDefinition)
+                && currentDefinition.ToolNames is { Count: > 0 };
         }
 
         var report = new BackgroundChildReport(
@@ -1045,7 +1054,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 }
             }
 
-            if (instance is null && resumeId is null && reuse && allowAutoReuse && owner == AgentOwner.Model && model is null)
+            if (instance is null && resumeId is null && reuse && allowAutoReuse && owner == AgentOwner.Model)
             {
                 // Nobody named an id, so the scheduler may hand the task to a child that just did this same work: its
                 // context and its cached prompt prefix are exactly what a fresh child would have to rebuild.
@@ -1149,6 +1158,11 @@ public sealed class SubAgentScheduler : ISubAgentControl
         var candidates = new List<(AgentInstance Instance, int Score, DateTimeOffset FinishedAt)>();
         foreach (var (instance, finishedAt, history) in eligible)
         {
+            if (!HasReusableContext(history))
+            {
+                continue;
+            }
+
             int score;
             try
             {
@@ -1498,11 +1512,12 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 Detach(instance.Id, run);
                 run.Dispose();
                 var finishedAt = options.SubAgentReuseClock.GetUtcNow();
+                var hasContext = HasReusableContext(instance.SnapshotHistory());
                 bool reusable;
                 lock (gate)
                 {
                     lastFinishedAt[instance.Id] = finishedAt;
-                    reusable = !notReusable.Contains(instance.Id);
+                    reusable = !notReusable.Contains(instance.Id) && hasContext;
                     PruneExpiredModelSubAgentsLocked(finishedAt);
                 }
 
@@ -1888,7 +1903,13 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 {
                     OwningSession = candidate.OwningSession,
                 };
-                instance.ReplaceHistory(await SessionHistory.LoadAsync(sessionStore, state.SessionId, ct, turnLedger).ConfigureAwait(false));
+                var history = await SessionHistory.LoadAsync(sessionStore, state.SessionId, ct, turnLedger).ConfigureAwait(false);
+                if (!HasReusableContext(history))
+                {
+                    continue;
+                }
+
+                instance.ReplaceHistory(history);
                 lock (gate)
                 {
                     if (!instances.TryAdd(state.AgentId, instance))
@@ -1906,6 +1927,34 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 ForgeLog.Warn("sub-agent", $"sub-agent '{state.AgentId}' was not restored: {exception.Message}");
             }
         }
+    }
+
+    private static bool HasReusableContext(IReadOnlyList<AgentMessage> history)
+    {
+        for (var messageIndex = 0; messageIndex < history.Count; messageIndex++)
+        {
+            var message = history[messageIndex].Message;
+            if (message.Role != MessageRole.Assistant)
+            {
+                continue;
+            }
+
+            for (var blockIndex = 0; blockIndex < message.Content.Count; blockIndex++)
+            {
+                var block = message.Content[blockIndex];
+                if (block is ToolCallBlock)
+                {
+                    return true;
+                }
+
+                if (block is TextBlock text && !string.IsNullOrWhiteSpace(text.Text))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

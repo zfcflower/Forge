@@ -49,6 +49,10 @@ internal static partial class TranscriptScenarios
         yield return Scroll(LongTurns, "pinned", "long");
 
         yield return BarLayout();
+        yield return BarRenderRunning();
+        yield return BarRenderStatic();
+        yield return BarStream();
+        yield return BarAttach();
 
         foreach (var scenario in AnchorScenarios().Concat(FrameScenarios()))
         {
@@ -98,6 +102,140 @@ internal static partial class TranscriptScenarios
                         return Task.FromResult(result);
                     },
                 });
+            });
+
+    private static TurnBarViewModel BuildBenchBar(int stepCount, bool keepLastRunning)
+    {
+        var at = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        transcript.AddUserMessage("bench", at);
+        var card = transcript.BeginTurn(at);
+        string[] tools = ["read", "grep", "edit", "shell", "find", "run_code"];
+        for (var i = 0; i < stepCount; i++)
+        {
+            var name = tools[i % tools.Length];
+            var call = new ToolCall($"c{i}", name, "{\"path\":\"src/File.cs\"}");
+            card.AddTool(call, at.AddMilliseconds(i * 120));
+            if (!keepLastRunning || i < stepCount - 1)
+            {
+                card.CompleteTool(call, new ToolResult("ok"), at.AddMilliseconds(i * 120 + (i % 5 == 0 ? 450 : 25)));
+            }
+        }
+
+        return card.LastBar!;
+    }
+
+    private static BenchScenario BarRenderRunning() =>
+        new(
+            "transcript.steps.bar-render-running",
+            "transcript",
+            Heavy: false,
+            PrepareAsync: async cancellationToken =>
+            {
+                var rig = await Rig.GetAsync(cancellationToken).ConfigureAwait(false);
+                return new BenchCase
+                {
+                    Warmup = 2,
+                    Iterations = 10,
+                    ProcessWideAllocation = true,
+                    Note = "30 frames of Render() on a 40-step running TurnDurationBar at 720 DIP",
+                    Run = async _ =>
+                    {
+                        var (ms, bytes) = await rig.RenderBarAsync(running: true, frames: 30).ConfigureAwait(false);
+                        return new OpResult(Items: 30, Observation: $"30 frames in {ms.ToString("F2", CultureInfo.InvariantCulture)} ms, UI alloc {(bytes / 1024.0).ToString("F1", CultureInfo.InvariantCulture)} KB");
+                    },
+                };
+            });
+
+    private static BenchScenario BarRenderStatic() =>
+        new(
+            "transcript.steps.bar-render-static",
+            "transcript",
+            Heavy: false,
+            PrepareAsync: async cancellationToken =>
+            {
+                var rig = await Rig.GetAsync(cancellationToken).ConfigureAwait(false);
+                return new BenchCase
+                {
+                    Warmup = 2,
+                    Iterations = 10,
+                    ProcessWideAllocation = true,
+                    Note = "30 frames of Render() on a 40-step finished TurnDurationBar at 720 DIP",
+                    Run = async _ =>
+                    {
+                        var (ms, bytes) = await rig.RenderBarAsync(running: false, frames: 30).ConfigureAwait(false);
+                        return new OpResult(Items: 30, Observation: $"30 frames in {ms.ToString("F2", CultureInfo.InvariantCulture)} ms, UI alloc {(bytes / 1024.0).ToString("F1", CultureInfo.InvariantCulture)} KB");
+                    },
+                };
+            });
+
+    private static BenchScenario BarStream() =>
+        new(
+            "transcript.steps.bar-stream",
+            "transcript",
+            Heavy: false,
+            PrepareAsync: _ =>
+            {
+                var at = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+                string[] tools = ["read", "grep", "edit", "shell", "find", "run_code"];
+                return Task.FromResult(new BenchCase
+                {
+                    Warmup = 3,
+                    Iterations = 30,
+                    Note = "60 steps added + 300 RaiseHeader ticks reading HeaderText/LiveText/StageName/Elapsed",
+                    Run = _ =>
+                    {
+                        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+                        transcript.AddUserMessage("bench", at);
+                        var card = transcript.BeginTurn(at);
+                        var sumLen = 0;
+                        for (var i = 0; i < 60; i++)
+                        {
+                            var call = new ToolCall($"c{i}", tools[i % tools.Length], "{\"path\":\"src/File.cs\"}");
+                            card.AddTool(call, at.AddMilliseconds(i * 100));
+                            var bar = card.LastBar!;
+                            for (var tick = 0; tick < 5; tick++)
+                            {
+                                bar.RaiseHeader();
+                                sumLen += bar.HeaderText.Length + bar.LiveText.Length + bar.StageName.Length;
+                                sumLen += (int)bar.Elapsed.Ticks;
+                            }
+
+                            card.CompleteTool(call, new ToolResult("ok"), at.AddMilliseconds(i * 100 + 40));
+                        }
+
+                        card.Finish(TimeSpan.FromSeconds(6), null, at: at.AddSeconds(6));
+                        return Task.FromResult(new OpResult(Items: 60, Signature: sumLen));
+                    },
+                });
+            });
+
+    private static BenchScenario BarAttach() =>
+        new(
+            "transcript.steps.bar-attach",
+            "transcript",
+            Heavy: false,
+            PrepareAsync: async cancellationToken =>
+            {
+                var rig = await Rig.GetAsync(cancellationToken).ConfigureAwait(false);
+                var bars = new TurnBarViewModel[20];
+                for (var i = 0; i < bars.Length; i++)
+                {
+                    bars[i] = BuildBenchBar(20, keepLastRunning: false);
+                }
+
+                return new BenchCase
+                {
+                    Warmup = 2,
+                    Iterations = 10,
+                    ProcessWideAllocation = true,
+                    Note = "create + attach + layout + first render of 20 TurnBarView controls (20 steps each)",
+                    Run = async _ =>
+                    {
+                        var (ms, bytes) = await rig.AttachBarsAsync(bars).ConfigureAwait(false);
+                        return new OpResult(Items: bars.Length, Observation: $"20 bars in {ms.ToString("F2", CultureInfo.InvariantCulture)} ms, UI alloc {(bytes / 1024.0).ToString("F1", CultureInfo.InvariantCulture)} KB");
+                    },
+                };
             });
 
     /// <summary>Turns in the long shape, each a round of <see cref="LongSteps"/> steps of three rows.</summary>
@@ -377,5 +515,53 @@ internal static partial class TranscriptScenarios
 
                 return (worst, visuals);
             });
+
+        public Task<(double Ms, long Bytes)> RenderBarAsync(bool running, int frames) =>
+            Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                var vm = BuildBenchBar(40, keepLastRunning: running);
+                var bar = new TurnDurationBar { Bar = vm, Width = 720, Height = 24 };
+                var host = new Border { Width = 720, Height = 24, Child = bar };
+                window.Content = host;
+                window.UpdateLayout();
+                using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize(720, 24), new Vector(96, 96));
+                bitmap.Render(bar);
+
+                var allocBefore = GC.GetAllocatedBytesForCurrentThread();
+                var started = Stopwatch.GetTimestamp();
+                for (var i = 0; i < frames; i++)
+                {
+                    bitmap.Render(bar);
+                }
+
+                var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                var alloc = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+                window.Content = null;
+                return (elapsed, alloc);
+            }).GetTask();
+
+        public Task<(double Ms, long Bytes)> AttachBarsAsync(TurnBarViewModel[] bars) =>
+            Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                var host = new StackPanel { Width = 760 };
+                window.Content = host;
+                window.UpdateLayout();
+                using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize(760, 1400), new Vector(96, 96));
+
+                var allocBefore = GC.GetAllocatedBytesForCurrentThread();
+                var started = Stopwatch.GetTimestamp();
+                foreach (var vm in bars)
+                {
+                    host.Children.Add(new TurnBarView { DataContext = vm });
+                }
+
+                window.UpdateLayout();
+                bitmap.Render(host);
+                var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                var alloc = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+                host.Children.Clear();
+                window.Content = null;
+                return (elapsed, alloc);
+            }).GetTask();
     }
 }

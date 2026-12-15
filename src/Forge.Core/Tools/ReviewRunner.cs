@@ -28,7 +28,8 @@ public sealed record ReviewRunResult(
     string Text,
     ReviewChangeSet? ChangeSet = null,
     string? AgentId = null,
-    string? ChildSessionId = null);
+    string? ChildSessionId = null,
+    bool Resumed = false);
 
 /// <summary>
 /// One review a caller has already settled: what it is about, which change set to read, whose report it is and where the
@@ -70,9 +71,16 @@ public sealed record ReviewRunRequest
     /// <summary>
     /// The model and thinking step this one review runs on, when its caller names one (a <c>spawn_agent</c> override). Null
     /// keeps the Reviewer kind's definition, which the scheduler resolves from the host's current definitions - so a settings
-    /// change reaches the next review without a rebuild. A review with an override never reuses an earlier reviewer.
+    /// change reaches the next review without a rebuild. Auto-reuse only matches an earlier reviewer running on the exact
+    /// same effective settings.
     /// </summary>
     public ModelSettings? Model { get; init; }
+
+    /// <summary>Finished Reviewer agent id to resume explicitly across the review pipeline (optional).</summary>
+    public string? ResumeId { get; init; }
+
+    /// <summary>Whether this spawn may auto-reuse an idle matching Reviewer within the reuse window (false when <c>fresh: true</c>).</summary>
+    public bool AllowAutoReuse { get; init; } = true;
 }
 
 /// <summary>
@@ -257,8 +265,11 @@ public sealed class ReviewRunner
         ArgumentNullException.ThrowIfNull(started);
         var changeSet = started.ChangeSet!;
         var builder = new StringBuilder(320);
-        builder.Append("Review started: Reviewer '").Append(started.AgentId).Append("' (session ").Append(started.ChildSessionId)
-            .Append(") is reading ");
+        builder.Append(started.Resumed ? "Review resumed: Reviewer '" : "Review started: Reviewer '")
+            .Append(started.AgentId)
+            .Append("' (session ")
+            .Append(started.ChildSessionId)
+            .Append(started.Resumed ? ", keeping prior context) is reading " : ") is reading ");
         if (string.IsNullOrWhiteSpace(changeSet.HeadCommit))
         {
             builder.Append("the change set (HEAD is unknown)");
@@ -394,7 +405,7 @@ public sealed class ReviewRunner
                     .StartBackgroundAsync(
                         ReviewerKind,
                         package.Text,
-                        resumeId: null,
+                        resumeId: request.ResumeId,
                         context,
                         request.Sink,
                         request.ParentAgentId,
@@ -407,6 +418,7 @@ public sealed class ReviewRunner
                         // report never reaches the hook above, and a caller counting "one review per directory" would sit on a
                         // busy answer forever. `ended` is once-only, so whichever path fires first releases it.
                         onCompleted: ended,
+                        allowAutoReuse: request.AllowAutoReuse,
                         ct: ct)
                     .ConfigureAwait(false);
             }
@@ -438,7 +450,13 @@ public sealed class ReviewRunner
             }
 
             running = true;
-            return new ReviewRunResult(ReviewRunStatus.Started, string.Empty, changeSet, started.AgentId, started.ChildSessionId);
+            return new ReviewRunResult(
+                ReviewRunStatus.Started,
+                string.Empty,
+                changeSet,
+                started.AgentId,
+                started.ChildSessionId,
+                Resumed: request.ResumeId is not null || started.Reused);
         }
         finally
         {

@@ -332,7 +332,7 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
             return;
         }
 
-        if (Set(ref windowWidth, width))
+        if (Set(ref windowWidth, width, nameof(WindowWidth)))
         {
             Fit();
         }

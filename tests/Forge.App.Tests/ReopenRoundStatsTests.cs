@@ -278,7 +278,8 @@ public sealed class ReopenRoundStatsTests : IDisposable
     /// <summary>
     /// A draft agent session has no stored row, and the tab id a draft uses is reused by the next draft under the same root. A
     /// selection written under it would therefore be read back by a draft the user never picked it in, so nothing is written
-    /// until the first turn turns the draft into a real session.
+    /// until the first turn turns the draft into a real session — and then the pick it carries is written under that row, because
+    /// it is the session's model from the moment the row exists and no later event would save it.
     /// </summary>
     [Fact]
     public async Task An_agent_session_draft_writes_no_selection_under_its_temporary_id()
@@ -297,6 +298,92 @@ public sealed class ReopenRoundStatsTests : IDisposable
         await session.ComposerSelectionSaved;
 
         Assert.Null(await selections.ReadAsync(draftId, CancellationToken.None));
+
+        // The first turn creates the row and the tab materialises onto it; the pick made on the draft belongs to that session.
+        var child = await store.CreateAsync(
+            new SessionCreate(directory, "Worker 1") { ParentSessionId = root.Id, AgentKind = AgentSessionKinds.Default },
+            CancellationToken.None);
+        session.MaterializeAgentSession(child.Id);
+        await session.ComposerSelectionSaved;
+
+        Assert.Null(await selections.ReadAsync(draftId, CancellationToken.None));
+        var stored = await selections.ReadAsync(child.Id, CancellationToken.None);
+        Assert.Equal("glm-5.3", stored?.Model);
+        Assert.Equal("probe", stored?.Provider);
+    }
+
+    /// <summary>
+    /// A pick made in the last moment before the tab goes away is the next open's selection, so closing has to wait for the write
+    /// it scheduled: a tab that returns from <c>Dispose</c> with the write still in the air loses exactly the model the user chose
+    /// (and closing the tab or quitting FORGE is what makes it visible, because there is no later event to save it).
+    /// </summary>
+    [Fact]
+    public async Task A_pick_made_just_before_the_tab_closes_is_on_disk_when_the_dispose_returns()
+    {
+        await using var store = await OpenStoreAsync();
+        var root = await store.CreateAsync(new SessionCreate(directory, "root"), CancellationToken.None);
+        await store.AppendAsync(root.Id, ChatMessage.User("question"), null, CancellationToken.None);
+        await store.AppendAsync(root.Id, ChatMessage.Assistant("answer"), null, CancellationToken.None);
+
+        await using var metrics = new SqliteTurnMetricsStore(directory);
+        await metrics.WriteAsync(
+            new TurnMetric(root.Id, 1, At0, At0.AddSeconds(10), TurnMetricStatus.Completed, "probe", "model-a"),
+            CancellationToken.None);
+
+        var uiState = new HeldUiStateStore();
+        var session = Reopen(root, store, metrics, new SessionComposerStore(uiState));
+        await session.LoadHistoryAsync(CancellationToken.None);
+        await session.ComposerSelectionSaved;
+
+        // The pick and the close happen back to back: the store holds the write until the test lets it go, so only a close that
+        // waits for it can put it on disk.
+        uiState.Hold = true;
+        session.Composer.Model = "glm-5.3";
+        var dispose = Task.Run(session.Dispose, TestContext.Current.CancellationToken);
+        await uiState.Entered;
+        Assert.False(dispose.IsCompleted);
+
+        uiState.Release();
+        await dispose.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        var stored = await new SessionComposerStore(uiState).ReadAsync(root.Id, CancellationToken.None);
+        Assert.Equal("glm-5.3", stored?.Model);
+        Assert.Equal("probe", stored?.Provider);
+    }
+
+    /// <summary>
+    /// A model picked in the picker is the session's selection. The pick goes through the picker's own switch (provider first,
+    /// then the model, then the step), so the model half has to raise its change under <c>Model</c> — the name the session saves
+    /// on. A notification carrying the switcher's method name instead left every pick unwritten: the next open fell back to the
+    /// last turn's model or the agent default, which reads as the session forgetting the model it was left on.
+    /// </summary>
+    [Fact]
+    public async Task A_model_picked_in_the_picker_is_saved_as_the_sessions_selection()
+    {
+        await using var store = await OpenStoreAsync();
+        var root = await store.CreateAsync(new SessionCreate(directory, "root"), CancellationToken.None);
+        await store.AppendAsync(root.Id, ChatMessage.User("question"), null, CancellationToken.None);
+        await store.AppendAsync(root.Id, ChatMessage.Assistant("answer"), null, CancellationToken.None);
+
+        await using var metrics = new SqliteTurnMetricsStore(directory);
+        await metrics.WriteAsync(
+            new TurnMetric(root.Id, 1, At0, At0.AddSeconds(10), TurnMetricStatus.Completed, "probe", "model-a"),
+            CancellationToken.None);
+
+        await using var uiState = new SqliteUiStateStore(directory);
+        var selections = new SessionComposerStore(uiState);
+        var session = Reopen(root, store, metrics, selections);
+        await session.LoadHistoryAsync(CancellationToken.None);
+
+        // The row a click on the picker runs: another model on the same provider, so nothing but the model notification can
+        // carry this pick to the store.
+        var row = Assert.Single(session.Composer.Models.OfType<ComposerModelOption>(), option => option.Name == "glm-5.3");
+        row.SelectCommand.Execute(null);
+        await session.ComposerSelectionSaved;
+
+        var stored = await selections.ReadAsync(root.Id, CancellationToken.None);
+        Assert.Equal("glm-5.3", stored?.Model);
+        Assert.Equal("probe", stored?.Provider);
     }
 
     /// <summary>The session store and the metrics table share one <c>forge.db</c>, as they do in the app.</summary>
@@ -381,5 +468,56 @@ public sealed class ReopenRoundStatsTests : IDisposable
         public ITurnMetricsStore? TurnMetrics => metrics;
 
         public ITurnLedgerStore? TurnLedger => null;
+    }
+
+    /// <summary>
+    /// <c>ui_state</c> whose writes stay in the air until the test lets them go. The restore's own write has to land first (the
+    /// view is reopened with the store open), so the test holds only the pick it makes afterwards — the one a closing tab owes.
+    /// Reads answer the rows written so far, so what the test asserts is the selection as a session reads it back.
+    /// </summary>
+    private sealed class HeldUiStateStore : IUiStateStore
+    {
+        private readonly TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Lock gate = new();
+        private readonly Dictionary<string, UiStateEntry> rows = new(StringComparer.Ordinal);
+
+        /// <summary>Whether writes block; off until the restore's own write is through.</summary>
+        public bool Hold { get; set; }
+
+        /// <summary>Completes when a held write has reached the store and is waiting for <see cref="Release"/>.</summary>
+        public Task Entered => entered.Task;
+
+        public void Release() => released.TrySetResult();
+
+        public Task<UiStateEntry?> GetAsync(string key, CancellationToken ct)
+        {
+            lock (gate)
+            {
+                return Task.FromResult(rows.TryGetValue(key, out var entry) ? entry : null);
+            }
+        }
+
+        public async Task PutAsync(string key, int version, string json, CancellationToken ct)
+        {
+            if (Hold)
+            {
+                entered.TrySetResult();
+                await released.Task.ConfigureAwait(false);
+            }
+
+            lock (gate)
+            {
+                rows[key] = new UiStateEntry(key, version, json, DateTimeOffset.UnixEpoch);
+            }
+        }
+
+        public Task<bool> DeleteAsync(string key, CancellationToken ct)
+        {
+            lock (gate)
+            {
+                return Task.FromResult(rows.Remove(key));
+            }
+        }
     }
 }
