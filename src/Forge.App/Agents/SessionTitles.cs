@@ -138,12 +138,14 @@ internal static class SessionTitles
 
     /// <summary>
     /// The line a still-unnamed session appends to its requests as a dynamic suffix: the model cannot see whether the session
-    /// already has a name, so it is told once per session, and the line disappears on its own once a name is written.
+    /// already has a name, so it is told once per session, and the line disappears on its own once a name is written. It is
+    /// the only place the naming guidance lives (how many words, what they should say): <c>SetTitleTool</c>'s definition is
+    /// neutral, so a session that already has a name is never asked to rename itself.
     /// </summary>
     public static string Nudge(string? currentTitle) =>
         "Session title: this chat is still unnamed"
         + (string.IsNullOrWhiteSpace(currentTitle)
             ? string.Empty
             : $" (placeholder: \"{currentTitle}\")")
-        + ". Call `set_title` once with a 3-6 word name in the user's language; do not call it again once set or kept.";
+        + ". Call `set_title` once with a 3-6 word name in the user's language describing the outcome (the task's result, not a greeting); do not call it again once set or kept.";
 }

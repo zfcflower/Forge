@@ -299,6 +299,26 @@ public sealed class SessionTitleNamingTests : IDisposable
     }
 
     [Fact]
+    public void The_set_title_definition_is_neutral_and_only_the_unnamed_tail_asks_for_a_name()
+    {
+        var definition = new Forge.Core.Agents.SetTitleTool((_, _, _) => ValueTask.FromResult<string?>(null)).Definition;
+
+        // The definition rides every request of every session, named ones included: a call to action here made the model try
+        // to rename a session whose name was already settled (the host answers "kept", the model should not have asked).
+        Assert.DoesNotContain("turn 1", definition.Description, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("3–6", definition.Description, StringComparison.Ordinal);
+        Assert.DoesNotContain("3-6", definition.Description, StringComparison.Ordinal);
+        Assert.DoesNotContain("do not retry", definition.Description, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("3–6", definition.InputSchemaJson, StringComparison.Ordinal);
+
+        // The cue and the wording guidance live in the dynamic tail line, which only an unnamed session's requests carry.
+        var nudge = SessionTitles.Nudge(null);
+        Assert.Contains("Session title: this chat is still unnamed", nudge, StringComparison.Ordinal);
+        Assert.Contains("3-6 word name", nudge, StringComparison.Ordinal);
+        Assert.Contains("describing the outcome", nudge, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_title_tool_names_the_callers_own_session_and_lets_the_host_decide_whether_it_may()
     {
         var written = new List<(string SessionId, string Title)>();

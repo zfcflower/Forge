@@ -7,8 +7,8 @@ namespace Forge.Mcp;
 /// <summary>
 /// <c>mcp_tool_search</c>: the way back to the MCP tools the per-turn limit kept out of the model's tool list. It is offered
 /// only while that limit actually hides something; a call searches every tool of every ready server (name, description and
-/// server name), hands the hits to the caller's <c>pin</c> callback — which is what makes them callable from the next request
-/// on — and answers with what it pinned. Read-only: searching never runs a server's tool.
+/// server name), hands the hits to the caller's <c>pin</c> callback — which is what makes them callable from the next turn on —
+/// and answers with what it pinned. Read-only: searching never runs a server's tool.
 /// <para>The session state (what is pinned, and the limit) belongs to the app, so this class only owns the tool's shape and the
 /// text of its answer; the callback does the selection.</para>
 /// </summary>
@@ -22,10 +22,10 @@ public sealed class McpToolSearchTool : ITool
     private const int DefaultLimit = 5;
 
     private const string Description =
-        "Search configured MCP tools by name, description, or server name and make matches callable (use when a needed MCP tool is trimmed from the current tool list). Read-only; never runs a server tool.";
+        "Search configured MCP tools by name, description, or server name and pin matches to be callable from your next turn (use when a needed MCP tool is trimmed from the current tool list). Read-only; never runs a server tool.";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"query":{"type":"string","description":"Search terms matching tool name, description, or server."},"limit":{"type":"integer","minimum":1,"description":"Matches to make callable (default 5, max 20)."}},"required":["query"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"query":{"type":"string","description":"Search terms matching tool name, description, or server."},"limit":{"type":"integer","minimum":1,"description":"Matches to pin for the next turn (default 5, max 20)."}},"required":["query"],"additionalProperties":false}""";
 
     private readonly Func<string, int, IReadOnlyList<McpToolAdapter>> pin;
 
@@ -79,7 +79,7 @@ public sealed class McpToolSearchTool : ITool
         var builder = new StringBuilder(matches.Count * 160 + 96);
         builder.Append(matches.Count)
             .Append(matches.Count == 1 ? " MCP tool is" : " MCP tools are")
-            .Append(" now available and callable:\n");
+            .Append(" pinned and callable from your next turn:\n");
         foreach (var match in matches)
         {
             builder.Append("- ").Append(match.ExposedName)
@@ -92,7 +92,7 @@ public sealed class McpToolSearchTool : ITool
             builder.Append("]: ").Append(FirstLine(match.Definition.Description)).Append('\n');
         }
 
-        builder.Append("Call them by the names above; they stay available while this conversation keeps using them.");
+        builder.Append("Call them by the names above from your next turn; this turn's tool list stays as it is, and they stay available while this conversation keeps using them.");
         if (limit.Note is { } capNote)
         {
             builder.Append('\n').Append(HarnessMarkers.Fact(capNote));

@@ -187,9 +187,9 @@ internal sealed record AgentRuntimeServices(
     public IStepReviewStore? StepReviewStore { get; set; }
 
     /// <summary>
-    /// The per-turn state facts (handed to <c>AgentHostOptions.TurnLedger</c>, which also composes the completion template
-    /// into the prefix). Null without the composition root: the session's turns then leave no ledger rows and its prompt
-    /// carries no <c># Turn Completion</c> section.
+    /// The per-turn state-facts ledger (handed to <c>AgentHostOptions.TurnLedger</c>): one row per task turn and the
+    /// <c>evidence_receipt</c> tool, and the model's history is rebuilt from it. Null without the composition root: the
+    /// session's turns then leave no ledger rows. Either way the prompt prefix carries no ledger section.
     /// </summary>
     public ITurnLedgerStore? TurnLedger { get; set; }
 
@@ -506,6 +506,13 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     private readonly McpToolExposure mcpExposure = new();
     private McpToolSearchTool? mcpSearchTool;
     private string mcpFocus = string.Empty;
+
+    /// <summary>
+    /// A tool-surface change arrived while something ran on the host (<see cref="ToolSurfaceBusy"/>): the external tools are
+    /// bytes of the cached prompt prefix, so the change is applied at the next turn start (<see cref="ApplyStaleTools"/>).
+    /// Guarded by <see cref="gate"/>.
+    /// </summary>
+    private bool toolsStale;
 
     /// <summary>The sub-agent cap last handed to the host; an unchanged value never touches it. Guarded by <see cref="gate"/>.</summary>
     private int appliedMaxParallel = SubAgentLimits.DefaultParallel;
@@ -1965,6 +1972,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             root = agent;
             ApplyDisabledTools(host);
             ApplySubAgentLimits(host);
+            ApplyStaleTools(host);
             RefreshWebTools(host);
             RefreshMcpTools(host);
             ApplyCompaction(host);
@@ -2005,6 +2013,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
             ApplyDisabledTools(host);
             ApplySubAgentLimits(host);
+            ApplyStaleTools(host);
             RefreshWebTools(host);
             RefreshMcpTools(host);
             RefreshPlacement(host);
@@ -2052,12 +2061,47 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     }
 
     /// <summary>
+    /// True while something runs on <paramref name="target"/>: a root turn, a child started outside a turn, or a live sub-agent
+    /// (a background child or a user-driven session). The external tool surface is bytes of the cached prompt prefix, so while
+    /// this holds no surface is published - a change waits for the next turn start. Caller holds <see cref="gate"/>.
+    /// </summary>
+    private bool ToolSurfaceBusy(AgentHost target) =>
+        activeRoot is not null || Volatile.Read(ref outsideChildren) > 0 || target.HasLiveSubAgents;
+
+    /// <summary>
+    /// Publishes the external tool surface a busy host deferred (<see cref="OnToolsChanged"/>), when something is pending and
+    /// nothing runs on it right now. Caller holds <see cref="gate"/>.
+    /// </summary>
+    private void ApplyStaleTools(AgentHost target)
+    {
+        if (!toolsStale || ToolSurfaceBusy(target))
+        {
+            return;
+        }
+
+        toolsStale = false;
+        try
+        {
+            target.ReplaceExternalTools(CollectExternalTools());
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            AppLogs.Session.ZLogWarning($"the external tool surface could not be replaced: {exception.Message}");
+        }
+    }
+
+    /// <summary>
     /// Re-applies the user's tool switches. Whether the model may start a child is the allow-list's call (<c>spawn_agent</c>)
     /// and the depth limit's, nothing else; the review arguments follow their own entry. Publishes a new tool set only when a
-    /// switch moved.
+    /// switch moved; a host with something running keeps its set until the next turn start, which calls this again.
     /// </summary>
     private void ApplyDisabledTools(AgentHost target)
     {
+        if (ToolSurfaceBusy(target))
+        {
+            return;
+        }
+
         target.SetDisabledTools(services.DisabledTools is { } disabled ? ToolCatalog.EffectiveDisabled(disabled()) : []);
     }
 
@@ -2131,12 +2175,13 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// offers now differ from the held ones (<c>web_search</c> appearing because a backend became usable, or vanishing
     /// because it no longer is), the external set is collected afresh and published. Otherwise nothing is published, so
     /// the tool set version (and the prompt cache) survives an unrelated settings edit. Runs at the start of every turn
-    /// with the gate held; a turn already running keeps its set until it ends, and <c>web_search</c>'s per-call backend
-    /// read answers "not configured" if the backend went away meanwhile. A failure is traced and the next turn retries.
+    /// with the gate held; a host with something running keeps its set until it ends, and <c>web_search</c>'s per-call
+    /// backend read answers "not configured" if the backend went away meanwhile. A failure is traced and the next turn
+    /// retries.
     /// </summary>
     private void RefreshWebTools(AgentHost target)
     {
-        if (services.WebTools is not { } webTools)
+        if (services.WebTools is not { } webTools || ToolSurfaceBusy(target))
         {
             return;
         }
@@ -2199,11 +2244,12 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// Brings the MCP tools <paramref name="target"/> offers in line with the request this turn is about, the way
     /// <see cref="RefreshWebTools"/> does for the web tools: when the selected names differ from the held ones the external set
     /// is published afresh, otherwise nothing is published and the prompt cache survives. Called at the start of every turn with
-    /// the gate held; a turn already running keeps its set until it ends.
+    /// the gate held; a host with something running keeps its set until it ends (a pin made by <c>mcp_tool_search</c> is
+    /// therefore offered from the next turn on).
     /// </summary>
     private void RefreshMcpTools(AgentHost target)
     {
-        if (services.Mcp is not { } mcp)
+        if (services.Mcp is not { } mcp || ToolSurfaceBusy(target))
         {
             return;
         }
@@ -2273,8 +2319,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     }
 
     /// <summary>
-    /// The search tool's callback: pin the matches, then republish so the next request really offers them. The model is told the
-    /// matches are callable, so publishing before returning is what makes the answer true.
+    /// The search tool's callback: pin the matches so the next turn's surface (<see cref="RefreshMcpTools"/>) offers them. The
+    /// tool surface itself is not touched here - it is bytes of the cached prefix and never moves under a running turn - so the
+    /// answer says the matches are callable from the next turn on.
     /// </summary>
     private IReadOnlyList<McpToolAdapter> SearchMcpTools(string query, int limit)
     {
@@ -2283,16 +2330,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             return [];
         }
 
-        // Never pin more than one request may offer: the answer tells the model every match is callable now, and a match past
-        // the limit would be pinned but cut from the very next surface.
+        // Never pin more than one request may offer: the answer tells the model every match is callable from the next turn, and
+        // a match past the limit would be pinned but cut from the very next surface.
         var cap = mcp.ToolSearchLimit;
-        var matches = mcpExposure.Search(mcp.Manager.Tools, query, cap > 0 ? Math.Min(limit, cap) : limit);
-        if (matches.Count > 0)
-        {
-            OnToolsChanged();
-        }
-
-        return matches;
+        return mcpExposure.Search(mcp.Manager.Tools, query, cap > 0 ? Math.Min(limit, cap) : limit);
     }
 
     /// <summary>
@@ -2547,7 +2588,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 // this turn's channel (which is completed as soon as the turn ends). The funnel registers the tree and delivers each
                 // event once to the tab that owns it.
                 SessionEvents = OnSessionOwnedEvent,
-                Templates = templates,
                 Agents = agentDefinitions,
                 SpawnModels = services.SpawnModels,
                 // The shell's per-request line: never part of the cached prefix or the history.
@@ -3129,10 +3169,16 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
     /// <summary>
     /// Republishes when the placement the current settings and host state call for differs from the published one (the
-    /// visible-tool list is read live, so a narrowed list moves a tool back to the direct surface on the next turn).
+    /// visible-tool list is read live, so a narrowed list moves a tool back to the direct surface on the next turn). A host
+    /// with something running keeps its surface until the next turn start, which calls this again.
     /// </summary>
     private void RefreshPlacement(AgentHost target)
     {
+        if (ToolSurfaceBusy(target))
+        {
+            return;
+        }
+
         if (!ScriptOnlyNames(Volatile.Read(ref scriptCandidates)).SetEquals(Volatile.Read(ref publishedScriptOnly)))
         {
             target.ReplaceExternalTools(CollectExternalTools());
@@ -3282,34 +3328,36 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     private void OnHostStatusChanged(HostStatus status, string? detail) => OnToolsChanged();
 
     /// <summary>
-    /// A plugin was registered or unregistered (or an approved extension went live): hand the new external tool surface to
-    /// the running loop. A host event must never take the app down, so a failure is traced and the next change retries.
+    /// A plugin was registered or unregistered (or an approved extension went live, or the extension host came or went): hand
+    /// the new external tool surface to the host when nothing runs on it. While a turn, a child or a sub-agent runs, the
+    /// surface stays as it is - it is bytes of the cached prefix - and the change is applied at the next turn start (see
+    /// <see cref="ApplyStaleTools"/>). A host event must never take the app down, so a failure is traced and the next change
+    /// retries.
     /// </summary>
     private void OnToolsChanged()
     {
-        AgentHost? target;
         lock (gate)
         {
-            if (disposed)
+            if (disposed || host is not { } target)
             {
                 return;
             }
 
-            target = host;
-        }
+            if (ToolSurfaceBusy(target))
+            {
+                toolsStale = true;
+                return;
+            }
 
-        if (target is null)
-        {
-            return;
-        }
-
-        try
-        {
-            target.ReplaceExternalTools(CollectExternalTools());
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            AppLogs.Session.ZLogWarning($"the external tool surface could not be replaced: {exception.Message}");
+            toolsStale = false;
+            try
+            {
+                target.ReplaceExternalTools(CollectExternalTools());
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                AppLogs.Session.ZLogWarning($"the external tool surface could not be replaced: {exception.Message}");
+            }
         }
     }
 
