@@ -272,6 +272,52 @@ public sealed class TurnBarDrawerTests
         return Task.CompletedTask;
     });
 
+    /// <summary>
+    /// A bar that loses its hovered slot must drop the tip with it without touching the tip inside the render pass: hiding the
+    /// card there invalidates layout mid-frame and Avalonia terminates the app. The hide lands after the frame, and the next
+    /// slot still opens its own tip.
+    /// </summary>
+    // forge-app-sessions/R16
+    [Fact]
+    public Task A_bar_that_loses_the_hovered_slot_hides_the_tip_after_the_frame() => SharedUi.RunAsync(() =>
+    {
+        var two = Bar(out _, steps: 2);
+        var view = new TurnBarView { DataContext = two, Width = 900 };
+        var window = new Window { Width = 900, Height = 240, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window);
+            var durationBar = view.GetVisualDescendants().OfType<TurnDurationBar>().Single();
+            var right = durationBar.TranslatePoint(new Point(durationBar.Bounds.Width * 0.75, 12), window);
+            Assert.NotNull(right);
+            window.MouseMove(right!.Value);
+            SharedUi.Settle(window);
+            Assert.NotNull(durationBar.TipAnchor);
+
+            // Rebind to a bar with one slot while the pointer is still over where the second slot was: the hovered slot is gone.
+            var one = Bar(out _, steps: 1);
+            view.DataContext = one;
+            SharedUi.Settle(window);
+
+            Assert.Same(one, durationBar.Bar);
+            Assert.Null(durationBar.TipAnchor);
+
+            // The remaining slot still opens its tip.
+            var middle = durationBar.TranslatePoint(new Point(durationBar.Bounds.Width * 0.5, 12), window);
+            Assert.NotNull(middle);
+            window.MouseMove(middle!.Value);
+            SharedUi.Settle(window);
+            Assert.NotNull(durationBar.TipAnchor);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        return Task.CompletedTask;
+    });
+
     /// <summary>A turn of two stages: a call, a narration, then another call - two bars in one round.</summary>
     private static (TurnBarViewModel First, TurnBarViewModel Second) TwoStages()
     {

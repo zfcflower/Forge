@@ -230,6 +230,7 @@ internal sealed class TurnDurationBar : Control
         if (steps.Count == 0)
         {
             slotCount = 0;
+            DropStaleHover();
             return;
         }
 
@@ -255,11 +256,7 @@ internal sealed class TurnDurationBar : Control
         }
 
         // A bar that lost the hovered slot (a rebuild, a collapse) must drop the tip with it.
-        if (hotSlot >= slotCount)
-        {
-            hotSlot = -1;
-            HideTip();
-        }
+        DropStaleHover();
 
         var pulseBucket = bar.HasTickingStep
             ? (int)((Environment.TickCount64 % 1400) * Palette.PulseSteps / 1400)
@@ -823,6 +820,32 @@ internal sealed class TurnDurationBar : Control
         if (tip is not null)
         {
             tip.IsVisible = false;
+        }
+    }
+
+    /// <summary>
+    /// Drops a hover whose slot no longer exists. Changing the tip's visibility here would invalidate layout inside the render
+    /// pass, which Avalonia forbids, so the hide is posted past this frame and skipped if the pointer already found a slot.
+    /// </summary>
+    private void DropStaleHover()
+    {
+        if (hotSlot < slotCount)
+        {
+            return;
+        }
+
+        hotSlot = -1;
+        if (tip is { IsVisible: true })
+        {
+            Dispatcher.UIThread.Post(HideTipIfStillUnhovered, DispatcherPriority.Background);
+        }
+    }
+
+    private void HideTipIfStillUnhovered()
+    {
+        if (hotSlot < 0)
+        {
+            HideTip();
         }
     }
 
