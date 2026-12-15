@@ -40,7 +40,71 @@ internal static class EditorScenarios
         // The same measurement with the old path on the measured side, so its own allocation line exists beside the card's:
         // the comparison table only carries latency, and "how much did a hover allocate before" is part of the answer.
         yield return Hover(card: false);
+        yield return HoverOpen(longAnswer: false);
+        yield return HoverOpen(longAnswer: true);
+        yield return HoverOpenCold();
     }
+
+    /// <summary>One hover's complete UI-thread cost, measured against the one-frame budget.</summary>
+    private static Verdict? HoverBudget(Comparison comparison) => new(
+        "一次悬停打开/换内容 p95 ≤ 16 ms",
+        string.Create(CultureInfo.InvariantCulture, $"p95={comparison.Implementation.P95Ms:F2} ms"),
+        comparison.Implementation.P95Ms <= 16.0);
+
+    /// <summary>
+    /// The full hover-open path on a card hosted in a layer: content replaced, the card measured at the view's size and
+    /// arranged once, exactly what happens when the card appears or re-points at the next symbol. Answers alternate so no
+    /// measured call hits a same-text shortcut; the long row uses a near-limit answer with several blocks. These rows time
+    /// the UI-thread open path only - compositor paint and wheel-triggered lazy builds are not part of the measurement.
+    /// </summary>
+    private static BenchScenario HoverOpen(bool longAnswer) => new(
+        longAnswer ? "editor.hover-open-long" : "editor.hover-open",
+        "editor",
+        Heavy: false,
+        PrepareAsync: async cancellationToken =>
+        {
+            var rig = await EditorRig.GetAsync(cancellationToken).ConfigureAwait(false);
+            await rig.PrepareHoverCardAsync().ConfigureAwait(false);
+            return new BenchCase
+            {
+                Warmup = 4,
+                Iterations = 30,
+                ProcessWideAllocation = true,
+                Note = longAnswer
+                    ? "one hover open: long answer, Show + Measure + Arrange, UI thread"
+                    : "one hover open: Show + Measure + Arrange, UI thread",
+                Check = HoverBudget,
+                Run = async _ =>
+                {
+                    var ms = await rig.ShowHoverCardOpenAsync(longAnswer).ConfigureAwait(false);
+                    return new OpResult(Items: 1, Signature: (long)ms, Observation: string.Create(CultureInfo.InvariantCulture, $"{ms:F2} ms"));
+                },
+            };
+        });
+
+    /// <summary>A fresh card per iteration: the first hover in a view pays construction, attachment and first layout.</summary>
+    private static BenchScenario HoverOpenCold() => new(
+        "editor.hover-open-cold",
+        "editor",
+        Heavy: false,
+        PrepareAsync: async cancellationToken =>
+        {
+            var rig = await EditorRig.GetAsync(cancellationToken).ConfigureAwait(false);
+            await rig.PrepareHoverCardAsync().ConfigureAwait(false);
+            return new BenchCase
+            {
+                Warmup = 4,
+                Iterations = 30,
+                ProcessWideAllocation = true,
+                Note = "first hover on a fresh card: construction + Show + Measure + Arrange, UI thread",
+                Check = HoverBudget,
+                Run = async _ =>
+                {
+                    var ms = await rig.ShowHoverCardOpenColdAsync().ConfigureAwait(false);
+                    return new OpResult(Items: 1, Signature: (long)ms, Observation: string.Create(CultureInfo.InvariantCulture, $"{ms:F2} ms"));
+                },
+            };
+        });
 
     /// <summary>
     /// One hover, new path against old: the Markdown card (<see cref="EditorHoverCard"/>) versus the plain-text tooltip content
@@ -238,6 +302,60 @@ internal static class EditorScenarios
             window.UpdateLayout();
         }).GetTask();
 
+        /// <summary>The card hosted in an overlay layer over the editor, with both answers already warmed through it.</summary>
+        public Task PrepareHoverCardAsync() => Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            hoverEditor = new TextEditor
+            {
+                Document = new TextDocument(HoverDocument),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = 13,
+            };
+            hoverCardLayer = new Canvas { Width = 900, Height = 700 };
+            var root = new Grid();
+            root.Children.Add(hoverEditor);
+            root.Children.Add(hoverCardLayer);
+            window.Content = root;
+            window.UpdateLayout();
+            hoverCard = new EditorHoverCard(hoverEditor);
+            hoverCardLayer.Children.Add(hoverCard);
+            hoverCard.Show(HoverMarkdown(0));
+            hoverCard.Measure(HoverMeasureSize);
+            hoverCard.Arrange(new Rect(hoverCard.DesiredSize));
+            hoverCard.Show(HoverMarkdown(1));
+            hoverCard.Measure(HoverMeasureSize);
+            hoverCard.Arrange(new Rect(hoverCard.DesiredSize));
+            window.UpdateLayout();
+        }).GetTask();
+
+        /// <summary>One full hover open on the hosted card: Show, Measure at the view's size, Arrange.</summary>
+        public Task<double> ShowHoverCardOpenAsync(bool longAnswer) =>
+            Dispatcher.UIThread.InvokeAsync<double>(() =>
+            {
+                variant = 1 - variant;
+                var watch = Stopwatch.StartNew();
+                hoverCard!.Show(longAnswer ? HoverLong(variant) : HoverMarkdown(variant));
+                hoverCard.Measure(HoverMeasureSize);
+                hoverCard.Arrange(new Rect(hoverCard.DesiredSize));
+                return watch.Elapsed.TotalMilliseconds;
+            }).GetTask();
+
+        /// <summary>One full hover open on a fresh card (first hover in a view): construction, attach, Show, layout.</summary>
+        public Task<double> ShowHoverCardOpenColdAsync() =>
+            Dispatcher.UIThread.InvokeAsync<double>(() =>
+            {
+                variant = 1 - variant;
+                var watch = Stopwatch.StartNew();
+                var card = new EditorHoverCard(hoverEditor!);
+                hoverCardLayer!.Children.Add(card);
+                card.Show(HoverMarkdown(variant));
+                card.Measure(HoverMeasureSize);
+                card.Arrange(new Rect(card.DesiredSize));
+                var ms = watch.Elapsed.TotalMilliseconds;
+                hoverCardLayer.Children.Remove(card);
+                return ms;
+            }).GetTask();
+
         /// <summary>One hover on the UI thread; returns the milliseconds that thread spent making it visible.</summary>
         public Task<double> ShowHoverAsync(bool card) =>
             Dispatcher.UIThread.InvokeAsync<double>(() =>
@@ -291,8 +409,46 @@ internal static class EditorScenarios
 
         private const string HoverDocument = "var total = Add(1, 2);\nConsole.WriteLine(total);\n";
 
+        private static readonly Size HoverMeasureSize = new(900, 700);
+
+        /// <summary>A near-limit Roslyn-style answer: two fences, a list and several paragraphs.</summary>
+        private static EditorLspHoverContent HoverLong(int variant) => new([], LongHoverMarkdown(variant), IsMarkdown: true);
+
+        private static string LongHoverMarkdown(int variant)
+        {
+            var name = variant == 0 ? "RequestInlayHintsAsync" : "PublishInlayHints";
+            var builder = new StringBuilder(4096);
+            builder.AppendLine("```csharp");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"public async Task<IReadOnlyList<InlayHint>?> {name}(TextDocument document, LspRange range, CancellationToken cancellationToken = default, bool includeResolved = true)");
+            builder.AppendLine("```");
+            builder.AppendLine();
+            builder.AppendLine(CultureInfo.InvariantCulture, $"Inline hints for `range`, or `null` when the session is not ready or the server declares no `inlayHintProvider` ({name}).");
+            builder.AppendLine();
+            builder.AppendLine("- `document` — the snapshot the offsets belong to; never mutated here.");
+            builder.AppendLine("- `range` — the visible viewport with a buffer above and below.");
+            builder.AppendLine("- `cancellationToken` — cancelled when the view scrolls or the binding generation moves on.");
+            builder.AppendLine("- `includeResolved` — resolve empty-label hints through `inlayHint/resolve`, capped at thirty-two.");
+            builder.AppendLine("- The index is kept whole between answers, so switching the hints off and on is a redraw, not a refetch.");
+            builder.AppendLine("- Answers that outlive their document version are dropped before they touch the editor.");
+            builder.AppendLine();
+            builder.AppendLine("```csharp");
+            builder.AppendLine("var hints = await session.RequestInlayHintsAsync(document, visibleRange, token);");
+            builder.AppendLine("index.Publish(hints);");
+            builder.AppendLine("textView.InvalidateVisual();");
+            builder.AppendLine("```");
+            builder.AppendLine();
+            for (var paragraph = 0; paragraph < 4; paragraph++)
+            {
+                builder.AppendLine(CultureInfo.InvariantCulture, $"Paragraph {paragraph}: the answer is bucketed per line before it reaches the renderer, and offsets are mapped against the snapshot the answer belongs to, so an edit that lands while the request is in flight invalidates the response instead of painting hints on the wrong columns. `includeResolved` asks the server to resolve the labels of hints whose label is a tooltip-only string before returning them.");
+                builder.AppendLine();
+            }
+
+            return builder.ToString(0, Math.Min(builder.Length, 4000));
+        }
+
         private TextEditor? hoverEditor;
         private EditorHoverCard? hoverCard;
+        private Canvas? hoverCardLayer;
         private TextBlock? hoverTip;
         private int variant;
 
