@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.Loader;
@@ -8,6 +9,7 @@ using Forge.Plugin.Sdk;
 using Forge.ScriptRuntime;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Emit;
 using Microsoft.CodeAnalysis.Text;
 
@@ -48,6 +50,10 @@ public sealed class ScriptCodeCompiler
     private const string MissingReferenceHint =
         "Note: run_code compiles against a fixed BCL subset (no #r/#load; System.Net, System.IO, System.Reflection, etc. are blocked by the sandbox). "
         + "For other .NET APIs or standalone programs, write a file app and run `dotnet run --file` (skill `csharp-file-apps`).";
+
+    private const string SyncHelperHint =
+        "Note: `Tools.Names` (property, not `Tools.List()`), `Tools.Describe(name)`, `ParseJson<T>(s)` / `ParseJson(s)` (not `Tools.Json`), "
+        + "`Log(value)`, and `Cancellation.ThrowIfCancellationRequested()` are synchronous — remove `await` and do not add an `Async` suffix.";
 
     private const string ViolationHeadline =
         "The script touches APIs run_code does not allow (no file, network, process, reflection, environment, threading or unsafe access):";
@@ -273,9 +279,21 @@ public sealed class ScriptCodeCompiler
                 options.MaxDiagnosticCount,
                 options.MaxDiagnosticChars,
                 total);
-            if (hasMissingReference)
+            var hasSyncHelperHint = NeedsSyncHelperHint(tree, compilation.GetSemanticModel(tree), emit.Diagnostics, ct);
+            if (hasMissingReference || hasSyncHelperHint)
             {
-                message = TextBounds.Truncate($"{message}\n{MissingReferenceHint}", options.MaxDiagnosticChars, "diagnostics");
+                var withHints = new StringBuilder(message);
+                if (hasMissingReference)
+                {
+                    withHints.Append('\n').Append(MissingReferenceHint);
+                }
+
+                if (hasSyncHelperHint)
+                {
+                    withHints.Append('\n').Append(SyncHelperHint);
+                }
+
+                message = TextBounds.Truncate(withHints.ToString(), options.MaxDiagnosticChars, "diagnostics");
             }
 
             return Failed(cacheKey, sourceHash, message);
@@ -305,6 +323,139 @@ public sealed class ScriptCodeCompiler
 
     private static bool IsMissingReferenceDiagnostic(string id) =>
         id is "CS0234" or "CS0246" or "CS0012" or "CS1069";
+
+    private static bool NeedsSyncHelperHint(
+        SyntaxTree tree,
+        SemanticModel model,
+        ImmutableArray<Diagnostic> diagnostics,
+        CancellationToken ct)
+    {
+        SyntaxNode? root = null;
+        foreach (var diagnostic in diagnostics)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (diagnostic.Severity != DiagnosticSeverity.Error ||
+                !diagnostic.Location.IsInSource ||
+                diagnostic.Location.SourceTree != tree)
+            {
+                continue;
+            }
+
+            root ??= tree.GetRoot(ct);
+            var node = root.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true);
+            switch (diagnostic.Id)
+            {
+                case "CS1061" or "CS4001" or "CS4008":
+                    if (node.FirstAncestorOrSelf<AwaitExpressionSyntax>() is { } awaitExpr &&
+                        IsSyncHelperAwait(model, awaitExpr.Expression, ct))
+                    {
+                        return true;
+                    }
+
+                    if (diagnostic.Id == "CS1061" &&
+                        node.FirstAncestorOrSelf<MemberAccessExpressionSyntax>() is { } member &&
+                        IsToolsReceiver(model, member.Expression, ct) &&
+                        member.Name.Identifier.ValueText is "List" or "ListAsync" or "DescribeAsync" or "Json" or "JsonAsync")
+                    {
+                        return true;
+                    }
+
+                    break;
+
+                case "CS1955":
+                {
+                    var invokedMember = node.FirstAncestorOrSelf<MemberAccessExpressionSyntax>()
+                        ?? node.FirstAncestorOrSelf<InvocationExpressionSyntax>()?.Expression as MemberAccessExpressionSyntax;
+                    if (invokedMember is not null &&
+                        IsToolsReceiver(model, invokedMember.Expression, ct) &&
+                        invokedMember.Name.Identifier.ValueText == nameof(ToolsFacade.Names))
+                    {
+                        return true;
+                    }
+
+                    break;
+                }
+
+                case "CS0103":
+                    if (node.FirstAncestorOrSelf<SimpleNameSyntax>() is { Identifier.ValueText: "ParseJsonAsync" })
+                    {
+                        return true;
+                    }
+
+                    break;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsSyncHelperAwait(SemanticModel model, ExpressionSyntax expression, CancellationToken ct)
+    {
+        while (expression is ParenthesizedExpressionSyntax parenthesized)
+        {
+            expression = parenthesized.Expression;
+        }
+
+        if (expression is MemberAccessExpressionSyntax propertyAccess)
+        {
+            return IsToolsReceiver(model, propertyAccess.Expression, ct) &&
+                propertyAccess.Name.Identifier.ValueText == nameof(ToolsFacade.Names);
+        }
+
+        if (expression is not InvocationExpressionSyntax invocation)
+        {
+            return false;
+        }
+
+        return invocation.Expression switch
+        {
+            MemberAccessExpressionSyntax member =>
+                (IsToolsReceiver(model, member.Expression, ct) &&
+                 member.Name.Identifier.ValueText is "Describe" or "DescribeAsync" or "List" or "ListAsync" or "Json" or "JsonAsync")
+                || (IsCancellationReceiver(model, member.Expression, ct) &&
+                    member.Name.Identifier.ValueText == nameof(CancellationToken.ThrowIfCancellationRequested))
+                || (member.Name.Identifier.ValueText is "ParseJson" or "ParseJsonAsync" or "Log" &&
+                    IsGlobalsReceiver(model, member.Expression, ct)),
+            SimpleNameSyntax simple =>
+                simple.Identifier.ValueText is "ParseJson" or "ParseJsonAsync" or "Log",
+            _ => false,
+        };
+    }
+
+    private static bool IsToolsReceiver(SemanticModel model, ExpressionSyntax receiver, CancellationToken ct)
+    {
+        var type = model.GetTypeInfo(receiver, ct).Type;
+        if (type is not null && type.TypeKind != TypeKind.Error)
+        {
+            return type.ToDisplayString() == "Forge.Scripting.ToolsFacade";
+        }
+
+        return receiver is IdentifierNameSyntax { Identifier.ValueText: nameof(ScriptGlobals.Tools) };
+    }
+
+    private static bool IsCancellationReceiver(SemanticModel model, ExpressionSyntax receiver, CancellationToken ct)
+    {
+        var type = model.GetTypeInfo(receiver, ct).Type;
+        if (type is not null && type.TypeKind != TypeKind.Error)
+        {
+            return type.ToDisplayString() == "System.Threading.CancellationToken";
+        }
+
+        return receiver is IdentifierNameSyntax { Identifier.ValueText: nameof(ScriptGlobals.Cancellation) };
+    }
+
+    private static bool IsGlobalsReceiver(SemanticModel model, ExpressionSyntax receiver, CancellationToken ct)
+    {
+        for (var type = model.GetTypeInfo(receiver, ct).Type; type is not null; type = type.BaseType)
+        {
+            if (type.ToDisplayString() == "Forge.Scripting.ScriptGlobals")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static CompiledScript Failed(string cacheKey, string sourceHash, string error) =>
         CompiledScript.Failed(new ScriptCompilation(false, cacheKey, sourceHash, null, null, error));

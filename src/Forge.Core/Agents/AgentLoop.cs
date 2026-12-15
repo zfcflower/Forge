@@ -2429,7 +2429,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     internal static string ScriptOnlyMessage(string name) =>
         $"'{name}' is not a direct tool in this session: call it inside run_code - the built-in tools as one-line calls such as "
         + "`await Edit(path, oldString, newString)`, `await Shell(command)`, `await Grep(pattern)`; any other tool as "
-        + $"`await Tools.Call(\"{name}\", new {{ ... }})`, its arguments from `Tools.Describe(\"{name}\")`.";
+        + $"`await Tools.Call(\"{name}\", new {{ ... }})`, its arguments from sync `var schema = Tools.Describe(\"{name}\");` (no `await`).";
 
     /// <summary>
     /// Whether a call can change files its arguments do not name: <c>shell</c>, and a script whose code reaches a command
