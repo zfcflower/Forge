@@ -3,6 +3,7 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Forge.App.Localization;
 
 namespace Forge.App.Changes;
@@ -10,6 +11,8 @@ namespace Forge.App.Changes;
 internal sealed partial class DiffFileHeader : UserControl
 {
     private IDiffFileItem? item;
+    private bool attached;
+    private bool subscribed;
 
     public DiffFileHeader()
     {
@@ -17,20 +20,49 @@ internal sealed partial class DiffFileHeader : UserControl
         DataContextChanged += OnDataContextChanged;
     }
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        attached = true;
+        Subscribe();
+        UpdateCounts();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        attached = false;
+        Unsubscribe();
+        base.OnDetachedFromVisualTree(e);
+    }
+
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
-        if (item is not null)
-        {
-            item.PropertyChanged -= OnItemChanged;
-        }
-
+        Unsubscribe();
         item = DataContext as IDiffFileItem;
-        if (item is not null)
+        Subscribe();
+        UpdateCounts();
+    }
+
+    private void Subscribe()
+    {
+        if (!attached || subscribed || item is null)
         {
-            item.PropertyChanged += OnItemChanged;
+            return;
         }
 
-        UpdateCounts();
+        item.PropertyChanged += OnItemChanged;
+        subscribed = true;
+    }
+
+    private void Unsubscribe()
+    {
+        if (!subscribed || item is null)
+        {
+            return;
+        }
+
+        item.PropertyChanged -= OnItemChanged;
+        subscribed = false;
     }
 
     private void OnItemChanged(object? sender, PropertyChangedEventArgs e)
