@@ -1,22 +1,29 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 
 namespace Forge.App.Services;
 
 /// <summary>
-/// Resolves the CSS colour functions in a Mermaider SVG into concrete <c>#rrggbb</c> values before Svg.Skia parses it.
-/// <para>Svg.Skia (4.9.1) understands the custom properties Mermaider emits (<c>var(--surface)</c>, nested fallbacks, a
-/// <c>&lt;style&gt;</c> block) but not CSS Color 5's <c>color-mix()</c>: it paints such a fill black. Mermaider derives most
-/// node fills and strokes with exactly that function, so the diamond of a flowchart would come out a black box with the label
-/// on top of it. Only the forms Mermaider emits are supported - <c>color-mix(in srgb, A p%, B)</c> whose operands are a
-/// hex colour, a <c>var(--x[, fallback])</c> against the palette written into the SVG root, or a name the SVG's own style
-/// block declares (the database shape's fills mix the internal <c>--_line</c>, which exists only there; a cycle of
-/// declarations is cut off by the nesting limit) - and anything else fails the render instead of producing a wrong
-/// picture.</para>
+/// Rewrites a Mermaider SVG into the plain SVG Svg.Skia parses, in one pass over its text.
+/// <para>The colour half: Svg.Skia (4.9.1) understands the custom properties Mermaider emits (<c>var(--surface)</c>, nested
+/// fallbacks, a <c>&lt;style&gt;</c> block) but not CSS Color 5's <c>color-mix()</c>: it paints such a fill black. Mermaider
+/// derives most node fills and strokes with exactly that function, so the diamond of a flowchart would come out a black box
+/// with the label on top of it. Every <c>color-mix()</c> is replaced with the colour it mixes, computed from the palette
+/// written into the SVG root and the style block's own declarations (the database shape's fills mix the internal
+/// <c>--_line</c>, which exists only there; a cycle of declarations is cut off by the nesting limit); an operand that is not
+/// one of the forms Mermaider emits fails the render instead of producing a wrong picture.</para>
+/// <para>The CSS half: each paint attribute's <c>var()</c> is replaced with its value (a colour, or a <c>px</c> font size),
+/// and the <c>&lt;style&gt;</c> block is dropped once nothing needs it any more. The <c>font-family</c> rules Mermaider
+/// writes become a <c>font-family</c> attribute on each <c>&lt;text&gt;</c> (the palette's interface family, or its code
+/// family for <c>class="mono"</c>): the five-name fallback list Mermaider emits is probed one family at a time by Svg.Skia
+/// for every label, which is where most of a diagram's parse time went.</para>
 /// </summary>
 internal static class MermaidSvgColors
 {
     private const string Marker = "color-mix(";
+
+    private const string VarMarker = "var(";
 
     /// <summary>
     /// The nesting ceiling for one operand: every <c>var()</c> step into a style-block declaration or its fallback costs a
@@ -26,36 +33,40 @@ internal static class MermaidSvgColors
     private const int MaxFallbackDepth = 12;
 
     /// <summary>
-    /// Replaces every <c>color-mix()</c> in <paramref name="svg"/> with the colour it mixes. Returns false with a
-    /// human-readable <paramref name="problem"/> when one of them cannot be evaluated, so the caller can show the source and
+    /// Rewrites <paramref name="svg"/> into concrete values before Svg.Skia parses it. Returns false with a
+    /// human-readable <paramref name="problem"/> when something cannot be resolved, so the caller can show the source and
     /// the error rather than a black diagram.
     /// </summary>
     internal static bool TryResolve(
         string svg,
         MermaidPalette palette,
         out string resolved,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? problem)
+        [NotNullWhen(false)] out string? problem)
     {
         ArgumentNullException.ThrowIfNull(svg);
-        if (svg.IndexOf(Marker, StringComparison.Ordinal) < 0)
+        if (svg.IndexOf(Marker, StringComparison.Ordinal) < 0 &&
+            svg.IndexOf(VarMarker, StringComparison.Ordinal) < 0 &&
+            svg.IndexOf("<style", StringComparison.OrdinalIgnoreCase) < 0)
         {
             resolved = svg;
             problem = null;
             return true;
         }
 
+        // The palette first, then the style block's own custom-property declarations (--_text and friends), kept as raw
+        // text: a mix or a var() that references one resolves its value through the same evaluators. A palette entry wins
+        // over a declaration of the same name - the cascade the renderer itself honours when it writes both.
         var variables = palette.Variables();
-
-        // The style block's own custom-property declarations (--_line and friends), kept as raw text: a mix that
-        // references one resolves its value through the ordinary colour evaluator. A palette entry wins over a
-        // declaration of the same name - the cascade the renderer itself honours when it writes both.
-        foreach (var (name, value) in StyleDeclarations(svg))
+        var styles = new List<(int Start, int End)>();
+        if (!TryReadStyles(svg, variables, styles, out problem))
         {
-            variables.TryAdd(name, value);
+            resolved = svg;
+            return false;
         }
 
         var builder = new StringBuilder(svg.Length + 64);
         var position = 0;
+        var styleIndex = 0;
         while (position < svg.Length)
         {
             var open = svg.IndexOf('<', position);
@@ -65,37 +76,32 @@ internal static class MermaidSvgColors
                 break;
             }
 
+            if (styleIndex < styles.Count && open == styles[styleIndex].Start)
+            {
+                // The style block has been read into the variables; nothing in it is left for the parsed SVG to use.
+                builder.Append(svg, position, open - position);
+                position = styles[styleIndex].End;
+                styleIndex++;
+                continue;
+            }
+
             builder.Append(svg, position, open - position);
-            var close = svg.IndexOf('>', open);
+            var close = FindTagEnd(svg, open);
             if (close < 0)
             {
                 builder.Append(svg, open, svg.Length - open);
                 break;
             }
 
-            // Only a tag's attribute values (and a style element's CSS body below) paint anything; a diagram label that
-            // happens to spell "color-mix(" is text and must reach the picture unchanged.
-            if (!ResolveSegment(svg, open, close + 1, variables, builder, out problem))
+            // Only a tag's paint attribute values are rewritten; a label that happens to spell "color-mix(" or "var(" is
+            // text and must reach the picture unchanged.
+            if (!TryRewriteTag(svg, open, close, variables, palette, builder, out problem))
             {
                 resolved = svg;
                 return false;
             }
 
             position = close + 1;
-            var tag = svg.AsSpan(open, close - open + 1);
-            if (tag.StartsWith("<style", StringComparison.OrdinalIgnoreCase) &&
-                (tag.Length == 6 || char.IsWhiteSpace(tag[6]) || tag[6] == '>'))
-            {
-                var end = svg.IndexOf("</style", close, StringComparison.OrdinalIgnoreCase);
-                var bodyEnd = end < 0 ? svg.Length : end;
-                if (!ResolveSegment(svg, position, bodyEnd, variables, builder, out problem))
-                {
-                    resolved = svg;
-                    return false;
-                }
-
-                position = bodyEnd;
-            }
         }
 
         resolved = builder.ToString();
@@ -103,44 +109,584 @@ internal static class MermaidSvgColors
         return true;
     }
 
-    /// <summary>Resolves every <c>color-mix()</c> that starts and closes inside <c>[start, end)</c>, appending the rest verbatim.</summary>
-    private static bool ResolveSegment(
+    /// <summary>
+    /// Finds every <c>&lt;style&gt;</c> block, validates the two rules Mermaider writes, reads its custom properties into
+    /// <paramref name="variables"/> and returns the spans the rewrite drops. Anything else in the block fails: a rule this
+    /// pass drops without understanding would change how the diagram paints.
+    /// </summary>
+    private static bool TryReadStyles(
         string svg,
-        int start,
-        int end,
-        IReadOnlyDictionary<string, string> variables,
-        StringBuilder builder,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? problem)
+        Dictionary<string, string> variables,
+        List<(int Start, int End)> spans,
+        [NotNullWhen(false)] out string? problem)
     {
-        var position = start;
+        var search = 0;
         while (true)
         {
-            var at = svg.IndexOf(Marker, position, StringComparison.Ordinal);
-            if (at < 0 || at >= end)
+            var open = svg.IndexOf("<style", search, StringComparison.OrdinalIgnoreCase);
+            if (open < 0)
             {
-                builder.Append(svg, position, end - position);
                 problem = null;
                 return true;
             }
 
-            builder.Append(svg, position, at - position);
-            if (!TryFindClose(svg, at + Marker.Length, out var close) || close >= end)
+            var after = open + 6;
+            search = after;
+            if (after >= svg.Length || !(char.IsWhiteSpace(svg[after]) || svg[after] == '>'))
             {
-                problem = "unterminated color-mix()";
+                continue;
+            }
+
+            var openEnd = svg.IndexOf('>', after);
+            if (openEnd < 0)
+            {
+                problem = "unterminated style element";
                 return false;
             }
 
-            var expression = svg.AsSpan(at + Marker.Length, close - at - Marker.Length);
-            if (!TryEvaluate(expression, variables, 0, out var hex, out var reason))
+            if (svg.AsSpan(after, openEnd - after).Trim().Length != 0)
             {
-                problem = $"color-mix({expression}): {reason}";
+                problem = "unsupported style element attributes";
                 return false;
             }
 
-            builder.Append(hex);
-            position = close + 1;
+            var bodyEnd = svg.IndexOf("</style", openEnd, StringComparison.OrdinalIgnoreCase);
+            if (bodyEnd < 0)
+            {
+                problem = "unterminated style element";
+                return false;
+            }
+
+            var tagEnd = svg.IndexOf('>', bodyEnd);
+            if (tagEnd < 0)
+            {
+                problem = "unterminated style element";
+                return false;
+            }
+
+            if (!TryParseStyle(svg.AsSpan(openEnd + 1, bodyEnd - openEnd - 1), variables, out problem))
+            {
+                return false;
+            }
+
+            spans.Add((open, tagEnd + 1));
+            search = tagEnd + 1;
         }
     }
+
+    /// <summary>
+    /// Validates the three rules Mermaider's style block carries: <c>svg</c> declares only custom properties,
+    /// <c>text</c> and <c>.mono</c> declare only <c>font-family</c> (their values are replaced by the palette's families).
+    /// </summary>
+    private static bool TryParseStyle(
+        ReadOnlySpan<char> body,
+        Dictionary<string, string> variables,
+        [NotNullWhen(false)] out string? problem)
+    {
+        var cursor = 0;
+        while (true)
+        {
+            while (cursor < body.Length && char.IsWhiteSpace(body[cursor]))
+            {
+                cursor++;
+            }
+
+            if (cursor >= body.Length)
+            {
+                problem = null;
+                return true;
+            }
+
+            var selectorStart = cursor;
+            while (cursor < body.Length && body[cursor] != '{')
+            {
+                cursor++;
+            }
+
+            if (cursor >= body.Length)
+            {
+                problem = "unterminated style rule";
+                return false;
+            }
+
+            var selector = body[selectorStart..cursor].Trim();
+            var blockStart = cursor + 1;
+            var blockEnd = body[blockStart..].IndexOf('}');
+            if (blockEnd < 0)
+            {
+                problem = "unterminated style rule";
+                return false;
+            }
+
+            var block = body.Slice(blockStart, blockEnd);
+            cursor = blockStart + blockEnd + 1;
+
+            if (selector.SequenceEqual("svg".AsSpan()))
+            {
+                if (!TryReadCustomProperties(block, variables, out problem))
+                {
+                    return false;
+                }
+            }
+            else if (selector.SequenceEqual("text".AsSpan()) || selector.SequenceEqual(".mono".AsSpan()))
+            {
+                if (!ValidateFontRule(block, out problem))
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                problem = $"unsupported style rule '{selector.ToString()}'";
+                return false;
+            }
+        }
+    }
+
+    private static bool TryReadCustomProperties(
+        ReadOnlySpan<char> block,
+        Dictionary<string, string> variables,
+        [NotNullWhen(false)] out string? problem)
+    {
+        foreach (var declaration in Declarations(block))
+        {
+            if (!declaration.StartsWith("--", StringComparison.Ordinal))
+            {
+                problem = $"unsupported style declaration '{declaration}'";
+                return false;
+            }
+
+            var colon = declaration.IndexOf(':');
+            if (colon < 3)
+            {
+                problem = $"malformed custom property '{declaration}'";
+                return false;
+            }
+
+            var name = declaration[..colon].Trim();
+            var value = declaration[(colon + 1)..].Trim();
+            if (value.Length == 0)
+            {
+                problem = $"empty custom property '{name.ToString()}'";
+                return false;
+            }
+
+            variables.TryAdd(name.ToString(), value.ToString());
+        }
+
+        problem = null;
+        return true;
+    }
+
+    private static bool ValidateFontRule(ReadOnlySpan<char> block, [NotNullWhen(false)] out string? problem)
+    {
+        foreach (var declaration in Declarations(block))
+        {
+            var colon = declaration.IndexOf(':');
+            var property = (colon < 0 ? declaration : declaration[..colon]).Trim();
+            if (!property.Equals("font-family", StringComparison.OrdinalIgnoreCase))
+            {
+                problem = $"unsupported style declaration '{declaration}'";
+                return false;
+            }
+        }
+
+        problem = null;
+        return true;
+    }
+
+    /// <summary>The declarations of one rule block, split at top-level semicolons (a value's parentheses are kept whole).</summary>
+    private static List<string> Declarations(ReadOnlySpan<char> block)
+    {
+        var declarations = new List<string>();
+        var depth = 0;
+        var from = 0;
+        for (var i = 0; i < block.Length; i++)
+        {
+            var c = block[i];
+            if (c == '(')
+            {
+                depth++;
+            }
+            else if (c == ')')
+            {
+                depth--;
+            }
+            else if (c == ';' && depth == 0)
+            {
+                Append(declarations, block[from..i]);
+                from = i + 1;
+            }
+        }
+
+        Append(declarations, block[from..]);
+        return declarations;
+
+        static void Append(List<string> into, ReadOnlySpan<char> declaration)
+        {
+            var trimmed = declaration.Trim();
+            if (!trimmed.IsEmpty)
+            {
+                into.Add(trimmed.ToString());
+            }
+        }
+    }
+
+    /// <summary>The index of a tag's closing <c>&gt;</c>, skipping quoted attribute values (a label may hold one).</summary>
+    private static int FindTagEnd(string svg, int open)
+    {
+        var quote = '\0';
+        for (var i = open + 1; i < svg.Length; i++)
+        {
+            var c = svg[i];
+            if (quote != '\0')
+            {
+                if (c == quote)
+                {
+                    quote = '\0';
+                }
+            }
+            else if (c is '"' or '\'')
+            {
+                quote = c;
+            }
+            else if (c == '>')
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>
+    /// Copies one tag into <paramref name="output"/>: paint attributes are rewritten to concrete values, the root
+    /// <c>&lt;svg&gt;</c> drops its custom-property <c>style</c> attribute, and a <c>&lt;text&gt;</c> gets the palette's
+    /// <c>font-family</c> unless it already carries one.
+    /// </summary>
+    private static bool TryRewriteTag(
+        string svg,
+        int open,
+        int close,
+        IReadOnlyDictionary<string, string> variables,
+        MermaidPalette palette,
+        StringBuilder output,
+        [NotNullWhen(false)] out string? problem)
+    {
+        if (open + 1 < close && svg[open + 1] is '/' or '!' or '?')
+        {
+            // A closing tag, a comment or the XML prolog: nothing to resolve inside it.
+            output.Append(svg, open, close - open + 1);
+            problem = null;
+            return true;
+        }
+
+        var selfClosing = close > open + 1 && svg[close - 1] == '/';
+        var end = selfClosing ? close - 1 : close;
+        var cursor = open + 1;
+        var nameStart = cursor;
+        while (cursor < end && IsNameChar(svg[cursor]))
+        {
+            cursor++;
+        }
+
+        var name = svg.AsSpan(nameStart, cursor - nameStart);
+        if (name.IsEmpty)
+        {
+            problem = "malformed tag";
+            return false;
+        }
+
+        var isSvgRoot = name.SequenceEqual("svg".AsSpan());
+        var isText = name.SequenceEqual("text".AsSpan());
+        output.Append('<').Append(name);
+
+        var isMono = false;
+        var hasFontFamily = false;
+        while (true)
+        {
+            var whitespaceStart = cursor;
+            while (cursor < end && char.IsWhiteSpace(svg[cursor]))
+            {
+                cursor++;
+            }
+
+            if (cursor >= end)
+            {
+                break;
+            }
+
+            if (cursor == whitespaceStart)
+            {
+                problem = "malformed attribute list";
+                return false;
+            }
+
+            var attributeStart = cursor;
+            while (cursor < end && svg[cursor] is not ('=' or '/' or '"' or '\'') && !char.IsWhiteSpace(svg[cursor]))
+            {
+                cursor++;
+            }
+
+            var attributeName = svg.AsSpan(attributeStart, cursor - attributeStart);
+            if (attributeName.IsEmpty || cursor >= end || svg[cursor] != '=')
+            {
+                problem = "malformed attribute";
+                return false;
+            }
+
+            cursor++;
+            if (cursor >= end || svg[cursor] is not ('"' or '\''))
+            {
+                problem = "unquoted attribute value";
+                return false;
+            }
+
+            var quote = svg[cursor++];
+            var valueStart = cursor;
+            while (cursor < end && svg[cursor] != quote)
+            {
+                cursor++;
+            }
+
+            if (cursor >= end)
+            {
+                problem = "unterminated attribute value";
+                return false;
+            }
+
+            var value = svg.AsSpan(valueStart, cursor - valueStart);
+            cursor++;
+
+            if (isSvgRoot && attributeName.SequenceEqual("style".AsSpan()) && IsCustomPropertyList(value))
+            {
+                // The variables inlined above; nothing left for Svg.Skia's CSS pass to resolve.
+                continue;
+            }
+
+            output.Append(svg, whitespaceStart, attributeStart - whitespaceStart).Append(attributeName).Append('=').Append(quote);
+            if (!TryRewriteValue(attributeName, value, variables, output, out problem))
+            {
+                return false;
+            }
+
+            output.Append(quote);
+            if (attributeName.SequenceEqual("class".AsSpan()) && ContainsToken(value, "mono"))
+            {
+                isMono = true;
+            }
+
+            if (attributeName.SequenceEqual("font-family".AsSpan()))
+            {
+                hasFontFamily = true;
+            }
+        }
+
+        if (isText && !hasFontFamily)
+        {
+            output.Append(" font-family=\"").Append(EscapeAttribute(isMono ? palette.MonoFont : palette.Font)).Append('"');
+        }
+
+        output.Append(selfClosing ? " />" : ">");
+        problem = null;
+        return true;
+    }
+
+    /// <summary>Rewrites one paint attribute: a colour for <c>fill</c>/<c>stroke</c>, a length for <c>font-size</c>.</summary>
+    private static bool TryRewriteValue(
+        ReadOnlySpan<char> attributeName,
+        ReadOnlySpan<char> value,
+        IReadOnlyDictionary<string, string> variables,
+        StringBuilder output,
+        [NotNullWhen(false)] out string? problem)
+    {
+        problem = null;
+        if (value.IndexOf(Marker, StringComparison.Ordinal) < 0 && value.IndexOf(VarMarker, StringComparison.Ordinal) < 0)
+        {
+            output.Append(value);
+            return true;
+        }
+
+        if (attributeName.SequenceEqual("fill".AsSpan()) || attributeName.SequenceEqual("stroke".AsSpan()))
+        {
+            if (!TryResolveColor(value.Trim(), variables, 0, out var color, out problem))
+            {
+                return false;
+            }
+
+            output.Append(FormatHex(color));
+            return true;
+        }
+
+        if (attributeName.SequenceEqual("font-size".AsSpan()))
+        {
+            if (!TryResolveLength(value.Trim(), variables, 0, out var length, out problem))
+            {
+                return false;
+            }
+
+            output.Append(length);
+            return true;
+        }
+
+        if (attributeName.StartsWith("data-", StringComparison.Ordinal) || attributeName.StartsWith("aria-", StringComparison.Ordinal))
+        {
+            // Metadata, not paint: a label that spells "var(" or "color-mix(" is text and passes through unchanged.
+            output.Append(value);
+            return true;
+        }
+
+        problem = $"unsupported attribute '{attributeName.ToString()}' with a CSS variable";
+        return false;
+    }
+
+    /// <summary>
+    /// A length value: a literal (<c>12px</c>, <c>1em</c>, <c>50%</c>) or a <c>var()</c> that reaches one through the style
+    /// block's declarations, with the same nesting ceiling as a colour.
+    /// </summary>
+    private static bool TryResolveLength(
+        ReadOnlySpan<char> text,
+        IReadOnlyDictionary<string, string> variables,
+        int depth,
+        out string length,
+        [NotNullWhen(false)] out string? problem)
+    {
+        length = string.Empty;
+        if (text.StartsWith(VarMarker, StringComparison.Ordinal) && text[^1] == ')')
+        {
+            if (depth >= MaxFallbackDepth)
+            {
+                problem = "var() references nest too deep";
+                return false;
+            }
+
+            var inner = text[4..^1];
+            var comma = IndexOfTopLevel(inner, ',');
+            var name = (comma < 0 ? inner : inner[..comma]).Trim();
+            if (variables.TryGetValue(name.ToString(), out var raw))
+            {
+                return TryResolveLength(raw, variables, depth + 1, out length, out problem);
+            }
+
+            if (comma < 0)
+            {
+                problem = $"unknown variable {name.ToString()}";
+                return false;
+            }
+
+            return TryResolveLength(inner[(comma + 1)..].Trim(), variables, depth + 1, out length, out problem);
+        }
+
+        if (!IsLength(text))
+        {
+            problem = "not a length";
+            return false;
+        }
+
+        length = text.ToString();
+        problem = null;
+        return true;
+    }
+
+    private static bool IsLength(ReadOnlySpan<char> text)
+    {
+        var digits = 0;
+        while (digits < text.Length && char.IsAsciiDigit(text[digits]))
+        {
+            digits++;
+        }
+
+        var cursor = digits;
+        if (cursor < text.Length && text[cursor] == '.')
+        {
+            cursor++;
+            while (cursor < text.Length && char.IsAsciiDigit(text[cursor]))
+            {
+                cursor++;
+            }
+        }
+
+        if (digits == 0 || cursor == text.Length)
+        {
+            return false;
+        }
+
+        for (var i = cursor; i < text.Length; i++)
+        {
+            if (!char.IsAsciiLetter(text[i]) && text[i] != '%')
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>True when every declaration is a custom property (<c>--name: value</c>) and there is at least one.</summary>
+    private static bool IsCustomPropertyList(ReadOnlySpan<char> style)
+    {
+        var count = 0;
+        var depth = 0;
+        var from = 0;
+        for (var i = 0; i <= style.Length; i++)
+        {
+            if (i < style.Length)
+            {
+                var c = style[i];
+                if (c == '(')
+                {
+                    depth++;
+                    continue;
+                }
+
+                if (c == ')')
+                {
+                    depth--;
+                    continue;
+                }
+
+                if (c != ';' || depth != 0)
+                {
+                    continue;
+                }
+            }
+
+            var declaration = style[from..Math.Min(i, style.Length)].Trim();
+            if (!declaration.IsEmpty)
+            {
+                if (!declaration.StartsWith("--", StringComparison.Ordinal) || declaration.IndexOf(':') < 3)
+                {
+                    return false;
+                }
+
+                count++;
+            }
+
+            from = i + 1;
+        }
+
+        return count > 0;
+    }
+
+    private static bool ContainsToken(ReadOnlySpan<char> value, string token)
+    {
+        foreach (var range in value.Split(' '))
+        {
+            if (value[range].SequenceEqual(token.AsSpan()))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string EscapeAttribute(string value) =>
+        value.Replace("&", "&amp;", StringComparison.Ordinal)
+            .Replace("\"", "&quot;", StringComparison.Ordinal)
+            .Replace("<", "&lt;", StringComparison.Ordinal);
+
+    private static bool IsNameChar(char c) => char.IsLetterOrDigit(c) || c is '-' or '_' or ':' or '.';
 
     /// <summary>Evaluates the inside of a <c>color-mix(</c> … <c>)</c>; the two-colour sRGB form is the only one Mermaider emits.</summary>
     internal static bool TryEvaluate(
@@ -148,7 +694,7 @@ internal static class MermaidSvgColors
         IReadOnlyDictionary<string, string> variables,
         int depth,
         out string hex,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? problem)
+        [NotNullWhen(false)] out string? problem)
     {
         hex = string.Empty;
         var parts = SplitTopLevel(expression, ',');
@@ -204,7 +750,7 @@ internal static class MermaidSvgColors
         int depth,
         out Rgba color,
         out double? weight,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? problem)
+        [NotNullWhen(false)] out string? problem)
     {
         color = default;
         weight = null;
@@ -244,7 +790,7 @@ internal static class MermaidSvgColors
         IReadOnlyDictionary<string, string> variables,
         int depth,
         out Rgba color,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? problem)
+        [NotNullWhen(false)] out string? problem)
     {
         color = default;
         if (text.StartsWith("#", StringComparison.Ordinal))
@@ -270,7 +816,7 @@ internal static class MermaidSvgColors
             return TryParseHex(nested, out color, out problem);
         }
 
-        if (!text.StartsWith("var(", StringComparison.Ordinal) || text[^1] != ')')
+        if (!text.StartsWith(VarMarker, StringComparison.Ordinal) || text[^1] != ')')
         {
             problem = "operand is neither a hex colour nor var()";
             return false;
@@ -294,70 +840,14 @@ internal static class MermaidSvgColors
 
         if (comma < 0)
         {
-            problem = $"unknown variable {name}";
+            problem = $"unknown variable {name.ToString()}";
             return false;
         }
 
         return TryResolveColor(inner[(comma + 1)..].Trim(), variables, depth + 1, out color, out problem);
     }
 
-    /// <summary>
-    /// The custom-property declarations of the SVG's first <c>&lt;style&gt;</c> block, name to raw value. Mermaider
-    /// writes one declaration per line; a line that does not parse as <c>--name: value;</c> is skipped, so a malformed
-    /// style block only narrows what the evaluator can resolve instead of failing the whole render.
-    /// </summary>
-    private static Dictionary<string, string> StyleDeclarations(string svg)
-    {
-        var declarations = new Dictionary<string, string>(StringComparer.Ordinal);
-        var open = svg.IndexOf("<style", StringComparison.OrdinalIgnoreCase);
-        if (open < 0)
-        {
-            return declarations;
-        }
-
-        var bodyStart = svg.IndexOf('>', open);
-        if (bodyStart < 0)
-        {
-            return declarations;
-        }
-
-        var bodyEnd = svg.IndexOf("</style", bodyStart, StringComparison.OrdinalIgnoreCase);
-        if (bodyEnd < 0)
-        {
-            bodyEnd = svg.Length;
-        }
-
-        var body = svg.AsSpan(bodyStart + 1, bodyEnd - bodyStart - 1);
-        foreach (var rawLine in body.EnumerateLines())
-        {
-            var line = rawLine.Trim();
-            if (!line.StartsWith("--"))
-            {
-                continue;
-            }
-
-            var colon = line.IndexOf(':');
-            if (colon < 3)
-            {
-                continue;
-            }
-
-            var value = line[(colon + 1)..].Trim();
-            if (value.EndsWith(';'))
-            {
-                value = value[..^1];
-            }
-
-            if (!value.IsEmpty)
-            {
-                declarations[line[..colon].Trim().ToString()] = value.ToString();
-            }
-        }
-
-        return declarations;
-    }
-
-    private static bool TryParseHex(ReadOnlySpan<char> text, out Rgba color, [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? problem)
+    private static bool TryParseHex(ReadOnlySpan<char> text, out Rgba color, [NotNullWhen(false)] out string? problem)
     {
         color = default;
         if (!text.StartsWith("#", StringComparison.Ordinal))
@@ -427,12 +917,14 @@ internal static class MermaidSvgColors
         var g = (first.G * alpha1 * firstWeight + second.G * alpha2 * secondWeight) / mixedAlpha;
         var b = (first.B * alpha1 * firstWeight + second.B * alpha2 * secondWeight) / mixedAlpha;
         var a = (int)Math.Round(alpha * 255, MidpointRounding.AwayFromZero);
-        return a >= 255
-            ? string.Create(CultureInfo.InvariantCulture, $"#{Byte(r):X2}{Byte(g):X2}{Byte(b):X2}")
-            : string.Create(CultureInfo.InvariantCulture, $"#{Byte(r):X2}{Byte(g):X2}{Byte(b):X2}{a:X2}");
+        return FormatHex(new Rgba(Byte(r), Byte(g), Byte(b), a >= 255 ? 255 : a));
 
         static int Byte(double value) => Math.Clamp((int)Math.Round(value, MidpointRounding.AwayFromZero), 0, 255);
     }
+
+    private static string FormatHex(Rgba color) => color.A >= 255
+        ? string.Create(CultureInfo.InvariantCulture, $"#{color.R:X2}{color.G:X2}{color.B:X2}")
+        : string.Create(CultureInfo.InvariantCulture, $"#{color.R:X2}{color.G:X2}{color.B:X2}{color.A:X2}");
 
     private static List<string> SplitTopLevel(ReadOnlySpan<char> text, char separator)
     {
@@ -509,26 +1001,6 @@ internal static class MermaidSvgColors
 
     private static bool TrimmedEquals(ReadOnlySpan<char> text, string expected) =>
         text.Trim().Equals(expected, StringComparison.OrdinalIgnoreCase);
-
-    private static bool TryFindClose(string text, int from, out int close)
-    {
-        var depth = 1;
-        for (var i = from; i < text.Length; i++)
-        {
-            if (text[i] == '(')
-            {
-                depth++;
-            }
-            else if (text[i] == ')' && --depth == 0)
-            {
-                close = i;
-                return true;
-            }
-        }
-
-        close = -1;
-        return false;
-    }
 
     private readonly record struct Rgba(int R, int G, int B, int A);
 }
