@@ -73,7 +73,7 @@ public static class ForgeLogStart
             return NoLogging.Instance;
         }
 
-        var factory = new DeduplicatingLoggerFactory(file, DedupeWindow);
+        var factory = new DeduplicatingLoggerFactory(file, DedupeWindow, TimeProvider.System);
         var installed = ForgeLog.Use(factory);
         var bridge = new TraceBridge();
         Trace.Listeners.Add(bridge);
