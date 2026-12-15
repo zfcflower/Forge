@@ -75,6 +75,7 @@ public partial class ChatMarkdownView : UserControl
         committed = 0;
         revision = 0;
         Truncate(0);
+        InvalidateMeasure();
     }
 
     private void Bind(TurnTextViewModel? next)
@@ -119,6 +120,7 @@ public partial class ChatMarkdownView : UserControl
         committed = 0;
         revision = model?.Document.Revision ?? 0;
         Sync();
+        InvalidateMeasure();
     }
 
     private void Sync()
@@ -159,6 +161,7 @@ public partial class ChatMarkdownView : UserControl
         }
 
         SyncLive(model.Document.Live);
+        InvalidateMeasure();
     }
 
     /// <summary>Refreshes the tail, rebuilding only from the first live block that is no longer the block it was.</summary>

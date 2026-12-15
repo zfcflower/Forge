@@ -91,6 +91,7 @@ public partial class TurnTextView : UserControl, IRecyclableRowView
             FinalHost.Child = null;
             markdown.ClearValue(DataContextProperty);
             markdown.ResetForReuse();
+            InvalidateMeasure();
             return;
         }
 
@@ -102,5 +103,7 @@ public partial class TurnTextView : UserControl, IRecyclableRowView
             other.Child = null;
             target.Child = markdown;
         }
+
+        InvalidateMeasure();
     }
 }
