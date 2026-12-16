@@ -48,7 +48,7 @@ internal static class CodeModeScenarios
         Heavy: false,
         PrepareAsync: _ =>
         {
-            var call = new ToolCall("bench-cold", "run_code", """{"code":"await Tools.Call(\"noop\", new { n = 0 })"}""");
+            var call = new ToolCall("bench-cold", "run_code", """{"code":"await Tools.CallAsync(\"noop\", new { n = 0 })"}""");
             return Task.FromResult(new BenchCase
             {
                 Warmup = 0,
@@ -89,7 +89,7 @@ internal static class CodeModeScenarios
         PrepareAsync: async ct =>
         {
             var (client, runCode, context) = await StartRealHostAsync(fixtures, "warmhit", ct).ConfigureAwait(false);
-            var call = new ToolCall("bench-warm", "run_code", """{"code":"await Tools.Call(\"noop\", new { n = 0 })"}""");
+            var call = new ToolCall("bench-warm", "run_code", """{"code":"await Tools.CallAsync(\"noop\", new { n = 0 })"}""");
             try
             {
                 // Prime the compilation cache, then pause 500 ms to simulate an LLM turn gap so the background pool refills.
@@ -129,7 +129,7 @@ internal static class CodeModeScenarios
     /// <summary>
     /// End-to-end <c>run_code</c> through a real <c>Forge.ExtensionHost</c> + real <c>Forge.ScriptExecutor</c>.
     /// <paramref name="cached"/> = true isolates executor spawn/take + load + run + teardown; false adds uncached Roslyn
-    /// compilation with a trailing statement expression (<c>await Tools.Call(...)</c>) on every iteration.
+    /// compilation with a trailing statement expression (<c>await Tools.CallAsync(...)</c>) on every iteration.
     /// </summary>
     private static BenchScenario EndToEnd(Fixtures fixtures, bool cached) => new(
         cached ? "codemode.e2e.cached" : "codemode.e2e.uncached",
@@ -151,7 +151,7 @@ internal static class CodeModeScenarios
                 Run = async token =>
                 {
                     var id = cached ? 0 : Interlocked.Increment(ref sequence);
-                    var args = $$"""{"code":"await Tools.Call(\"noop\", new { n = {{id}} })"}""";
+                    var args = $$"""{"code":"await Tools.CallAsync(\"noop\", new { n = {{id}} })"}""";
                     var result = await runCode.InvokeAsync(new ToolCall("bench", "run_code", args), context, token).ConfigureAwait(false);
                     if (result.IsError)
                     {
@@ -164,7 +164,7 @@ internal static class CodeModeScenarios
         });
 
     /// <summary>
-    /// Cached real script making 50 inner <c>Tools.Call("noop", new { n = i })</c> calls across the full
+    /// Cached real script making 50 inner <c>Tools.CallAsync("noop", new { n = i })</c> calls across the full
     /// <c>ScriptExecutor &lt;-&gt; ExtensionHost &lt;-&gt; HostClient</c> pipe chain.
     /// </summary>
     private static BenchScenario EndToEndInner50(Fixtures fixtures) => new(
@@ -177,14 +177,14 @@ internal static class CodeModeScenarios
             var call = new ToolCall(
                 "bench-inner50",
                 "run_code",
-                """{"code":"var total = 0; for (var i = 0; i < 50; i++) { var r = await Tools.Call(\"noop\", new { n = i }); total += r.Length; } return total;"}""");
+                """{"code":"var total = 0; for (var i = 0; i < 50; i++) { var r = await Tools.CallAsync(\"noop\", new { n = i }); total += r.ValueOrThrow().Length; } return total;"}""");
             return new BenchCase
             {
                 Warmup = 2,
                 Iterations = 10,
                 ProcessWideAllocation = true,
                 Cleanup = () => client.DisposeAsync(),
-                Note = "real ExtensionHost + ScriptExecutor, cached script with 50 Tools.Call(name, obj) calls end-to-end",
+                Note = "real ExtensionHost + ScriptExecutor, cached script with 50 Tools.CallAsync(name, obj) calls end-to-end",
                 Run = async token =>
                 {
                     var result = await runCode.InvokeAsync(call, context, token).ConfigureAwait(false);
@@ -199,7 +199,7 @@ internal static class CodeModeScenarios
         });
 
     /// <summary>
-    /// Cached real script making 50 strongly-typed <c>Tools.Call(new ReadRequest(...))</c> calls across the full
+    /// Cached real script making 50 strongly-typed <c>Tools.CallAsync(new ReadRequest(...))</c> calls across the full
     /// <c>ScriptExecutor &lt;-&gt; ExtensionHost &lt;-&gt; HostClient</c> pipe chain.
     /// </summary>
     private static BenchScenario EndToEndTypedInner50(Fixtures fixtures) => new(
@@ -212,14 +212,14 @@ internal static class CodeModeScenarios
             var call = new ToolCall(
                 "bench-typed50",
                 "run_code",
-                """{"code":"var total = 0; for (var i = 0; i < 50; i++) { var r = await Tools.Call(new ReadRequest(\"a.cs\", offset: i + 1, limit: 50)); if (r.IsSuccess) total += r.Value!.Length; } return total;"}""");
+                """{"code":"var total = 0; for (var i = 0; i < 50; i++) { var r = await Tools.CallAsync(new ReadRequest(\"a.cs\", offset: i + 1, limit: 50)); if (r.IsSuccess) total += r.Value!.Length; } return total;"}""");
             return new BenchCase
             {
                 Warmup = 2,
                 Iterations = 10,
                 ProcessWideAllocation = true,
                 Cleanup = () => client.DisposeAsync(),
-                Note = "real ExtensionHost + ScriptExecutor, cached script with 50 typed Tools.Call(in ReadRequest) calls end-to-end",
+                Note = "real ExtensionHost + ScriptExecutor, cached script with 50 typed Tools.CallAsync(in ReadRequest) calls end-to-end",
                 Run = async token =>
                 {
                     var result = await runCode.InvokeAsync(call, context, token).ConfigureAwait(false);

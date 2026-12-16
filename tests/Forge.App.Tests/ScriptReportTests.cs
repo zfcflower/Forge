@@ -34,7 +34,7 @@ public sealed class ScriptReportTests
         var result = AgentLoop.WithChangedFiles(
             new ToolResult("built with 1 error") { Footer = ledger.Footer() },
             ["src/a.cs", "obj/gen.cs"]);
-        var row = new ToolRowViewModel("run_code", """{"code":"await Edit(\"src/a.cs\", \"3\", \"5\");\nreturn 1;"}""");
+        var row = new ToolRowViewModel("run_code", """{"code":"await Tools.CallAsync(new EditRequest(\"src/a.cs\", \"3\", \"5\"));\nreturn 1;"}""");
 
         row.Complete(Stored(result));
 

@@ -1,42 +1,56 @@
 using System.Collections;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 namespace Forge.Scripting.Tools;
 
 /// <summary>
-/// The part of a typed call's outcome every <see cref="ToolResult{T}"/> carries, so a log line can print any of them the
-/// same way instead of falling back to a structural JSON dump for the generic ones. Non-generic on purpose: the printer
-/// needs one type test, no reflection, and a script sees only <c>IsSuccess</c>/<c>Error</c> through it.
+/// Non-throwing outcome of one inner tool call in a <c>run_code</c> script: the tool's plain text on success, the failure
+/// reason otherwise. Kept at 24 bytes (two references, the host ledger number and one flag) so building or logging a
+/// result stays allocation-free; <see cref="Error"/> falls back to a fixed sentence so even <c>default(ToolResult)</c>
+/// prints a complete failure line.
 /// </summary>
-public interface IToolResult
+public readonly struct ToolResult
 {
-    bool IsSuccess { get; }
+    private const string DefaultFailure = "Tool call failed.";
 
-    string? Error { get; }
-}
+    private readonly string? payload;
 
-/// <summary>
-/// Non-throwing outcome of a strongly-typed <c>Tools.Call</c> or <c>Tools.TryCall</c> inside a <c>run_code</c> script.
-/// Avoids exception stack-unwinding overhead when inner tool calls fail or fail validation.
-/// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1000:Do not declare static members on generic types",
-    Justification = "ToolResult<T>.Ok/Fail is the explicit typed result factory contract for Code Mode scripts.")]
-public readonly record struct ToolResult<T>(bool IsSuccess, T? Value, string? Error = null) : IToolResult
-{
-    public static ToolResult<T> Ok(T value) => new(true, value);
+    internal readonly string? ToolName;
 
-    public static ToolResult<T> Fail(string error) => new(false, default, error);
+    internal readonly int CallNumber;
 
-    /// <summary>Returns <see cref="Value"/> on success, otherwise <paramref name="fallback"/>.</summary>
-    public T ValueOr(T fallback) => IsSuccess && Value is not null ? Value : fallback;
+    private ToolResult(bool isSuccess, string? payload, string? toolName, int callNumber)
+    {
+        IsSuccess = isSuccess;
+        this.payload = payload;
+        ToolName = toolName;
+        CallNumber = callNumber;
+    }
+
+    [MemberNotNullWhen(true, nameof(Value))]
+    [MemberNotNullWhen(false, nameof(Error))]
+    public bool IsSuccess { get; }
+
+    /// <summary>The tool's text on success; null on failure.</summary>
+    public string? Value => IsSuccess ? payload : null;
+
+    /// <summary>The failure reason; never null when <see cref="IsSuccess"/> is false.</summary>
+    public string? Error => IsSuccess ? null : (payload ?? DefaultFailure);
+
+    internal static ToolResult Ok(string value, string? toolName = null, int callNumber = 0) =>
+        new(true, value, toolName, callNumber);
+
+    internal static ToolResult Fail(string error, string? toolName = null, int callNumber = 0) =>
+        new(false, error, toolName, callNumber);
 
     /// <summary>Returns <see cref="Value"/> on success, or throws <see cref="ToolCallException"/> on failure.</summary>
-    public T ValueOrThrow(string? toolName = null) =>
-        IsSuccess ? Value! : throw new ToolCallException(toolName ?? string.Empty, Error ?? "Tool call failed.");
+    public string ValueOrThrow() =>
+        IsSuccess ? payload! : throw new ToolCallException(ToolName ?? string.Empty, Error!);
 
     public override string ToString() =>
-        IsSuccess ? (Value?.ToString() ?? string.Empty) : "Error: " + (Error ?? "Tool call failed.");
+        IsSuccess ? (payload ?? string.Empty) : "Error: " + Error;
 }
 
 /// <summary>
@@ -193,7 +207,7 @@ public readonly struct StringOrArray : IEquatable<StringOrArray>, IEnumerable<st
 }
 
 /// <summary>
-/// Strongly-typed tool request contract for <c>Tools.Call</c>. Implementations are <c>readonly record struct</c>s
+/// Strongly-typed tool request contract for <c>Tools.CallAsync</c>. Implementations are <c>readonly record struct</c>s
 /// that validate parameters with zero allocation and write UTF-8 JSON directly without reflection or DOM creation.
 /// </summary>
 public interface IScriptToolRequest

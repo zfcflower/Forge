@@ -212,7 +212,7 @@ internal sealed class AppPreferences : ObservableObject
     public const string DefaultProjectsCloneDirectory = "";
 
     // Wave W14 registers the `run_code` script surface: how many inner tool calls one script keeps in flight, the character
-    // limit of one Tools.Call result inside the script, and the tools a script may name (blank means every candidate). The
+    // limit of one Tools.CallAsync result inside the script, and the tools a script may name (blank means every candidate). The
     // script's own result has no dial: the loop's spill bounds what enters the conversation, like any other tool's.
     public const int MinCodeScriptMaxConcurrentCalls = 1;
     public const int MaxCodeScriptMaxConcurrentCalls = 32;
@@ -836,7 +836,7 @@ internal sealed class AppPreferences : ObservableObject
         set => Set(ref codeScriptMaxConcurrentCalls, Math.Clamp(value, MinCodeScriptMaxConcurrentCalls, MaxCodeScriptMaxConcurrentCalls));
     }
 
-    /// <summary>Characters of one <c>Tools.Call</c> result inside a script (wave W14). Clamped to [<see cref="MinCodeScriptInnerResultChars"/>, <see cref="MaxCodeScriptInnerResultChars"/>].</summary>
+    /// <summary>Characters of one <c>Tools.CallAsync</c> result inside a script (wave W14). Clamped to [<see cref="MinCodeScriptInnerResultChars"/>, <see cref="MaxCodeScriptInnerResultChars"/>].</summary>
     public int CodeScriptInnerResultChars
     {
         get => codeScriptInnerResultChars;

@@ -193,9 +193,8 @@ public sealed class ScriptSourceMappingTests
     [InlineData("return await ParseJson(\"{\\\"a\\\":1}\");")]
     [InlineData("await Log(\"hi\");")]
     [InlineData("await Cancellation.ThrowIfCancellationRequested();")]
-    [InlineData("return Tools.List();")]
+    [InlineData("var r = await Tools.CallAsync(new ReadRequest(\"a.cs\")); return await r.ValueOrThrow();")]
     [InlineData("return Tools.Names();")]
-    [InlineData("return Tools.Json(\"{\\\"a\\\":1}\");")]
     [InlineData("return await Tools.DescribeAsync(\"read\");")]
     [InlineData("return await ParseJsonAsync<int>(\"1\");")]
     public async Task Sync_helper_misuse_reports_targeted_hint(string code)

@@ -55,7 +55,7 @@ internal sealed record CodeModeSettings(
     public static int RaisedInnerResultChars(int dial, int inlineLimit) => Math.Max(dial, inlineLimit);
 
     /// <summary>
-    /// How much one inner <c>Tools.Call</c> result may bring into the script. The dial only ever <b>raises</b> the bound:
+    /// How much one inner <c>Tools.CallAsync</c> result may bring into the script. The dial only ever <b>raises</b> the bound:
     /// <c>read</c> and <c>grep</c> page themselves at the session's inline answer budget
     /// (<see cref="ToolPreferences.ReadMaxChars"/>, the same number the loop spills at), so a smaller value here would cut the
     /// same text a second time - and a script has no artifact to read the rest back from. The settings hint says so.

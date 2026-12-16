@@ -55,6 +55,10 @@ internal static class ScriptSourceBuilder
             builder.Append("using ").Append(import).Append(";\n");
         }
 
+        // The script imports both Forge.Scripting.Tools and Forge.Plugin.Sdk, and both carry a ToolResult type: pin the
+        // script-facing one so an explicit `ToolResult r = ...` binds to the call result instead of failing as ambiguous.
+        builder.Append("using ToolResult = global::Forge.Scripting.Tools.ToolResult;\n");
+
         if (usings.Length > 0)
         {
             // The lifted directives keep the script's own coordinates: a diagnostic on one of them names the line the

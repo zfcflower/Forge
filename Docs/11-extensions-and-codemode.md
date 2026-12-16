@@ -79,17 +79,17 @@ FORGE 的扩展执行全部在进程外：主程序保持 Native AOT、不可变
 
 ### 表面与编译
 
-- 模型写一段 C# 脚本，脚本可 `await`、可并行（`Task.WhenAll`）调用已注册工具，只把最终结果一次返回模型。
+- 模型写一段 C# 脚本，脚本可 `await`、可并行（`Tools.WhenAll`）调用已注册工具，只把最终结果一次返回模型。
 - 编译服务常驻 Host（`ScriptCodeCompiler`，唯一缓存所有者），按“编译表面指纹 + 源码 + 全部选项”缓存编译产物与错误；同一缓存键的并发编译共享一次，取消隔离；失败编译也入 LRU。
 - 产物是 PE 映像（`CSharpCompilation` + `Emit`，Embedded PDB、确定性），不是 CSharpScript 提交；`ScriptArtifact` 携带长度、SHA-256、globals MVID、运行时大版本、契约版本、入口名。
 - 脚本白名单与语义检查：固定引用集与命名空间（SurfaceVersion v5，含 `System.Collections.Concurrent` 与 `Forge.Scripting.Tools`），`AllowUnsafe=false`，`#r`/`#load`/`unsafe`/`typeof`/指针在编译前拒绝，禁用命名空间与受限类型（`Environment`、`AppContext`、`Thread`、`TaskFactory` 等）由语义遍历拒绝；`using` 指令与限定名前缀不拒（命名空间名不授予访问），`System.IO` 仅放行 `Path` 的纯字符串成员，`File`/`Directory`/`Path.GetFullPath` 仍拒；支持顶层类型/委托声明（`record`/`class`/`struct`/`interface`/`enum`/`delegate`，按原 `#line` 提升进 `ForgeScriptEntry`）；诊断带行列、条数与字符数有界。这不是进程隔离（内存不限，CPU 空转靠杀进程）。
-- 脚本可见表面（`Forge.ScriptRuntime`）：`ScriptGlobals`（`Tools`/`Log`/`Cancellation`/`ParseJson`/`ParseJson<T>`）、`ToolsFacade`（强类型非抛错 `Call<TRequest>(in request)`/`TryCall`/`WhenAll`、动态 `Call`/`Call<T>`、只读属性 `Names`/`Describe(name)`）、`ToolCallException` 及 `Forge.Scripting.Tools` 下的 `ToolResult<T>`、`StringOrArray`、24 个 `*Request` 结构体。
+- 脚本可见表面（`Forge.ScriptRuntime`）：`ScriptGlobals`（`Tools`/`Log`/`Cancellation`/`ParseJson`/`ParseJson<T>`）、`ToolsFacade`（`CallAsync(in request)`/`CallAsync(name, args?)`/`WhenAll`/只读属性 `Names`/`Describe(name)`）、`ToolCallException` 及 `Forge.Scripting.Tools` 下的 `ToolResult`（非泛型结构体）、`StringOrArray`、24 个 `*Request` 结构体。
 - `Tools.Names`/`Describe(name)` 只读本次运行的元数据、不发 IPC；这是主程序提示里不再逐工具列 schema 的另一半——模型要细节时脚本自己问一句。
-- **内置工具的一行调用与强类型请求**：24 个可调内置工具（文件与 shell 10 个、`repo_map`、web 2 个、只读 git 3 个、LSP 代码智能 5 个、`spec_*` 3 个）均有固定的一行调用（`Read`..`SpecValidate`，`Copy`/`Move`/`Delete` 用 `StringOrArray` 兼容单路径与数组）与对应的 `readonly record struct *Request`（参数名、顺序与 schema 逐字相同，零分配 `Validate()` + 64 位位掩码 + 线程本地 `Utf8JsonWriter` 直写 UTF-8）；MCP 与插件工具用 `Tools.Call` 或 `Tools.TryCall`。
+- **单一调用动词与强类型请求**：24 个可调内置工具（文件与 shell 10 个、`repo_map`、web 2 个、只读 git 3 个、LSP 代码智能 5 个、`spec_*` 3 个）各有对应的 `readonly record struct *Request`（类型名 = PascalCase(工具名) + `Request`；参数名、顺序与 schema 逐字相同，零分配 `Validate()` + 64 位位掩码 + 线程本地 `Utf8JsonWriter` 直写 UTF-8），统一用 `Tools.CallAsync(new <PascalCase>Request(...))` 调用；MCP 与插件工具及任意可调用工具用 `Tools.CallAsync(name, args?)`（动态、反射序列化）。两者返回 `ToolResult`（不抛），并发用 `Tools.WhenAll`（`ValueTask<ToolResult>` 批次）。
 
 ### 执行层：单文件应用
 
-- 脚本本身不能碰文件、网络和进程；批量改文件、Roslyn 语义重构、数据处理这类重活写成一个 C# 文件应用：`Write` 到 `.forge/context/_work/scripts/<name>.cs`（开头两行 `#:property PublishAot=false`、`#:property TreatWarningsAsErrors=false`），再 `await Shell("dotnet run --file <path>")`；输入放 `<name>.in.json`，stdout 只出 JSON、stderr 写日志，脚本用 `ParseJson<T>` 解析。需 .NET SDK 10+。
+- 脚本本身不能碰文件、网络和进程；批量改文件、Roslyn 语义重构、数据处理这类重活写成一个 C# 文件应用：写到 `.forge/context/_work/scripts/<name>.cs`（开头两行 `#:property PublishAot=false`、`#:property TreatWarningsAsErrors=false`；脚本里用 `Tools.CallAsync(new WriteRequest(path, content))`），再 `(await Tools.CallAsync(new ShellRequest("dotnet run --file <path>"))).ValueOrThrow()`；输入放 `<name>.in.json`，stdout 只出 JSON、stderr 写日志，脚本用 `ParseJson<T>` 解析。需 .NET SDK 10+。
 - 写法与配方在内置技能 `csharp-file-apps`（含 Roslyn 语法级重命名配方）；编排层与执行层的分工在技能 `codemode`。
 - 应用按命令行判边界：命令里点名工作区外路径才出卡，应用运行时做什么不在命令行里——后果见 forge-io SPEC「运行一文件 C# 应用按命令行判边界」。它写的文件由上面的工作树快照入账。
 

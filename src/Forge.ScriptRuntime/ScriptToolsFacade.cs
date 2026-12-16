@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -6,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Forge.Plugin.Sdk;
 using Forge.Scripting.Tools;
+using ToolResult = Forge.Scripting.Tools.ToolResult;
 
 namespace Forge.Scripting;
 
@@ -178,13 +180,17 @@ internal static class ScriptJsonBuffer
 /// <see cref="ToolDeclaration"/> metadata only, and calls are bounded by a per-run concurrency limit and truncated to
 /// the configured size.
 /// <para>
-/// The same metadata is what a script may read about itself: <see cref="Names"/> and <see cref="Describe"/> report the
-/// callable names and one tool's side effect, description and argument schema from this run's declarations. That is why
-/// the <c>run_code</c> tool definition in the model prompt carries no per-tool schema list: a script looks a tool up by
-/// name when it needs it, at no cost to every turn's prompt.
+/// One verb covers every call — <see cref="CallAsync{TRequest}"/> for the strongly-typed built-in requests and
+/// <see cref="CallAsync(string, object?, CancellationToken)"/> for any other name — and both answer with a
+/// <see cref="ToolResult"/> instead of throwing. The same metadata is what a script may read about itself:
+/// <see cref="Names"/> and <see cref="Describe"/> report the callable names and one tool's side effect, description and
+/// argument schema from this run's declarations. That is why the <c>run_code</c> tool definition in the model prompt
+/// carries no per-tool schema list: a script looks a tool up by name when it needs it, at no cost to every turn's prompt.
 /// </para>
 /// </summary>
-public sealed class ToolsFacade : IDisposable
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "The run's harness releases the semaphore in finally through Release(); a script never owns the facade's lifetime.")]
+public sealed class ToolsFacade
 {
     /// <summary>The script's own tool on the main side; a script can never call it (no recursion).</summary>
     public const string ReservedToolName = "run_code";
@@ -206,12 +212,15 @@ public sealed class ToolsFacade : IDisposable
     private readonly CancellationToken ct;
 
     /// <summary>
-    /// Which call produced a value: its text, or the exception it threw, keyed by reference. Weak keys, so a result stays
-    /// alive exactly as long as the script (or the log) still holds it, and there is no cap to tune. This is the only proof
-    /// available that a value logged later belongs to a particular call - the alternative, guessing from the value, is what
-    /// a header must not do.
+    /// Which call produced a string value, keyed by reference. Weak keys, so a result stays alive exactly as long as the
+    /// script (or the log) still holds it, and there is no cap to tune. Used for scripts that log the tool's text itself;
+    /// a <see cref="ToolResult"/> is attributed by its own ledger number instead (<see cref="numberedCalls"/>).
     /// </summary>
     private readonly ConditionalWeakTable<object, CallRef> calls = new();
+
+    /// <summary>The same call records by host ledger number, so logging a result (success or failure) finds its call in
+    /// one lookup instead of relying on the text's identity.</summary>
+    private readonly ConcurrentDictionary<int, CallRef> numberedCalls = new();
 
     internal static readonly JsonElement EmptyObjectElement = ParseEmptyObject();
 
@@ -305,29 +314,30 @@ public sealed class ToolsFacade : IDisposable
     }
 
     /// <summary>
-    /// Strongly-typed, non-throwing tool call. Parameter names, types and required fields are checked at compile time;
-    /// runtime parameter rules (<see cref="IScriptToolRequest.Validate"/>) and tool availability are checked with zero
-    /// allocation before any IPC call.
+    /// Strongly-typed, non-throwing tool call — the one way a script calls a built-in. Parameter names, types and
+    /// required fields are checked at compile time; runtime parameter rules (<see cref="IScriptToolRequest.Validate"/>)
+    /// and tool availability are checked with zero allocation before any IPC call, and the arguments are written straight
+    /// to UTF-8 without a DOM or reflection.
     /// </summary>
-    public ValueTask<ToolResult<string>> Call<TRequest>(in TRequest request, CancellationToken ct = default)
+    public ValueTask<ToolResult> CallAsync<TRequest>(in TRequest request, CancellationToken ct = default)
         where TRequest : struct, IScriptToolRequest
     {
         if (request.Validate() is { } validationError)
         {
-            return ValueTask.FromResult(ToolResult<string>.Fail(validationError));
+            return ValueTask.FromResult(ToolResult.Fail(validationError, TRequest.ToolName));
         }
 
         var toolName = TRequest.ToolName;
         if (!IsCallable<TRequest>())
         {
-            return ValueTask.FromResult(ToolResult<string>.Fail(UnknownToolMessage(toolName)));
+            return ValueTask.FromResult(ToolResult.Fail(UnknownToolMessage(toolName), toolName));
         }
 
         if (scriptHost is not null && (!ct.CanBeCanceled || ct == this.ct))
         {
             if (this.ct.IsCancellationRequested)
             {
-                return ValueTask.FromCanceled<ToolResult<string>>(this.ct);
+                return ValueTask.FromCanceled<ToolResult>(this.ct);
             }
 
             // Serialized before the permit is taken: a writer failure then costs this call, not one of the run's
@@ -335,124 +345,74 @@ public sealed class ToolsFacade : IDisposable
             var utf8 = ScriptJsonBuffer.Write(in request);
             if (slots.Wait(0, this.ct))
             {
-                ValueTask<HostToolResult> callTask;
-                try
-                {
-                    callTask = scriptHost.CallToolUtf8Async(toolName, utf8, this.ct);
-                }
-                catch (OperationCanceledException) when (this.ct.IsCancellationRequested)
-                {
-                    slots.Release();
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    slots.Release();
-                    return ValueTask.FromResult(ToolResult<string>.Fail(HostFailureMessage(toolName, ex)));
-                }
-
-                if (callTask.IsCompletedSuccessfully)
-                {
-                    slots.Release();
-                    return ValueTask.FromResult(CompleteTypedResult(toolName, request.Subject, callTask.Result));
-                }
-
-                return CompleteTypedAsync(callTask, toolName, request.Subject);
+                return InvokeWithSlotAsync(toolName, request.Subject, subjectNormalized: false, utf8);
             }
         }
 
         return InvokeTypedSlowAsync(request, ct);
     }
 
-    /// <summary>Non-throwing dynamic tool call with no arguments.</summary>
-    public ValueTask<ToolResult<string>> TryCall(string toolName, CancellationToken ct = default)
+    /// <summary>
+    /// Dynamic, non-throwing tool call for any tool this run can call (MCP, plugin, or a built-in by name). The arguments
+    /// object is serialized with reflection, so a built-in is better called through <see cref="CallAsync{TRequest}"/>;
+    /// a name this script cannot call, or arguments that are not a serializable JSON object, come back as a failed
+    /// result. Omitting <paramref name="arguments"/> sends an empty object without touching the serializer.
+    /// </summary>
+    public ValueTask<ToolResult> CallAsync(string toolName, object? arguments = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(toolName);
         if (TryValidateToolName(toolName) is { } denied)
         {
-            return ValueTask.FromResult(ToolResult<string>.Fail(denied));
-        }
-
-        return TryInvokeUtf8Async(toolName, ScriptJsonBuffer.EmptyObjectUtf8, null, ct);
-    }
-
-    /// <summary>Non-throwing dynamic tool call with an argument object or <see cref="JsonElement"/>.</summary>
-    public ValueTask<ToolResult<string>> TryCall(string toolName, object? arguments, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(toolName);
-        if (TryValidateToolName(toolName) is { } denied)
-        {
-            return ValueTask.FromResult(ToolResult<string>.Fail(denied));
+            return ValueTask.FromResult(ToolResult.Fail(denied, toolName));
         }
 
         ReadOnlyMemory<byte> utf8;
-        try
+        if (arguments is null)
         {
-            utf8 = ScriptJsonBuffer.WriteObject(toolName, arguments, JsonOptions);
+            utf8 = ScriptJsonBuffer.EmptyObjectUtf8;
         }
-        catch (ToolCallException ex)
+        else
         {
-            return ValueTask.FromResult(ToolResult<string>.Fail(ex.Message));
+            try
+            {
+                utf8 = ScriptJsonBuffer.WriteObject(toolName, arguments, JsonOptions);
+            }
+            catch (ToolCallException ex)
+            {
+                return ValueTask.FromResult(ToolResult.Fail(ex.Message, toolName));
+            }
         }
 
         if (!ct.CanBeCanceled || ct == this.ct)
         {
             if (this.ct.IsCancellationRequested)
             {
-                return ValueTask.FromCanceled<ToolResult<string>>(this.ct);
+                return ValueTask.FromCanceled<ToolResult>(this.ct);
             }
 
             if (scriptHost is not null && slots.Wait(0, this.ct))
             {
-                var subject = ToolCallSubject.OfUtf8(utf8.Span);
-                ValueTask<HostToolResult> callTask;
-                try
-                {
-                    callTask = scriptHost.CallToolUtf8Async(toolName, utf8, this.ct);
-                }
-                catch (OperationCanceledException) when (this.ct.IsCancellationRequested)
-                {
-                    slots.Release();
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    slots.Release();
-                    return ValueTask.FromResult(ToolResult<string>.Fail(HostFailureMessage(toolName, ex)));
-                }
-
-                if (callTask.IsCompletedSuccessfully)
-                {
-                    slots.Release();
-                    return ValueTask.FromResult(CompleteTypedResult(toolName, subject, callTask.Result, subjectNormalized: true));
-                }
-
-                return CompleteTypedAsync(callTask, toolName, subject, subjectNormalized: true);
+                var subject = arguments is null ? null : ToolCallSubject.OfUtf8(utf8.Span);
+                return InvokeWithSlotAsync(toolName, subject, subjectNormalized: true, utf8);
             }
         }
 
-        // Snapshot before awaiting semaphore so caller-owned JsonDocument/buffer can be disposed safely.
-        var owned = utf8.Length == 0 ? utf8 : utf8.ToArray();
-        return TryInvokeUtf8Async(toolName, owned, ToolCallSubject.OfUtf8(owned.Span), ct);
+        // Snapshot before awaiting the permit so caller-owned bytes (or the thread-local buffer) are not read on another
+        // thread after this method returns.
+        var owned = arguments is null ? ScriptJsonBuffer.EmptyObjectUtf8 : utf8.ToArray();
+        var normalized = arguments is null ? null : ToolCallSubject.OfUtf8(owned.Span);
+        return InvokeDynamicSlowAsync(toolName, owned, normalized, ct);
     }
 
-    /// <summary>Non-throwing dynamic tool call deserializing the response into <typeparamref name="T"/>.</summary>
-    public ValueTask<ToolResult<T>> TryCall<T>(string toolName, CancellationToken ct = default) =>
-        DeserializeTryCallAsync<T>(toolName, TryCall(toolName, ct));
-
-    /// <summary>Non-throwing dynamic tool call deserializing the response into <typeparamref name="T"/>.</summary>
-    public ValueTask<ToolResult<T>> TryCall<T>(string toolName, object? arguments, CancellationToken ct = default) =>
-        DeserializeTryCallAsync<T>(toolName, TryCall(toolName, arguments, ct));
-
     /// <summary>
-    /// Awaits a batch of typed tool calls without throwing when individual items return
-    /// <see cref="ToolResult{T}.IsSuccess"/> = <see langword="false"/>. Every call in the batch has already started when its
-    /// <see cref="ValueTask{TResult}"/> was created (that is how an inner call starts), so awaiting the items one after
-    /// another still runs them concurrently; a ValueTask that was never started is the one case this awaits in turn.
+    /// Awaits a batch of tool calls. Every call in the batch has already started when its <see cref="ValueTask"/> was
+    /// created (that is how an inner call starts), so awaiting the items one after another still runs them concurrently;
+    /// a ValueTask that was never started is the one case this awaits in turn. A failed item stays in the array as its
+    /// own <see cref="ToolResult"/>.
     /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
         Justification = "Scripts reach this through the Tools instance property (ScriptGlobals.Tools).")]
-    public ValueTask<ToolResult<T>[]> WhenAll<T>(params ValueTask<ToolResult<T>>[] calls)
+    public ValueTask<ToolResult[]> WhenAll(params ValueTask<ToolResult>[] calls)
     {
         ArgumentNullException.ThrowIfNull(calls);
         var allCompleted = true;
@@ -467,7 +427,7 @@ public sealed class ToolsFacade : IDisposable
 
         if (allCompleted)
         {
-            var results = new ToolResult<T>[calls.Length];
+            var results = new ToolResult[calls.Length];
             for (var i = 0; i < calls.Length; i++)
             {
                 results[i] = calls[i].Result;
@@ -480,38 +440,24 @@ public sealed class ToolsFacade : IDisposable
     }
 
     /// <summary>
-    /// Awaits a sequence of typed tool calls, with the same "already started, so order of awaiting is not order of running"
+    /// Awaits a sequence of tool calls, with the same "already started, so order of awaiting is not order of running"
     /// rule as the array overload; the sequence is materialized once.
     /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
         Justification = "Scripts reach this through the Tools instance property (ScriptGlobals.Tools).")]
-    public ValueTask<ToolResult<T>[]> WhenAll<T>(IEnumerable<ValueTask<ToolResult<T>>> calls)
+    public ValueTask<ToolResult[]> WhenAll(IEnumerable<ValueTask<ToolResult>> calls)
     {
         ArgumentNullException.ThrowIfNull(calls);
-        return WhenAll(calls is ValueTask<ToolResult<T>>[] array ? array : [.. calls]);
+        return WhenAll(calls is ValueTask<ToolResult>[] array ? array : [.. calls]);
     }
 
-    /// <summary>Awaits a batch of throwing <see cref="Task{T}"/> calls (such as built-in helpers or dynamic <see cref="Call(string, object?)"/>).</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "Scripts reach this through the Tools instance property (ScriptGlobals.Tools).")]
-    public Task<T[]> WhenAll<T>(params Task<T>[] calls)
-    {
-        ArgumentNullException.ThrowIfNull(calls);
-        return Task.WhenAll(calls);
-    }
+    /// <summary>Releases the run's concurrency permits. The harness calls this once a normal run has ended; an abandoned
+    /// run keeps its facade on purpose.</summary>
+    internal void Release() => slots.Dispose();
 
-    /// <summary>Awaits a sequence of throwing <see cref="Task{T}"/> calls (such as built-in helpers or dynamic <see cref="Call(string, object?)"/>).</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "Scripts reach this through the Tools instance property (ScriptGlobals.Tools).")]
-    public Task<T[]> WhenAll<T>(IEnumerable<Task<T>> calls)
+    private static async ValueTask<ToolResult[]> AwaitAllArrayAsync(ValueTask<ToolResult>[] calls)
     {
-        ArgumentNullException.ThrowIfNull(calls);
-        return Task.WhenAll(calls);
-    }
-
-    private static async ValueTask<ToolResult<T>[]> AwaitAllArrayAsync<T>(ValueTask<ToolResult<T>>[] calls)
-    {
-        var results = new ToolResult<T>[calls.Length];
+        var results = new ToolResult[calls.Length];
         for (var i = 0; i < calls.Length; i++)
         {
             results[i] = await calls[i].ConfigureAwait(false);
@@ -520,81 +466,12 @@ public sealed class ToolsFacade : IDisposable
         return results;
     }
 
-    public Task<string> Call(string toolName)
-    {
-        ArgumentNullException.ThrowIfNull(toolName);
-        ValidateToolName(toolName);
-        if (scriptHost is not null && slots.Wait(0))
-        {
-            // Nothing to serialize: the empty object is a fixed buffer, so the fast path has no failure before the call.
-            return InvokeDynamicWithSlotAsync(toolName, ScriptJsonBuffer.EmptyObjectUtf8, null);
-        }
-
-        return InvokeUtf8ThrowingAsync(toolName, ScriptJsonBuffer.EmptyObjectUtf8, null);
-    }
-
-    public Task<string> Call(string toolName, object? arguments)
-    {
-        ArgumentNullException.ThrowIfNull(toolName);
-        ValidateToolName(toolName);
-        var utf8 = ScriptJsonBuffer.WriteObject(toolName, arguments, JsonOptions);
-        if (scriptHost is not null && slots.Wait(0))
-        {
-            var subject = ToolCallSubject.OfUtf8(utf8.Span);
-            return InvokeDynamicWithSlotAsync(toolName, utf8, subject);
-        }
-
-        var owned = utf8.Length == 0 ? utf8 : utf8.ToArray();
-        return InvokeUtf8ThrowingAsync(toolName, owned, ToolCallSubject.OfUtf8(owned.Span));
-    }
-
-    public Task<T> Call<T>(string toolName)
-    {
-        ArgumentNullException.ThrowIfNull(toolName);
-        return DeserializeCallAsync<T>(toolName, Call(toolName));
-    }
-
-    public Task<T> Call<T>(string toolName, object? arguments)
-    {
-        ArgumentNullException.ThrowIfNull(toolName);
-        return DeserializeCallAsync<T>(toolName, Call(toolName, arguments));
-    }
-
-    /// <summary>
-    /// Shared built-in helper path used by <see cref="ScriptGlobals"/> one-line calls: validates parameters locally,
-    /// checks availability via the 64-bit bitmask, serializes directly to UTF-8, and throws <see cref="ToolCallException"/>
-    /// on failure to preserve one-line helper ergonomics.
-    /// </summary>
-    internal Task<string> InvokeBuiltInAsync<TRequest>(in TRequest request)
-        where TRequest : struct, IScriptToolRequest
-    {
-        if (request.Validate() is { } validationError)
-        {
-            return Task.FromException<string>(new ToolCallException(TRequest.ToolName, validationError));
-        }
-
-        if (!IsCallable<TRequest>())
-        {
-            return Task.FromException<string>(new ToolCallException(TRequest.ToolName, UnknownToolMessage(TRequest.ToolName)));
-        }
-
-        if (ct.IsCancellationRequested)
-        {
-            return Task.FromCanceled<string>(ct);
-        }
-
-        // Serialized before the permit (see Call<TRequest>): a writer failure must not cost the run a concurrency permit.
-        // The slow path serializes again on the thread it lands on, which is why it gets the request rather than these bytes.
-        var utf8 = ScriptJsonBuffer.Write(in request);
-        if (scriptHost is not null && slots.Wait(0))
-        {
-            return InvokeBuiltInWithSlotAsync(TRequest.ToolName, request.Subject, utf8);
-        }
-
-        return InvokeBuiltInSlowAsync(request);
-    }
-
-    private Task<string> InvokeBuiltInWithSlotAsync(string toolName, string? rawSubject, ReadOnlyMemory<byte> utf8)
+    /// <summary>One already-started call on the synchronous fast path: the permit is held and the bytes are ready.</summary>
+    private ValueTask<ToolResult> InvokeWithSlotAsync(
+        string toolName,
+        string? subject,
+        bool subjectNormalized,
+        ReadOnlyMemory<byte> utf8)
     {
         ValueTask<HostToolResult> callTask;
         try
@@ -609,60 +486,19 @@ public sealed class ToolsFacade : IDisposable
         catch (Exception ex)
         {
             slots.Release();
-            return Task.FromException<string>(new ToolCallException(toolName, HostFailureMessage(toolName, ex)));
+            return ValueTask.FromResult(ToolResult.Fail(HostFailureMessage(toolName, ex), toolName));
         }
 
         if (callTask.IsCompletedSuccessfully)
         {
             slots.Release();
-            try
-            {
-                return Task.FromResult(CompleteThrowingResult(toolName, rawSubject, subjectNormalized: false, callTask.Result));
-            }
-            catch (ToolCallException ex)
-            {
-                return Task.FromException<string>(ex);
-            }
+            return ValueTask.FromResult(CompleteResult(toolName, subject, subjectNormalized, callTask.Result));
         }
 
-        return AwaitThrowingResultAsync(callTask, toolName, rawSubject, subjectNormalized: false);
+        return AwaitCompletionAsync(callTask, toolName, subject, subjectNormalized);
     }
 
-    private Task<string> InvokeDynamicWithSlotAsync(string toolName, ReadOnlyMemory<byte> utf8, string? normalizedSubject)
-    {
-        ValueTask<HostToolResult> callTask;
-        try
-        {
-            callTask = scriptHost!.CallToolUtf8Async(toolName, utf8, ct);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            slots.Release();
-            throw;
-        }
-        catch (Exception ex)
-        {
-            slots.Release();
-            return Task.FromException<string>(new ToolCallException(toolName, HostFailureMessage(toolName, ex)));
-        }
-
-        if (callTask.IsCompletedSuccessfully)
-        {
-            slots.Release();
-            try
-            {
-                return Task.FromResult(CompleteThrowingResult(toolName, normalizedSubject, subjectNormalized: true, callTask.Result));
-            }
-            catch (ToolCallException ex)
-            {
-                return Task.FromException<string>(ex);
-            }
-        }
-
-        return AwaitThrowingResultAsync(callTask, toolName, normalizedSubject, subjectNormalized: true);
-    }
-
-    private async Task<string> AwaitThrowingResultAsync(
+    private async ValueTask<ToolResult> AwaitCompletionAsync(
         ValueTask<HostToolResult> callTask,
         string toolName,
         string? subject,
@@ -673,89 +509,27 @@ public sealed class ToolsFacade : IDisposable
         {
             result = await callTask.ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
         catch (Exception ex)
         {
-            throw new ToolCallException(toolName, HostFailureMessage(toolName, ex));
+            return ToolResult.Fail(HostFailureMessage(toolName, ex), toolName);
         }
         finally
         {
             slots.Release();
         }
 
-        return CompleteThrowingResult(toolName, subject, subjectNormalized, result);
+        return CompleteResult(toolName, subject, subjectNormalized, result);
     }
 
-    private async Task<string> InvokeBuiltInSlowAsync<TRequest>(TRequest request)
-        where TRequest : struct, IScriptToolRequest
-    {
-        ct.ThrowIfCancellationRequested();
-        await slots.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            var utf8 = ScriptJsonBuffer.Write(in request);
-            HostToolResult result;
-            try
-            {
-                result = scriptHost is not null
-                    ? await scriptHost.CallToolUtf8Async(TRequest.ToolName, utf8, ct).ConfigureAwait(false)
-                    : await host.CallToolAsync(TRequest.ToolName, ScriptJsonBuffer.ToElement(utf8), ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                throw new ToolCallException(TRequest.ToolName, HostFailureMessage(TRequest.ToolName, ex));
-            }
-
-            return CompleteThrowingResult(TRequest.ToolName, request.Subject, subjectNormalized: false, result);
-        }
-        finally
-        {
-            slots.Release();
-        }
-    }
-
-    private async Task<string> InvokeUtf8ThrowingAsync(string toolName, ReadOnlyMemory<byte> utf8, string? normalizedSubject)
-    {
-        ct.ThrowIfCancellationRequested();
-        await slots.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            HostToolResult result;
-            try
-            {
-                result = scriptHost is not null
-                    ? await scriptHost.CallToolUtf8Async(toolName, utf8, ct).ConfigureAwait(false)
-                    : await host.CallToolAsync(toolName, ScriptJsonBuffer.ToElement(utf8), ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                throw new ToolCallException(toolName, HostFailureMessage(toolName, ex));
-            }
-
-            return CompleteThrowingResult(toolName, normalizedSubject, subjectNormalized: true, result);
-        }
-        finally
-        {
-            slots.Release();
-        }
-    }
-
-    private async ValueTask<ToolResult<string>> InvokeTypedSlowAsync<TRequest>(TRequest request, CancellationToken callerCt)
+    private async ValueTask<ToolResult> InvokeTypedSlowAsync<TRequest>(TRequest request, CancellationToken callerCt)
         where TRequest : struct, IScriptToolRequest
     {
         var link = callerCt.CanBeCanceled && callerCt != ct;
-        CancellationTokenSource? linked = link ? CancellationTokenSource.CreateLinkedTokenSource(ct, callerCt) : null;
+        var linked = link ? CancellationTokenSource.CreateLinkedTokenSource(ct, callerCt) : null;
         var token = linked?.Token ?? ct;
         try
         {
@@ -764,23 +538,8 @@ public sealed class ToolsFacade : IDisposable
             try
             {
                 var utf8 = ScriptJsonBuffer.Write(in request);
-                HostToolResult result;
-                try
-                {
-                    result = scriptHost is not null
-                        ? await scriptHost.CallToolUtf8Async(TRequest.ToolName, utf8, token).ConfigureAwait(false)
-                        : await host.CallToolAsync(TRequest.ToolName, ScriptJsonBuffer.ToElement(utf8), token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    return ToolResult<string>.Fail(HostFailureMessage(TRequest.ToolName, ex));
-                }
-
-                return CompleteTypedResult(TRequest.ToolName, request.Subject, result);
+                return await CallHostAsync(TRequest.ToolName, request.Subject, subjectNormalized: false, utf8, token)
+                    .ConfigureAwait(false);
             }
             finally
             {
@@ -793,14 +552,14 @@ public sealed class ToolsFacade : IDisposable
         }
     }
 
-    private async ValueTask<ToolResult<string>> TryInvokeUtf8Async(
+    private async ValueTask<ToolResult> InvokeDynamicSlowAsync(
         string toolName,
         ReadOnlyMemory<byte> utf8,
         string? normalizedSubject,
         CancellationToken callerCt)
     {
         var link = callerCt.CanBeCanceled && callerCt != ct;
-        CancellationTokenSource? linked = link ? CancellationTokenSource.CreateLinkedTokenSource(ct, callerCt) : null;
+        var linked = link ? CancellationTokenSource.CreateLinkedTokenSource(ct, callerCt) : null;
         var token = linked?.Token ?? ct;
         try
         {
@@ -808,23 +567,8 @@ public sealed class ToolsFacade : IDisposable
             await slots.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                HostToolResult result;
-                try
-                {
-                    result = scriptHost is not null
-                        ? await scriptHost.CallToolUtf8Async(toolName, utf8, token).ConfigureAwait(false)
-                        : await host.CallToolAsync(toolName, ScriptJsonBuffer.ToElement(utf8), token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    return ToolResult<string>.Fail(HostFailureMessage(toolName, ex));
-                }
-
-                return CompleteTypedResult(toolName, normalizedSubject, result, subjectNormalized: true);
+                return await CallHostAsync(toolName, normalizedSubject, subjectNormalized: true, utf8, token)
+                    .ConfigureAwait(false);
             }
             finally
             {
@@ -837,81 +581,54 @@ public sealed class ToolsFacade : IDisposable
         }
     }
 
-    private async ValueTask<ToolResult<string>> CompleteTypedAsync(
-        ValueTask<HostToolResult> callTask,
+    /// <summary>The one host round trip both slow paths share; the caller holds the permit and releases it.</summary>
+    private async ValueTask<ToolResult> CallHostAsync(
         string toolName,
         string? subject,
-        bool subjectNormalized = false)
+        bool subjectNormalized,
+        ReadOnlyMemory<byte> utf8,
+        CancellationToken token)
     {
         HostToolResult result;
         try
         {
-            result = await callTask.ConfigureAwait(false);
+            result = scriptHost is not null
+                ? await scriptHost.CallToolUtf8Async(toolName, utf8, token).ConfigureAwait(false)
+                : await host.CallToolAsync(toolName, ScriptJsonBuffer.ToElement(utf8), token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             throw;
         }
         catch (Exception ex)
         {
-            return ToolResult<string>.Fail(HostFailureMessage(toolName, ex));
-        }
-        finally
-        {
-            slots.Release();
+            return ToolResult.Fail(HostFailureMessage(toolName, ex), toolName);
         }
 
-        return CompleteTypedResult(toolName, subject, result, subjectNormalized);
+        return CompleteResult(toolName, subject, subjectNormalized, result);
     }
 
-    private ToolResult<string> CompleteTypedResult(
-        string toolName,
-        string? subject,
-        HostToolResult result,
-        bool subjectNormalized = false)
+    private ToolResult CompleteResult(string toolName, string? subject, bool subjectNormalized, HostToolResult result)
     {
         var content = TextBounds.Truncate(result.Content ?? string.Empty, maxResultChars, "tool result");
-        if (result.Index > 0 && content.Length > 0)
+        var callNumber = result.Index > 0 ? result.Index : 0;
+        if (callNumber > 0)
         {
             var normalized = subjectNormalized || string.IsNullOrEmpty(subject)
                 ? subject
                 : ToolCallSubject.OneLine(subject);
-            calls.AddOrUpdate(content, new CallRef(result.Index, toolName, normalized));
-        }
-
-        return result.IsError ? ToolResult<string>.Fail(content) : ToolResult<string>.Ok(content);
-    }
-
-    private string CompleteThrowingResult(
-        string toolName,
-        string? subject,
-        bool subjectNormalized,
-        HostToolResult result)
-    {
-        var content = TextBounds.Truncate(result.Content ?? string.Empty, maxResultChars, "tool result");
-        if (result.Index > 0 && content.Length > 0)
-        {
-            var normalized = subjectNormalized || string.IsNullOrEmpty(subject)
-                ? subject
-                : ToolCallSubject.OneLine(subject);
-            var call = new CallRef(result.Index, toolName, normalized);
-            calls.AddOrUpdate(content, call);
-            if (result.IsError)
+            var call = new CallRef(callNumber, toolName, normalized);
+            if (content.Length > 0)
             {
-                var failure = new ToolCallException(toolName, content);
-                calls.AddOrUpdate(failure, call);
-                throw failure;
+                calls.AddOrUpdate(content, call);
             }
 
-            return content;
+            numberedCalls[callNumber] = call;
         }
 
-        if (result.IsError)
-        {
-            throw new ToolCallException(toolName, content);
-        }
-
-        return content;
+        return result.IsError
+            ? ToolResult.Fail(content, toolName, callNumber)
+            : ToolResult.Ok(content, toolName, callNumber);
     }
 
     private bool IsCallable<TRequest>()
@@ -921,22 +638,6 @@ public sealed class ToolsFacade : IDisposable
         return slot >= 0
             ? (callableMask & (1UL << slot)) != 0
             : callable.ContainsKey(TRequest.ToolName);
-    }
-
-    private void ValidateToolName(string toolName)
-    {
-        if (string.Equals(toolName, ReservedToolName, StringComparison.Ordinal))
-        {
-            throw new ToolCallException(
-                toolName,
-                $"{ReservedToolName} cannot call itself; call the underlying tools directly.",
-                denied: true);
-        }
-
-        if (!callable.ContainsKey(toolName))
-        {
-            throw new ToolCallException(toolName, UnknownToolMessage(toolName));
-        }
     }
 
     private string? TryValidateToolName(string toolName)
@@ -957,65 +658,26 @@ public sealed class ToolsFacade : IDisposable
     private static string HostFailureMessage(string toolName, Exception ex) =>
         $"The call to '{toolName}' failed in the host: {ex.GetType().Name}: {ex.Message}";
 
-    /// <summary>The call a value came from, as <c>call #4: read src/a.cs</c>; null when the value is not one a numbered call
-    /// returned (a literal, a rewritten string, or a call the caller does not number).</summary>
-    internal string? CallLabel(object? value)
-    {
-        if (value is null || !calls.TryGetValue(value, out var call))
-        {
-            return null;
-        }
+    /// <summary>The call a string value came from, as <c>call #4: read src/a.cs</c>, when that exact text is what a
+    /// numbered call returned; null otherwise (a literal, a rewritten string, or an unnumbered call).</summary>
+    internal string? CallLabel(object? value) =>
+        value is not null && calls.TryGetValue(value, out var call) ? FormatCall(call) : null;
 
-        // Labelled as a call, with a colon: a bare `#4 read src/a.cs` sat next to the log number as two unlabelled numerals.
-        return string.IsNullOrEmpty(call.Subject)
+    /// <summary>The call a result came from: its ledger number when the host numbered it, else its text's call when that
+    /// text is one a numbered call returned. Works for a failed result too, whose text is the error rather than a value.</summary>
+    internal string? CallLabel(in ToolResult result) =>
+        result.CallNumber > 0
+            ? CallLabel(result.CallNumber)
+            : (result.Value is { } text ? CallLabel(text) : null);
+
+    private string? CallLabel(int callNumber) =>
+        callNumber > 0 && numberedCalls.TryGetValue(callNumber, out var call) ? FormatCall(call) : null;
+
+    // Labelled as a call, with a colon: a bare `#4 read src/a.cs` sat next to the log number as two unlabelled numerals.
+    private static string FormatCall(CallRef call) =>
+        string.IsNullOrEmpty(call.Subject)
             ? string.Create(CultureInfo.InvariantCulture, $"call #{call.Number}: {call.Tool}")
             : string.Create(CultureInfo.InvariantCulture, $"call #{call.Number}: {call.Tool} {call.Subject}");
-    }
-
-    private static async Task<T> DeserializeCallAsync<T>(string toolName, Task<string> callTask)
-    {
-        var text = await callTask.ConfigureAwait(false);
-        if (typeof(T) == typeof(string))
-        {
-            return (T)(object)text;
-        }
-
-        try
-        {
-            return JsonSerializer.Deserialize<T>(text, JsonOptions)!;
-        }
-        catch (Exception ex) when (ex is JsonException or NotSupportedException)
-        {
-            throw new ToolCallException(
-                toolName,
-                $"The result of '{toolName}' is not JSON that fits {typeof(T).Name}: {ex.Message}. Parse it yourself with ParseJson<T>.");
-        }
-    }
-
-    private static async ValueTask<ToolResult<T>> DeserializeTryCallAsync<T>(string toolName, ValueTask<ToolResult<string>> callTask)
-    {
-        var raw = await callTask.ConfigureAwait(false);
-        if (!raw.IsSuccess)
-        {
-            return ToolResult<T>.Fail(raw.Error ?? "Tool call failed.");
-        }
-
-        var text = raw.Value ?? string.Empty;
-        if (typeof(T) == typeof(string))
-        {
-            return ToolResult<T>.Ok((T)(object)text);
-        }
-
-        try
-        {
-            return ToolResult<T>.Ok(JsonSerializer.Deserialize<T>(text, JsonOptions)!);
-        }
-        catch (Exception ex) when (ex is JsonException or NotSupportedException)
-        {
-            return ToolResult<T>.Fail(
-                $"The result of '{toolName}' is not JSON that fits {typeof(T).Name}: {ex.Message}. Parse it yourself with ParseJson<T>.");
-        }
-    }
 
     /// <summary>
     /// The one sentence an unknown name needs: a script cannot call the harness's own tools, and a model that reached for
@@ -1023,8 +685,8 @@ public sealed class ToolsFacade : IDisposable
     /// wrong place. Naming that directly costs one line and saves the whole script it would otherwise re-send.
     /// </summary>
     private const string NotCallable =
-        "Scripts cannot call the harness's own tools (session, agent tree, code mode itself, retrieval, `git_diff`, git write "
-        + "tools, review comments, extension authoring): call those directly instead.";
+        "Scripts cannot call harness tools (session, agent tree, `run_code`, `mcp_tool_search`, `git_diff`, git write, "
+        + "review comments, extension authoring) — call them directly instead.";
 
     private string AvailableNames()
     {
@@ -1050,11 +712,5 @@ public sealed class ToolsFacade : IDisposable
         return names.Length == 0 ? "(none)" : names.ToString();
     }
 
-    /// <summary>Releases the tool-call concurrency slots. The harness owns one facade per run and disposes it once the
-    /// run has settled; a run abandoned to a still-running script is deliberately not disposed, exactly like its token
-    /// source, because that script still calls tools through this facade.</summary>
-    public void Dispose() => slots.Dispose();
-
-    /// <summary>One inner call as a log block header names it.</summary>
     private sealed record CallRef(int Number, string Tool, string? Subject);
 }

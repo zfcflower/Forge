@@ -106,7 +106,7 @@ internal sealed class FakeScriptRun(IpcPeer peer, Sdk.CodeExecutionRequest reque
 {
     public Sdk.CodeExecutionRequest Request { get; } = request;
 
-    /// <summary>Calls a main-program tool for this run, the way the executor's <c>Tools.Call</c> does through the host.</summary>
+    /// <summary>Calls a main-program tool for this run, the way the executor's <c>Tools.CallAsync</c> does through the host.</summary>
     public Task<Sdk.ToolResult> CallAsync(string name, string argumentsJson) =>
         peer.RequestAsync<HostToolCallForward, Sdk.ToolResult>(
             Sdk.ExtensionProtocol.HostToolCall,

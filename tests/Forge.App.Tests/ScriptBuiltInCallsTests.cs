@@ -15,13 +15,14 @@ using Forge.ScriptRuntime;
 using Forge.Workspace;
 using Xunit;
 using Sdk = Forge.Plugin.Sdk;
+using ToolResult = Forge.Scripting.Tools.ToolResult;
 
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The one-line built-in calls a script makes (<c>await Edit(...)</c>, <c>await Shell(...)</c>): compiled through the real
-/// whitelist and run through the real harness, they must reach the host as the tool's own name and argument names - a
-/// wrong argument name would be a call the tool rejects, and an omitted default must not be sent at all.
+/// The strongly-typed built-in calls a script makes (<c>await Tools.CallAsync(new EditRequest(...))</c>): compiled through
+/// the real whitelist and run through the real harness, they must reach the host as the tool's own name and argument names -
+/// a wrong argument name would be a call the tool rejects, and an omitted default must not be sent at all.
 /// </summary>
 public sealed class ScriptBuiltInCallsTests
 {
@@ -73,6 +74,18 @@ public sealed class ScriptBuiltInCallsTests
         }
     }
 
+    /// <summary>A host whose answers fail, numbered the way the main program numbers calls.</summary>
+    private sealed class FailingNumberedHost : IHostFacade
+    {
+        private int count;
+
+        public Task<HostToolResult> CallToolAsync(string name, JsonElement arguments, CancellationToken ct)
+        {
+            var number = Interlocked.Increment(ref count);
+            return Task.FromResult(new HostToolResult("missing file", IsError: true, Index: number));
+        }
+    }
+
     /// <summary>A host whose answer is as long as a tool's own budget allows, so the script-side cut is what shows.</summary>
     private sealed class LongAnswerHost(int length) : IHostFacade
     {
@@ -90,7 +103,7 @@ public sealed class ScriptBuiltInCallsTests
         var result = await RunWithOptionsAsync(
             new ScriptCodeCompiler(),
             """
-            var text = await Tools.Call("echo", new { });
+            var text = (await Tools.CallAsync("echo", new { })).ValueOrThrow();
             return text.Contains("kept 32000 of 40000") ? "cut at 32000" : "not cut at 32000";
             """,
             new LongAnswerHost(40_000),
@@ -133,17 +146,17 @@ public sealed class ScriptBuiltInCallsTests
         var host = new RecordingHost();
         var result = await RunAsync(
             """
-            var edited = await Edit("src/a.cs", "maxAttempts: 3", "maxAttempts: 5");
-            var all = await Edit("src/b.cs", "x", "y", replaceAll: true);
-            var listed = await Shell("dotnet test", timeoutSeconds: 120);
-            var found = await Grep("retryPolicy", path: "src", regex: true, totalChars: 4000);
-            var positional = await Grep("Retry", "src", "*.cs", true, false, 2);
-            var around = await Read("src/a.cs", offset: 3, limit: 40);
-            var files = await Find("*.cs", "src", 3, 4000);
-            var built = await Shell("dotnet build", workdir: "src");
-            var page = await WebFetch("https://example.com/docs", maxChars: 5000);
-            var results = await WebSearch("script tool surface", limit: 7);
-            var entries = await Ls("src", 2000);
+            var edited = (await Tools.CallAsync(new EditRequest("src/a.cs", "maxAttempts: 3", "maxAttempts: 5"))).ValueOrThrow();
+            _ = await Tools.CallAsync(new EditRequest("src/b.cs", "x", "y", replaceAll: true));
+            var listed = (await Tools.CallAsync(new ShellRequest("dotnet test", timeoutSeconds: 120))).ValueOrThrow();
+            _ = await Tools.CallAsync(new GrepRequest("retryPolicy", path: "src", regex: true, totalChars: 4000));
+            _ = await Tools.CallAsync(new GrepRequest("Retry", "src", "*.cs", true, false, 2));
+            _ = await Tools.CallAsync(new ReadRequest("src/a.cs", offset: 3, limit: 40));
+            _ = await Tools.CallAsync(new FindRequest("*.cs", "src", 3, 4000));
+            _ = await Tools.CallAsync(new ShellRequest("dotnet build", workdir: "src"));
+            _ = await Tools.CallAsync(new WebFetchRequest("https://example.com/docs", maxChars: 5000));
+            _ = await Tools.CallAsync(new WebSearchRequest("script tool surface", limit: 7));
+            _ = await Tools.CallAsync(new LsRequest("src", 2000));
             return edited + "|" + listed;
             """,
             host,
@@ -171,42 +184,69 @@ public sealed class ScriptBuiltInCallsTests
             host.Calls);
     }
 
-    // forge-script-runtime/R6: a one-line call the description does not name is a call the model cannot know exists. The
-    // description no longer repeats each signature: every helper takes the tool's own schema argument names, so
-    // `Tools.Describe` is the one source and a second copy here would only drift.
+    // forge-script-runtime/R6/R9: the description names the one call verb and the request-type rule the model derives
+    // every built-in from — there is no per-helper method list anymore.
     [Fact]
-    public void Every_one_line_call_is_named_in_the_run_code_description()
+    public void The_run_code_description_names_the_call_verb_and_the_request_naming_rule()
     {
         var text = RunCodeDescription.Build(new RunCodeProxyOptions(), new CodeExecutionOptions());
 
-        var missing = typeof(ScriptGlobals)
+        // Every public ScriptGlobals method the model calls must be visible in the description (Log, ParseJson).
+        var methods = typeof(ScriptGlobals)
             .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
             .Where(static method => !method.IsSpecialName)
             .Select(static method => method.Name)
-            .Where(name => !text.Contains(name, StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
             .ToList();
+        Assert.Equal(["Log", "ParseJson"], methods);
+        Assert.All(methods, name => Assert.Contains(name, text, StringComparison.Ordinal));
 
-        Assert.True(missing.Count == 0, "not in the run_code description: " + string.Join(", ", missing));
-        // The hand-written-JSON entry point is the trap that cost a real session 25 compile failures.
-        Assert.DoesNotContain("Tools.CallJson", text, StringComparison.Ordinal);
-        // Removed sync method names must not linger in the model-facing description.
-        Assert.DoesNotContain("Tools.List", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("Tools.Json", text, StringComparison.Ordinal);
+        // Removed helpers and shapes must not linger in the model-facing description.
+        Assert.DoesNotContain("await Read(", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Task<string>", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("TryCall", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Call<T>", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("`Tools.Call`", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("never throws", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("`Shell`", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("ValueOr(", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("`ValueOr`", text, StringComparison.Ordinal);
+
+        Assert.Contains("Tools.CallAsync", text, StringComparison.Ordinal);
+        Assert.Contains("only cancellation/budget throws", text, StringComparison.Ordinal);
+        Assert.Contains("checked at call time", text, StringComparison.Ordinal);
+        Assert.Contains("`string[]`, or `List<string>`", text, StringComparison.Ordinal);
+        Assert.Contains("`shell` calls serialize per workspace", text, StringComparison.Ordinal);
+        Assert.Contains("Tools.WhenAll", text, StringComparison.Ordinal);
+        Assert.Contains("ValueTask<ToolResult>", text, StringComparison.Ordinal);
+        Assert.Contains("ValueOrThrow", text, StringComparison.Ordinal);
+        Assert.Contains("IsSuccess", text, StringComparison.Ordinal);
+        Assert.Contains("ReadRequest", text, StringComparison.Ordinal);
+        Assert.Contains("WebSearchRequest", text, StringComparison.Ordinal);
+        Assert.Contains("GitFetchRequest", text, StringComparison.Ordinal);
+        Assert.Contains("PascalCase(tool) + `Request`", text, StringComparison.Ordinal);
+        Assert.Contains("Tools.CallAsync(new <PascalCase>Request(...))", text, StringComparison.Ordinal);
+        Assert.Contains("ReadRequest(\"a.cs\", offset: 1, limit: 50)", text, StringComparison.Ordinal);
+        Assert.Contains("(await Tools.CallAsync(...)).ValueOrThrow()", text, StringComparison.Ordinal);
+        Assert.Contains("await Tools.CallAsync(...).ValueOrThrow()` does not compile", text, StringComparison.Ordinal);
+        Assert.Contains("Tools.CallAsync(\"name\", new { arg = 1 })", text, StringComparison.Ordinal);
         // forge-script-runtime/R6: an MCP or plugin schema may use snake_case, so the description must not promise camelCase -
         // it sends the model to the schema itself, which is the only source that is right for every tool.
         Assert.DoesNotContain("(camelCase)", text, StringComparison.Ordinal);
         Assert.Contains("never assume a casing", text, StringComparison.Ordinal);
         Assert.Contains("Tools.Names", text, StringComparison.Ordinal);
+        Assert.Contains("Tools.Describe", text, StringComparison.Ordinal);
         Assert.Contains("ParseJson<T>", text, StringComparison.Ordinal);
-        var asyncAt = text.IndexOf("Async surface", StringComparison.Ordinal);
+        var asyncAt = text.IndexOf("Async API", StringComparison.Ordinal);
         var syncAt = text.IndexOf("Sync helpers", StringComparison.Ordinal);
         Assert.True(asyncAt >= 0 && syncAt > asyncAt, "Async surface must precede Sync helpers.");
     }
 
-    // forge-script-runtime/R6, forge-script-runtime/R8: one vocabulary, in the same order. Every built-in helper and
-    // strongly-typed *Request struct takes its tool's schema property names verbatim at the same position.
+    // forge-script-runtime/R6: one vocabulary in the same order, and one naming rule the description relies on:
+    // every built-in's request type is PascalCase(tool name) + "Request" and takes the schema's property names verbatim.
     [Fact]
-    public async Task Every_one_line_call_and_typed_request_takes_the_schema_names_of_its_tool()
+    public async Task Every_typed_request_is_named_and_parameterised_after_its_tools_schema()
     {
         var fileTools = new FileTools();
         using var http = new HttpClient();
@@ -251,33 +291,23 @@ public sealed class ScriptBuiltInCallsTests
                 .Select(static property => property.Name)
                 .ToArray();
 
-            var pascalName = ToPascalCase(name);
-            var method = typeof(ScriptGlobals).GetMethod(pascalName, BindingFlags.Public | BindingFlags.Instance);
-            if (method is null)
-            {
-                gaps.Add($"{name}: no one-line call {pascalName}");
-            }
-            else
-            {
-                var parameters = method.GetParameters().Select(static parameter => parameter.Name!).ToArray();
-                if (!parameters.SequenceEqual(properties, StringComparer.Ordinal))
-                {
-                    gaps.Add($"{pascalName}: parameters [{string.Join(", ", parameters)}] vs schema [{string.Join(", ", properties)}]");
-                }
-            }
-
             if (!requestTypes.TryGetValue(name, out var requestType))
             {
                 gaps.Add($"{name}: no IScriptToolRequest struct");
+                continue;
             }
-            else
+
+            var expectedName = ToPascalCase(name) + "Request";
+            if (!string.Equals(requestType.Name, expectedName, StringComparison.Ordinal))
             {
-                var ctor = requestType.GetConstructors(BindingFlags.Public | BindingFlags.Instance).Single();
-                var ctorParams = ctor.GetParameters().Select(static parameter => parameter.Name!).ToArray();
-                if (!ctorParams.SequenceEqual(properties, StringComparer.Ordinal))
-                {
-                    gaps.Add($"{requestType.Name}: ctor [{string.Join(", ", ctorParams)}] vs schema [{string.Join(", ", properties)}]");
-                }
+                gaps.Add($"{name}: type name {requestType.Name} is not {expectedName}");
+            }
+
+            var ctor = requestType.GetConstructors(BindingFlags.Public | BindingFlags.Instance).Single();
+            var ctorParams = ctor.GetParameters().Select(static parameter => parameter.Name!).ToArray();
+            if (!ctorParams.SequenceEqual(properties, StringComparer.Ordinal))
+            {
+                gaps.Add($"{requestType.Name}: ctor [{string.Join(", ", ctorParams)}] vs schema [{string.Join(", ", properties)}]");
             }
         }
 
@@ -294,15 +324,15 @@ public sealed class ScriptBuiltInCallsTests
         var host = new RecordingHost();
         var result = await RunAsync(
             """
-            var r1 = await Tools.Call(new ReadRequest("a.cs", offset: 1, limit: 50));
-            var r2 = await Tools.Call(new CopyRequest(["a.txt", "b.txt"], "out/"));
-            var r3 = await Tools.Call(new DeleteRequest("old.txt", recursive: true));
-            var r4 = await Tools.Call(new GitStatusRequest());
-            var r5 = await Tools.Call(new HoverRequest("a.cs", 12, "Foo"));
-            var r6 = await Tools.Call(new SpecGetRequest(id: "forge-io"));
-            var r7 = await GitStatus();
-            var r8 = await SpecValidate();
-            return $"{r1.IsSuccess}|{r2.IsSuccess}|{r3.IsSuccess}|{r4.IsSuccess}|{r5.IsSuccess}|{r6.IsSuccess}|{r7}|{r8}";
+            var r1 = await Tools.CallAsync(new ReadRequest("a.cs", offset: 1, limit: 50));
+            var r2 = await Tools.CallAsync(new CopyRequest(["a.txt", "b.txt"], "out/"));
+            var r3 = await Tools.CallAsync(new DeleteRequest("old.txt", recursive: true));
+            var r4 = await Tools.CallAsync(new GitStatusRequest());
+            var r5 = await Tools.CallAsync(new HoverRequest("a.cs", 12, "Foo"));
+            var r6 = await Tools.CallAsync(new SpecGetRequest(id: "forge-io"));
+            var r7 = await Tools.CallAsync(new GitStatusRequest());
+            var r8 = await Tools.CallAsync(new SpecValidateRequest());
+            return $"{r1.IsSuccess}|{r2.IsSuccess}|{r3.IsSuccess}|{r4.IsSuccess}|{r5.IsSuccess}|{r6.IsSuccess}|{r7.IsSuccess}|{r8.IsSuccess}";
             """,
             host,
             [
@@ -311,7 +341,7 @@ public sealed class ScriptBuiltInCallsTests
             ]);
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("[--- result ---]\nTrue|True|True|True|True|True|git_status ok|spec_validate ok", result.Content);
+        Assert.Equal("[--- result ---]\nTrue|True|True|True|True|True|True|True", result.Content);
         Assert.Equal(
             [
                 ("read", """{"path":"a.cs","offset":1,"limit":50}"""),
@@ -333,12 +363,12 @@ public sealed class ScriptBuiltInCallsTests
         var host = new RecordingHost();
         var result = await RunAsync(
             """
-            var badOffset = await Tools.Call(new ReadRequest("a.cs", offset: 0));
-            var badLimit = await Tools.Call(new ReadRequest("a.cs", limit: 0));
-            var badUrl = await Tools.Call(new WebFetchRequest("ftp://invalid"));
-            var badSpec = await Tools.Call(new SpecGetRequest(id: "a", path: "b"));
-            var badHover = await Tools.Call(new HoverRequest("a.cs", 0, "X"));
-            var missing = await Tools.Call(new ReadRequest("a.cs"));
+            var badOffset = await Tools.CallAsync(new ReadRequest("a.cs", offset: 0));
+            var badLimit = await Tools.CallAsync(new ReadRequest("a.cs", limit: 0));
+            var badUrl = await Tools.CallAsync(new WebFetchRequest("ftp://invalid"));
+            var badSpec = await Tools.CallAsync(new SpecGetRequest(id: "a", path: "b"));
+            var badHover = await Tools.CallAsync(new HoverRequest("a.cs", 0, "X"));
+            var missing = await Tools.CallAsync(new ReadRequest("a.cs"));
             return string.Join('\n',
                 badOffset.IsSuccess + "|" + badOffset.Error,
                 badLimit.IsSuccess + "|" + badLimit.Error,
@@ -362,14 +392,14 @@ public sealed class ScriptBuiltInCallsTests
 
     // forge-script-runtime/R8
     [Fact]
-    public async Task Tools_WhenAll_and_TryCall_preserve_surviving_results_on_partial_failure()
+    public async Task Tools_WhenAll_and_dynamic_CallAsync_preserve_surviving_results_on_partial_failure()
     {
         var result = await RunAsync(
             """
             var batch = await Tools.WhenAll(
-                Tools.Call(new ReadRequest("ok.cs")),
-                Tools.Call(new ReadRequest("fail.cs")),
-                Tools.TryCall("unknown_dyn", new { x = 1 }));
+                Tools.CallAsync(new ReadRequest("ok.cs")),
+                Tools.CallAsync(new ReadRequest("fail.cs")),
+                Tools.CallAsync("unknown_dyn", new { x = 1 }));
             return $"{batch[0].IsSuccess}:{batch[0].Value}|{batch[1].IsSuccess}:{batch[1].Error}|{batch[2].IsSuccess}:{batch[2].Error!.StartsWith("Unknown tool 'unknown_dyn'")}";
             """,
             new PartialFailHost(),
@@ -379,30 +409,23 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Equal("[--- result ---]\nTrue:read ok|False:file missing|False:True", result.Content);
     }
 
-    // forge-script-runtime/R8
+    // forge-script-runtime/R8: both WhenAll overloads take the ValueTask<ToolResult> a CallAsync leaves behind, for
+    // positional arguments and for a LINQ projection alike.
     [Fact]
-    public async Task Tools_WhenAll_also_awaits_Task_of_string_batches_for_one_line_helpers()
+    public async Task Tools_WhenAll_accepts_typed_calls_by_value_and_by_enumeration()
     {
         var result = await RunAsync(
             """
             var paths = new[] { "a.cs", "b.cs" };
-            var byParams = await Tools.WhenAll(Read("a.cs"), Read("b.cs"));
-            var byEnumerable = await Tools.WhenAll(paths.Select(p => Read(p)));
-            return $"{byParams[0]}|{byParams[1]}|{byEnumerable.Length}";
+            var byParams = await Tools.WhenAll(Tools.CallAsync(new ReadRequest("a.cs")), Tools.CallAsync(new ReadRequest("b.cs")));
+            var byEnumerable = await Tools.WhenAll(paths.Select(p => Tools.CallAsync(new ReadRequest(p))));
+            return $"{byParams[0].ValueOrThrow()}|{byParams[1].ValueOrThrow()}|{byEnumerable.Length}";
             """,
             new PartialFailHost(),
             [Declared("read")]);
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal("[--- result ---]\nread ok|read ok|2", result.Content);
-
-        var description = RunCodeDescription.Build(new RunCodeProxyOptions(), new CodeExecutionOptions());
-        Assert.Contains("Task<string>", description, StringComparison.Ordinal);
-        Assert.Contains("ValueTask<ToolResult<string>>", description, StringComparison.Ordinal);
-        Assert.Contains("no `await`", description, StringComparison.Ordinal);
-        var helperAt = description.IndexOf("Task<string> Read(...)", StringComparison.Ordinal);
-        var requestAt = description.IndexOf("new ReadRequest(", StringComparison.Ordinal);
-        Assert.True(helperAt >= 0 && requestAt > helperAt, "Default built-in helpers must appear ahead of *Request batches.");
     }
 
     private sealed class PartialFailHost : IHostFacade
@@ -424,20 +447,20 @@ public sealed class ScriptBuiltInCallsTests
         var result = await ScriptHarness.RunAsync(
             static (globals, ct) =>
             {
-                static ToolResult<string> SyncResult(ValueTask<ToolResult<string>> task) =>
+                static ToolResult SyncResult(ValueTask<ToolResult> task) =>
                     task.IsCompleted ? task.Result : throw new InvalidOperationException("Expected synchronous completion.");
 
                 var tools = globals.Tools;
-                _ = SyncResult(tools.Call(new ReadRequest("", offset: 0), ct));
-                _ = SyncResult(tools.Call(new ReadRequest("a.cs", offset: 0), ct));
-                _ = SyncResult(tools.Call(new ReadRequest("a.cs", offset: 1, limit: 50), ct));
-                _ = SyncResult(tools.Call(new GitStatusRequest(), ct));
+                _ = SyncResult(tools.CallAsync(new ReadRequest("", offset: 0), ct));
+                _ = SyncResult(tools.CallAsync(new ReadRequest("a.cs", offset: 0), ct));
+                _ = SyncResult(tools.CallAsync(new ReadRequest("a.cs", offset: 1, limit: 50), ct));
+                _ = SyncResult(tools.CallAsync(new GitStatusRequest(), ct));
 
                 var beforeValidation = GC.GetAllocatedBytesForCurrentThread();
                 for (var i = 0; i < 100; i++)
                 {
-                    var r1 = SyncResult(tools.Call(new ReadRequest("", offset: 0), ct));
-                    var r2 = SyncResult(tools.Call(new ReadRequest("a.cs", offset: 0), ct));
+                    var r1 = SyncResult(tools.CallAsync(new ReadRequest("", offset: 0), ct));
+                    var r2 = SyncResult(tools.CallAsync(new ReadRequest("a.cs", offset: 0), ct));
                     if (r1.IsSuccess || r2.IsSuccess)
                     {
                         throw new InvalidOperationException("Expected validation failure.");
@@ -448,8 +471,8 @@ public sealed class ScriptBuiltInCallsTests
                 var beforeSync = GC.GetAllocatedBytesForCurrentThread();
                 for (var i = 0; i < 100; i++)
                 {
-                    var r1 = SyncResult(tools.Call(new ReadRequest("a.cs", offset: 1, limit: 50), ct));
-                    var r2 = SyncResult(tools.Call(new GitStatusRequest(), ct));
+                    var r1 = SyncResult(tools.CallAsync(new ReadRequest("a.cs", offset: 1, limit: 50), ct));
+                    var r2 = SyncResult(tools.CallAsync(new GitStatusRequest(), ct));
                     if (!r1.IsSuccess || !r2.IsSuccess)
                     {
                         throw new InvalidOperationException("Expected sync success.");
@@ -476,7 +499,7 @@ public sealed class ScriptBuiltInCallsTests
     {
         var result = await RunAsync(
             """
-            var r = await Tools.Call(new ReadRequest("src/a.cs"));
+            var r = await Tools.CallAsync(new ReadRequest("src/a.cs"));
             Log(r);
             return "ok";
             """,
@@ -487,24 +510,79 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Equal("[--- result ---]\nok\n\n[--- log 1 · call #1: read src/a.cs ---]\nanswer 1", result.Content);
     }
 
+    // forge-script-runtime/R7/R9: a failed result names its numbered call too (the CallNumber path, not the value text),
+    // and the boxed Log overload prints the same block as Log(in ToolResult).
+    [Fact]
+    public async Task Log_of_a_failed_result_names_its_call_and_matches_the_boxed_path()
+    {
+        var result = await RunAsync(
+            """
+            var r = await Tools.CallAsync(new ReadRequest("src/a.cs"));
+            object boxed = r;
+            Log(r);
+            Log(boxed);
+            return "ok";
+            """,
+            new FailingNumberedHost(),
+            [Declared("read")]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(
+            "[--- result ---]\nok\n\n"
+            + "[--- log 1 · call #1: read src/a.cs ---]\nError: missing file\n\n"
+            + "[--- log 2 · call #1: read src/a.cs ---]\nError: missing file",
+            result.Content);
+    }
+
+    // forge-script-runtime/R9: a default ToolResult is still a complete failure line, and an explicit ToolResult in a
+    // script binds to the script-facing type despite Forge.Plugin.Sdk carrying a type of the same name.
+    [Fact]
+    public async Task Default_ToolResult_and_explicit_tool_result_type_work_in_a_script()
+    {
+        var result = await RunAsync(
+            """
+            ToolResult empty = default;
+            string thrown;
+            try
+            {
+                empty.ValueOrThrow();
+                thrown = "no throw";
+            }
+            catch (ToolCallException ex)
+            {
+                thrown = ex.ToolName + "|" + ex.Message;
+            }
+
+            ToolResult ok = await Tools.CallAsync(new ReadRequest("a.cs"));
+            return string.Join('\n',
+                $"{empty.IsSuccess}|{empty.Value}|{empty.Error}|{empty.Value ?? "fallback"}",
+                empty.ToString(),
+                thrown,
+                $"{ok.IsSuccess}|{ok.Value}|{ok.Error ?? "none"}");
+            """,
+            new RecordingHost(),
+            [Declared("read")]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(
+            "[--- result ---]\n"
+            + "False||Tool call failed.|fallback\n"
+            + "Error: Tool call failed.\n"
+            + "|Tool call failed.\n"
+            + "True|read ok|none",
+            result.Content);
+    }
+
     // forge-script-runtime/R6: a model that reached for a harness tool inside a script was using the tool it wanted in the
-    // wrong place, not making a typo, and the bare "Unknown tool" cost a real session six turns. Both refusal sites - Call
+    // wrong place, not making a typo, and the bare "Unknown tool" cost a real session six turns. Both refusal sites - CallAsync
     // and Describe - have to name that, so the script re-sent for the right reason is one the model already knows.
     [Fact]
     public async Task An_undeclared_name_says_the_harness_tools_are_called_directly()
     {
         var result = await RunAsync(
             """
-            string called;
-            try
-            {
-                await Tools.Call("git_diff", new { });
-                called = "no refusal";
-            }
-            catch (ToolCallException refusal)
-            {
-                called = refusal.Message;
-            }
+            var refused = await Tools.CallAsync("git_diff", new { });
+            var called = refused.IsSuccess ? "no refusal" : refused.Error!;
 
             string described;
             try
@@ -525,9 +603,9 @@ public sealed class ScriptBuiltInCallsTests
         Assert.False(result.IsError, result.Content);
         Assert.Equal(
             "[--- result ---]\n"
-            + "Unknown tool 'git_diff'. Scripts cannot call the harness's own tools (session, agent tree, code mode itself, retrieval, `git_diff`, git write tools, review comments, extension authoring): call those directly instead. Available here: echo.\n"
+            + "Unknown tool 'git_diff'. Scripts cannot call harness tools (session, agent tree, `run_code`, `mcp_tool_search`, `git_diff`, git write, review comments, extension authoring) — call them directly instead. Available here: echo.\n"
             + "---\n"
-            + "Unknown tool 'read_session'. Scripts cannot call the harness's own tools (session, agent tree, code mode itself, retrieval, `git_diff`, git write tools, review comments, extension authoring): call those directly instead. Available here: echo.",
+            + "Unknown tool 'read_session'. Scripts cannot call harness tools (session, agent tree, `run_code`, `mcp_tool_search`, `git_diff`, git write, review comments, extension authoring) — call them directly instead. Available here: echo.",
             result.Content);
     }
 
@@ -536,7 +614,7 @@ public sealed class ScriptBuiltInCallsTests
     {
         var result = await RunAsync(
             """
-            var called = (await Tools.Call(new ShellRequest("echo hi"))).Error ?? "ok";
+            var called = (await Tools.CallAsync(new ShellRequest("echo hi"))).Error ?? "ok";
             string described;
             try
             {
@@ -629,9 +707,9 @@ public sealed class ScriptBuiltInCallsTests
     {
         var result = await RunAsync(
             """
-            var first = await Tools.Call("read", new { path = "src/a.cs" });
+            var first = await Tools.CallAsync("read", new { path = "src/a.cs" });
             Log(first);
-            var second = await Tools.Call("read", new { path = "src/b.cs" });
+            var second = (await Tools.CallAsync("read", new { path = "src/b.cs" })).ValueOrThrow();
             Log(second + "!");
             Log("step done");
             return "ok";
@@ -706,7 +784,7 @@ public sealed class ScriptBuiltInCallsTests
         var host = new RecordingHost();
         var valueResult = await RunWithCompilerAsync(
             compiler,
-            """await Tools.Call("echo", new { x = 7 });""",
+            """await Tools.CallAsync("echo", new { x = 7 });""",
             host,
             [Declared("echo")]);
         Assert.False(valueResult.IsError, valueResult.Content);
@@ -725,7 +803,7 @@ public sealed class ScriptBuiltInCallsTests
 
     // forge-script-runtime/R6
     [Fact]
-    public async Task Tools_Call_with_JsonElement_survives_disposing_its_JsonDocument_while_queued_on_concurrency_limit()
+    public async Task Tools_CallAsync_with_JsonElement_survives_disposing_its_JsonDocument_while_queued_on_concurrency_limit()
     {
         var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -735,16 +813,16 @@ public sealed class ScriptBuiltInCallsTests
         var result = await RunWithOptionsAsync(
             new ScriptCodeCompiler(),
             """
-            Task<string> CallFromTransientDoc(string tag)
+            Task<ToolResult> CallFromTransientDoc(string tag)
             {
                 using var doc = System.Text.Json.JsonDocument.Parse("{\"tag\":\"" + tag + "\"}");
-                return Tools.Call("echo", doc.RootElement);
+                return Tools.CallAsync("echo", doc.RootElement).AsTask();
             }
 
             var first = CallFromTransientDoc("first");
             var second = CallFromTransientDoc("queued");
             var answers = await Task.WhenAll(first, second);
-            return answers[0] + "|" + answers[1];
+            return answers[0].ValueOrThrow() + "|" + answers[1].ValueOrThrow();
             """,
             host,
             [Declared("echo")],

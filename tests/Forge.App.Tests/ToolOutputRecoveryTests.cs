@@ -580,7 +580,7 @@ public sealed class ToolOutputRecoveryTests
                     artifacts,
                     runCode,
                     new AgentOptions(),
-                    """{"code":"await Tools.Call(\"echo\", new { path = \"src/a.cs\" });"}""",
+                    """{"code":"await Tools.CallAsync(\"echo\", new { path = \"src/a.cs\" });"}""",
                     echo);
 
                 var note = ToolResultText(provider.Requests[1]);

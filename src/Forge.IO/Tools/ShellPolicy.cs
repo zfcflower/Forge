@@ -159,7 +159,7 @@ internal static class ShellPolicy
     };
 
     private const string ScriptingNote =
-        "a throwaway program is C# here: to compute over files, Read them in run_code and compute in C#; for heavier work "
+        "a throwaway program is C# here: to compute over files, read them with `read` inside `run_code` and compute in C#; for heavier work "
         + "write a one-file C# app and run it with `dotnet run --file` (skill csharp-file-apps).";
 
     /// <summary>Words that make a shell text of several lines a program rather than a list of commands.</summary>
@@ -465,7 +465,7 @@ internal static class ShellPolicy
         if (!GhReads(subcommand, VerbAfter(arguments, subcommand), arguments))
         {
             return $"shell does not run 'gh {subcommand}' to change anything: Forge has no tool that changes a pull request or CI " +
-                "(shipping is the app's 打开 PR row and merging is a person's), and shell does not replace one. " +
+                "(shipping is the app's Open PR row and merging is a person's), and shell does not replace one. " +
                 "Reading (gh pr view/list/diff/checks, gh run list/view, gh workflow list/view, a GET through gh api) is open.";
         }
 

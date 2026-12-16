@@ -188,8 +188,8 @@ internal sealed class ExecutorServer(ExecutorOptions options)
             _ = await ScriptHarness.RunAsync(
                 static async (globals, ct) =>
                 {
-                    _ = await globals.Tools.Call(new Forge.Scripting.Tools.ReadRequest("w"), ct).ConfigureAwait(false);
-                    return await globals.Tools.Call("w", new { n = 0 }).ConfigureAwait(false);
+                    _ = await globals.Tools.CallAsync(new Forge.Scripting.Tools.ReadRequest("w"), ct).ConfigureAwait(false);
+                    return await globals.Tools.CallAsync("w", new { n = 0 }, ct).ConfigureAwait(false);
                 },
                 new WarmupHostFacade(),
                 settings,

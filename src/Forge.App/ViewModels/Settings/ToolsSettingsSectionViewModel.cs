@@ -140,7 +140,7 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
     /// <summary>Largest per-call result length the field offers.</summary>
     public int MaxCodeScriptInnerResultChars => AppPreferences.MaxCodeScriptInnerResultChars;
 
-    /// <summary>Characters of one <c>Tools.Call</c> result inside a script (500 to 400000), re-read after writing.</summary>
+    /// <summary>Characters of one <c>Tools.CallAsync</c> result inside a script (500 to 400000), re-read after writing.</summary>
     public int CodeScriptInnerResultChars
     {
         get => composition.Preferences.CodeScriptInnerResultChars;

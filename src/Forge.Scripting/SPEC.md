@@ -20,7 +20,7 @@ Extension Host 的动态 C# 插件编译/缓存/加载层,以及 `run_code` 的�
 - **R6** 编译产出可装载 PE(`Embedded PDB`、deterministic),入口 `ForgeScriptEntry`,诊断行列与 `script.csx` 一致,并附编译实际读到的那行源码与指向列的 `^`。
 - **R7** 禁用命名空间与受限类型由语义遍历拒绝,违规带 `line N, column M` 与 R6 的源码行附注。
 - **R8** 顶层类型/委托声明(`record`/`class`/`struct`/`interface`/`enum`/`delegate`)可写在脚本任意顶层位置,由包装器按原 `#line` 坐标提升进 `ForgeScriptEntry`,且同受语义安全遍历约束。
-- **R9** 对同步脚本辅助(`Tools.Names`/`Tools.Describe`/`ParseJson`/`Log`/`Cancellation.ThrowIfCancellationRequested`)误加 `await` 或误用旧名(`Tools.List`/`Tools.Json`/`*Async`)时,编译错误附定向修正提示。
+- **R9** 对同步成员(`Tools.Names`/`Tools.Describe`/`ParseJson`/`Log`/`ValueOrThrow`/`Cancellation.ThrowIfCancellationRequested`)误加 `await` 或加 `Async` 后缀或把 `Names` 当方法调用时,编译错误附定向修正提示。
 
 ## 边界
 
@@ -40,7 +40,7 @@ Extension Host 的动态 C# 插件编译/缓存/加载层,以及 `run_code` 的�
 
 **本地二进制识别。** `ManagedImage.ReadNativeBinaryFormat` 只看文件头而与扩展名无关,返回 ELF、Mach-O(四种 magic)、Mach-O fat/fat64 或无 CLI 头的 PE,数据文件返回 `null`。Worker 在装载前用它拒收本地二进制。
 
-**脚本表面 = 白名单 + 语义检查。** `ScriptSurface` 固定引用集(BCL 子集 + `Forge.ScriptRuntime` + `Forge.Plugin.Sdk` + `Forge.Scripting`)与导入(`System.Collections.Concurrent`、`Forge.Scripting.Tools` 等,SurfaceVersion v5),`AllowUnsafe=false`、无元数据/源解析器(普通 `CSharpCompilation`)、文件路径固定 `script.csx`。`using` 指令与限定名前缀里的命名空间名不授予任何访问(访问只能经类型与成员绑定,那些照旧逐个检查),所以 `System.IO` 只放行 `Path` 的纯字符串成员,`File`/`Directory`/`Path.GetFullPath` 仍按禁用 API 拒绝;`System.Diagnostics` 仅放行 `Stopwatch` 的单调计时成员,`Process`/`Debugger`/`StackTrace` 等仍按禁用 API 拒绝。导入表含 `System.IO` 与 `System.Text.Json.Nodes`、引用集含 `System.Private.Uri`,所以 `Path.Combine`/`JsonNode.Parse`/`new Uri(...)` 不用再手写 `using` 或全名:禁的是绑定到的成员,不是命名空间(`File`/`Directory` 照旧拒,`Uri` 只有解析,不发布任何 I/O 成员)。本程序集仍被引用(使其余类型可被点名,从而能被语义遍历拒绝),`Forge.Scripting` 命名空间只允许 `ScriptGlobals`/`ToolsFacade`/`ToolCallException`(请求结构体与 `ToolResult<T>` 位于 `Forge.Scripting.Tools`)。诊断与违规都带 `line N, column M`,条数与字符数有界,并在其下附编译实际读到的那行源码与指向该列的 `^`(行内 Tab 按一个空格,所以列号与脱字符在同一坐标上);启用调试信息使运行时栈出现 `script.csx:line N`。这不是进程隔离:内存不限,CPU 空转靠 Host 终止一次性执行器进程收拾。
+**脚本表面 = 白名单 + 语义检查。** `ScriptSurface` 固定引用集(BCL 子集 + `Forge.ScriptRuntime` + `Forge.Plugin.Sdk` + `Forge.Scripting`)与导入(`System.Collections.Concurrent`、`Forge.Scripting.Tools` 等,SurfaceVersion v5),`AllowUnsafe=false`、无元数据/源解析器(普通 `CSharpCompilation`)、文件路径固定 `script.csx`。`using` 指令与限定名前缀里的命名空间名不授予任何访问(访问只能经类型与成员绑定,那些照旧逐个检查),所以 `System.IO` 只放行 `Path` 的纯字符串成员,`File`/`Directory`/`Path.GetFullPath` 仍按禁用 API 拒绝;`System.Diagnostics` 仅放行 `Stopwatch` 的单调计时成员,`Process`/`Debugger`/`StackTrace` 等仍按禁用 API 拒绝。导入表含 `System.IO` 与 `System.Text.Json.Nodes`、引用集含 `System.Private.Uri`,所以 `Path.Combine`/`JsonNode.Parse`/`new Uri(...)` 不用再手写 `using` 或全名:禁的是绑定到的成员,不是命名空间(`File`/`Directory` 照旧拒,`Uri` 只有解析,不发布任何 I/O 成员)。本程序集仍被引用(使其余类型可被点名,从而能被语义遍历拒绝),`Forge.Scripting` 命名空间只允许 `ScriptGlobals`/`ToolsFacade`/`ToolCallException`(请求结构体与 `ToolResult` 位于 `Forge.Scripting.Tools`,与 SDK 的同名 `ToolResult` 并存;包装器头部固定注入 `using ToolResult = global::Forge.Scripting.Tools.ToolResult;` 消歧)。诊断与违规都带 `line N, column M`,条数与字符数有界,并在其下附编译实际读到的那行源码与指向该列的 `^`(行内 Tab 按一个空格,所以列号与脱字符在同一坐标上);启用调试信息使运行时栈出现 `script.csx:line N`。这不是进程隔离:内存不限,CPU 空转靠 Host 终止一次性执行器进程收拾。
 
 **按请求重建能力。** 缓存只驻留编译产物与固定编译表面:不缓存工具元数据、facade、审批结果或调用上下文。缓存键 = 编译表面指纹(版本 + 导入 + 引用路径 + 三个自有程序集 MVID)+ 源码 + 全部 `CodeExecutionOptions`,因此换选项不会命中上一次的错误文本;失败编译同样入 LRU。工具元数据不进缓存键(脚本按名调用),每次运行按本次 `Tools` 重建 `ToolsFacade`,上一请求的工具名在下一请求里即未知。每次运行的 globals/log/facade/令牌各自独立。
 
@@ -53,7 +53,7 @@ Extension Host 的动态 C# 插件编译/缓存/加载层,以及 `run_code` 的�
 - **已知差异。** 末尾非 void 语句表达式被改写后,该行的诊断**列**会偏移 17 个字符,行号不受影响。
 - **产物描述。** `AssemblyName`/`SourceHash`/`CacheKey`/`ContractVersion`/`RuntimeVersion`/`EntryPointType`/`EntryPointMethod`/`GlobalsMvid`/`PeSha256`/`PeLength` 随映像一起产出。
 
-**内层调用。** `Tools.Call`/`Call<T>` 只把参数对象(序列化成 JSON 对象)交给 `IHostFacade.CallToolAsync`——脚本里没有“把参数写成 JSON 字符串”的入口(`Call(name, "…")` 的字符串就是字符串,不再当 JSON 解析;手写转义实测浪费回合);按 `request.Tools` 拒绝未知工具并列出可用名(排除 `run_code`),`run_code` 自身永久拒绝(`Denied=true`,不递归)。主程序的拒绝以 `IsError` 结果文本返回并转成可捕获的 `ToolCallException`;每次运行一个 `SemaphoreSlim` 限并发,内层结果按 `MaxInnerResultChars` 截断。泛型反射解码只在此 JIT 进程内。
+**内层调用。** `Tools.CallAsync(name, args?)` 只把参数对象(序列化成 JSON 对象)交给 `IHostFacade.CallToolAsync`——脚本里没有“把参数写成 JSON 字符串”的入口(`CallAsync(name, "…")` 的字符串就是字符串,不再当 JSON 解析;手写转义实测浪费回合);按 `request.Tools` 拒绝未知工具并列出可用名(排除 `run_code`),`run_code` 自身永久拒绝(不递归),两者都返回 `IsSuccess=false` 的 `ToolResult`(不抛)。主程序的拒绝以 `IsError` 结果文本返回成失败的 `ToolResult`;每次运行一个 `SemaphoreSlim` 限并发,内层结果按 `MaxInnerResultChars` 截断。反射解码/序列化只在此 JIT 进程内。
 
 **运行期校验。** 每个 `CodeExecutionOptions`、超时(>0)、`request.Tools`(不能为 null,允许空列表供纯计算脚本使用;名字非空、副作用枚举已定义)在入口校验,非法即抛(宿主/调用方配置错误);空脚本与超长脚本以错误结果返回而不抛。模型可见的 `run_code` 描述由主程序代理维护(见 `forge-host-client`),脚本引擎不维护另一份。
 

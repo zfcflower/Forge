@@ -134,8 +134,8 @@ internal static class ScriptOutput
                 return flag ? "true" : "false";
             case char character:
                 return character.ToString();
-            case IToolResult typedResult:
-                return DescribeToolResult(typedResult);
+            case ToolResult toolResult:
+                return FormatToolResult(in toolResult);
 
             // An exception is logged at least as often as anything else, and JSON has nothing to say about one: serializing
             // it yields `{}` and loses the message the block exists to carry.
@@ -154,15 +154,11 @@ internal static class ScriptOutput
     }
 
     /// <summary>
-    /// One typed call's outcome as the body of a log block, the same formula for every <c>T</c>: a string result is the
-    /// tool's own text (exactly what a one-line helper returns), any other value is prefixed <c>ok:</c> so a number cannot
-    /// read as the tool's own words, and a failure keeps its <c>Error:</c> form. Printing a <c>ToolResult&lt;int&gt;</c> as
-    /// its structure would make the body's shape depend on a type the writer of <c>Log</c> did not choose.
+    /// One call's outcome as the body of a log block: the tool's own text on success, <c>Error: …</c> on failure. This is
+    /// the same text <see cref="ToolResult.ToString"/> gives, so logging through <c>Log(in ToolResult)</c> (no boxing) and
+    /// logging a boxed result inside a collection print the identical block body.
     /// </summary>
-    private static string DescribeToolResult(IToolResult result) =>
-        result.IsSuccess
-            ? result is ToolResult<string> ? result.ToString() ?? string.Empty : "ok: " + result.ToString()
-            : result.ToString() ?? string.Empty;
+    public static string FormatToolResult(in ToolResult result) => result.ToString();
 
     public static string Describe(Exception exception)
     {
