@@ -32,9 +32,8 @@ public enum ProviderProtocol
 }
 
 /// <summary>
-/// How a provider's credential can be obtained. A provider may offer several: Anthropic takes a Console API key and also
-/// the subscription the user is already signed in to with Claude Code, and those are two different ways to reach the same
-/// endpoint with two different shapes of credential header.
+/// How a provider's credential can be obtained. A provider may offer several; each option is one sign-in or key flow, and
+/// the credential kind decides which one is in use.
 /// </summary>
 [Flags]
 public enum ProviderAuthOptions
@@ -144,7 +143,7 @@ public static class ProviderPresets
     /// <summary>The preset id of the free-form entry, which has no base URL until the user types one.</summary>
     public const string CustomId = "custom-openai";
 
-    /// <summary>Anthropic, by API key or by the local Claude Code subscription. The product's default provider.</summary>
+    /// <summary>Anthropic, by API key. The product's default provider.</summary>
     public const string AnthropicId = "anthropic";
 
     public const string OpenAiId = "openai";
@@ -184,7 +183,7 @@ public static class ProviderPresets
             ProviderAuthOptions.ApiKey,
             AnthropicEnvironmentVariable,
             "https://platform.claude.com/settings/keys",
-            // Both ways in list their models: /v1/models answers to an API key and to the account's OAuth token alike.
+            // The listing answers to the API key like every other request.
             SupportsModelListing: true,
             // The offline first screen only; the listing replaces these as soon as it answers.
             ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]),

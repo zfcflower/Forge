@@ -715,9 +715,11 @@ internal sealed class ProviderCatalog
                 AcpModelSurface.Shared));
         }
 
-        var defaultProvider = providers.FirstOrDefault(provider =>
-                                  string.Equals(provider.Id, defaultId, StringComparison.Ordinal)) ??
-                              providers.FirstOrDefault();
+        // An installed-but-unprobed ACP provider has no model list yet, so it is never the provider a new session starts on
+        // (forge-app-settings R7/R8): a default that names one falls back to the first usable provider.
+        var defaultProvider =
+            providers.FirstOrDefault(provider => string.Equals(provider.Id, defaultId, StringComparison.Ordinal) && !provider.Definition.IsUnprobed) ??
+            providers.FirstOrDefault(provider => !provider.Definition.IsUnprobed);
         var status = defaultProvider is null
             ? ProviderStrings.ProvidersStoreSectionMissingText()
             : ProviderStrings.ProvidersStoreReadyText(defaultProvider.DisplayName + " · " + defaultProvider.DefaultModel);
@@ -752,10 +754,8 @@ internal sealed class ProviderCatalog
     {
         get
         {
-            var chosen = Providers.FirstOrDefault(static provider => provider.Protocol != ProviderProtocol.Acp);
-            return chosen is null || chosen.Definition.IsUnprobed
-                ? new ModelSettings(string.Empty)
-                : chosen.Definition.DefaultModelSettings;
+            var chosen = Providers.FirstOrDefault(static provider => !provider.Definition.IsAcp);
+            return chosen is null ? new ModelSettings(string.Empty) : chosen.Definition.DefaultModelSettings;
         }
     }
 
@@ -883,7 +883,7 @@ internal sealed class ProviderCatalog
     public bool SelectableOutsideRoot(string? providerId)
     {
         var provider = Find(providerId) ?? Default;
-        return provider is not null && provider.Protocol != ProviderProtocol.Acp;
+        return provider is not null && !provider.Definition.IsAcp;
     }
 
     private static IChatProvider MissingCredentialProviderForNoProvider() =>

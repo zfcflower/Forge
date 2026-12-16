@@ -18,7 +18,7 @@ namespace Forge.Core.Providers;
 /// retry layer owns it.
 /// </para>
 /// <para>
-/// Tolerant by design, like the Anthropic reader: a missing, non-numeric or malformed value is dropped, and a response that
+/// Tolerant by design: a missing, non-numeric or malformed value is dropped, and a response that
 /// carries none of the six yields null — a provider that reports nothing must not look like an account with an empty budget.
 /// The <c>-reset-*</c> value is a duration in the OpenAI dialect (<c>1s</c>, <c>6m0s</c>, <c>1h2m3s</c>, <c>250ms</c>) and
 /// sometimes a bare number of seconds; both are accepted, because guessing which one a gateway meant is how a client ends up

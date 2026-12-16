@@ -20,7 +20,8 @@ public sealed record AcpSessionOptions
     /// <summary>Extra environment variables for the child; a null value removes one the parent had.</summary>
     public IReadOnlyDictionary<string, string?> Environment { get; init; } = new Dictionary<string, string?>(StringComparer.Ordinal);
 
-    /// <summary>The provider's data directory; recorded in the session state so a different directory invalidates it.</summary>
+    /// <summary>The provider's data directory: for <c>claude-acp</c> it is injected as the child's <c>CLAUDE_CONFIG_DIR</c>
+    /// (forge-acp R10); not part of the stored session identity.</summary>
     public string? DataDirectory { get; init; }
 
     /// <summary>The ACP registry entry the provider was installed from, or null for a hand-filled command.</summary>
@@ -89,6 +90,7 @@ public sealed class AcpChannel : IAsyncDisposable
     private ApprovalJudge? approval;
     private CancellationTokenSource? turnCancellation;
     private Task<JsonElement>? promptTask;
+    private long promptGeneration;
     private AcpPromptUsage promptUsage = AcpPromptUsage.None;
     private string promptStopReason = "end_turn";
     private string? primer;
@@ -124,7 +126,7 @@ public sealed class AcpChannel : IAsyncDisposable
         this.store = store;
         this.transcriptSummary = transcriptSummary;
         this.connect = connect;
-        mapper.SegmentReady = segment => deliveries.Writer.TryWrite(new AcpDelivery(segment, null));
+        mapper.SegmentReady = segment => deliveries.Writer.TryWrite(new AcpDelivery(Volatile.Read(ref promptGeneration), segment, null));
         mapper.UsageUpdated = update => UsageUpdated?.Invoke(update);
         mapper.ConfigUpdated = updated => SetConfig(updated);
     }
@@ -223,6 +225,13 @@ public sealed class AcpChannel : IAsyncDisposable
         {
             ThrowIfDisposed();
             Claim();
+            // Every prompt has its own generation: a delivery an earlier prompt left in the queue (a refused start, an
+            // abandoned turn whose agent answered late) is never part of this turn's stream (forge-acp R3).
+            var generation = Interlocked.Increment(ref promptGeneration);
+            while (deliveries.Reader.TryRead(out _))
+            {
+            }
+
             var started = await EnsureClientAsync(cancellationToken).ConfigureAwait(false);
             await EnsureSessionAsync(started, cancellationToken).ConfigureAwait(false);
             var session = agentSessionId ?? throw new AcpRefusalException("The ACP agent did not create a session.");
@@ -256,33 +265,38 @@ public sealed class AcpChannel : IAsyncDisposable
                 promptTask = pending;
             }
 
-            _ = ObservePromptAsync(pending);
+            _ = ObservePromptAsync(pending, generation);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            // The caller reads the failure from this method's own exception; nothing enters the delivery queue, so the next
+            // prompt cannot read a stale error.
             promptGate.Release();
-            if (exception is not AcpRefusalException)
-            {
-                deliveries.Writer.TryWrite(new AcpDelivery(null, exception));
-            }
-
             throw;
         }
     }
 
     /// <summary>
     /// Waits for the next segment of the prompt in flight. The final segment (the one the prompt's end committed) ends the
-    /// prompt; a prompt failure surfaces here as an exception.
+    /// prompt; a prompt failure surfaces here as an exception. Deliveries of an earlier prompt's generation are skipped.
     /// </summary>
     public async Task<AcpSegment> NextSegmentAsync(CancellationToken cancellationToken)
     {
-        var delivery = await deliveries.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-        if (delivery.Error is { } error)
+        while (true)
         {
-            throw error is AcpRefusalException ? error : new AcpRefusalException(error.Message);
-        }
+            var delivery = await deliveries.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+            if (delivery.Generation != Volatile.Read(ref promptGeneration))
+            {
+                continue;
+            }
 
-        return delivery.Segment!;
+            if (delivery.Error is { } error)
+            {
+                throw error is AcpRefusalException ? error : new AcpRefusalException(error.Message);
+            }
+
+            return delivery.Segment!;
+        }
     }
 
     /// <summary>Releases the prompt gate once the turn consumed the final segment (or the loop abandoned the turn).</summary>
@@ -422,11 +436,17 @@ public sealed class AcpChannel : IAsyncDisposable
         lifetime.Dispose();
     }
 
-    private async Task ObservePromptAsync(Task<JsonElement> pending)
+    private async Task ObservePromptAsync(Task<JsonElement> pending, long generation)
     {
         try
         {
             var result = await pending.ConfigureAwait(false);
+            if (Volatile.Read(ref promptGeneration) != generation)
+            {
+                // The turn was abandoned and a newer prompt owns the channel: the agent's late answer is history.
+                return;
+            }
+
             lock (stateGate)
             {
                 promptUsage = ReadUsage(result);
@@ -437,6 +457,11 @@ public sealed class AcpChannel : IAsyncDisposable
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            if (Volatile.Read(ref promptGeneration) != generation)
+            {
+                return;
+            }
+
             // A failed prompt is reported by the agent's error or by the connection dropping; either way every call still
             // waiting fails and the loop's next segment read surfaces why.
             var reason = exception is AcpJsonRpcException rpc
@@ -444,7 +469,7 @@ public sealed class AcpChannel : IAsyncDisposable
                 : exception.Message;
             ForgeLog.Warn("acp", $"{reason}");
             mapper.FailPending(reason);
-            deliveries.Writer.TryWrite(new AcpDelivery(null, exception));
+            deliveries.Writer.TryWrite(new AcpDelivery(generation, null, exception));
         }
     }
 
@@ -862,16 +887,15 @@ public sealed class AcpChannel : IAsyncDisposable
         var toolCall = AcpJson.TryGetObject(parameters, "toolCall", out var reported) ? reported : default;
         var kind = AcpJson.GetString(toolCall, "kind") ?? "other";
         var name = AcpJson.GetString(toolCall, "name") ?? AcpJson.GetString(toolCall, "title") ?? "action";
-        var title = AcpJson.GetString(toolCall, "title") ?? name;
         var argsJson = AcpJson.GetRawStructured(toolCall, "args") ?? AcpJson.GetRawStructured(toolCall, "rawInput") ?? "{}";
         var scope = AcpPermissions.ScopeOf(options.WorkingDirectory, toolCall, kind);
         var sideEffect = string.Equals(kind, "execute", StringComparison.Ordinal) ? ToolSideEffect.Execute : ToolSideEffect.Write;
+        // ApprovalRequest carries ToolName only, which the card shows: the agent's own name for the action (or its title when
+        // the agent gave no name).
         var request = new ApprovalRequest(name, argsJson, sideEffect, options.WorkingDirectory, scope)
         {
             Source = ToolCallSource.ProviderOwned,
         };
-        // The tool's title is what the card shows for an action whose arguments are the agent's own input.
-        _ = title;
 
         var approve = Volatile.Read(ref approval);
         var allow = approve is not null
@@ -1016,7 +1040,7 @@ public sealed class AcpChannel : IAsyncDisposable
         }
     }
 
-    private readonly record struct AcpDelivery(AcpSegment? Segment, Exception? Error);
+    private readonly record struct AcpDelivery(long Generation, AcpSegment? Segment, Exception? Error);
 }
 
 /// <summary>The ACP registry ids this project knows by name, for the one per-agent quirk it carries.</summary>

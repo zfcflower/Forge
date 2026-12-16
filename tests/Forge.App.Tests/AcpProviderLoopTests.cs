@@ -153,6 +153,38 @@ public sealed class AcpProviderLoopTests : IDisposable
             .Any(static block => block.Text == Forge.Acp.Segments.AcpSegmentMapper.EmptyReplyPlaceholder));
     }
 
+    // forge-acp/R3: a refused prompt start leaves nothing in the delivery queue that would poison the next prompt
+    [Fact]
+    public async Task A_refused_prompt_start_does_not_poison_the_next_prompt()
+    {
+        Directory.CreateDirectory(directory);
+        await using var agent = new FakeAcpAgent();
+        await using var channel = new AcpChannel(
+            new AcpSessionOptions
+            {
+                Command = "fake-agent",
+                ClientVersion = "test",
+                SessionId = "stale-delivery-" + Guid.NewGuid().ToString("N"),
+                ProviderId = "acp-test",
+                WorkingDirectory = directory,
+            },
+            store: null,
+            transcriptSummary: null,
+            connect: (onMessage, ct) => AcpClient.ConnectAsync(agent.ClientInput, agent.ClientOutput, "test", onMessage, ct));
+        var ct = TestContext.Current.CancellationToken;
+
+        await Assert.ThrowsAsync<AcpRefusalException>(
+            () => channel.StartPromptAsync(new ModelSettings("not-a-model", ProviderId: "acp-test"), "first", ct));
+        channel.EndPrompt();
+
+        await channel.StartPromptAsync(new ModelSettings("gemini-4-neon", ProviderId: "acp-test"), "second", ct);
+        var segment = await channel.NextSegmentAsync(ct);
+
+        Assert.True(segment.IsFinal);
+        Assert.Contains(segment.Content.OfType<TextBlock>(), static block => block.Text == "delegated work done");
+        channel.EndPrompt();
+    }
+
     private sealed class RecordingApproval(ApprovalDecision decision) : IApprovalHandler
     {
         public List<ApprovalRequest> Requests { get; } = [];

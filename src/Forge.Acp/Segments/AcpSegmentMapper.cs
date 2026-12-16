@@ -35,11 +35,14 @@ public sealed class AcpSegmentMapper
     private readonly Dictionary<string, AcpToolResult> early = new(StringComparer.Ordinal);
     private readonly List<string> openCalls = [];
 
+    private volatile bool discard;
+
     /// <summary>
     /// True while a <c>session/load</c> answer is being awaited: the agent replays the whole conversation as
-    /// <c>session/update</c> notifications before it, and none of that history may enter Forge's transcript.
+    /// <c>session/update</c> notifications before it, and none of that history may enter Forge's transcript. Written by the
+    /// calling thread and read on the read pump, so it is volatile (an explicit state flag, not a time window).
     /// </summary>
-    public bool Discard { get; set; }
+    public bool Discard { get => discard; set => discard = value; }
 
     /// <summary>Raised for each committed segment, on whichever thread produced it (the read pump or the prompt's completion).</summary>
     public Action<AcpSegment>? SegmentReady { get; set; }

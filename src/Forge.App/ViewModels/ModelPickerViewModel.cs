@@ -440,6 +440,14 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
         model = (modelName ?? string.Empty).Trim();
         providerId = provider ?? string.Empty;
         effort = step;
+        if (!allowAcp && providerId.Length > 0 && !services.Catalog.SelectableOutsideRoot(providerId))
+        {
+            // A picker that is not the root session's never shows or keeps an ACP selection (forge-app-settings R8): a
+            // stored pick from before the provider became ACP-only starts unset instead.
+            model = string.Empty;
+            providerId = string.Empty;
+        }
+
         RefreshEffortSteps();
         RebuildModels();
         OnPropertyChanged(nameof(Model));
@@ -623,7 +631,7 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
             {
                 // An ACP provider only serves the root session (forge-app-settings R8): a picker that is not the root's never
                 // offers it, so no sub-agent default or automation can land on an external agent's conversation.
-                if (!allowAcp && provider.Protocol == ProviderProtocol.Acp)
+                if (!allowAcp && !catalog.SelectableOutsideRoot(provider.Id))
                 {
                     continue;
                 }
@@ -678,6 +686,12 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
             if (keepUnlistedSelection && model.Length > 0)
             {
                 var owner = catalog.Find(providerId) ?? catalog.Default;
+                if (!allowAcp && owner is not null && !catalog.SelectableOutsideRoot(owner.Id))
+                {
+                    // A stored pick on an ACP provider has no place on a picker outside the root session.
+                    owner = null;
+                }
+
                 var group = owner is null
                     ? null
                     : providerGroups.Find(candidate => string.Equals(candidate.Id, owner.Id, StringComparison.Ordinal));
