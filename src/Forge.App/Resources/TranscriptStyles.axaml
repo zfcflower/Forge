@@ -3,9 +3,10 @@
         xmlns:views="using:Forge.App.Views"
         x:Class="Forge.App.Resources.TranscriptStyles">
 
-  <!-- 转录专用的类样式：用户气泡/回复卡/抽屉卡、引导线与节点、轮次状态药丸、旁白淡出、时长条 tip、合并行按钮。
+  <!-- 转录专用的类样式：用户气泡/回复卡/抽屉卡、引导线与节点、轮次状态药丸、旁白淡出、合并行按钮。
        由 TranscriptListView 自己挂（App.axaml 的 DataTemplates 把它们画在列表里，列表就是行模板的宿主）；放在全局
        样式表会让应用里每个 TextBlock/Border/Button 都为空转的 `Type.class` 规则建 StyleInstance 与 DynamicResourceExpression。
+       时长条提示卡挂在窗口覆盖层上、不在列表子树内，留在 Controls.axaml。
        见 src/Forge.App/Sessions/SPEC.md「样式表按面板/类型收窄」。 -->
 
   <!-- A caption that carries the user's own words (a delivered interjection): body size, primary colour, no ellipsis. -->
@@ -14,17 +15,6 @@
     <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     <Setter Property="TextWrapping" Value="Wrap" />
     <Setter Property="TextTrimming" Value="None" />
-  </Style>
-
-  <!-- The same card as the ToolTip rule for the one tip the app opens itself: a duration bar's segment anchors its tip to
-       that segment, so it builds the card instead of asking the tooltip service for one. Colour, hairline, radius and padding
-       still come from the tokens above; a change to the tip's shape belongs in both rules. -->
-  <Style Selector="Border.tip-card">
-    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
-    <Setter Property="Padding" Value="8,5" />
   </Style>
 
   <!-- 一轮的那条引导线:1px 分隔线色,落在卡片的圆角切线上(`TranscriptRailMargin`),所以它上下两端能接住用户气泡

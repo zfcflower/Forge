@@ -396,9 +396,14 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     /// <summary>
     /// The row's trailing running dot: this row's own run, or the run of anything under it. A session whose turn already ended
     /// still holds agents that run on, and a parent agent holds the children it delegated to - the tree is folded most of the
-    /// time, so only a mark that travels up the whole ancestor chain tells a reader that something down there is still going.
+    /// time, so only a mark that travels up the whole subtree tells a reader that something down there is still going. Only
+    /// conversation rows draw it: a row that merely groups sessions (a project name row, a branch/worktree row, the general
+    /// section or the history row) never shows a run of its own.
     /// </summary>
     public bool ShowsRunningDot { get; private set; }
+
+    /// <summary>True for the rows that draw a run mark - session rows and agent rows; the grouping rows over them do not.</summary>
+    private bool ShowsRunMark => IsAgent || Kind is TreeNodeKind.Session or TreeNodeKind.AgentSession;
 
     /// <summary>
     /// Re-reads <see cref="ShowsRunningDot"/> from this row and its whole subtree (bottom-up), and answers whether anything here
@@ -412,9 +417,10 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
             runs |= child.RefreshRunState();
         }
 
-        if (ShowsRunningDot != runs)
+        var shows = runs && ShowsRunMark;
+        if (ShowsRunningDot != shows)
         {
-            ShowsRunningDot = runs;
+            ShowsRunningDot = shows;
             // An agent row's glyph is derived from this one: the dot takes over from the check while a child runs.
             OnPropertyChanged(nameof(ShowsRunningDot));
             OnPropertyChanged(nameof(ShowsStatusDot));

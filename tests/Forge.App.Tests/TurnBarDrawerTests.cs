@@ -3,6 +3,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
 using Forge.Abstractions;
@@ -271,6 +272,59 @@ public sealed class TurnBarDrawerTests
 
         return Task.CompletedTask;
     });
+
+    /// <summary>
+    /// The hover tip is the same card as every ToolTip: its surface and hairline come from the app-wide sheet, because the card
+    /// is added to the window's overlay layer - outside the transcript list's logical tree, where the list's own scoped sheet
+    /// cannot reach it.
+    /// </summary>
+    // forge-app-sessions/R17
+    [Fact]
+    public Task The_hover_tip_wears_the_tooltip_card_border_and_background() => SharedUi.RunAsync(() =>
+    {
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        foreach (var (name, seconds) in new[] { ("read", 2), ("grep", 2) })
+        {
+            var call = new ToolCall($"t{name}", name, """{"path":"src/a.cs"}""");
+            card.AddTool(call, At);
+            card.CompleteTool(call, new ToolResult([new Forge.Abstractions.TextBlock("ok")]), At.AddSeconds(seconds));
+        }
+
+        var list = new TranscriptListView { ItemsSource = transcript.Rows };
+        var window = new Window { Width = 900, Height = 600, Content = list };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window);
+            var bar = Assert.Single(list.GetVisualDescendants().OfType<TurnDurationBar>());
+            var point = bar.TranslatePoint(new Point(bar.Bounds.Width * 0.25, 12), window);
+            Assert.NotNull(point);
+            window.MouseMove(point!.Value);
+            SharedUi.Settle(window);
+            Assert.NotNull(bar.TipAnchor);
+
+            var tip = Assert.Single(window.GetVisualDescendants().OfType<Border>(), border => border.Classes.Contains("tip-card"));
+            var variant = window.ActualThemeVariant;
+            Assert.Equal(ResourceColor("CardBackgroundBrush", variant), (tip.Background as ISolidColorBrush)?.Color);
+            Assert.Equal(ResourceColor("BorderBrush", variant), (tip.BorderBrush as ISolidColorBrush)?.Color);
+            Assert.Equal(new Thickness(1), tip.BorderThickness);
+            Assert.Equal(new Thickness(8, 5), tip.Padding);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        return Task.CompletedTask;
+    });
+
+    private static Color? ResourceColor(string key, ThemeVariant variant)
+    {
+        var app = Application.Current!;
+        return app.TryFindResource(key, variant, out var found) ? (found as ISolidColorBrush)?.Color : null;
+    }
 
     /// <summary>
     /// A bar that loses its hovered slot must drop the tip with it without touching the tip inside the render pass: hiding the

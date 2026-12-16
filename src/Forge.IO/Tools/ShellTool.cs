@@ -64,11 +64,12 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
     public ShellTool(IProcessRunner runner, Func<ToolOptions> options, ExecutionGate executionGate)
         : base(
             "shell",
-            "Run a command and return exit code, duration, stdout, stderr (exit 0 + empty stdout = no output; only startup/policy failures are errors). " +
+            "Run a command; returns exit code, duration, stdout, stderr (exit 0 + empty stdout = no output; only startup/policy failures are errors). " +
             Dialect() +
-            "Use for builds, tests, package managers, and CLIs without built-in tools; prefer built-in tools (`read`/`write`/`edit`/`ls`/`find`/`grep`/`copy`/`move`/`delete`/`git_*`/`web_fetch`). Git branch/sync writes require `git_branch`/`git_sync`; other git writes require a write git tool (`git_commit` if held); PR/CI changes and git aliases/add-ons are refused. " +
-            $"Approval: pure read-only `|` pipelines (no redirection/`~`/globs on `find`) never prompt; others prompt only on out-of-workspace paths (network open); non-read-only OS temp targets (`/tmp`, `/var/tmp`, `AppData/Local/Temp`) are refused (use `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/`; `TMPDIR`/`TMP`/`TEMP` point there). " +
-            "Throwaway programs: C# (`run_code` or `dotnet run --file`), never python/node/long shell scripts. Non-trivial commands serialize per workspace (queue wait excluded from `timeoutSeconds`).",
+            "Use for builds, tests, package managers and CLIs; prefer built-in tools when held (`read`/`write`/`edit`/`ls`/`find`/`grep`/`copy`/`move`/`delete`/`git_*`/`web_fetch`). " +
+            "Git: reads are open; writes: branch/checkout/switch → `git_branch`, pull/push/rebase/merge → `git_sync`, add/commit → `git_commit` when held, other writes need `git_branch`/`git_sync` held; aliases and `gh`/`glab` PR/CI writes are refused. " +
+            $"Approval: read-only `|` pipelines (no redirection/`~`/`find` globs) never prompt; others prompt only for out-of-workspace paths (network open); OS temp targets (`/tmp`, `/var/tmp`, `AppData/Local/Temp`) are refused — use `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/<session-id>/`. " +
+            "Non-trivial commands serialize per workspace (queue wait excluded from `timeoutSeconds`).",
             Schema,
             ToolSideEffect.Execute)
     {
@@ -87,12 +88,10 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
     /// </summary>
     private static string Dialect() =>
         OperatingSystem.IsWindows()
-            ? "Dialect: PowerShell 7 (`pwsh -Command`; `cmd.exe` fallback). Use PowerShell (`Get-ChildItem`, `$env:NAME`, `;`, `|`, `&&`); "
-                + "POSIX spellings (`export X=1`, `ls -la`, `$VAR`, `/bin/sh`, `\\` continuations) fail. `[--- mode: ... ---]` shows actual dialect; "
-                + "write a file for multi-line/complex quoting. "
-            : "Dialect: bash (`-c`; `/bin/sh` fallback). Use POSIX shell (`export X=1`, `ls -la`, `$VAR`, `&&`); "
-                + "PowerShell spellings (`$env:NAME`, `Get-ChildItem`) fail. `[--- mode: ... ---]` shows actual dialect; "
-                + "write a file for multi-line/complex quoting. ";
+            ? "Dialect: PowerShell 7 (`pwsh -Command`; `cmd.exe` fallback), not POSIX (`export`, `ls -la`, `$VAR`, `/bin/sh`); "
+                + "`[--- mode: ... ---]` shows the actual dialect; write multi-line or nested-quoted commands to a file first. "
+            : "Dialect: bash (`-c`; `/bin/sh` fallback), not PowerShell (`$env:NAME`, `Get-ChildItem`); "
+                + "`[--- mode: ... ---]` shows the actual dialect; write multi-line or nested-quoted commands to a file first. ";
 
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) => CallScope.OfCommand(workingDirectory, call);
 

@@ -1,5 +1,6 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Shapes;
 using Avalonia.VisualTree;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
@@ -10,17 +11,16 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The tree's trailing running dot says "something in this row still runs": the session's own turn, or any agent under it, at
-/// any depth. A session whose turn already ended still holds the agents it delegated to, and an agent that finished its own part
-/// still waits for the children it spawned — with the subtrees folded, a dot on each running row alone leaves the reader no way
-/// to see that anything is going on below.
+/// The tree's trailing running dot is a session-row mark: it says "this conversation still runs" — its own turn, or any agent
+/// under it at any depth. The rows that only group sessions (the project name row and the branch/worktree rows) never draw it.
+/// An agent that finished its own part still waits for the children it spawned, so its check gives way to the dot.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class TreeRunningDotTests
 {
     // forge-app-editor/R8
     [Fact]
-    public Task A_running_sub_agent_lights_the_running_dot_of_every_ancestor_row() => SharedUi.RunAsync(async () =>
+    public Task A_running_sub_agent_lights_the_running_dot_of_its_agent_and_session_rows_only() => SharedUi.RunAsync(async () =>
     {
         using var tree = await ShowTreeAsync();
 
@@ -33,13 +33,14 @@ public sealed class TreeRunningDotTests
         Assert.Equal("Worker-1", finishedParent.Title);
         Assert.Equal("Worker-1-1", runningChild.Title);
 
-        // The running child carries the dot itself, and so does every row it hangs under - the finished agent in between
-        // included: its own part is over, its child's is not.
+        // The running child carries the dot itself, and so does the session it belongs to - the finished agent in between
+        // included: its own part is over, its child's is not. The heading rows over them name a branch and a project, not a
+        // running conversation, so they stay clear.
         Assert.True(runningChild.ShowsRunningDot, "the running agent's own row");
         Assert.True(finishedParent.ShowsRunningDot, "its parent finished its own part but still waits for it");
         Assert.True(sessionRow.ShowsRunningDot, "the session the whole tree of agents belongs to");
-        Assert.True(worktree.ShowsRunningDot, "the workspace row over it");
-        Assert.True(project.ShowsRunningDot, "and the project row over that");
+        Assert.False(worktree.ShowsRunningDot, "the branch row over it names a branch, not a running session");
+        Assert.False(project.ShowsRunningDot, "and the project name row over that");
 
         // Every agent ended: nothing under any row runs, so no row may claim one does.
         tree.ViewModel.AgentTrees = _ => IdleAgents();
@@ -78,7 +79,7 @@ public sealed class TreeRunningDotTests
 
     // forge-app-editor/R8
     [Fact]
-    public Task A_session_starting_its_turn_lights_the_rows_over_it_and_stopping_dims_them() => SharedUi.RunAsync(async () =>
+    public Task A_session_starting_its_turn_lights_its_own_row_and_stopping_dims_it() => SharedUi.RunAsync(async () =>
     {
         using var tree = await ShowTreeAsync();
         var project = tree.ViewModel.Sections[0];
@@ -86,18 +87,54 @@ public sealed class TreeRunningDotTests
         var sessionRow = Assert.Single(worktree.Children);
         tree.ViewModel.AgentTrees = _ => IdleAgents();
         tree.ViewModel.RefreshAgentTrees();
-        Assert.False(project.ShowsRunningDot, "an idle tree draws no running dot");
+        Assert.False(sessionRow.ShowsRunningDot, "an idle tree draws no running dot");
 
-        // The shell says the session's own turn began: the rows over it have to say so too, the folded ones included.
+        // The shell says the session's own turn began: its row says so, the rows that only group it do not.
         tree.ViewModel.MarkRunning(sessionRow.SessionId, isRunning: true);
         Assert.True(sessionRow.ShowsRunningDot);
-        Assert.True(worktree.ShowsRunningDot);
-        Assert.True(project.ShowsRunningDot);
+        Assert.False(worktree.ShowsRunningDot);
+        Assert.False(project.ShowsRunningDot);
 
         tree.ViewModel.MarkRunning(sessionRow.SessionId, isRunning: false);
         Assert.False(sessionRow.ShowsRunningDot);
         Assert.False(worktree.ShowsRunningDot);
         Assert.False(project.ShowsRunningDot);
+    });
+
+    /// <summary>
+    /// The drawn side of the same fact: with a session running, the view paints the dot in the session row's right-hand slot and
+    /// nowhere on the branch and project name rows above it.
+    /// </summary>
+    // forge-app-editor/R8
+    [Fact]
+    public Task Only_the_session_row_renders_the_running_dot_not_the_branch_and_project_rows() => SharedUi.RunAsync(async () =>
+    {
+        using var tree = await ShowTreeAsync();
+        var project = tree.ViewModel.Sections[0];
+        var worktree = Assert.Single(project.Children);
+        var sessionRow = Assert.Single(worktree.Children);
+        SharedUi.Settle(tree.Window);
+
+        var list = tree.View.GetVisualDescendants()
+            .OfType<ListBox>()
+            .Single(box => AutomationProperties.GetAutomationId(box) == "project-tree");
+
+        Control RowOf(TreeNodeViewModel node)
+        {
+            var index = tree.ViewModel.Rows.IndexOf(node);
+            Assert.True(index >= 0, $"row {node.Title} is laid out in the flat list");
+            return Assert.IsAssignableFrom<Control>(list.ContainerFromIndex(index));
+        }
+
+        static IReadOnlyList<Ellipse> VisibleRunningDots(Control row) =>
+            row.GetVisualDescendants()
+                .OfType<Ellipse>()
+                .Where(dot => dot.Classes.Contains("running") && dot.IsEffectivelyVisible)
+                .ToArray();
+
+        Assert.Empty(VisibleRunningDots(RowOf(project)));
+        Assert.Empty(VisibleRunningDots(RowOf(worktree)));
+        Assert.Single(VisibleRunningDots(RowOf(sessionRow)));
     });
 
     /// <summary>One repository project whose root checkout holds one conversation, with Worker-1 → Worker-1-1 under it.</summary>

@@ -654,4 +654,17 @@ public sealed class ShellPolicyTests : IDisposable
         Assert.Single(runner.Requests);
         Assert.Contains($"note: '{what}' is the {owner} tool's job; prefer {owner} next time", result.Content, StringComparison.Ordinal);
     }
+
+    // forge-io「shell 只拒绝缺失的写能力,重复只引导」: the description must state the git rule the way CheckGit enforces
+    // it - holding git_commit refuses `git add`/`git commit` (pointing at the tool) and is not what lets other git writes
+    // through, which only git_branch/git_sync do.
+    [Fact]
+    public void The_description_states_the_git_rule_the_policy_enforces()
+    {
+        var description = new ShellTool(new RecordingRunner()).Definition.Description;
+
+        Assert.Contains("add/commit → `git_commit` when held", description, StringComparison.Ordinal);
+        Assert.Contains("other writes need `git_branch`/`git_sync` held", description, StringComparison.Ordinal);
+        Assert.DoesNotContain("write git tool", description, StringComparison.Ordinal);
+    }
 }
