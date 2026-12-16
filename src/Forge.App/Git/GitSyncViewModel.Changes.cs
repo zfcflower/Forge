@@ -285,7 +285,7 @@ internal sealed partial class GitSyncViewModel
                 return GitPrimary.None;
             }
 
-            if (HasRemote && !IsDetached && (!HasUpstream || Ahead > 0))
+            if (HasRemote && !IsDetached && Ahead > 0)
             {
                 return GitPrimary.Push;
             }
@@ -707,7 +707,7 @@ internal sealed partial class GitSyncViewModel
         ShipActions.Add(new ShipActionViewModel(
             "push",
             PushCommand,
-            () => PushCommand.CanExecute(null) && (!HasUpstream || Ahead > 0),
+            () => PushCommand.CanExecute(null) && Ahead > 0,
             () => HasUpstream ? GitStrings.GitDockPush(Ahead) : GitStrings.GitShipPublish,
             () => PushTooltip));
         ShipActions.Add(new ShipActionViewModel(
