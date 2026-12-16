@@ -758,8 +758,9 @@
   <!-- Fonts. These static values are the fallback for a host without an applier (the designer, the bench, most headless
        tests); AppearanceApplier replaces them at runtime with the per-OS chains of AppPreferences. They are deliberately
        the cross-platform agreement rather than one platform's pair: a static value has to resolve to something on every OS,
-       and every family here ships with at least one of them. The app embeds no font of its own. -->
-  <FontFamily x:Key="FontUi">Segoe UI, PingFang SC, Microsoft YaHei, sans-serif</FontFamily>
+       and every family here ships with at least one of them. Neither chain names an explicit CJK family: CJK glyphs come
+       from the system fallback on every host. The app embeds no font of its own. -->
+  <FontFamily x:Key="FontUi">Segoe UI, Helvetica Neue, Noto Sans, DejaVu Sans, sans-serif</FontFamily>
   <FontFamily x:Key="FontMono">Consolas, Cascadia Mono, Menlo, monospace</FontFamily>
 
   <!-- 图标不在这里:全部在 Resources/Icons.axaml(唯一来源 = Fluent System Icons,唯一渲染 = 内置 PathIcon)。 -->
