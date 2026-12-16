@@ -234,9 +234,8 @@ public sealed class AnthropicProvider : HttpChatProvider
             return;
         }
 
-        // No breakpoint on the tool array, for either credential: a breakpoint is a prefix, so the one at the end of the system
-        // blocks already caches the tools, and the official client puts none here either. Dropping it costs nothing and keeps one
-        // cache shape instead of two.
+        // No breakpoint on the tool array: a breakpoint is a prefix, so the one at the end of the system blocks already caches
+        // the tools. Dropping it costs nothing and keeps one cache shape instead of two.
         writer.WriteStartArray("tools");
         foreach (var tool in request.Tools)
         {
@@ -257,10 +256,9 @@ public sealed class AnthropicProvider : HttpChatProvider
         var cacheIndex = request.Cache?.CacheThroughMessageIndex ?? -1;
         // The stable boundary is the end of the managed history: the same bytes in every request of the session, so its
         // breakpoint is what a new turn reads back even though the turn in flight rewrites everything after it. Two message
-        // breakpoints plus the system ones (two under a claimed identity) are exactly Anthropic's limit of four: a fifth is a 400.
+        // breakpoints plus the single system breakpoint are three of Anthropic's limit of four: a fifth is a 400.
         var stableIndex = request.Cache?.StableBoundaryIndex ?? -1;
-        // The policy's own lifetime wins; the claimed-identity shape otherwise uses the hour the official client asks for, which is
-        // also the only way the message breakpoint survives a pause between turns.
+        // The policy's own lifetime wins; the hour is what lets the message breakpoint survive a pause between turns.
         var messageTtl = CacheTtl(request);
 
         writer.WriteStartArray("messages");

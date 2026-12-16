@@ -1013,7 +1013,7 @@ internal sealed class AppComposition : IAsyncDisposable
             promptTemplates,
             idleArchive: () => IdleArchiveSettings.From(preferences.Current));
         composition.Automations = automations;
-        settings.Add(AutomationComposition.Section(automations, projects, sessions, composition.AutomationUi));
+        settings.Add(AutomationComposition.Section(automations, projects, sessions, composition.AutomationUi, id => providers.Catalog.SelectableOutsideRoot(id)));
 
         // The three instrument sections: the click target of each counter in the session strip. They read the composition
         // lazily (on the settings page opening), so they are registered here, still inside the composition root, once the

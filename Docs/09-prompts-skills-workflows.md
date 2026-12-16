@@ -10,7 +10,7 @@
 - **指令优先级写在系统层首条规则里**：用户当前请求（子 Agent 为所领任务，受 `AGENTS.md` 约束）> 项目 `AGENTS.md` > 全局 `AGENTS.md` > 内置规则、技能与工作流。编排块虽追加在 role 层末尾（位置靠后），声明上仍让位于前三者；单条消息的编排 chip 指令是用户请求的一部分。
 - **规范纪律是项目规则，不是全局规则**：`Rules` 不要求“先读 spec”——没建规范的项目不该被它约束；这组规则（读属主 spec、契约变就同步规范化节、spec 不写证据与故事）由技能 `writing-specs` 在项目落下第一份 spec 时写进 `<workspace>/AGENTS.md`，再经上一行那个优先级生效。
 - **`# Artifacts` 段不可覆盖**：`PromptComposer` 在系统层之后固定插入 `BuiltInPrompts.Artifacts`（产物写哪、路径即入口、**回答本身就是文档、长到聊天里读着吃力且持有写工具时落 `reports/`，图与短表留在回复里**、就地更新、只许删自己在 `_work/` 下建的文件、不写临时目录；`_work/<session-id>/` 才是“本次会话的临时文件”，随会话释放，要跨会话复用的东西留在 `_work/` 根本身，两级语义见 forge-io「每个会话有自己的临时目录」），因此替换 `system` 槽位只会换掉身份文本，不会悄悄丢掉产物契约。段内目录名由 `WorkspaceLayout` 常量插值，与 `WorkspaceSeed` 建出的目录同源；这段是固定字节，改它等于一次性清掉所有会话的前缀缓存。
-- 前缀字节稳定才命中提供商缓存：工具定义分三段、顺序固定且同类 Agent 一致——内置固定段按声明顺序（`FileTools.All`：读、写、改、列、找、grep、拷贝、移动、删除，最后才是 `shell`），条件段（`ask_user`/`set_title`/评审/git/spec 等按宿主与会话能力决定）与外部段按名称排序；厂商身份（Claude 的身份块与 billing 块）只在 `AnthropicProvider` 里加，不进 `ComposedPrompt.StablePrefix`，也不进 `PromptFingerprint`。
+- 前缀字节稳定才命中提供商缓存：工具定义分三段、顺序固定且同类 Agent 一致——内置固定段按声明顺序（`FileTools.All`：读、写、改、列、找、grep、拷贝、移动、删除，最后才是 `shell`），条件段（`ask_user`/`set_title`/评审/git/spec 等按宿主与会话能力决定）与外部段按名称排序；头部不含任何按提供商或凭据变化的字节（官方身份块随 Claude 直连伪装一并移除）。
 
 ## 9.2 三类模板（命令 / Agent / 槽位）
 

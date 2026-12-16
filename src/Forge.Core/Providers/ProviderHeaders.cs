@@ -42,8 +42,8 @@ public static class ProviderHeaders
     }
 
     /// <summary>
-    /// The first non-blank value of one response header, trimmed, or null. The rate-limit header families
-    /// (<c>anthropic-ratelimit-*</c> and the generic <c>x-ratelimit-*</c>) both read their numbers this way, so the rule lives
+    /// The first non-blank value of one response header, trimmed, or null. The rate-limit headers
+    /// (<c>x-ratelimit-*</c>) read their numbers this way, so the rule lives
     /// in one place: headers may repeat, these never do, and a blank value means the server said nothing rather than zero.
     /// </summary>
     public static string? ReadFirst(HttpResponseHeaders headers, string name)

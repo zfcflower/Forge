@@ -24,7 +24,6 @@ public static partial class ProviderQuota
         "insufficient_quota",                 // OpenAI: error.code on 429
         "exceeded_current_quota",             // Kimi / Moonshot: exceeded_current_quota_error
         "usage_limit_reached",                // Codex / ChatGPT
-        "usage limit reached",                // Claude subscription ("Claude AI usage limit reached", sent as rate_limit_error)
         "billing_hard_limit_reached",         // OpenAI: organization hard limit
         "credit balance is too low",          // Anthropic: 400 invalid_request_error
         "余额不足",                            // GLM / Zhipu, DeepSeek-CN: insufficient balance
@@ -59,7 +58,7 @@ public static partial class ProviderQuota
     [
         "exceeded your current quota",        // OpenAI and Gemini: error.message, per-minute reused
         "quota exceeded",                     // Gemini / generic OpenAI-compatible
-        "usage limit",                        // Claude subscription / Codex: "usage limit reached"
+        "usage limit",                        // Codex / generic plan wording: "usage limit reached"
         "使用上限",                            // GLM / Zhipu: usage cap reached
     ];
 

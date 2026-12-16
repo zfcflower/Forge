@@ -247,9 +247,8 @@ internal sealed record ProviderDefinition
 
     /// <summary>
     /// The model a fresh definition starts on. Anthropic's listing is newest-first across every family, so "the first id"
-    /// would move a fresh Claude sign-in onto whichever family shipped last; its default is the newest Opus instead, which
-    /// is where both official clients' <c>Default</c> row lands. Every other preset keeps the first id, because that is what
-    /// its seeds and its listing order mean.
+    /// would move a fresh Anthropic sign-in onto whichever family shipped last; its default is the newest Opus instead.
+    /// Every other preset keeps the first id, because that is what its seeds and its listing order mean.
     /// </summary>
     /// <param name="presetId">The preset the definition was built from.</param>
     /// <param name="models">The models the definition starts with, in the order they should be offered.</param>

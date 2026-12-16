@@ -903,6 +903,9 @@
   <data name="automations.settings.error.needSession" feature="automationSettings" xml:space="preserve">
     <value>Pick the session to attach to</value>
   </data>
+  <data name="automations.settings.error.providerRootOnly" feature="automationSettings" xml:space="preserve">
+    <value>Provider "{0}" is an ACP provider and can only be used in a root session</value>
+  </data>
   <data name="automations.settings.error.trigger" feature="automationSettings" xml:space="preserve">
     <value>Trigger {0}: {1}</value>
   </data>

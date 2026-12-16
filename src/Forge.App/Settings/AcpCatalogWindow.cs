@@ -34,6 +34,7 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
     private readonly TextBox dataDirectory = new() { PlaceholderText = ProviderStrings.ProvidersAcpPlaceholderDataDir };
     private readonly CancellationTokenSource closed = new();
     private IReadOnlyList<AcpRegistryEntry> entries = [];
+    private bool disposed;
 
     public AcpCatalogWindow(ProvidersSettingsViewModel page)
     {
@@ -87,6 +88,12 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
     /// <summary>Cancels whatever the dialog started (registry read, install, probe, icon fetch): nothing outlives the window.</summary>
     public void Dispose()
     {
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
         closed.Cancel();
         closed.Dispose();
         GC.SuppressFinalize(this);
@@ -198,7 +205,7 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
             var test = ActionButton(ProviderStrings.ProvidersAcpTestRefresh, () => ProbeAsync(provider));
             Grid.SetColumn(test, 1);
             row.Children.Add(test);
-            var remove = ActionButton(ProviderStrings.ProvidersAcpRemove, () => page.SaveAsync(edited: null, removedId: provider.Id));
+            var remove = ActionButton(ProviderStrings.ProvidersAcpRemove, () => RemoveAsync(provider));
             Grid.SetColumn(remove, 2);
             row.Children.Add(remove);
             providerRows.Children.Add(row);
@@ -304,6 +311,12 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
         {
             Show(ProviderStrings.ProvidersAcpSaveFailed(exception.Message));
         }
+    }
+
+    private async Task RemoveAsync(ConnectedProvider provider)
+    {
+        await page.SaveAsync(edited: null, removedId: provider.Id);
+        await RefreshAsync();
     }
 
     private async Task ProbeAsync(ConnectedProvider provider)

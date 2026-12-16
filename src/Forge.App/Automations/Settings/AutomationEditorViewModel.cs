@@ -16,6 +16,7 @@ internal sealed class AutomationEditorViewModel : NotifyingObject
     private readonly IAutomationEngine engine;
     private readonly AutomationDefinition? original;
     private readonly Func<AutomationTrigger, int, AutomationPreview> preview;
+    private readonly Func<string?, bool>? selectableOutsideRoot;
     private string name;
     private bool enabled;
     private int actionIndex;
@@ -36,13 +37,15 @@ internal sealed class AutomationEditorViewModel : NotifyingObject
         AutomationDefinition? original,
         Func<AutomationTrigger, int, AutomationPreview> preview,
         IReadOnlyList<AutomationProjectChoice> projects,
-        IReadOnlyList<AutomationSessionChoice> sessions)
+        IReadOnlyList<AutomationSessionChoice> sessions,
+        Func<string?, bool>? selectableOutsideRoot = null)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(preview);
         this.engine = engine;
         this.original = original;
         this.preview = preview;
+        this.selectableOutsideRoot = selectableOutsideRoot;
 
         Projects = [.. projects.Where(static p => p.IsRepository)];
         var sessionList = sessions.ToList();
@@ -402,6 +405,13 @@ internal sealed class AutomationEditorViewModel : NotifyingObject
 
         var model = ModelText.Trim();
         var provider = ProviderText.Trim();
+        // An ACP provider only runs inside a root session's channel; a scheduled automation has none (forge-app-settings R8).
+        if (provider.Length > 0 && selectableOutsideRoot is { } selectable && !selectable(provider))
+        {
+            Error = loc.Format(AutomationSettingsStrings.Keys.AutomationsSettingsErrorProviderRootOnly, provider);
+            return null;
+        }
+
         ModelSettings? modelSettings = model.Length == 0
             ? null
             : (original?.Model ?? new ModelSettings(model)) with

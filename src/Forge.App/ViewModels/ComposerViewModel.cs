@@ -311,7 +311,8 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         INotifications? notifications = null,
         string? notificationScope = null,
         AppPreferences? appPreferences = null,
-        Func<string, ModelSettings?>? agentDefaults = null)
+        Func<string, ModelSettings?>? agentDefaults = null,
+        bool allowAcp = true)
     {
         ArgumentNullException.ThrowIfNull(providers);
         ArgumentNullException.ThrowIfNull(apply);
@@ -344,7 +345,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             modelRefresh,
             thinkingLevels,
             automationId: "composer-model",
-            allowAcp: true,
+            allowAcp: allowAcp,
             refreshStarted: () =>
             {
                 skills = null;
@@ -357,16 +358,27 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             });
 
         var defaultProvider = catalog.Default;
+        if (!allowAcp && defaultProvider is not null && !catalog.SelectableOutsideRoot(defaultProvider.Id))
+        {
+            // A non-root composer never starts on an ACP provider (forge-app-settings R8): fall back to the first provider the
+            // shared root-only predicate allows outside a root session.
+            defaultProvider = catalog.Providers.FirstOrDefault(provider => catalog.SelectableOutsideRoot(provider.Id));
+        }
+
         var initialProvider = defaultProvider?.Id ?? string.Empty;
         var initialModel = defaultProvider?.DefaultModel ?? string.Empty;
         var initialEffort = defaultProvider?.Definition.Thinking ?? ThinkingEffort.Off;
         if (defaultProvider is not null && agentDefaults?.Invoke(AgentIds.Main) is { } main && !string.IsNullOrWhiteSpace(main.Model))
         {
-            initialModel = main.Model;
-            initialProvider = main.ProviderId is { Length: > 0 } pinned && catalog.Find(pinned) is not null
+            var mainProvider = main.ProviderId is { Length: > 0 } pinned && catalog.Find(pinned) is not null
                 ? pinned
                 : Picker.ResolveProviderFor(main.Model) ?? initialProvider;
-            initialEffort = main.Thinking;
+            if (allowAcp || catalog.SelectableOutsideRoot(mainProvider))
+            {
+                initialModel = main.Model;
+                initialProvider = mainProvider;
+                initialEffort = main.Thinking;
+            }
         }
 
         Picker.Initialize(initialModel, initialProvider, initialEffort);

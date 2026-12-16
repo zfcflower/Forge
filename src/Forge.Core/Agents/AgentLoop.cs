@@ -227,8 +227,13 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         await ResolveCacheStateAsync(instance, ct).ConfigureAwait(false);
         // The managed history is rebuilt from the session's ledger before the turn's own message joins it: the model reads
         // the fold block plus one entry per finished turn, never the raw exchange of turns that already closed. A session
-        // with no ledger rows (or a host without a ledger) keeps whatever history it already carried.
-        await ReloadManagedAsync(instance, hasInFlightTurn: false, ct).ConfigureAwait(false);
+        // with no ledger rows (or a host without a ledger) keeps whatever history it already carried. A provider-owned turn
+        // (ACP) is not Forge's history to rewrite: the agent owns its context, so the managed reload is closed for it
+        // (forge-core-loop R16).
+        if (!providerOwned)
+        {
+            await ReloadManagedAsync(instance, hasInFlightTurn: false, ct).ConfigureAwait(false);
+        }
         var openingSeq = await PersistAsync(instance, input, null, ct).ConfigureAwait(false);
 
         // The turn's ledger row opens right after the opening user message is persisted: that message's seq is the row's
@@ -2485,17 +2490,18 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         $"'{name}' is only callable inside `run_code`: for built-ins use `(await Tools.CallAsync(new <PascalCase>Request(...))).ValueOrThrow()` (e.g. `web_search` → `WebSearchRequest`); for dynamic tools use `(await Tools.CallAsync(\"{name}\", new {{ ... }})).ValueOrThrow()` with schema from sync `Tools.Describe(\"{name}\")` (no `await`).";
 
     /// <summary>
-    /// Whether a call can change files its arguments do not name: <c>shell</c>, a script whose code reaches a command
-    /// (any mention of `shell` or `bash` in its arguments — covers <c>new ShellRequest(...)</c> and
-    /// <c>CallAsync("shell", ...)</c>), and <c>antigravity</c> — the delegated agent edits and runs
-    /// inside this workspace, and the loop has to look at the tree around the call or the review gate would never see those
-    /// edits. A provider-owned call (another agent's own tool call) is snapshotted by its own runner instead
-    /// (<see cref="RunProviderOwnedAsync"/>). A plain-text check of a script is enough: it decides only whether the working
-    /// tree is looked at, never what counts; a false positive costs one snapshot.
+    /// Whether a call can change files its arguments do not name, judged by call source and name: a provider-owned call
+    /// (<see cref="ToolCallSource.ProviderOwned"/>, another agent's own tool call) enters it by source (forge-core-loop R15),
+    /// as do <c>shell</c>, a script whose code reaches a command (any mention of `shell` or `bash` in its arguments —
+    /// covers <c>new ShellRequest(...)</c> and <c>CallAsync("shell", ...)</c>), and <c>antigravity</c> — the delegated agent
+    /// edits and runs inside this workspace, and the loop has to look at the tree around the call or the review gate would
+    /// never see those edits. A plain-text check of a script is enough: it decides only whether the working tree is looked
+    /// at, never what counts; a false positive costs one snapshot.
     /// </summary>
     private bool MayChangeTree(ToolCall call) =>
         services.WorkingTree is not null
-        && (string.Equals(call.Name, "shell", StringComparison.Ordinal)
+        && (call.Source == ToolCallSource.ProviderOwned
+            || string.Equals(call.Name, "shell", StringComparison.Ordinal)
             || string.Equals(call.Name, ExternalAgentToolNames.Antigravity, StringComparison.Ordinal)
             || (string.Equals(call.Name, ToolRegistry.ScriptToolName, StringComparison.Ordinal)
                 && (call.ArgumentsJson.Contains("shell", StringComparison.OrdinalIgnoreCase)
@@ -2874,7 +2880,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         var call = new ToolCall(block.Id, block.Name, block.ArgumentsJson) { Source = ToolCallSource.ProviderOwned };
         sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
         ToolResult result;
-        var before = services.WorkingTree is null ? null : await SnapshotAsync(instance.WorkingDirectory, ct).ConfigureAwait(false);
+        var before = MayChangeTree(call) ? await SnapshotAsync(instance.WorkingDirectory, ct).ConfigureAwait(false) : null;
         try
         {
             result = bridge is null
@@ -2890,6 +2896,9 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             result = new ToolResult(exception.Message, IsError: true);
         }
 
+        // Danger first, then the harness's own block (the normal path's order): the [changed] footer is not the agent's
+        // payload and must never be escaped along with it.
+        result = Defused(result);
         if (before is not null && await SnapshotAsync(instance.WorkingDirectory, ct).ConfigureAwait(false) is { } after)
         {
             var changed = WorkingTreeDiff.Changed(before, after);
@@ -2897,7 +2906,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             result = WithChangedFiles(result, changed);
         }
 
-        result = Defused(result);
+        result = await SpillAsync(instance, block.Name, result, ct).ConfigureAwait(false);
         sink.Emit(new AgentToolFinished(instance.Id, call, result));
         return new ToolResultBlock(block.Id, result.Blocks, result.IsError);
     }
@@ -3061,7 +3070,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             toolCalls.End(instance.Id, call.Id, callSource);
         }
 
-        result = await SpillAsync(instance, tool, result, ct).ConfigureAwait(false);
+        result = await SpillAsync(instance, tool.Definition.Name, result, ct).ConfigureAwait(false);
         sink.Emit(new AgentToolFinished(instance.Id, call, result));
         return new ToolResultBlock(call.Id, result.Blocks, result.IsError);
     }
@@ -3187,15 +3196,15 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// command changed - is not the tool's output: it is taken off the result first and appended after the preview and its
     /// receipt, so the part of the text that records what actually happened can never be the part a preview cuts.
     /// </summary>
-    private async Task<ToolResult> SpillAsync(AgentInstance instance, ITool tool, ToolResult result, CancellationToken ct)
+    private async Task<ToolResult> SpillAsync(AgentInstance instance, string toolName, ToolResult result, CancellationToken ct)
     {
         var footer = result.Footer;
         if (string.IsNullOrEmpty(footer))
         {
-            return await SpillCoreAsync(instance, tool, result, ct).ConfigureAwait(false);
+            return await SpillCoreAsync(instance, toolName, result, ct).ConfigureAwait(false);
         }
 
-        var spilled = await SpillCoreAsync(instance, tool, result with { Footer = null }, ct).ConfigureAwait(false);
+        var spilled = await SpillCoreAsync(instance, toolName, result with { Footer = null }, ct).ConfigureAwait(false);
         return AppendFooter(spilled, footer);
     }
 
@@ -3242,7 +3251,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         return result with { Blocks = [.. blocks, new TextBlock(footer)] };
     }
 
-    private async Task<ToolResult> SpillCoreAsync(AgentInstance instance, ITool tool, ToolResult result, CancellationToken ct)
+    private async Task<ToolResult> SpillCoreAsync(AgentInstance instance, string toolName, ToolResult result, CancellationToken ct)
     {
         var budget = services.Options.Budget;
         // The budget is the one number: the preview is taken from the same object, so it can never be larger than the answer it
@@ -3252,7 +3261,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // The paged reader returns a single entry/message whole when it alone exceeds its budget, so its own hard cap is also
         // where the loop spills: a threshold the user raised above it must not leave one oversized answer inline, where nothing
         // can page it.
-        var readersCapped = tool.Definition.Name is ReadSessionTool.Name;
+        var readersCapped = toolName is ReadSessionTool.Name;
         if (readersCapped)
         {
             threshold = Math.Min(threshold, ReadSessionTool.MaxOutputChars);
@@ -3267,7 +3276,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // receipt for a receipt. Every other tool - read and grep included - is spilled when it comes back over the budget,
         // because a self-paged tool that overran its budget has a bug and a silently oversized answer is the worst way to
         // find out.
-        if (string.Equals(tool.Definition.Name, ReadArtifactTool.Name, StringComparison.Ordinal))
+        if (string.Equals(toolName, ReadArtifactTool.Name, StringComparison.Ordinal))
         {
             return result;
         }
@@ -3281,7 +3290,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
         var bytes = Encoding.UTF8.GetBytes(text);
         var info = await artifacts
-            .PutAsync(instance.SessionId, string.Concat(tool.Definition.Name, "-", instance.Id), bytes, ct)
+            .PutAsync(instance.SessionId, string.Concat(toolName, "-", instance.Id), bytes, ct)
             .ConfigureAwait(false);
         // Never the whole result: the note below describes a real cut, and a preview that covered everything would store a
         // second copy nobody needs while claiming nothing was left out.

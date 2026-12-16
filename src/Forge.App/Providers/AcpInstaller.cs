@@ -196,31 +196,53 @@ internal sealed class AcpInstaller
             var executable = ResolveExecutable(extracted, target.Command, entry.Id);
             var installDirectory = Path.Combine(AgentsDirectory, SafeSegment(entry.Id), SafeSegment(string.IsNullOrWhiteSpace(entry.Version) ? "0" : entry.Version), SafeSegment(platform));
             Directory.CreateDirectory(Path.GetDirectoryName(installDirectory)!);
-            if (Directory.Exists(installDirectory))
+            var replaced = Path.Combine(staging, "replaced");
+            var movedAside = false;
+            try
             {
-                // An earlier tree for the same version goes aside rather than away first, so the new one replaces it in one
-                // rename (the pattern DependencyInstaller uses for its own target).
-                Directory.Move(installDirectory, Path.Combine(staging, "replaced"));
-            }
+                if (Directory.Exists(installDirectory))
+                {
+                    // An earlier tree for the same version goes aside rather than away first, so the new one replaces it in
+                    // one rename (the pattern DependencyInstaller uses for its own target).
+                    Directory.Move(installDirectory, replaced);
+                    movedAside = true;
+                }
 
-            progress?.Invoke(new AcpInstallProgress("install", 0, null));
-            Directory.Move(extracted, installDirectory);
-            var command = Path.Combine(installDirectory, Path.GetRelativePath(extracted, executable));
-            var marker = new AcpInstallMarker
+                progress?.Invoke(new AcpInstallProgress("install", 0, null));
+                Directory.Move(extracted, installDirectory);
+                var command = Path.Combine(installDirectory, Path.GetRelativePath(extracted, executable));
+                var marker = new AcpInstallMarker
+                {
+                    Id = entry.Id,
+                    Version = entry.Version,
+                    Platform = platform,
+                    Command = command,
+                    Arguments = [.. target.Arguments],
+                    Size = new FileInfo(archive).Length,
+                    Sha256 = target.Sha256,
+                    InstalledAt = DateTimeOffset.UtcNow,
+                };
+                File.WriteAllText(
+                    Path.Combine(installDirectory, "forge-acp.json"),
+                    JsonSerializer.Serialize(marker, AcpInstallJsonContext.Default.AcpInstallMarker));
+                movedAside = false;
+                return new AcpInstallResult(command, target.Arguments, entry.Version);
+            }
+            catch
             {
-                Id = entry.Id,
-                Version = entry.Version,
-                Platform = platform,
-                Command = command,
-                Arguments = [.. target.Arguments],
-                Size = new FileInfo(archive).Length,
-                Sha256 = target.Sha256,
-                InstalledAt = DateTimeOffset.UtcNow,
-            };
-            File.WriteAllText(
-                Path.Combine(installDirectory, "forge-acp.json"),
-                JsonSerializer.Serialize(marker, AcpInstallJsonContext.Default.AcpInstallMarker));
-            return new AcpInstallResult(command, target.Arguments, entry.Version);
+                if (movedAside)
+                {
+                    // A failed replace puts the earlier tree back: nothing half-installed stays reachable and the version it
+                    // promised to leave untouched is still on disk (forge-app-settings R6).
+                    TryDelete(installDirectory);
+                    if (Directory.Exists(replaced))
+                    {
+                        Directory.Move(replaced, installDirectory);
+                    }
+                }
+
+                throw;
+            }
         }
         finally
         {
@@ -336,13 +358,28 @@ internal sealed class AcpInstaller
                 return null;
             }
 
-            var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-            if (bytes.Length == 0 || bytes.Length > MaxIconBytes)
+            // Bounded while streaming: the cap is enforced as bytes arrive rather than after buffering, so an oversized or
+            // mislabelled body is refused before it can grow in memory.
+            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            var buffer = new byte[MaxIconBytes + 1];
+            var read = 0;
+            while (read < buffer.Length)
+            {
+                var chunk = await stream.ReadAsync(buffer.AsMemory(read), ct).ConfigureAwait(false);
+                if (chunk == 0)
+                {
+                    break;
+                }
+
+                read += chunk;
+            }
+
+            if (read == 0 || read > MaxIconBytes)
             {
                 return null;
             }
 
-            await File.WriteAllBytesAsync(path, bytes, ct).ConfigureAwait(false);
+            await File.WriteAllBytesAsync(path, buffer.AsMemory(0, read), ct).ConfigureAwait(false);
             return path;
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException or UnauthorizedAccessException or TaskCanceledException)

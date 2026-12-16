@@ -903,6 +903,9 @@
   <data name="automations.settings.error.needSession" feature="automationSettings" xml:space="preserve">
     <value>请选择要附着的会话</value>
   </data>
+  <data name="automations.settings.error.providerRootOnly" feature="automationSettings" xml:space="preserve">
+    <value>提供商“{0}”是 ACP 供应商,只能在根会话中使用</value>
+  </data>
   <data name="automations.settings.error.trigger" feature="automationSettings" xml:space="preserve">
     <value>触发器 {0}:{1}</value>
   </data>

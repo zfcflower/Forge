@@ -47,7 +47,7 @@ internal static class AcpProbe
             && config.Environment.TryGetValue(ClaudeExecutableVariable, out var local)
             && !string.IsNullOrWhiteSpace(local))
         {
-            var tooOld = CheckClaudeExecutable(local!);
+            var tooOld = await CheckClaudeExecutableAsync(local!, ct).ConfigureAwait(false);
             if (tooOld is not null)
             {
                 return new AcpProbeResult(false, [], [], tooOld, LoginRequired: false);
@@ -100,7 +100,7 @@ internal static class AcpProbe
     /// newer, and an older build is refused with its version and the requirement in the message (forge-acp R10).
     /// Returns null when the executable is acceptable (or its version cannot be read: the adapter's own error then stands).
     /// </summary>
-    internal static string? CheckClaudeExecutable(string path)
+    internal static async Task<string?> CheckClaudeExecutableAsync(string path, CancellationToken ct)
     {
         var resolved = AcpInstaller.LocateOnPath(path) ?? (System.IO.File.Exists(path) ? path : null);
         if (resolved is null)
@@ -126,11 +126,25 @@ internal static class AcpProbe
                 return null;
             }
 
-            var output = process.StandardOutput.ReadToEnd();
-            if (!process.WaitForExit(5000))
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            ct.ThrowIfCancellationRequested();
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            var stdout = ReadCappedAsync(process.StandardOutput, timeout.Token);
+            var stderr = ReadCappedAsync(process.StandardError, timeout.Token);
+            try
             {
+                await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                // A wrapper that will not answer in five seconds is left alone: the adapter reports its own startup error.
+                KillQuietly(process);
                 return null;
             }
+
+            ct.ThrowIfCancellationRequested();
+            var output = await stdout.ConfigureAwait(false);
+            _ = await stderr.ConfigureAwait(false);
 
             var version = ParseVersion(output);
             if (version is not null && version < MinimumClaudeCodeVersion)
@@ -145,6 +159,39 @@ internal static class AcpProbe
         catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {
             return null;
+        }
+    }
+
+    /// <summary>Reads at most a small prefix of a version answer; both pipes are drained so neither can block the child.</summary>
+    private static async Task<string> ReadCappedAsync(StreamReader reader, CancellationToken ct)
+    {
+        const int cap = 4096;
+        var buffer = new char[cap];
+        var read = 0;
+        while (read < cap)
+        {
+            var chunk = await reader.ReadAsync(buffer.AsMemory(read, cap - read), ct).ConfigureAwait(false);
+            if (chunk == 0)
+            {
+                break;
+            }
+
+            read += chunk;
+        }
+
+        return new string(buffer, 0, read);
+    }
+
+    private static void KillQuietly(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            // The version check is already past its five-second budget and its answer is "unknown"; a child that exited on
+            // its own or cannot be killed has nothing left to stop.
         }
     }
 

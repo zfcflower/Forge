@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Xunit;
 using Forge.Abstractions;
 using Forge.Acp;
@@ -65,6 +66,98 @@ public sealed class AcpAppTests : IDisposable
         _ = dataRoot;
     }
 
+    // forge-core-storage/R5: deleting one session's continuation leaves every other session's row alone
+    [Fact]
+    public async Task Deleting_one_provider_session_leaves_the_other_sessions_alone()
+    {
+        await using var store = OpenStore(out _);
+        var ct = TestContext.Current.CancellationToken;
+        var workspace = Path.Combine(root, "ws-delete");
+        var otherWorkspace = Path.Combine(root, "ws-delete-other");
+        var first = await store.CreateAsync(new SessionCreate(workspace, "one"), ct);
+        var second = await store.CreateAsync(new SessionCreate(otherWorkspace, "two"), ct);
+        await store.SaveAsync(new ProviderSession(first.Id, "claude", "agent-1", workspace, "main", null, null, DateTimeOffset.UtcNow), ct);
+        await store.SaveAsync(new ProviderSession(second.Id, "claude", "agent-2", otherWorkspace, "main", null, null, DateTimeOffset.UtcNow), ct);
+
+        await store.DeleteAsync(first.Id, ct);
+
+        Assert.Null(await store.GetAsync(first.Id, ct));
+        Assert.Equal("agent-2", (await store.GetAsync(second.Id, ct))!.AgentSessionId);
+    }
+
+    // forge-core-storage/R5: restoring an archived session (status back to Active) invalidates a continuation row that names it
+    [Fact]
+    public async Task Restoring_a_session_invalidates_its_provider_session()
+    {
+        await using var store = OpenStore(out _);
+        var ct = TestContext.Current.CancellationToken;
+        var workspace = Path.Combine(root, "ws-restore");
+        var created = await store.CreateAsync(new SessionCreate(workspace, "restore"), ct);
+        var state = new ProviderSession(created.Id, "claude", "agent-1", workspace, "main", null, null, DateTimeOffset.UtcNow);
+        await store.SetStatusAsync(created.Id, SessionStatus.Archived, ct);
+        // A row left behind while archived (the debounced write that landed after archiving) must not survive the restore.
+        await store.SaveAsync(state, ct);
+        Assert.NotNull(await store.GetAsync(created.Id, ct));
+
+        await store.SetStatusAsync(created.Id, SessionStatus.Active, ct);
+
+        Assert.Null(await store.GetAsync(created.Id, ct));
+    }
+
+    // forge-core-storage/R5: a database last written at v23 gains provider_sessions at step 24 and round-trips through it
+    [Fact]
+    public async Task A_v23_database_gains_the_provider_sessions_table_and_round_trips()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dataRoot = Path.Combine(root, "db-v23-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dataRoot);
+        SessionInfo created;
+        await using (var store = new SqliteSessionStore(dataRoot))
+        {
+            created = await store.CreateAsync(new SessionCreate(Path.Combine(root, "ws-v23"), "old"), ct);
+        }
+
+        // Rewrite the file the way a build from before v24 left it: no provider_sessions table, user_version 23.
+        SqliteConnection.ClearAllPools();
+        await using (var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder
+            {
+                DataSource = Path.Combine(dataRoot, "forge.db"),
+                Mode = SqliteOpenMode.ReadWrite,
+                Pooling = false,
+            }.ToString()))
+        {
+            await connection.OpenAsync(ct);
+            await using var drop = connection.CreateCommand();
+            drop.CommandText = "DROP TABLE provider_sessions; PRAGMA user_version = 23;";
+            await drop.ExecuteNonQueryAsync(ct);
+        }
+
+        var workspace = Path.Combine(root, "ws-v23");
+        var state = new ProviderSession(created.Id, "claude", "agent-old", workspace, "main", "claude-acp", "2.0", DateTimeOffset.UtcNow);
+        await using (var upgraded = new SqliteSessionStore(dataRoot))
+        {
+            Assert.Null(await upgraded.GetAsync(created.Id, ct));
+            await upgraded.SaveAsync(state, ct);
+            Assert.Equal("agent-old", (await upgraded.GetAsync(created.Id, ct))!.AgentSessionId);
+        }
+
+        SqliteConnection.ClearAllPools();
+        await using (var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder
+            {
+                DataSource = Path.Combine(dataRoot, "forge.db"),
+                Mode = SqliteOpenMode.ReadOnly,
+                Pooling = false,
+            }.ToString()))
+        {
+            await connection.OpenAsync(ct);
+            await using var version = connection.CreateCommand();
+            version.CommandText = "PRAGMA user_version";
+            Assert.Equal(24L, await version.ExecuteScalarAsync(ct));
+        }
+    }
+
     // forge-acp/R4, forge-core-storage/R5: a branch rename invalidates the continuation of the renamed branch
     [Fact]
     public async Task Renaming_a_branch_invalidates_the_provider_session_of_that_branch()
@@ -81,11 +174,24 @@ public sealed class AcpAppTests : IDisposable
             },
             ct);
         await store.SaveAsync(new ProviderSession(created.Id, "claude", "agent-1", worktree, "old-name", null, null, DateTimeOffset.UtcNow), ct);
+        var other = await store.CreateAsync(
+            new SessionCreate(Path.Combine(root, "repo"), "other")
+            {
+                WorktreePath = worktree,
+                Branch = "feature-c",
+                ProjectId = "p",
+                ParentSessionId = created.Id,
+                ChildDriver = "user",
+            },
+            ct);
+        await store.SaveAsync(new ProviderSession(other.Id, "claude", "agent-2", worktree, "feature-c", null, null, DateTimeOffset.UtcNow), ct);
 
         var changed = await store.RenameBranchAsync("p", worktree, "old-name", "new-name", ct);
 
         Assert.True(changed > 0);
         Assert.Null(await store.GetAsync(created.Id, ct));
+        // A session on another branch of the same worktree keeps its continuation: a rename only moves the old branch.
+        Assert.NotNull(await store.GetAsync(other.Id, ct));
     }
 
     // forge-app-settings/R10: a stored claude-subscription entry never connects, is reported as removed and is dropped on save
@@ -134,8 +240,20 @@ public sealed class AcpAppTests : IDisposable
         var catalog = fixture.Create("acp-1", acpFirst: true);
 
         Assert.Equal("http-1", catalog.DefaultModelSettings.ProviderId);
+        Assert.Equal("http-1", catalog.Default?.Id);
         Assert.False(catalog.SelectableOutsideRoot("acp-1"));
         Assert.True(catalog.SelectableOutsideRoot("http-1"));
+    }
+
+    // forge-app-settings/R7, forge-app-settings/R8: with only an unprobed ACP provider there is no default and no default model settings
+    [Fact]
+    public async Task An_unprobed_acp_provider_never_becomes_the_default()
+    {
+        await using var fixture = new AcpCatalogFixture(root);
+        var catalog = fixture.CreateOnlyAcp("acp-1");
+
+        Assert.Null(catalog.Default);
+        Assert.Equal(string.Empty, catalog.DefaultModelSettings.Model);
     }
 
     // forge-app-settings/R9, forge-acp/R8: thinking steps of an ACP model come from the agent's configOptions
@@ -235,32 +353,38 @@ public sealed class AcpAppTests : IDisposable
         Assert.False(File.Exists(Path.Combine(root, "escape.txt")));
     }
 
-    // forge-app-settings/R6: an npx entry downloads nothing and only answers the runner command
+    // forge-app-settings/R6: an npx-style entry downloads nothing and answers the runner command; a missing runner is refused
     [Fact]
-    public async Task An_npx_entry_writes_the_runner_command_without_downloading()
+    public async Task A_runner_entry_answers_the_runner_command_without_downloading_and_a_missing_runner_is_refused()
     {
+        var ct = TestContext.Current.CancellationToken;
         using var http = new HttpClient(new StaticFiles());
         var installer = new AcpInstaller(http, Path.Combine(root, "data-npx"));
+        var runner = Path.Combine(root, "toolchain", OperatingSystem.IsWindows() ? "npx.cmd" : "npx");
+        Directory.CreateDirectory(Path.GetDirectoryName(runner)!);
+        await File.WriteAllTextAsync(runner, "#!/bin/sh\n", ct);
         var entry = new AcpRegistryEntry(
             "copilot",
             "Copilot",
             "d",
             "0.9",
             null,
-            new AcpDistribution(AcpInstallKind.Npx, null, "npx", ["--yes", "@x/copilot"]));
+            new AcpDistribution(AcpInstallKind.Npx, null, runner, ["--yes", "@x/copilot"]));
 
-        if (AcpInstaller.LocateOnPath("npx") is null)
-        {
-            var failure = await Assert.ThrowsAsync<AcpInstallException>(
-                () => installer.InstallAsync(entry, "linux-x64", null, TestContext.Current.CancellationToken));
-            Assert.Contains("npx", failure.Message, StringComparison.Ordinal);
-            return;
-        }
+        var result = await installer.InstallAsync(entry, "linux-x64", null, ct);
 
-        var result = await installer.InstallAsync(entry, "linux-x64", null, TestContext.Current.CancellationToken);
-        Assert.Equal("npx", result.Command);
+        Assert.Equal(runner, result.Command);
         Assert.Equal(["--yes", "@x/copilot"], result.Arguments);
         Assert.Empty(installer.Installed());
+
+        var missing = entry with
+        {
+            Id = "missing-runner",
+            Distribution = new AcpDistribution(AcpInstallKind.Uvx, null, "forge-acp-absent-uvx", ["copilot"]),
+        };
+        var failure = await Assert.ThrowsAsync<AcpInstallException>(() => installer.InstallAsync(missing, "linux-x64", null, ct));
+        Assert.Contains("forge-acp-absent-uvx", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("PATH", failure.Message, StringComparison.Ordinal);
     }
 
     // forge-app-settings/R7: an ACP provider is edited through its own fields (no HTTP URL, key or protocol) and keeps the registry id and version
@@ -372,19 +496,7 @@ public sealed class AcpAppTests : IDisposable
 
         public ProviderCatalog Create(string defaultId, bool acpFirst)
         {
-            var acp = new ProviderDefinition
-            {
-                Id = "acp-1",
-                PresetId = "custom",
-                DisplayName = "ACP agent",
-                Protocol = ProviderProtocol.Acp,
-                BaseUrl = string.Empty,
-                CredentialKind = ProviderCredentialKind.None,
-                Models = [],
-                DefaultModel = string.Empty,
-                Overrides = new Dictionary<string, ModelMetadata>(StringComparer.Ordinal),
-                Acp = new AcpProviderConfig("claude-agent-acp", [], new Dictionary<string, string?>(), null, AcpAgentIds.ClaudeCode, "1.0"),
-            };
+            var acp = AcpDefinition();
             var httpProvider = new ProviderDefinition
             {
                 Id = "http-1",
@@ -400,6 +512,23 @@ public sealed class AcpAppTests : IDisposable
             ProviderDefinition[] definitions = acpFirst ? [acp, httpProvider] : [httpProvider, acp];
             return ProviderCatalog.Create(definitions, defaultId, secrets, new ProviderCredentials(http, secrets));
         }
+
+        public ProviderCatalog CreateOnlyAcp(string defaultId) =>
+            ProviderCatalog.Create([AcpDefinition()], defaultId, secrets, new ProviderCredentials(http, secrets));
+
+        private static ProviderDefinition AcpDefinition() => new()
+        {
+            Id = "acp-1",
+            PresetId = "custom",
+            DisplayName = "ACP agent",
+            Protocol = ProviderProtocol.Acp,
+            BaseUrl = string.Empty,
+            CredentialKind = ProviderCredentialKind.None,
+            Models = [],
+            DefaultModel = string.Empty,
+            Overrides = new Dictionary<string, ModelMetadata>(StringComparer.Ordinal),
+            Acp = new AcpProviderConfig("claude-agent-acp", [], new Dictionary<string, string?>(), null, AcpAgentIds.ClaudeCode, "1.0"),
+        };
 
         public ValueTask DisposeAsync()
         {

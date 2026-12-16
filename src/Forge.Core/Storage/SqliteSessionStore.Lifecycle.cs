@@ -1283,13 +1283,19 @@ public sealed partial class SqliteSessionStore
 
         protected override async ValueTask<int> ExecuteAsync(SqliteConnection connection, SqliteTransaction transaction, SeqAllocator sequences)
         {
+            // A branch rename is a different branch: the ACP continuations of the sessions it renames are invalidated with
+            // it (forge-acp R4 / forge-core-storage R5). The old branch is invalidated before its rows move, so
+            // continuations of other branches in the same worktree keep theirs.
+            await InvalidateBranchProviderSessionsAsync(connection, transaction, projectId, key, oldBranch).ConfigureAwait(false);
+
             int changed;
             await using (var branch = Command(
                 connection,
                 transaction,
-                "UPDATE sessions SET branch = $new WHERE project_id = $project AND occupancy_key = $key AND branch IS NOT $new"))
+                "UPDATE sessions SET branch = $new WHERE project_id = $project AND occupancy_key = $key AND branch = $old"))
             {
                 branch.Parameters.AddWithValue("$new", newBranch);
+                branch.Parameters.AddWithValue("$old", oldBranch);
                 branch.Parameters.AddWithValue("$project", projectId);
                 branch.Parameters.AddWithValue("$key", key);
                 changed = await branch.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
@@ -1303,12 +1309,6 @@ public sealed partial class SqliteSessionStore
             forks.Parameters.AddWithValue("$old", oldBranch);
             forks.Parameters.AddWithValue("$project", projectId);
             var renamed = await forks.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
-
-            // A branch rename is a different branch: every ACP continuation of the renamed branch is invalidated with it.
-            if (changed > 0)
-            {
-                await InvalidateBranchProviderSessionsAsync(connection, transaction, projectId, key, newBranch).ConfigureAwait(false);
-            }
 
             return changed + renamed;
         }

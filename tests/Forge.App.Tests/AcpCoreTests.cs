@@ -129,17 +129,15 @@ public sealed class AcpCoreTests
 
     // forge-acp/R6: the option answered is one the agent offered, preferring allow_once / reject_once
     [Theory]
-    [InlineData(true, "allow_once", true)]
-    [InlineData(false, "reject_once", false)]
-    public void An_allow_answer_picks_allow_once_and_a_deny_picks_reject_once(bool allow, string expectedOption, bool expectAllow)
+    [InlineData(true, "once")]
+    [InlineData(false, "no-once")]
+    public void An_allow_answer_picks_allow_once_and_a_deny_picks_reject_once(bool allow, string expectedOption)
     {
-        _ = expectAllow;
         var parameters = Params("""{"toolCall":{},"options":[{"optionId":"always","kind":"allow_always"},{"optionId":"once","kind":"allow_once"},{"optionId":"no-always","kind":"reject_always"},{"optionId":"no-once","kind":"reject_once"}]}""");
 
         var picked = AcpPermissions.SelectOption(parameters, allow);
 
-        Assert.Equal(allow ? "once" : "no-once", picked);
-        Assert.Contains(expectedOption, allow ? "allow_once" : "reject_once", StringComparison.Ordinal);
+        Assert.Equal(expectedOption, picked);
     }
 
     // forge-acp/R6: an allow with no allow option is cancelled rather than turned into some other option

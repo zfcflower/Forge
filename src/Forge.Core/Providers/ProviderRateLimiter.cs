@@ -40,7 +40,7 @@ public enum RateLimitDecision
 /// </para>
 /// <para>
 /// <b>The wire is the policy.</b> There is nothing to configure: a provider that reports its own limits (<c>x-ratelimit-*</c>,
-/// Anthropic's <c>anthropic-ratelimit-requests-*</c>/<c>-tokens-*</c>, already parsed into <see cref="ProviderThrottle"/>) is
+/// already parsed into <see cref="ProviderThrottle"/>) is
 /// telling us the truth about the account — tier, plan, and what other clients of the same key already spent — and
 /// <see cref="Observe"/> adopts those numbers (ceiling, remaining, reset). A provider that reports nothing is not limited
 /// locally at all: inventing a number would pace traffic the server never asked to have paced.

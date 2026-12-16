@@ -44,7 +44,8 @@ internal sealed class AgentDefaultsRowViewModel : ObservableObject
             composerPreferences,
             preferences,
             keepUnlistedSelection: true,
-            automationId: "agent-model-" + agentId);
+            automationId: "agent-model-" + agentId,
+            allowAcp: string.Equals(agentId, AgentIds.Main, StringComparison.Ordinal));
         Picker.SelectionChanged += OnPickerSelectionChanged;
         Picker.UnsetLabel = inheritedLabel();
         if (this.stored is { } entry)

@@ -135,7 +135,7 @@ internal sealed class SpawnModelResolver(Func<ProviderCatalog> catalog)
         {
             // An ACP provider belongs to the root session that owns its channel: a spawned sub-agent cannot run on an external
             // agent's conversation (forge-app-settings R8), so it is not a candidate here at all.
-            if (provider.Protocol == ProviderProtocol.Acp)
+            if (!live.SelectableOutsideRoot(provider.Id))
             {
                 continue;
             }

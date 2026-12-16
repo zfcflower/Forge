@@ -16,8 +16,8 @@ public sealed record ModelSettings(
 /// <summary>
 /// Prompt-cache placement: where the stable prefix ends, and for how long it should survive. <paramref name="Ttl"/> applies to
 /// every breakpoint of the request — the system blocks and the message — because an hour-long system breakpoint next to a
-/// five-minute message one would just mean the same prefix is written twice. <c>null</c> = the provider's default (an hour for
-/// the claimed Claude shape), <c>"5m"</c> = ask for the short-lived default, <c>"1h"</c> = the hour.
+/// five-minute message one would just mean the same prefix is written twice. <c>null</c> = the provider's default (an hour
+/// for Anthropic's extended cache lifetime), <c>"5m"</c> = ask for the short-lived default, <c>"1h"</c> = the hour.
 /// </summary>
 public sealed record CacheHint(
     bool CacheSystemAndTools,
@@ -186,8 +186,8 @@ public sealed record ProviderRateLimit(
 }
 
 /// <summary>
-/// A rate limit with a minute-scale horizon, as reported by <c>anthropic-ratelimit-requests-*</c> and
-/// <c>anthropic-ratelimit-tokens-*</c>: how many requests and tokens the current period still allows. All fields are optional
+/// A rate limit with a minute-scale horizon, as reported by the generic <c>x-ratelimit-*</c> headers: how many requests
+/// and tokens the current period still allows. All fields are optional
 /// because a response may report only one of them.
 /// </summary>
 public sealed record ProviderThrottle(

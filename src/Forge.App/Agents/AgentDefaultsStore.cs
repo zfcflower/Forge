@@ -240,9 +240,9 @@ internal sealed class AgentDefaultsStore
         // only the root kind (main) may resolve to one; every other kind skips it.
         var isRootKind = string.Equals(agentId, AgentIds.Main, StringComparison.Ordinal);
         ConnectedProvider? Eligible(ConnectedProvider? candidate) =>
-            candidate is not null && (isRootKind || candidate.Protocol != ProviderProtocol.Acp) ? candidate : null;
+            candidate is not null && (isRootKind || catalog.SelectableOutsideRoot(candidate.Id)) ? candidate : null;
         ConnectedProvider? FirstEligible() =>
-            catalog.Providers.FirstOrDefault(provider => isRootKind || provider.Protocol != ProviderProtocol.Acp);
+            catalog.Providers.FirstOrDefault(provider => isRootKind || catalog.SelectableOutsideRoot(provider.Id));
         var target = entry is null
             ? FirstEligible()
             : Eligible(catalog.Find(entry.ProviderId)) ?? Eligible(catalog.Default) ?? FirstEligible();
