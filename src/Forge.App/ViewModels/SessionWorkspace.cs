@@ -658,16 +658,17 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     /// <summary>
     /// The trailing line one request carries: the naming nudge while the session that request belongs to still has its
-    /// naming window open, plus a line when another session is running in the same worktree. Each view answers for its own
-    /// instance only - the root tab for the root, an agent-session tab for its own child - so neither decides what the other's
-    /// requests say. The naming cap keeps an ignoring model from being asked on every request of that turn.
+    /// naming window open, plus a line when another session is running in the same worktree. A view answers for its own
+    /// instance only - the root tab for the root, an agent-session tab for its own child; a model-spawned child's naming
+    /// line comes from the runtime itself (it has no tab), and no view adds the shared-worktree line to a child's request.
+    /// The naming cap keeps an ignoring model from being asked on every request of that turn.
     /// </summary>
     private string? DynamicContext(string agentId)
     {
         var naming = NamingNudge(agentId);
 
-        // Only this view's own turn answers: a model-spawned child shares the worktree through its parent, and repeating the
-        // line on every Reviewer/Scout request would only add noise to a read-only run.
+        // Only this view's own turn answers the shared-worktree line: a model-spawned child shares the worktree through its
+        // parent, and repeating the line on every Reviewer/Scout request would only add noise to a read-only run.
         var own = agentSession is null
             ? string.Equals(agentId, "root", StringComparison.Ordinal)
             : string.Equals(agentId, Volatile.Read(ref agentAgentId), StringComparison.Ordinal);
@@ -813,8 +814,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         // The suffix is per instance: the root tab answers for the root, an agent-session tab for its own child - the naming
-        // line, which is why a child can name itself. A sub-agent is answered by neither, so its requests never carry another
-        // session's line. It rides one request only and never enters the cached prefix.
+        // line, which is why a child can name itself. A model-spawned child is answered by the runtime's own fallback (its
+        // first-run window), so its requests never carry another session's line. It rides one request only and never enters
+        // the cached prefix.
         runtime.SetDynamicContext(this, DynamicContext);
         // The write finishes on a store thread and the model's own call runs on the agent's: the tab, the tree and the @
         // popup this lands in are all UI-owned collections.

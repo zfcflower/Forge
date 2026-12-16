@@ -66,9 +66,11 @@ public sealed class ChangesStateRestoreTests : IDisposable
     [Fact]
     public async Task The_base_and_the_range_come_back_in_the_worktree_they_were_left_in()
     {
+        // An uncommitted file makes the untouched default 「未提交改动」: the scope in the saved state is what puts 「全部改动」 back.
+        File.WriteAllText(Path.Combine(repo, "b.txt"), "new");
         ui.Entries[ChangesStateStore.KeyOf(repo)] = (
             ChangesState.CurrentVersion,
-            "{\"version\":1,\"base\":\"refs/heads/main\",\"scope\":\"all\"}");
+            "{\"version\":2,\"base\":\"refs/heads/main\",\"scope\":\"all\"}");
 
         using var review = NewReview();
         var restored = new TaskCompletionSource();
@@ -96,7 +98,8 @@ public sealed class ChangesStateRestoreTests : IDisposable
         Assert.Equal(ChangeScope.All, review.SelectedScope);
         Assert.Equal("refs/heads/main", review.SelectedBranch?.RefName);
 
-        // The scope the restore selected reads its files off the base that came back with it.
+        // The scope the restore selected reads its files off the base that came back with it: the committed change only —
+        // the uncommitted b.txt belongs to 「未提交改动」, which is what the panel would have shown without the state.
         var loaded = new TaskCompletionSource();
         void OnFiles(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
         {
@@ -123,13 +126,14 @@ public sealed class ChangesStateRestoreTests : IDisposable
     [Fact]
     public void A_saved_state_only_fills_an_untouched_document()
     {
-        // Nothing chosen: the state may fill the panel in.
+        // Nothing chosen: the state may fill the panel in, whichever of the two defaults the tree put the document on.
         Assert.True(ChangesViewModel.MayApplyState(readerMoved: false, ChangeScope.Uncommitted, commit: null));
+        Assert.True(ChangesViewModel.MayApplyState(readerMoved: false, ChangeScope.All, commit: null));
 
         // A range, a commit or a base the reader picked while the state was being read is theirs to keep - each of the three
         // alone is enough to refuse.
         Assert.False(ChangesViewModel.MayApplyState(readerMoved: true, ChangeScope.Uncommitted, commit: null));
-        Assert.False(ChangesViewModel.MayApplyState(readerMoved: false, ChangeScope.All, commit: null));
+        Assert.False(ChangesViewModel.MayApplyState(readerMoved: true, ChangeScope.All, commit: null));
 
         var chosen = new CommitChoiceViewModel(
             new GitCommitInfo("abc1234", "abc1234", "two", DateTimeOffset.UnixEpoch, []),
@@ -143,14 +147,15 @@ public sealed class ChangesStateRestoreTests : IDisposable
     {
         ui.Entries[ChangesStateStore.KeyOf(repo)] = (
             ChangesState.CurrentVersion,
-            "{\"version\":1,\"scope\":\"turn\",\"turnSession\":\"another-session\",\"turn\":3}");
+            "{\"version\":2,\"scope\":\"turn\",\"turnSession\":\"another-session\",\"turn\":3}");
 
         using var review = NewReview();
         review.Attach(new PanelContext("session", repo, null));
         await review.LoadAsync(TestContext.Current.CancellationToken);
 
-        // A turn number belongs to a session: another session's turn is not a range this document can show.
-        Assert.Equal(ChangeScope.Uncommitted, review.SelectedScope);
+        // A turn number belongs to a session: another session's turn is not a range this document can show, so the panel
+        // stays on its own default — the branch's committed changes across a clean tree.
+        Assert.Equal(ChangeScope.All, review.SelectedScope);
     }
 
     // forge-app-ui/R11
@@ -162,11 +167,11 @@ public sealed class ChangesStateRestoreTests : IDisposable
         await review.LoadAsync(TestContext.Current.CancellationToken);
 
         var saved = ui.NextWrite();
-        review.AllChangesCommand.Execute(null);
+        review.UncommittedCommand.Execute(null);
         var written = await Bounded(saved);
 
         Assert.Equal(ChangesStateStore.KeyOf(repo), written.Key);
-        Assert.Equal(ChangesState.ScopeAll, written.State?.Scope);
+        Assert.Equal(ChangesState.ScopeUncommitted, written.State?.Scope);
     }
 
     /// <summary>A <c>ui_state</c> table held in memory, one entry per key, with a signal for what gets written.</summary>

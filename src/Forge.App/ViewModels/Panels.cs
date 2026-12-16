@@ -1299,6 +1299,13 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
     private readonly RangeObservableCollection<FileDiffViewModel> files = [];
     private PanelContext context = PanelContext.Empty;
     private ChangeScope scope = ChangeScope.Uncommitted;
+
+    /// <summary>
+    /// True once the range is the reader's own: picked in the panel or restored from a worktree's saved state. While it
+    /// is false the panel follows <see cref="DefaultScope"/> — uncommitted changes while there are any, the branch's
+    /// committed changes against the compare base once the tree is clean — so a commit does not empty the list.
+    /// </summary>
+    private bool scopeChosen;
     private TurnChoiceViewModel? selectedTurn;
     private FileDiffViewModel? selectedFile;
     private bool isLoading;
@@ -1536,9 +1543,22 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
             var ignoringWhitespace = ignoreWhitespace;
             var turn = selectedTurn;
             var branch = picker.SelectedBranch;
-            var uncommitted = scopeSnapshot == ChangeScope.Uncommitted
-                ? precomputed ?? await ReadUncommittedAsync(workingDirectory, null, source.Token).ConfigureAwait(true)
+            var readsUncommitted = scopeSnapshot == ChangeScope.Uncommitted || !scopeChosen;
+            var uncommitted = readsUncommitted
+                ? precomputed ?? await ReadUncommittedAsync(workingDirectory, null, source.Token, branch?.RefName).ConfigureAwait(true)
                 : null;
+            if (!scopeChosen)
+            {
+                // The panel's own default: what is uncommitted while there is anything, the branch's committed changes
+                // against the base once the tree is clean. Not a reader choice, so it is not saved and does not fence.
+                var fallback = DefaultScope(uncommitted is { ChangedCount: > 0 }, branch is not null);
+                if (fallback != scopeSnapshot)
+                {
+                    ApplyDefaultScope(fallback);
+                    scopeSnapshot = fallback;
+                }
+            }
+
             var built = await Task.Run(
                     () => BuildRowsAsync(workingDirectory, scopeSnapshot, turn, branch, uncommitted, ignoringWhitespace, source.Token),
                     source.Token)
@@ -1553,9 +1573,9 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
             diffSource = built.Source;
             files.ReplaceAll(built.Files);
             OnFilesReplaced(built.RepositoryRoot, scopeSnapshot is ChangeScope.Uncommitted or ChangeScope.All);
-            if (scopeSnapshot == ChangeScope.Uncommitted)
+            if (uncommitted is not null)
             {
-                Volatile.Write(ref uncommittedFingerprint, uncommitted?.Fingerprint);
+                Volatile.Write(ref uncommittedFingerprint, uncommitted.Fingerprint);
             }
 
             var nextMessage = built.Message.IsEmpty

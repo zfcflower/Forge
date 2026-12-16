@@ -7,9 +7,9 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// Root and user-driven sessions hold <c>set_title</c> and rename cleanly live and after restart, while model-spawned
-/// background sub-agents drop <c>set_title</c> and use their default kind/task label. Explicitly set child names still
-/// flow through the snapshot, breadcrumb, tree row and finished menu.
+/// Every agent names itself - root, user-driven session and model-spawned child alike hold <c>set_title</c>, and the name
+/// it writes moves the tab, the breadcrumb, the tree row and the finished menu. Only <c>ask_user</c> stays off a
+/// model-spawned child's tool surface.
 /// </summary>
 public sealed class SubAgentNamingTests
 {
@@ -33,12 +33,13 @@ public sealed class SubAgentNamingTests
     }
 
     [Fact]
-    public void Root_and_user_sessions_hold_set_title_while_model_spawned_children_drop_it()
+    public void Every_agent_holds_set_title_even_when_its_definition_names_its_tools()
     {
         var registry = new ToolRegistry(
         [
             new SetTitleTool((_, _, _) => ValueTask.FromResult<string?>(null)),
             new NamedTool("read"),
+            new NamedTool("ask_user"),
         ]);
 
         var root = registry.Select(toolNames: null, canSpawn: true, subAgentTools: []);
@@ -48,12 +49,14 @@ public sealed class SubAgentNamingTests
         var childExplicit = registry.Select(toolNames: ["read", "set_title"], canSpawn: true, subAgentTools: [], isRoot: false, userSession: false);
         var leaf = registry.Select(toolNames: ["read", "set_title"], canSpawn: false, subAgentTools: [], isRoot: false, userSession: false, leaf: true);
 
-        Assert.Equal(["read", "set_title"], Names(root));
+        // A definition's list narrows the work, never the name the agent reports under: set_title is allow-list-proof for
+        // every agent, leaf included, while ask_user still needs someone in front of the window.
+        Assert.Equal(["ask_user", "read", "set_title"], Names(root));
         Assert.Equal(["read", "set_title"], Names(rootListed));
-        Assert.Equal(["read", "set_title"], Names(userSession));
-        Assert.Equal(["read"], Names(childAll));
-        Assert.Equal(["read"], Names(childExplicit));
-        Assert.Equal(["read"], Names(leaf));
+        Assert.Equal(["ask_user", "read", "set_title"], Names(userSession));
+        Assert.Equal(["read", "set_title"], Names(childAll));
+        Assert.Equal(["read", "set_title"], Names(childExplicit));
+        Assert.Equal(["read", "set_title"], Names(leaf));
     }
 
     private static IReadOnlyList<string> Names(ToolRegistry registry) =>

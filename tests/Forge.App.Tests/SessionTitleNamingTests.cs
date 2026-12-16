@@ -155,7 +155,7 @@ public sealed class SessionTitleNamingTests : IDisposable
     }
 
     [Fact]
-    public async Task The_naming_line_rides_two_requests_of_its_turn_and_skips_model_spawned_children()
+    public async Task The_naming_line_rides_two_requests_of_its_turn_and_a_childs_only_on_its_first_run()
     {
         Directory.CreateDirectory(directory);
         var (store, runtime, provider) = await Session(
@@ -178,13 +178,49 @@ public sealed class SessionTitleNamingTests : IDisposable
         Assert.Null(provider.SubAgentSuffix);
         Assert.Null(runtime.DynamicContext("worker-1"));
 
-        // A model-spawned child never holds set_title and never opens a naming window.
-        var started = new AgentSubAgentStarted("root", "worker-1", "Worker", "task", "child-model", "child-session", DateTimeOffset.UnixEpoch);
-        runtime.TrackSubAgent(started);
+        // A model-spawned child whose first run starts (Core read LastSeqAsync == 0 before this event, carried as FirstTurn)
+        // gets the same cue, capped at two requests, and the window closes with the run.
+        runtime.TrackSubAgent(new AgentSubAgentStarted(
+            "root", "worker-1", "Worker", "task", "child-model", "child-session", DateTimeOffset.UnixEpoch, FirstTurn: true));
+        Assert.True(runtime.CanNameSession("child-session"));
+        Assert.Contains("Session title: this chat is still unnamed", runtime.DynamicContext("worker-1"), StringComparison.Ordinal);
+        Assert.Contains("Session title: this chat is still unnamed", runtime.DynamicContext("worker-1"), StringComparison.Ordinal);
+        Assert.Null(runtime.DynamicContext("worker-1"));
+        runtime.TrackSubAgent(new AgentSubAgentFinished("worker-1", SubAgentStatus.Completed, TokenUsage.Empty, TimeSpan.FromSeconds(1), Error: null, DateTimeOffset.UnixEpoch));
+        Assert.False(runtime.CanNameSession("child-session"));
         Assert.Null(runtime.DynamicContext("worker-1"));
 
-        runtime.TrackSubAgent(new AgentSubAgentFinished("worker-1", SubAgentStatus.Completed, TokenUsage.Empty, TimeSpan.FromSeconds(1), Error: null, DateTimeOffset.UnixEpoch));
-        Assert.Null(runtime.DynamicContext("worker-1"));
+        // A reused child's later run (its session already holds messages) opens no window, so its set_title is refused.
+        runtime.TrackSubAgent(new AgentSubAgentStarted(
+            "root", "worker-2", "Worker", "task", "child-model", "reused-session", DateTimeOffset.UnixEpoch, FirstTurn: false));
+        Assert.False(runtime.CanNameSession("reused-session"));
+        Assert.Null(runtime.DynamicContext("worker-2"));
+    }
+
+    [Fact]
+    public async Task A_model_spawned_child_names_itself_in_its_first_run_and_its_kind_follows_the_name()
+    {
+        Directory.CreateDirectory(directory);
+        var (store, runtime, provider) = await Session(
+            new Script("set_title", """{"title":"梳理登录跳转"}"""),
+            new Script());
+        using var http = new HttpClient();
+        _ = Tab(store, runtime, http);
+        var named = new List<string>();
+        runtime.TitleNamed += (sessionId, title, source) => named.Add(sessionId + ":" + source + ":" + title);
+
+        var outcome = await runtime.SpawnChildAsync("Worker", "看看登录跳转", _ => { }, CancellationToken.None);
+
+        Assert.False(outcome.IsError, outcome.Text);
+        // The naming line rode the child's own first request, and the store took the model's name with its kind after it.
+        Assert.Contains("Session title: this chat is still unnamed", Suffix(provider.Captured[0]), StringComparison.Ordinal);
+        Assert.Contains("Chat title set to \"梳理登录跳转 · Worker\".", Results(provider.Captured[1]), StringComparison.Ordinal);
+        var row = await store.GetSessionAsync(outcome.ChildSessionId, CancellationToken.None);
+        Assert.NotNull(row);
+        Assert.Equal("梳理登录跳转 · Worker", row.Title);
+        Assert.Equal(SessionTitleSource.Agent, row.TitleSource);
+        Assert.Equal("Worker", row.AgentKind);
+        Assert.Equal([$"{outcome.ChildSessionId}:agent:梳理登录跳转 · Worker"], named);
     }
 
     [Fact]
@@ -384,6 +420,17 @@ public sealed class SessionTitleNamingTests : IDisposable
     /// <summary>The trailing dynamic suffix of a request - the last user message, which is where the naming line rides.</summary>
     private static string Suffix(IReadOnlyList<ChatMessage> messages) =>
         messages[^1].Content.OfType<TextBlock>().Aggregate(string.Empty, (text, block) => text + block.Text);
+
+    /// <summary>Every tool result the request carries, which is where the model reads set_title's own answer.</summary>
+    private static string Results(IReadOnlyList<ChatMessage> messages) =>
+        string.Join(
+            '\n',
+            messages
+                .SelectMany(message => message.Content)
+                .OfType<ToolResultBlock>()
+                .SelectMany(result => result.Blocks)
+                .OfType<TextBlock>()
+                .Select(block => block.Text));
 
     private sealed record Script(string? CallName = null, string? ArgumentsJson = null);
 

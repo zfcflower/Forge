@@ -109,7 +109,8 @@ public sealed class ToolRegistry : IToolRegistry
     /// has to find ranges it was not handed. <c>ask_user</c> follows the same set as
     /// <c>message_session</c>: the root and the sessions the user drives hold it (someone is there to answer), and a model-spawned
     /// child does not - nobody is in front of the window, so its blocker belongs in the report to its caller. <c>set_title</c> is
-    /// the exception on that side: every agent names itself, and the tool is allow-list-proof for that reason. A session the user drives
+    /// the exception on that side: every agent names itself - root, user-driven session and model-spawned child alike - so it is
+    /// allow-list-proof like the retrieval pointers. A session the user drives
     /// (<paramref name="userSession"/>) also keeps <c>todo</c> and <c>git_commit</c>: the checklist is how the work
     /// is shown to them, and its work is its own to commit. The root holds <c>git_commit</c> too,
     /// and only over the paths its own turns changed, so a session without a checklist can still land its work; a model-spawned
@@ -136,7 +137,7 @@ public sealed class ToolRegistry : IToolRegistry
                     && (canSpawn || !IsSubAgentTool(tool, subAgentTools))
                     && (isRoot || !IsExtensionTool(tool.Definition.Name))
                     && (canMessage || !IsSessionMessageTool(tool.Definition.Name))
-                    && (isRoot || userSession || !IsConversationTool(tool.Definition.Name))
+                    && (isRoot || userSession || !IsAskUserTool(tool.Definition.Name))
                     && (isRoot || userSession || !IsCommitTool(tool.Definition.Name)))
                 {
                     selected.Add(tool);
@@ -161,6 +162,10 @@ public sealed class ToolRegistry : IToolRegistry
             }
 
             allowed.UnionWith(retrieval);
+            // Every agent names itself: like the retrieval tools this one is allow-list-proof. A child's own label for what it is
+            // doing is what its tab, its tree row and the finished menu read, so a definition's list narrows the work and never
+            // the name it reports under.
+            allowed.Add(SetTitleTool.Name);
             if (leaf)
             {
                 // An allow-list may name a search tool; a leaf does not get it either way. The rule is about the tree's shape, not
@@ -175,9 +180,9 @@ public sealed class ToolRegistry : IToolRegistry
             if (isRoot)
             {
                 // The root commits through the same tool, over its own turns' paths; it holds no checklist of its own to ride
-                // with it, and names its own conversation tab through `set_title`. Like the retrieval tools these are allow-list-proof.
+                // with it. Like the retrieval tools this is allow-list-proof: the root is always the session in front of the
+                // user with a worktree to commit into, so a list that names other tools narrows the work, not the commit.
                 allowed.Add(GitToolNames.Commit);
-                allowed.Add(SetTitleTool.Name);
             }
 
             foreach (var tool in Tools)
@@ -186,7 +191,7 @@ public sealed class ToolRegistry : IToolRegistry
                 if (allowed.Contains(name) && (canSpawn || !IsSubAgentTool(tool, subAgentTools))
                     && (isRoot || !IsExtensionTool(name))
                     && (canMessage || !IsSessionMessageTool(name))
-                    && (isRoot || userSession || !IsConversationTool(name))
+                    && (isRoot || userSession || !IsAskUserTool(name))
                     && (isRoot || userSession || !IsCommitTool(name)))
                 {
                     selected.Add(tool);
@@ -271,7 +276,6 @@ public sealed class ToolRegistry : IToolRegistry
     [
         AskUserTool.Name,
         TodoTool.Name,
-        SetTitleTool.Name,
         GitToolNames.Commit,
         ReviewCommentsToolName,
         ReviewCommentResolveToolName,
@@ -279,11 +283,11 @@ public sealed class ToolRegistry : IToolRegistry
 
     /// <summary>
     /// Tools only the holders of a user-facing conversation may be offered, allow-list included: <c>ask_user</c> blocks its turn
-    /// until a person answers, and <c>set_title</c> names a user tab; a short-lived model-spawned child has nobody in front of
-    /// the window and keeps its kind/task label without spending a tool call or dynamic naming nudge.
+    /// until a person answers, and a model-spawned child has nobody in front of the window - it reports the blocker to its caller
+    /// instead. <c>set_title</c> is not here: every agent names itself, through the window its own first turn opens.
     /// </summary>
-    private static bool IsConversationTool(string name) =>
-        name is AskUserTool.Name or SetTitleTool.Name;
+    private static bool IsAskUserTool(string name) =>
+        string.Equals(name, AskUserTool.Name, StringComparison.Ordinal);
 
     /// <summary>
     /// <c>git_commit</c> commits only the calling session's own turns' paths, so it belongs to the sessions that own their work:

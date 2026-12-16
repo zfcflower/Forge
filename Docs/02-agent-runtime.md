@@ -40,7 +40,7 @@
 | | `goto_definition` | 只读 | 这个位置上的符号定义在哪 |
 | | `find_references` | 只读 | 谁在用它、改动的影响面，请求带 `includeDeclaration` 所以含声明与使用，按路径与行号数值排序（协议不标哪条是声明，答案不声称) |
 | 会话 | `todo` | 读/写按参数 | 6 种操作：`list`/`add`/`update`/`remove`/`promote`/`plan_summary_get`；写操作先确认条目属于本会话；计划摘要随 `add`/`update` 的 `planSummary` 写入 |
-| | `set_title` | 写 | 仅在会话首轮可命名；用户改名永久优先，只写 `sessions.title_source`，不动分支与目录 |
+| | `set_title` | 写 | 仅在会话首轮可命名；有 Agent 种类的会话（Agent 会话、子 Agent）名字后附 ` · <种类>`；用户改名永久优先，只写 `sessions.title_source`，不动分支与目录 |
 | | `ask_user` | 只读 | 仅在宿主提供问题处理器时注册；问题卡（关于/选项/自由文本/选项补充）；支持多选 min/max |
 | | `skill` | 只读 | 按名返回 `SKILL.md` 全文（没有私有截断；超内联预算由循环转存 artifact）；名字只在本会话发现的四个技能根里解析 |
 | Agent | `spawn_agent` | 只读 | 派生内置 Scout/Worker/Plan/Reviewer 或用户 Agent；`<kind>-<n>` 登记；深度上限 2；没有 `tools` 列表的用户 Agent 会被拒绝派生（返回错误并引导模型问用户选角色）；不能关闭子 Agent 时用它停；可选 `model`/`provider`/`thinking` 只作用于这一次派生（`models` 给确切 id，多命中列候选绝不猜），不写设置，与 `resumeId` 互斥（Reviewer 同样可用，见 2.7）；不带覆盖时种类当次用的模型/推理强度在每次 spawn 现读设置页当前值；**一律立即返回「已启动、尚无报告」并让子 Agent 在后台继续跑**，父回合不再被堵住（同一个回合里可以继续 spawn 或干别的，回合结束后用户也能给它新任务），子 Agent 结束时以回执消息回到父会话（父在跑回合就折进那一轮：下一批工具边界读到，或回合收尾前补的一轮里读到；父空闲就把回执当成下一轮的任务立刻跑起来——代码与 SPEC 都是这条；模型派生的子 Agent 没有标签，回报直接进它自己的实例；没有 App 接缝时父实例内存与 store 照写）；后台子 run 不链在发起它的那次调用/回合上，只能由 `subagent_stop` 或父会话的停止（按调度器的登记表停，不看可能还没刷新的子 Agent 行）结束，状态行带真实停止原因；传 `kind: "Reviewer"` 不裸派只读子 Agent，而是走评审管线：带 `review.stepId` 评该步骤（启动前绑工作树指纹，步骤门禁只认它），不带 `review` 评分支（任务文本作意图）；`review` 还接受 `base`/`paths`/`focus`，`stepId` 与 `base` 互斥；宿主没有评审管线时该调用以解释性错误拒绝（契约见 `forge-core-sessions` R8） |
