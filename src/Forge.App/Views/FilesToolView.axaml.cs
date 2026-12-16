@@ -16,6 +16,7 @@ namespace Forge.App.Views;
 public partial class FilesToolView : UserControl
 {
     private FilesPanelViewModel? subscribed;
+    private bool attached;
 
     public FilesToolView()
     {
@@ -217,15 +218,40 @@ public partial class FilesToolView : UserControl
     private void OnRevealRequested(ChangedTreeNodeViewModel row) =>
         Dispatcher.UIThread.Post(() => ChangedDiffList.ScrollIntoView(row), DispatcherPriority.Background);
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        attached = true;
+        Bind(DataContext as FilesPanelViewModel);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        attached = false;
+        Bind(null);
+        base.OnDetachedFromVisualTree(e);
+    }
+
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
+        Bind(attached ? DataContext as FilesPanelViewModel : null);
+    }
+
+    /// <summary>Follows the panel only while this view is on the tree: a replaced view must not stay reachable through the long-lived panel.</summary>
+    private void Bind(FilesPanelViewModel? next)
+    {
+        if (ReferenceEquals(subscribed, next))
+        {
+            return;
+        }
+
         if (subscribed is not null)
         {
             subscribed.RevealRequested -= OnRevealRequested;
         }
 
-        subscribed = DataContext as FilesPanelViewModel;
+        subscribed = next;
         if (subscribed is not null)
         {
             subscribed.RevealRequested += OnRevealRequested;

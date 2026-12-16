@@ -144,7 +144,7 @@
       <TextBlock x:Name="ReviewStatus" Margin="12,6" Classes="caption" TextWrapping="Wrap" IsVisible="False"
                  Foreground="{DynamicResource TextMutedBrush}" AutomationProperties.AutomationId="file-review-status" />
     </StackPanel>
-    <Grid Grid.Row="2">
+    <Grid x:Name="BodyGrid" Grid.Row="2">
       <ae:TextEditor x:Name="Editor" ShowLineNumbers="True" WordWrap="{Binding WrapLines}"
                      FontFamily="{DynamicResource FontMono}" FontSize="{DynamicResource FontSizeCode}"
                      Background="{DynamicResource CardBackgroundBrush}" Foreground="{DynamicResource TextPrimaryBrush}"
@@ -155,7 +155,7 @@
         <!-- The right-click menu and the toolbar ellipsis are built in code (one builder, two hosts): an
              Avalonia ContextMenu can only be opened on the control it is attached to, so the toolbar cannot reuse it. -->
       </ae:TextEditor>
-      <ScrollViewer IsVisible="{Binding IsMarkdownPreview}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+      <ScrollViewer x:Name="MarkdownPreview" IsVisible="{Binding IsMarkdownPreview}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                     AutomationProperties.AutomationId="file-markdown-preview">
         <vw:MarkdownTextView Margin="16,12" Text="{Binding MarkdownText}" />
       </ScrollViewer>
