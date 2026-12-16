@@ -64,7 +64,9 @@ public sealed class GhCli
     /// <summary>The executable looked up on PATH when no path is configured.</summary>
     public const string DefaultExecutable = "gh";
     private const int ErrorCaptureCharacters = 64 * 1024;
-    private const int ByteBufferSize = 16 * 1024;
+    // One below 16 KiB: UTF8Encoding.GetMaxCharCount adds one, and 16385 chars would rent the 32K-char ArrayPool bucket
+    // instead of the 16K one.
+    private const int ByteBufferSize = (16 * 1024) - 1;
     private const int MaxCaptureCeiling = 256 * 1024 * 1024;
     private const int MaxStatusCharacters = 500;
     private const string DefaultRemoteName = "origin";

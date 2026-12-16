@@ -10,14 +10,15 @@ namespace Forge.Abstractions.Logging;
 /// line in order. Lines that differ in any character (a session id, a path), or that carry a different exception, are
 /// distinct and are all kept.</para>
 /// </summary>
-internal sealed class DeduplicatingLoggerFactory(ILoggerFactory inner, TimeSpan window) : ILoggerFactory
+internal sealed class DeduplicatingLoggerFactory(ILoggerFactory inner, TimeSpan window, TimeProvider time) : ILoggerFactory
 {
     private const int MaxKeys = 512;
 
     private readonly Lock gate = new();
     private readonly Dictionary<Key, Counted> seen = [];
     private readonly Dictionary<string, ILogger> loggers = new(StringComparer.Ordinal);
-    private readonly long windowMilliseconds = (long)window.TotalMilliseconds;
+    private readonly long windowTicks = (long)(window.TotalSeconds * time.TimestampFrequency);
+    private long nextSweep = time.GetTimestamp();
 
     public ILogger CreateLogger(string categoryName)
     {
@@ -45,10 +46,16 @@ internal sealed class DeduplicatingLoggerFactory(ILoggerFactory inner, TimeSpan 
     internal bool Admit(string category, LogLevel level, string text, out int folded)
     {
         var key = new Key(category, level, text);
-        var now = Environment.TickCount64;
+        var now = time.GetTimestamp();
         lock (gate)
         {
-            if (seen.TryGetValue(key, out var counted) && now - counted.LastWrite < windowMilliseconds)
+            if (now >= nextSweep)
+            {
+                Sweep(now);
+                nextSweep = now + windowTicks;
+            }
+
+            if (seen.TryGetValue(key, out var counted) && now - counted.LastWrite < windowTicks)
             {
                 counted.Folded++;
                 folded = 0;
@@ -100,12 +107,39 @@ internal sealed class DeduplicatingLoggerFactory(ILoggerFactory inner, TimeSpan 
         }
     }
 
+    /// <summary>
+    /// Forgets expired lines that were never repeated. Without a pending fold count they are indistinguishable from a
+    /// fresh key, so dropping them changes no output and stops quiet, one-off lines from keeping their text alive until
+    /// the table overflows.
+    /// </summary>
+    private void Sweep(long now)
+    {
+        List<Key>? stale = null;
+        foreach (var (key, counted) in seen)
+        {
+            if (counted.Folded == 0 && now - counted.LastWrite >= windowTicks)
+            {
+                (stale ??= []).Add(key);
+            }
+        }
+
+        if (stale is null)
+        {
+            return;
+        }
+
+        foreach (var key in stale)
+        {
+            seen.Remove(key);
+        }
+    }
+
     private void Prune(long now)
     {
         List<Key> stale = [];
         foreach (var (key, counted) in seen)
         {
-            if (now - counted.LastWrite >= windowMilliseconds)
+            if (now - counted.LastWrite >= windowTicks)
             {
                 stale.Add(key);
             }
