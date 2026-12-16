@@ -178,6 +178,59 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
         Assert.DoesNotContain("wip.txt", changeSet.DiffText, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Finished checkpoints are append-only, so completing a new turn must diff only that turn and merge its paths into the
+    /// cached union: re-diffing the earlier turns would start two git processes per historical turn and, as this case pins by
+    /// pruning the old snapshot trees, fail outright once those objects are gone.
+    /// </summary>
+    [Fact]
+    public async Task Adding_a_completed_turn_diffs_only_the_new_turn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var sessions = new SqliteSessionStore(Path.Combine(dir, "db"));
+        var root = await sessions.CreateAsync(new SessionCreate(repo, "Root") { WorktreePath = repo }, ct);
+
+        var tree0 = await GitOutputAsync("rev-parse", "HEAD^{tree}");
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "a2\n");
+        var tree1 = await git.SnapshotTreeAsync(repo, ct);
+        File.WriteAllText(Path.Combine(repo, "b.txt"), "b2\n");
+        var tree2 = await git.SnapshotTreeAsync(repo, ct);
+
+        var at = DateTimeOffset.UtcNow;
+        var checkpoints = new FakeTurnCheckpointStore();
+        checkpoints.Rows.Add(new TurnCheckpoint(root.Id, 1, repo, tree0, tree1, at, at));
+        checkpoints.Rows.Add(new TurnCheckpoint(root.Id, 2, repo, tree1, tree2, at, at));
+
+        var scopes = new SessionCommitScopeSource(sessions, checkpoints, git);
+        var first = await scopes.ResolveAsync(root.Id, ct);
+        Assert.Equal(SessionCommitScopeKind.Own, first.Kind);
+        Assert.Equal(["a.txt", "b.txt"], first.Paths);
+
+        // From here on the old snapshot trees are gone from the object store. Re-diffing an earlier turn would make git fail
+        // with a bad object; only the newly completed turn may touch git.
+        Run("gc", "--prune=now", "--quiet");
+        var prunedTree1 = await git.RunAsync(repo, ["cat-file", "-e", tree1 + "^{tree}"], ct);
+        Assert.False(prunedTree1.Success, "git gc kept the unreachable snapshot tree; the case cannot observe a re-diff");
+
+        // Recreate the Turn 2 state as a reachable commit tree (same content as tree2), then complete Turn 3 editing c.txt.
+        Run("add", "-A");
+        Run("commit", "-q", "-m", "turn 2 state");
+        var before3 = await GitOutputAsync("rev-parse", "HEAD^{tree}");
+        File.WriteAllText(Path.Combine(repo, "c.txt"), "c1\nline2\nc3\n");
+        var tree3 = await git.SnapshotTreeAsync(repo, ct);
+        checkpoints.Rows.Add(new TurnCheckpoint(root.Id, 3, repo, before3, tree3, at, at));
+
+        var second = await scopes.ResolveAsync(root.Id, ct);
+        Assert.Equal(["a.txt", "b.txt", "c.txt"], second.Paths);
+
+        // The same completed checkpoints answered again: no git call refs the pruned new tree object.
+        Run("gc", "--prune=now", "--quiet");
+        var prunedTree3 = await git.RunAsync(repo, ["cat-file", "-e", tree3 + "^{tree}"], ct);
+        Assert.False(prunedTree3.Success, "git gc kept the unreachable snapshot tree; the case cannot observe a re-diff");
+        var third = await scopes.ResolveAsync(root.Id, ct);
+        Assert.Equal(["a.txt", "b.txt", "c.txt"], third.Paths);
+    }
+
     [Fact]
     public async Task Model_spawned_child_still_resolves_to_none_scope()
     {
