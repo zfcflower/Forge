@@ -144,7 +144,7 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
 
                 return new ToolResult(
                     $"{Definition.Name}: no match for oldString in '{display}' ({CountLines(text)} lines); nothing changed."
-                    + Diagnose(text, oldString)
+                    + Diagnose(text, oldString, display)
                     + changed,
                     IsError: true);
             }
@@ -177,25 +177,223 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
     }
 
     /// <summary>
-    /// Why a literal match missed, in at most two lines: the line of the file closest to the payload's own lines and where
-    /// it diverges, and whether the payload carries the two characters <c>\</c> + <c>r</c> that a model writes when it
-    /// believes the file is CRLF (matching runs in LF space, so no <c>\r</c> is ever needed). Empty when there is nothing
-    /// to add, and cheap: one pass over the lines whose first character could start an anchor.
+    /// Why a literal match missed, in at most two lines: which line of <c>oldString</c> the file does not have there and
+    /// what the file has instead, and the call that reads that part of the file. A payload line the file repeats (a bare
+    /// <c>/// &lt;summary&gt;</c> in a file full of them) proves nothing about its neighbours, so only a line the file
+    /// holds exactly once may be quoted as evidence. Empty when there is nothing to add; one pass over the file's lines per
+    /// question asked.
     /// </summary>
-    private static string Diagnose(string text, string oldString)
+    private static string Diagnose(string text, string oldString, string display)
     {
-        var hints = new List<string>(2);
+        // A payload that spells its own line breaks is not aligned to the file at all: every "line" of it is wrong by
+        // construction, so naming a nearby file line would only bury the one sentence that fixes it.
         if (HasLiteralEscape(oldString))
         {
-            hints.Add("oldString contains '\\' followed by 'r' or 'n': those are two literal characters, not a line break; matching runs on LF text, so no \\r is needed.");
+            return "\n" + "oldString contains '\\' followed by 'r' or 'n': those are two literal characters, not a line break; matching runs on LF text, so no \\r is needed.";
         }
 
-        if (NearestLine(text, oldString) is { } nearest)
+        if (Closest(text, oldString) is not { } hint)
         {
-            hints.Add(nearest);
+            return string.Empty;
         }
 
-        return hints.Count == 0 ? string.Empty : "\n" + string.Join('\n', hints);
+        // The file line the hint is about, read with room on both sides: the model copies the call instead of guessing an
+        // offset (see Continuation).
+        var offset = Math.Max(1, hint.FileLine - 3);
+        var limit = Math.Min(10, Math.Max(1, CountLines(text) - offset + 1));
+        return "\n" + hint.Text + "\n" + HarnessMarkers.Fact(Continuation.Next("read", Continuation.Arguments(
+            Continuation.Json("path", display),
+            Continuation.Json("offset", offset),
+            Continuation.Json("limit", limit))));
+    }
+
+    /// <summary>One diagnostic sentence, and the file line it is about (the pointer reads around it).</summary>
+    private readonly record struct Hint(string Text, int FileLine);
+
+    /// <summary>
+    /// The one sentence worth adding: which line of <c>oldString</c> the file does not have and what the file has instead,
+    /// in the order that costs the model least — a line the file has nowhere, then a line whose words are there under other
+    /// whitespace, then a line the file holds exactly once (so its neighbours are what differs). Every line quoted back is
+    /// one the file holds exactly once: a line it repeats (a bare <c>/// &lt;summary&gt;</c>) says nothing about what differs.
+    /// </summary>
+    private static Hint? Closest(string text, string oldString)
+    {
+        var payload = PayloadLines(oldString);
+        // Counted the way a reader counts them: a trailing newline opens no line, so "line 3 of 5" is what was sent.
+        var total = payload.Length;
+        while (total > 1 && payload[total - 1].Text.Length == 0)
+        {
+            total--;
+        }
+
+        var occurrences = new byte[payload.Length]; // 0, 1, 2 (2 = more than once)
+        var firstAny = new int[payload.Length]; // first file line carrying the same text after trimming
+        var exact = new int[payload.Length]; // first file line carrying the same text under the same indentation
+        var fileIndent = new string[payload.Length];
+        Array.Fill(fileIndent, string.Empty);
+
+        // One pass over the file counts every usable payload line at once: candidates are bucketed by length, so a file
+        // line is compared with the payload lines that could possibly equal it and nothing else.
+        var byLength = new Dictionary<int, List<int>>();
+        for (var index = 0; index < payload.Length; index++)
+        {
+            if (!payload[index].Usable)
+            {
+                continue;
+            }
+
+            if (!byLength.TryGetValue(payload[index].Text.Length, out var same))
+            {
+                same = [];
+                byLength[payload[index].Text.Length] = same;
+            }
+
+            same.Add(index);
+        }
+
+        var number = 0;
+        var remaining = text.AsSpan();
+        while (remaining.Length > 0)
+        {
+            number++;
+            var newline = remaining.IndexOf('\n');
+            var line = newline < 0 ? remaining : remaining[..newline];
+            var trimmed = line.Trim();
+            if (byLength.TryGetValue(trimmed.Length, out var candidates))
+            {
+                var indent = IndentOf(line);
+                foreach (var index in candidates)
+                {
+                    if (!trimmed.SequenceEqual(payload[index].Text))
+                    {
+                        continue;
+                    }
+
+                    if (occurrences[index] < 2)
+                    {
+                        occurrences[index]++;
+                    }
+
+                    if (firstAny[index] == 0)
+                    {
+                        firstAny[index] = number;
+                        fileIndent[index] = indent;
+                    }
+
+                    if (exact[index] == 0 && string.Equals(indent, payload[index].Indent, StringComparison.Ordinal))
+                    {
+                        exact[index] = number;
+                    }
+                }
+            }
+
+            if (newline < 0)
+            {
+                break;
+            }
+
+            remaining = remaining[(newline + 1)..];
+        }
+
+        // A payload line the file has nowhere can never match, and the file line it comes closest to says how it drifted.
+        // Only the first few missing payload lines are compared and only the best few file lines are kept: a payload that
+        // is stale throughout diverges at its first lines, and both bounds keep this second pass cheap on a large file.
+        var missing = new List<int>();
+        for (var index = 0; index < payload.Length && missing.Count < MissingCandidates; index++)
+        {
+            if (payload[index].Usable && occurrences[index] == 0)
+            {
+                missing.Add(index);
+            }
+        }
+
+        if (missing.Count > 0)
+        {
+            var ranked = new List<ClosestCandidate>();
+            number = 0;
+            remaining = text.AsSpan();
+            while (remaining.Length > 0)
+            {
+                number++;
+                var newline = remaining.IndexOf('\n');
+                var line = newline < 0 ? remaining : remaining[..newline];
+                var trimmed = line.Trim();
+                foreach (var index in missing)
+                {
+                    var shared = CommonPrefix(payload[index].Text, trimmed);
+                    // Four shared characters is enough to recognize a line; the best few are verified below.
+                    if (shared >= 4)
+                    {
+                        Offer(ranked, new ClosestCandidate(shared, index, number, trimmed.ToString()));
+                    }
+                }
+
+                if (newline < 0)
+                {
+                    break;
+                }
+
+                remaining = remaining[(newline + 1)..];
+            }
+
+            // A file line the file itself repeats is as weak evidence as a repeated payload line: a bare `/// <summary>`
+            // in a file full of them shares more characters with a stale comment line than the one line that really
+            // drifted, and names nothing. Only a line the file holds exactly once may be quoted, so the ranked list is
+            // walked in order until one qualifies.
+            foreach (var candidate in ranked)
+            {
+                if (!IsUniqueLine(text, candidate))
+                {
+                    continue;
+                }
+
+                var sent = payload[candidate.PayloadIndex].Text;
+                return candidate.Shared == sent.Length
+                    ? new Hint(
+                        $"oldString line {candidate.PayloadIndex + 1} of {total} ends at character {candidate.Shared}; "
+                        + $"file line {candidate.FileLine} continues \"{Clip(candidate.Line.AsSpan(candidate.Shared))}\".",
+                        candidate.FileLine)
+                    : new Hint(
+                        $"oldString line {candidate.PayloadIndex + 1} of {total} differs from closest file line "
+                        + $"{candidate.FileLine} at character {candidate.Shared + 1}: "
+                        + $"\"{Clip(sent)}\" vs \"{Clip(candidate.Line)}\".",
+                        candidate.FileLine);
+            }
+        }
+
+        // The same words under other whitespace: the cheapest match miss there is, and the one a hint pays for best. It
+        // only shows up here because the comparison itself runs on trimmed text. A payload line the file carries more than
+        // once names no single place to copy the whitespace from, so it is not evidence either.
+        for (var index = 0; index < payload.Length; index++)
+        {
+            if (!payload[index].Usable || occurrences[index] != 1 || exact[index] != 0)
+            {
+                continue;
+            }
+
+            return new Hint(
+                $"oldString line {index + 1} of {total} has the same text as file line {firstAny[index]} but different "
+                + $"indentation (file: {DescribeIndent(fileIndent[index])}, oldString: {DescribeIndent(payload[index].Indent)}); "
+                + "copy the file's own leading whitespace.",
+                firstAny[index]);
+        }
+
+        // Every line exists in the file, just not as this block. A line the file holds exactly once is named as the part
+        // that is still there; a line it repeats proves nothing about its neighbours and is never quoted.
+        for (var index = 0; index < payload.Length; index++)
+        {
+            if (!payload[index].Usable || occurrences[index] != 1 || exact[index] == 0)
+            {
+                continue;
+            }
+
+            return new Hint(
+                $"oldString line {index + 1} of {total} matches file line {exact[index]} on its own; "
+                + "the surrounding lines are what differ.",
+                exact[index]);
+        }
+
+        return null;
     }
 
     /// <summary>True when the payload carries a backslash before <c>r</c> or <c>n</c> — the escape a model writes when it
@@ -215,64 +413,72 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
     }
 
     /// <summary>
-    /// The line of the file closest to the payload's first three usable lines: the longest shared prefix, reported with the
-    /// character where the two part. A line that matches on its own is a different mistake from a payload that is wrong,
-    /// so it says so; a payload line the file continues is reported with the tail. One pass, no index.
+    /// At most this many payload lines the file lacks are compared against the file: a payload that is stale throughout
+    /// diverges at its first lines, and the count is what keeps that pass bounded on a large file.
     /// </summary>
-    private static string? NearestLine(string text, string oldString)
+    private const int MissingCandidates = 8;
+
+    /// <summary>
+    /// At most this many distinct file lines are kept as closest-match candidates: the best one is usually the line that
+    /// drifted, and the few kept behind it are what a generic line the file repeats leaves over.
+    /// </summary>
+    private const int ClosestCandidates = 4;
+
+    /// <summary>One file line that comes close to a payload line the file lacks, ranked by how many characters they share.</summary>
+    private readonly record struct ClosestCandidate(int Shared, int PayloadIndex, int FileLine, string Line);
+
+    /// <summary>
+    /// Keeps <paramref name="ranked"/> the best few distinct file lines by shared prefix, best first — one entry per line
+    /// text, because the same text on several file lines is the same generic line whatever line number it is quoted with.
+    /// </summary>
+    private static void Offer(List<ClosestCandidate> ranked, ClosestCandidate candidate)
     {
-        var anchors = new List<Anchor>(3);
-        foreach (var line in oldString.Split('\n'))
+        for (var position = 0; position < ranked.Count; position++)
         {
-            var trimmed = line.Trim();
-            if (trimmed.Length < 4)
+            if (!string.Equals(ranked[position].Line, candidate.Line, StringComparison.Ordinal))
             {
                 continue;
             }
 
-            anchors.Add(new Anchor(trimmed, IndentOf(line)));
-            if (anchors.Count == 3)
+            if (ranked[position].Shared >= candidate.Shared)
             {
-                break;
+                return;
             }
+
+            ranked.RemoveAt(position);
+            break;
         }
 
-        if (anchors.Count == 0)
+        var at = 0;
+        while (at < ranked.Count && ranked[at].Shared >= candidate.Shared)
         {
-            return null;
+            at++;
         }
 
-        var best = (Shared: 0, Number: 0, Line: string.Empty, Anchor: string.Empty);
-        var number = 0;
+        if (at == ClosestCandidates)
+        {
+            return;
+        }
+
+        ranked.Insert(at, candidate);
+        if (ranked.Count > ClosestCandidates)
+        {
+            ranked.RemoveAt(ClosestCandidates);
+        }
+    }
+
+    /// <summary>True when the file holds the candidate's line text exactly once, and so may be quoted as evidence.</summary>
+    private static bool IsUniqueLine(string text, ClosestCandidate candidate)
+    {
+        var found = 0;
         var remaining = text.AsSpan();
         while (remaining.Length > 0)
         {
-            number++;
             var newline = remaining.IndexOf('\n');
             var line = newline < 0 ? remaining : remaining[..newline];
-            var trimmedLine = line.Trim();
-            var fileIndent = IndentOf(line);
-            foreach (var (anchor, indent) in anchors)
+            if (line.Trim().SequenceEqual(candidate.Line) && ++found > 1)
             {
-                var shared = CommonPrefix(anchor, trimmedLine);
-                if (shared == anchor.Length && shared == trimmedLine.Length)
-                {
-                    // Same words, different indentation: the cheapest match miss there is, and the one a hint pays for best.
-                    // It only shows up here because the comparison itself runs on trimmed text.
-                    if (!string.Equals(indent, fileIndent, StringComparison.Ordinal))
-                    {
-                        return $"line {number} has the same text but different indentation (file: {DescribeIndent(fileIndent)}, "
-                            + $"oldString: {DescribeIndent(indent)}); copy the file's own leading whitespace.";
-                    }
-
-                    return $"line {number} matches an oldString line on its own; the surrounding lines are what differ.";
-                }
-
-                // Four shared characters is enough to recognize a line; the best one alone becomes the hint.
-                if (shared >= Math.Min(anchor.Length, 4) && shared > best.Shared)
-                {
-                    best = (shared, number, trimmedLine.ToString(), anchor);
-                }
+                return false;
             }
 
             if (newline < 0)
@@ -283,18 +489,28 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
             remaining = remaining[(newline + 1)..];
         }
 
-        if (best.Shared == 0)
-        {
-            return null;
-        }
-
-        return best.Shared == best.Anchor.Length
-            ? $"closest line {best.Number}: your line ends at character {best.Shared}; the file continues \"{Clip(best.Line.AsSpan(best.Shared))}\"."
-            : $"closest line {best.Number} differs at character {best.Shared + 1}: \"{Clip(best.Anchor)}\" vs \"{Clip(best.Line)}\".";
+        return found == 1;
     }
 
-    /// <summary>One payload line to look for: its text without surrounding whitespace, and the indentation it carried.</summary>
-    private readonly record struct Anchor(string Text, string Indent);
+    /// <summary>One line of <c>oldString</c>: its text without surrounding whitespace, and the indentation it carried.</summary>
+    private readonly record struct PayloadLine(string Text, string Indent)
+    {
+        /// <summary>A line shorter than four characters matches half the file; it is never evidence for anything.</summary>
+        public bool Usable => Text.Length >= 4;
+    }
+
+    /// <summary>The payload's lines, numbered the way <c>oldString</c> splits on <c>\n</c> (index + 1 is the line number).</summary>
+    private static PayloadLine[] PayloadLines(string oldString)
+    {
+        var lines = oldString.Split('\n');
+        var payload = new PayloadLine[lines.Length];
+        for (var index = 0; index < lines.Length; index++)
+        {
+            payload[index] = new PayloadLine(lines[index].Trim(), IndentOf(lines[index]));
+        }
+
+        return payload;
+    }
 
     /// <summary>The leading whitespace of a line, as written.</summary>
     private static string IndentOf(ReadOnlySpan<char> line)

@@ -6,9 +6,11 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// What <c>edit</c> says when an exact match misses: the line the payload nearly matched and the character it diverges at,
-/// whether a payload line matches on its own (so the context is what is wrong), and whether the payload spells a line
-/// break itself. A bare "no match" cost a production run ten calls and four turns before the cause was found.
+/// What <c>edit</c> says when an exact match misses: which line of the payload the file does not have and the file line it
+/// comes closest to, whether a payload line's words are there under other indentation, whether the payload spells a line
+/// break itself, and the <c>read</c> call that shows the place. A bare "no match" cost a production run ten calls and four
+/// turns before the cause was found; a line the file repeats (a bare <c>/// &lt;summary&gt;</c>) is never quoted, because
+/// naming the first of a hundred matches says nothing about what differs.
 /// </summary>
 public sealed class EditDiagnosticsTests : IDisposable
 {
@@ -47,7 +49,8 @@ public sealed class EditDiagnosticsTests : IDisposable
         Assert.True(result.IsError);
         Assert.Equal(
             "edit: no match for oldString in 'a.txt' (3 lines); nothing changed.\n"
-            + "line 2 matches an oldString line on its own; the surrounding lines are what differ.",
+            + "oldString line 1 of 2 matches file line 2 on its own; the surrounding lines are what differ.\n"
+            + "[--- next: read {\"path\":\"a.txt\",\"offset\":1,\"limit\":3} ---]",
             result.Content);
     }
 
@@ -63,11 +66,48 @@ public sealed class EditDiagnosticsTests : IDisposable
         Assert.True(result.IsError);
         Assert.Equal(
             "edit: no match for oldString in 'a.txt' (4 lines); nothing changed.\n"
-            + "line 1 has the same text but different indentation (file: 1 tab(s), oldString: 4 space(s)); "
-            + "copy the file's own leading whitespace.",
+            + "oldString line 1 of 4 has the same text as file line 1 but different indentation "
+            + "(file: 1 tab(s), oldString: 4 space(s)); copy the file's own leading whitespace.\n"
+            + "[--- next: read {\"path\":\"a.txt\",\"offset\":1,\"limit\":4} ---]",
             result.Content);
     }
 
+
+    [Fact]
+    public async Task A_line_the_file_repeats_is_not_quoted_for_its_indentation()
+    {
+        // The words are there twice under other whitespace, so naming either place says nothing about which one the
+        // payload meant: the generic line is no evidence and the answer stays the bare sentence.
+        Make("\tfoobar line here\n  foobar line here\n");
+
+        var result = await EditAsync("    foobar line here");
+
+        Assert.Equal("edit: no match for oldString in 'a.txt' (2 lines); nothing changed.", result.Content);
+    }
+
+    [Fact]
+    public async Task A_generic_line_the_file_repeats_is_never_the_closest_match()
+    {
+        // `/// <summary>` shares more characters with the payload line than anything else in the file, but the file holds
+        // it twice: quoting either copy names a line that says nothing about what differs. The one line the file holds
+        // once is the answer, however little it shares.
+        Make(
+            "/// <summary>\n"
+            + "class Alpha { }\n"
+            + "/// <summary>\n"
+            + "class Beta { }\n"
+            + "/// <summ> tail\n");
+
+        var result = await EditAsync("/// <summary>stale words here");
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            "edit: no match for oldString in 'a.txt' (5 lines); nothing changed.\n"
+            + "oldString line 1 of 1 differs from closest file line 5 at character 10: "
+            + "\"/// <summary>stale words here\" vs \"/// <summ> tail\".\n"
+            + "[--- next: read {\"path\":\"a.txt\",\"offset\":2,\"limit\":4} ---]",
+            result.Content);
+    }
 
     [Fact]
     public async Task A_typo_is_reported_with_its_line_and_the_first_differing_character()
@@ -78,7 +118,8 @@ public sealed class EditDiagnosticsTests : IDisposable
 
         Assert.Equal(
             "edit: no match for oldString in 'a.txt' (3 lines); nothing changed.\n"
-            + "closest line 2 differs at character 8: \"beta lime\" vs \"beta line\".",
+            + "oldString line 1 of 1 differs from closest file line 2 at character 8: \"beta lime\" vs \"beta line\".\n"
+            + "[--- next: read {\"path\":\"a.txt\",\"offset\":1,\"limit\":3} ---]",
             result.Content);
     }
 
@@ -91,7 +132,46 @@ public sealed class EditDiagnosticsTests : IDisposable
 
         Assert.Equal(
             "edit: no match for oldString in 'a.txt' (3 lines); nothing changed.\n"
-            + "closest line 2: your line ends at character 4; the file continues \" line\".",
+            + "oldString line 1 of 2 ends at character 4; file line 2 continues \" line\".\n"
+            + "[--- next: read {\"path\":\"a.txt\",\"offset\":1,\"limit\":3} ---]",
+            result.Content);
+    }
+
+    [Fact]
+    public async Task A_stale_comment_line_is_named_instead_of_the_first_generic_line()
+    {
+        // The shape that started this: a comment block copied from an older version of the file, in a file full of
+        // `/// <summary>` lines. Naming one of those lines matches the payload on its own and says nothing about what
+        // differs; the sentence worth sending is the payload line the file does not have.
+        Make(
+            "using System;\n"
+            + "\n"
+            + "/// <summary>\n"
+            + "/// Alpha does the first thing for the caller and says so.\n"
+            + "/// </summary>\n"
+            + "public sealed class Alpha\n"
+            + "{\n"
+            + "    /// <summary>\n"
+            + "    /// Whether subscription requests claim the official client's identity. Decides which built-in\n"
+            + "    /// system text a session uses when the claim is on.\n"
+            + "    /// </summary>\n"
+            + "    public bool ClaimsOfficialIdentity { get; set; }\n"
+            + "}\n");
+
+        var result = await EditAsync(
+            "    /// <summary>\n"
+            + "    /// Whether subscription requests claim the official client's identity. Decides which built-in\n"
+            + "    /// system prompt text the host uses (see forge-core).\n"
+            + "    /// </summary>\n"
+            + "    public bool ClaimsOfficialIdentity { get; set; }\n");
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            "edit: no match for oldString in 'a.txt' (13 lines); nothing changed.\n"
+            + "oldString line 3 of 5 differs from closest file line 10 at character 12: "
+            + "\"/// system prompt text the host uses (see forge-core).\" vs "
+            + "\"/// system text a session uses when the claim is on.\".\n"
+            + "[--- next: read {\"path\":\"a.txt\",\"offset\":7,\"limit\":7} ---]",
             result.Content);
     }
 
