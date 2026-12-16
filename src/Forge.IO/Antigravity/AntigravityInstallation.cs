@@ -11,8 +11,8 @@ public sealed record AntigravityModel(string Id, string Name);
 /// Whether the official Antigravity CLI (<c>agy</c>) is installed, and what it lists.
 /// <para>
 /// The tool exists only when the binary does: a host without Antigravity would otherwise offer the model a tool whose every
-/// answer is "not installed", paying for its definition in the cached prompt prefix on every request. Discovery is the same
-/// shape as <c>ClaudeCodeInstallation</c>: <c>PATH</c> first, then the directories the official installers use.
+/// answer is "not installed", paying for its definition in the cached prompt prefix on every request. Discovery looks on
+/// <c>PATH</c> first, then in the directories the official installer uses.
 /// </para>
 /// </summary>
 public static class AntigravityInstallation

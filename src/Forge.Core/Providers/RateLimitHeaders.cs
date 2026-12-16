@@ -15,7 +15,7 @@ namespace Forge.Core.Providers;
 /// The headers are <c>x-ratelimit-limit-requests</c> / <c>-remaining-requests</c> / <c>-reset-requests</c> and the same three
 /// for <c>-tokens-</c>. They belong to <see cref="ProviderThrottle"/> rather than to a spending window: they describe a
 /// minutes-long ceiling on an API key, not an account's hours-long budget, so a rejection against them is transient and the
-/// retry layer owns it (the same split <see cref="AnthropicRateLimits"/> makes for <c>anthropic-ratelimit-*</c>).
+/// retry layer owns it.
 /// </para>
 /// <para>
 /// Tolerant by design, like the Anthropic reader: a missing, non-numeric or malformed value is dropped, and a response that
