@@ -21,6 +21,7 @@ internal sealed class AutomationsSettingsViewModel : NotifyingObject, IDisposabl
     private readonly IAutomationEngine engine;
     private readonly IAutomationRunStore runs;
     private readonly Func<AutomationTrigger, int, AutomationPreview> preview;
+    private readonly Func<string?, bool> selectableOutsideRoot;
     private readonly Func<CancellationToken, Task<IReadOnlyList<AutomationProjectChoice>>> projects;
     private readonly Func<CancellationToken, Task<IReadOnlyList<AutomationSessionChoice>>> sessions;
     private readonly Action<string> openSession;
@@ -45,7 +46,8 @@ internal sealed class AutomationsSettingsViewModel : NotifyingObject, IDisposabl
         Action<string> openSession,
         Func<AutomationEditorViewModel, Task<bool>> showEditor,
         Action<Action> post,
-        Func<string, Task<bool>> confirm)
+        Func<string, Task<bool>> confirm,
+        Func<string?, bool> selectableOutsideRoot)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(runs);
@@ -56,6 +58,7 @@ internal sealed class AutomationsSettingsViewModel : NotifyingObject, IDisposabl
         ArgumentNullException.ThrowIfNull(showEditor);
         ArgumentNullException.ThrowIfNull(post);
         ArgumentNullException.ThrowIfNull(confirm);
+        ArgumentNullException.ThrowIfNull(selectableOutsideRoot);
         this.engine = engine;
         this.runs = runs;
         this.preview = preview;
@@ -65,6 +68,7 @@ internal sealed class AutomationsSettingsViewModel : NotifyingObject, IDisposabl
         this.showEditor = showEditor;
         this.post = post;
         this.confirm = confirm;
+        this.selectableOutsideRoot = selectableOutsideRoot;
         NewCommand = new AsyncRelayCommand(_ => EditAsync(null));
         engine.Changed += OnEngineChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
@@ -405,7 +409,7 @@ internal sealed class AutomationsSettingsViewModel : NotifyingObject, IDisposabl
 
             var projectChoices = await projects(CancellationToken.None).ConfigureAwait(true);
             var sessionChoices = await sessions(CancellationToken.None).ConfigureAwait(true);
-            var editor = new AutomationEditorViewModel(engine, original, preview, projectChoices, sessionChoices);
+            var editor = new AutomationEditorViewModel(engine, original, preview, projectChoices, sessionChoices, selectableOutsideRoot);
             await showEditor(editor).ConfigureAwait(true);
             await RefreshAsync().ConfigureAwait(true);
         }

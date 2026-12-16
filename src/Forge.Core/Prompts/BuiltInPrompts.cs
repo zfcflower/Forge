@@ -4,11 +4,8 @@ namespace Forge.Core.Prompts;
 
 /// <summary>The fixed first layer of every prompt; a stable string so the composed prefix stays cacheable.</summary>
 /// <remarks>
-/// Two texts, one difference: whether the first sentence names this product. The request either claims to be the official
-/// Claude client or it does not, and the prompt has to agree with that claim — a request whose identity block says "you are a
-/// Claude agent" and whose next block says "you are Forge" contradicts itself, and one that claims no official identity has no
-/// reason to hide its own name. <c>System</c> is the default (the claim is on); <c>SystemNamed</c> is used when the user turns the
-/// claim off. Both share <c>Rules</c>, so they can differ only in that first sentence.
+/// One text, naming this product: a request that claims no other identity has no reason to hide its own name. The layers
+/// after it (artifacts, agent prompts, role) share <c>Rules</c>; nothing toggles the first sentence any more.
 /// </remarks>
 public static class BuiltInPrompts
 {
@@ -36,13 +33,11 @@ public static class BuiltInPrompts
         - Lead with the conclusion and anything unresolved. Omit step-by-step narration and file lists unless asked or a failure matters. Never claim unperformed work.
         """;
 
-    public const string System = "You are a coding agent working in the user's workspace.\n" + Rules;
-
     /// <summary>
-    /// The same text with this product's name in the first sentence, for the state where the request claims no official
-    /// identity and saying who is asking is honest rather than contradictory.
+    /// The one system prompt text: it names this product, because the request claims no other identity (the official client
+    /// impersonation is gone; forge-core-providers「已移除的 Claude 直连伪装」).
     /// </summary>
-    public const string SystemNamed = "You are Forge, a coding agent working in the user's workspace.\n" + Rules;
+    public const string System = "You are Forge, a coding agent working in the user's workspace.\n" + Rules;
 
     /// <summary>
     /// The artifacts layer: where what an agent produces <em>for the user</em> goes, and the rules that keep it usable.

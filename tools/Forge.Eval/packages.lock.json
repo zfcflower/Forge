@@ -423,6 +423,12 @@
           "ZLogger": "[2.6.2, )"
         }
       },
+      "forge.acp": {
+        "type": "Project",
+        "dependencies": {
+          "Forge.Abstractions": "[0.0.2, )"
+        }
+      },
       "forge.app": {
         "type": "Project",
         "dependencies": {
@@ -432,6 +438,7 @@
           "Avalonia.Themes.Fluent": "[12.2.1, )",
           "AvaloniaEdit.TextMate": "[12.0.0, )",
           "Forge.Abstractions": "[0.0.2, )",
+          "Forge.Acp": "[0.0.2, )",
           "Forge.Approval": "[0.0.2, )",
           "Forge.Core": "[0.0.2, )",
           "Forge.Editor": "[0.0.2, )",

@@ -4,8 +4,7 @@ using Forge.App.Providers;
 namespace Forge.App.Settings;
 
 /// <summary>
-/// The "登录" dialog of a built-in provider. It closes with the connected definition when the sign-in succeeds. The Claude
-/// guidance is re-checked whenever the window is activated again, because the user usually signs in in a terminal.
+/// The "登录" dialog of a built-in provider. It closes with the connected definition when the sign-in succeeds.
 /// </summary>
 internal sealed partial class ProviderLoginWindow : Window
 {
@@ -26,7 +25,6 @@ internal sealed partial class ProviderLoginWindow : Window
         viewModel.Done += OnDone;
         viewModel.Cancelled += OnCancelled;
         viewModel.OpenUrl += OnOpenUrl;
-        Activated += OnActivatedAgain;
     }
 
     protected override void OnClosed(EventArgs e)
@@ -41,8 +39,6 @@ internal sealed partial class ProviderLoginWindow : Window
 
         base.OnClosed(e);
     }
-
-    private void OnActivatedAgain(object? sender, EventArgs e) => _ = model?.RecheckAsync();
 
     private void OnDone(object? sender, ProviderDefinition definition) => Close(definition);
 

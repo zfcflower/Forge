@@ -4,7 +4,20 @@ namespace Forge.Abstractions;
 
 public enum ToolSideEffect { ReadOnly, Write, Execute }
 
-public sealed record ToolCall(string Id, string Name, string ArgumentsJson);
+/// <summary>
+/// Who owns the execution of a tool call. <see cref="Agent"/> is a call Forge's own loop runs: it looks the tool up in the
+/// registry, evaluates the approval policy and invokes it. <see cref="ProviderOwned"/> is a call a loop-owning provider
+/// (ACP) reported from its own agent: the registry and the policy are not consulted by the loop, the external tool bridge
+/// waits for the result the agent reports, and the four source-keyed rules (directory grants, tree snapshot, ledger evidence,
+/// approval) read this marker rather than the tool's name - an ACP agent's tool names are its own.
+/// </summary>
+public enum ToolCallSource { Agent, ProviderOwned }
+
+public sealed record ToolCall(string Id, string Name, string ArgumentsJson)
+{
+    /// <summary>Who owns this call's execution; <see cref="ToolCallSource.Agent"/> unless a loop-owning provider made it.</summary>
+    public ToolCallSource Source { get; init; }
+}
 
 /// <summary>
 /// What a tool returns: text and images in order. A text-only tool writes <c>new ToolResult("text")</c>; <see cref="Content"/> is
@@ -822,7 +835,14 @@ public sealed record ApprovalRequest(
     string ArgumentsJson,
     ToolSideEffect SideEffect,
     string WorkingDirectory,
-    ToolCallScope Scope);
+    ToolCallScope Scope)
+{
+    /// <summary>
+    /// Who owns the call this request is about. A provider-owned request (an ACP agent's action) never offers a directory
+    /// grant - the arguments are another agent's own tool input and do not bound what it reaches.
+    /// </summary>
+    public ToolCallSource Source { get; init; }
+}
 
 /// <summary>Pure policy evaluation; configurable per tool/directory in settings.</summary>
 public interface IApprovalPolicy
@@ -834,6 +854,35 @@ public interface IApprovalPolicy
 public interface IApprovalHandler
 {
     ValueTask<ApprovalDecision> RequestAsync(ApprovalRequest request, CancellationToken ct);
+}
+
+/// <summary>
+/// The one approval path a loop-owning provider's bridge calls: the agent loop binds it around <see cref="IApprovalPolicy.Evaluate"/>
+/// and the gated <c>IsApprovedAsync</c> (one card per tree, refusal once the host is released), so a permission request is judged
+/// by the same policy and the same card a <c>write</c> or <c>shell</c> call goes through, and the loop branch never evaluates a
+/// provider-owned call a second time.
+/// </summary>
+public delegate ValueTask<ApprovalDecision> ApprovalJudge(ApprovalRequest request, CancellationToken ct);
+
+/// <summary>
+/// A loop-owning provider's bridge (ACP): a provider that implements this runs the agent's own loop, so its messages' tool calls
+/// carry <see cref="ToolCallSource.ProviderOwned"/>. The agent loop then does not look the call up in the registry and does not
+/// evaluate the policy for it; it hands the call here and waits for the result the agent reports. The bridge calls the bound
+/// <see cref="ApprovalJudge"/> for every permission request the agent sends while a turn runs.
+/// </summary>
+public interface IExternalToolBridge
+{
+    /// <summary>
+    /// Runs one provider-owned call: waits until the agent reports the call's result (<c>tool_call_update</c> completed or
+    /// failed). A turn that ends or a connection that drops fails the wait rather than leaving the loop parked.
+    /// </summary>
+    ValueTask<ToolResult> ExecuteAsync(ToolCall call, CancellationToken ct);
+
+    /// <summary>
+    /// Binds the approval delegate for one turn. Disposing the result unbinds it (and withdraws a permission ask still waiting
+    /// on a card), so a delegate from a finished turn is never called by a later one.
+    /// </summary>
+    IDisposable BindApproval(ApprovalJudge approve);
 }
 
 /// <summary>

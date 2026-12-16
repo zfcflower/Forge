@@ -16,8 +16,8 @@ public sealed record ModelSettings(
 /// <summary>
 /// Prompt-cache placement: where the stable prefix ends, and for how long it should survive. <paramref name="Ttl"/> applies to
 /// every breakpoint of the request — the system blocks and the message — because an hour-long system breakpoint next to a
-/// five-minute message one would just mean the same prefix is written twice. <c>null</c> = the provider's default (an hour for
-/// the claimed Claude shape), <c>"5m"</c> = ask for the short-lived default, <c>"1h"</c> = the hour.
+/// five-minute message one would just mean the same prefix is written twice. <c>null</c> = the provider's default (an hour
+/// for Anthropic's extended cache lifetime), <c>"5m"</c> = ask for the short-lived default, <c>"1h"</c> = the hour.
 /// </summary>
 public sealed record CacheHint(
     bool CacheSystemAndTools,
@@ -105,9 +105,8 @@ public enum RetryReason
 public sealed record RetryWait(TimeSpan Delay, int Attempt, int Total, RetryReason Reason) : ChatStreamEvent;
 
 /// <summary>
-/// The turn's last stream event. <see cref="RateLimit"/> is the provider's own account-usage reading, when the protocol
-/// returned one with this response (Anthropic's <c>anthropic-ratelimit-unified-*</c> headers); null means the provider has
-/// no such meter, not that the account is unlimited.
+/// The turn's last stream event. <see cref="RateLimit"/> is the provider's own rate-limit reading, when the response
+/// carried one (the generic <c>x-ratelimit-*</c> family); null means the response reported none.
 /// </summary>
 public sealed record MessageCompleted(ChatMessage Message, TokenUsage Usage, StopReason Stop) : ChatStreamEvent
 {
@@ -187,8 +186,8 @@ public sealed record ProviderRateLimit(
 }
 
 /// <summary>
-/// A rate limit with a minute-scale horizon, as reported by <c>anthropic-ratelimit-requests-*</c> and
-/// <c>anthropic-ratelimit-tokens-*</c>: how many requests and tokens the current period still allows. All fields are optional
+/// A rate limit with a minute-scale horizon, as reported by the generic <c>x-ratelimit-*</c> headers: how many requests
+/// and tokens the current period still allows. All fields are optional
 /// because a response may report only one of them.
 /// </summary>
 public sealed record ProviderThrottle(
@@ -242,21 +241,7 @@ public sealed record ProviderConfig(
     string? ApiKey,
     IReadOnlyDictionary<string, string>? Headers = null,
     ProviderAuthStyle AuthStyle = ProviderAuthStyle.Default,
-    string? SystemPromptPreamble = null,
-    ClaudeWire? Wire = null,
     GoogleWire? Google = null);
-
-/// <summary>
-/// Makes a subscription request indistinguishable from the official client's: the billing header block the client puts at
-/// the front of <c>system</c> (<c>cc_version</c> + <c>cc_entrypoint</c>), the matching <c>User-Agent</c> that repeats the
-/// entrypoint, the beta list, and the SDK transport headers. The values are what the identity actually claims, so they are
-/// configuration rather than constants — a release changes them, and the shell reads them from <c>settings.json</c>.
-/// </summary>
-/// <param name="Version">The client version to claim, e.g. <c>2.1.317</c>; also appears in the user agent.</param>
-/// <param name="Build">The build suffix the billing header appends (<c>cc_version=2.1.317.68a</c>), empty when none.</param>
-/// <param name="Entrypoint">The entrypoint name to claim, e.g. <c>claude-desktop-3p</c>.</param>
-/// <param name="Betas">The <c>anthropic-beta</c> features to announce; the shell supplies the official list.</param>
-public sealed record ClaudeWire(string Version, string Build, string Entrypoint, IReadOnlyList<string> Betas);
 
 /// <summary>
 /// What turns a Google provider into a Vertex AI one. The two are the same wire protocol — the same body, the same

@@ -47,15 +47,14 @@ public sealed class PromptAndToolSetTests
             ValueTask.FromResult(new ToolResult("no matches"));
     }
 
+    // forge-core-providers/「已移除的 Claude 直连伪装」: one system prompt text, naming Forge
     [Fact]
-    public void The_two_system_prompt_variants_differ_only_in_their_first_sentence()
+    public void The_system_prompt_is_one_text_and_it_names_forge()
     {
-        var named = BuiltInPrompts.SystemNamed.Split('\n');
-        var unnamed = BuiltInPrompts.System.Split('\n');
+        var lines = BuiltInPrompts.System.Split('\n');
 
-        Assert.Equal("You are Forge, a coding agent working in the user's workspace.", named[0]);
-        Assert.Equal("You are a coding agent working in the user's workspace.", unnamed[0]);
-        Assert.Equal(named[1..], unnamed[1..]);
+        Assert.Equal("You are Forge, a coding agent working in the user's workspace.", lines[0]);
+        Assert.True(lines.Length > 1);
     }
 
     [Fact]

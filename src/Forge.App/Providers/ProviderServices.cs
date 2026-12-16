@@ -27,17 +27,16 @@ internal sealed class ProviderServices
 
     private readonly HttpClient http;
     private readonly HttpClient metadataHttp;
+    private readonly string dataDirectory;
+    private AcpInstaller? acpInstaller;
     private ProviderCatalog catalog;
 
-    /// <param name="claudeCredentialsPath">Where the local Claude Code login is read from; <c>null</c> is the real
-    /// <c>~/.claude/.credentials.json</c>. Named so a different login file can be read.</param>
     /// <param name="metadataHttp">Optional compressed HTTP client for non-streaming metadata requests (<c>/models</c>); defaults to <paramref name="http"/>.</param>
     public ProviderServices(
         string settingsPath,
         string dataDirectory,
         HttpClient http,
         TimeProvider? time = null,
-        string? claudeCredentialsPath = null,
         HttpClient? metadataHttp = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(settingsPath);
@@ -45,6 +44,7 @@ internal sealed class ProviderServices
         ArgumentNullException.ThrowIfNull(http);
         this.http = http;
         this.metadataHttp = metadataHttp ?? http;
+        this.dataDirectory = dataDirectory;
         Store = new ProviderStore(settingsPath);
         Secrets = new ProviderSecretStore(dataDirectory);
         // Both caches live beside settings.json and are read on the pool: a cold start shows unknown prices until they
@@ -57,7 +57,7 @@ internal sealed class ProviderServices
         // The provider cache also lands asynchronously; an answer resolved before it did would be remembered as "the catalog
         // knows nothing" until the next save, so the memo is dropped again when the file has been read.
         _ = InvalidateMemoWhenModelListsLoadAsync();
-        Credentials = new ProviderCredentials(http, Secrets, claudeCredentialsPath, time);
+        Credentials = new ProviderCredentials(http, Secrets, time);
         // Warm the encrypted store on the pool: the first reader would otherwise be the settings page (UI thread) or the
         // first provider status line, and decrypting on the UI thread is exactly what the shell must not do.
         _ = Secrets.WarmAsync();
@@ -282,13 +282,6 @@ internal sealed class ProviderServices
 
                 break;
 
-            case ProviderCredentialKind.ClaudeSubscription:
-                var subscription = await Credentials.ReadClaudeAsync(cancellationToken).ConfigureAwait(false);
-                headers["Authorization"] = "Bearer " + subscription.AccessToken;
-                headers["anthropic-version"] = AnthropicProvider.Version;
-                headers["anthropic-beta"] = string.Join(',', ClaudeSubscriptionCredentials.Betas);
-                break;
-
             case ProviderCredentialKind.GitHubCopilot:
                 var session = await Credentials.GetCopilotSessionAsync(provider.Id, cancellationToken).ConfigureAwait(false);
                 baseUrl = session.ApiBaseUrl;
@@ -331,6 +324,106 @@ internal sealed class ProviderServices
         // root when the entry names a project.
         var (root, query, shape) = ProviderModelListing.ListRequest(definition.Protocol, baseUrl, definition.Google);
         return (root, query, headers, shape);
+    }
+
+    /// <summary>
+    /// The ACP installer over this installation's data root (<c>acp/agents/&lt;id&gt;/&lt;version&gt;/&lt;platform&gt;</c>). It reuses
+    /// the same download/extract guards as the dependency installer (forge-app-settings R6); nothing is fetched until an
+    /// install or a registry read asks it to.
+    /// </summary>
+    public AcpInstaller AcpInstaller => acpInstaller ??= new AcpInstaller(http, dataDirectory);
+
+    /// <summary>Reads the ACP registry through the six-hour cache, falling back to the cached copy when the fetch fails.</summary>
+    public Task<Forge.Acp.Registry.AcpRegistryIndex> LoadAcpRegistryAsync(string? sourceUrl = null, CancellationToken cancellationToken = default) =>
+        AcpInstaller.CreateRegistryClient().ReadAsync(sourceUrl, cancellationToken);
+
+    /// <summary>
+    /// Installs or updates one registry entry on this machine and saves it as an ACP provider (or replaces the provider that
+    /// already names that registry id). A failed install throws <see cref="AcpInstallException"/> and writes nothing.
+    /// </summary>
+    public async Task<ConnectedProvider?> InstallAcpAgentAsync(
+        Forge.Acp.Registry.AcpRegistryEntry entry,
+        Action<AcpInstallProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        var platform = Forge.Acp.Registry.AcpRegistryDocument.PlatformOf();
+        var installed = await AcpInstaller.InstallAsync(entry, platform, progress, cancellationToken).ConfigureAwait(true);
+        var existing = catalog.Providers.FirstOrDefault(provider =>
+            string.Equals(provider.Definition.Acp?.AgentId, entry.Id, StringComparison.Ordinal));
+        var definition = (existing?.Definition ?? AcpDefinitions.New(catalog.Providers, entry.Name))
+            with
+            {
+                DisplayName = string.IsNullOrWhiteSpace(existing?.Definition.DisplayName) ? entry.Name : existing!.Definition.DisplayName,
+                Acp = new AcpProviderConfig(
+                    installed.Command,
+                    installed.Arguments,
+                    existing?.Definition.Acp?.Environment ?? new Dictionary<string, string?>(StringComparer.Ordinal),
+                    existing?.Definition.Acp?.DataDirectory,
+                    entry.Id,
+                    installed.Version ?? entry.Version),
+            };
+        await SaveAsync(
+                [.. catalog.Providers.Select(provider => provider.Definition), definition],
+                catalog.Default?.Id,
+                catalog.DefaultContextWindow,
+                catalog.ModelCatalogSourceUrl,
+                cancellationToken)
+            .ConfigureAwait(true);
+        return catalog.Find(definition.Id);
+    }
+
+    /// <summary>
+    /// 「测试/刷新模型」 on one ACP provider (forge-app-settings R9): probes a fresh session, records what the agent's
+    /// <c>configOptions</c> listed into <see cref="AcpModelSurface"/> and saves the probed model list into the definition.
+    /// Nothing is saved when the probe fails; the returned result carries the reason (and whether it looks like a sign-in
+    /// problem, which the form turns into the agent's own login guidance).
+    /// </summary>
+    public async Task<AcpProbeResult> ProbeAcpProviderAsync(ConnectedProvider provider, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        if (provider.Definition.Acp is null)
+        {
+            throw new InvalidOperationException($"Provider '{provider.Id}' is not an ACP provider.");
+        }
+
+        var result = await ProbeAcpDefinitionAsync(provider.Id, provider.Definition, cancellationToken).ConfigureAwait(true);
+        if (!result.Ok || result.Models.Count == 0)
+        {
+            return result;
+        }
+
+        var preferred = provider.Definition.Models.Count > 0 && result.Models.Contains(provider.Definition.DefaultModel, StringComparer.Ordinal)
+            ? provider.Definition.DefaultModel
+            : result.Models[0];
+        var updated = provider.Definition with { Models = [.. result.Models], DefaultModel = preferred };
+        await SaveAsync(
+                [.. catalog.Providers.Select(candidate => string.Equals(candidate.Id, provider.Id, StringComparison.Ordinal) ? updated : candidate.Definition)],
+                catalog.Default?.Id,
+                catalog.DefaultContextWindow,
+                catalog.ModelCatalogSourceUrl,
+                cancellationToken)
+            .ConfigureAwait(true);
+        return result;
+    }
+
+    /// <summary>
+    /// Runs one probe session for a definition that need not be saved yet (the editor tests an ACP provider before saving);
+    /// the answer fills <see cref="AcpModelSurface"/> under <paramref name="providerId"/> and nothing is written (forge-app-settings R9).
+    /// </summary>
+    public Task<AcpProbeResult> ProbeAcpDefinitionAsync(string providerId, ProviderDefinition definition, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerId);
+        ArgumentNullException.ThrowIfNull(definition);
+        var config = definition.Acp
+            ?? throw new InvalidOperationException($"Provider '{definition.Id}' is not an ACP provider.");
+        var workingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (string.IsNullOrWhiteSpace(workingDirectory))
+        {
+            workingDirectory = dataDirectory;
+        }
+
+        return AcpProbe.RunAsync(providerId, config, workingDirectory, string.Empty, cancellationToken);
     }
 
     /// <summary>The sentence the shell shows when nothing is connected, resolved in the current language.</summary>

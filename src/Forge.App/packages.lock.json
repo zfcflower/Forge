@@ -440,6 +440,12 @@
           "ZLogger": "[2.6.2, )"
         }
       },
+      "forge.acp": {
+        "type": "Project",
+        "dependencies": {
+          "Forge.Abstractions": "[0.0.2, )"
+        }
+      },
       "forge.approval": {
         "type": "Project",
         "dependencies": {

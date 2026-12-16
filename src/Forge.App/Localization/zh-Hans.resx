@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <data name="questions.card.title" feature="questions" xml:space="preserve">
     <value>问题</value>
@@ -902,6 +902,9 @@
   </data>
   <data name="automations.settings.error.needSession" feature="automationSettings" xml:space="preserve">
     <value>请选择要附着的会话</value>
+  </data>
+  <data name="automations.settings.error.providerRootOnly" feature="automationSettings" xml:space="preserve">
+    <value>提供商“{0}”是 ACP 供应商,只能在根会话中使用</value>
   </data>
   <data name="automations.settings.error.trigger" feature="automationSettings" xml:space="preserve">
     <value>触发器 {0}:{1}</value>
@@ -5827,6 +5830,10 @@
   <data name="providers.section.addServer" feature="provider" xml:space="preserve">
     <value>添加提供商</value>
   </data>
+  <data name="providers.section.acp" feature="provider" xml:space="preserve">
+    <value>ACP…</value>
+    <comment>「添加提供商」旁边打开 ACP 目录窗口的按钮。</comment>
+  </data>
   <data name="providers.section.custom" feature="provider" xml:space="preserve">
     <value>自定义提供商</value>
   </data>
@@ -5962,12 +5969,6 @@
   <data name="providers.status.needsKey" feature="provider" xml:space="preserve">
     <value>缺少密钥</value>
   </data>
-  <data name="providers.status.claude" feature="provider" xml:space="preserve">
-    <value>已登录 Claude Code</value>
-  </data>
-  <data name="providers.status.claudeSignIn" feature="provider" xml:space="preserve">
-    <value>未登录：请先在本机运行 claude 登录</value>
-  </data>
   <data name="providers.status.copilot" feature="provider" xml:space="preserve">
     <value>已登录 GitHub</value>
   </data>
@@ -5997,6 +5998,129 @@
   </data>
   <data name="providers.status.chatGpt" feature="provider" xml:space="preserve">
     <value>已登录 ChatGPT 订阅</value>
+  </data>
+  <data name="providers.status.acp" feature="provider" xml:space="preserve">
+    <value>ACP agent · {0} 个模型</value>
+    <comment>ACP 供应商探测到模型列表后的状态。{0} = 模型数。</comment>
+  </data>
+  <data name="providers.status.acpUnprobed" feature="provider" xml:space="preserve">
+    <value>已安装，未探测</value>
+    <comment>ACP 供应商已装但还没探测过模型。</comment>
+  </data>
+  <data name="providers.status.acpNoChannel" feature="provider" xml:space="preserve">
+    <value>ACP 供应商只在拥有 agent 通道的会话里运行</value>
+    <comment>没有会话通道时向目录索取 ACP 供应商时的原因。</comment>
+  </data>
+  <data name="providers.acp.title" feature="provider" xml:space="preserve">
+    <value>ACP 目录</value>
+  </data>
+  <data name="providers.acp.intro" feature="provider" xml:space="preserve">
+    <value>ACP 目录里的 agent 会装到数据目录下并用 SHA-256 校验。npx/uvx 条目只记录命令。</value>
+  </data>
+  <data name="providers.acp.registry" feature="provider" xml:space="preserve">
+    <value>目录：{0} 个 agent（读取于 {1}）。</value>
+  </data>
+  <data name="providers.acp.registryStale" feature="provider" xml:space="preserve">
+    <value>目录源不可用或已过期（缓存读取于 {0}），列出的是缓存列表。</value>
+  </data>
+  <data name="providers.acp.registryFailed" feature="provider" xml:space="preserve">
+    <value>读不出 ACP 目录：{0}</value>
+  </data>
+  <data name="providers.acp.empty" feature="provider" xml:space="preserve">
+    <value>没有可用的目录条目。</value>
+  </data>
+  <data name="providers.acp.notInstalled" feature="provider" xml:space="preserve">
+    <value>未安装</value>
+  </data>
+  <data name="providers.acp.installed" feature="provider" xml:space="preserve">
+    <value>已安装 {0}</value>
+  </data>
+  <data name="providers.acp.updateAvailable" feature="provider" xml:space="preserve">
+    <value>已安装 {0} · 可更新（{1}）</value>
+  </data>
+  <data name="providers.acp.install" feature="provider" xml:space="preserve">
+    <value>安装</value>
+  </data>
+  <data name="providers.acp.update" feature="provider" xml:space="preserve">
+    <value>更新</value>
+  </data>
+  <data name="providers.acp.installing" feature="provider" xml:space="preserve">
+    <value>正在安装 {0} {1}…</value>
+  </data>
+  <data name="providers.acp.stageDownload" feature="provider" xml:space="preserve">
+    <value>正在下载…</value>
+  </data>
+  <data name="providers.acp.stageExtract" feature="provider" xml:space="preserve">
+    <value>正在解压…</value>
+  </data>
+  <data name="providers.acp.stageInstall" feature="provider" xml:space="preserve">
+    <value>正在写入文件…</value>
+  </data>
+  <data name="providers.acp.installedProbing" feature="provider" xml:space="preserve">
+    <value>已安装 {0} {1}；正在探测模型…</value>
+  </data>
+  <data name="providers.acp.probed" feature="provider" xml:space="preserve">
+    <value>{0}：探测到 {1} 个模型。</value>
+  </data>
+  <data name="providers.acp.failure" feature="provider" xml:space="preserve">
+    <value>{0}：{1}</value>
+  </data>
+  <data name="providers.acp.loginHint" feature="provider" xml:space="preserve">
+    <value>请先在 agent 自己那边登录（claude-acp：在终端运行 `claude` 登录），然后重新测试。FORGE 不读取也不保存它的凭据。</value>
+  </data>
+  <data name="providers.acp.addByCommand" feature="provider" xml:space="preserve">
+    <value>手动添加命令</value>
+  </data>
+  <data name="providers.acp.connected" feature="provider" xml:space="preserve">
+    <value>已连接的 ACP 供应商</value>
+  </data>
+  <data name="providers.acp.connectedEmpty" feature="provider" xml:space="preserve">
+    <value>还没有连接任何 ACP 供应商。</value>
+  </data>
+  <data name="providers.acp.unprobed" feature="provider" xml:space="preserve">
+    <value>已安装，未探测</value>
+  </data>
+  <data name="providers.acp.models" feature="provider" xml:space="preserve">
+    <value>{0} 个模型</value>
+  </data>
+  <data name="providers.acp.providerLine" feature="provider" xml:space="preserve">
+    <value>{0}（{1}）· {2} · {3}</value>
+  </data>
+  <data name="providers.acp.testRefresh" feature="provider" xml:space="preserve">
+    <value>测试 / 刷新模型</value>
+  </data>
+  <data name="providers.acp.remove" feature="provider" xml:space="preserve">
+    <value>移除</value>
+  </data>
+  <data name="providers.acp.savedProbing" feature="provider" xml:space="preserve">
+    <value>已保存，正在探测模型…</value>
+  </data>
+  <data name="providers.acp.saveFailed" feature="provider" xml:space="preserve">
+    <value>保存提供商失败：{0}</value>
+  </data>
+  <data name="providers.acp.commandRequired" feature="provider" xml:space="preserve">
+    <value>必须填写命令。</value>
+  </data>
+  <data name="providers.acp.addProvider" feature="provider" xml:space="preserve">
+    <value>添加提供商</value>
+  </data>
+  <data name="providers.acp.close" feature="provider" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="providers.acp.placeholderName" feature="provider" xml:space="preserve">
+    <value>名称</value>
+  </data>
+  <data name="providers.acp.placeholderCommand" feature="provider" xml:space="preserve">
+    <value>命令（npx、uvx 或已安装 agent 的路径）</value>
+  </data>
+  <data name="providers.acp.placeholderArguments" feature="provider" xml:space="preserve">
+    <value>参数</value>
+  </data>
+  <data name="providers.acp.placeholderEnvironment" feature="provider" xml:space="preserve">
+    <value>环境变量：每行一个 KEY=VALUE</value>
+  </data>
+  <data name="providers.acp.placeholderDataDir" feature="provider" xml:space="preserve">
+    <value>数据目录（可选）</value>
   </data>
   <data name="providers.status.noBaseUrl" feature="provider" xml:space="preserve">
     <value>缺少 Base URL</value>
@@ -6043,6 +6167,20 @@
   <data name="providers.row.statusError" feature="provider" xml:space="preserve">
     <value>配置有误</value>
   </data>
+  <data name="providers.row.statusUnprobed" feature="provider" xml:space="preserve">
+    <value>已安装，未探测</value>
+    <comment>ACP 供应商还没有模型列表时的行状态。</comment>
+  </data>
+  <data name="providers.removed.title" feature="provider" xml:space="preserve">
+    <value>已移除的供应商</value>
+    <comment>不再连接的已存条目（被移除的 Claude 直连伪装）的分组标题。</comment>
+  </data>
+  <data name="providers.removed.badge" feature="provider" xml:space="preserve">
+    <value>已移除</value>
+  </data>
+  <data name="providers.removed.hint" feature="provider" xml:space="preserve">
+    <value>FORGE 不再使用 Claude 订阅凭据直连。请改用 ACP 目录里的 Claude Code（claude-acp）；保存时会清掉此条目。</value>
+  </data>
   <data name="providers.editor.new" feature="provider" xml:space="preserve">
     <value>添加提供商</value>
   </data>
@@ -6051,6 +6189,38 @@
   </data>
   <data name="providers.editor.name" feature="provider" xml:space="preserve">
     <value>名称</value>
+  </data>
+  <data name="providers.editor.acpCommand" feature="provider" xml:space="preserve">
+    <value>命令</value>
+    <comment>提供商编辑器里 ACP agent 可执行文件的标签。</comment>
+  </data>
+  <data name="providers.editor.acpCommandHint" feature="provider" xml:space="preserve">
+    <value>ACP agent 的可执行文件：已安装 agent 的路径，或 npx/uvx 加参数。</value>
+  </data>
+  <data name="providers.editor.acpArguments" feature="provider" xml:space="preserve">
+    <value>参数</value>
+  </data>
+  <data name="providers.editor.acpEnvironment" feature="provider" xml:space="preserve">
+    <value>环境变量</value>
+    <comment>传给 ACP agent 进程的 KEY=VALUE 行输入框的标签。</comment>
+  </data>
+  <data name="providers.editor.acpEnvironmentHint" feature="provider" xml:space="preserve">
+    <value>每行一个 KEY=VALUE，传给 agent 进程。claude-acp 可用 CLAUDE_CODE_EXECUTABLE 指向本机 claude CLI（2.1.327 或更新）。</value>
+  </data>
+  <data name="providers.editor.acpDataDir" feature="provider" xml:space="preserve">
+    <value>数据目录</value>
+  </data>
+  <data name="providers.editor.acpDataDirHint" feature="provider" xml:space="preserve">
+    <value>可选。只有 claude-acp 会把它作为 CLAUDE_CONFIG_DIR 接收；其他 agent 保持自己的默认目录。</value>
+  </data>
+  <data name="providers.editor.acpTest" feature="provider" xml:space="preserve">
+    <value>测试 / 刷新模型</value>
+  </data>
+  <data name="providers.editor.acpTestPassed" feature="provider" xml:space="preserve">
+    <value>已连接 · {0} 个模型 · agent {1}</value>
+  </data>
+  <data name="providers.editor.acpVersionUnknown" feature="provider" xml:space="preserve">
+    <value>未知</value>
   </data>
   <data name="providers.editor.protocol" feature="provider" xml:space="preserve">
     <value>协议</value>
@@ -6133,23 +6303,6 @@
 
   <data name="providers.login.title" feature="provider" xml:space="preserve">
     <value>登录 {0}</value>
-  </data>
-  <data name="providers.login.claudeNotInstalled" feature="provider" xml:space="preserve">
-    <value>没有检测到 Claude Code（本机 claude 命令）</value>
-  </data>
-  <data name="providers.login.claudeSteps" feature="provider" xml:space="preserve">
-    <value>1. 运行安装命令（PowerShell）：irm https://claude.ai/install.ps1 | iex
-2. 打开新的终端，运行 claude 并完成登录
-3. 回到这里点击「重新检查」</value>
-  </data>
-  <data name="providers.login.claudeInstall" feature="provider" xml:space="preserve">
-    <value>安装 Claude Code</value>
-  </data>
-  <data name="providers.login.claudeRecheck" feature="provider" xml:space="preserve">
-    <value>重新检查</value>
-  </data>
-  <data name="providers.login.claudeUse" feature="provider" xml:space="preserve">
-    <value>使用此登录</value>
   </data>
   <data name="providers.login.copilotStart" feature="provider" xml:space="preserve">
     <value>开始设备码登录</value>

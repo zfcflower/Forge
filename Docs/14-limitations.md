@@ -19,7 +19,6 @@
 
 | 功能 | 现状 |
 |---|---|
-| ACP 供应商（外部 agent 作为可选模型供应商） | **规格已定，尚未实现**：契约见 `forge-acp`、`forge-core-loop`、`forge-app-settings`、`forge-app-sessions` 与 `task-acp-provider`；当前只有 `antigravity` 委托工具（`forge-io-antigravity`） |
 | 插件声明式 UI 面板 | `PanelDeclaration`/`UiSchema` 只做声明记录与 IPC 传递，不注册、不渲染；App 尚无插件面板渲染器 |
 | 多光标 | AvaloniaEdit 12.0.0 没有实现；按用户确认改用**矩形（列）选择**，已在设置与菜单写明 |
 | 语义 token 的 range 请求 | 只用 full/delta；编辑后旧索引不重映射（下一次答案纠正，不做热路径第二份坐标表） |
@@ -32,7 +31,7 @@
 | MCP 会话 id 跨重启持久化 | 未做 |
 | MCP `completions/complete` | 未做（按需） |
 | 工作流 `onError: retry/continue`、步骤级超时、`when`/`foreach`、`$expr` | 未实现；格式按可向前兼容设计 |
-| 额度读数覆盖面 | 只有 Anthropic 订阅窗口 + 通用 `x-ratelimit-*` 分钟级；非 Anthropic 的订阅额度端点、设置页额度摘要、历史曲线、跨会话持久化未做 |
+| 额度读数覆盖面 | 只有通用 `x-ratelimit-*` 分钟级（`x-ratelimit-limit-requests` 等一律按每分钟解释）；订阅额度端点、设置页额度摘要、历史曲线、跨会话持久化未做 |
 | 交接对话框的模型/推理档位、缓存剩余时间、接近压缩阈值、前缀指纹不符提示 | 未做 |
 | 只读并行会话 | 刻意推迟（`shell` 只能保守识别只读行，其余命令仍无法区分读写，要么禁要么每次审批） |
 | 一个会话切换多个工作区目录 | 推迟（`turn_checkpoints` 主键、步骤提交、PR 闸门、索引都要按当前目录取） |

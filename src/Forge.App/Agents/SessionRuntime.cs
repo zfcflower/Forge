@@ -10,6 +10,7 @@ using Forge.Core.Prompts.Templates;
 using Forge.Core.Providers;
 using Forge.Core.Storage;
 using Forge.Core.Tools;
+using Forge.Acp;
 using Forge.HostClient;
 using Forge.IO;
 using Forge.IO.Antigravity;
@@ -77,11 +78,16 @@ internal sealed record AgentRuntimeServices(
     public Func<SpawnModelRequest, SpawnModelChoice>? SpawnModels { get; set; }
 
     /// <summary>
-    /// Whether subscription requests claim the official client's identity (<c>claudeWire.enabled</c>). Decides which built-in
-    /// system text a session uses when no template supplies one: the neutral one while the claim is on, the named one when the
-    /// user turned it off. Defaults to on, which is the product default.
+    /// The Forge version an ACP provider sends as <c>clientInfo.version</c> in <c>initialize</c> (forge-acp). Set by the
+    /// composition root; the placeholder only matters for a runtime assembled in code.
     /// </summary>
-    public Func<bool>? ClaimsOfficialIdentity { get; set; }
+    public string ClientVersion { get; set; } = "0.0.0";
+
+    /// <summary>
+    /// Where ACP provider sessions are continued (<c>provider_sessions</c>, forge-core-storage R5). The session store is the
+    /// same <c>forge.db</c>; null when it does not implement the table (a test store), which keeps the continuation in memory.
+    /// </summary>
+    public IProviderSessionStore? ProviderSessions { get; set; }
 
     /// <summary>
     /// Commits a TODO step when the agent marks it done (handed to <c>AgentHostOptions.StepCommitter</c>). Null when the
@@ -467,6 +473,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// It lives outside the host on purpose: a rebuilt host (prompt reload) must keep the conversation and its cache.
     /// </summary>
     private AntigravityChannel? antigravityChannel;
+    private AcpChannel? acpChannel;
+    private string? acpProviderId;
     private ExtensionHostClient? listenedClient;
 
     /// <summary>
@@ -2556,15 +2564,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // One snapshot per build: the system slot, the agent kinds and the compaction prompt stay fixed for this host.
         var templates = services.PromptTemplates?.Resolve(Session.WorkspacePath)
             ?? PromptTemplateSet.BuiltIn(Prompts.AppPromptTexts.Registry);
-        // No template text from the user means the built-in one; which built-in text depends on what the request claims, so the
-        // two never contradict each other.
+        // No template text from the user means the built-in one; there is one built-in text now (it names Forge).
         var systemSlot = templates.Slot(PromptSlotIds.System);
         // A blank slot file is no override: the row must not link a file whose text is not the one in context.
         var systemFile = string.IsNullOrWhiteSpace(systemSlot) ? null : templates.SlotPath(PromptSlotIds.System);
-        if (string.IsNullOrWhiteSpace(systemSlot) && services.ClaimsOfficialIdentity is { } claims && !claims())
-        {
-            systemSlot = BuiltInPrompts.SystemNamed;
-        }
 
         var mainModel = services.AgentDefaults?.Invoke(AgentIds.Main) ?? services.Model;
         var subAgents = CurrentSubAgentLimits();
@@ -2619,7 +2622,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         var built = new AgentHost(
             new AgentHostOptions
             {
-                Providers = services.ProviderFactory,
+                Providers = ResolveProvider,
                 Tools = toolSegments.All,
                 ToolSegments = toolSegments,
                 DisabledTools = services.DisabledTools is { } disabledTools ? ToolCatalog.EffectiveDisabled(disabledTools()) : null,
@@ -3441,6 +3444,145 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// </summary>
     internal AntigravityChannel? AntigravityChannel => antigravityChannel;
 
+    /// <summary>
+    /// This session's ACP conversation, built on the first model request that names an ACP provider and released with the
+    /// session (forge-acp R2). It lives on the runtime rather than in the host, so a rebuilt host (prompt reload) keeps the
+    /// agent session; the model list probe reads its last config options.
+    /// </summary>
+    internal AcpChannel? AcpChannel => acpChannel;
+
+    /// <summary>
+    /// The provider for one model request. An ACP provider is the session's channel wrapped in <see cref="AcpProvider"/>
+    /// (forge-acp); every HTTP provider still comes from the composition root's factory.
+    /// </summary>
+    private IChatProvider ResolveProvider(ModelSettings model)
+    {
+        var catalog = services.Providers?.Invoke();
+        var connected = catalog?.Find(model.ProviderId) ?? catalog?.Default;
+        if (connected is { Protocol: ProviderProtocol.Acp } && connected.Definition.Acp is { } acp)
+        {
+            return AcpProviderFor(connected, acp);
+        }
+
+        return services.ProviderFactory(model);
+    }
+
+    /// <summary>
+    /// The ACP provider of this session: one channel (one child process and one ACP session) per provider, created lazily on
+    /// the first turn that names it. Switching to another ACP provider replaces the channel; the runtime releases it, so its
+    /// occupancy claim and its child go with it.
+    /// </summary>
+    private AcpProvider AcpProviderFor(ConnectedProvider provider, AcpProviderConfig acp)
+    {
+        if (acpChannel is null || !string.Equals(acpProviderId, provider.Id, StringComparison.Ordinal))
+        {
+            acpChannel?.Shutdown();
+            acpChannel = new AcpChannel(
+                new AcpSessionOptions
+                {
+                    Command = acp.Command,
+                    Arguments = acp.Arguments,
+                    Environment = acp.Environment,
+                    DataDirectory = acp.DataDirectory,
+                    AgentId = acp.AgentId,
+                    AgentVersion = acp.AgentVersion,
+                    ClientVersion = services.ClientVersion,
+                    SessionId = SessionId,
+                    ProviderId = provider.Id,
+                    WorkingDirectory = Session.WorkspacePath,
+                    Branch = Session.Branch,
+                },
+                services.ProviderSessions ?? services.Store as IProviderSessionStore,
+                AcpTranscriptSummaryAsync);
+            acpProviderId = provider.Id;
+        }
+
+        return new AcpProvider(provider.Id, acpChannel);
+    }
+
+    /// <summary>
+    /// Forge's bounded transcript summary, prefixed to the first prompt of an agent session that was started fresh where a
+    /// continuation could not be used (forge-acp R7): the agent's own context copy is gone and Forge's messages are the only
+    /// record of what came before. It summarizes only completed text (assistant replies and tool results), newest last, and
+    /// stops at <see cref="AcpSummaryChars"/> characters; null when there is nothing to summarize.
+    /// </summary>
+    private async Task<string?> AcpTranscriptSummaryAsync(CancellationToken ct)
+    {
+        const int maxMessages = 24;
+        const int maxChars = 4000;
+        var recent = new Queue<string>(maxMessages);
+        try
+        {
+            await foreach (var stored in services.Store.ReadAsync(SessionId, 1, null, ct).ConfigureAwait(false))
+            {
+                var text = new System.Text.StringBuilder();
+                foreach (var block in stored.Message.Content)
+                {
+                    switch (block)
+                    {
+                        case TextBlock value when value.Text.Trim().Length > 0:
+                            text.Append(value.Text.Trim());
+                            break;
+                        case ToolResultBlock result when result.Text.Trim().Length > 0:
+                            text.Append("[tool] ").Append(result.Text.Trim());
+                            break;
+                    }
+                }
+
+                if (text.Length == 0)
+                {
+                    continue;
+                }
+
+                var role = stored.Message.Role switch
+                {
+                    MessageRole.User => "user",
+                    MessageRole.Assistant => "assistant",
+                    MessageRole.Tool => "tool",
+                    _ => "note",
+                };
+                if (recent.Count == maxMessages)
+                {
+                    recent.Dequeue();
+                }
+
+                recent.Enqueue($"{role}: {text}");
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
+        {
+            return null;
+        }
+
+        if (recent.Count == 0)
+        {
+            return null;
+        }
+
+        // The last entry is the user message this turn is about to send; drop it so the summary is what came before.
+        var entries = recent.ToArray();
+        var count = entries.Length > 1 ? entries.Length - 1 : 0;
+        var builder = new System.Text.StringBuilder();
+        builder.Append("Earlier in this Forge session (bounded summary of the transcript before this message; the rest is in Forge's own transcript):");
+        for (var index = count - 1; index >= 0; index--)
+        {
+            var candidate = entries[index];
+            if (candidate.Length > maxChars / 2)
+            {
+                candidate = candidate[..(maxChars / 2)] + "…";
+            }
+
+            if (builder.Length + candidate.Length + 1 > maxChars)
+            {
+                break;
+            }
+
+            builder.Append('\n').Append(candidate);
+        }
+
+        return builder.Length > 0 && count > 0 ? builder.ToString() : null;
+    }
+
     /// <summary>Raised on a background thread when a new Antigravity quota reading lands.</summary>
     public event Action? AntigravityQuotaChanged;
 
@@ -3470,6 +3612,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         AgentHost? hostToRelease;
         AgentHost? builtToRelease;
         AntigravityChannel? antigravityToRelease;
+        AcpChannel? acpToRelease;
         // A spawned child outlives the turn that started it, so dropping the host is not enough to end it: it is asked to
         // stop here, before the store and the tool router this runtime shares are released under it.
         if (CloseBackgroundChildren("the session is closing") > 0)
@@ -3497,6 +3640,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             listenedClient = null;
             antigravityToRelease = antigravityChannel;
             antigravityChannel = null;
+            acpToRelease = acpChannel;
+            acpChannel = null;
+            acpProviderId = null;
         }
 
         if (services.CompactionChanges is { } changes)
@@ -3533,6 +3679,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             antigravityToRelease.QuotaChanged -= OnAntigravityQuotaChanged;
             antigravityToRelease.Shutdown();
         }
+
+        // The ACP conversation goes with the session too: its child process tree is killed and the provider's occupancy claim
+        // is dropped (forge-acp R2). Asynchronous for the same reason the Antigravity channel is.
+        acpToRelease?.Shutdown();
 
         // The session's own temporary folder goes with it: what a compiler or a package manager left there is exactly what
         // nobody will read again. Best effort - a child that still holds a file keeps the folder alive, and the housekeeping

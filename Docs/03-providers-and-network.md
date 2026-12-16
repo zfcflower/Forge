@@ -1,13 +1,13 @@
 # 03 模型提供商、认证与网络
 
-本文件说明 FORGE 如何连接模型服务：四家协议、七种认证、凭据存储、模型目录与元数据、缓存策略、官方身份、网络栈、错误文本与失败请求取证。
+本文件说明 FORGE 如何连接模型服务：四家 HTTP 协议 + 循环拥有型 ACP 供应商、六种认证、凭据存储、模型目录与元数据、缓存策略、网络栈、错误文本与失败请求取证。
 
 ## 3.1 四家协议
 
 | 协议 | 线路 | 使用方（预设） |
 |---|---|---|
 | `openai-compatible` | `POST {baseUrl}/chat/completions` | OpenAI（API 密钥）、GitHub Copilot（API 密钥）、OpenRouter、Kimi For Coding、xAI、自定义条目（默认） |
-| `anthropic` | `POST {baseUrl}/v1/messages` | Anthropic（API 密钥或 Claude 订阅）、自定义条目 |
+| `anthropic` | `POST {baseUrl}/v1/messages` | Anthropic（API 密钥）、自定义条目 |
 | `openai-responses` | `POST {baseUrl}/responses` | Meta、OpenAI 的 ChatGPT 订阅（`chatgpt.com/backend-api/codex`）、自定义条目 |
 | `google-gemini` | `POST {root}/models/{model}:streamGenerateContent?alt=sse` | Google Gemini（`generativelanguage.googleapis.com/v1beta`）、Google Vertex AI（区域主机 + `projects/{project}/locations/{location}/publishers/google`）、自定义条目 |
 
@@ -27,12 +27,11 @@
 - **一家厂商一个预设，进入方式决定端点**：同一预设可带一个订阅端点，`ProviderDefinition.FromPreset` 按凭据种类取舍——OpenAI 的 API 密钥走 `api.openai.com/v1`，同一预设的 ChatGPT 订阅走 `chatgpt.com/backend-api/codex`；GitHub Copilot 的 API 密钥走静态 `api.githubcopilot.com` 加明文 Bearer，设备码那条是会话 token。
 - 已被移除的厂商（OpenCode Zen/Go、DeepSeek）在旧配置里降级为自定义并保留原 URL，不删用户数据。
 
-## 3.3 七种认证
+## 3.3 六种认证
 
 | 凭据种类 | 机制 | 备注 |
 |---|---|---|
 | `api-key` | 密钥库或环境变量 | 环境变量优先；行内显示“环境变量 key · VAR · 托管中” |
-| `claude-subscription` | 复用本机 `~/.claude/.credentials.json`，距过期 5 分钟内自动刷新并写回 | 推理请求带 `anthropic-beta` 与 Claude Code 身份 system 首块 |
 | `github-copilot` | 设备码 → `ghu_` token → 会话 token | 带 `Copilot-Integration-Id: copilot-chat`；base URL 取响应 `endpoints.api`；会话 token 约半小时有效，留 60 秒余量 |
 | `kimi-code` | `auth.kimi.com` 设备码 → access/refresh | `Authorization: Bearer` |
 | `xai-subscription` | `auth.x.ai` 设备码，scope 含 `grok-cli:access` | 刷新响应可能省略 `refresh_token` 时沿用旧的 |
@@ -41,7 +40,7 @@
 
 - 五种设备码登录的 token bundle 只存**加密密钥库**（引用 `copilot:`/`kimi:`/`xai:`/`meta:`/`chatgpt:` + provider id），绝不进 `settings.json`、绝不写日志；刷新按提供商串行，401 只在被拒的 refresh token 仍是当前值时才清库。
 - OpenRouter 走浏览器回环（PKCE）：开 `openrouter.ai/auth`，本机 `127.0.0.1` 临时端口回调，再 `POST api/v1/auth/keys` 换一把长期 key——落地为普通 API 密钥（引用 `provider:<id>`），没有刷新。
-- Claude 订阅登录弹窗检测本机 `claude` 命令与登录状态；未安装给三步说明与官方安装页，已登录则“使用此登录”，保存前尽力列一次模型。
+- **Claude 订阅不再有 FORGE 自己的凭据。** 旧的 `claude-subscription` 直连伪装已移除：不读、不刷新、不写回 `~/.claude/.credentials.json`，`auth.kind = "claude-subscription"` 的旧条目不连接，设置页标为「已移除」并提示改用 ACP 目录里的 Claude Code（`claude-acp`），保存时清掉这些条目与 `claudeWire` 段；Claude 订阅此后经 ACP 供应商由 Claude Code 自己的登录与循环承接（契约见 `forge-acp` R10 与 `forge-app-settings`）。
 - 密钥库：`<数据根>/provider-secrets.json`，AES-GCM，密钥为 `<数据根>/provider-secrets.key`（32 字节，非 Windows 上 `0600`），`settings.json` 只存 `secretRef`。库损坏时明确报 `Problem`，绝不把“读不出”当“没有密钥”再覆盖写入。它防误泄露与云同步，不承诺抵挡能读用户目录的本机攻击者。
 - 先提交配置、再写密钥：编辑提供商时定义先写 `settings.json`，成功后才写密钥；配置保存被拒时旧密钥保持原样。写盘走 `SettingsFileMutex` + `AtomicFile`，三个写者（`preferences`、`providers`、`agents`）互斥。
 
@@ -71,14 +70,11 @@
 - 同一前缀一小时内被整段重写 3 次时，以信息色 toast 提示一次（会话级去重，首轮全量写入排除）。
 - **缓存寿命小片**（`strip-cache-ttl`，`缓存 1h` / `缓存 5m`）显示真正发出去的值；`已连接` 列表每行一个下拉（`缓存自动` / `缓存 5 分钟` / `缓存 1 小时`），只有协议里真有这个旋钮的提供商显示（Anthropic、OpenAI）。
 
-## 3.6 官方身份（claudeWire）
+## 3.6 已移除的 Claude 直连伪装
 
-- `settings.json` 的 `claudeWire` 段是**配置口，没有设置页**：`{"enabled":true,"version":"…","build":"…","entrypoint":"claude-desktop-3p","note":"…"}`；`entrypoint` 默认 `sdk-cli`（实测定为最省窗口的入口）。段缺失或开关缺失都等于**开**；只有 `false` 关闭，值不是布尔一律按缺省当开。
-- 声称官方身份时同时做四件事：`system[0]` 是 billing 头（`cc_version=<版本>.<构建>; cc_entrypoint=<入口>;`，无 cache 断点）；`system[1]` 是官方身份句；`user-agent: claude-cli/<版本> (external, <入口>)`；`x-app: cli` + SDK 传输头 + `?beta=true`。缓存形状固定：两个 system 块各带 `ttl: "1h"` 断点，工具数组不带断点，消息末块 1 小时。
-- `cc_version` 两段来源不同：版本来自本机 CLI（`claude --version`，保存提供商时写进 `claudeWire.version`）；后缀（`build`）不是构建号、同一安装会变，只能发请求时现问（`ClaudeCliProbe.TryReadBuild`：起 127.0.0.1 监听口跑一次 CLI，从请求体读 billing 块后立刻杀进程，不复制/记录头部）。
-- 提示词跟着开关走：声称开用不自报产品名的系统提示，关用自报 Forge 的版本，两份除首句名字外逐字符相同。
-- 生效条件是双条件：`claudeWire` 生效**且**确实连着一个 `claude-subscription` 提供商；只有 API 密钥的安装不声称。
-- 该段由提供商保存自动维护但只增删不改值：连了 Claude 订阅而文件没有该段时追加默认值，一个都没有时删掉整段；已存在的段原样保留。
+- FORGE 不再模拟官方客户端：`claudeWire` 设置段、`AnthropicWire`/`ProviderConfig.Wire` 的 billing 块、官方身份句、UA/`x-app`/SDK 头、`?beta=true` 与官方 beta 表、`ClaudeCliProbe` 的版本与回环 build 探针、无名的系统提示变体都已删除。
+- 系统提示只有一份、首句自称 Forge；请求头部对所有提供商是同一份字节，不含厂商身份块，指纹与提供商/凭据无关。
+- 缓存形状：system 侧一个断点（主块，`ttl: "1h"`），工具数组不带断点，消息侧两个断点；API 密钥请求只声明 `extended-cache-ttl-` 一个 beta，被 400 拒时一次性降级（去掉 beta 与 ttl，并给出可见提示）。
 
 ## 3.7 网络栈
 

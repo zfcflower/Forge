@@ -35,10 +35,11 @@ copied material is `src/Forge.App/THIRD_PARTY_NOTICES.md` (Fluent System Icons g
 
 ## Provider endpoints and authentication
 
-The URLs, header names, OAuth client id, device-flow endpoints and the "first system block must be the Claude Code
-identity sentence" rule in `ClaudeSubscriptionCredentials.cs` / `CopilotAuthentication.cs` come from the providers' own
-public documentation, not from a copied source file. They are recorded in `forge-core`'s SPEC and `src/Forge.App/SPEC.md`
-because they are behavior contracts the tests pin, not because of a license.
+The URLs, header names and device-flow endpoints in `CopilotAuthentication.cs` and the other sign-in adapters come from the
+providers' own public documentation, not from a copied source file. They are recorded in `forge-core`'s SPEC and
+`src/Forge.App/SPEC.md` because they are behavior contracts the tests pin, not because of a license. The Claude direct
+disguise (subscription credential, official-client identity and the identity-prompt variant) was removed; no Claude
+credential code or Claude Code identity rule remains in this project.
 
 ## Automation schedule — CodeAlta
 

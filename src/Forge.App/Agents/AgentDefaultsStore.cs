@@ -236,10 +236,16 @@ internal sealed class AgentDefaultsStore
         }
 
         // No entry anywhere: the model comes from the first connected provider, which only differs from the default one when
-        // the user picked another provider as default.
+        // the user picked another provider as default. An ACP provider only serves the root session (forge-app-settings R8):
+        // only the root kind (main) may resolve to one; every other kind skips it.
+        var isRootKind = string.Equals(agentId, AgentIds.Main, StringComparison.Ordinal);
+        ConnectedProvider? Eligible(ConnectedProvider? candidate) =>
+            candidate is not null && (isRootKind || catalog.SelectableOutsideRoot(candidate.Id)) ? candidate : null;
+        ConnectedProvider? FirstEligible() =>
+            catalog.Providers.FirstOrDefault(provider => isRootKind || catalog.SelectableOutsideRoot(provider.Id));
         var target = entry is null
-            ? (catalog.Providers.Count > 0 ? catalog.Providers[0] : null)
-            : catalog.Find(entry.ProviderId) ?? catalog.Default;
+            ? FirstEligible()
+            : Eligible(catalog.Find(entry.ProviderId)) ?? Eligible(catalog.Default) ?? FirstEligible();
         if (target is null)
         {
             return null;

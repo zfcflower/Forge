@@ -12,6 +12,12 @@ public static class ProviderFactory
 
     public const string GoogleGeminiKind = "google-gemini";
 
+    /// <summary>
+    /// The loop-owning ACP provider kind (see <c>forge-acp</c>): the agent runs its own loop, so this factory builds no HTTP
+    /// provider for it - the App supplies the ACP provider through the host's <c>Providers</c> closure instead.
+    /// </summary>
+    public const string AcpKind = ProviderKinds.Acp;
+
     public static IChatProvider Create(ProviderConfig config, HttpClient httpClient) =>
         Create(config, httpClient, ProviderOptions.Default);
 

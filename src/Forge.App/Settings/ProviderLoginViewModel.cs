@@ -7,28 +7,23 @@ using Forge.Core.Providers;
 namespace Forge.App.Settings;
 
 /// <summary>
-/// The "登录" dialog of a built-in provider that signs in instead of taking a key. Claude reuses the local Claude Code
-/// sign-in, so this dialog only checks for the command and its login and, when the command is missing, explains the install.
-/// GitHub Copilot, Kimi For Coding, xAI, Meta and ChatGPT run their device-code flows here, and OpenRouter runs its PKCE
-/// browser sign-in here. Either way, the dialog closes with the connected definition it produced.
+/// The "登录" dialog of a built-in provider that signs in instead of taking a key. GitHub Copilot, Kimi For Coding, xAI,
+/// Meta and ChatGPT run their device-code flows here, and OpenRouter runs its PKCE browser sign-in here; the dialog closes
+/// with the connected definition it produced. There is no Claude sign-in: that direct credential was removed and Claude
+/// subscriptions go through the ACP Claude Code entry (forge-app-settings R10).
 /// </summary>
 internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
 {
-    /// <summary>The official Claude Code setup page, opened from the install guidance.</summary>
-    internal const string ClaudeCodeDocsUrl = "https://code.claude.com/docs/en/setup";
-
     private readonly ProviderServices services;
     private readonly ProviderPreset preset;
     private readonly string id;
     private readonly Func<ProviderDefinition, Task<string?>>? persist;
-    private readonly bool isClaude;
     private readonly bool isKimi;
     private readonly bool isXAi;
     private readonly bool isMeta;
     private readonly bool isChatGpt;
     private readonly bool isOpenRouter;
-    private bool cliInstalled;
-    private bool claudeSignedIn;
+
     private bool isBusy;
     private string? deviceCode;
     private string? loginState;
@@ -50,7 +45,6 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
         this.services = services;
         this.preset = preset;
         this.persist = persist;
-        isClaude = preset.Auth.HasFlag(ProviderAuthOptions.ClaudeSubscription);
         isKimi = preset.Auth.HasFlag(ProviderAuthOptions.KimiCode);
         isXAi = preset.Auth.HasFlag(ProviderAuthOptions.XAiSubscription);
         isMeta = preset.Auth.HasFlag(ProviderAuthOptions.MetaSubscription);
@@ -58,9 +52,6 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
         isOpenRouter = preset.Auth.HasFlag(ProviderAuthOptions.OpenRouterOAuth);
         id = ProviderIdentity.Unique(preset.Id, existingProviderIds ?? []);
 
-        RecheckCommand = new AsyncRelayCommand(_ => RecheckAsync(), () => !IsBusy);
-        InstallCommand = new RelayCommand(() => OpenUrl?.Invoke(this, ClaudeCodeDocsUrl));
-        UseClaudeCommand = new AsyncRelayCommand(_ => UseClaudeAsync(), () => ClaudeReady && !IsBusy);
         StartCopilotCommand = new AsyncRelayCommand(_ => StartCopilotAsync(), () => !IsBusy);
         StartKimiCommand = new AsyncRelayCommand(_ => StartKimiAsync(), () => !IsBusy);
         StartXAiCommand = new AsyncRelayCommand(_ => StartXAiAsync(), () => !IsBusy);
@@ -68,7 +59,6 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
         StartChatGptCommand = new AsyncRelayCommand(_ => StartChatGptAsync(), () => !IsBusy);
         StartOpenRouterCommand = new AsyncRelayCommand(_ => StartOpenRouterAsync(), () => !IsBusy);
         CancelCommand = new RelayCommand(() => Cancelled?.Invoke(this, EventArgs.Empty));
-        _ = RecheckAsync();
     }
 
     /// <summary>Raised with the connected definition when the sign-in succeeds; the window closes with it.</summary>
@@ -93,26 +83,6 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
     public bool IsOpenRouter => isOpenRouter;
 
     public string Title => ProviderStrings.ProvidersLoginTitle(preset.DisplayName);
-
-    public bool ClaudeNotInstalled => isClaude && !cliInstalled;
-
-    public bool ClaudeNotSignedIn => isClaude && cliInstalled && !claudeSignedIn;
-
-    public bool ClaudeReady => isClaude && cliInstalled && claudeSignedIn;
-
-    public string ClaudeNotInstalledText => ProviderStrings.ProvidersLoginClaudeNotInstalled;
-
-    public string ClaudeStepsText => ProviderStrings.ProvidersLoginClaudeSteps;
-
-    public string ClaudeNotSignedInText => ProviderStrings.ProvidersStatusClaudeSignIn;
-
-    public string ClaudeReadyText => ProviderStrings.ProvidersStatusClaude;
-
-    public string InstallText => ProviderStrings.ProvidersLoginClaudeInstall;
-
-    public string RecheckText => ProviderStrings.ProvidersLoginClaudeRecheck;
-
-    public string UseText => ProviderStrings.ProvidersLoginClaudeUse;
 
     public string StartCopilotText => ProviderStrings.ProvidersLoginCopilotStart;
 
@@ -167,12 +137,6 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
 
     public bool IsBusy => isBusy;
 
-    public AsyncRelayCommand RecheckCommand { get; }
-
-    public RelayCommand InstallCommand { get; }
-
-    public AsyncRelayCommand UseClaudeCommand { get; }
-
     public AsyncRelayCommand StartCopilotCommand { get; }
 
     public AsyncRelayCommand StartKimiCommand { get; }
@@ -186,60 +150,6 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
     public AsyncRelayCommand StartOpenRouterCommand { get; }
 
     public RelayCommand CancelCommand { get; }
-
-    /// <summary>
-    /// Re-reads whether the command exists and whether it is signed in. Both are file-system reads, so they run on the pool
-    /// and the result is applied back on the dialog's thread.
-    /// </summary>
-    public async Task RecheckAsync()
-    {
-        if (!isClaude)
-        {
-            return;
-        }
-
-        var (installed, signedIn) = await Task.Run(() =>
-        {
-            var found = ClaudeCodeInstallation.IsInstalled();
-            return (found, found && services.Credentials.HasClaudeLogin());
-        }).ConfigureAwait(true);
-        cliInstalled = installed;
-        claudeSignedIn = signedIn;
-        RaiseClaudeState();
-    }
-
-    private async Task UseClaudeAsync()
-    {
-        if (!ClaudeReady)
-        {
-            return;
-        }
-
-        isBusy = true;
-        RaiseBusy();
-        cancellation?.Cancel();
-        cancellation?.Dispose();
-        cancellation = new CancellationTokenSource();
-        var token = cancellation.Token;
-        try
-        {
-            // The local login is usable for listing too, so the new provider starts from what the account actually serves
-            // instead of the seeds; a failed listing keeps them and the row's refresh can try again later.
-            var definition = await FetchModelsAsync(Build(ProviderCredentialKind.ClaudeSubscription), token)
-                .ConfigureAwait(true);
-            token.ThrowIfCancellationRequested();
-            await CompleteAsync(definition).ConfigureAwait(true);
-        }
-        catch (OperationCanceledException)
-        {
-            LoginState = null;
-        }
-        finally
-        {
-            isBusy = false;
-            RaiseBusy();
-        }
-    }
 
     /// <summary>The dialog closes with the definition only once it has been written; a refused write keeps it open with the reason.</summary>
     private async Task CompleteAsync(ProviderDefinition definition)
@@ -627,14 +537,6 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
         cancellation = null;
     }
 
-    private void RaiseClaudeState()
-    {
-        OnPropertyChanged(nameof(ClaudeNotInstalled));
-        OnPropertyChanged(nameof(ClaudeNotSignedIn));
-        OnPropertyChanged(nameof(ClaudeReady));
-        UseClaudeCommand.NotifyCanExecuteChanged();
-    }
-
     private void RaiseDeviceCode()
     {
         OnPropertyChanged(nameof(DeviceCodeText));
@@ -644,8 +546,6 @@ internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
     private void RaiseBusy()
     {
         OnPropertyChanged(nameof(IsBusy));
-        RecheckCommand.NotifyCanExecuteChanged();
-        UseClaudeCommand.NotifyCanExecuteChanged();
         StartCopilotCommand.NotifyCanExecuteChanged();
         StartKimiCommand.NotifyCanExecuteChanged();
         StartXAiCommand.NotifyCanExecuteChanged();
