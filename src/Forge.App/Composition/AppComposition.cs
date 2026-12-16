@@ -718,10 +718,8 @@ internal sealed class AppComposition : IAsyncDisposable
 
         // 8. The per-session agent runtimes. The git tools are built once for the whole app: they are stateless, take the
         //    session's worktree from each call's ToolContext, and read the live git preferences on every call.
-        //    The review ledger is shared: git_diff records the HEAD that was read, and the ledger answers what was read.
         var gitToolSettings = GitToolPreferences.ToolSettings(preferences.Current);
-        var reviewLedger = new GitReviewLedger();
-        var gitTools = new GitTools(git, gitToolSettings, reviewLedger, commitScopes);
+        var gitTools = new GitTools(git, gitToolSettings, commitScopes);
         // The gh executable is a preference that is loaded after this graph is built and can change while the app runs, so
         // every gh call resolves the path from the live preferences on each use.
         var gh = new ConfiguredGh(() => preferences.Current.GitGhPath, git, gitToolSettings.NetworkTimeout);

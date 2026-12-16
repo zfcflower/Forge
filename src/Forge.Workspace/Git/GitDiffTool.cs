@@ -6,12 +6,11 @@ using Forge.Abstractions;
 namespace Forge.Workspace;
 
 /// <summary>Shows what the branch changes against its base plus everything not committed yet, for self-review.</summary>
-internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int> inlineChars) : GitToolBase(
+internal sealed class GitDiffTool(GitCli git, Func<int> inlineChars) : GitToolBase(
     git,
     GitTools.DiffName,
     "Show branch diff (`git diff <base>...HEAD`) plus uncommitted working-tree diff and untracked files (`base` defaults to repo's default branch). " +
-    "Stops at session inline budget and lists omitted files (read them with `paths`); pass `statOnly: true` for file counts only. " +
-    "PR creation requires viewing every changed file at current HEAD (starting from one read without `paths`).",
+    "Stops at session inline budget and lists omitted files (read them with `paths`); pass `statOnly: true` for file counts only.",
     """
     {"type":"object","properties":{"base":{"type":"string","description":"Base commit/ref (default: repo's default branch)."},"paths":{"type":"array","items":{"type":"string"},"description":"Limit diff to these paths."},"statOnly":{"type":"boolean","description":"Return per-file line counts instead of diff text (default false)."}},"additionalProperties":false}
     """,
@@ -73,19 +72,11 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int> 
         }
 
         string text;
-        var ticket = ledger.BeginRead();
-        DiffRead? read = null;
         try
         {
-            if (statOnly)
-            {
-                text = await StatAsync(directory, range, paths, head, ct).ConfigureAwait(false);
-            }
-            else
-            {
-                read = await TextAsync(directory, range, paths, head, ct).ConfigureAwait(false);
-                text = read.Text;
-            }
+            text = statOnly
+                ? await StatAsync(directory, range, paths, head, ct).ConfigureAwait(false)
+                : await TextAsync(directory, range, paths, head, ct).ConfigureAwait(false);
         }
         catch (GitOutputTruncatedException)
         {
@@ -95,29 +86,12 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int> 
                 IsError: true);
         }
 
-        if (usedDefaultBase && read is not null && head is not null)
-        {
-            // Record the HEAD the diff was computed from, not a re-read one: a commit that landed while the diff was
-            // being built is not part of what the agent just read.
-            if (paths.Count == 0)
-            {
-                ledger.RecordFullRead(context.SessionId, directory, head, ticket, read.All, read.Shown);
-            }
-            else
-            {
-                ledger.RecordShown(context.SessionId, directory, head, ticket, read.Shown);
-            }
-        }
-
         return new ToolResult(text.Length == 0
             ? baseName is null
                 ? "No commits yet, and nothing uncommitted."
                 : $"No changes against {baseName} and nothing uncommitted."
             : text);
     }
-
-    /// <summary>What one text read produced: the text, every changed file it found and those it showed in full.</summary>
-    private sealed record DiffRead(string Text, IReadOnlyList<string> All, IReadOnlyList<string> Shown);
 
     private sealed class Unit(string path)
     {
@@ -126,7 +100,7 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int> 
         public List<(bool Committed, FileDiff File)> Pieces { get; } = [];
     }
 
-    private async Task<DiffRead> TextAsync(
+    private async Task<string> TextAsync(
         string directory,
         string? range,
         IReadOnlyList<string> paths,
@@ -203,22 +177,15 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int> 
         }
 
         var text = new StringBuilder(used + footer.Length);
-        var shown = new List<string>(fit);
-        string? oversized = null;
         for (var i = 0; i < fit; i++)
         {
             if (blocks[i].Length > budget)
             {
-                oversized = units[i].Path;
                 text.Append(HarnessMarkers.Fact(
-                    oversized
+                    units[i].Path
                     + ": this diff is longer than "
                     + budget.ToString(CultureInfo.InvariantCulture)
-                    + " characters · it may arrive as a preview with an artifact id · read the whole artifact with read_artifact · it is not tracked as covered by the pull-request gate")).Append('\n');
-            }
-            else
-            {
-                shown.Add(units[i].Path);
+                    + " characters · it may arrive as a preview with an artifact id · read the whole artifact with read_artifact")).Append('\n');
             }
 
             text.Append(blocks[i]);
@@ -226,16 +193,7 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int> 
 
         text.Append(footer);
 
-        var all = new List<string>(units.Count);
-        foreach (var unit in units)
-        {
-            if (!string.Equals(unit.Path, oversized, StringComparison.Ordinal))
-            {
-                all.Add(unit.Path);
-            }
-        }
-
-        return new DiffRead(text.ToString(), all, shown);
+        return text.ToString();
     }
 
     private static string RenderUnit(Unit unit, string? range)
@@ -259,7 +217,7 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int> 
         text.Append('\n').Append(HarnessMarkers.FactJoin(
             shownCount.ToString(CultureInfo.InvariantCulture) + " of " + totalCount.ToString(CultureInfo.InvariantCulture) + " files shown",
             "this read is capped at about " + budget.ToString(CultureInfo.InvariantCulture) + " characters",
-            "not shown yet: read them with git_diff and paths (a file is covered once its diff was shown)")).Append('\n');
+            "not shown yet: read them with git_diff and paths")).Append('\n');
         var listed = 0;
         foreach (var unit in left)
         {
@@ -320,24 +278,5 @@ internal sealed class GitDiffTool(GitCli git, GitReviewLedger ledger, Func<int> 
             ct).ConfigureAwait(false));
 
         return text.ToString();
-    }
-
-    private static void AppendBlock(StringBuilder text, string block)
-    {
-        if (block.Length == 0)
-        {
-            return;
-        }
-
-        if (text.Length > 0 && text[^1] != '\n')
-        {
-            text.Append('\n');
-        }
-
-        text.Append(block);
-        if (text[^1] != '\n')
-        {
-            text.Append('\n');
-        }
     }
 }

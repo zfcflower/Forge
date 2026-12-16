@@ -251,7 +251,7 @@ public sealed class ScriptBuiltInCallsTests
         using var http = new HttpClient();
         var webFetch = new WebFetchTool(http);
         var webSearch = new WebSearchTool(static () => null);
-        var git = new GitTools(new GitCli(), new GitToolSettings(), new GitReviewLedger());
+        var git = new GitTools(new GitCli(), new GitToolSettings());
         await using var pool = new LanguageSessionPool(LanguageRegistry.Default);
         var codeTools = CodeIntelligenceTools.Create(pool, static () => ToolOptions.Default);
         var specTools = new SpecTools();
