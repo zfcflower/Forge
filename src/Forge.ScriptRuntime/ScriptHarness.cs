@@ -127,7 +127,7 @@ public static class ScriptHarness
         catch
         {
             // No outcome came back, so no script code can still be calling tools through the facade.
-            facade?.Dispose();
+            facade?.Release();
             runCts.Dispose();
             throw;
         }
@@ -143,7 +143,7 @@ public static class ScriptHarness
                 RequiresTermination: true);
         }
 
-        facade!.Dispose();
+        facade!.Release();
         runCts.Dispose();
 
         if (outcome.Error is null)
@@ -335,16 +335,16 @@ public static class ScriptHarness
     private const int NoteAllowance = 96;
 
     private static string AbandonedMessage(bool cancelled, TimeSpan timeout) => cancelled
-        ? "The run was cancelled while the script was still executing: it did not stop when cancellation was requested, so it was abandoned. The executor process must be terminated; the partial log below is all that was captured."
+        ? "The run was cancelled, but the script ignored cancellation and was abandoned (only the partial log below was captured). Check `Cancellation.ThrowIfCancellationRequested()` in tight loops."
         : string.Create(
             CultureInfo.InvariantCulture,
-            $"The script did not stop after the {Seconds(timeout)} s run_code timeout: it ignored cancellation and was abandoned. The executor process must be terminated; the partial log below is all that was captured. Narrow the work, raise the timeout, or split it into several calls.");
+            $"The script ignored cancellation past the {Seconds(timeout)} s timeout and was abandoned (only the partial log below was captured). Check `Cancellation.ThrowIfCancellationRequested()` in tight loops, narrow the work, raise `timeoutSeconds`, or split into several calls.");
 
     private static string StoppedMessage(bool cancelled, TimeSpan timeout) => cancelled
         ? "The run was cancelled and the script stopped."
         : string.Create(
             CultureInfo.InvariantCulture,
-            $"The script was stopped after the {Seconds(timeout)} s run_code timeout. Narrow the work, raise the timeout, or split it into several calls.");
+            $"The script stopped at the {Seconds(timeout)} s timeout. Narrow the work, raise `timeoutSeconds`, or split it into several calls.");
 
     private static string Seconds(TimeSpan value) =>
         value.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture);

@@ -2432,13 +2432,12 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     }
 
     internal static string ScriptOnlyMessage(string name) =>
-        $"'{name}' is not a direct tool in this session: call it inside run_code - the built-in tools as one-line calls such as "
-        + "`await Edit(path, oldString, newString)`, `await Shell(command)`, `await Grep(pattern)`; any other tool as "
-        + $"`await Tools.Call(\"{name}\", new {{ ... }})`, its arguments from sync `var schema = Tools.Describe(\"{name}\");` (no `await`).";
+        $"'{name}' is only callable inside `run_code`: for built-ins use `(await Tools.CallAsync(new <PascalCase>Request(...))).ValueOrThrow()` (e.g. `web_search` → `WebSearchRequest`); for dynamic tools use `(await Tools.CallAsync(\"{name}\", new {{ ... }})).ValueOrThrow()` with schema from sync `Tools.Describe(\"{name}\")` (no `await`).";
 
     /// <summary>
     /// Whether a call can change files its arguments do not name: <c>shell</c>, a script whose code reaches a command
-    /// (the <c>Shell(</c> helper, or any mention of a shell by name), and <c>antigravity</c> — the delegated agent edits and runs
+    /// (any mention of `shell` or `bash` in its arguments — covers <c>new ShellRequest(...)</c> and
+    /// <c>CallAsync("shell", ...)</c>), and <c>antigravity</c> — the delegated agent edits and runs
     /// inside this workspace, and the loop has to look at the tree around the call or the review gate would never see those
     /// edits. A plain-text check of a script is enough: it decides only whether the working tree is looked at, never what
     /// counts; a false positive costs one snapshot.
@@ -2462,7 +2461,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     private static readonly string SameCallAgain = string.Concat(
         Environment.NewLine,
         Environment.NewLine,
-        HarnessMarkers.Fact("同一轮里重复的同一条调用：没有再次执行，编号与结果仍是上面这次"));
+        HarnessMarkers.Fact("same call repeated in this turn: it was not run again; the number and result are the ones above"));
 
     /// <summary>
     /// The command's result with the files it changed appended as a <c>[changed]</c> footer: the model learns what a build or a

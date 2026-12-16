@@ -52,8 +52,9 @@ public sealed class ScriptCodeCompiler
         + "For other .NET APIs or standalone programs, write a file app and run `dotnet run --file` (skill `csharp-file-apps`).";
 
     private const string SyncHelperHint =
-        "Note: `Tools.Names` (property, not `Tools.List()`), `Tools.Describe(name)`, `ParseJson<T>(s)` / `ParseJson(s)` (not `Tools.Json`), "
-        + "`Log(value)`, and `Cancellation.ThrowIfCancellationRequested()` are synchronous — remove `await` and do not add an `Async` suffix.";
+        "Note: `Tools.Names` (property, not a method), `Tools.Describe(name)`, `ParseJson<T>(s)` / `ParseJson(s)`, "
+        + "`Log(value)`, `ValueOrThrow()`, and `Cancellation.ThrowIfCancellationRequested()` are synchronous — remove `await` and do not add an `Async` suffix. "
+        + "Among Forge APIs, only `Tools.CallAsync` and `Tools.WhenAll` need `await` — write `(await Tools.CallAsync(...)).ValueOrThrow()`.";
 
     private const string ViolationHeadline =
         "The script touches APIs run_code does not allow (no file, network, process, reflection, environment, threading or unsafe access):";
@@ -355,7 +356,7 @@ public sealed class ScriptCodeCompiler
                     if (diagnostic.Id == "CS1061" &&
                         node.FirstAncestorOrSelf<MemberAccessExpressionSyntax>() is { } member &&
                         IsToolsReceiver(model, member.Expression, ct) &&
-                        member.Name.Identifier.ValueText is "List" or "ListAsync" or "DescribeAsync" or "Json" or "JsonAsync")
+                        member.Name.Identifier.ValueText is "DescribeAsync" or "NamesAsync")
                     {
                         return true;
                     }
@@ -377,7 +378,7 @@ public sealed class ScriptCodeCompiler
                 }
 
                 case "CS0103":
-                    if (node.FirstAncestorOrSelf<SimpleNameSyntax>() is { Identifier.ValueText: "ParseJsonAsync" })
+                    if (node.FirstAncestorOrSelf<SimpleNameSyntax>() is { Identifier.ValueText: "ParseJsonAsync" or "LogAsync" })
                     {
                         return true;
                     }
@@ -411,7 +412,8 @@ public sealed class ScriptCodeCompiler
         {
             MemberAccessExpressionSyntax member =>
                 (IsToolsReceiver(model, member.Expression, ct) &&
-                 member.Name.Identifier.ValueText is "Describe" or "DescribeAsync" or "List" or "ListAsync" or "Json" or "JsonAsync")
+                 member.Name.Identifier.ValueText is "Describe" or "DescribeAsync" or "NamesAsync")
+                || (member.Name.Identifier.ValueText == "ValueOrThrow")
                 || (IsCancellationReceiver(model, member.Expression, ct) &&
                     member.Name.Identifier.ValueText == nameof(CancellationToken.ThrowIfCancellationRequested))
                 || (member.Name.Identifier.ValueText is "ParseJson" or "ParseJsonAsync" or "Log" &&

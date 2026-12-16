@@ -302,7 +302,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
                 new ToolCall(
                     "c1",
                     "run_code",
-                    """{"code":"var answer = await Tools.Call(\"echo\", new { path = \"src/a.cs\" }); Log(answer); return \"done\";"}"""),
+                    """{"code":"var answer = await Tools.CallAsync(\"echo\", new { path = \"src/a.cs\" }); Log(answer); return \"done\";"}"""),
                 context,
                 ct);
 
@@ -334,7 +334,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
             var context = new ToolContext("session-real", workspace) { Tools = tools };
 
             var first = await runCode.InvokeAsync(
-                new ToolCall("c1", "run_code", """{"code":"await Tools.Call(\"echo\", new { step = 1 })"}"""),
+                new ToolCall("c1", "run_code", """{"code":"await Tools.CallAsync(\"echo\", new { step = 1 })"}"""),
                 context,
                 ct);
             Assert.False(first.IsError, first.Content);
@@ -345,7 +345,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
                 new ToolCall(
                     "c2",
                     "run_code",
-                    """{"code":"var names = string.Join(\",\", Tools.Names); var a = await Tools.Call(\"echo\"); var b = await Tools.Call(\"echo\", ParseJson(\"{\\\"step\\\":2}\")); var c = await Tools.Call(\"echo\", (object?)null); return names + \"|\" + a + \"|\" + b + \"|\" + c;"}"""),
+                    """{"code":"var names = string.Join(\",\", Tools.Names); var a = await Tools.CallAsync(\"echo\"); var b = await Tools.CallAsync(\"echo\", ParseJson(\"{\\\"step\\\":2}\")); var c = await Tools.CallAsync(\"echo\", (object?)null); return names + \"|\" + a + \"|\" + b + \"|\" + c;"}"""),
                 context,
                 ct);
             Assert.False(second.IsError, second.Content);
@@ -353,10 +353,10 @@ public sealed class RunCodeEndToEndTests : IDisposable
             Assert.Equal("[--- calls 3 total ---]\n#1 echo · ok\n#2 echo · ok\n#3 echo · ok", second.Footer);
 
             var invalidArgs = await runCode.InvokeAsync(
-                new ToolCall("c3", "run_code", """{"code":"await Tools.Call(\"echo\", 42)"}"""),
+                new ToolCall("c3", "run_code", """{"code":"await Tools.CallAsync(\"echo\", 42)"}"""),
                 context,
                 ct);
-            Assert.True(invalidArgs.IsError, invalidArgs.Content);
+            Assert.False(invalidArgs.IsError, invalidArgs.Content);
             Assert.Contains("Arguments for 'echo' must be a JSON object.", invalidArgs.Content, StringComparison.Ordinal);
 
             Assert.Equal(
@@ -411,7 +411,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
             var results = await Task.WhenAll(
                 Enumerable.Range(1, 4).Select(index =>
                     runCode.InvokeAsync(
-                        new ToolCall($"b{index}", "run_code", $$"""{"code":"await Tools.Call(\"echo\", new { n = {{index}} })"}"""),
+                        new ToolCall($"b{index}", "run_code", $$"""{"code":"await Tools.CallAsync(\"echo\", new { n = {{index}} })"}"""),
                         context,
                         ct).AsTask()));
 

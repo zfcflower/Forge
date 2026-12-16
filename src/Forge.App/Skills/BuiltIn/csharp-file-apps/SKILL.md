@@ -2,22 +2,22 @@
 name: csharp-file-apps
 description: >-
   Use for throwaway local programs instead of python/node/complex shell scripts (data conversion, bulk file rewrites,
-  Roslyn refactors, driving CLIs, huge/binary files) via one-file C# + `dotnet run --file`. Not for simple
-  reads/searches, `codemode`, or project build/test.
+  Roslyn refactors, driving CLIs, huge/binary files) via one-file C# + `dotnet run --file`. Not for single
+  reads/searches, tool-orchestration scripts (use `codemode`), or plain project build/test.
 ---
 
 # One-file C# apps (`dotnet run --file`)
 
-Throwaway programs are C# — never python, node, or multi-line shell scripts. A one-file C# app gives full .NET access (files, processes, JSON, regex, parallelism, Roslyn) as the execution layer under `run_code`.
+Throwaway programs are C# — never python, node, or multi-line shell scripts. A one-file C# app provides full .NET access (files, processes, JSON, regex, parallelism, Roslyn) as a full-.NET execution layer alongside `run_code`.
 
 | Need | Use |
 |---|---|
-| Read, list, search, targeted edit | Built-in tools (direct for single calls; inside `run_code` for chains/batches or script-only tools) |
+| Read, list, search, targeted edit | Built-in tools (direct for single calls; `run_code` for chains/batches or script-only tools) |
 | Compute across tool results | `run_code` (skill `codemode`) |
-| Heavy machine work (bulk rewrites, data conversion, Roslyn, CLI scripting) | One-file C# app via `shell` or `await Shell("dotnet run --file <path>")` |
-| Project build, tests, git, package manager as its own step | Plain `shell` / `Shell` command (`await Shell(...)` inside a script when the build's result decides the script's next step) |
+| Heavy machine work (bulk rewrites, data conversion, Roslyn, CLI scripting) | One-file C# app run with `dotnet run --file <path>` (via `shell` or `ShellRequest` in `run_code`) |
+| Project build, tests, git, package manager | Direct `shell` (use `ShellRequest` inside `run_code` only when the output drives the next step) |
 
-File apps cannot call Forge tools directly: let `run_code` gather inputs into `.forge/context/_work/scripts/<name>.in.json`, run the app, and print JSON to stdout for `ParseJson<T>(output)`.
+File apps cannot call Forge tools directly: have `run_code` write inputs to `.forge/context/_work/scripts/<name>.in.json`, run the app, and parse its JSON stdout via `ParseJson<T>(output)`.
 
 ## Rules
 

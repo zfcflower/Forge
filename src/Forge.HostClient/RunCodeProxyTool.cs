@@ -304,17 +304,26 @@ internal static class RunCodeDescription
 {
     private static readonly (string Form, string Meaning)[] AsyncSurface =
     [
-        ("""Task<string> Read(...) / Edit(...) / Grep(...) / Shell(...) ...""", "24 built-ins, same params/order, returning plain `string` directly (`string s = await Read(\"a.cs\", offset: 1, limit: 50);` — no `.Content`; throws `ToolCallException`): `Read`/`Edit`/`Write`/`Copy`/`Move`/`Delete`/`Ls`/`Find`/`Grep`/`Shell`/`RepoMap`/`WebFetch`/`WebSearch`/`GitStatus`/`GitLog`/`GitFetch`/`FileOutline`/`FindSymbol`/`Hover`/`GotoDefinition`/`FindReferences`/`SpecGet`/`SpecGraph`/`SpecValidate` (`Copy`/`Move`/`Delete` take `string` or `string[]`/`List<string>`). Best for single/fail-fast calls; for parallel batches prefer non-throwing `Tools.Call(new <Tool>Request(...))` + `Tools.WhenAll`"),
-        ("""Task<string> Tools.Call("name", new { arg = 1 })""", "dynamic MCP/plugin call; returns `string`, throws `ToolCallException` (`Call<T>` for JSON output only — never on plain-text built-ins)"),
-        ("""ValueTask<ToolResult<string>> Tools.TryCall("name", new { arg = 1 })""", "non-throwing dynamic call -> `ToolResult<string>` (`IsSuccess`, `Value`, `Error`; `TryCall<T>` for JSON)"),
-        ("""ValueTask<ToolResult<string>> Tools.Call(new ReadRequest("a.cs", offset: 1, limit: 50))""", "non-throwing typed built-in (`<Tool>Request` for all 24) -> `ToolResult<string>` (`IsSuccess`, `Value`, `Error`). Default for parallel fan-outs/probes: `var res = await Tools.WhenAll(paths.Select(p => Tools.Call(new ReadRequest(p))));` (or `params` mix of any `<Tool>Request`) keeps survivors if any item fails (`ValueTask` never works with `Task.WhenAll`)"),
+        ("""Tools.CallAsync(new <PascalCase>Request(...))""",
+            "built-in tools: request type = PascalCase(tool) + `Request`, compile-checked for all 24 built-ins (`read` → `ReadRequest(\"a.cs\", offset: 1, limit: 50)`, `web_search` → `WebSearchRequest`, `git_fetch` → `GitFetchRequest`); constructor parameter names/order match schema (`copy`/`move`/`delete` accept `string`, `string[]`, or `List<string>`); whether this run may call one is checked at call time (`Tools.Names` is authoritative)"),
+        ("""Tools.CallAsync("name", new { arg = 1 })""",
+            "dynamic/MCP/plugin calls (omit args for `{}`); get exact argument names from `Tools.Describe(name)` — never assume a casing"),
+        ("""(await Tools.CallAsync(...)).ValueOrThrow()""",
+            "result model (both overloads): returns `ValueTask<ToolResult>`; tool failures never throw — they come back as a `ToolResult` with `IsSuccess == false` and `Error` set (only cancellation/budget throws). Call `.ValueOrThrow()` to fail fast or split into two lines (`await Tools.CallAsync(...).ValueOrThrow()` does not compile), or inspect `IsSuccess`/`Value`/`Error` (`Value ?? fallback`; success `Value` is the tool's plain output, no `.Content`)"),
+        ("""await Tools.WhenAll(calls)""",
+            "parallel batch: start every call first, then `var res = await Tools.WhenAll(paths.Select(p => Tools.CallAsync(new ReadRequest(p))));` — keeps input order and keeps failed items in their own `ToolResult` without dropping siblings (never `Task.WhenAll` on tool calls; `await` in `foreach` is serial)"),
     ];
 
     private static readonly (string Form, string Meaning)[] SyncSurface =
     [
-        ("""IReadOnlyList<string> Tools.Names / string Tools.Describe("name")""", "local metadata (no `await`): `var names = Tools.Names; var schema = Tools.Describe(\"name\");` (exact schema/args — never assume a casing)"),
-        ("""T ParseJson<T>(s) / JsonElement ParseJson(s)""", "JSON parse (no `await`): `var dto = ParseJson<MyDto>(raw);`"),
-        ("void Log(value) / void Cancellation.ThrowIfCancellationRequested()", "output & timeout check (no `await`): `Log(x);` emits `[--- log N ... ---]` (do not also `return` logged value)"),
+        ("""IReadOnlyList<string> Tools.Names / string Tools.Describe(name)""",
+            "local metadata (no `await`): `var names = Tools.Names; var schema = Tools.Describe(\"name\");`; exact schema/args; `Describe` throws `ToolCallException` if the name is unavailable or unknown"),
+        ("""T ParseJson<T>(s) / JsonElement ParseJson(s)""",
+            "JSON parse (no `await`): `var dto = ParseJson<MyDto>(raw);`; throws `ToolCallException` on invalid JSON"),
+        ("""void Log(value) / void Log(result)""",
+            "output (no `await`): emits `[--- log N ... ---]` and tags a numbered `ToolResult` with `call #k` (do not also `return` a logged value)"),
+        ("""void Cancellation.ThrowIfCancellationRequested() / result.ValueOrThrow()""",
+            "timeout check for tight loops / fail-fast value access (no `await`)"),
     ];
 
     /// <summary>Tools a script can never call, whatever the agent holds: the harness's own tools - the session, the agent
@@ -331,24 +340,22 @@ internal static class RunCodeDescription
     {
         ArgumentNullException.ThrowIfNull(execution);
         var text = new StringBuilder(1536);
-        text.Append("Run a C# 15/.NET 11 script in an isolated sandbox and return its final value.\n")
-            .Append("Use for multi-call chains, cross-file aggregates, parallel fan-outs, or script-only tools (`web_search`, `git_fetch`, MCP, plugins); keep single direct calls direct. ")
-            .Append("Standalone file apps: `Write` `.forge/context/_work/scripts/<name>.cs` with `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, then `return await Shell(\"dotnet run --file <path>\")` (skill `csharp-file-apps`). ")
-            .Append("Sandbox blocks direct file/network/process/reflection/`Environment`/`Console`/`Thread`/unsafe/`#r`/`#load`; scripts see `Tools.Names` with per-call approval.\n\n")
-            .Append("Async surface (top-level `await`/`var`/`return`; last expression is result):\n");
+        text.Append("Run a C# 15/.NET 11 top-level script (`await`/`var`/`return`; last expression is the result) in an isolated sandbox.\n")
+            .Append("Use for multi-call chains, cross-file aggregates, parallel fan-outs, or script-only tools (`web_search`, `git_fetch`, MCP, plugins); keep single calls direct. For standalone file apps (skill `csharp-file-apps`), write `.forge/context/_work/scripts/<name>.cs` with `#:property PublishAot=false` and `#:property TreatWarningsAsErrors=false`, then run it with `dotnet run --file <path>` (via `Tools.CallAsync` requests or direct `write` + `shell`).\n")
+            .Append("Sandbox: blocks direct file/network/process/reflection/`Environment`/`Console`/`Thread`/unsafe/`#r`/`#load`; supports LINQ, collections, `System.Text.Json`, `Regex`, `Path`/`Uri`, and local types. Tools follow `Tools.Names` with per-call approval; `shell` calls serialize per workspace.\n\n")
+            .Append("Async API (must `await`; among Forge APIs only `Tools.CallAsync` and `Tools.WhenAll` need `await`):\n");
         foreach (var (form, meaning) in AsyncSurface)
         {
             text.Append("- `").Append(form).Append("`: ").Append(meaning).Append('\n');
         }
 
-        text.Append("\nSync helpers (plain values, never `await`):\n");
+        text.Append("\nSync helpers (never `await`, no `Async` suffix):\n");
         foreach (var (form, meaning) in SyncSurface)
         {
             text.Append("- `").Append(form).Append("`: ").Append(meaning).Append('\n');
         }
 
-        text.Append("\nRuntime: start independent calls before `await Tools.WhenAll(...)` — use non-throwing `Tools.Call(new <Tool>Request(...))` (or `Tools.TryCall`) instead of `Task.WhenAll` on batches so one missing file or bad pattern never drops surviving results (`await` in `foreach` is serial; `Shell` serializes per workspace). Supports LINQ, collections, `System.Text.Json`, `Regex`, `Path`/`Uri`, local types.\n")
-            .Append("Limits: timeout ")
+        text.Append("\nLimits: timeout ")
             .Append(Seconds(options.DefaultTimeout))
             .Append("s default / ")
             .Append(Seconds(options.MaxTimeout))
