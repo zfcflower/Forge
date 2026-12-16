@@ -104,6 +104,26 @@ public sealed class GitHeadReadTests : IDisposable
         Assert.Equal(GitOperationKind.Merge, operation);
     }
 
+    /// <summary>
+    /// A branch-status read is read-only by contract: with no --no-optional-locks git refreshes the index stat cache and
+    /// rewrites .git/index (taking index.lock and waking every worktree watcher) whenever a tracked file was touched.
+    /// </summary>
+    [Fact]
+    public async Task Reading_branch_status_leaves_the_index_untouched()
+    {
+        var directory = Repository("status-read");
+        Commit(directory);
+        var file = Path.Combine(directory, "file.txt");
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours(-1));
+        var indexPath = Path.Combine(directory, ".git", "index");
+        var before = File.ReadAllBytes(indexPath);
+
+        var status = await new GitCli().GetBranchStatusAsync(directory, CancellationToken.None);
+
+        Assert.Equal("main", status.Branch);
+        Assert.Equal(before, File.ReadAllBytes(indexPath));
+    }
+
     // forge-workspace/R6
     [Fact]
     public async Task A_bare_repository_is_not_a_checkout()
