@@ -110,6 +110,81 @@ public sealed class EditDiagnosticsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_line_that_only_differs_in_unicode_normalization_names_its_code_points()
+    {
+        // NFC in the payload against NFD on disk: the words are the file's own and an exact match still misses. The two
+        // readings look identical on screen, so naming the code points is the only thing that tells the model what to copy.
+        var composed = "caf" + (char)0xE9 + " line here";
+        var decomposed = "cafe" + (char)0x301 + " line here";
+        Make("alpha\n" + decomposed + "\ngamma\n");
+
+        var result = await EditAsync(composed);
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            "edit: no match for oldString in 'a.txt' (3 lines); nothing changed.\n"
+            + "oldString line 1 of 1 has the same characters as file line 2 in another Unicode normalization (NFC/NFD): "
+            + "first difference at character 4, U+00E9 vs U+0065 U+0301. "
+            + "Matching is exact: copy the file's own characters.\n"
+            + "[--- next: read {\"path\":\"a.txt\",\"offset\":1,\"limit\":3} ---]",
+            result.Content);
+    }
+
+    [Fact]
+    public async Task A_decomposed_payload_against_a_composed_file_names_the_same_difference()
+    {
+        var composed = "caf" + (char)0xE9 + " line here";
+        var decomposed = "cafe" + (char)0x301 + " line here";
+        Make("alpha\n" + composed + "\ngamma\n");
+
+        var result = await EditAsync(decomposed);
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            "edit: no match for oldString in 'a.txt' (3 lines); nothing changed.\n"
+            + "oldString line 1 of 1 has the same characters as file line 2 in another Unicode normalization (NFC/NFD): "
+            + "first difference at character 4, U+0065 U+0301 vs U+00E9. "
+            + "Matching is exact: copy the file's own characters.\n"
+            + "[--- next: read {\"path\":\"a.txt\",\"offset\":1,\"limit\":3} ---]",
+            result.Content);
+    }
+
+    [Fact]
+    public async Task A_normalization_difference_is_said_before_the_closest_file_line()
+    {
+        // The file has a line sharing a longer prefix with the payload than the canonically equal line does: the equal
+        // line is the one to copy, so the normalization sentence wins over the closest-match one.
+        var composed = "caf" + (char)0xE9;
+        var decomposed = "cafe" + (char)0x301;
+        Make(composed + " other line\n" + decomposed + " line here\n");
+
+        var result = await EditAsync(composed + " line here");
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            "edit: no match for oldString in 'a.txt' (2 lines); nothing changed.\n"
+            + "oldString line 1 of 1 has the same characters as file line 2 in another Unicode normalization (NFC/NFD): "
+            + "first difference at character 4, U+00E9 vs U+0065 U+0301. "
+            + "Matching is exact: copy the file's own characters.\n"
+            + "[--- next: read {\"path\":\"a.txt\",\"offset\":1,\"limit\":2} ---]",
+            result.Content);
+    }
+
+    [Fact]
+    public async Task A_decomposed_line_the_file_repeats_is_not_quoted()
+    {
+        // The canonically equal line is in the file twice: naming either copy says nothing about which one the payload
+        // meant, so the generic line is no evidence here either and the answer stays the bare sentence.
+        var composed = "caf" + (char)0xE9;
+        var decomposed = "cafe" + (char)0x301;
+        Make("alpha\n" + decomposed + " here\nbeta\n" + decomposed + " here\n");
+
+        var result = await EditAsync(composed + " here");
+
+        Assert.Equal("edit: no match for oldString in 'a.txt' (4 lines); nothing changed.", result.Content);
+    }
+
+    [Fact]
     public async Task A_typo_is_reported_with_its_line_and_the_first_differing_character()
     {
         Make("alpha\nbeta line\ngamma\n");
