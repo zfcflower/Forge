@@ -13,7 +13,7 @@
 ├── forge.db                 # 会话、消息、摘要、TODO、项目、ui_state、检查点、自动化、artifact 索引
 ├── reviews.db               # 评审评论、标记、结论
 ├── approvals.db             # 插件审批记录（Host 所有，App 只读）
-├── settings.json            # 偏好、提供商、Agent 默认、web/network/compaction/modelCatalog/claudeWire
+├── settings.json            # 偏好、提供商、Agent 默认、web/network/compaction/modelCatalog
 ├── settings.json.bak        # 首次写入损坏的 settings.json 前的备份（只备份一次）
 ├── provider-secrets.json    # 提供商密钥库（AES-GCM）
 ├── provider-secrets.key     # 密钥库旁钥（32 字节，非 Windows 上 0600）
@@ -79,7 +79,7 @@
 
 ## 12.5 `settings.json` 与三个写者
 
-- 段：`preferences`、`providers`、`agents`、`web`、`network`、`compaction`、`modelCatalog`、`claudeWire`（以及迁移期只读的旧 `provider` 段）。
+- 段：`preferences`、`providers`、`agents`、`web`、`network`、`compaction`、`modelCatalog`（以及迁移期只读的旧 `provider` 段）；旧的 `claudeWire` 段忽略并在下次保存时删除。
 - 三个写者（`preferences`、`providers`、`agents`）都会把整份文件读—合并—原子写；`SettingsFileMutex` 按路径互斥，否则后写者会把先写者的分区合并丢。`AtomicFile` 只保证文件完整、不保证合并正确，所以互斥是必需的。
 - 文件根不是对象或 JSON 无效时拒绝保存，原文件保持不动；未知段与未知字段原样保留。
 - 偏好加载：文件损坏或 `preferences` 段无效时用默认值并填 `LoadProblem`，绝不因加载覆盖文件；第一次写入前先把损坏原文件复制成 `settings.json.bak`（只备份一次）。源生成 `PreferencesJsonContext`。

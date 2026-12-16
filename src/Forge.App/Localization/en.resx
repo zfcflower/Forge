@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <data name="questions.card.title" feature="questions" xml:space="preserve">
     <value>Questions</value>
@@ -5962,12 +5962,6 @@ Try again once it is idle.</value>
   <data name="providers.status.needsKey" feature="provider" xml:space="preserve">
     <value>No key</value>
   </data>
-  <data name="providers.status.claude" feature="provider" xml:space="preserve">
-    <value>Signed in to Claude Code</value>
-  </data>
-  <data name="providers.status.claudeSignIn" feature="provider" xml:space="preserve">
-    <value>Not signed in: sign in with the local claude CLI first</value>
-  </data>
   <data name="providers.status.copilot" feature="provider" xml:space="preserve">
     <value>Signed in to GitHub</value>
   </data>
@@ -5997,6 +5991,18 @@ Try again once it is idle.</value>
   </data>
   <data name="providers.status.chatGpt" feature="provider" xml:space="preserve">
     <value>Signed in to the ChatGPT subscription</value>
+  </data>
+  <data name="providers.status.acp" feature="provider" xml:space="preserve">
+    <value>ACP agent · {0} models</value>
+    <comment>Status of an ACP provider whose agent reported a model list. {0} = number of models.</comment>
+  </data>
+  <data name="providers.status.acpUnprobed" feature="provider" xml:space="preserve">
+    <value>Installed, not probed</value>
+    <comment>Status of an ACP provider that has no model list yet (the settings page's test/refresh fills it).</comment>
+  </data>
+  <data name="providers.status.acpNoChannel" feature="provider" xml:space="preserve">
+    <value>ACP providers run through the session that owns the agent channel</value>
+    <comment>Reason a turn that asked the catalogue for an ACP provider got no provider: only a session carries the channel.</comment>
   </data>
   <data name="providers.status.noBaseUrl" feature="provider" xml:space="preserve">
     <value>No base URL</value>
@@ -6138,23 +6144,6 @@ Try again once it is idle.</value>
   </data>
   <data name="providers.login.title" feature="provider" xml:space="preserve">
     <value>Sign in to {0}</value>
-  </data>
-  <data name="providers.login.claudeNotInstalled" feature="provider" xml:space="preserve">
-    <value>Claude Code (the local claude command) was not found</value>
-  </data>
-  <data name="providers.login.claudeSteps" feature="provider" xml:space="preserve">
-    <value>1. Run the installer in PowerShell: irm https://claude.ai/install.ps1 | iex
-2. Open a new terminal, run claude and sign in
-3. Come back here and click Re-check</value>
-  </data>
-  <data name="providers.login.claudeInstall" feature="provider" xml:space="preserve">
-    <value>Install Claude Code</value>
-  </data>
-  <data name="providers.login.claudeRecheck" feature="provider" xml:space="preserve">
-    <value>Re-check</value>
-  </data>
-  <data name="providers.login.claudeUse" feature="provider" xml:space="preserve">
-    <value>Use this sign-in</value>
   </data>
   <data name="providers.login.copilotStart" feature="provider" xml:space="preserve">
     <value>Start device-code sign-in</value>

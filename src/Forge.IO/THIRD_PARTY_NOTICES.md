@@ -12,9 +12,11 @@ copied verbatim, no upstream project is referenced, and no NuGet package was add
   `AcpProcess`: protocol on stdout, a bounded stderr tail, the process tree killed on disposal), and the
   `$/cancel_request`/`session/cancel` handling. The code was rewritten against Forge's own logging, process-runner, tool and
   approval contracts; the byte-oriented line pump and the direct reading of the few messages this client needs are Forge's.
-- What was **not** taken: the agent server (`AcpAgentServer`, `AcpAgentBase`), the installer/registry/release/sandbox layer, the
+- What was **not** taken here: the agent server (`AcpAgentServer`, `AcpAgentBase`), the installer/registry/release/sandbox layer, the
   registry catalogue, the generated DTO surface (hundreds of files for the whole schema), the MCP/auth/elicitation/provider and
-  quota extensions, and the CodeAlta plugin that turns an ACP agent into a provider.
+  quota extensions, and the CodeAlta plugin that turns an ACP agent into a provider. The installer, registry reading and the
+  provider-side kernel are no longer absent from the product: they live in `src/Forge.Acp/` and are recorded in
+  `src/Forge.Acp/THIRD_PARTY_NOTICES.md` (same BSD-2 source and notice). `Forge.IO` keeps only the delegation channel.
 - Copyright notice:
 
 ```

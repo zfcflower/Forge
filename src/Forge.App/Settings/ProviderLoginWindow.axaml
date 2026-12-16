@@ -21,42 +21,6 @@
     <wc:WindowShell.Body>
     <StackPanel Spacing="12">
 
-      <!-- Claude Code is missing: say what to install and where. -->
-      <StackPanel Spacing="8" IsVisible="{Binding ClaudeNotInstalled}">
-        <TextBlock Text="{Binding ClaudeNotInstalledText}" TextWrapping="Wrap" />
-        <TextBlock Classes="caption" Text="{Binding ClaudeStepsText}" TextWrapping="Wrap" />
-        <StackPanel Orientation="Horizontal" Spacing="8">
-          <Button Classes="primary"
-                  Command="{Binding InstallCommand}"
-                  Content="{Binding InstallText}"
-                  AutomationProperties.AutomationId="provider-login-install" />
-          <Button Classes="ghost"
-                  Command="{Binding RecheckCommand}"
-                  Content="{Binding RecheckText}"
-                  AutomationProperties.AutomationId="provider-login-recheck" />
-        </StackPanel>
-      </StackPanel>
-
-      <!-- Installed but not signed in: the CLI's own login is the only way in. -->
-      <StackPanel Spacing="8" IsVisible="{Binding ClaudeNotSignedIn}">
-        <TextBlock Text="{Binding ClaudeNotSignedInText}" TextWrapping="Wrap" />
-        <Button Classes="ghost"
-                HorizontalAlignment="Left"
-                Command="{Binding RecheckCommand}"
-                Content="{Binding RecheckText}"
-                AutomationProperties.AutomationId="provider-login-recheck" />
-      </StackPanel>
-
-      <!-- Signed in: the definition is the subscription, so it carries no key. -->
-      <StackPanel Spacing="8" IsVisible="{Binding ClaudeReady}">
-        <TextBlock Text="{Binding ClaudeReadyText}" TextWrapping="Wrap" />
-        <Button Classes="primary"
-                HorizontalAlignment="Left"
-                Command="{Binding UseClaudeCommand}"
-                Content="{Binding UseText}"
-                AutomationProperties.AutomationId="provider-login-use" />
-      </StackPanel>
-
       <!-- GitHub Copilot: device-code sign-in. -->
       <StackPanel Spacing="8" IsVisible="{Binding IsCopilot}">
         <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding CopilotHint}" />

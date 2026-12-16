@@ -212,6 +212,17 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             instance.IsUserSession && instance.Definition.HoldsUserSessionTools,
             AgentHost.IsLeafSubAgent(instance.Depth, services.Options.MaxSubAgentDepth, instance.IsUserSession));
         var provider = services.Providers(instance.Definition.Model);
+        // A loop-owning provider (ACP, see forge-core-loop「循环拥有型回合(ACP)」): the agent runs its own loop, so the
+        // turn's self-healing set is closed, BuildRequest carries no Forge prompt or tools, and the agent's tool calls go to
+        // the bridge instead of Forge's registry. The one approval path is the delegate bound here.
+        var bridge = provider as IExternalToolBridge;
+        var providerOwned = bridge is not null;
+        using var approvalBinding = bridge?.BindApproval(
+            (request, token) =>
+            {
+                var mode = services.Policy.Evaluate(request);
+                return DecideAsync(mode, request, token);
+            });
 
         await ResolveCacheStateAsync(instance, ct).ConfigureAwait(false);
         // The managed history is rebuilt from the session's ledger before the turn's own message joins it: the model reads
@@ -234,7 +245,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // A tool that declares a same-argument repeat as one call: what this turn already ran, so a model re-reading the same
         // instruction on the next request cannot make it run twice (a delivery is the case that matters).
         var repeats = new Dictionary<string, ToolResult>(StringComparer.Ordinal);
-        var noEvidenceLimit = services.Options.NoEvidenceTurnLimit;
+        var noEvidenceLimit = providerOwned ? 0 : services.Options.NoEvidenceTurnLimit;
         var noEvidenceTurns = 0;
         // A single turn can run for a long time; a quiet clock keeps the model from drifting away from the task. The first
         // reminder comes at ten minutes, later ones at least ten minutes apart, for every agent kind.
@@ -253,8 +264,11 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             {
                 ct.ThrowIfCancellationRequested();
                 // The first request of a turn checks the trigger line, later ones the in-turn line (or the provider refusing the
-                // request as too long); see FoldIfNeededAsync for what each one shrinks.
-                var (foldedElided, foldedElidedItems, measuredContext) = await FoldIfNeededAsync(instance, tools, sink, urgent: turn > 0, ct).ConfigureAwait(false);
+                // request as too long); see FoldIfNeededAsync for what each one shrinks. A provider-owned turn never compacts:
+                // the agent owns its context and Forge's folding would cut a turn that is still running on its side.
+                var (foldedElided, foldedElidedItems, measuredContext) = providerOwned
+                    ? (false, 0, (int?)null)
+                    : await FoldIfNeededAsync(instance, tools, sink, urgent: turn > 0, ct).ConfigureAwait(false);
                 if (foldedElided)
                 {
                     elisions++;
@@ -272,8 +286,14 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 while (true)
                 {
                     var registry = tools.Current();
-                    await RecordFingerprintAsync(instance, registry, ct).ConfigureAwait(false);
-                    var request = BuildRequest(instance, registry.Definitions, tools, step: turn + 1, meterStartedAt, elisions, measuredContext);
+                    if (!providerOwned)
+                    {
+                        await RecordFingerprintAsync(instance, registry, ct).ConfigureAwait(false);
+                    }
+
+                    var request = providerOwned
+                        ? BuildProviderOwnedRequest(instance)
+                        : BuildRequest(instance, registry.Definitions, tools, step: turn + 1, meterStartedAt, elisions, measuredContext);
                     if (turn == 0)
                     {
                         instance.LastTurnHasFolded = instance.HasFoldedBlock;
@@ -328,7 +348,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                             }
                         }
                     }
-                    catch (Exception exception) when (!overflowRetried
+                    catch (Exception exception) when (!providerOwned
+                                                      && !overflowRetried
                                                       && !received
                                                       && !ct.IsCancellationRequested
                                                       && Providers.ProviderErrors.IsContextOverflow(exception))
@@ -386,30 +407,35 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
                 if (calls.Length == 0)
                 {
-                    var continuation = await ContinueWithControlAsync(instance, control, sink, ct).ConfigureAwait(false);
-                    if (continuation != ControlContinuation.None)
+                    // A provider-owned turn has no control continuation and delivers no interjections in the turn: the agent's
+                    // prompt is still its conversation, and a user interjection becomes the next prompt instead.
+                    if (!providerOwned)
                     {
-                        if (continuation == ControlContinuation.FollowedUp && !string.IsNullOrWhiteSpace(answerText))
+                        var continuation = await ContinueWithControlAsync(instance, control, sink, ct).ConfigureAwait(false);
+                        if (continuation != ControlContinuation.None)
                         {
-                            instance.RecordFollowUpSegment(answerText);
+                            if (continuation == ControlContinuation.FollowedUp && !string.IsNullOrWhiteSpace(answerText))
+                            {
+                                instance.RecordFollowUpSegment(answerText);
+                            }
+
+                            askUserDiscussionAwaiting = false;
+                            askUserDeclinedAwaiting = false;
+                            planApprovalAwaiting = false;
+                            continue;
                         }
 
-                        askUserDiscussionAwaiting = false;
-                        askUserDeclinedAwaiting = false;
-                        planApprovalAwaiting = false;
-                        continue;
-                    }
-
-                    // The model is ready to hand the turn back, but the fallback says the inbox is read once more before it
-                    // does (forge-core-loop "投递时机"): a report or a receipt that landed while this reply streamed would
-                    // otherwise leave the turn with an answer that already says "still running". Anything in there keeps
-                    // the turn going for one more round; only an empty inbox settles it.
-                    if (await DeliverInterjectionsAsync(instance, sink).ConfigureAwait(false))
-                    {
-                        askUserDiscussionAwaiting = false;
-                        askUserDeclinedAwaiting = false;
-                        planApprovalAwaiting = false;
-                        continue;
+                        // The model is ready to hand the turn back, but the fallback says the inbox is read once more before it
+                        // does (forge-core-loop "投递时机"): a report or a receipt that landed while this reply streamed would
+                        // otherwise leave the turn with an answer that already says "still running". Anything in there keeps
+                        // the turn going for one more round; only an empty inbox settles it.
+                        if (await DeliverInterjectionsAsync(instance, sink).ConfigureAwait(false))
+                        {
+                            askUserDiscussionAwaiting = false;
+                            askUserDeclinedAwaiting = false;
+                            planApprovalAwaiting = false;
+                            continue;
+                        }
                     }
 
                     // A completion that says nothing and calls nothing is the provider failing, not the model finishing: the run
@@ -444,7 +470,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     return new AgentRunResult(finalText, instance.Usage, stop);
                 }
 
-                var execution = await ExecuteToolsAsync(instance, tools, calls, control, repeats, sink, lastSeq, ct).ConfigureAwait(false);
+                var execution = await ExecuteToolsAsync(instance, tools, calls, control, bridge, repeats, sink, lastSeq, ct).ConfigureAwait(false);
                 UpdateAwaitingSignals(
                     calls,
                     execution.Results,
@@ -509,7 +535,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     elapsed = TimeSpan.Zero;
                 }
 
-                if (elapsed >= nextElapsedReminder
+                if (!providerOwned
+                    && elapsed >= nextElapsedReminder
                     && WithNote(execution.Results, ElapsedReminder((int)elapsed.TotalMinutes)) is { } reminder
                     && Array.Find(calls, call => call.Id == reminder.CallId) is { } reminded)
                 {
@@ -528,7 +555,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     await PersistAsync(instance, ChatMessage.User(steering), null, ct).ConfigureAwait(false);
                 }
 
-                var interjected = await DeliverInterjectionsAsync(instance, sink).ConfigureAwait(false);
+                var interjected = !providerOwned && await DeliverInterjectionsAsync(instance, sink).ConfigureAwait(false);
                 if (execution.Steering is not null || interjected)
                 {
                     askUserDiscussionAwaiting = false;
@@ -730,6 +757,29 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         content.Add(new TextBlock(text.ToString()));
         return message with { Content = content };
     }
+
+    /// <summary>
+    /// The request of a provider-owned turn: no Forge system prompt, no Forge tool definitions, no context carrier or dynamic
+    /// tail, no cache breakpoint. The agent runs its own loop and has its own context; what crosses is the turn's user message.
+    /// </summary>
+    private static ChatRequest BuildProviderOwnedRequest(AgentInstance instance)
+    {
+        var messages = new List<ChatMessage>(instance.Messages.Count);
+        foreach (var entry in instance.Messages)
+        {
+            messages.Add(entry.Message);
+        }
+
+        return new ChatRequest(string.Empty, [], messages, instance.Definition.Model);
+    }
+
+    /// <summary>
+    /// The one approval path of a provider-owned call: the policy (already read by the caller) goes through the same gated
+    /// <see cref="IsApprovedAsync"/> every Forge tool call uses, so a card is serialized per tree and refused once the host
+    /// is released.
+    /// </summary>
+    private async ValueTask<ApprovalDecision> DecideAsync(ApprovalMode mode, ApprovalRequest request, CancellationToken ct) =>
+        await IsApprovedAsync(mode, request, ct).ConfigureAwait(false) ? ApprovalDecision.Allow : ApprovalDecision.Deny;
 
     private ChatRequest BuildRequest(
         AgentInstance instance,
@@ -2444,7 +2494,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// </summary>
     private bool MayChangeTree(ToolCall call) =>
         services.WorkingTree is not null
-        && (string.Equals(call.Name, "shell", StringComparison.Ordinal)
+        && (call.Source == ToolCallSource.ProviderOwned
+            || string.Equals(call.Name, "shell", StringComparison.Ordinal)
             || string.Equals(call.Name, ExternalAgentToolNames.Antigravity, StringComparison.Ordinal)
             || (string.Equals(call.Name, ToolRegistry.ScriptToolName, StringComparison.Ordinal)
                 && (call.ArgumentsJson.Contains("shell", StringComparison.OrdinalIgnoreCase)
@@ -2646,6 +2697,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         ToolSelection tools,
         ToolCallBlock[] calls,
         SubAgentRun? control,
+        IExternalToolBridge? bridge,
         Dictionary<string, ToolResult> repeats,
         IAgentEventSink sink,
         long messageSeq,
@@ -2694,12 +2746,12 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
                 if (end == index)
                 {
-                    results[index] = await RunOneAsync(instance, tools, calls[index], context, log, repeats, sink, messageSeq, ct).ConfigureAwait(false);
+                    results[index] = await RunOneAsync(instance, tools, calls[index], context, bridge, log, repeats, sink, messageSeq, ct).ConfigureAwait(false);
                     index++;
                 }
                 else
                 {
-                    await RunBatchAsync(instance, tools, calls, results, index, end, context, log, repeats, sink, messageSeq, ct).ConfigureAwait(false);
+                    await RunBatchAsync(instance, tools, calls, results, index, end, context, bridge, log, repeats, sink, messageSeq, ct).ConfigureAwait(false);
                     index = end;
                 }
             }
@@ -2731,6 +2783,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         int from,
         int to,
         ToolContext context,
+        IExternalToolBridge? bridge,
         BatchLog log,
         Dictionary<string, ToolResult> repeats,
         IAgentEventSink sink,
@@ -2742,7 +2795,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 results,
                 from,
                 to,
-                call => RunOneAsync(instance, tools, call, context, log, repeats, sink, messageSeq, ct))
+                call => RunOneAsync(instance, tools, call, context, bridge, log, repeats, sink, messageSeq, ct))
             .ConfigureAwait(false);
 
         // The whole set has answered, each call into its own slot; only then does a cancelled turn end the run, so the tool
@@ -2803,17 +2856,59 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         }
     }
 
+    /// <summary>
+    /// Runs one provider-owned call: an ACP agent's own tool call. Forge's registry is not consulted (the name belongs to the
+    /// agent), the policy is not evaluated here (the bridge asks through the delegate bound at the turn's start), and the
+    /// bridge waits for the result the agent reports. The result is persisted and shown like any other tool result.
+    /// </summary>
+    private static async Task<ContentBlock> RunProviderOwnedAsync(
+        AgentInstance instance,
+        ToolCallBlock block,
+        IExternalToolBridge? bridge,
+        IAgentEventSink sink,
+        long messageSeq,
+        CancellationToken ct)
+    {
+        var call = new ToolCall(block.Id, block.Name, block.ArgumentsJson) { Source = ToolCallSource.ProviderOwned };
+        sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
+        ToolResult result;
+        try
+        {
+            result = bridge is null
+                ? new ToolResult("The provider-owned call has no bridge.", IsError: true)
+                : await bridge.ExecuteAsync(call, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            result = new ToolResult(exception.Message, IsError: true);
+        }
+
+        result = Defused(result);
+        sink.Emit(new AgentToolFinished(instance.Id, call, result));
+        return new ToolResultBlock(block.Id, result.Blocks, result.IsError);
+    }
+
     private async Task<ContentBlock> RunOneAsync(
         AgentInstance instance,
         ToolSelection tools,
         ToolCallBlock block,
         ToolContext context,
+        IExternalToolBridge? bridge,
         BatchLog log,
         Dictionary<string, ToolResult> repeats,
         IAgentEventSink sink,
         long messageSeq,
         CancellationToken ct)
     {
+        if (block.Source == ToolCallSource.ProviderOwned)
+        {
+            return await RunProviderOwnedAsync(instance, block, bridge, sink, messageSeq, ct).ConfigureAwait(false);
+        }
+
         var call = new ToolCall(block.Id, block.Name, block.ArgumentsJson);
         var registry = tools.Current();
         if (!registry.TryGet(call.Name, out var tool))
@@ -3313,7 +3408,9 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     }
 
     private static bool IsReadOnly(ToolRegistry tools, ToolCallBlock block) =>
-        tools.TryGet(block.Name, out var tool)
+        // A provider-owned call is never a read-only batch member: it runs alone and in order through the bridge.
+        block.Source != ToolCallSource.ProviderOwned
+        && tools.TryGet(block.Name, out var tool)
         && IToolSideEffectResolver.Of(tool, new ToolCall(block.Id, block.Name, block.ArgumentsJson)) == ToolSideEffect.ReadOnly;
 
     /// <summary>

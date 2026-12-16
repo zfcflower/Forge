@@ -1,4 +1,4 @@
-﻿---
+---
 id: forge-core-storage
 type: submodule-design
 title: Forge.Core 存储
@@ -15,7 +15,7 @@ SQLite 存储与迁移:会话消息、摘要、Artifact 索引与轮次台账。
 - **R2** 摘要行只追加不改写;折叠标记与摘要分开存。(manual)
 - **R3** `turn_metrics` 缺表时读取按空处理、写入直接跳过,不阻塞会话。(manual)
 - **R4** 全文检索只走 FTS5(`messages_fts`/`turn_ledger_fts`):随包 SQLite 自带该模块,建不出索引就让打开失败,不降级成 LIKE 或回退表。(manual)
-- **R5** `provider_sessions` 存根会话的 ACP agent 会话状态(会话、供应商、agent 会话 id、cwd、branch、agent id 与版本),随会话删除清理;归档/恢复、换分支或目录即作废。(manual)
+- **R5** `provider_sessions` 存根会话的 ACP agent 会话状态(会话、供应商、agent 会话 id、cwd、branch、agent id 与版本),随会话删除清理;归档/恢复、换分支或目录即作废。
 
 ## 关键决策
 

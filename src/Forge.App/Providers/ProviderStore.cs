@@ -20,30 +20,20 @@ namespace Forge.App.Providers;
 internal sealed class ProviderStore
 {
     private readonly string settingsPath;
-    private readonly Func<string?> claudeVersion;
 
-    /// <param name="claudeVersion">
-    /// What version to claim when the section is first written. Defaults to asking the locally installed CLI, so the claim names a
-    /// build the user actually has; a machine without the CLI falls back to the shipped default. Injectable so the
-    /// section's shape can be exercised without a 300 MB program on the machine.
-    /// </param>
-    public ProviderStore(string settingsPath, Func<string?>? claudeVersion = null)
+    public ProviderStore(string settingsPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(settingsPath);
         this.settingsPath = settingsPath;
-        this.claudeVersion = claudeVersion ?? DefaultClaudeVersion;
     }
-
-    private static string? DefaultClaudeVersion() => ClaudeCliProbe.ReadVersion(ClaudeCliProbe.Locate());
 
     public string SettingsPath => settingsPath;
 
     /// <summary>
-    /// The options an empty or unreadable catalogue still carries: the model catalog layer when there is one, and the wire
-    /// claim's default — an absent <c>claudeWire</c> section means "claim", so a missing file must not read as "off".
+    /// The options an empty or unreadable catalogue still carries: the model catalog layer when there is one.
     /// </summary>
     private static ProviderCatalogOptions EmptyOptions(ModelCatalogStore? modelCatalog) =>
-        new(ModelCatalog: modelCatalog, Wire: ClaudeWireSettings.Resolve(null));
+        new(ModelCatalog: modelCatalog);
 
     /// <summary>
     /// Loads the connected providers. Never throws for file problems: the returned catalogue carries the sentence that says
@@ -80,12 +70,14 @@ internal sealed class ProviderStore
         }
 
         // The global window and the catalog address are read once: the same two values go to every catalogue this load
-        // can produce (a migrated file, nothing connected, or the stored list).
+        // can produce (a migrated file, nothing connected, or the stored list). The removed Claude direct-disguise entries
+        // (`auth.kind = claude-subscription`) are reported to the settings page instead of being connected.
+        var removed = new List<RemovedProviderNotice>();
         var catalogSettings = new ProviderCatalogOptions(
             ContextWindowDefault.FromJson(document.ModelCatalog?.DefaultContextWindow),
             document.ModelCatalog?.SourceUrl,
             modelCatalog,
-            Wire: ClaudeWireSettings.Resolve(document.ClaudeWire));
+            Removed: removed);
 
         var entries = document.Providers?.Items;
         if (entries is null or { Count: 0 })
@@ -124,6 +116,16 @@ internal sealed class ProviderStore
                 continue;
             }
 
+            // A removed Claude direct-disguise entry never connects, and it is not silently turned into an API-key provider:
+            // the settings page lists it as removed and points at the ACP Claude Code entry; the next save drops it.
+            if (ProviderDefinition.IsRemovedClaudeEntry(entry))
+            {
+                removed.Add(new RemovedProviderNotice(
+                    entry.Id ?? entry.Preset ?? "provider",
+                    string.IsNullOrWhiteSpace(entry.Name) ? "Claude subscription" : entry.Name!.Trim()));
+                continue;
+            }
+
             var fallbackId = string.IsNullOrWhiteSpace(entry.Preset) ? "provider" : entry.Preset!;
             var definition = ProviderDefinition.FromDocument(entry, UniqueId(fallbackId, ids));
             ids.Add(definition.Id);
@@ -132,7 +134,7 @@ internal sealed class ProviderStore
 
         if (definitions.Count == 0)
         {
-            return ProviderCatalog.Empty(ProviderStrings.ProvidersStoreSectionMissingText(), EmptyOptions(modelCatalog));
+            return ProviderCatalog.Empty(ProviderStrings.ProvidersStoreSectionMissingText(), catalogSettings);
         }
 
         return ProviderCatalog.Create(
@@ -171,7 +173,9 @@ internal sealed class ProviderStore
         };
         root["providers"] = JsonSerializer.SerializeToNode(section, ProvidersJsonContext.Default.ProvidersSectionDocument);
         root.Remove("provider");
-        ReconcileWireSection(root, definitions);
+        // The removed Claude direct disguise's `claudeWire` section is ignored on load and deleted on the next save; removed
+        // `claude-subscription` entries disappear the same way because no definition above carries one.
+        root.Remove("claudeWire");
 
         // The catalog section keeps any field this build does not know (an older build's pointers, a field added later);
         // only the two values the page edits are written, and an empty value removes just that property.
@@ -210,42 +214,6 @@ internal sealed class ProviderStore
 
         var json = root.ToJsonString(SettingsJson.Indented);
         AtomicFile.WriteAllBytes(settingsPath, System.Text.Encoding.UTF8.GetBytes(json));
-    }
-
-    /// <summary>
-    /// Keeps <c>claudeWire</c> in step with what is connected: a Claude subscription provider is what the claim governs, so the
-    /// section exists as soon as one is saved, and it is removed once none is left — a section nothing reads would be a note
-    /// about a provider that is no longer there. An existing section is never rewritten: its values are the user's, including
-    /// <c>"enabled": false</c>.
-    /// </summary>
-    /// <remarks>
-    /// Only a save triggers this, never a load: starting the app must not edit the user's file. The consequence worth knowing is
-    /// that an explicit <c>off</c> does not survive removing the last Claude provider — re-adding one restores the default claim.
-    /// </remarks>
-    private void ReconcileWireSection(JsonObject root, IReadOnlyList<ProviderDefinition> definitions)
-    {
-        var claimsIdentity = definitions.Any(definition =>
-            definition.CredentialKind == ProviderCredentialKind.ClaudeSubscription);
-        if (!claimsIdentity)
-        {
-            root.Remove(ClaudeWireSettings.SectionName);
-            return;
-        }
-
-        if (root[ClaudeWireSettings.SectionName] is not null)
-        {
-            return;
-        }
-
-        root[ClaudeWireSettings.SectionName] = new JsonObject
-        {
-            ["enabled"] = true,
-            // The version is what the locally installed CLI reports, so the claim names a build the user actually has; the build
-            // suffix is deliberately absent — it is not stable per build, so it is read from the CLI at request time instead.
-            ["version"] = claudeVersion() ?? ClaudeWireSettings.DefaultVersion,
-            ["entrypoint"] = ClaudeWireSettings.DefaultEntrypoint,
-            ["note"] = ClaudeWireSettings.Documentation,
-        };
     }
 
     /// <summary>

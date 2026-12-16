@@ -465,11 +465,11 @@ internal sealed class BuiltInProviderRowViewModel
     {
         ArgumentNullException.ThrowIfNull(preset);
         Preset = preset;
-        // A row offers 登录 only when the dialog has a flow for it, and every way in the preset advertises now has one:
-        // Claude reuses the local CLI, Copilot, Kimi For Coding and xAI run a device code, Meta and ChatGPT sign in to their
-        // own plan through their own device flow, and OpenRouter runs its browser sign-in for an ordinary key.
-        ShowsLogin = preset.Auth.HasFlag(ProviderAuthOptions.ClaudeSubscription) ||
-                     preset.Auth.HasFlag(ProviderAuthOptions.GitHubCopilot) ||
+        // A row offers 登录 only when the dialog has a flow for it: Copilot, Kimi For Coding and xAI run a device code,
+        // Meta and ChatGPT sign in to their own plan through their own device flow, and OpenRouter runs its browser sign-in
+        // for an ordinary key. Claude has no sign-in of its own any more: its subscription goes through the ACP Claude Code
+        // entry (forge-app-settings R10).
+        ShowsLogin = preset.Auth.HasFlag(ProviderAuthOptions.GitHubCopilot) ||
                      preset.Auth.HasFlag(ProviderAuthOptions.KimiCode) ||
                      preset.Auth.HasFlag(ProviderAuthOptions.XAiSubscription) ||
                      preset.Auth.HasFlag(ProviderAuthOptions.MetaSubscription) ||
@@ -642,7 +642,6 @@ internal sealed class ProviderRowViewModel : ObservableObject
             ProviderCredentialKind.ApiKey => loc.Format(
                 ProviderStrings.Keys.ProvidersStatusNeedsKeyVariable,
                 provider.EnvironmentVariable ?? string.Empty),
-            ProviderCredentialKind.ClaudeSubscription => status.Detail.Resolve(),
             ProviderCredentialKind.GitHubCopilot => status.Detail.Resolve(),
             _ => status.Detail.Resolve(),
         };

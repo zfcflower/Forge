@@ -64,6 +64,18 @@ internal sealed class TurnLedgerEvidence
         for (var index = 0; index < calls.Length; index++)
         {
             var call = calls[index];
+            if (call.Source == ToolCallSource.ProviderOwned)
+            {
+                // An ACP agent's call is evidence by its source, not by a Forge tool name: its failures count, and the files it
+                // changed arrive through the working-tree snapshot (AddChangedFiles), never through arguments Forge cannot read.
+                if (index < results.Length && results[index] is ToolResultBlock owned && owned.IsError)
+                {
+                    failedCalls++;
+                }
+
+                continue;
+            }
+
             if (index < results.Length
                 && results[index] is ToolResultBlock toolResult
                 && (toolResult.IsError

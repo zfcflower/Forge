@@ -23,6 +23,13 @@ public sealed record ToolCallBlock(string Id, string Name, string ArgumentsJson)
 {
     public string? Signature { get; init; }
 
+    /// <summary>
+    /// Who owns this call's execution (see <see cref="ToolCallSource"/>). A provider-owned block comes from a loop-owning
+    /// provider (ACP); it is never written to the store (the stored message has no source), and every rule that has to tell
+    /// the two apart reads this rather than the tool's name.
+    /// </summary>
+    public ToolCallSource Source { get; init; }
+
     public ToolCallBlock(string id, string name, string argumentsJson, string? signature)
         : this(id, name, argumentsJson) => Signature = signature;
 }

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Forge.Abstractions\Forge.Abstractions.csproj" />
+    <!-- The protocol kernel's replay tests (segment mapping, transport framing) drive scripted peers directly. -->
+    <InternalsVisibleTo Include="Forge.App.Tests" />
+  </ItemGroup>
+</Project>

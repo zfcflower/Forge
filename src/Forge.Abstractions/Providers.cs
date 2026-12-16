@@ -105,9 +105,8 @@ public enum RetryReason
 public sealed record RetryWait(TimeSpan Delay, int Attempt, int Total, RetryReason Reason) : ChatStreamEvent;
 
 /// <summary>
-/// The turn's last stream event. <see cref="RateLimit"/> is the provider's own account-usage reading, when the protocol
-/// returned one with this response (Anthropic's <c>anthropic-ratelimit-unified-*</c> headers); null means the provider has
-/// no such meter, not that the account is unlimited.
+/// The turn's last stream event. <see cref="RateLimit"/> is the provider's own rate-limit reading, when the response
+/// carried one (the generic <c>x-ratelimit-*</c> family); null means the response reported none.
 /// </summary>
 public sealed record MessageCompleted(ChatMessage Message, TokenUsage Usage, StopReason Stop) : ChatStreamEvent
 {
@@ -242,21 +241,7 @@ public sealed record ProviderConfig(
     string? ApiKey,
     IReadOnlyDictionary<string, string>? Headers = null,
     ProviderAuthStyle AuthStyle = ProviderAuthStyle.Default,
-    string? SystemPromptPreamble = null,
-    ClaudeWire? Wire = null,
     GoogleWire? Google = null);
-
-/// <summary>
-/// Makes a subscription request indistinguishable from the official client's: the billing header block the client puts at
-/// the front of <c>system</c> (<c>cc_version</c> + <c>cc_entrypoint</c>), the matching <c>User-Agent</c> that repeats the
-/// entrypoint, the beta list, and the SDK transport headers. The values are what the identity actually claims, so they are
-/// configuration rather than constants — a release changes them, and the shell reads them from <c>settings.json</c>.
-/// </summary>
-/// <param name="Version">The client version to claim, e.g. <c>2.1.317</c>; also appears in the user agent.</param>
-/// <param name="Build">The build suffix the billing header appends (<c>cc_version=2.1.317.68a</c>), empty when none.</param>
-/// <param name="Entrypoint">The entrypoint name to claim, e.g. <c>claude-desktop-3p</c>.</param>
-/// <param name="Betas">The <c>anthropic-beta</c> features to announce; the shell supplies the official list.</param>
-public sealed record ClaudeWire(string Version, string Build, string Entrypoint, IReadOnlyList<string> Betas);
 
 /// <summary>
 /// What turns a Google provider into a Vertex AI one. The two are the same wire protocol — the same body, the same

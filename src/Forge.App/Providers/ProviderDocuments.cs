@@ -20,42 +20,6 @@ internal sealed class SettingsDocument
 
     [JsonPropertyName("modelCatalog")]
     public ModelCatalogSectionDocument? ModelCatalog { get; set; }
-
-    [JsonPropertyName(ClaudeWireSettings.SectionName)]
-    public ClaudeWireSectionDocument? ClaudeWire { get; set; }
-}
-
-/// <summary>
-/// The <c>claudeWire</c> section: whether a subscription request claims to be the official client, and under which identity.
-/// Hand-edited only — Forge reads it and never writes it, so the file keeps whatever the user (or a later build) put there.
-/// Allowed values and their consequences are documented in the provider spec; <see cref="Note"/> exists so a reader of the
-/// file can find them without this app.
-/// </summary>
-internal sealed class ClaudeWireSectionDocument
-{
-    /// <summary>
-    /// The switch: a JSON boolean, one spelling only. Typed as <see cref="JsonElement"/> rather than <c>bool?</c> on purpose —
-    /// a string or number here must read as "no switch given" instead of failing the whole file's deserialization (which would
-    /// hide every connected provider), so the shape is inspected rather than required.
-    /// </summary>
-    [JsonPropertyName("enabled")]
-    public JsonElement? Enabled { get; set; }
-
-    /// <summary>The client version to claim, three dot-separated numbers, e.g. <c>2.1.317</c>.</summary>
-    [JsonPropertyName("version")]
-    public string? Version { get; set; }
-
-    /// <summary>The build suffix the billing header appends, lowercase alphanumerics, e.g. <c>68a</c>.</summary>
-    [JsonPropertyName("build")]
-    public string? Build { get; set; }
-
-    /// <summary>The entrypoint to claim, e.g. <c>claude-desktop-3p</c>.</summary>
-    [JsonPropertyName("entrypoint")]
-    public string? Entrypoint { get; set; }
-
-    /// <summary>A free-form sentence for whoever reads the file; ignored by the app.</summary>
-    [JsonPropertyName("note")]
-    public string? Note { get; set; }
 }
 
 /// <summary>
@@ -151,9 +115,39 @@ internal sealed class ProviderEntryDocument
     [JsonPropertyName("name")]
     public string? Name { get; set; }
 
-    /// <summary><c>openai-compatible</c>, <c>anthropic</c> or <c>openai-responses</c>.</summary>
+    /// <summary><c>openai-compatible</c>, <c>anthropic</c>, <c>openai-responses</c>, <c>google-gemini</c> or <c>acp</c>.</summary>
     [JsonPropertyName("protocol")]
     public string? Protocol { get; set; }
+
+    /// <summary>The executable an ACP provider starts (<c>npx</c>/<c>uvx</c> included); absent on every HTTP provider.</summary>
+    [JsonPropertyName("command")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Command { get; set; }
+
+    /// <summary>The arguments passed after an ACP provider's executable.</summary>
+    [JsonPropertyName("arguments")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Arguments { get; set; }
+
+    /// <summary>Extra environment variables for an ACP provider's child process; a null value removes one the parent had.</summary>
+    [JsonPropertyName("environment")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string?>? Environment { get; set; }
+
+    /// <summary>An ACP provider's own data directory (injected as the agent's config root where the agent knows one).</summary>
+    [JsonPropertyName("dataDir")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DataDir { get; set; }
+
+    /// <summary>The ACP registry id the provider was installed from; absent for a hand-filled command.</summary>
+    [JsonPropertyName("agent")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Agent { get; set; }
+
+    /// <summary>The installed version of <see cref="Agent"/>, written when the installer/uninstaller changes it.</summary>
+    [JsonPropertyName("agentVersion")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AgentVersion { get; set; }
 
     [JsonPropertyName("baseUrl")]
     public string? BaseUrl { get; set; }
@@ -212,9 +206,10 @@ internal sealed class ProviderEntryDocument
 /// <summary>
 /// How this provider authenticates. <c>api-key</c> uses <see cref="SecretReference"/> when present and otherwise reads
 /// <see cref="EnvironmentVariable"/>; the sign-in kinds carry no secret reference at all, because their bundles live in the
-/// encrypted secret store keyed by provider: <c>claude-subscription</c> reuses the local Claude Code login,
-/// <c>github-copilot</c> the GitHub device-flow login the app stored, <c>kimi-code</c>, <c>xai-subscription</c>,
-/// <c>meta-subscription</c> and <c>chatgpt-subscription</c> the device-code logins the app stored.
+/// encrypted secret store keyed by provider: <c>github-copilot</c> the GitHub device-flow login the app stored,
+/// <c>kimi-code</c>, <c>xai-subscription</c>, <c>meta-subscription</c> and <c>chatgpt-subscription</c> the device-code
+/// logins the app stored. An ACP provider has no Forge credential at all (<c>none</c>): its login is the agent's own. A stored
+/// entry still saying <c>claude-subscription</c> belongs to the removed Claude direct disguise and never connects.
 /// </summary>
 internal sealed class ProviderAuthDocument
 {

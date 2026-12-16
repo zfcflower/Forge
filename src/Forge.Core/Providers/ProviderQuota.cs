@@ -76,20 +76,6 @@ public static partial class ProviderQuota
         var evidence = ProviderErrors.MatchText(exception);
         var hasRetryAfter = ProviderErrors.TryGetRetryAfter(exception, out var retryAfter) && retryAfter > TimeSpan.Zero;
 
-        // The response's own reading outranks every inference from status and wording: the server states which window is in
-        // the way and when it resets. It is also the only evidence on a 429 that carries neither a Retry-After nor one of
-        // the marker phrases — the shape Anthropic actually sends for a spent window.
-        if (exception.RateLimit is { IsRejected: true } reading)
-        {
-            var windowReset = reading.ResetAt;
-            // A reported window is a window: whatever the wording says, waiting for its reset is the right move.
-            return new ProviderQuotaExhausted(
-                model.ProviderId,
-                model.Model,
-                windowReset > now ? windowReset : null,
-                Trim(message));
-        }
-
         // A 429 is a spent window only when a code says so, when the server states a wait longer than a rate-limit blip, or
         // when its wording says quota and nothing says rate. A stated wait of seconds is the server answering the rate-limit
         // question itself: retrying inside it is the retry layer's job, not a reason to kill the run.

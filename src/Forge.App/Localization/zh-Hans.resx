@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <data name="questions.card.title" feature="questions" xml:space="preserve">
     <value>问题</value>
@@ -5962,12 +5962,6 @@
   <data name="providers.status.needsKey" feature="provider" xml:space="preserve">
     <value>缺少密钥</value>
   </data>
-  <data name="providers.status.claude" feature="provider" xml:space="preserve">
-    <value>已登录 Claude Code</value>
-  </data>
-  <data name="providers.status.claudeSignIn" feature="provider" xml:space="preserve">
-    <value>未登录：请先在本机运行 claude 登录</value>
-  </data>
   <data name="providers.status.copilot" feature="provider" xml:space="preserve">
     <value>已登录 GitHub</value>
   </data>
@@ -5997,6 +5991,18 @@
   </data>
   <data name="providers.status.chatGpt" feature="provider" xml:space="preserve">
     <value>已登录 ChatGPT 订阅</value>
+  </data>
+  <data name="providers.status.acp" feature="provider" xml:space="preserve">
+    <value>ACP agent · {0} 个模型</value>
+    <comment>ACP 供应商探测到模型列表后的状态。{0} = 模型数。</comment>
+  </data>
+  <data name="providers.status.acpUnprobed" feature="provider" xml:space="preserve">
+    <value>已安装，未探测</value>
+    <comment>ACP 供应商已装但还没探测过模型。</comment>
+  </data>
+  <data name="providers.status.acpNoChannel" feature="provider" xml:space="preserve">
+    <value>ACP 供应商只在拥有 agent 通道的会话里运行</value>
+    <comment>没有会话通道时向目录索取 ACP 供应商时的原因。</comment>
   </data>
   <data name="providers.status.noBaseUrl" feature="provider" xml:space="preserve">
     <value>缺少 Base URL</value>
@@ -6133,23 +6139,6 @@
 
   <data name="providers.login.title" feature="provider" xml:space="preserve">
     <value>登录 {0}</value>
-  </data>
-  <data name="providers.login.claudeNotInstalled" feature="provider" xml:space="preserve">
-    <value>没有检测到 Claude Code（本机 claude 命令）</value>
-  </data>
-  <data name="providers.login.claudeSteps" feature="provider" xml:space="preserve">
-    <value>1. 运行安装命令（PowerShell）：irm https://claude.ai/install.ps1 | iex
-2. 打开新的终端，运行 claude 并完成登录
-3. 回到这里点击「重新检查」</value>
-  </data>
-  <data name="providers.login.claudeInstall" feature="provider" xml:space="preserve">
-    <value>安装 Claude Code</value>
-  </data>
-  <data name="providers.login.claudeRecheck" feature="provider" xml:space="preserve">
-    <value>重新检查</value>
-  </data>
-  <data name="providers.login.claudeUse" feature="provider" xml:space="preserve">
-    <value>使用此登录</value>
   </data>
   <data name="providers.login.copilotStart" feature="provider" xml:space="preserve">
     <value>开始设备码登录</value>

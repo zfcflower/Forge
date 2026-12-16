@@ -29,15 +29,12 @@ internal sealed class ProviderServices
     private readonly HttpClient metadataHttp;
     private ProviderCatalog catalog;
 
-    /// <param name="claudeCredentialsPath">Where the local Claude Code login is read from; <c>null</c> is the real
-    /// <c>~/.claude/.credentials.json</c>. Named so a different login file can be read.</param>
     /// <param name="metadataHttp">Optional compressed HTTP client for non-streaming metadata requests (<c>/models</c>); defaults to <paramref name="http"/>.</param>
     public ProviderServices(
         string settingsPath,
         string dataDirectory,
         HttpClient http,
         TimeProvider? time = null,
-        string? claudeCredentialsPath = null,
         HttpClient? metadataHttp = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(settingsPath);
@@ -57,7 +54,7 @@ internal sealed class ProviderServices
         // The provider cache also lands asynchronously; an answer resolved before it did would be remembered as "the catalog
         // knows nothing" until the next save, so the memo is dropped again when the file has been read.
         _ = InvalidateMemoWhenModelListsLoadAsync();
-        Credentials = new ProviderCredentials(http, Secrets, claudeCredentialsPath, time);
+        Credentials = new ProviderCredentials(http, Secrets, time);
         // Warm the encrypted store on the pool: the first reader would otherwise be the settings page (UI thread) or the
         // first provider status line, and decrypting on the UI thread is exactly what the shell must not do.
         _ = Secrets.WarmAsync();
@@ -280,13 +277,6 @@ internal sealed class ProviderServices
                     }
                 }
 
-                break;
-
-            case ProviderCredentialKind.ClaudeSubscription:
-                var subscription = await Credentials.ReadClaudeAsync(cancellationToken).ConfigureAwait(false);
-                headers["Authorization"] = "Bearer " + subscription.AccessToken;
-                headers["anthropic-version"] = AnthropicProvider.Version;
-                headers["anthropic-beta"] = string.Join(',', ClaudeSubscriptionCredentials.Betas);
                 break;
 
             case ProviderCredentialKind.GitHubCopilot:

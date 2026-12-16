@@ -704,7 +704,11 @@ public sealed partial class SqliteSessionStore
             command.Parameters.AddWithValue("$at", StorageDb.FormatTimestamp(DateTimeOffset.UtcNow));
             try
             {
-                return await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
+                var changed = await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
+                // Archiving or restoring a session ends its ACP agent conversation: the next turn starts a fresh agent session
+                // (forge-acp R4 / forge-core-storage R5). A status that did not change on a missing row writes nothing.
+                await InvalidateProviderSessionAsync(connection, transaction, sessionId).ConfigureAwait(false);
+                return changed;
             }
             catch (SqliteException exception) when (IsOccupancyViolation(exception))
             {
@@ -1160,6 +1164,12 @@ public sealed partial class SqliteSessionStore
                 }
             }
 
+            // The ACP continuation state arrives with the v24 step; a database at an older version has no table yet.
+            if (await TableExistsAsync(connection, transaction, "provider_sessions").ConfigureAwait(false))
+            {
+                await DeleteSessionRowsAsync(connection, transaction, "provider_sessions", json).ConfigureAwait(false);
+            }
+
             await using (var sessions = Command(connection, transaction, "DELETE FROM sessions WHERE id IN (SELECT value FROM json_each($ids))"))
             {
                 sessions.Parameters.AddWithValue("$ids", json);
@@ -1256,7 +1266,15 @@ public sealed partial class SqliteSessionStore
             forks.Parameters.AddWithValue("$new", newBranch);
             forks.Parameters.AddWithValue("$old", oldBranch);
             forks.Parameters.AddWithValue("$project", projectId);
-            return changed + await forks.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            var renamed = await forks.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+
+            // A branch rename is a different branch: every ACP continuation of the renamed branch is invalidated with it.
+            if (changed > 0)
+            {
+                await InvalidateBranchProviderSessionsAsync(connection, transaction, projectId, key, newBranch).ConfigureAwait(false);
+            }
+
+            return changed + renamed;
         }
     }
 
