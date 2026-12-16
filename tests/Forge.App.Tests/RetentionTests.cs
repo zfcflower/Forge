@@ -1,9 +1,13 @@
-﻿using Avalonia.Controls;
+﻿using System.Runtime.CompilerServices;
+using Avalonia.Controls;
 using Avalonia.Media.Imaging;
+using Avalonia.VisualTree;
 using AvaloniaEdit.Document;
 using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.Approval;
+using Forge.App.Changes;
+using Forge.App.Changes.Markdown;
 using Forge.App.Editing;
 using Forge.App.Providers;
 using Forge.App.Services;
@@ -11,6 +15,7 @@ using Forge.App.ViewModels;
 using Forge.App.Views;
 using Forge.Core.Storage;
 using Forge.Editor.Lsp;
+using Forge.Workspace;
 using Microsoft.Data.Sqlite;
 using Xunit;
 
@@ -243,6 +248,200 @@ public sealed class RetentionTests
             ImageThumbnailViewModel.Codec = codec;
         }
     });
+
+    /// <summary>
+    /// The file panel keeps living in the shell, so a view taken off the window must drop its subscription or the whole file
+    /// tree stays reachable through the long-lived panel.
+    /// </summary>
+    [Fact]
+    public Task A_files_view_taken_off_the_window_is_collected_while_its_panel_lives() => SharedUi.RunAsync(() =>
+    {
+        using var panel = new FilesPanelViewModel(new GitCli(), _ => { }, _ => { }, _ => { });
+        var window = new Window { Width = 460, Height = 560 };
+        window.Show();
+        try
+        {
+            var viewRef = MountAndRemoveFilesView(window, panel);
+            CollectUnreferenced();
+
+            Assert.False(viewRef.IsAlive, "the files view stayed reachable after leaving the window");
+            GC.KeepAlive(panel);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        return Task.CompletedTask;
+    });
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference MountAndRemoveFilesView(Window window, FilesPanelViewModel panel)
+    {
+        var view = new FilesToolView { DataContext = panel };
+        window.Content = view;
+        SharedUi.Settle(window);
+        Assert.NotEmpty(view.GetVisualDescendants());
+        window.Content = null;
+        SharedUi.Settle(window);
+        return new WeakReference(view);
+    }
+
+    /// <summary>
+    /// The project tree belongs to the shell, not the view. A view taken off the window must stop listening to
+    /// <c>ActiveRowChanged</c>, or the next panel instance is not the only project tree control tree kept alive.
+    /// </summary>
+    [Fact]
+    public Task A_project_view_taken_off_the_window_is_collected_while_its_tree_lives() => SharedUi.RunAsync(async () =>
+    {
+        var root = TempDirectories.Create("forge-retention-tree-");
+        var window = new Window { Width = 336, Height = 320 };
+        ProjectTreeViewModel? tree = null;
+        window.Show();
+        try
+        {
+            tree = await ProjectTreeHarness.CreateAsync(root, []);
+            var viewRef = MountAndRemoveProjectView(window, tree);
+            CollectUnreferenced();
+
+            Assert.False(viewRef.IsAlive, "the project view stayed reachable after leaving the window");
+            GC.KeepAlive(tree);
+        }
+        finally
+        {
+            window.Close();
+            tree?.Dispose();
+            TempDirectories.Delete(root);
+        }
+    });
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference MountAndRemoveProjectView(Window window, ProjectTreeViewModel tree)
+    {
+        var view = new ProjectView { DataContext = tree };
+        window.Content = view;
+        SharedUi.Settle(window);
+        window.Content = null;
+        SharedUi.Settle(window);
+        return new WeakReference(view);
+    }
+
+    /// <summary>
+    /// A Markdown tab shows one branch at a time: the preview is the only branch in the visual tree in preview mode, the editor
+    /// is the only one in source mode, and the bridge/LSP plus the preview's rendered blocks are released when source replaces
+    /// preview (and again when preview comes back, keeping the tree the same size).
+    /// </summary>
+    [Fact]
+    public Task A_markdown_tab_keeps_only_the_active_branch_and_releases_the_other() => SharedUi.RunAsync(async () =>
+    {
+        var root = TempDirectories.Create("forge-retention-markdown-");
+        var window = new Window { Width = 800, Height = 600 };
+        FileDocumentViewModel? model = null;
+        window.Show();
+        try
+        {
+            var path = Path.Combine(root, "notes.md");
+            await File.WriteAllTextAsync(path, "# Title\n\nA **bold** paragraph and `code`.\n\n```csharp\nvar x = 1;\n```");
+            model = FileDocumentViewModel.Create();
+            await model.LoadAsync(path, CancellationToken.None, discardEdits: true);
+            Assert.True(model.IsMarkdownPreview);
+
+            var view = new FileDocumentView { DataContext = model };
+            window.Content = view;
+            SharedUi.Settle(window);
+
+            Assert.NotEmpty(view.GetVisualDescendants().OfType<MarkdownTextView>());
+            Assert.DoesNotContain(view.GetVisualDescendants(), static visual => visual is AvaloniaEdit.TextEditor);
+            Assert.Null(view.Folding);
+            var previewVisuals = view.GetVisualDescendants().Count();
+            var blockRefs = CaptureMarkdownBlocks(view);
+
+            model.ToggleMarkdownPreviewCommand.Execute(null);
+            SharedUi.Settle(window);
+
+            Assert.Contains(view.GetVisualDescendants(), static visual => visual is AvaloniaEdit.TextEditor);
+            Assert.Empty(view.GetVisualDescendants().OfType<MarkdownTextView>());
+            Assert.NotNull(view.Folding);
+            CollectUnreferenced();
+            Assert.All(blockRefs, block => Assert.False(block.IsAlive, "the hidden markdown preview kept a rendered block"));
+
+            model.ToggleMarkdownPreviewCommand.Execute(null);
+            SharedUi.Settle(window);
+
+            Assert.Null(view.Folding);
+            Assert.DoesNotContain(view.GetVisualDescendants(), static visual => visual is AvaloniaEdit.TextEditor);
+            Assert.NotEmpty(view.GetVisualDescendants().OfType<MarkdownTextView>());
+            Assert.Equal(previewVisuals, view.GetVisualDescendants().Count());
+        }
+        finally
+        {
+            window.Content = null;
+            window.Close();
+            if (model is not null)
+            {
+                await model.ReleaseDocumentAsync();
+            }
+
+            TempDirectories.Delete(root);
+        }
+    });
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static List<WeakReference> CaptureMarkdownBlocks(FileDocumentView view)
+    {
+        var blocks = view.GetVisualDescendants()
+            .Where(static visual => visual is MarkdownTextBlock or MarkdownCodeBlock)
+            .Select(static visual => new WeakReference(visual))
+            .ToList();
+        Assert.NotEmpty(blocks);
+        return blocks;
+    }
+
+    /// <summary>
+    /// The diff file header listens to its file item only while attached; the item outlives the view in the changes document,
+    /// so a detached header must stop being rooted through that subscription.
+    /// </summary>
+    [Fact]
+    public Task A_diff_file_header_taken_off_the_window_stops_listening_to_its_file() => SharedUi.RunAsync(() =>
+    {
+        var item = new FileDiffViewModel(new FileDiff("a.cs", "a.cs", FileDiffStatus.Modified, false, []));
+        var window = new Window { Width = 420, Height = 120 };
+        window.Show();
+        try
+        {
+            var viewRef = MountAndRemoveDiffHeader(window, item);
+            CollectUnreferenced();
+
+            Assert.False(viewRef.IsAlive, "the diff file header stayed reachable through its file item");
+            GC.KeepAlive(item);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        return Task.CompletedTask;
+    });
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference MountAndRemoveDiffHeader(Window window, FileDiffViewModel item)
+    {
+        var header = new DiffFileHeader { DataContext = item };
+        window.Content = header;
+        SharedUi.Settle(window);
+        window.Content = null;
+        SharedUi.Settle(window);
+        return new WeakReference(header);
+    }
+
+    private static void CollectUnreferenced()
+    {
+        for (var pass = 0; pass < 3; pass++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+    }
 
     /// <summary>A session whose runtime runs no turn: the transcript it owns is the whole subject.</summary>
     private static async Task<SessionWorkspaceViewModel> SessionAsync(string directory)

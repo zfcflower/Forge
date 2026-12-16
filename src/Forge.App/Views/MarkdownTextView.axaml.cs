@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using Forge.App.Changes.Markdown;
 using Forge.App.Logging;
 using ZLogger;
@@ -23,6 +24,7 @@ public partial class MarkdownTextView : UserControl
     private readonly Stack<MarkdownCodeBlock> codePool = new();
     private (string Text, bool WrapCode)? rendered;
     private bool wrapCode;
+    private bool attached;
 
     public MarkdownTextView()
     {
@@ -60,8 +62,28 @@ public partial class MarkdownTextView : UserControl
         }
     }
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        attached = true;
+        Render();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        attached = false;
+        ReleaseRendered();
+        base.OnDetachedFromVisualTree(e);
+    }
+
     private void Render()
     {
+        if (!attached)
+        {
+            ReleaseRendered();
+            return;
+        }
+
         var text = Text ?? string.Empty;
         if (rendered is { } done &&
             done.WrapCode == wrapCode &&
@@ -74,6 +96,8 @@ public partial class MarkdownTextView : UserControl
         RecycleBody();
         if (text.Length == 0)
         {
+            textPool.Clear();
+            codePool.Clear();
             return;
         }
 
@@ -121,6 +145,15 @@ public partial class MarkdownTextView : UserControl
         }
 
         return MarkdownRenderer.Render(block, wrap);
+    }
+
+    /// <summary>Drops the rendered controls and both reuse pools: a detached or emptied preview must not hold a style tree nobody sees.</summary>
+    private void ReleaseRendered()
+    {
+        bodyStack.Children.Clear();
+        textPool.Clear();
+        codePool.Clear();
+        rendered = null;
     }
 
     private void RecycleBody()

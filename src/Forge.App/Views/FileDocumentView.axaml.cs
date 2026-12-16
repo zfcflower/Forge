@@ -161,10 +161,24 @@ public partial class FileDocumentView : UserControl
 
     private void OnModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(FileDocumentViewModel.EditorDocument)
-            || (e.PropertyName == nameof(FileDocumentViewModel.IsSourceVisible) && model?.IsSourceVisible == true && bridge is null))
+        if (e.PropertyName == nameof(FileDocumentViewModel.EditorDocument))
         {
             Rebind();
+            return;
+        }
+
+        if (e.PropertyName == nameof(FileDocumentViewModel.IsSourceVisible))
+        {
+            // A Markdown preview and its source view alternate: the bridge belongs to the source branch only, so
+            // leaving the preview releases it instead of keeping LSP and editor adornments on a hidden editor.
+            if ((model?.IsSourceVisible == true) != (bridge is not null))
+            {
+                Rebind();
+            }
+            else
+            {
+                SyncPresentation();
+            }
         }
     }
 
@@ -206,6 +220,7 @@ public partial class FileDocumentView : UserControl
         DetachEditorLsp();
         bridge?.Dispose();
         bridge = null;
+        SyncPresentation();
         if (model?.EditorMirror is not { } mirror)
         {
             review?.Refresh();
@@ -226,6 +241,32 @@ public partial class FileDocumentView : UserControl
         // Start folding once after the language session attaches so it does not run twice on every open.
         bridge.Folding.Refresh();
         review?.Refresh();
+    }
+
+    /// <summary>Keeps only the active editor/preview branch in the visual tree: the inactive one stays an unparented field, so a hidden editor or Markdown tree is not carried for the tab's lifetime.</summary>
+    private void SyncPresentation()
+    {
+        var source = model?.IsSourceVisible == true;
+        var markdown = model?.IsMarkdownPreview == true;
+        if (!source)
+        {
+            BodyGrid.Children.Remove(Editor);
+        }
+
+        if (!markdown)
+        {
+            BodyGrid.Children.Remove(MarkdownPreview);
+        }
+
+        if (source && !BodyGrid.Children.Contains(Editor))
+        {
+            BodyGrid.Children.Insert(0, Editor);
+        }
+
+        if (markdown && !BodyGrid.Children.Contains(MarkdownPreview))
+        {
+            BodyGrid.Children.Insert(0, MarkdownPreview);
+        }
     }
 
     /// <summary>Word wrap is per tab; the menu edits the view model that the editor binds to.</summary>

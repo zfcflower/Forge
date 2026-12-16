@@ -25,6 +25,7 @@ public partial class ProjectView : UserControl
 
     /// <summary>Current subscribed VM, tracked explicitly because <see cref="Control.DataContext"/> is already replaced inside <see cref="OnDataContextChanged"/>.</summary>
     private ProjectTreeViewModel? subscribed;
+    private bool attached;
 
     /// <summary>
     /// The row whose double click started a rename, so the release that closes that gesture does not run the row's action
@@ -61,21 +62,48 @@ public partial class ProjectView : UserControl
         selectedKey = (TreeList.SelectedItem as TreeNodeViewModel)?.Key;
     }
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        attached = true;
+        Bind(DataContext as ProjectTreeViewModel);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        attached = false;
+        Bind(null);
+        base.OnDetachedFromVisualTree(e);
+    }
+
     protected override void OnDataContextChanged(EventArgs e)
     {
+        base.OnDataContextChanged(e);
+        var tree = DataContext as ProjectTreeViewModel;
+        Bind(attached ? tree : null);
+        if (tree is not null)
+        {
+            SelectActiveRow(tree.ActiveRowKey);
+        }
+    }
+
+    /// <summary>Follows the tree only while this view is on the tree: a replaced view must not stay reachable through the long-lived tree.</summary>
+    private void Bind(ProjectTreeViewModel? next)
+    {
+        if (ReferenceEquals(subscribed, next))
+        {
+            return;
+        }
+
         if (subscribed is not null)
         {
             subscribed.ActiveRowChanged -= OnActiveRowChanged;
-            subscribed = null;
         }
 
-        base.OnDataContextChanged(e);
-
-        if (DataContext is ProjectTreeViewModel tree)
+        subscribed = next;
+        if (subscribed is not null)
         {
-            subscribed = tree;
-            tree.ActiveRowChanged += OnActiveRowChanged;
-            SelectActiveRow(tree.ActiveRowKey);
+            subscribed.ActiveRowChanged += OnActiveRowChanged;
         }
     }
 
