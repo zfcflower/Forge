@@ -2489,13 +2489,13 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// (any mention of `shell` or `bash` in its arguments — covers <c>new ShellRequest(...)</c> and
     /// <c>CallAsync("shell", ...)</c>), and <c>antigravity</c> — the delegated agent edits and runs
     /// inside this workspace, and the loop has to look at the tree around the call or the review gate would never see those
-    /// edits. A plain-text check of a script is enough: it decides only whether the working tree is looked at, never what
-    /// counts; a false positive costs one snapshot.
+    /// edits. A provider-owned call (another agent's own tool call) is snapshotted by its own runner instead
+    /// (<see cref="RunProviderOwnedAsync"/>). A plain-text check of a script is enough: it decides only whether the working
+    /// tree is looked at, never what counts; a false positive costs one snapshot.
     /// </summary>
     private bool MayChangeTree(ToolCall call) =>
         services.WorkingTree is not null
-        && (call.Source == ToolCallSource.ProviderOwned
-            || string.Equals(call.Name, "shell", StringComparison.Ordinal)
+        && (string.Equals(call.Name, "shell", StringComparison.Ordinal)
             || string.Equals(call.Name, ExternalAgentToolNames.Antigravity, StringComparison.Ordinal)
             || (string.Equals(call.Name, ToolRegistry.ScriptToolName, StringComparison.Ordinal)
                 && (call.ArgumentsJson.Contains("shell", StringComparison.OrdinalIgnoreCase)
@@ -2859,12 +2859,14 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// <summary>
     /// Runs one provider-owned call: an ACP agent's own tool call. Forge's registry is not consulted (the name belongs to the
     /// agent), the policy is not evaluated here (the bridge asks through the delegate bound at the turn's start), and the
-    /// bridge waits for the result the agent reports. The result is persisted and shown like any other tool result.
+    /// bridge waits for the result the agent reports. The result is persisted and shown like any other tool result. The
+    /// working tree before and after the call is the turn's record of what the agent changed on disk (forge-core-loop R15).
     /// </summary>
-    private static async Task<ContentBlock> RunProviderOwnedAsync(
+    private async Task<ContentBlock> RunProviderOwnedAsync(
         AgentInstance instance,
         ToolCallBlock block,
         IExternalToolBridge? bridge,
+        BatchLog log,
         IAgentEventSink sink,
         long messageSeq,
         CancellationToken ct)
@@ -2872,6 +2874,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         var call = new ToolCall(block.Id, block.Name, block.ArgumentsJson) { Source = ToolCallSource.ProviderOwned };
         sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
         ToolResult result;
+        var before = services.WorkingTree is null ? null : await SnapshotAsync(instance.WorkingDirectory, ct).ConfigureAwait(false);
         try
         {
             result = bridge is null
@@ -2885,6 +2888,13 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             result = new ToolResult(exception.Message, IsError: true);
+        }
+
+        if (before is not null && await SnapshotAsync(instance.WorkingDirectory, ct).ConfigureAwait(false) is { } after)
+        {
+            var changed = WorkingTreeDiff.Changed(before, after);
+            log.AddChanged(changed);
+            result = WithChangedFiles(result, changed);
         }
 
         result = Defused(result);
@@ -2906,7 +2916,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     {
         if (block.Source == ToolCallSource.ProviderOwned)
         {
-            return await RunProviderOwnedAsync(instance, block, bridge, sink, messageSeq, ct).ConfigureAwait(false);
+            return await RunProviderOwnedAsync(instance, block, bridge, log, sink, messageSeq, ct).ConfigureAwait(false);
         }
 
         var call = new ToolCall(block.Id, block.Name, block.ArgumentsJson);

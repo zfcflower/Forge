@@ -40,9 +40,10 @@ public sealed class AcpProvider : IChatProvider, IExternalToolBridge
     {
         ArgumentNullException.ThrowIfNull(request);
         MessageCompleted completed;
+        bool promptEnded;
         try
         {
-            completed = await NextMessageAsync(request, ct).ConfigureAwait(false);
+            (completed, promptEnded) = await NextMessageAsync(request, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -51,31 +52,52 @@ public sealed class AcpProvider : IChatProvider, IExternalToolBridge
             channel.EndPrompt();
             throw;
         }
-        catch (AcpRefusalException)
+        catch
         {
+            // A refused prompt or a closed delivery channel ends the turn: the serial gate must be released or the next
+            // turn parks in WaitAsync forever.
             channel.EndPrompt();
             throw;
         }
 
         // The deltas are the same blocks the completed message carries: the transcript streams text and thinking as they come
         // (the mapper already buffered them into one segment), and the loop stores the message from MessageCompleted.
-        foreach (var block in completed.Message.Content)
+        var delivered = false;
+        try
         {
-            switch (block)
+            foreach (var block in completed.Message.Content)
             {
-                case ThinkingBlock thinking when thinking.Text.Length > 0:
-                    yield return new ThinkingDelta(thinking.Text);
-                    break;
-                case TextBlock text when text.Text.Length > 0:
-                    yield return new TextDelta(text.Text);
-                    break;
+                switch (block)
+                {
+                    case ThinkingBlock thinking when thinking.Text.Length > 0:
+                        yield return new ThinkingDelta(thinking.Text);
+                        break;
+                    case TextBlock text when text.Text.Length > 0:
+                        yield return new TextDelta(text.Text);
+                        break;
+                }
+            }
+
+            delivered = true;
+            yield return completed;
+        }
+        finally
+        {
+            // An abandoned enumerator (the consumer stopped before the message was delivered) ends the prompt like a failure:
+            // the gate is released and a cancelled turn still sends session/cancel to the agent.
+            if (!promptEnded && !delivered)
+            {
+                if (ct.IsCancellationRequested)
+                {
+                    await channel.CancelAsync().ConfigureAwait(false);
+                }
+
+                channel.EndPrompt();
             }
         }
-
-        yield return completed;
     }
 
-    private async Task<MessageCompleted> NextMessageAsync(ChatRequest request, CancellationToken ct)
+    private async Task<(MessageCompleted Completed, bool PromptEnded)> NextMessageAsync(ChatRequest request, CancellationToken ct)
     {
         if (!channel.HasActivePrompt)
         {
@@ -100,7 +122,7 @@ public sealed class AcpProvider : IChatProvider, IExternalToolBridge
             channel.EndPrompt();
         }
 
-        return new MessageCompleted(message, usage, stop);
+        return (new MessageCompleted(message, usage, stop), segment.IsFinal);
     }
 
     private static StopReason MapStop(string? stopReason) => stopReason switch

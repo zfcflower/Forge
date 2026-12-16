@@ -61,7 +61,7 @@ references:
 ## 权限与工具桥
 
 - **provider 拥有型调用**由循环按来源标记识别：不查 FORGE 工具注册表、不自行 `Policy.Evaluate`；工具调用由桥等待 agent 报来的结果，写回 FORGE 的工具结果块并落库。
-- **审批只有一处。** 桥在 JSON-RPC 读泵上调用循环绑定的审批委托（内部即 `Policy.Evaluate` + `IsApprovedAsync`，保留全树一次一张卡与宿主释放期拒绝）；循环分支不再二次评估。映射见 R6，域判定词汇（`CallScope` 与 shell 片段规则）在 `Forge.Abstractions` 与 `Forge.IO` 共用；批准选 agent 提供的 `allow_once`（无则 `allow_always`），拒绝选 `reject_once`（无则 `reject_always`/取消）；回合结束撤回未决卡。
+- **审批只有一处。** 桥在 JSON-RPC 读泵上调用循环绑定的审批委托（内部即 `Policy.Evaluate` + `IsApprovedAsync`，保留全树一次一张卡与宿主释放期拒绝）；循环分支不再二次评估。映射见 R6，域判定词汇（`CallScope` 与 shell 片段规则）在 `Forge.Abstractions` 与 `Forge.IO` 共用；批准只选 agent 提供的 `allow_once`（无则取消，绝不选 `allow_always`），拒绝选 `reject_once`（无则其它 `reject*`，皆无则取消）；回合结束撤回未决卡。
 - **四处按来源标记判断**（不是工具名）：目录授予（不提供「本会话允许此目录」）、改动快照（进 `[changed]` 与评审输入）、账本证据、审批不重复评估；详见 `forge-core-loop` 与 `forge-app-sessions`。
 
 ## Claude Code（`claude-acp`）

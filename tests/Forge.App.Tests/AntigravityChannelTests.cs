@@ -326,6 +326,22 @@ public sealed class AntigravityChannelTests : IDisposable
         Assert.NotNull(OutsideDirectoryGrants.Offer(ordinary));
     }
 
+    // forge-acp/R6: a provider-owned card never offers a directory grant either
+    [Fact]
+    public void A_provider_owned_card_never_offers_a_directory_grant()
+    {
+        var outside = Path.Combine(Path.GetTempPath(), "forge-acp-outside.txt");
+        var arguments = JsonSerializer.Serialize(new { path = outside });
+        var owned = new ApprovalRequest("edit", arguments, ToolSideEffect.Write, workspace, ToolCallScope.OutsideWorkspace)
+        {
+            Source = ToolCallSource.ProviderOwned,
+        };
+        Assert.Null(OutsideDirectoryGrants.Offer(owned));
+
+        var ordinary = new ApprovalRequest("edit", arguments, ToolSideEffect.Write, workspace, ToolCallScope.OutsideWorkspace);
+        Assert.NotNull(OutsideDirectoryGrants.Offer(ordinary));
+    }
+
     // forge-io-antigravity/R9
     [Fact]
     public async Task The_quota_reading_is_single_flight_throttled_and_a_failure_keeps_the_old_one()

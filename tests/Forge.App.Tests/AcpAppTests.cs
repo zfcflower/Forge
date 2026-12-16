@@ -39,7 +39,8 @@ public sealed class AcpAppTests : IDisposable
         await using var store = OpenStore(out var dataRoot);
         var ct = TestContext.Current.CancellationToken;
         var created = await store.CreateAsync(new SessionCreate(Path.Combine(root, "ws"), "acp"), ct);
-        var state = new ProviderSession(created.Id, "claude", "agent-1", "/ws", "main", "claude-acp", "1.0", DateTimeOffset.UtcNow);
+        var workspace = Path.Combine(root, "ws");
+        var state = new ProviderSession(created.Id, "claude", "agent-1", workspace, "main", "claude-acp", "1.0", DateTimeOffset.UtcNow);
 
         await store.SaveAsync(state, ct);
         var read = await store.GetAsync(created.Id, ct);
@@ -47,7 +48,7 @@ public sealed class AcpAppTests : IDisposable
         Assert.NotNull(read);
         Assert.Equal("agent-1", read!.AgentSessionId);
         Assert.Equal("claude", read.ProviderId);
-        Assert.Equal("/ws", read.Cwd);
+        Assert.Equal(OccupancyKey.Compute(workspace, workspace), read.Cwd);
         Assert.Equal("main", read.Branch);
         Assert.Equal("claude-acp", read.AgentId);
         Assert.Equal("1.0", read.AgentVersion);

@@ -127,7 +127,9 @@ public sealed partial class SqliteSessionStore
             command.Parameters.AddWithValue("$session", session.SessionId);
             command.Parameters.AddWithValue("$provider", session.ProviderId);
             command.Parameters.AddWithValue("$agentSession", session.AgentSessionId);
-            command.Parameters.AddWithValue("$cwd", session.Cwd);
+            // The directory is stored the way the occupancy key spells it (forge-core-storage R5): full, no trailing
+            // separator, upper-cased on Windows, so a directory named two ways is one directory on every comparison.
+            command.Parameters.AddWithValue("$cwd", OccupancyKey.Compute(session.Cwd, session.Cwd));
             command.Parameters.AddWithValue("$branch", (object?)session.Branch ?? DBNull.Value);
             command.Parameters.AddWithValue("$agentId", (object?)session.AgentId ?? DBNull.Value);
             command.Parameters.AddWithValue("$agentVersion", (object?)session.AgentVersion ?? DBNull.Value);

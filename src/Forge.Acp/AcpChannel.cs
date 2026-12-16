@@ -325,13 +325,15 @@ public sealed class AcpChannel : IAsyncDisposable
     {
         AcpClient? started;
         Task<JsonElement>? pending;
+        CancellationTokenSource? turn;
         lock (stateGate)
         {
             started = client;
             pending = promptTask;
-            turnCancellation?.Cancel();
+            turn = turnCancellation;
         }
 
+        turn?.Cancel();
         mapper.FailPending("The turn was cancelled.");
         if (started is not null && agentSessionId is { Length: > 0 } session)
         {
@@ -392,17 +394,29 @@ public sealed class AcpChannel : IAsyncDisposable
         }
 
         lifetime.Cancel();
-        mapper.SegmentReady = null;
-        mapper.FailPending("The ACP channel was released.");
-        deliveries.Writer.TryComplete();
+        // The turn's token goes first, so a card waiting on an approval is withdrawn before its pending call fails.
+        CancellationTokenSource? turn;
         lock (stateGate)
         {
-            turnCancellation?.Cancel();
-            turnCancellation?.Dispose();
+            turn = turnCancellation;
             turnCancellation = null;
         }
 
-        await KillClientAsync().ConfigureAwait(false);
+        turn?.Cancel();
+        turn?.Dispose();
+        mapper.SegmentReady = null;
+        mapper.FailPending("The ACP channel was released.");
+        deliveries.Writer.TryComplete();
+        try
+        {
+            // The kill is bounded: a child that ignores the close must not hold the release past the grace.
+            await KillClientAsync().WaitAsync(DisposeGrace).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            ForgeLog.Warn("acp", "the ACP agent did not exit within the grace; its process tree is killed in the background");
+        }
+
         Release();
         promptGate.Dispose();
         lifetime.Dispose();
@@ -528,10 +542,32 @@ public sealed class AcpChannel : IAsyncDisposable
             ForgeLog.Info("acp", "the stored ACP session could not be continued; a new agent session replaces it");
         }
 
+        if (stored is not null)
+        {
+            // A stored state that no longer matches (another directory, branch or agent build) or that the agent refused
+            // is void: it is dropped before the fresh session replaces it (forge-acp R4 / forge-core-storage R5).
+            await ForgetAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         await StartNewSessionAsync(started, cancellationToken).ConfigureAwait(false);
     }
 
-    private bool primed;
+    private async Task ForgetAsync(CancellationToken cancellationToken)
+    {
+        if (store is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await store.DeleteAsync(options.SessionId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
+        {
+            ForgeLog.Warn("acp", $"the void ACP session state could not be dropped: {exception.Message}");
+        }
+    }
 
     /// <summary>
     /// A fresh agent session on a session that already has a transcript gets Forge's bounded summary as the first prompt's
@@ -540,7 +576,6 @@ public sealed class AcpChannel : IAsyncDisposable
     /// </summary>
     private async Task LoadPrimerAsync(CancellationToken cancellationToken)
     {
-        Volatile.Write(ref primed, true);
         if (transcriptSummary is null)
         {
             return;
@@ -995,14 +1030,14 @@ public static class AcpAgentIds
 public static class AcpPaths
 {
     /// <summary>
-    /// The same normalization <c>OccupancyKey.Compute</c> applies: trimmed, full, without a trailing separator, lower-cased on
+    /// The same normalization <c>OccupancyKey.Compute</c> applies: trimmed, full, without a trailing separator, upper-cased on
     /// Windows. A directory spelled two ways is one directory, and a session continued in another is a different conversation.
     /// </summary>
     public static string Normalize(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-        return OperatingSystem.IsWindows() ? full.ToLowerInvariant() : full;
+        return OperatingSystem.IsWindows() ? full.ToUpperInvariant() : full;
     }
 }
 
@@ -1017,11 +1052,6 @@ public static class AcpPermissions
 {
     public static ToolCallScope ScopeOf(string workspace, JsonElement toolCall, string kind)
     {
-        if (kind is "read" or "search" or "think" or "fetch")
-        {
-            return ToolCallScope.InsideWorkspace;
-        }
-
         if (string.Equals(kind, "execute", StringComparison.Ordinal))
         {
             var argsJson = AcpJson.GetRawStructured(toolCall, "args") ?? AcpJson.GetRawStructured(toolCall, "rawInput");
@@ -1058,9 +1088,9 @@ public static class AcpPermissions
     }
 
     /// <summary>
-    /// Picks the option that answers a permission request: an allow option for yes (preferring <c>allow_once</c>), a reject
-    /// option for no (preferring <c>reject_once</c>). An allow with no allow option is not turned into "any option": the
-    /// request is cancelled instead, which is an outcome the protocol knows.
+    /// Picks the option that answers a permission request: <c>allow_once</c> for yes, an option that rejects for no
+    /// (preferring <c>reject_once</c>). An allow with no <c>allow_once</c> is cancelled instead - <c>allow_always</c> is
+    /// never answered, because the permission is decided call by call (forge-acp R6).
     /// </summary>
     public static string? SelectOption(JsonElement parameters, bool allow)
     {
@@ -1069,38 +1099,29 @@ public static class AcpPermissions
             return null;
         }
 
-        string? first = null;
         string? preferred = null;
-        string? matching = null;
-        var kindsSeen = false;
+        string? rejecting = null;
         foreach (var option in options.EnumerateArray())
         {
             var id = AcpJson.GetString(option, "optionId");
-            if (id is null)
-            {
-                continue;
-            }
-
-            first ??= id;
             var optionKind = AcpJson.GetString(option, "kind");
-            if (optionKind is null)
+            if (id is null || optionKind is null)
             {
                 continue;
             }
 
-            kindsSeen = true;
             if (string.Equals(optionKind, allow ? "allow_once" : "reject_once", StringComparison.Ordinal))
             {
                 preferred ??= id;
             }
 
-            if (allow ? optionKind.StartsWith("allow", StringComparison.Ordinal) : optionKind.StartsWith("reject", StringComparison.Ordinal))
+            if (!allow && optionKind.StartsWith("reject", StringComparison.Ordinal))
             {
-                matching ??= id;
+                rejecting ??= id;
             }
         }
 
-        return allow ? preferred ?? matching ?? (kindsSeen ? null : first) : preferred ?? matching;
+        return allow ? preferred : preferred ?? rejecting;
     }
 
     private static string? CommandOf(string? argsJson)

@@ -198,7 +198,9 @@ internal sealed class AcpInstaller
             Directory.CreateDirectory(Path.GetDirectoryName(installDirectory)!);
             if (Directory.Exists(installDirectory))
             {
-                Directory.Delete(installDirectory, recursive: true);
+                // An earlier tree for the same version goes aside rather than away first, so the new one replaces it in one
+                // rename (the pattern DependencyInstaller uses for its own target).
+                Directory.Move(installDirectory, Path.Combine(staging, "replaced"));
             }
 
             progress?.Invoke(new AcpInstallProgress("install", 0, null));
