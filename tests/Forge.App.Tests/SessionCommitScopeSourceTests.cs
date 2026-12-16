@@ -588,6 +588,7 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
             Agents = BuiltInAgents.All,
             Store = sessions,
             SubAgentCheckpoint = checkpointService,
+            SessionWrites = checkpointService,
             Layers = new PromptLayers(BuiltInPrompts.System, null, null),
             SessionEvents = ev =>
             {
@@ -615,6 +616,11 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
         // Release Worker while Root is idle; Worker writes a.txt and completes its checkpoint before finishing.
         allowWorkerEdit.TrySetResult();
         await workerFinished.Task.WaitAsync(ct);
+
+        // The write journal recorded the Worker's own write under the Worker's session id (a model-spawned descendant
+        // the root's scope owns), mapped to a repository-relative path.
+        var journal = await checkpoints.ListWrittenPathsAsync(repo, ct);
+        Assert.Contains(journal, row => row.SessionId == workerSessionId && row.Path == "a.txt");
 
         // Turn 2: Root wakes on the receipt (TreeBefore already includes Worker's a.txt edit) and edits nothing itself.
         await checkpointService.BeginAsync(rootRow.Id, 2, repo, ct);
@@ -705,6 +711,7 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
             Agents = BuiltInAgents.All,
             Store = sessions,
             SubAgentCheckpoint = checkpointService,
+            SessionWrites = checkpointService,
             Layers = new PromptLayers(BuiltInPrompts.System, null, null),
             SessionEvents = ev =>
             {
@@ -747,5 +754,91 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
         var rootScope = await scopes.ResolveAsync(rootRow.Id, ct);
         Assert.Equal(SessionCommitScopeKind.Own, rootScope.Kind);
         Assert.Empty(rootScope.Paths!);
+
+        // The write journal filed b.txt under the user session's model-spawned Worker (a child of that session), never
+        // under the root or the user session itself - so the user session's owned subtree keeps it and the root stays clean.
+        var journal = await checkpoints.ListWrittenPathsAsync(repo, ct);
+        var row = Assert.Single(journal, entry => entry.Path == "b.txt");
+        Assert.NotEqual(rootRow.Id, row.SessionId);
+        Assert.NotEqual(userSessionId, row.SessionId);
+    }
+
+    // forge-core-sessions/R3 — a path another session's own tool calls recorded in the same worktree stays out of this
+    // session's turn-window diff unless this session recorded it too; shared and unrecorded paths keep the window rule.
+    [Fact]
+    public async Task Another_sessions_written_paths_in_the_same_worktree_stay_out_of_this_sessions_scope()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var sessions = new SqliteSessionStore(Path.Combine(dir, "db"));
+        await using var checkpoints = new SqliteTurnCheckpointStore(Path.Combine(dir, "db"));
+        await using var metrics = new SqliteTurnMetricsStore(Path.Combine(dir, "db"));
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var root = await sessions.CreateAsync(new SessionCreate(repo, "Root") { WorktreePath = repo }, ct);
+        var worker = await sessions.CreateAsync(
+            new SessionCreate(repo, "Worker 2")
+            {
+                WorktreePath = repo,
+                ParentSessionId = root.Id,
+                ChildDriver = "user",
+            },
+            ct);
+
+        // Worker 2's own calls recorded b.txt and the shared c.txt; the root never recorded either.
+        await checkpoints.RecordWrittenPathsAsync(worker.Id, repo, ["b.txt", "c.txt"], ct);
+
+        // The root's turn window is a whole-tree diff: a.txt (its own edit), b.txt (Worker 2's edit) and c.txt (both wrote it).
+        var checkpointService = new TurnCheckpointService(git, checkpoints, metrics);
+        await checkpointService.BeginAsync(root.Id, 1, repo, ct);
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "root-edit\n");
+        File.WriteAllText(Path.Combine(repo, "b.txt"), "worker-edit\n");
+        File.WriteAllText(Path.Combine(repo, "c.txt"), "c1\nline2\nboth-edit\n");
+        await checkpoints.RecordWrittenPathsAsync(root.Id, repo, ["a.txt", "c.txt"], ct);
+        await checkpointService.CompleteAsync(root.Id, 1, repo, ct);
+
+        var scopes = new SessionCommitScopeSource(sessions, checkpoints, git);
+        var scope = await scopes.ResolveAsync(root.Id, ct);
+        Assert.Equal(SessionCommitScopeKind.Own, scope.Kind);
+        Assert.Equal(["a.txt", "c.txt"], scope.Paths!.Order(StringComparer.Ordinal).ToArray());
+
+        // The step commit takes only the root's own paths; Worker 2's b.txt stays dirty in the shared worktree.
+        var step = await todos.AddAsync(new TodoAddRequest(root.Id, "Root change"), ct);
+        var commitResult = await new StepCommitter(git, todos, scopes, () => true)
+            .CommitStepAsync(step with { Status = TodoStatus.Done }, ct);
+        Assert.Equal(StepCommitOutcome.Committed, commitResult.Outcome);
+        Assert.Equal(["a.txt", "c.txt"], (await GitOutputAsync("show", "--name-only", "--format=", "HEAD")).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        Assert.Equal("M b.txt", await GitOutputAsync("status", "--porcelain"));
+    }
+
+    // forge-core-storage — the write journal keys rows by (session, worktree, path), files a subdirectory run's paths
+    // under the repository root the scope queries, keeps a name like ..notes.txt inside the root, and is purged with its session.
+    [Fact]
+    public async Task The_write_journal_files_paths_under_the_repository_root_and_is_purged_with_its_session()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var sessions = new SqliteSessionStore(Path.Combine(dir, "db"));
+        await using var checkpoints = new SqliteTurnCheckpointStore(Path.Combine(dir, "db"));
+        await using var metrics = new SqliteTurnMetricsStore(Path.Combine(dir, "db"));
+        var root = await sessions.CreateAsync(new SessionCreate(repo, "Root") { WorktreePath = repo }, ct);
+        var subdir = Path.Combine(repo, "sub");
+        Directory.CreateDirectory(subdir);
+        var otherWorktree = Path.Combine(dir, "repo2");
+        Directory.CreateDirectory(otherWorktree);
+
+        // A run whose working directory is a subdirectory files '../a.txt' under the repository root, the key the scope reads.
+        var journal = new TurnCheckpointService(git, checkpoints, metrics);
+        await journal.RecordAsync(root.Id, subdir, ["../a.txt", "../..notes.txt"], ct);
+        Assert.Equal(
+            ["..notes.txt", "a.txt"],
+            (await checkpoints.ListWrittenPathsAsync(repo, ct)).Select(row => row.Path).Order(StringComparer.Ordinal).ToArray());
+
+        // The same relative path in another worktree keeps its own row instead of colliding on (session, path).
+        await checkpoints.RecordWrittenPathsAsync(root.Id, otherWorktree, ["a.txt"], ct);
+        Assert.Contains(await checkpoints.ListWrittenPathsAsync(otherWorktree, ct), row => row.SessionId == root.Id && row.Path == "a.txt");
+
+        // Purging the session deletes its journal rows, so they cannot keep subtracting paths from live sessions.
+        Assert.Null(await sessions.ArchiveAndPromoteAsync(root.Id, null, ct));
+        Assert.Equal([root.Id], await sessions.PurgeAsync(root.Id, ct));
+        Assert.Empty(await checkpoints.ListWrittenPathsAsync(repo, ct));
+        Assert.Empty(await checkpoints.ListWrittenPathsAsync(otherWorktree, ct));
     }
 }

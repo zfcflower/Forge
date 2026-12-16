@@ -282,4 +282,19 @@ public interface ITurnCheckpointStore
 
     /// <summary>Ordered by turn ascending.</summary>
     Task<IReadOnlyList<TurnCheckpoint>> ListAsync(string sessionId, CancellationToken ct);
+
+    /// <summary>
+    /// Records <paramref name="paths"/> (repository-relative, <c>/</c> separators) as changed by <paramref name="sessionId"/>'s
+    /// own tool calls in the worktree at <paramref name="worktreePath"/>; a path already recorded for the session is kept once.
+    /// </summary>
+    Task RecordWrittenPathsAsync(string sessionId, string worktreePath, IReadOnlyList<string> paths, CancellationToken ct);
+
+    /// <summary>
+    /// Every session's recorded written paths in the worktree at <paramref name="worktreePath"/> (path separator and case
+    /// of the directory answer for the same directory).
+    /// </summary>
+    Task<IReadOnlyList<SessionWrittenPath>> ListWrittenPathsAsync(string worktreePath, CancellationToken ct);
 }
+
+/// <summary>One session's write claim over one path: the path was recorded as changed by that session's own tool calls.</summary>
+public sealed record SessionWrittenPath(string SessionId, string Path);

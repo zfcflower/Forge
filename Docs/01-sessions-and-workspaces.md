@@ -128,6 +128,6 @@
 - 每个主轮次开始/结束（含失败、取消）用 `SnapshotTreeAsync` 取树哈希写 `turn_checkpoints`（仅 git 会话）；轮次号从 `MAX(turn_checkpoints, turn_metrics)+1` 续接——`turn_metrics` 两种会话每轮一行（含失败轮，见 Docs/12 §12.2），General（非 git）会话重开窗口不再从 1 重新数。
 - 树哈希实现把真实索引复制到临时文件后 `add --all` + `write-tree`，不改用户索引/HEAD/分支/stash。
 - “已改动”面板按轮次列出差异时用的就是这些树。
-- **Agent 会话**按**自己的会话 id** 记检查点与指标，轮次从 1 独立编号，其“已改动”面板按自己的轮次显示 diff；每轮指标只读**自己实例**的累计计数（不重复记根的 token）。已知限制：检查点是整棵树的快照，根与子会话回合**时间重叠**时双方这一轮的 diff 互含对方的改动（本期不做按工具调用归属过滤）。
+- **Agent 会话**按**自己的会话 id** 记检查点与指标，轮次从 1 独立编号，其“已改动”面板按自己的轮次显示 diff；每轮指标只读**自己实例**的累计计数（不重复记根的 token）。检查点是整棵树的快照，根与子会话回合**时间重叠**时双方这一轮的显示 diff 互含对方的改动（轮次显示如此）；提交、门禁与评审的范围按会话写入记录扣掉别的会话写过的路径（见 `forge-core-sessions`「会话改动边界」）。
 
 相关文档：[02-agent-runtime.md](02-agent-runtime.md)（回合与运行）、[04-git-diff-pr.md](04-git-diff-pr.md)（Git 原语与 diff）、[12-storage-and-data.md](12-storage-and-data.md)（会话表与占用索引）。

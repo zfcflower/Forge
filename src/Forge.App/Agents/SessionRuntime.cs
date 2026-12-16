@@ -103,6 +103,11 @@ internal sealed record AgentRuntimeServices(
     /// runs a command so the files it changed are pinned in the turn's evidence. Null = argument-named files only.</summary>
     public Forge.Core.Agents.IWorkingTreeChanges? WorkingTreeChanges { get; set; }
 
+    /// <summary>The write journal (handed to <c>AgentHostOptions.SessionWrites</c>): the paths each session's own tool calls
+    /// changed, recorded batch by batch so another session's concurrent edits in the shared worktree stay out of this
+    /// session's commit scope, step gate and review narrowing. Null records nothing.</summary>
+    public Forge.Core.Agents.ISessionWriteJournal? SessionWrites { get; set; }
+
     /// <summary>Snapshots the worktree around a model-spawned sub-agent run that can modify files (handed to
     /// <c>AgentHostOptions.SubAgentCheckpoint</c>), so background <c>Worker</c> edits stay in their parent's commit scope.
     /// Null skips child checkpointing.</summary>
@@ -2633,6 +2638,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 AgentReview = gitToolsOn ? services.ReviewToolEnabled : null,
                 StepChanges = gitToolsOn ? services.StepChanges : null,
                 WorkingTree = services.WorkingTreeChanges,
+                SessionWrites = services.SessionWrites,
                 SubAgentCheckpoint = gitToolsOn ? services.SubAgentCheckpoint : null,
                 StepGatesEnabled = services.StepReviewRequired,
                 PlanApprovalRequired = services.PlanApprovalRequired,

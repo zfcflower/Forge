@@ -161,6 +161,74 @@ public sealed class SqliteTurnCheckpointStore : ITurnCheckpointStore, IAsyncDisp
             ct);
     }
 
+    /// <summary>
+    /// Records paths one session's own tool calls changed; a path already recorded for the session is kept once, so the
+    /// record is a set per session. The worktree is filed under its normalized full path.
+    /// </summary>
+    public Task RecordWrittenPathsAsync(
+        string sessionId,
+        string worktreePath,
+        IReadOnlyList<string> paths,
+        CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        ArgumentException.ThrowIfNullOrWhiteSpace(worktreePath);
+        ArgumentNullException.ThrowIfNull(paths);
+        if (paths.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        var worktree = WorktreeKey(worktreePath);
+        return _writer.WriteAsync(
+            async (connection, transaction) =>
+            {
+                await using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText =
+                    "INSERT OR IGNORE INTO session_written_paths (session_id, worktree_path, path) VALUES ($session, $worktree, $path)";
+                command.Parameters.AddWithValue("$session", sessionId);
+                command.Parameters.AddWithValue("$worktree", worktree);
+                var pathParameter = command.Parameters.Add("$path", Microsoft.Data.Sqlite.SqliteType.Text);
+                foreach (var path in paths)
+                {
+                    pathParameter.Value = path;
+                    await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                }
+
+                return true;
+            },
+            ct);
+    }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<SessionWrittenPath>> ListWrittenPathsAsync(string worktreePath, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(worktreePath);
+        var worktree = WorktreeKey(worktreePath);
+        return _writer.ReadAsync(
+            async connection =>
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText =
+                    "SELECT session_id, path FROM session_written_paths WHERE worktree_path = $worktree COLLATE NOCASE";
+                command.Parameters.AddWithValue("$worktree", worktree);
+                var rows = new List<SessionWrittenPath>();
+                await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    rows.Add(new SessionWrittenPath(reader.GetString(0), reader.GetString(1)));
+                }
+
+                return (IReadOnlyList<SessionWrittenPath>)rows;
+            },
+            ct);
+    }
+
+    /// <summary>The key one worktree is filed under: its full path without a trailing separator.</summary>
+    private static string WorktreeKey(string worktreePath) =>
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(worktreePath));
+
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)

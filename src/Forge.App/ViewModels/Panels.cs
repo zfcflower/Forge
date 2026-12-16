@@ -1442,6 +1442,15 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
 
         if (moved)
         {
+            // The range belongs to the worktree, not to the panel: another worktree opens on the panel's own default (or
+            // the state it was left in), never on a range or commit chosen in the one before.
+            scopeChosen = false;
+            if (scope != ChangeScope.Uncommitted)
+            {
+                scope = ChangeScope.Uncommitted;
+                RaiseScopeChanged();
+            }
+
             RestoreState(panelContext.WorkingDirectory);
         }
 
