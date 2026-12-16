@@ -382,15 +382,12 @@ internal sealed class ProviderServices
     public async Task<AcpProbeResult> ProbeAcpProviderAsync(ConnectedProvider provider, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(provider);
-        var config = provider.Definition.Acp
-            ?? throw new InvalidOperationException($"Provider '{provider.Id}' is not an ACP provider.");
-        var workingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (string.IsNullOrWhiteSpace(workingDirectory))
+        if (provider.Definition.Acp is null)
         {
-            workingDirectory = dataDirectory;
+            throw new InvalidOperationException($"Provider '{provider.Id}' is not an ACP provider.");
         }
 
-        var result = await AcpProbe.RunAsync(provider.Id, config, workingDirectory, string.Empty, cancellationToken).ConfigureAwait(true);
+        var result = await ProbeAcpDefinitionAsync(provider.Id, provider.Definition, cancellationToken).ConfigureAwait(true);
         if (!result.Ok || result.Models.Count == 0)
         {
             return result;
@@ -408,6 +405,25 @@ internal sealed class ProviderServices
                 cancellationToken)
             .ConfigureAwait(true);
         return result;
+    }
+
+    /// <summary>
+    /// Runs one probe session for a definition that need not be saved yet (the editor tests an ACP provider before saving);
+    /// the answer fills <see cref="AcpModelSurface"/> under <paramref name="providerId"/> and nothing is written (forge-app-settings R9).
+    /// </summary>
+    public Task<AcpProbeResult> ProbeAcpDefinitionAsync(string providerId, ProviderDefinition definition, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerId);
+        ArgumentNullException.ThrowIfNull(definition);
+        var config = definition.Acp
+            ?? throw new InvalidOperationException($"Provider '{definition.Id}' is not an ACP provider.");
+        var workingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (string.IsNullOrWhiteSpace(workingDirectory))
+        {
+            workingDirectory = dataDirectory;
+        }
+
+        return AcpProbe.RunAsync(providerId, config, workingDirectory, string.Empty, cancellationToken);
     }
 
     /// <summary>The sentence the shell shows when nothing is connected, resolved in the current language.</summary>
