@@ -38,14 +38,15 @@ internal sealed class AppPreferences : ObservableObject
     public const double MinFontSize = 9;
     public const double MaxFontSize = 28;
     /// <summary>
-    /// The default font chains: one pair per OS, each naming a font that system ships plus the fallback covering the
-    /// scripts it does not carry (a CJK face behind the Latin one). The app embeds no font of its own, so every entry has to
-    /// come from the OS; a chain is applied in order - the first installed family draws the text and the next one supplies
-    /// the glyphs it lacks, because <c>FontFamily</c> turns a comma list into a composite family.
+    /// The default font chains: one pair per OS, each naming fonts the system ships. The UI chain names only the platform's
+    /// Latin face: CJK and other scripts it lacks come from the OS font fallback, so a Latin-only interface never loads a
+    /// CJK table named by the default chain. The app embeds no font of its own; a chain is applied in order - the first
+    /// installed family draws the text and the next one supplies the glyphs it lacks, because <c>FontFamily</c> turns a
+    /// comma list into a composite family (a user can add a CJK face in the appearance settings).
     /// </summary>
     public static string DefaultUiFontFamily { get; } = OperatingSystem.IsWindows()
-        ? "Segoe UI, Microsoft YaHei"
-        : OperatingSystem.IsMacOS() ? "PingFang SC, Helvetica Neue" : "Noto Sans, DejaVu Sans";
+        ? "Segoe UI"
+        : OperatingSystem.IsMacOS() ? "Helvetica Neue" : "Noto Sans, DejaVu Sans";
 
     public static string DefaultCodeFontFamily { get; } = OperatingSystem.IsWindows()
         ? "Consolas, Cascadia Mono"
