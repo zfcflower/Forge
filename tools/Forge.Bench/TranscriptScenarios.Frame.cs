@@ -683,7 +683,7 @@ internal static partial class TranscriptScenarios
             // sheets hold them and their views include them.
             string[] chromeClasses = [".h2", ".glyph", ".breadcrumb", ".tab", ".count-badge", ".card", ".divider", ".panel", ".toolbar", ".status-dot"];
             string[] groupedClasses = [".group-title", ".group-card", ".group-row", ".group-divider", ".group-badge", ".group-badge-text", ".group-row-problem"];
-            string[] transcriptClasses = [".caption.user", ".tip-card", ".rail", ".rail-node", ".turn-pill", ".narration", ".cluster-row", ".user-bubble", ".assistant-card", ".drawer-card"];
+            string[] transcriptClasses = [".caption.user", ".rail", ".rail-node", ".turn-pill", ".narration", ".cluster-row", ".user-bubble", ".assistant-card", ".drawer-card"];
             var scopedClasses = chromeClasses.Concat(groupedClasses).Concat(transcriptClasses).ToArray();
             var leaked = new List<string>();
             var checkedStyles = 0;

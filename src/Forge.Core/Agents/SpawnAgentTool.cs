@@ -62,13 +62,12 @@ public sealed class SpawnAgentTool : ITool
     private const string SchemaTail = """},"required":["kind","task"],"additionalProperties":false}""";
 
     private const string OverrideHelp =
-        "\n\nModel override (this spawn only; never changes saved defaults): `model` (exact id from `models`), optional `provider`, optional `thinking` (clamped). Incompatible with `resumeId`.";
+        "\n\nModel override (this spawn only): `model`/`provider`/`thinking` per `models`; incompatible with `resumeId`.";
 
     private const string ReviewHelp =
-        "\n\nReviewer (`kind: \"Reviewer\"`): runs the review pipeline (never a bare child). Without `review`, reviews branch + uncommitted tree vs default branch with `task` as intent. "
-        + "Optional `review`: `stepId` reviews one checklist step (its commit if committed, else branch + uncommitted tree, or delta since prior review); `base` overrides comparison ref (incompatible with `stepId`); `paths` narrows scope; `focus` directs attention. "
-        + "Step review without `paths` binds verdict to current worktree for the `todo done` gate (requires `approve` + zero open blocking/major findings); with `paths` it does not satisfy the gate. "
-        + "Supports `model`/`provider`/`thinking` (incompatible with `resumeId`), `resumeId` (reuses the reviewer's prior context while recomputing the change set/delta and verdict), and `fresh: true`; auto-reuses only on identical effective model/thinking settings.";
+        "\n\nReviewer (`kind: \"Reviewer\"`): review pipeline (never a bare child); without `review` it reviews branch + uncommitted tree with `task` as intent. "
+        + "`review.stepId` reviews a checklist step (its commit, else branch + tree, or delta since prior review); without `paths` it binds the verdict to the current worktree for `todo done` (approve + real `verification` + zero open blocking/major findings). "
+        + "Takes `model`/`provider`/`thinking`, `resumeId` and `fresh` like any kind.";
 
     private readonly SubAgentScheduler scheduler;
     private readonly Func<SpawnModelRequest, SpawnModelChoice>? spawnModels;
@@ -553,10 +552,9 @@ public sealed class SpawnAgentTool : ITool
     private static string Describe(IReadOnlyList<AgentDefinition> kinds)
     {
         var builder = new StringBuilder(256);
-        builder.Append("Delegate one self-contained task to an async background sub-agent (no prior conversation unless reused/resumed; no `ask_user`/`todo` — include goal, files, constraints, verification).\n")
-            .Append("- Lifecycle: returns immediately; each child reports separately via session-reply. Only root/user-driven sessions wake when idle (model-spawned children finish when their turn ends). Wait for every spawned id before integrating or finishing a step.\n")
-            .Append("- Parallelism: concurrent spawns run in parallel (depth-limited); never overlap concurrent Worker files; leave shared full builds/tests to the parent.\n")
-            .Append("- Control & reuse: manage running children via `subagent_steer`/`subagent_followup`/`subagent_stop`. Reuse idle finished same-kind children for follow-up/rework or re-reviews (keeps context/cache; send delta only): pass `resumeId` from a receipt's `可复用(resumeId:<id>)` (no model overrides), or omit `resumeId` with key file/topic names and matching model/thinking settings (default or identical override) for 1h auto-reuse. Pass `fresh: true` for a clean slate.\n\nKinds:\n");
+        builder.Append("Delegate one self-contained task to an async background sub-agent (no prior conversation unless reused/resumed; no `ask_user`/`todo`).\n")
+            .Append("- Returns immediately; each child reports separately via session-reply (root/user-driven sessions wake when idle). Wait for every spawned id before integrating; steer running children with `subagent_steer`/`subagent_followup`/`subagent_stop`.\n")
+            .Append("- Reuse: `resumeId` from a receipt (`可复用(resumeId:<id>)`) continues an idle finished same-kind child (delta only); without it, identical model/thinking auto-reuses within 1h; `fresh: true` forces a new child.\n\nKinds:\n");
         foreach (var kind in kinds)
         {
             builder.Append("- ").Append(kind.Name).Append(": ").Append(kind.Description).Append('\n');

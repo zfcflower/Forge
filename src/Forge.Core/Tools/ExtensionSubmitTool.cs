@@ -19,18 +19,18 @@ public sealed class ExtensionSubmitTool : ITool
         """{"type":"object","properties":{"mode":{"type":"string","enum":["create","update"],"description":"create (default) or update (existing extensionId)."},"extensionId":{"type":"string","description":"Stable extension id (plugin directory name)."},"version":{"type":"string","description":"Draft version (deleted id+version stays blocked)."},"kind":{"type":"string","enum":["plugin","workflow"],"description":"plugin (C# worker) or workflow (host workflow.json)."},"files":{"type":"object","description":"Relative '/'-separated path -> full text (plugin: one .cs; workflow: workflow.json; never manifest.json).","additionalProperties":{"type":"string"}},"permissions":{"type":"array","description":"Permissions shown on approval card.","items":{"type":"object","properties":{"kind":{"type":"string","enum":["ReadFile","WriteFile","ExecuteCommand","Network","Database"]},"scope":{"type":"string","description":"Optional path, host, or database scope."}},"required":["kind"],"additionalProperties":false}},"dependencies":{"type":"array","description":"NuGet dependencies for a plugin.","items":{"type":"object","properties":{"name":{"type":"string","description":"Exact package id."},"version":{"type":"string","description":"Version or range."}},"required":["name","version"],"additionalProperties":false}},"tool":{"type":"object","description":"workflow only: exposed tool (omit for plugin).","properties":{"name":{"type":"string","description":"Callable tool name."},"description":{"type":"string","description":"1–2 sentences on when to call it."},"inputSchema":{"type":"object","description":"Arguments JSON Schema (bound as $input)."}},"required":["name","description","inputSchema"],"additionalProperties":false}},"required":["extensionId","version","kind","files"],"additionalProperties":false}""";
 
     private const string Description =
-        "Stage an extension draft and block until the user decides. `mode`: `create` (default; fails if id exists) or `update` "
-        + "(replaces installed id from `extension_list`; live version keeps running until approved). Outcomes: Approved (live on "
-        + "next model request), Rejected (discarded), Withdrawn (card closed early; stays pending — do not resend). Never claim "
-        + "unconfirmed approval; never include `manifest.json` (auto-generated); deleted id+version stays blocked (use a new version)."
+        "Stage an extension draft and block until the user decides. `mode` `create` fails if id exists; `update` replaces the "
+        + "installed id (live version keeps running until approved). Outcomes: Approved (live on next model request), Rejected "
+        + "(discarded), Withdrawn (card closed early; stays pending — do not resend). Never claim unconfirmed approval; a deleted "
+        + "id+version stays blocked."
         + DraftFormat;
 
     private const string PluginFormat =
-        "plugin: `files` has one `.cs` file defining a public `Forge.Plugin.Sdk.IPlugin` with a public parameterless ctor (`Info` -> `PluginInfo(id, version, description)`; `Register(IRegistrationContext)` calls `context.AddTool`/`context.RequirePermission`). Omit `tool`.";
+        "plugin: `files` has one `.cs` defining a public `Forge.Plugin.Sdk.IPlugin` with a public parameterless ctor (`Info` -> `PluginInfo(id, version, description)`; `Register(IRegistrationContext)` -> `context.AddTool`/`context.RequirePermission`).";
 
     private const string WorkflowFormat =
         """
-        workflow: `files` has `workflow.json` and `tool` defines the exposed tool. Format: {"version":1,"steps":[{"id":"fetch","tool":"read","args":{"path":"README.md"},"after":[]}]}. Omit `after` for sequential, `after:[]` for parallel, or list step ids. Bind outputs with {"$ref":"$.steps.<step-id>.json.field"} (or .content/.isError/.status) and inputs with {"$ref":"$input.field"}.
+        workflow: `files` has `workflow.json`; format: {"version":1,"steps":[{"id":"fetch","tool":"read","args":{"path":"README.md"},"after":[]}]}. Omit `after` for sequential, `after:[]` for parallel, or list step ids. Bind outputs with {"$ref":"$.steps.<step-id>.json.field"} (or .content/.isError/.status/.error) and inputs with {"$ref":"$input.field"}.
         """;
 
     private const string DraftFormat = "\n\n" + PluginFormat + "\n\n" + WorkflowFormat;

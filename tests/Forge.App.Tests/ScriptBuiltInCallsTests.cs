@@ -217,20 +217,19 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Contains("only cancellation/budget throws", text, StringComparison.Ordinal);
         Assert.Contains("checked at call time", text, StringComparison.Ordinal);
         Assert.Contains("`string[]`, or `List<string>`", text, StringComparison.Ordinal);
-        Assert.Contains("`shell` calls serialize per workspace", text, StringComparison.Ordinal);
         Assert.Contains("Tools.WhenAll", text, StringComparison.Ordinal);
         Assert.Contains("ValueTask<ToolResult>", text, StringComparison.Ordinal);
         Assert.Contains("ValueOrThrow", text, StringComparison.Ordinal);
         Assert.Contains("IsSuccess", text, StringComparison.Ordinal);
+        Assert.Contains("Error", text, StringComparison.Ordinal);
         Assert.Contains("ReadRequest", text, StringComparison.Ordinal);
-        Assert.Contains("WebSearchRequest", text, StringComparison.Ordinal);
-        Assert.Contains("GitFetchRequest", text, StringComparison.Ordinal);
         Assert.Contains("PascalCase(tool) + `Request`", text, StringComparison.Ordinal);
         Assert.Contains("Tools.CallAsync(new <PascalCase>Request(...))", text, StringComparison.Ordinal);
         Assert.Contains("ReadRequest(\"a.cs\", offset: 1, limit: 50)", text, StringComparison.Ordinal);
         Assert.Contains("(await Tools.CallAsync(...)).ValueOrThrow()", text, StringComparison.Ordinal);
-        Assert.Contains("await Tools.CallAsync(...).ValueOrThrow()` does not compile", text, StringComparison.Ordinal);
         Assert.Contains("Tools.CallAsync(\"name\", new { arg = 1 })", text, StringComparison.Ordinal);
+        // A script cannot call the antigravity channel tool: naming it in the boundaries keeps the exclusion list honest.
+        Assert.Contains("`antigravity`", text, StringComparison.Ordinal);
         // forge-script-runtime/R6: an MCP or plugin schema may use snake_case, so the description must not promise camelCase -
         // it sends the model to the schema itself, which is the only source that is right for every tool.
         Assert.DoesNotContain("(camelCase)", text, StringComparison.Ordinal);

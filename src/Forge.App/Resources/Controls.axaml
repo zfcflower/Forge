@@ -178,7 +178,8 @@
 
   <!-- Menus. The card, the row and every menu state live in Resources/MenuStyles.axaml, one sheet for the framework's
        MenuItem menus and the hand-built ones; nothing here is a menu. A tooltip is the one popup that is not a menu, so
-       it takes the same card from its own rule. -->
+       it takes the same card from its own rule; the one tip the app builds itself stays beside it, in this app-wide sheet,
+       because its host adds it to the window's overlay layer, where a view-scoped sheet cannot reach it. -->
   <Style Selector="ToolTip">
     <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
@@ -187,6 +188,18 @@
     <Setter Property="Padding" Value="8,5" />
     <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
     <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+  </Style>
+
+  <!-- The same card as the ToolTip rule for the one tip the app opens itself: a duration bar's segment anchors its tip to
+       that segment, so it builds the card instead of asking the tooltip service for one (TurnDurationBar.ShowTip puts it on
+       the window's overlay layer). Colour, hairline, radius and padding still come from the tokens above; a change to the
+       tip's shape belongs in both rules. -->
+  <Style Selector="Border.tip-card">
+    <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}" />
+    <Setter Property="Padding" Value="8,5" />
   </Style>
 
   <!-- Surfaces. -->
