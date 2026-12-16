@@ -191,7 +191,7 @@
     <!-- 2. Custom: any OpenAI-compatible server, typed by hand. -->
     <Border Classes="divider" Margin="0,6" />
 
-    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
       <StackPanel Spacing="4" VerticalAlignment="Center">
         <TextBlock Classes="h2" Text="{Binding CustomTitle}" />
         <TextBlock Classes="caption"
@@ -199,6 +199,13 @@
                    TextWrapping="Wrap" />
       </StackPanel>
       <Button Grid.Column="1"
+              Classes="ghost"
+              Click="OnAcpClick"
+              VerticalAlignment="Center"
+              AutomationProperties.AutomationId="providers-add-acp">
+        <TextBlock Text="ACP…" VerticalAlignment="Center" />
+      </Button>
+      <Button Grid.Column="2"
               Classes="primary"
               Click="OnAddClick"
               VerticalAlignment="Center"
