@@ -81,12 +81,196 @@ internal sealed class MarkdownTextBlock : SelectableBlock
             collection.Clear();
         }
 
-        var position = 0;
-        AddInlines(collection, source, ref position, bold: false);
+        var writer = new InlineWriter(this, collection);
+        writer.Write(source);
+        writer.Flush();
         if (pathRuns is { Count: > 0 } && this.IsAttachedToVisualTree())
         {
             _ = StyleLivePathsAsync();
         }
+    }
+
+    /// <summary>The formatting state a flattened inline run carries; wrappers only change what they name, so adjacent
+    /// text with the same state becomes one Run and no Bold/Italic/Strike/Span wrapper is built.</summary>
+    private readonly record struct InlineStyle(
+        bool Bold = false,
+        bool Italic = false,
+        TextDecorationLocation? Decoration = null,
+        bool Link = false);
+
+    private sealed class InlineWriter(MarkdownTextBlock owner, InlineCollection target)
+    {
+        private readonly System.Text.StringBuilder buffer = new();
+        private InlineStyle bufferStyle;
+        private int position;
+
+        public void Write(IReadOnlyList<MdInline> source) => Write(source, default);
+
+        private void Write(IReadOnlyList<MdInline> source, InlineStyle style)
+        {
+            foreach (var inline in source)
+            {
+                switch (inline.Kind)
+                {
+                    case MdInlineKind.Text:
+                        Append(inline.Text, style);
+                        break;
+                    case MdInlineKind.SoftBreak:
+                        Append(" ", style);
+                        break;
+                    case MdInlineKind.Code:
+                    {
+                        Flush();
+                        var run = owner.CreateCodeRun(inline.Text, style);
+                        target.Add(run);
+                        if (LinkTarget.LooksLikeFilePath(inline.Text))
+                        {
+                            (owner.links ??= []).Add((position, position + inline.Text.Length, inline.Text));
+                            (owner.probed ??= []).Add(inline.Text);
+                            (owner.pathRuns ??= []).Add((run, inline.Text));
+                        }
+
+                        position += inline.Text.Length;
+                        break;
+                    }
+
+                    case MdInlineKind.LineBreak:
+                        Flush();
+                        target.Add(new LineBreak());
+                        position++;
+                        break;
+
+                    case MdInlineKind.Bold:
+                        Flush();
+                        Write(inline.Children ?? [], style with { Bold = true });
+                        Flush();
+                        break;
+
+                    case MdInlineKind.Italic:
+                        Flush();
+                        Write(inline.Children ?? [], style with { Italic = true });
+                        Flush();
+                        break;
+
+                    case MdInlineKind.Strike:
+                        Flush();
+                        Write(inline.Children ?? [], style with { Decoration = TextDecorationLocation.Strikethrough });
+                        Flush();
+                        break;
+
+                    case MdInlineKind.Math:
+                        Flush();
+                        target.Add(MathView.Inline(inline.Text));
+                        position++;
+                        break;
+
+                    case MdInlineKind.Footnote:
+                    {
+                        Flush();
+                        var mark = owner.CreateFootnoteRun(inline.Text, style);
+                        target.Add(mark);
+                        (owner.linkInlines ??= []).Add(mark);
+                        position += inline.Text.Length;
+                        break;
+                    }
+
+                    case MdInlineKind.Link:
+                    case MdInlineKind.Image:
+                    {
+                        Flush();
+                        var start = position;
+                        Write(inline.Children ?? [], style with { Link = true, Decoration = TextDecorationLocation.Underline });
+                        Flush();
+                        if (inline.Url is { Length: > 0 } url)
+                        {
+                            (owner.links ??= []).Add((start, position, url));
+                        }
+
+                        break;
+                    }
+                }
+            }
+        }
+
+        private void Append(string text, InlineStyle style)
+        {
+            if (text.Length == 0)
+            {
+                return;
+            }
+
+            if (buffer.Length > 0 && bufferStyle != style)
+            {
+                Flush();
+            }
+
+            bufferStyle = style;
+            buffer.Append(text);
+            position += text.Length;
+        }
+
+        public void Flush()
+        {
+            if (buffer.Length == 0)
+            {
+                return;
+            }
+
+            target.Add(owner.CreateRun(buffer.ToString(), bufferStyle));
+            buffer.Clear();
+        }
+    }
+
+    private Run CreateRun(string text, InlineStyle style)
+    {
+        var run = new Run(text);
+        ApplyInlineStyle(run, style);
+        if (style.Link)
+        {
+            if (linkBrush is not null) run.Foreground = linkBrush;
+            (linkInlines ??= []).Add(run);
+        }
+
+        return run;
+    }
+
+    private Run CreateCodeRun(string text, InlineStyle style)
+    {
+        // No fill. A run's Background is painted after the selection highlight
+        // (`SelectableTextBlock.RenderTextLayout` fills the selection rectangles, then the layout draws its runs),
+        // so a filled span punched an opaque grey hole in the band wherever it was selected. Monospace plus one
+        // step down in ink carries "this is code" instead, and it cannot fight any selection layer
+        // (forge-app-sessions「转录与渲染」).
+        var run = new Run(text);
+        ApplyInlineStyle(run, style);
+        if (monoFont is not null) run.FontFamily = monoFont;
+        if (secondaryBrush is not null) run.Foreground = secondaryBrush;
+        else if (style.Link && linkBrush is not null)
+        {
+            run.Foreground = linkBrush;
+        }
+
+        (codeRuns ??= []).Add(run);
+        return run;
+    }
+
+    private Run CreateFootnoteRun(string text, InlineStyle style)
+    {
+        var run = new Run(text)
+        {
+            BaselineAlignment = BaselineAlignment.Superscript,
+            FontSize = Math.Max(8, FontSize * 0.75),
+        };
+        ApplyInlineStyle(run, style);
+        if (linkBrush is not null) run.Foreground = linkBrush;
+        return run;
+    }
+
+    private static void ApplyInlineStyle(Run run, InlineStyle style)
+    {
+        if (style.Bold) run.FontWeight = FontWeight.Bold;
+        if (style.Italic) run.FontStyle = FontStyle.Italic;
+        if (style.Decoration is { } decoration) run.TextDecorations = Decorations(decoration);
     }
 
     internal void ResetForReuse()
@@ -277,108 +461,6 @@ internal sealed class MarkdownTextBlock : SelectableBlock
         }
 
         (linkInlines ??= []).Add(inline);
-    }
-
-    private void AddInlines(InlineCollection target, IReadOnlyList<MdInline> source, ref int position, bool bold)
-    {
-        foreach (var inline in source)
-        {
-            switch (inline.Kind)
-            {
-                case MdInlineKind.Text:
-                    target.Add(new Run(inline.Text));
-                    position += inline.Text.Length;
-                    break;
-                case MdInlineKind.Code:
-                {
-                    // No fill. A run's Background is painted after the selection highlight
-                    // (`SelectableTextBlock.RenderTextLayout` fills the selection rectangles, then the layout draws its runs),
-                    // so a filled span punched an opaque grey hole in the band wherever it was selected. Monospace plus one
-                    // step down in ink carries "this is code" instead, and it cannot fight any selection layer
-                    // (forge-app-sessions「转录与渲染」).
-                    var run = new Run(inline.Text);
-                    if (monoFont is not null) run.FontFamily = monoFont;
-                    if (secondaryBrush is not null) run.Foreground = secondaryBrush;
-                    (codeRuns ??= []).Add(run);
-                    target.Add(run);
-                    if (LinkTarget.LooksLikeFilePath(inline.Text))
-                    {
-                        (links ??= []).Add((position, position + inline.Text.Length, inline.Text));
-                        (probed ??= []).Add(inline.Text);
-                        (pathRuns ??= []).Add((run, inline.Text));
-                    }
-
-                    position += inline.Text.Length;
-                    break;
-                }
-
-                case MdInlineKind.SoftBreak:
-                    target.Add(new Run(" "));
-                    position++;
-                    break;
-                case MdInlineKind.LineBreak:
-                    target.Add(new LineBreak());
-                    position++;
-                    break;
-                case MdInlineKind.Bold:
-                {
-                    var span = new Bold();
-                    AddInlines(span.Inlines, inline.Children ?? [], ref position, true);
-                    target.Add(span);
-                    break;
-                }
-
-                case MdInlineKind.Italic:
-                {
-                    var span = new Italic();
-                    AddInlines(span.Inlines, inline.Children ?? [], ref position, bold);
-                    target.Add(span);
-                    break;
-                }
-
-                case MdInlineKind.Strike:
-                {
-                    var span = new Span { TextDecorations = Decorations(Avalonia.Media.TextDecorationLocation.Strikethrough) };
-                    AddInlines(span.Inlines, inline.Children ?? [], ref position, bold);
-                    target.Add(span);
-                    break;
-                }
-
-                case MdInlineKind.Math:
-                    target.Add(MathView.Inline(inline.Text));
-                    position++;
-                    break;
-                case MdInlineKind.Footnote:
-                {
-                    var mark = new Run(inline.Text)
-                    {
-                        BaselineAlignment = BaselineAlignment.Superscript,
-                        FontSize = Math.Max(8, FontSize * 0.75),
-                    };
-                    if (linkBrush is not null) mark.Foreground = linkBrush;
-                    (linkInlines ??= []).Add(mark);
-                    target.Add(mark);
-                    position += inline.Text.Length;
-                    break;
-                }
-
-                case MdInlineKind.Link:
-                case MdInlineKind.Image:
-                {
-                    var span = new Span();
-                    StyleAsLink(span);
-                    var start = position;
-                    AddInlines(span.Inlines, inline.Children ?? [], ref position, bold);
-                    if (inline.Url is { Length: > 0 } url)
-                    {
-                        (links ??= []).Add((start, position, url));
-                    }
-
-                    target.Add(span);
-                    break;
-                }
-            }
-        }
     }
 
     private string? LinkAt(Point point)
@@ -697,6 +779,13 @@ internal static class MarkdownRenderer
     /// because a streaming block is refreshed in place from the same block and would otherwise lose the label it first got.
     /// </summary>
     internal static string CodeInfo(MdBlock block) => block.Kind == MdBlockKind.Html ? "html" : block.Info;
+
+    /// <summary>Whether a block renders as the ordinary <see cref="MarkdownCodeBlock"/> (not math, Mermaid or SVG).</summary>
+    internal static bool IsPlainCode(MdBlock block) =>
+        block.Kind == MdBlockKind.Html || (block.Kind == MdBlockKind.Code
+            && !(block.FenceClosed && CodeInfo(block).AsSpan().Trim().Equals("math", StringComparison.OrdinalIgnoreCase))
+            && !IsMermaid(CodeInfo(block))
+            && !(block.FenceClosed && IsSvg(CodeInfo(block))));
 
     private static Control RenderQuote(MdBlock block, bool wrapCode = false)
     {
