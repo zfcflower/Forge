@@ -6,7 +6,7 @@ namespace Forge.Bench;
 
 /// <summary>
 /// The <c>read</c> command: <see cref="TextFileReader"/> against the direct BCL call. Small files are read whole
-/// (<see cref="TextFileReader.ReadAllTextAsync"/> vs <see cref="File.ReadAllTextAsync(string, CancellationToken)"/>) and
+/// (<see cref="TextFileReader.ReadAllTextWithBomAsync"/> vs <see cref="File.ReadAllTextAsync(string, CancellationToken)"/>) and
 /// large ones as a hundred-line window (<see cref="TextFileReader.ReadWindowAsync"/> vs opening a
 /// <see cref="FileStream"/> and taking the first hundred lines of a bounded head), which is the shape the <c>read</c> tool
 /// actually uses.
@@ -49,7 +49,7 @@ internal static class ReadScenarios
                 {
                     Run = async cancellationToken =>
                     {
-                        var text = await TextFileReader.ReadAllTextAsync(path, byteCount, cancellationToken).ConfigureAwait(false);
+                        var text = (await TextFileReader.ReadAllTextWithBomAsync(path, byteCount, cancellationToken).ConfigureAwait(false)).Text;
                         return new OpResult(byteCount, Items: 1, text.Length, $"chars={text.Length}");
                     },
                     Baseline = async cancellationToken =>

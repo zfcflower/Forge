@@ -114,7 +114,8 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
             catch (NotTextFileException exception)
             {
                 return new ToolResult(
-                    $"{Definition.Name}: '{display}' looks binary or is not UTF-8 text ({exception.ByteLength} bytes).",
+                    $"{Definition.Name}: '{display}' looks binary or is not text in UTF-8, UTF-16, GBK or Windows-1252 "
+                    + $"({exception.ByteLength} bytes).",
                     IsError: true);
             }
 
@@ -159,8 +160,22 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
             }
 
             var line = LineOf(text, first);
+            // newString is the only text this call introduces; the rest of the file came out of its own encoding and
+            // encodes back. Checking it here names the character by its place in what the model wrote.
+            try
+            {
+                TextCodecs.Of(content.Encoding).GetByteCount(newString);
+            }
+            catch (EncoderFallbackException failure)
+            {
+                var notEncodable = TextNotEncodableException.From(content.Encoding, failure);
+                return new ToolResult(
+                    $"{Definition.Name}: '{display}' was not changed: newString {notEncodable.Message}.",
+                    IsError: true);
+            }
+
             var replaced = Splice(content.Text, text, origin, oldString, newString, replaceAll);
-            await TextFileWriter.WriteAsync(path, replaced, content.HasUtf8Bom, ct).ConfigureAwait(false);
+            await TextFileWriter.WriteAsync(path, replaced, content.Encoding, content.HasUtf8Bom, ct).ConfigureAwait(false);
 
             // Only a write over the state the agent itself had read adopts the new state. Editing over somebody else's
             // change leaves the old record in place: the agent's context still holds the text before that change, and a

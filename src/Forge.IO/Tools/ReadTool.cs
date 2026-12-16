@@ -124,7 +124,8 @@ public sealed class ReadTool : ToolBase
         catch (NotTextFileException exception)
         {
             return new ToolResult(
-                $"{Definition.Name}: '{display}' looks binary or is not UTF-8 text ({exception.ByteLength} bytes).",
+                $"{Definition.Name}: '{display}' looks binary or is not text in UTF-8, UTF-16, GBK or Windows-1252 "
+                + $"({exception.ByteLength} bytes).",
                 IsError: true);
         }
     }
