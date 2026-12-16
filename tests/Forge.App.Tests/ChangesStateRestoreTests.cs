@@ -174,6 +174,73 @@ public sealed class ChangesStateRestoreTests : IDisposable
         Assert.Equal(ChangesState.ScopeUncommitted, written.State?.Scope);
     }
 
+    // forge-app-ui/R11
+    [Fact]
+    public async Task Choosing_the_scope_already_shown_saves_it_as_the_readers_choice()
+    {
+        using var review = NewReview();
+        review.Attach(new PanelContext("session", repo, null));
+        await review.LoadAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(ChangeScope.All, review.SelectedScope);
+
+        // The clean tree put the panel on 「全部改动」 by itself; clicking that same entry is still the reader's
+        // choice and has to be recorded, or a restart after the tree turns dirty takes the range back.
+        var saved = ui.NextWrite();
+        review.AllChangesCommand.Execute(null);
+        var written = await Bounded(saved);
+
+        Assert.Equal(ChangesState.ScopeAll, written.State?.Scope);
+    }
+
+    [Fact]
+    public async Task The_default_range_falls_back_to_the_branch_changes_once_the_tree_is_clean()
+    {
+        File.WriteAllText(Path.Combine(repo, "b.txt"), "new");
+        using var review = NewReview();
+        review.Attach(new PanelContext("session", repo, null));
+        await review.LoadAsync(TestContext.Current.CancellationToken);
+
+        // Anything uncommitted: the panel opens on the uncommitted list, as the dock beside it commits from.
+        Assert.Equal(ChangeScope.Uncommitted, review.SelectedScope);
+        Assert.Equal("b.txt", Assert.Single(review.Files).Path);
+
+        // Committed - the watcher tick reads the tree again: the changed-files list does not go empty. The default falls
+        // back to the branch's committed changes against the compare base, which now hold both files.
+        Run("add", "-A");
+        Run("commit", "-q", "-m", "three");
+        await review.RefreshFromFileSystemChangeAsync(null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(ChangeScope.All, review.SelectedScope);
+        Assert.Equal(["a.txt", "b.txt"], review.Files.Select(static file => file.Path).Order(StringComparer.Ordinal));
+
+        // Edited again: the tree has uncommitted work, so the default comes back to it without the reader switching.
+        File.WriteAllText(Path.Combine(repo, "c.txt"), "again");
+        await review.RefreshFromFileSystemChangeAsync(null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(ChangeScope.Uncommitted, review.SelectedScope);
+        Assert.Equal("c.txt", Assert.Single(review.Files).Path);
+    }
+
+    [Fact]
+    public async Task A_range_the_reader_chose_is_not_moved_by_the_clean_tree_default()
+    {
+        using var review = NewReview();
+        review.Attach(new PanelContext("session", repo, null));
+        await review.LoadAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(ChangeScope.All, review.SelectedScope);
+
+        // Chosen by hand: a clean tree no longer switches it, and the commit the watcher sees does not bring the default back.
+        review.UncommittedCommand.Execute(null);
+        await review.LoadAsync(TestContext.Current.CancellationToken);
+        File.WriteAllText(Path.Combine(repo, "b.txt"), "new");
+        Run("add", "-A");
+        Run("commit", "-q", "-m", "three");
+        await review.RefreshFromFileSystemChangeAsync(null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(ChangeScope.Uncommitted, review.SelectedScope);
+        Assert.Empty(review.Files);
+    }
+
     /// <summary>A <c>ui_state</c> table held in memory, one entry per key, with a signal for what gets written.</summary>
     private sealed class RecordingUiState : IUiStateStore
     {

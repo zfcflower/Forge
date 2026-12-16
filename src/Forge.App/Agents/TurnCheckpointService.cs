@@ -14,13 +14,15 @@ namespace Forge.App.Agents;
 /// therefore never touches the user's index, HEAD or stash. A directory that is not a git repository, or whose snapshot
 /// fails, is skipped with a diagnostic line instead of failing the turn.
 /// </summary>
-internal sealed class TurnCheckpointService : ISubAgentCheckpoint
+internal sealed class TurnCheckpointService : ISubAgentCheckpoint, ISessionWriteJournal
 {
     private readonly GitCli git;
     private readonly ITurnCheckpointStore store;
     private readonly ITurnMetricsStore metrics;
     private readonly Action<string>? diagnostic;
     private readonly Action<string, string>? onBeginFailed;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> repositoryRoots = new(
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
     public TurnCheckpointService(
         GitCli git,
@@ -73,6 +75,87 @@ internal sealed class TurnCheckpointService : ISubAgentCheckpoint
 
     Task ISubAgentCheckpoint.CompleteAsync(string childSessionId, int turn, string workingDirectory, CancellationToken ct) =>
         turn <= 0 ? Task.CompletedTask : CompleteAsync(childSessionId, turn, workingDirectory, ct);
+
+    /// <summary>
+    /// Records the paths the loop's own calls changed, mapped from the session's directory to repository-relative paths -
+    /// the shape the turn checkpoints' tree diffs use, so the scope source can take other sessions' writes out of this
+    /// session's window diff. A directory that is not inside a git repository records nothing (its sessions have no scope).
+    /// </summary>
+    public async Task RecordAsync(string sessionId, string workingDirectory, IReadOnlyList<string> paths, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+        ArgumentNullException.ThrowIfNull(paths);
+        if (paths.Count == 0)
+        {
+            return;
+        }
+
+        var directory = Path.GetFullPath(workingDirectory);
+        var root = await RepositoryRootAsync(directory, ct).ConfigureAwait(false);
+        if (root is null)
+        {
+            return;
+        }
+
+        var mapped = new List<string>(paths.Count);
+        foreach (var path in paths)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                continue;
+            }
+
+            string full;
+            try
+            {
+                full = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(directory, path));
+            }
+            catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                continue;
+            }
+
+            var relative = Path.GetRelativePath(root, full);
+            if (IsOutside(relative))
+            {
+                continue;
+            }
+
+            mapped.Add(relative.Replace('\\', '/'));
+        }
+
+        if (mapped.Count == 0)
+        {
+            return;
+        }
+
+        await store.RecordWrittenPathsAsync(sessionId, root, mapped, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>True when a repository-relative path climbs out of the root; a name like <c>..notes.txt</c> is inside.</summary>
+    private static bool IsOutside(string relative) =>
+        relative == ".."
+        || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+        || relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal)
+        || Path.IsPathRooted(relative);
+
+    /// <summary>The repository root of a directory, cached per directory; null when it is not inside a repository.</summary>
+    private async Task<string?> RepositoryRootAsync(string directory, CancellationToken ct)
+    {
+        if (repositoryRoots.TryGetValue(directory, out var cached))
+        {
+            return cached;
+        }
+
+        var root = await git.GetRepositoryRootAsync(directory, ct).ConfigureAwait(false);
+        if (root is not null)
+        {
+            repositoryRoots[directory] = root;
+        }
+
+        return root;
+    }
 
     private async Task<bool> BeginCoreAsync(
         string sessionId,

@@ -100,18 +100,35 @@ internal sealed class TurnLedgerEvidence
                 continue;
             }
 
-            if (!PathArguments.TryGetValue(call.Name, out var argument))
+            if (!PathArguments.ContainsKey(call.Name))
             {
                 continue;
             }
 
-            AddFiles(changedFiles, StringArguments(call.ArgumentsJson, argument));
-            if (string.Equals(call.Name, "move", StringComparison.Ordinal))
-            {
-                // A move changes two paths: the one that appears and the one that is gone.
-                AddFiles(changedFiles, StringArguments(call.ArgumentsJson, "from"));
-            }
+            AddFiles(changedFiles, WrittenPaths(call.Name, call.ArgumentsJson));
         }
+    }
+
+    /// <summary>
+    /// The paths one file-tool call writes: <c>edit</c>/<c>write</c>/<c>delete</c> name one path (several for a delete
+    /// array), <c>copy</c> and <c>move</c> name their target and a move names the path it leaves too. Any other tool names
+    /// none here - a command's files come from the working-tree difference around it, a script's from its inner calls.
+    /// </summary>
+    internal static List<string> WrittenPaths(string toolName, string argumentsJson)
+    {
+        var paths = new List<string>();
+        if (!PathArguments.TryGetValue(toolName, out var argument))
+        {
+            return paths;
+        }
+
+        paths.AddRange(StringArguments(argumentsJson, argument));
+        if (string.Equals(toolName, "move", StringComparison.Ordinal))
+        {
+            paths.AddRange(StringArguments(argumentsJson, "from"));
+        }
+
+        return paths;
     }
 
     /// <summary>
@@ -119,6 +136,13 @@ internal sealed class TurnLedgerEvidence
     /// written the way the file tools' paths are: workspace-relative, one separator, no leading <c>./</c>.
     /// </summary>
     public void AddChangedFiles(IReadOnlyList<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        AddFiles(changedFiles, NormalizeChangedPaths(paths));
+    }
+
+    /// <summary>The paths a command changed, written the way the file tools' paths are: trimmed, '/' separators, no leading './'.</summary>
+    internal static List<string> NormalizeChangedPaths(IReadOnlyList<string> paths)
     {
         ArgumentNullException.ThrowIfNull(paths);
         var normalized = new List<string>(paths.Count);
@@ -131,7 +155,7 @@ internal sealed class TurnLedgerEvidence
             }
         }
 
-        AddFiles(changedFiles, normalized);
+        return normalized;
     }
 
     /// <summary>How many other user messages and Q&amp;A summaries one turn keeps a preview of, and how long each preview is.</summary>

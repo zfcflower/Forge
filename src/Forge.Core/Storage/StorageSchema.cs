@@ -287,6 +287,21 @@ internal static class StorageSchema
     private const string DropFallbackTablesSql = "DROP TABLE IF EXISTS messages_text; DROP TABLE IF EXISTS turn_ledger_text;";
 
     /// <summary>
+    /// The session write journal's side table: which paths each session's own tool calls changed in a worktree, so a
+    /// shared worktree's edits by another session can be told apart from this session's own. It is not a ladder step — the
+    /// product is unreleased, so like <c>sub_agent_state</c> it is created idempotently on every open.
+    /// </summary>
+    private const string SessionWrittenPathsSql = """
+        CREATE TABLE IF NOT EXISTS session_written_paths (
+            session_id    TEXT NOT NULL,
+            worktree_path TEXT NOT NULL,
+            path          TEXT NOT NULL,
+            PRIMARY KEY (session_id, worktree_path, path)
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS ix_session_written_paths_worktree ON session_written_paths (worktree_path);
+        """;
+
+    /// <summary>
     /// Brings the database to <see cref="Version"/> and makes sure its full-text search tables exist. FTS5 is not probed
     /// for: every build ships the bundled SQLite that has the module, so a file whose index cannot be created fails the
     /// open instead of quietly searching through a plain table.
@@ -304,6 +319,15 @@ internal static class StorageSchema
         await DropFallbackTablesAsync(connection, ct).ConfigureAwait(false);
         await EnsureSearchTableAsync(connection, ct).ConfigureAwait(false);
         await EnsureLedgerSearchAsync(connection, ct).ConfigureAwait(false);
+        await EnsureSessionWrittenPathsAsync(connection, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Creates the session write journal's side table when the file does not have it yet; idempotent on every open.</summary>
+    private static async Task EnsureSessionWrittenPathsAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = SessionWrittenPathsSql;
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     /// <summary>Drops the search tables of the removed no-FTS5 fallback; idempotent, so every later open is two lookups.</summary>

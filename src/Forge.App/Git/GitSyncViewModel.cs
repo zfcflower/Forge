@@ -246,8 +246,12 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
     public bool HasBranch => BranchLabel.Length > 0;
 
-    /// <summary>How many commits the branch is ahead of its upstream; 0 when unknown (no upstream, gone, never fetched).</summary>
-    public int Ahead => Counts is { } counts ? counts.Ahead : 0;
+    /// <summary>
+    /// How many commits a push would send: ahead of the upstream while the branch tracks one, and — on an unpublished
+    /// branch — ahead of the repository's default branch. 0 when unknown (detached, unborn, gone upstream without a base
+    /// read, never fetched).
+    /// </summary>
+    public int Ahead => Counts is { } counts ? counts.Ahead : snapshot.AheadOfBase ?? 0;
 
     /// <summary>How many commits the upstream is ahead of the branch; 0 when unknown.</summary>
     public int Behind => Counts is { } counts ? counts.Behind : 0;
@@ -418,7 +422,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
 
             if (!HasUpstream)
             {
-                return GitStrings.GitShipRemoteNotPublished;
+                // An unpublished branch still has a number: every commit since the default branch waits for its first push.
+                return Ahead > 0 ? GitStrings.GitShipRemoteToPush(Ahead) : GitStrings.GitShipRemoteNotPublished;
             }
 
             if (Ahead > 0)
@@ -1339,11 +1344,42 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         var status = await git.GetBranchStatusAsync(workingDirectory, ct).ConfigureAwait(false);
         var remotes = await git.GetRemotesAsync(workingDirectory, ct).ConfigureAwait(false);
         var conflicts = await git.GetConflictStateAsync(workingDirectory, ct).ConfigureAwait(false);
-        var defaultBranch = StripRemotePrefix(await git.GetDefaultBranchAsync(workingDirectory, ct).ConfigureAwait(false));
+        var defaultRef = await git.GetDefaultBranchAsync(workingDirectory, ct).ConfigureAwait(false);
+        var defaultBranch = StripRemotePrefix(defaultRef);
         var dirty = own is null
             ? await git.GetStatusAsync(workingDirectory, ct).ConfigureAwait(false)
             : await git.GetStatusAsync(workingDirectory, own, ct).ConfigureAwait(false);
-        return new GitSnapshot(status, remotes, conflicts, defaultBranch, dirty);
+        var aheadOfBase = await ReadAheadOfBaseAsync(workingDirectory, status, defaultRef, ct).ConfigureAwait(false);
+        return new GitSnapshot(status, remotes, conflicts, defaultBranch, dirty, aheadOfBase);
+    }
+
+    /// <summary>
+    /// Commits on HEAD that the repository's default branch does not contain: the distance an unpublished branch shows
+    /// as its pending-push count (the upstream gives the same answer once the branch is published). Read only while the
+    /// branch has no live upstream — a published branch compares against its upstream instead. Null when there is
+    /// nothing to measure (detached, unborn, no default branch) or the read failed: a missing count never fails the row.
+    /// </summary>
+    private async Task<int?> ReadAheadOfBaseAsync(
+        string workingDirectory,
+        GitBranchStatus status,
+        string? baseRef,
+        CancellationToken ct)
+    {
+        if (baseRef is not { Length: > 0 } || status.Branch is null || status.HeadCommit is null
+            || status is { Upstream: not null, UpstreamGone: false })
+        {
+            return null;
+        }
+
+        try
+        {
+            return await git.CountCommitsAheadAsync(workingDirectory, "HEAD", baseRef, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (IsGitFailure(exception))
+        {
+            AppLogs.Ship.ZLogWarning($"could not count the commits ahead of {baseRef}: {exception.Message}");
+            return null;
+        }
     }
 
     /// <summary>
@@ -1615,8 +1651,9 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             .ConfigureAwait(true);
 
     /// <summary>
-    /// True when this push goes to the branch every other branch merges into, with something to send. A push that would only
-    /// report "everything up to date" is not worth a question.
+    /// True when this push goes to the branch every other branch merges into, with something to send: an unpublished
+    /// branch's first push creates the remote branch, even when it sits on the base itself, so it is always asked about;
+    /// a published branch only while it is ahead — a push at 0 ahead would only report "everything up to date".
     /// </summary>
     private bool NeedsSharedBranchConfirmation() =>
         confirm is not null
@@ -1830,7 +1867,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         IReadOnlyList<GitRemote> Remotes,
         GitConflictState Conflicts,
         string? DefaultBranch,
-        IReadOnlyList<GitStatusEntry> Changes)
+        IReadOnlyList<GitStatusEntry> Changes,
+        int? AheadOfBase)
     {
         /// <summary>No repository, no branch: everything the row shows is empty.</summary>
         public static GitSnapshot Empty { get; } = new(
@@ -1838,7 +1876,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             Array.Empty<GitRemote>(),
             new GitConflictState(GitOperationKind.None, Array.Empty<string>()),
             null,
-            Array.Empty<GitStatusEntry>());
+            Array.Empty<GitStatusEntry>(),
+            null);
 
         public bool HasRepository => Status is not null;
     }

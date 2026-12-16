@@ -24,7 +24,8 @@ public sealed record AgentLoopServices(
     Func<string, string?>? DynamicContext,
     Action<FirstRequestCacheReport>? CacheDiagnostics = null,
     ITurnLedgerStore? TurnLedger = null,
-    IWorkingTreeChanges? WorkingTree = null);
+    IWorkingTreeChanges? WorkingTree = null,
+    ISessionWriteJournal? SessionWrites = null);
 
 /// <summary>
 /// Usage of the first model request an instance made in this process, with how its session's context began. It answers
@@ -466,6 +467,26 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     var (innerBlocks, innerResults) = InnerBlocks(EvidenceOf(execution.Log.Inner));
                     evidence.Collect(innerBlocks, innerResults);
                     evidence.AddChangedFiles(execution.Log.Changed);
+                }
+
+                // What this batch's own calls changed goes to the app's write journal as it happens: the app takes another
+                // session's recorded paths out of this session's commit scope when two sessions share a worktree. Best
+                // effort - a journal that cannot be written costs attribution, never the turn.
+                if (services.SessionWrites is { } sessionWrites)
+                {
+                    var written = BatchWrittenPaths(calls, execution.Results, execution.Log);
+                    if (written.Count > 0)
+                    {
+                        try
+                        {
+                            await sessionWrites.RecordAsync(instance.SessionId, instance.WorkingDirectory, written, CancellationToken.None)
+                                .ConfigureAwait(false);
+                        }
+                        catch (Exception exception) when (exception is not OutOfMemoryException)
+                        {
+                            ForgeLog.Warn("writes", $"write journal of '{instance.SessionId}' not recorded: {exception.Message}");
+                        }
+                    }
                 }
 
                 // A run that keeps asking the same question makes no progress: every search of the batch matched nothing, or
@@ -2449,6 +2470,48 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             || (string.Equals(call.Name, ToolRegistry.ScriptToolName, StringComparison.Ordinal)
                 && (call.ArgumentsJson.Contains("shell", StringComparison.OrdinalIgnoreCase)
                     || call.ArgumentsJson.Contains("bash", StringComparison.OrdinalIgnoreCase))));
+
+    /// <summary>
+    /// The paths one batch's own calls changed: the argument-named paths of the file tools whose calls did not fail (a
+    /// <c>run_code</c> script's inner calls included - denied or refused inner calls never ran), plus the working-tree
+    /// difference around a command. These are the paths the app's write journal records for the session.
+    /// </summary>
+    private static IReadOnlyList<string> BatchWrittenPaths(ToolCallBlock[] calls, ContentBlock[] results, BatchLog log)
+    {
+        var written = new SortedSet<string>(StringComparer.Ordinal);
+        for (var index = 0; index < calls.Length; index++)
+        {
+            if (index < results.Length && results[index] is ToolResultBlock { IsError: true })
+            {
+                continue;
+            }
+
+            foreach (var path in TurnLedgerEvidence.WrittenPaths(calls[index].Name, calls[index].ArgumentsJson))
+            {
+                written.Add(path);
+            }
+        }
+
+        foreach (var (_, call) in log.Inner)
+        {
+            if (call.Outcome is not (InnerCallOutcome.Ok or InnerCallOutcome.Failed))
+            {
+                continue;
+            }
+
+            foreach (var path in TurnLedgerEvidence.WrittenPaths(call.Name, call.ArgumentsJson))
+            {
+                written.Add(path);
+            }
+        }
+
+        foreach (var path in TurnLedgerEvidence.NormalizeChangedPaths(log.Changed))
+        {
+            written.Add(path);
+        }
+
+        return [.. written];
+    }
 
     /// <summary>Paths one <c>[changed]</c> block lists; the rest are counted.</summary>
     internal const int MaxChangedListed = 50;

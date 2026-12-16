@@ -62,6 +62,9 @@ internal sealed class FakeTurnCheckpointStore : ITurnCheckpointStore
 {
     public List<TurnCheckpoint> Rows { get; } = [];
 
+    /// <summary>The write journal: one row per (session, worktree, path), as the SQLite store keeps them.</summary>
+    public List<(string SessionId, string WorktreePath, string Path)> Written { get; } = [];
+
     public int ListCalls { get; private set; }
 
     public Task BeginAsync(
@@ -93,4 +96,29 @@ internal sealed class FakeTurnCheckpointStore : ITurnCheckpointStore
         ListCalls++;
         return Task.FromResult<IReadOnlyList<TurnCheckpoint>>([.. Rows.Where(row => row.SessionId == sessionId)]);
     }
+
+    public Task RecordWrittenPathsAsync(
+        string sessionId,
+        string worktreePath,
+        IReadOnlyList<string> paths,
+        CancellationToken ct)
+    {
+        foreach (var path in paths)
+        {
+            if (!Written.Any(row => row.SessionId == sessionId && row.Path == path))
+            {
+                Written.Add((sessionId, worktreePath, path));
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<SessionWrittenPath>> ListWrittenPathsAsync(string worktreePath, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<SessionWrittenPath>>(
+        [
+            .. Written
+                .Where(row => string.Equals(row.WorktreePath, worktreePath, StringComparison.OrdinalIgnoreCase))
+                .Select(row => new SessionWrittenPath(row.SessionId, row.Path)),
+        ]);
 }

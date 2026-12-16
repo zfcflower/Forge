@@ -1149,6 +1149,13 @@ public sealed partial class SqliteSessionStore
                 await DeleteSessionRowsAsync(connection, transaction, "sub_agent_state", json).ConfigureAwait(false);
             }
 
+            // The write journal is created outside the ladder on every open, like the sub-agent state above, so a file
+            // may not have it. A purged session's rows must not linger, or they would keep subtracting live paths.
+            if (await TableExistsAsync(connection, transaction, "session_written_paths").ConfigureAwait(false))
+            {
+                await DeleteSessionRowsAsync(connection, transaction, "session_written_paths", json).ConfigureAwait(false);
+            }
+
             // The turn ledger arrives with the v16 ladder step, so a database at an older version has no table yet; the
             // purge is then simply skipped (the rows cannot exist). Its index is purged with the rows it mirrors.
             if (await TableExistsAsync(connection, transaction, "turn_ledger").ConfigureAwait(false))

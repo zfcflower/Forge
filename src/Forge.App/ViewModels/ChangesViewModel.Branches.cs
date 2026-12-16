@@ -106,6 +106,9 @@ internal sealed partial class ChangesViewModel
         var changed = scope != next;
         if (!changed && !forceRefresh)
         {
+            // Picking the scope the panel is already showing is still a choice the reader made: it pins the range
+            // against the clean/dirty default, so it is saved even though there is nothing to reload.
+            SaveState();
             return;
         }
 

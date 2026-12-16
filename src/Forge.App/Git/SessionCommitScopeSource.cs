@@ -8,12 +8,14 @@ namespace Forge.App.Git;
 /// Answers <see cref="ISessionCommitScopeSource"/> from the session row: both a root session and a user-driven child
 /// session (<c>child_driver = user</c>) own only the paths their own turns changed, while a model-spawned sub-agent owns
 /// nothing - it inherits its parent's worktree, so committing there would sweep the parent's work into the child's step.
-/// <para>Own paths come from the session's own turn checkpoints, never from a store of their own: every turn records the tree
-/// before and after it, so the files of that window are exactly what the session changed (leaving pre-existing WIP in the
-/// worktree untouched). The turn still running has no after-tree yet, so it is measured against the worktree as it is now -
-/// otherwise the work of the very step being committed would be missing from its own commit. Both are whole-tree diffs, so
-/// a file touched concurrently in the same window counts as this session's too: the worktree is shared and the split cannot
-/// be finer than the turn.</para>
+/// <para>Own paths come from the session's own turn checkpoints: every turn records the tree before and after it, so the
+/// files of that window are what the session changed (leaving pre-existing WIP in the worktree untouched). The turn still
+/// running has no after-tree yet, so it is measured against the worktree as it is now - otherwise the work of the very step
+/// being committed would be missing from its own commit. Both are whole-tree diffs, so a path another session wrote
+/// concurrently in the same window would count as this session's too; the sessions' write journals (the paths each
+/// session's own tool calls recorded in the same worktree, see <c>ITurnCheckpointStore.ListWrittenPathsAsync</c>) take
+/// those out - a path is kept only when no other session recorded it, or when this session's own subtree recorded it too
+/// (one worktree cannot split a file between two writers). A path nobody recorded keeps the window attribution.</para>
 /// </summary>
 internal sealed class SessionCommitScopeSource(
     ISessionStore sessions,
@@ -336,7 +338,55 @@ internal sealed class SessionCommitScopeSource(
             }
         }
 
-        return paths;
+        return await WithoutOtherSessionsWritesAsync(tracked, worktree, paths, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Takes other sessions' own writes out of this session's candidate paths: a path recorded in the same worktree as
+    /// changed by another session's tool calls is not this session's work - unless this session (or a model-spawned
+    /// descendant it owns) recorded it too, because one worktree cannot split a file between two writers. A path nobody
+    /// recorded (a hand edit, or a writer that does not name paths) keeps the turn-window attribution.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> WithoutOtherSessionsWritesAsync(
+        IReadOnlyList<string> tracked,
+        string worktree,
+        IReadOnlyList<string> paths,
+        CancellationToken ct)
+    {
+        if (paths.Count == 0)
+        {
+            return paths;
+        }
+
+        var writes = await checkpoints.ListWrittenPathsAsync(worktree, ct).ConfigureAwait(false);
+        if (writes.Count == 0)
+        {
+            return paths;
+        }
+
+        var owned = new HashSet<string>(tracked, StringComparer.Ordinal);
+        var mine = new HashSet<string>(StringComparer.Ordinal);
+        var foreign = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var write in writes)
+        {
+            (owned.Contains(write.SessionId) ? mine : foreign).Add(write.Path);
+        }
+
+        if (foreign.Count == 0)
+        {
+            return paths;
+        }
+
+        var kept = new List<string>(paths.Count);
+        foreach (var path in paths)
+        {
+            if (!foreign.Contains(path) || mine.Contains(path))
+            {
+                kept.Add(path);
+            }
+        }
+
+        return kept;
     }
 
     /// <summary>Whether any stored row of the tracked session is completed (has an after-tree).</summary>
@@ -577,6 +627,9 @@ internal sealed class SessionCommitScopeSource(
         if (!string.Equals(treeBefore, treeAfter, StringComparison.Ordinal))
         {
             await checkpoints.SetBaselineAsync(newSessionId, directory, treeBefore, treeAfter, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+            // The carried paths become the new session's own: without this record, the old session's write journal would
+            // take them for another session's work and drop them from the carried session's scope.
+            await checkpoints.RecordWrittenPathsAsync(newSessionId, directory, carriedPaths, ct).ConfigureAwait(false);
         }
     }
 }

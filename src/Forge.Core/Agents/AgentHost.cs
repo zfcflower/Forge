@@ -84,6 +84,13 @@ public sealed record AgentHostOptions
     public IWorkingTreeChanges? WorkingTree { get; init; }
 
     /// <summary>
+    /// Records the paths each batch of a session's own tool calls changed, so the app can keep another session's edits in a
+    /// shared worktree out of this session's commit scope, step gate and review narrowing (Core has no storage; the app
+    /// implements it). Null records nothing.
+    /// </summary>
+    public ISessionWriteJournal? SessionWrites { get; init; }
+
+    /// <summary>
     /// Snapshots the worktree around a model-spawned sub-agent run that can modify files (Core has no git; the app implements
     /// it over <c>TurnCheckpointService</c>). Null skips child checkpointing, which is what a host without git wants.
     /// </summary>
@@ -431,7 +438,8 @@ public sealed class AgentHost : IDisposable
             options.DynamicContext,
             options.CacheDiagnostics,
             options.TurnLedger,
-            options.WorkingTree));
+            options.WorkingTree,
+            options.SessionWrites));
         scheduler.Runner = loop.RunAsync;
     }
 

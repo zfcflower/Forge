@@ -813,6 +813,58 @@ public sealed class GitDockTests : IDisposable
         }
     });
 
+    [Fact]
+    public Task An_unpublished_branch_counts_what_it_holds_beyond_the_default_branch() => SharedUi.RunAsync(async () =>
+    {
+        // A session branch with no upstream and one commit of its own: nothing has been published, and the commit is not on
+        // main, so it is a pending push all the same. `↑n` and the readout take the distance from the default branch until
+        // the first push -u gives the branch an upstream to count against.
+        Run("branch", "-m", "main");
+        Run("checkout", "-q", "-b", "work");
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "two");
+        Run("commit", "-qam", "two");
+        Run("remote", "add", "origin", Path.Combine(repo, "not-fetched.git"));
+
+        using var sync = NewSync([]);
+        sync.Attach(new PanelContext("session", repo, null));
+        await UntilAsync(sync, () => sync.HasRepository && sync.Ahead == 1 && !sync.IsBusy);
+
+        Assert.False(sync.HasUpstream);
+        Assert.True(sync.HasAhead);
+        Assert.Equal("1", sync.AheadText);
+        Assert.Equal(GitStrings.GitShipRemoteToPush(1), sync.RemoteStateText);
+        Assert.Equal(GitPrimary.Push, sync.PrimaryKind);
+        Assert.Equal(GitStrings.GitShipPublish, sync.PrimaryLabel);
+        Assert.True(sync.ShipActions.Single(row => row.Key == "push").IsEnabled);
+
+        // The first push sets no upstream yet: the branch row's command stays available either way, the count is information.
+        Assert.True(sync.PushCommand.CanExecute(null));
+    });
+
+    [Fact]
+    public Task A_branch_with_nothing_beyond_the_default_offers_no_publish_action() => SharedUi.RunAsync(async () =>
+    {
+        // Fresh branch at main with a remote: there is nothing to publish, so the dock has no verb (it writes the readout and
+        // greys out) and the caret's publish row says why - it is not offered as an action that would only say "up to date".
+        Run("branch", "-m", "main");
+        Run("checkout", "-q", "-b", "work");
+        Run("remote", "add", "origin", Path.Combine(repo, "not-fetched.git"));
+
+        using var sync = NewSync([]);
+        sync.Attach(new PanelContext("session", repo, null));
+        await UntilAsync(sync, () => sync.HasRepository && !sync.IsBusy);
+
+        Assert.False(sync.HasUpstream);
+        Assert.Equal(0, sync.Ahead);
+        Assert.False(sync.HasAhead);
+        Assert.Equal(GitStrings.GitShipRemoteNotPublished, sync.RemoteStateText);
+        Assert.Equal(GitPrimary.None, sync.PrimaryKind);
+        Assert.False(sync.HasPrimary);
+        Assert.Equal(GitStrings.GitShipRemoteNotPublished, sync.PrimaryText);
+        Assert.False(sync.ShipActions.Single(row => row.Key == "push").IsEnabled);
+        Assert.True(sync.PushCommand.CanExecute(null));
+    });
+
     private static IBrush? Resource(string key)
     {
         var app = Application.Current!;
