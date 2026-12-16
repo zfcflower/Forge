@@ -63,6 +63,49 @@ internal static partial class TranscriptScenarios
         {
             yield return scenario;
         }
+
+        yield return MarkdownRender();
+    }
+
+    /// <summary>
+    /// A long final reply rendered through the real chat view: the blocks, their layout and the retained heap after the first
+    /// frames. The retained heap is what makes a Markdown reply cost memory in a long conversation.
+    /// </summary>
+    private static BenchScenario MarkdownRender()
+    {
+        var reply = new StringBuilder();
+        for (var i = 0; i < 60; i++)
+        {
+            reply.Append("Paragraph ").Append(i)
+                .Append(": the agent's reply with `inline code`, a **bold** word and a [link](https://example.com/a/b) that wraps over a couple of lines in the transcript column. ")
+                .Append("The quick brown fox jumps over the lazy dog and keeps going for a while.\n\n");
+        }
+
+        var text = reply.ToString();
+        return new BenchScenario(
+            "transcript.markdown.render",
+            "transcript",
+            Heavy: false,
+            PrepareAsync: async cancellationToken =>
+            {
+                var rig = await Rig.GetAsync(cancellationToken).ConfigureAwait(false);
+                var model = await Rig.PrepareMarkdownAsync(text).ConfigureAwait(false);
+                return new BenchCase
+                {
+                    Warmup = 1,
+                    Iterations = 5,
+                    ProcessWideAllocation = true,
+                    Note = "60-block reply rendered through ChatMarkdownView: first layout + two frames, retained heap after GC",
+                    Run = async _ =>
+                    {
+                        var (ms, retainedKb, blocks, runs) = await rig.RenderMarkdownAsync(model).ConfigureAwait(false);
+                        return new OpResult(
+                            Items: blocks,
+                            Signature: runs,
+                            Observation: $"{blocks} realized blocks, {runs} runs, retained {retainedKb:F1} KB, layout {ms:F1} ms");
+                    },
+                };
+            });
     }
 
     /// <summary>
@@ -563,5 +606,65 @@ internal static partial class TranscriptScenarios
                 window.Content = null;
                 return (elapsed, alloc);
             }).GetTask();
+
+        public static Task<TurnTextViewModel> PrepareMarkdownAsync(string text) =>
+            Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                var model = new TurnTextViewModel();
+                model.Append(text);
+                model.Complete();
+                return model;
+            }).GetTask();
+
+        public Task<(double Ms, double RetainedKb, int Blocks, int Runs)> RenderMarkdownAsync(TurnTextViewModel model) =>
+            Dispatcher.UIThread.InvokeAsync(async () =>
+            {
+                window.Content = null;
+                await NextFrameAsync().ConfigureAwait(true);
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                var baseline = GC.GetTotalMemory(true);
+                var view = new Forge.App.Views.ChatMarkdownView { DataContext = model };
+                var host = new ScrollViewer
+                {
+                    Content = new Border { Padding = new Thickness(12), Child = view },
+                    HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+                };
+                var watch = Stopwatch.StartNew();
+                window.Content = host;
+                window.UpdateLayout();
+                await NextFrameAsync().ConfigureAwait(true);
+                await NextFrameAsync().ConfigureAwait(true);
+                var ms = watch.Elapsed.TotalMilliseconds;
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                var retainedKb = (GC.GetTotalMemory(true) - baseline) / 1024.0;
+                var blocks = view.GetVisualDescendants().OfType<Forge.App.Changes.Markdown.MarkdownTextBlock>().Count();
+                var runs = 0;
+                foreach (var block in view.GetVisualDescendants().OfType<Forge.App.Changes.Markdown.MarkdownTextBlock>())
+                {
+                    if (block.Inlines is { } inlines)
+                    {
+                        runs += CountRuns(inlines);
+                    }
+                }
+
+                window.Content = null;
+                GC.KeepAlive(model);
+                return (ms, retainedKb, blocks, runs);
+            });
+
+        private static int CountRuns(Avalonia.Controls.Documents.InlineCollection inlines)
+        {
+            var count = 0;
+            foreach (var inline in inlines)
+            {
+                if (inline is Avalonia.Controls.Documents.Run) count++;
+                else if (inline is Avalonia.Controls.Documents.Span span) count += CountRuns(span.Inlines);
+            }
+            return count;
+        }
     }
 }
