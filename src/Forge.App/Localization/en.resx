@@ -5827,6 +5827,10 @@ Try again once it is idle.</value>
   <data name="providers.section.addServer" feature="provider" xml:space="preserve">
     <value>Add provider</value>
   </data>
+  <data name="providers.section.acp" feature="provider" xml:space="preserve">
+    <value>ACP…</value>
+    <comment>Button next to "Add provider" that opens the ACP catalog window.</comment>
+  </data>
   <data name="providers.section.custom" feature="provider" xml:space="preserve">
     <value>Custom providers</value>
   </data>
@@ -6004,6 +6008,124 @@ Try again once it is idle.</value>
     <value>ACP providers run through the session that owns the agent channel</value>
     <comment>Reason a turn that asked the catalogue for an ACP provider got no provider: only a session carries the channel.</comment>
   </data>
+  <data name="providers.acp.title" feature="provider" xml:space="preserve">
+    <value>ACP catalog</value>
+  </data>
+  <data name="providers.acp.intro" feature="provider" xml:space="preserve">
+    <value>Agents from the ACP registry install under the data directory and are verified by SHA-256. npx/uvx entries only record the command.</value>
+  </data>
+  <data name="providers.acp.registry" feature="provider" xml:space="preserve">
+    <value>Registry: {0} agents (read {1}).</value>
+    <comment>{0} = number of entries, {1} = when the cached registry file was read.</comment>
+  </data>
+  <data name="providers.acp.registryStale" feature="provider" xml:space="preserve">
+    <value>Registry unavailable or stale (cached read {0}); showing the cached list.</value>
+  </data>
+  <data name="providers.acp.registryFailed" feature="provider" xml:space="preserve">
+    <value>The ACP registry could not be read: {0}</value>
+  </data>
+  <data name="providers.acp.empty" feature="provider" xml:space="preserve">
+    <value>No registry entries available.</value>
+  </data>
+  <data name="providers.acp.notInstalled" feature="provider" xml:space="preserve">
+    <value>Not installed</value>
+  </data>
+  <data name="providers.acp.installed" feature="provider" xml:space="preserve">
+    <value>Installed {0}</value>
+    <comment>{0} = installed version.</comment>
+  </data>
+  <data name="providers.acp.updateAvailable" feature="provider" xml:space="preserve">
+    <value>Installed {0} · update available ({1})</value>
+    <comment>{0} = installed version, {1} = registry version.</comment>
+  </data>
+  <data name="providers.acp.install" feature="provider" xml:space="preserve">
+    <value>Install</value>
+  </data>
+  <data name="providers.acp.update" feature="provider" xml:space="preserve">
+    <value>Update</value>
+  </data>
+  <data name="providers.acp.installing" feature="provider" xml:space="preserve">
+    <value>Installing {0} {1}…</value>
+    <comment>{0} = agent name, {1} = version.</comment>
+  </data>
+  <data name="providers.acp.stageDownload" feature="provider" xml:space="preserve">
+    <value>Downloading…</value>
+  </data>
+  <data name="providers.acp.stageExtract" feature="provider" xml:space="preserve">
+    <value>Extracting…</value>
+  </data>
+  <data name="providers.acp.stageInstall" feature="provider" xml:space="preserve">
+    <value>Installing files…</value>
+  </data>
+  <data name="providers.acp.installedProbing" feature="provider" xml:space="preserve">
+    <value>Installed {0} {1}; probing models…</value>
+  </data>
+  <data name="providers.acp.probed" feature="provider" xml:space="preserve">
+    <value>{0}: probed {1} models.</value>
+    <comment>{0} = provider name, {1} = number of models.</comment>
+  </data>
+  <data name="providers.acp.failure" feature="provider" xml:space="preserve">
+    <value>{0}: {1}</value>
+    <comment>{0} = agent or provider name, {1} = the error.</comment>
+  </data>
+  <data name="providers.acp.loginHint" feature="provider" xml:space="preserve">
+    <value>Sign in with the agent itself (for claude-acp: run `claude` in a terminal), then test again. Forge does not read or store its credentials.</value>
+  </data>
+  <data name="providers.acp.addByCommand" feature="provider" xml:space="preserve">
+    <value>Add by command</value>
+  </data>
+  <data name="providers.acp.connected" feature="provider" xml:space="preserve">
+    <value>Connected ACP providers</value>
+  </data>
+  <data name="providers.acp.connectedEmpty" feature="provider" xml:space="preserve">
+    <value>No ACP provider is connected yet.</value>
+  </data>
+  <data name="providers.acp.unprobed" feature="provider" xml:space="preserve">
+    <value>installed, not probed</value>
+  </data>
+  <data name="providers.acp.models" feature="provider" xml:space="preserve">
+    <value>{0} models</value>
+  </data>
+  <data name="providers.acp.providerLine" feature="provider" xml:space="preserve">
+    <value>{0} ({1}) · {2} · {3}</value>
+    <comment>{0} = display name, {1} = id, {2} = model count state, {3} = status.</comment>
+  </data>
+  <data name="providers.acp.testRefresh" feature="provider" xml:space="preserve">
+    <value>Test / refresh models</value>
+  </data>
+  <data name="providers.acp.remove" feature="provider" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="providers.acp.savedProbing" feature="provider" xml:space="preserve">
+    <value>Saved; probing models…</value>
+  </data>
+  <data name="providers.acp.saveFailed" feature="provider" xml:space="preserve">
+    <value>The provider could not be saved: {0}</value>
+  </data>
+  <data name="providers.acp.commandRequired" feature="provider" xml:space="preserve">
+    <value>A command is required.</value>
+  </data>
+  <data name="providers.acp.addProvider" feature="provider" xml:space="preserve">
+    <value>Add provider</value>
+  </data>
+  <data name="providers.acp.close" feature="provider" xml:space="preserve">
+    <value>Close</value>
+  </data>
+  <data name="providers.acp.placeholderName" feature="provider" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="providers.acp.placeholderCommand" feature="provider" xml:space="preserve">
+    <value>Command (npx, uvx or an installed agent path)</value>
+  </data>
+  <data name="providers.acp.placeholderArguments" feature="provider" xml:space="preserve">
+    <value>Arguments</value>
+  </data>
+  <data name="providers.acp.placeholderEnvironment" feature="provider" xml:space="preserve">
+    <value>Environment: KEY=VALUE per line</value>
+  </data>
+  <data name="providers.acp.placeholderDataDir" feature="provider" xml:space="preserve">
+    <value>Data directory (optional)</value>
+  </data>
   <data name="providers.status.noBaseUrl" feature="provider" xml:space="preserve">
     <value>No base URL</value>
   </data>
@@ -6049,6 +6171,20 @@ Try again once it is idle.</value>
   <data name="providers.row.statusError" feature="provider" xml:space="preserve">
     <value>Configuration error</value>
   </data>
+  <data name="providers.row.statusUnprobed" feature="provider" xml:space="preserve">
+    <value>Installed, not probed</value>
+    <comment>Row status of an ACP provider that has no model list yet.</comment>
+  </data>
+  <data name="providers.removed.title" feature="provider" xml:space="preserve">
+    <value>Removed providers</value>
+    <comment>Heading over stored entries the app no longer connects (the removed Claude direct disguise).</comment>
+  </data>
+  <data name="providers.removed.badge" feature="provider" xml:space="preserve">
+    <value>Removed</value>
+  </data>
+  <data name="providers.removed.hint" feature="provider" xml:space="preserve">
+    <value>Forge no longer signs in with Claude subscription credentials. Use Claude Code from the ACP catalog (claude-acp) instead; saving drops this entry.</value>
+  </data>
   <data name="providers.editor.new" feature="provider" xml:space="preserve">
     <value>Add provider</value>
   </data>
@@ -6057,6 +6193,39 @@ Try again once it is idle.</value>
   </data>
   <data name="providers.editor.name" feature="provider" xml:space="preserve">
     <value>Name</value>
+  </data>
+  <data name="providers.editor.acpCommand" feature="provider" xml:space="preserve">
+    <value>Command</value>
+    <comment>Label of the ACP agent executable box in the provider editor.</comment>
+  </data>
+  <data name="providers.editor.acpCommandHint" feature="provider" xml:space="preserve">
+    <value>The ACP agent executable: an installed agent path, or npx/uvx with arguments.</value>
+  </data>
+  <data name="providers.editor.acpArguments" feature="provider" xml:space="preserve">
+    <value>Arguments</value>
+  </data>
+  <data name="providers.editor.acpEnvironment" feature="provider" xml:space="preserve">
+    <value>Environment</value>
+    <comment>Label of the KEY=VALUE lines box passed to an ACP agent process.</comment>
+  </data>
+  <data name="providers.editor.acpEnvironmentHint" feature="provider" xml:space="preserve">
+    <value>One KEY=VALUE per line, passed to the agent process. For claude-acp, set CLAUDE_CODE_EXECUTABLE to point at a local claude CLI (2.1.327 or newer).</value>
+  </data>
+  <data name="providers.editor.acpDataDir" feature="provider" xml:space="preserve">
+    <value>Data directory</value>
+  </data>
+  <data name="providers.editor.acpDataDirHint" feature="provider" xml:space="preserve">
+    <value>Optional. Only claude-acp receives it as CLAUDE_CONFIG_DIR; every other agent keeps its own default.</value>
+  </data>
+  <data name="providers.editor.acpTest" feature="provider" xml:space="preserve">
+    <value>Test / refresh models</value>
+  </data>
+  <data name="providers.editor.acpTestPassed" feature="provider" xml:space="preserve">
+    <value>Connected · {0} models · agent {1}</value>
+    <comment>{0} = number of models, {1} = agent version or "unknown".</comment>
+  </data>
+  <data name="providers.editor.acpVersionUnknown" feature="provider" xml:space="preserve">
+    <value>unknown</value>
   </data>
   <data name="providers.editor.protocol" feature="provider" xml:space="preserve">
     <value>Protocol</value>

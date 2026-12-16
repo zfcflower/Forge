@@ -71,6 +71,13 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
     /// <summary>The built-in vendors, one row each; their buttons depend on what the vendor offers.</summary>
     public ObservableCollection<BuiltInProviderRowViewModel> BuiltInRows { get; } = [];
 
+    /// <summary>Stored entries the app no longer connects (the removed Claude direct disguise); saving drops them.</summary>
+    public ObservableCollection<RemovedProviderRowViewModel> RemovedRows { get; } = [];
+
+    public bool HasRemovedRows => RemovedRows.Count > 0;
+
+    public string RemovedTitle => ProviderStrings.ProvidersRemovedTitle;
+
     /// <summary>The default provider's id, so a row can show which one new sessions start on.</summary>
     public string? DefaultId => services.Catalog.Default?.Id;
 
@@ -86,6 +93,8 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
     public string ConnectedTitle => ProviderStrings.ProvidersSectionConnected;
 
     public string AddServerText => ProviderStrings.ProvidersSectionAddServer;
+
+    public string AcpText => ProviderStrings.ProvidersSectionAcp;
 
     public string CustomTitle => ProviderStrings.ProvidersSectionCustom;
 
@@ -209,12 +218,21 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
             BuiltInRows.Add(new BuiltInProviderRowViewModel(preset));
         }
 
+        // Entries the app no longer connects (a stored claude-subscription credential) are listed apart and explained; the
+        // next save drops them from settings.json (forge-app-settings R10).
+        RemovedRows.Clear();
+        foreach (var removed in catalog.RemovedProviders)
+        {
+            RemovedRows.Add(new RemovedProviderRowViewModel(removed));
+        }
+
         // A damaged secret store is a different problem from "no provider configured": it says the keys cannot be read,
         // which is exactly the case where a row must not claim a missing key.
         CatalogSourceUrl = catalog.ModelCatalogSourceUrl;
         Problem = services.Secrets.Problem ?? (catalog.IsConfigured ? null : catalog.StatusText.Resolve());
         ShowsNeedProviderBanner = !Rows.Any(row => row.IsReady);
         OnPropertyChanged(nameof(HasProblem));
+        OnPropertyChanged(nameof(HasRemovedRows));
         OnPropertyChanged(nameof(DefaultId));
         OnPropertyChanged(nameof(ModelStatsText));
     }
@@ -425,6 +443,8 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
         OnPropertyChanged(nameof(BannerText));
         OnPropertyChanged(nameof(ConnectedTitle));
         OnPropertyChanged(nameof(AddServerText));
+        OnPropertyChanged(nameof(AcpText));
+        OnPropertyChanged(nameof(RemovedTitle));
         OnPropertyChanged(nameof(CustomTitle));
         OnPropertyChanged(nameof(CustomHint));
         OnPropertyChanged(nameof(BuiltInTitle));
@@ -489,6 +509,21 @@ internal sealed class BuiltInProviderRowViewModel
     public string LoginText => ProviderStrings.ProvidersRowLogin;
 
     public string ApiKeyText => ProviderStrings.ProvidersRowApiKey;
+}
+
+/// <summary>
+/// One stored entry the app no longer connects (the removed Claude direct disguise): the row says it was removed and
+/// points at the ACP Claude Code entry; the next save drops it from <c>settings.json</c> (forge-app-settings R10).
+/// </summary>
+internal sealed class RemovedProviderRowViewModel(RemovedProviderNotice notice)
+{
+    public string Name => string.IsNullOrWhiteSpace(notice.Name) ? notice.Id : notice.Name;
+
+    public string Id => notice.Id;
+
+    public string Badge => ProviderStrings.ProvidersRemovedBadge;
+
+    public string Hint => ProviderStrings.ProvidersRemovedHint;
 }
 
 /// <summary>One connected provider as the section lists it: name, credential line, status, and the row actions.</summary>
@@ -588,6 +623,8 @@ internal sealed class ProviderRowViewModel : ObservableObject
 
     public bool HasError => Status.Kind == ProviderStatusKind.Error;
 
+    public bool IsUnprobed => Status.Kind == ProviderStatusKind.Unprobed;
+
     public string StatusText => Status.Detail.Resolve();
 
     public string StatusTooltip => Status.Kind switch
@@ -595,6 +632,7 @@ internal sealed class ProviderRowViewModel : ObservableObject
         ProviderStatusKind.Ready => ProviderStrings.ProvidersRowStatusReady,
         ProviderStatusKind.NeedsKey => ProviderStrings.ProvidersRowStatusNeedsKey,
         ProviderStatusKind.NeedsSignIn => ProviderStrings.ProvidersRowStatusNeedsSignIn,
+        ProviderStatusKind.Unprobed => ProviderStrings.ProvidersRowStatusUnprobed,
         _ => ProviderStrings.ProvidersRowStatusError,
     };
 

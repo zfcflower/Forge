@@ -50,7 +50,38 @@
           <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ProtocolHint}" />
         </StackPanel>
 
-        <StackPanel Spacing="4">
+        <StackPanel Spacing="4" IsVisible="{Binding IsAcp}">
+          <TextBlock Classes="label" Text="{Binding AcpCommandLabel}" />
+          <TextBox Text="{Binding AcpCommand, Mode=TwoWay}"
+                   Classes.invalid="{Binding HasAcpCommandError}"
+                   ToolTip.Tip="{Binding AcpCommandError}"
+                   AutomationProperties.AutomationId="provider-editor-acp-command" />
+          <TextBlock Classes="caption" Foreground="{DynamicResource StatusErrorBrush}"
+                     IsVisible="{Binding HasAcpCommandError}"
+                     TextWrapping="Wrap"
+                     Text="{Binding AcpCommandError}" />
+          <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding AcpCommandHint}" />
+
+          <TextBlock Classes="label" Text="{Binding AcpArgumentsLabel}" />
+          <TextBox Text="{Binding AcpArguments, Mode=TwoWay}"
+                   AutomationProperties.AutomationId="provider-editor-acp-arguments" />
+
+          <TextBlock Classes="label" Text="{Binding AcpEnvironmentLabel}" />
+          <TextBox Text="{Binding AcpEnvironment, Mode=TwoWay}"
+                   Classes="multiline mono"
+                   TextWrapping="NoWrap"
+                   MaxHeight="100"
+                   AutomationProperties.Name="{Binding AcpEnvironmentLabel}"
+                   AutomationProperties.AutomationId="provider-editor-acp-environment" />
+          <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding AcpEnvironmentHint}" />
+
+          <TextBlock Classes="label" Text="{Binding AcpDataDirLabel}" />
+          <TextBox Text="{Binding AcpDataDir, Mode=TwoWay}"
+                   AutomationProperties.AutomationId="provider-editor-acp-data-dir" />
+          <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding AcpDataDirHint}" />
+        </StackPanel>
+
+        <StackPanel Spacing="4" IsVisible="{Binding ShowsHttpFields}">
           <TextBlock Classes="label" Text="{Binding BaseUrlLabel}" />
           <TextBox Text="{Binding BaseUrl, Mode=TwoWay}"
                    IsReadOnly="{Binding !CanEditBaseUrl}"
@@ -78,7 +109,7 @@
           <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding LocationHint}" />
         </StackPanel>
 
-        <StackPanel Spacing="4">
+        <StackPanel Spacing="4" IsVisible="{Binding ShowsHttpFields}">
           <TextBlock Classes="label" Text="{Binding MaxOutputLabel}" />
           <!-- Bounds, not validation: the number field refuses anything outside 1..1,000,000 and an empty box is the documented
                "unknown", so this field no longer needs an error state of its own. -->
@@ -115,7 +146,7 @@
           <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding KeyHint}" />
         </StackPanel>
 
-        <StackPanel Spacing="4">
+        <StackPanel Spacing="4" IsVisible="{Binding ShowsHttpFields}">
           <TextBlock Classes="label" Text="{Binding HeadersLabel}" />
           <TextBox Text="{Binding HeadersText, Mode=TwoWay}"
                    Classes="multiline mono"

@@ -8,6 +8,7 @@ using Forge.Acp;
 using Forge.Acp.Protocol;
 using Forge.Acp.Registry;
 using Forge.App.Providers;
+using Forge.App.Settings;
 using Forge.Core.Providers;
 using Forge.Core.Storage;
 
@@ -259,6 +260,95 @@ public sealed class AcpAppTests : IDisposable
         Assert.Equal("npx", result.Command);
         Assert.Equal(["--yes", "@x/copilot"], result.Arguments);
         Assert.Empty(installer.Installed());
+    }
+
+    // forge-app-settings/R7: an ACP provider is edited through its own fields (no HTTP URL, key or protocol) and keeps the registry id and version
+    [Fact]
+    public void An_acp_provider_is_edited_through_its_own_fields_without_an_http_url_or_key()
+    {
+        var dataRoot = Path.Combine(root, "editor-data");
+        Directory.CreateDirectory(dataRoot);
+        using var http = new HttpClient();
+        var services = new ProviderServices(Path.Combine(root, "editor-settings.json"), dataRoot, http);
+        var definition = AcpDefinitions.New([], "Claude Code", "claude-acp") with
+        {
+            Acp = new AcpProviderConfig(
+                "npx",
+                ["--yes", "@agentclientprotocol/claude-agent-acp"],
+                new Dictionary<string, string?> { ["FOO"] = "bar" },
+                "/data/claude",
+                AcpAgentIds.ClaudeCode,
+                "1.2.3"),
+            Models = ["claude-sonnet-4"],
+            DefaultModel = "claude-sonnet-4",
+        };
+        using var editor = new ProviderEditorViewModel(services, definition);
+
+        Assert.True(editor.IsAcp);
+        Assert.False(editor.ShowsHttpFields);
+        Assert.False(editor.ShowsKey);
+        Assert.False(editor.CanChooseProtocol);
+        Assert.Equal("npx", editor.AcpCommand);
+        Assert.Equal("--yes @agentclientprotocol/claude-agent-acp", editor.AcpArguments);
+        Assert.Equal("FOO=bar", editor.AcpEnvironment);
+        Assert.Equal("/data/claude", editor.AcpDataDir);
+
+        // An empty command is refused on its own field, not as an HTTP URL error.
+        editor.AcpCommand = "  ";
+        Assert.Null(editor.TryBuild());
+        Assert.True(editor.HasAcpCommandError);
+
+        editor.AcpCommand = "/opt/agent";
+        editor.AcpArguments = "--profile \"work dir\"";
+        editor.AcpEnvironment = "CLAUDE_CODE_EXECUTABLE=C:\\Tools\\claude.cmd";
+        editor.AcpDataDir = "";
+        var built = editor.TryBuild();
+
+        Assert.NotNull(built);
+        Assert.Equal(ProviderProtocol.Acp, built!.Protocol);
+        Assert.Equal("/opt/agent", built.Acp!.Command);
+        Assert.Equal(["--profile", "work dir"], built.Acp.Arguments);
+        Assert.Equal("C:\\Tools\\claude.cmd", built.Acp.Environment["CLAUDE_CODE_EXECUTABLE"]);
+        Assert.Null(built.Acp.DataDirectory);
+        Assert.Equal(AcpAgentIds.ClaudeCode, built.Acp.AgentId);
+        Assert.Equal("1.2.3", built.Acp.AgentVersion);
+        Assert.Equal(["claude-sonnet-4"], built.Models);
+    }
+
+    // forge-app-settings/R10: a stored claude-subscription entry is listed on the settings page as removed, pointing at the ACP Claude Code entry
+    [Fact]
+    public async Task The_settings_page_lists_a_removed_claude_subscription_entry_as_removed()
+    {
+        var dataRoot = Path.Combine(root, "removed-page-data");
+        Directory.CreateDirectory(dataRoot);
+        var settingsPath = Path.Combine(root, "removed-page.json");
+        await File.WriteAllTextAsync(
+            settingsPath,
+            """
+            {
+              "providers": {
+                "version": 1,
+                "items": [
+                  {"id": "anthropic", "preset": "anthropic", "name": "Claude", "protocol": "anthropic",
+                   "baseUrl": "https://api.anthropic.com", "auth": {"kind": "claude-subscription"}}
+                ]
+              }
+            }
+            """,
+            TestContext.Current.CancellationToken);
+        using var http = new HttpClient();
+        var services = new ProviderServices(settingsPath, dataRoot, http);
+        using var page = new ProvidersSettingsViewModel(services);
+
+        page.Reload();
+
+        Assert.True(page.HasRemovedRows);
+        var row = Assert.Single(page.RemovedRows);
+        Assert.Equal("anthropic", row.Id);
+        Assert.Equal("Claude", row.Name);
+        Assert.False(string.IsNullOrWhiteSpace(row.Badge));
+        Assert.False(string.IsNullOrWhiteSpace(row.Hint));
+        Assert.Empty(page.Rows);
     }
 
     private static void CreateArchive(string path, params (string Name, string Content)[] entries)
