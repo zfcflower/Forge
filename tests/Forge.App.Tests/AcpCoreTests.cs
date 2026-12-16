@@ -117,6 +117,9 @@ public sealed class AcpCoreTests
     [InlineData("edit", "{\"kind\":\"edit\",\"locations\":[{\"path\":\"src/a.cs\"}]}", "InsideWorkspace")]
     [InlineData("edit", "{\"kind\":\"edit\",\"locations\":[{\"path\":\"/etc/passwd\"}]}", "OutsideWorkspace")]
     [InlineData("edit", "{\"kind\":\"edit\"}", "OutsideWorkspace")]
+    [InlineData("read", "{\"kind\":\"read\",\"locations\":[{\"path\":\"/etc/passwd\"}]}", "OutsideWorkspace")]
+    [InlineData("read", "{\"kind\":\"read\",\"locations\":[{\"path\":\"src/a.cs\"}]}", "InsideWorkspace")]
+    [InlineData("read", "{\"kind\":\"read\"}", "OutsideWorkspace")]
     public void The_permission_scope_follows_the_shared_rules(string kind, string toolCallJson, string expected)
     {
         var toolCall = JsonElement.Parse(toolCallJson);
@@ -147,6 +150,16 @@ public sealed class AcpCoreTests
 
         Assert.Null(AcpPermissions.SelectOption(parameters, allow: true));
         Assert.Equal("no", AcpPermissions.SelectOption(parameters, allow: false));
+    }
+
+    // forge-acp/R6: allow_always is never answered, even when it is the only allow option the agent offers
+    [Fact]
+    public void An_allow_always_option_is_never_picked()
+    {
+        var onlyAlways = Params("""{"options":[{"optionId":"always","kind":"allow_always"},{"optionId":"no-always","kind":"reject_always"}]}""");
+
+        Assert.Null(AcpPermissions.SelectOption(onlyAlways, allow: true));
+        Assert.Equal("no-always", AcpPermissions.SelectOption(onlyAlways, allow: false));
     }
 
     // forge-acp/R8: only names of the seven steps are selectable; a value outside the enum is reported as unmapped
