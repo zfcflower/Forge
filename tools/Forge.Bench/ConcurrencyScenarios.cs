@@ -53,7 +53,7 @@ internal static class ConcurrencyScenarios
                                 {
                                     try
                                     {
-                                        await TextFileReader.ReadAllTextAsync(path, PayloadBytes, cancellationToken)
+                                        await TextFileReader.ReadAllTextWithBomAsync(path, PayloadBytes, cancellationToken)
                                             .ConfigureAwait(false);
                                     }
                                     catch (OperationCanceledException)

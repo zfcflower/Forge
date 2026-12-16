@@ -109,9 +109,19 @@ public sealed class WriteTool() : ToolBase("write", Description, Schema, ToolSid
                 ? await TextFileReader.ProbeFormatAsync(path, ct).ConfigureAwait(false)
                 : new TextFileFormatInfo(HasUtf8Bom: false, TextLineEnding.Lf);
             WorkspaceSeed.EnsureContextIgnoreForPath(root, path);
-            written = append
-                ? await TextFileWriter.AppendAsync(path, content, format.Encoding, ct).ConfigureAwait(false)
-                : await TextFileWriter.WriteAsync(path, content, format.HasUtf8Bom, ct).ConfigureAwait(false);
+            try
+            {
+                written = append
+                    ? await TextFileWriter.AppendAsync(path, content, format.Encoding, ct).ConfigureAwait(false)
+                    : await TextFileWriter.WriteAsync(path, content, format.Encoding, format.HasUtf8Bom, ct).ConfigureAwait(false);
+            }
+            catch (TextNotEncodableException exception)
+            {
+                // The text cannot be stored as the file's encoding: refuse rather than substitute or switch encodings.
+                return new ToolResult(
+                    $"{Definition.Name}: '{display}' was not written: content {exception.Message}.",
+                    IsError: true);
+            }
 
             // A whole-file write leaves the file in the state just written, and a new file is recorded the same way. An
             // append only moves the record forward when what it appended to was still the version this agent read;

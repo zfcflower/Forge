@@ -20,15 +20,20 @@ public readonly record struct TextFileWindow(string[] Lines, int FirstLine, bool
     public int LineCount => Lines.Length;
 }
 
-/// <summary>A whole text file read for read-modify-write, with whether its leading bytes carried a UTF-8 BOM.</summary>
-public readonly record struct TextFileContent(string Text, bool HasUtf8Bom);
+/// <summary>
+/// A whole text file read for read-modify-write: the text, the encoding it was read in (which the write back must keep),
+/// and whether its leading bytes carried a UTF-8 BOM.
+/// </summary>
+public readonly record struct TextFileContent(string Text, TextFileEncoding Encoding, bool HasUtf8Bom);
 
-/// <summary>The byte encoding detected on an existing file for append continuity.</summary>
+/// <summary>The byte encoding detected on an existing file for read and write-back continuity.</summary>
 public enum TextFileEncoding
 {
     Utf8,
     Utf16Le,
     Utf16Be,
+    Gbk,
+    Cp1252,
 }
 
 /// <summary>UTF-8 BOM presence, dominant line ending and encoding probed from an existing file.</summary>
@@ -37,18 +42,20 @@ public readonly record struct TextFileFormatInfo(
     TextLineEnding LineEnding,
     TextFileEncoding Encoding = TextFileEncoding.Utf8);
 
-/// <summary>The bytes are not text: the leading probe holds a NUL, or it is not valid UTF-8.</summary>
+/// <summary>The bytes are not text: they hold a NUL or a C0 control byte, or no supported encoding decodes them strictly.</summary>
 public sealed class NotTextFileException(long byteLength)
-    : Exception($"The file looks binary or is not UTF-8 text ({byteLength} bytes).")
+    : Exception($"The file looks binary or is not text in UTF-8, UTF-16, GBK or Windows-1252 ({byteLength} bytes).")
 {
     /// <summary>The size of the whole file in bytes, for messages that name the file.</summary>
     public long ByteLength { get; } = byteLength;
 }
 
 /// <summary>
-/// Text reads bounded by a byte budget. The encoding comes from a leading BOM (UTF-8, UTF-16LE, UTF-16BE); a file
-/// without one must be strict UTF-8 in its first <see cref="ProbeBytes"/> bytes. A window streams the file in pooled
-/// chunks, so reading a hundred lines of a hundred-megabyte file touches one chunk and allocates the size of the answer.
+/// Text reads bounded by a byte budget. The encoding comes from a leading BOM (UTF-8, UTF-16LE, UTF-16BE); without one
+/// the bytes decide among strict UTF-8, GBK and Windows-1252, the first that decodes them strictly. Every byte handed
+/// out must be valid in that encoding: a decode failure is a <see cref="NotTextFileException"/>, never U+FFFD. A window
+/// streams the file in pooled chunks, so reading a hundred lines of a hundred-megabyte file touches one chunk and
+/// allocates the size of the answer.
 /// </summary>
 public static class TextFileReader
 {
@@ -59,15 +66,12 @@ public static class TextFileReader
     private const int Utf8BomLength = 3;
     private const int Utf16BomLength = 2;
 
-    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
-    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-
     /// <summary>
     /// Reads the lines from <paramref name="firstLine"/> up to <paramref name="maxLines"/> lines or
     /// <paramref name="maxBytes"/> bytes, whichever comes first. Nothing beyond the limit that fires is kept, so a
     /// window of an arbitrarily large file allocates the size of the window.
     /// </summary>
-    /// <exception cref="NotTextFileException">The leading bytes are binary or not UTF-8.</exception>
+    /// <exception cref="NotTextFileException">The bytes are binary or not text in a supported encoding.</exception>
     public static async ValueTask<TextFileWindow> ReadWindowAsync(
         string path,
         int firstLine,
@@ -88,7 +92,9 @@ public static class TextFileReader
             var probed = await FillAsync(stream, chunk, ProbeBytes, cancellationToken).ConfigureAwait(false);
             var hash = new XxHash64();
             hash.Append(chunk.AsSpan(0, probed));
-            var (encoding, breaks, header) = Sniff(chunk.AsSpan(0, probed), stream.Length);
+            var sniffed = Sniff(chunk.AsSpan(0, probed), stream.Length);
+            var breaks = sniffed.Breaks;
+            var header = sniffed.Header;
 
             // The probe is the first slice of the scan; dropping the BOM keeps every later slice aligned.
             var available = probed - header;
@@ -218,13 +224,8 @@ public static class TextFileReader
                 truncated = await stream.ReadAsync(chunk.AsMemory(0, 1), cancellationToken).ConfigureAwait(false) > 0;
             }
 
-            if (truncated)
-            {
-                windowLength = TrimIncompleteTail(window.AsSpan(0, windowLength), breaks);
-            }
-
             return new TextFileWindow(
-                SplitLines(window, windowLength, capturedLines + 1, encoding, breaks),
+                DecodeWindow(window, windowLength, capturedLines + 1, sniffed, truncated, stream.Length),
                 firstLine,
                 truncated,
                 truncated ? 0 : hash.GetCurrentHashAsUInt64());
@@ -236,15 +237,13 @@ public static class TextFileReader
         }
     }
 
-    /// <summary>Reads a whole text file for a read-modify-write, without its BOM.</summary>
+    /// <summary>
+    /// Reads a whole text file for a read-modify-write, reporting the encoding it was read in and whether its leading
+    /// bytes carried a UTF-8 BOM. The whole buffer is the detection sample, so a file whose first 8 KiB are plain ASCII
+    /// and whose GBK bytes come later is still read as GBK.
+    /// </summary>
     /// <exception cref="InvalidOperationException">The file is larger than <paramref name="maxBytes"/>.</exception>
-    /// <exception cref="NotTextFileException">The leading bytes are binary or not UTF-8.</exception>
-    public static async ValueTask<string> ReadAllTextAsync(string path, int maxBytes, CancellationToken cancellationToken) =>
-        (await ReadAllTextWithBomAsync(path, maxBytes, cancellationToken).ConfigureAwait(false)).Text;
-
-    /// <summary>Reads a whole text file for a read-modify-write, reporting whether its leading bytes carried a UTF-8 BOM.</summary>
-    /// <exception cref="InvalidOperationException">The file is larger than <paramref name="maxBytes"/>.</exception>
-    /// <exception cref="NotTextFileException">The leading bytes are binary or not UTF-8.</exception>
+    /// <exception cref="NotTextFileException">The bytes are binary or not text in a supported encoding.</exception>
     public static async ValueTask<TextFileContent> ReadAllTextWithBomAsync(string path, int maxBytes, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -262,8 +261,19 @@ public static class TextFileReader
         try
         {
             var read = await FillAsync(stream, buffer, (int)length, cancellationToken).ConfigureAwait(false);
-            var (encoding, _, header) = Sniff(buffer.AsSpan(0, Math.Min(read, ProbeBytes)), length);
-            return new TextFileContent(encoding.GetString(buffer, header, read - header), HasUtf8Bom: header == Utf8BomLength);
+            var sniffed = Sniff(buffer.AsSpan(0, read), length);
+            string text;
+            try
+            {
+                text = sniffed.Codec.GetString(buffer, sniffed.Header, read - sniffed.Header);
+            }
+            catch (DecoderFallbackException)
+            {
+                // The detector tolerates a sequence its sample ends inside; the file itself does not end there.
+                throw new NotTextFileException(length);
+            }
+
+            return new TextFileContent(text, sniffed.Encoding, HasUtf8Bom: sniffed.Header == Utf8BomLength);
         }
         finally
         {
@@ -324,12 +334,18 @@ public static class TextFileReader
                         bigEndian ? TextFileEncoding.Utf16Be : TextFileEncoding.Utf16Le);
                 }
 
-                if (probe.Contains((byte)0))
+                TextFileEncoding detected;
+                try
                 {
+                    detected = Narrow(probe, length).Encoding;
+                }
+                catch (NotTextFileException)
+                {
+                    // A binary file being overwritten needs no encoding of its own: the new text is written as UTF-8.
                     return new TextFileFormatInfo(HasUtf8Bom: false, TextLineEnding.Lf);
                 }
 
-                return new TextFileFormatInfo(HasUtf8Bom: false, LineEndings.DetectFromUtf8(probe, truncated));
+                return new TextFileFormatInfo(HasUtf8Bom: false, LineEndings.DetectFromUtf8(probe, truncated), detected);
             }
             finally
             {
@@ -366,126 +382,203 @@ public static class TextFileReader
         return total;
     }
 
-    private static (Encoding Encoding, LineBreaks Breaks, int Header) Sniff(ReadOnlySpan<byte> probe, long byteLength)
+    /// <summary>
+    /// What a sample of bytes says a file is: the encoding, its BOM length, the width of its line terminator, and whether
+    /// the sample was pure ASCII — which every narrow encoding decodes alike, so it decides nothing.
+    /// </summary>
+    private readonly record struct Sniffed(TextFileEncoding Encoding, Encoding Codec, LineBreaks Breaks, int Header, bool PlainAscii);
+
+    /// <summary>
+    /// Detects the encoding from a leading sample: a BOM names it outright (UTF-8, UTF-16LE, UTF-16BE); without one the
+    /// sample is read as strict UTF-8, else as GBK, else as Windows-1252 — the first encoding it is valid text in, with
+    /// Chinese taking precedence when a byte pair is valid in both GBK and Windows-1252.
+    /// </summary>
+    private static Sniffed Sniff(ReadOnlySpan<byte> sample, long byteLength)
     {
-        if (probe.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]))
+        if (sample.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]))
         {
-            return (Utf8, LineBreaks.Narrow, Utf8BomLength);
+            return new Sniffed(
+                TextFileEncoding.Utf8, TextCodecs.Of(TextFileEncoding.Utf8), LineBreaks.Narrow, Utf8BomLength, PlainAscii: false);
         }
 
-        if (probe.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE]))
+        if (sample.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE]))
         {
-            return (Encoding.Unicode, LineBreaks.LittleEndian16, Utf16BomLength);
+            return new Sniffed(
+                TextFileEncoding.Utf16Le, TextCodecs.Of(TextFileEncoding.Utf16Le), LineBreaks.LittleEndian16, Utf16BomLength, PlainAscii: false);
         }
 
-        if (probe.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF]))
+        if (sample.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF]))
         {
-            return (Encoding.BigEndianUnicode, LineBreaks.BigEndian16, Utf16BomLength);
+            return new Sniffed(
+                TextFileEncoding.Utf16Be, TextCodecs.Of(TextFileEncoding.Utf16Be), LineBreaks.BigEndian16, Utf16BomLength, PlainAscii: false);
         }
 
-        if (probe.Contains((byte)0))
+        return Narrow(sample, byteLength);
+    }
+
+    /// <summary>
+    /// Detects a BOM-less narrow encoding from <paramref name="sample"/>: NUL → not text; pure ASCII → undecided (reported
+    /// as UTF-8 with <see cref="Sniffed.PlainAscii"/>); strict UTF-8 → UTF-8; a C0 control byte other than tab, line feed,
+    /// form feed and carriage return → not text; strict GBK → GBK; otherwise Windows-1252, whose decoder takes all bytes.
+    /// </summary>
+    private static Sniffed Narrow(ReadOnlySpan<byte> sample, long byteLength)
+    {
+        if (sample.Contains((byte)0))
         {
             throw new NotTextFileException(byteLength);
         }
 
+        if (sample.IndexOfAnyInRange((byte)0x80, (byte)0xFF) < 0)
+        {
+            return new Sniffed(
+                TextFileEncoding.Utf8, TextCodecs.Of(TextFileEncoding.Utf8), LineBreaks.Narrow, 0, PlainAscii: true);
+        }
+
+        if (Decodable(TextCodecs.Of(TextFileEncoding.Utf8), sample))
+        {
+            return new Sniffed(
+                TextFileEncoding.Utf8, TextCodecs.Of(TextFileEncoding.Utf8), LineBreaks.Narrow, 0, PlainAscii: false);
+        }
+
+        // A UTF-8 file may carry control bytes (an ANSI log has ESC); a legacy candidate does not, and a binary sample
+        // commonly does, so only the legacy fallback screens them.
+        if (HasBinaryControl(sample))
+        {
+            throw new NotTextFileException(byteLength);
+        }
+
+        if (Decodable(TextCodecs.Of(TextFileEncoding.Gbk), sample))
+        {
+            return new Sniffed(
+                TextFileEncoding.Gbk, TextCodecs.Of(TextFileEncoding.Gbk), LineBreaks.Narrow, 0, PlainAscii: false);
+        }
+
+        return new Sniffed(
+            TextFileEncoding.Cp1252, TextCodecs.Of(TextFileEncoding.Cp1252), LineBreaks.Narrow, 0, PlainAscii: false);
+    }
+
+    /// <summary>True when <paramref name="sample"/> decodes strictly under <paramref name="codec"/>; a sequence the sample
+    /// cut in half at its end is not a failure, because a sample is a prefix and not the whole file.</summary>
+    private static bool Decodable(Encoding codec, ReadOnlySpan<byte> sample)
+    {
         try
         {
-            // A sequence the probe cut in half is not a decoding failure; the rest of the file is read leniently.
-            StrictUtf8.GetDecoder().GetCharCount(probe, flush: false);
+            codec.GetDecoder().GetCharCount(sample, flush: false);
+            return true;
+        }
+        catch (DecoderFallbackException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>A C0 control byte other than tab, line feed, form feed and carriage return: text spells characters as
+    /// control bytes in no supported encoding, so one marks a binary sample.</summary>
+    private static bool HasBinaryControl(ReadOnlySpan<byte> sample)
+    {
+        foreach (var value in sample)
+        {
+            if (value < 0x20 && value is not (0x09 or 0x0A or 0x0C or 0x0D))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The lines of a window, decoded strictly under the sniffed encoding: invalid bytes are a
+    /// <see cref="NotTextFileException"/>, never U+FFFD. When the probe was pure ASCII it decided nothing, so the bytes
+    /// this window hands out decide instead (GBK, then Windows-1252).
+    /// </summary>
+    private static string[] DecodeWindow(
+        byte[] window,
+        int length,
+        int capacity,
+        in Sniffed sniffed,
+        bool truncated,
+        long byteLength)
+    {
+        try
+        {
+            return DecodeLines(window.AsSpan(0, length), capacity, sniffed.Codec, truncated);
+        }
+        catch (DecoderFallbackException) when (sniffed.PlainAscii && length > 0)
+        {
+            var detected = Narrow(window.AsSpan(0, length), byteLength);
+            try
+            {
+                return DecodeLines(window.AsSpan(0, length), capacity, detected.Codec, truncated);
+            }
+            catch (DecoderFallbackException)
+            {
+                throw new NotTextFileException(byteLength);
+            }
         }
         catch (DecoderFallbackException)
         {
             throw new NotTextFileException(byteLength);
         }
-
-        return (Utf8, LineBreaks.Narrow, 0);
     }
 
-    private static string[] SplitLines(byte[] window, int length, int capacity, Encoding encoding, in LineBreaks breaks)
+    /// <summary>
+    /// The window's lines, decoded in one pass under the strict <paramref name="codec"/> and split on the decoded
+    /// <c>'\n'</c>: a line keeps its carriage return, because read hands out the source and a CRLF repository must not be
+    /// rewritten on the way to the model. When <paramref name="truncated"/> the byte budget may have cut the last
+    /// character in half, so the incomplete tail is dropped rather than counted as damage.
+    /// </summary>
+    private static string[] DecodeLines(ReadOnlySpan<byte> bytes, int capacity, Encoding codec, bool truncated)
     {
-        var body = window.AsSpan(0, length);
-        if (body.Length == 0)
+        if (bytes.IsEmpty)
         {
             return [];
         }
 
-        var lines = new List<string>(capacity);
-        var start = 0;
-        while (start < body.Length)
+        var chars = ArrayPool<char>.Shared.Rent(codec.GetMaxCharCount(bytes.Length));
+        try
         {
-            var newline = breaks.IndexOfNewline(body, start);
-            if (newline < 0)
+            var written = codec.GetDecoder().GetChars(bytes, chars, flush: !truncated);
+            var text = chars.AsSpan(0, written);
+            var lines = new List<string>(capacity);
+            var start = 0;
+            while (start < text.Length)
             {
-                lines.Add(DecodeLine(body[start..], encoding));
-                break;
+                var newline = text[start..].IndexOf('\n');
+                if (newline < 0)
+                {
+                    lines.Add(text[start..].ToString());
+                    break;
+                }
+
+                lines.Add(text[start..(start + newline)].ToString());
+                start += newline + 1;
             }
 
-            lines.Add(DecodeLine(body[start..newline], encoding));
-            start = newline + breaks.Length;
+            return [.. lines];
         }
-
-        return [.. lines];
-    }
-
-    /// <summary>
-    /// The line exactly as the file holds it: a CRLF line's carriage return is content now, because read hands out the source and
-    /// a CRLF repository must not be rewritten on the way to the model.
-    /// </summary>
-    private static string DecodeLine(ReadOnlySpan<byte> line, Encoding encoding) =>
-        encoding.GetString(line);
-
-    /// <summary>Drops the bytes of a character the byte budget cut in half, so the window never ends in U+FFFD.</summary>
-    private static int TrimIncompleteTail(ReadOnlySpan<byte> window, in LineBreaks breaks)
-    {
-        var end = window.Length;
-        if (breaks.Wide)
+        finally
         {
-            return end & ~1;
+            ArrayPool<char>.Shared.Return(chars);
         }
-
-        var continuation = 0;
-        while (continuation < 3 && continuation < end && (window[end - continuation - 1] & 0xC0) == 0x80)
-        {
-            continuation++;
-        }
-
-        var lead = end - continuation - 1;
-        if (lead < 0)
-        {
-            return end;
-        }
-
-        var needed = window[lead] switch
-        {
-            >= 0xF0 => 4,
-            >= 0xE0 => 3,
-            >= 0xC0 => 2,
-            _ => 1,
-        };
-
-        return needed > continuation + 1 ? lead : end;
     }
 
     /// <summary>One line terminator in a byte stream: a single <c>\n</c> unit, or a two-byte unit of a UTF-16 stream.</summary>
     private readonly struct LineBreaks
     {
-        public static readonly LineBreaks Narrow = new(wide: false, (byte)'\n', 0, (byte)'\r', 0);
-        public static readonly LineBreaks LittleEndian16 = new(wide: true, (byte)'\n', 0, (byte)'\r', 0);
-        public static readonly LineBreaks BigEndian16 = new(wide: true, 0, (byte)'\n', 0, (byte)'\r');
+        public static readonly LineBreaks Narrow = new(wide: false, (byte)'\n', 0);
+        public static readonly LineBreaks LittleEndian16 = new(wide: true, (byte)'\n', 0);
+        public static readonly LineBreaks BigEndian16 = new(wide: true, 0, (byte)'\n');
 
         private readonly bool wide;
         private readonly byte newlineFirst;
         private readonly byte newlineSecond;
-        private readonly byte carriageFirst;
-        private readonly byte carriageSecond;
 
-        private LineBreaks(bool wide, byte newlineFirst, byte newlineSecond, byte carriageFirst, byte carriageSecond)
+        private LineBreaks(bool wide, byte newlineFirst, byte newlineSecond)
         {
             this.wide = wide;
             this.newlineFirst = newlineFirst;
             this.newlineSecond = newlineSecond;
-            this.carriageFirst = carriageFirst;
-            this.carriageSecond = carriageSecond;
         }
 
         /// <summary>Two bytes per unit, so a line can only start and end on an even offset.</summary>
@@ -512,16 +605,6 @@ public static class TextFileReader
             }
 
             return -1;
-        }
-
-        public ReadOnlySpan<byte> TrimCarriageReturn(ReadOnlySpan<byte> line)
-        {
-            if (!wide)
-            {
-                return line.Length > 0 && line[^1] == (byte)'\r' ? line[..^1] : line;
-            }
-
-            return line.Length >= 2 && line[^2] == carriageFirst && line[^1] == carriageSecond ? line[..^2] : line;
         }
     }
 }
