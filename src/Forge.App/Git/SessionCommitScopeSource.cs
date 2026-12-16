@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Text;
 using Forge.Abstractions;
 using Forge.Core.Storage;
 using Forge.Workspace;
@@ -24,17 +22,34 @@ internal sealed class SessionCommitScopeSource(
     : ISessionCommitScopeSource
 {
     /// <summary>
-    /// The union over a session's *finished* turns, keyed by the checksum of the checkpoint list it came from. Finished turns are
-    /// append-only, so a matching key means the same answer; the turn still running is measured afresh on every call, because
-    /// its own work keeps landing. Without this, a dock refresh after every turn would re-diff every turn the session ever ran.
+    /// The union over a session's *finished* turns, folded per tracked session: completed checkpoints are append-only, so a
+    /// newly completed turn only diffs that one checkpoint and merges its paths into the cached union instead of re-diffing
+    /// every turn the session ever ran. The turn still running is measured afresh on every call, because its own work keeps
+    /// landing; a changed or shortened checkpoint list falls back to a full recompute for that tracked session.
     /// </summary>
     private const int MaxCachedSessions = 64;
 
     private readonly Lock cacheGate = new();
-    private readonly Dictionary<string, LinkedListNode<(string SessionId, string Key, IReadOnlyList<string> Paths)>> finished =
-        new(StringComparer.Ordinal);
-    private readonly LinkedList<(string SessionId, string Key, IReadOnlyList<string> Paths)> finishedOrder = new();
+    private readonly Dictionary<string, LinkedListNode<(string SessionId, FinishedState State)>> finished = new(StringComparer.Ordinal);
+    private readonly LinkedList<(string SessionId, FinishedState State)> finishedOrder = new();
     private readonly Dictionary<string, string> checkpointFailures = new(StringComparer.Ordinal);
+
+    /// <summary>One completed checkpoint's identity: the diff inputs plus the directory they belong to.</summary>
+    private sealed record CheckpointIdentity(int Turn, string Directory, string TreeBefore, string TreeAfter);
+
+    /// <summary>One tracked session's completed checkpoints and the union of the paths their diffs touched, in first-seen order.</summary>
+    private sealed class TrackedFinished
+    {
+        public required IReadOnlyList<CheckpointIdentity> Completed { get; init; }
+
+        public required IReadOnlyList<string> Paths { get; init; }
+    }
+
+    /// <summary>The finished-turn cache of one root session, per tracked session.</summary>
+    private sealed class FinishedState
+    {
+        public required IReadOnlyDictionary<string, TrackedFinished> Tracked { get; init; }
+    }
 
     /// <summary>Sessions with nothing to commit here, and the sentence the agent and the TODO row read as the reason.</summary>
     internal const string ModelChildReason =
@@ -140,9 +155,9 @@ internal sealed class SessionCommitScopeSource(
     private async Task<IReadOnlyList<string>> OwnPathsAsync(string sessionId, string worktree, CancellationToken ct)
     {
         var tracked = await OwnedCheckpointSessionsAsync(sessionId, ct).ConfigureAwait(false);
-        var completed = new List<TurnCheckpoint>();
+        var storedBySession = new List<(string SessionId, IReadOnlyList<TurnCheckpoint> Stored)>(tracked.Count);
         var open = new List<TurnCheckpoint>();
-        var keyBuilder = new StringBuilder();
+        var hasCompleted = false;
         foreach (var trackedSessionId in tracked)
         {
             var stored = await checkpoints.ListAsync(trackedSessionId, ct).ConfigureAwait(false);
@@ -151,21 +166,10 @@ internal sealed class SessionCommitScopeSource(
                 continue;
             }
 
-            foreach (var checkpoint in stored)
+            storedBySession.Add((trackedSessionId, stored));
+            if (!hasCompleted)
             {
-                if (string.IsNullOrWhiteSpace(checkpoint.TreeAfter))
-                {
-                    continue;
-                }
-
-                completed.Add(checkpoint);
-                keyBuilder
-                    .Append(checkpoint.SessionId)
-                    .Append(':')
-                    .Append(checkpoint.Turn.ToString(CultureInfo.InvariantCulture))
-                    .Append(':')
-                    .Append(checkpoint.TreeAfter)
-                    .Append(';');
+                hasCompleted = HasCompleted(stored);
             }
 
             // Only the newest checkpoint of each tracked session can represent a turn/run still in flight: an older row left
@@ -177,48 +181,136 @@ internal sealed class SessionCommitScopeSource(
             }
         }
 
-        if (completed.Count == 0 && open.Count == 0)
+        if (!hasCompleted && open.Count == 0)
         {
             return [];
         }
 
         var paths = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        if (completed.Count > 0)
+        if (hasCompleted)
         {
-            var key = keyBuilder.ToString();
-            if (TryGetFinished(sessionId, key, out var cachedPaths))
+            TryGetFinished(sessionId, out var cachedState);
+            var exactHit = cachedState is not null;
+            var completedSessions = 0;
+            foreach (var (trackedSessionId, stored) in storedBySession)
             {
-                foreach (var path in cachedPaths)
+                if (!HasCompleted(stored))
                 {
-                    if (seen.Add(path))
+                    continue;
+                }
+
+                completedSessions++;
+                if (exactHit && (cachedState is null
+                                 || !cachedState.Tracked.TryGetValue(trackedSessionId, out var cached)
+                                 || !MatchesCompleted(stored, worktree, cached.Completed)))
+                {
+                    exactHit = false;
+                }
+            }
+
+            if (exactHit && cachedState is not null && cachedState.Tracked.Count == completedSessions)
+            {
+                // The common dock-refresh hit: the whole state is unchanged, so reuse every cached path list as-is.
+                foreach (var (trackedSessionId, _) in storedBySession)
+                {
+                    if (cachedState.Tracked.TryGetValue(trackedSessionId, out var cached))
                     {
-                        paths.Add(path);
+                        foreach (var path in cached.Paths)
+                        {
+                            if (seen.Add(path))
+                            {
+                                paths.Add(path);
+                            }
+                        }
                     }
                 }
             }
             else
             {
-                var fromFinished = new List<string>();
-                foreach (var checkpoint in completed)
+                var trackedStates = new Dictionary<string, TrackedFinished>(completedSessions, StringComparer.Ordinal);
+                foreach (var (trackedSessionId, stored) in storedBySession)
                 {
-                    if (string.IsNullOrWhiteSpace(checkpoint.TreeBefore))
+                    if (!HasCompleted(stored))
                     {
                         continue;
                     }
 
-                    var directory = string.IsNullOrWhiteSpace(checkpoint.WorktreePath) ? worktree : checkpoint.WorktreePath;
-                    foreach (var path in await git.GetTreeDiffPathsAsync(directory, checkpoint.TreeBefore, checkpoint.TreeAfter ?? string.Empty, ct).ConfigureAwait(false))
+                    TrackedFinished? cached = null;
+                    if (cachedState is not null)
+                    {
+                        cachedState.Tracked.TryGetValue(trackedSessionId, out cached);
+                    }
+
+                    if (cached is not null && MatchesCompleted(stored, worktree, cached.Completed))
+                    {
+                        trackedStates[trackedSessionId] = cached;
+                        foreach (var path in cached.Paths)
+                        {
+                            if (seen.Add(path))
+                            {
+                                paths.Add(path);
+                            }
+                        }
+
+                        continue;
+                    }
+
+                    var completed = new List<CheckpointIdentity>();
+                    foreach (var checkpoint in stored)
+                    {
+                        if (string.IsNullOrWhiteSpace(checkpoint.TreeAfter))
+                        {
+                            continue;
+                        }
+
+                        completed.Add(new CheckpointIdentity(
+                            checkpoint.Turn,
+                            CheckpointDirectory(checkpoint, worktree),
+                            checkpoint.TreeBefore ?? string.Empty,
+                            checkpoint.TreeAfter));
+                    }
+
+                    var prefixMatches = cached is not null && IsPrefix(cached.Completed, completed);
+                    var sessionPaths = new List<string>();
+                    if (prefixMatches)
+                    {
+                        sessionPaths.AddRange(cached!.Paths);
+                    }
+
+                    var sessionSeen = new HashSet<string>(sessionPaths, StringComparer.Ordinal);
+                    for (var index = prefixMatches ? cached!.Completed.Count : 0; index < completed.Count; index++)
+                    {
+                        var checkpoint = completed[index];
+                        if (string.IsNullOrWhiteSpace(checkpoint.TreeBefore))
+                        {
+                            continue;
+                        }
+
+                        foreach (var path in await git.GetTreeDiffPathsAsync(
+                                     checkpoint.Directory,
+                                     checkpoint.TreeBefore,
+                                     checkpoint.TreeAfter,
+                                     ct).ConfigureAwait(false))
+                        {
+                            if (sessionSeen.Add(path))
+                            {
+                                sessionPaths.Add(path);
+                            }
+                        }
+                    }
+
+                    trackedStates[trackedSessionId] = new TrackedFinished { Completed = completed, Paths = sessionPaths };
+                    foreach (var path in sessionPaths)
                     {
                         if (seen.Add(path))
                         {
-                            fromFinished.Add(path);
+                            paths.Add(path);
                         }
                     }
                 }
 
-                SetFinished(sessionId, key, fromFinished);
-                paths.AddRange(fromFinished);
+                SetFinished(sessionId, new FinishedState { Tracked = trackedStates });
             }
         }
 
@@ -227,7 +319,7 @@ internal sealed class SessionCommitScopeSource(
             var currentTrees = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var latest in open)
             {
-                var directory = string.IsNullOrWhiteSpace(latest.WorktreePath) ? worktree : latest.WorktreePath;
+                var directory = CheckpointDirectory(latest, worktree);
                 if (!currentTrees.TryGetValue(directory, out var currentTree))
                 {
                     currentTree = await git.SnapshotTreeAsync(directory, ct).ConfigureAwait(false);
@@ -245,6 +337,54 @@ internal sealed class SessionCommitScopeSource(
         }
 
         return paths;
+    }
+
+    /// <summary>Whether any stored row of the tracked session is completed (has an after-tree).</summary>
+    private static bool HasCompleted(IReadOnlyList<TurnCheckpoint> stored)
+    {
+        foreach (var checkpoint in stored)
+        {
+            if (!string.IsNullOrWhiteSpace(checkpoint.TreeAfter))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string CheckpointDirectory(TurnCheckpoint checkpoint, string fallbackWorktree) =>
+        string.IsNullOrWhiteSpace(checkpoint.WorktreePath) ? fallbackWorktree : checkpoint.WorktreePath;
+
+    /// <summary>True when the stored completed rows are exactly the cached identities, in the same order.</summary>
+    private static bool MatchesCompleted(IReadOnlyList<TurnCheckpoint> stored, string fallbackWorktree, IReadOnlyList<CheckpointIdentity> cached)
+    {
+        var index = 0;
+        foreach (var checkpoint in stored)
+        {
+            if (string.IsNullOrWhiteSpace(checkpoint.TreeAfter))
+            {
+                continue;
+            }
+
+            if (index >= cached.Count)
+            {
+                return false;
+            }
+
+            var identity = cached[index];
+            if (identity.Turn != checkpoint.Turn
+                || !string.Equals(identity.Directory, CheckpointDirectory(checkpoint, fallbackWorktree), StringComparison.Ordinal)
+                || !string.Equals(identity.TreeBefore, checkpoint.TreeBefore ?? string.Empty, StringComparison.Ordinal)
+                || !string.Equals(identity.TreeAfter, checkpoint.TreeAfter, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            index++;
+        }
+
+        return index == cached.Count;
     }
 
     /// <summary>
@@ -329,36 +469,55 @@ internal sealed class SessionCommitScopeSource(
         return result;
     }
 
-    private bool TryGetFinished(string sessionId, string key, out IReadOnlyList<string> paths)
+    /// <summary>True when the cached identity list is a prefix of the current one (completed turns are append-only).</summary>
+    private static bool IsPrefix(IReadOnlyList<CheckpointIdentity> cached, IReadOnlyList<CheckpointIdentity> current)
+    {
+        if (cached.Count > current.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < cached.Count; index++)
+        {
+            if (cached[index] != current[index])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private bool TryGetFinished(string sessionId, out FinishedState? state)
     {
         lock (cacheGate)
         {
-            if (finished.TryGetValue(sessionId, out var node) && string.Equals(node.Value.Key, key, StringComparison.Ordinal))
+            if (finished.TryGetValue(sessionId, out var node))
             {
                 finishedOrder.Remove(node);
                 finishedOrder.AddFirst(node);
-                paths = node.Value.Paths;
+                state = node.Value.State;
                 return true;
             }
         }
 
-        paths = [];
+        state = null;
         return false;
     }
 
-    private void SetFinished(string sessionId, string key, IReadOnlyList<string> paths)
+    private void SetFinished(string sessionId, FinishedState state)
     {
         lock (cacheGate)
         {
             if (finished.TryGetValue(sessionId, out var existing))
             {
-                existing.Value = (sessionId, key, paths);
+                existing.Value = (sessionId, state);
                 finishedOrder.Remove(existing);
                 finishedOrder.AddFirst(existing);
                 return;
             }
 
-            var node = finishedOrder.AddFirst((sessionId, key, paths));
+            var node = finishedOrder.AddFirst((sessionId, state));
             finished[sessionId] = node;
             while (finished.Count > MaxCachedSessions && finishedOrder.Last is { } oldest)
             {
