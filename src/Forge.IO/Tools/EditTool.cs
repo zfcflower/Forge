@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
@@ -324,6 +325,14 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
 
         if (missing.Count > 0)
         {
+            // Unicode normalization (NFC against NFD) is the one way a payload line can name the file's own text and
+            // still miss: the words are there, the code points are not. Said before the closest-line layer because it
+            // names the exact line to copy; matching itself stays exact, the model copies the file's own characters.
+            if (NormalizationHint(text, payload, missing, total) is { } normalization)
+            {
+                return normalization;
+            }
+
             var ranked = new List<ClosestCandidate>();
             number = 0;
             remaining = text.AsSpan();
@@ -357,7 +366,7 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
             // walked in order until one qualifies.
             foreach (var candidate in ranked)
             {
-                if (!IsUniqueLine(text, candidate))
+                if (!IsUniqueLine(text, candidate.Line))
                 {
                     continue;
                 }
@@ -482,8 +491,9 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
         }
     }
 
-    /// <summary>True when the file holds the candidate's line text exactly once, and so may be quoted as evidence.</summary>
-    private static bool IsUniqueLine(string text, ClosestCandidate candidate)
+    /// <summary>True when the file holds <paramref name="wanted"/> (a trimmed line) exactly once, and so may be quoted
+    /// as evidence.</summary>
+    private static bool IsUniqueLine(string text, string wanted)
     {
         var found = 0;
         var remaining = text.AsSpan();
@@ -491,7 +501,7 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
         {
             var newline = remaining.IndexOf('\n');
             var line = newline < 0 ? remaining : remaining[..newline];
-            if (line.Trim().SequenceEqual(candidate.Line) && ++found > 1)
+            if (line.Trim().SequenceEqual(wanted) && ++found > 1)
             {
                 return false;
             }
@@ -505,6 +515,147 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
         }
 
         return found == 1;
+    }
+
+    /// <summary>
+    /// A payload line the file holds in the other Unicode normalization (NFC against NFD): a precomposed character on one
+    /// side, its base letter followed by combining marks on the other, the rest of the line identical — so no exact match
+    /// can ever find it. Recognized by that shape rather than by composing both sides: the host runs in invariant
+    /// globalization, where <see cref="string.Normalize(NormalizationForm)"/> is a no-op. Quoted only when the file holds
+    /// that line exactly once — the same rule as every other hint — and matching itself is not relaxed: the model copies
+    /// the file's own characters.
+    /// </summary>
+    private static Hint? NormalizationHint(string text, PayloadLine[] payload, List<int> missing, int total)
+    {
+        var number = 0;
+        var remaining = text.AsSpan();
+        while (remaining.Length > 0)
+        {
+            number++;
+            var newline = remaining.IndexOf('\n');
+            var line = newline < 0 ? remaining : remaining[..newline];
+            var trimmed = line.Trim();
+            // An ASCII-only line carries no combining marks, so it cannot be the decomposed half of a twin.
+            if (!Ascii.IsValid(trimmed))
+            {
+                var written = trimmed.ToString();
+                for (var position = 0; position < missing.Count; position++)
+                {
+                    var sent = payload[missing[position]].Text;
+                    if (!IsNormalizationTwin(sent, written, out var at) || !IsUniqueLine(text, written))
+                    {
+                        continue;
+                    }
+
+                    return new Hint(
+                        $"oldString line {missing[position] + 1} of {total} has the same characters as file line {number} "
+                        + $"in another Unicode normalization (NFC/NFD): first difference at character {at + 1}, "
+                        + $"{DescribeCluster(sent, at)} vs {DescribeCluster(written, at)}. "
+                        + "Matching is exact: copy the file's own characters.",
+                        number);
+                }
+            }
+
+            if (newline < 0)
+            {
+                break;
+            }
+
+            remaining = remaining[(newline + 1)..];
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// True when two trimmed lines differ in one place only, and that place is a letter on both sides: one side carries
+    /// the precomposed character, the other its base letter with combining marks — the shape NFC against NFD takes. The
+    /// text after that cluster must be identical. <paramref name="at"/> is where the difference starts.
+    /// </summary>
+    private static bool IsNormalizationTwin(string sent, string written, out int at)
+    {
+        at = FirstDifference(sent, written);
+        if (at >= sent.Length || at >= written.Length || !char.IsLetter(sent[at]) || !char.IsLetter(written[at]))
+        {
+            return false;
+        }
+
+        var sentMarks = MarksAfter(sent, at);
+        var writtenMarks = MarksAfter(written, at);
+        // Exactly one side carries the combining marks: the composed side has none, its single character is the cluster.
+        if ((sentMarks > 0) == (writtenMarks > 0))
+        {
+            return false;
+        }
+
+        return sent.AsSpan(at + 1 + sentMarks).SequenceEqual(written.AsSpan(at + 1 + writtenMarks));
+    }
+
+    /// <summary>How many combining marks follow the character at <paramref name="index"/>.</summary>
+    private static int MarksAfter(string text, int index)
+    {
+        var marks = 0;
+        while (index + 1 + marks < text.Length && IsCombining(text[index + 1 + marks]))
+        {
+            marks++;
+        }
+
+        return marks;
+    }
+
+    /// <summary>True for a Unicode combining mark: the decomposed half of a normalization difference.</summary>
+    private static bool IsCombining(char value) =>
+        CharUnicodeInfo.GetUnicodeCategory(value) is UnicodeCategory.NonSpacingMark
+            or UnicodeCategory.SpacingCombiningMark
+            or UnicodeCategory.EnclosingMark;
+
+    /// <summary>Where two lines first differ, counted in UTF-16 units like every other character position in a hint.</summary>
+    private static int FirstDifference(string left, string right)
+    {
+        var limit = Math.Min(left.Length, right.Length);
+        var index = 0;
+        while (index < limit && left[index] == right[index])
+        {
+            index++;
+        }
+
+        return index;
+    }
+
+    /// <summary>
+    /// The character at <paramref name="index"/> with any combining marks that follow it, as <c>U+XXXX</c> code points: the
+    /// cluster a normalization difference shows, on either side. <c>end of line</c> past the text.
+    /// </summary>
+    private static string DescribeCluster(string text, int index)
+    {
+        if (index >= text.Length)
+        {
+            return "end of line";
+        }
+
+        var builder = new StringBuilder(CodePointAt(text, index));
+        for (var next = index + 1; next < text.Length && IsCombining(text[next]); next++)
+        {
+            builder.Append(' ').Append(CodePointAt(text, next));
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>The code point at <paramref name="index"/> as <c>U+XXXX</c>, or <c>end of line</c> past the text.</summary>
+    private static string CodePointAt(string text, int index)
+    {
+        if (index >= text.Length)
+        {
+            return "end of line";
+        }
+
+        var codePoint = char.IsHighSurrogate(text[index])
+            && index + 1 < text.Length
+            && char.IsLowSurrogate(text[index + 1])
+            ? char.ConvertToUtf32(text[index], text[index + 1])
+            : text[index];
+        return $"U+{codePoint:X4}";
     }
 
     /// <summary>One line of <c>oldString</c>: its text without surrounding whitespace, and the indentation it carried.</summary>

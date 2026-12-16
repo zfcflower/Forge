@@ -1107,10 +1107,22 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     private TurnThinkingViewModel? hookedThinking;
 
     /// <summary>The row whose stored text the drawer asked for (loading or settled); a selection change resets it.</summary>
-    private TurnStepViewModel? textLoadAttempted;
+    private TurnStepViewModel? textLoadStep;
+    private DrawerTextNeeds textLoadTried;
     private CancellationTokenSource? textLoad;
     private int textLoadVersion;
     private bool leavingSelection;
+
+    /// <summary>The pieces of store text the drawer reads for one step: a field dropped while a read runs counts as a new
+    /// need and starts a read of its own.</summary>
+    [Flags]
+    private enum DrawerTextNeeds
+    {
+        None = 0,
+        Arguments = 1,
+        Result = 2,
+        Thinking = 4,
+    }
 
     /// <summary>The store read the open drawer started, for a caller that must await its text (a live card's test); null
     /// when the selection started none.</summary>
@@ -1184,7 +1196,8 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
                 previous.Thinking?.ReleaseDrawerText();
             }
 
-            textLoadAttempted = null;
+            textLoadStep = null;
+            textLoadTried = DrawerTextNeeds.None;
             TextLoad = null;
             drawnArguments = default;
             drawnArgumentsSource = string.Empty;
@@ -1204,49 +1217,79 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     }
 
     /// <summary>
-    /// Starts reading the selected step's dropped text from the session store, once per selection (a failed or empty read is
-    /// not retried until the selection changes). A streaming live stretch has its text inline and starts none until the
-    /// message persists and the text is dropped.
+    /// Starts reading the selected step's dropped text from the session store. Each piece of text is asked for once per
+    /// selection: a field dropped while an earlier read runs counts as a new need, while a read that found nothing stays
+    /// tried until the drawer is reopened or the text changes again. A streaming live stretch has its text inline and starts
+    /// none until the message persists and the text is dropped.
     /// </summary>
     private void StartTextLoad()
     {
-        if (leavingSelection || IsCluster || selected is not { } step || textLoad is not null || ReferenceEquals(textLoadAttempted, step))
+        if (leavingSelection || IsCluster || selected is not { } step || textLoad is not null)
         {
             return;
         }
 
-        var tool = step.Tool;
-        var thinking = step.Thinking;
-        var needsTool = tool is { NeedsDrawerText: true };
-        var needsThinking = thinking is { NeedsDrawerText: true };
-        if (!needsTool && !needsThinking)
+        var needs = NeedsOf(step);
+        if (needs == DrawerTextNeeds.None)
         {
             return;
         }
 
-        textLoadAttempted = step;
+        if (!ReferenceEquals(textLoadStep, step))
+        {
+            textLoadStep = step;
+            textLoadTried = DrawerTextNeeds.None;
+        }
+
+        if ((needs & ~textLoadTried) == DrawerTextNeeds.None)
+        {
+            return;
+        }
+
+        textLoadTried |= needs;
         var cts = new CancellationTokenSource();
         textLoad = cts;
         var version = ++textLoadVersion;
-        TextLoad = RunTextLoadAsync(tool, thinking, needsTool, needsThinking, cts, version);
+        TextLoad = RunTextLoadAsync(step, step.Tool, step.Thinking, needs, cts, version);
+    }
+
+    private static DrawerTextNeeds NeedsOf(TurnStepViewModel step)
+    {
+        var needs = DrawerTextNeeds.None;
+        if (step.Tool is { NeedsArguments: true })
+        {
+            needs |= DrawerTextNeeds.Arguments;
+        }
+
+        if (step.Tool is { NeedsResult: true })
+        {
+            needs |= DrawerTextNeeds.Result;
+        }
+
+        if (step.Thinking is { NeedsDrawerText: true })
+        {
+            needs |= DrawerTextNeeds.Thinking;
+        }
+
+        return needs;
     }
 
     private async Task RunTextLoadAsync(
+        TurnStepViewModel step,
         ToolRowViewModel? tool,
         TurnThinkingViewModel? thinking,
-        bool needsTool,
-        bool needsThinking,
+        DrawerTextNeeds needs,
         CancellationTokenSource cts,
         int version)
     {
         try
         {
-            if (needsTool && tool is not null)
+            if (tool is not null && (needs & (DrawerTextNeeds.Arguments | DrawerTextNeeds.Result)) != DrawerTextNeeds.None)
             {
                 await tool.LoadDrawerTextAsync(cts.Token).ConfigureAwait(true);
             }
 
-            if (needsThinking && thinking is not null)
+            if (thinking is not null && (needs & DrawerTextNeeds.Thinking) != DrawerTextNeeds.None)
             {
                 await thinking.LoadDrawerTextAsync(cts.Token).ConfigureAwait(true);
             }
@@ -1268,7 +1311,21 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
             if (version == textLoadVersion)
             {
                 textLoad = null;
+                // A piece this read could not settle (a failed or missing store read) goes back to unasked: the text stays
+                // unloaded and the next trigger - or reopening the drawer - tries again instead of settling on empty.
+                var unsettled = NeedsOf(step) & needs;
+                if (unsettled != DrawerTextNeeds.None)
+                {
+                    textLoadTried &= ~unsettled;
+                }
+
                 RaiseDrawer();
+                // Text still inline when the read started can be dropped while it runs (the message persists): those needs
+                // appeared after this read's snapshot and need a read of their own now.
+                if (selected is { } current && ReferenceEquals(current, step) && (NeedsOf(current) & ~needs) != DrawerTextNeeds.None)
+                {
+                    StartTextLoad();
+                }
             }
         }
     }

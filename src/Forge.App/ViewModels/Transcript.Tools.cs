@@ -3,8 +3,10 @@ using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
 using Forge.App.Localization;
+using Forge.App.Logging;
 using Forge.App.Services;
 using Forge.Core.Agents;
+using ZLogger;
 
 namespace Forge.App.ViewModels;
 
@@ -60,6 +62,10 @@ internal sealed partial class ToolRowViewModel(
     private bool isAwaitingApproval;
     private LiveToolViewModel? live;
     private ScriptReport? report;
+    private Task argumentsVerification = Task.CompletedTask;
+    private Task resultVerification = Task.CompletedTask;
+    private bool argumentsVerificationStarted;
+    private bool resultVerificationStarted;
 
     public string Name { get; } = name;
 
@@ -322,7 +328,7 @@ internal sealed partial class ToolRowViewModel(
         }
 
         localizedContent = null;
-        CompleteCore(line ?? content, toolResult.IsError, synthesized: false);
+        CompleteCore(line ?? content, toolResult.IsError, synthesized: false, stored: resultSeq > 0);
         CaptureArtifact(content);
         CaptureImages(toolResult.Blocks);
     }
@@ -354,10 +360,10 @@ internal sealed partial class ToolRowViewModel(
     {
         localizedContent = content;
         inlineResult = null;
-        CompleteCore(content.Resolve(), isError, synthesized: true);
+        CompleteCore(content.Resolve(), isError, synthesized: true, stored: false);
     }
 
-    private void CompleteCore(string shown, bool isError, bool synthesized)
+    private void CompleteCore(string shown, bool isError, bool synthesized, bool stored)
     {
         if (!synthesized)
         {
@@ -399,12 +405,21 @@ internal sealed partial class ToolRowViewModel(
 
         // The arguments JSON is dropped once the message it was persisted in is known; read the path out of it first so the
         // drawer's file link and output language survive the drop. The ask_user card parses its arguments again on a language
-        // switch, so it keeps them.
+        // switch, so it keeps them. Text replayed out of the store is dropped at once; a live row lets the store hand the
+        // arguments back once before dropping them, so a store that cannot serve them leaves the drawer with the inline text.
         if (source is not null && argumentsSeq > 0 && !IsAskUser)
         {
             ReadArguments();
-            inlineArguments = null;
-            OnPropertyChanged(nameof(Arguments));
+            if (stored)
+            {
+                inlineArguments = null;
+                OnPropertyChanged(nameof(Arguments));
+            }
+            else if (!argumentsVerificationStarted && inlineArguments is not null)
+            {
+                argumentsVerificationStarted = true;
+                argumentsVerification = VerifyAndDropArgumentsAsync(argumentsSeq);
+            }
         }
 
         if (!keepsResult)
@@ -423,9 +438,10 @@ internal sealed partial class ToolRowViewModel(
     }
 
     /// <summary>
-    /// The tool message carrying this call's result was stored under <paramref name="seq"/>: drop the inline result text and
-    /// let the drawer read it back from the store. A synthesized placeholder is already localized and never reloaded; a row
-    /// without a message source keeps its text.
+    /// The tool message carrying this call's result was stored under <paramref name="seq"/>: read the result back once from
+    /// the store and drop the inline text only when the store can serve it (the drawer reads it back from there). A missing
+    /// message or a store failure keeps the inline text and logs a line, so the drawer is never left empty. A synthesized
+    /// placeholder is already localized and never reloaded; a row without a message source keeps its text.
     /// </summary>
     internal void AttachResultSeq(long seq)
     {
@@ -435,8 +451,75 @@ internal sealed partial class ToolRowViewModel(
         }
 
         resultSeq = seq;
+        if (mentionLine is not null || !hasResult)
+        {
+            DropResultText();
+            return;
+        }
+
+        if (resultVerificationStarted || inlineResult is null)
+        {
+            return;
+        }
+
+        resultVerificationStarted = true;
+        resultVerification = VerifyAndDropResultAsync(seq);
+    }
+
+    /// <summary>The store check that verifies the stored arguments before the inline text is dropped (tests await it).</summary>
+    internal Task ArgumentsVerification => argumentsVerification;
+
+    /// <summary>The store check that verifies the stored result before the inline text is dropped (tests await it).</summary>
+    internal Task ResultVerification => resultVerification;
+
+    private async Task VerifyAndDropArgumentsAsync(long seq)
+    {
+        string? loaded;
+        try
+        {
+            loaded = await source!.ReadToolArgumentsAsync(seq, CallId, CancellationToken.None).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (IsStoreReadFailure(exception))
+        {
+            AppLogs.Session.ZLogWarning($"drawer text read failed: {exception.GetType().Name}: {exception.Message}");
+            return;
+        }
+
+        if (loaded is null)
+        {
+            AppLogs.Session.ZLogWarning($"drawer text read failed: the arguments of call '{CallId}' were not found at seq {seq}");
+            return;
+        }
+
+        inlineArguments = null;
+        OnPropertyChanged(nameof(Arguments));
+    }
+
+    private async Task VerifyAndDropResultAsync(long seq)
+    {
+        string? stored;
+        try
+        {
+            stored = await source!.ReadToolResultAsync(seq, CallId, CancellationToken.None).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (IsStoreReadFailure(exception))
+        {
+            AppLogs.Session.ZLogWarning($"drawer text read failed: {exception.GetType().Name}: {exception.Message}");
+            return;
+        }
+
+        if (stored is null)
+        {
+            AppLogs.Session.ZLogWarning($"drawer text read failed: the result of call '{CallId}' was not found at seq {seq}");
+            return;
+        }
+
         DropResultText();
     }
+
+    private static bool IsStoreReadFailure(Exception exception) =>
+        exception is IOException or InvalidOperationException or ArgumentException
+            or ObjectDisposedException or InvalidDataException or Microsoft.Data.Sqlite.SqliteException;
 
     private void DropResultText()
     {
@@ -451,26 +534,22 @@ internal sealed partial class ToolRowViewModel(
         OnPropertyChanged(nameof(OutputBody));
     }
 
-    /// <summary>Whether the drawer needs the store to show this row's arguments or output text.</summary>
-    internal bool NeedsDrawerText
-    {
-        get
-        {
-            if (source is null)
-            {
-                return false;
-            }
+    /// <summary>Whether the drawer still needs the store for this row's arguments.</summary>
+    internal bool NeedsArguments =>
+        source is not null && inlineArguments is null && loadedArguments is null && argumentsSeq > 0;
 
-            var needsArguments = inlineArguments is null && loadedArguments is null && argumentsSeq > 0;
-            var needsResult = hasResult && mentionLine is null && localizedContent is null && inlineResult is null
-                && loadedResult is null && loadedOutputBody is null && resultSeq > 0;
-            return needsArguments || needsResult;
-        }
-    }
+    /// <summary>Whether the drawer still needs the store for this row's result text.</summary>
+    internal bool NeedsResult =>
+        source is not null && hasResult && mentionLine is null && localizedContent is null && inlineResult is null
+        && loadedResult is null && loadedOutputBody is null && resultSeq > 0;
+
+    /// <summary>Whether the drawer needs the store to show this row's arguments or output text.</summary>
+    internal bool NeedsDrawerText => NeedsArguments || NeedsResult;
 
     /// <summary>
     /// Reads the dropped arguments and result of this row from the session store (the drawer calls this for its one selected
-    /// step). Missing messages/blocks settle to empty text rather than retrying; store failures propagate.
+    /// step). A message or block that is not found leaves its text unread so a later attempt can still get it; only an empty
+    /// result text counts as the tool having said nothing. Store failures propagate.
     /// </summary>
     internal async Task LoadDrawerTextAsync(CancellationToken ct)
     {
@@ -479,9 +558,8 @@ internal sealed partial class ToolRowViewModel(
             return;
         }
 
-        var needsArguments = inlineArguments is null && loadedArguments is null && argumentsSeq > 0;
-        var needsResult = hasResult && mentionLine is null && localizedContent is null && inlineResult is null
-            && loadedResult is null && loadedOutputBody is null && resultSeq > 0;
+        var needsArguments = NeedsArguments;
+        var needsResult = NeedsResult;
         if (!needsArguments && !needsResult)
         {
             return;
@@ -491,15 +569,15 @@ internal sealed partial class ToolRowViewModel(
         var result = needsResult ? await source.ReadToolResultAsync(resultSeq, CallId, ct).ConfigureAwait(true) : null;
         ct.ThrowIfCancellationRequested();
 
-        if (needsArguments)
+        if (needsArguments && arguments is not null)
         {
-            loadedArguments = arguments ?? string.Empty;
+            loadedArguments = arguments;
             OnPropertyChanged(nameof(Arguments));
         }
 
-        if (needsResult)
+        if (needsResult && result is not null)
         {
-            loadedResult = result ?? string.Empty;
+            loadedResult = result;
             report = null;
             var parsed = ScriptReport.Parse(loadedResult);
             loadedOutputBody = loadedResult.Length == 0 ? string.Empty : (parsed.HasBlocks ? parsed.Body : loadedResult);

@@ -5,9 +5,11 @@ using System.Text;
 using Forge.Abstractions;
 using Forge.App.Changes.Markdown;
 using Forge.App.Localization;
+using Forge.App.Logging;
 using Forge.App.Providers;
 using Forge.Core.Providers;
 using Forge.Core.Storage;
+using ZLogger;
 
 namespace Forge.App.ViewModels;
 
@@ -343,6 +345,7 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
     private TranscriptMessageSource? source;
     private long sourceSeq;
     private int sourceBlock;
+    private Task textVerification = Task.CompletedTask;
     private bool isStreaming = true;
     /// <summary>True while the model is still reasoning: the timeline node wears the running state until it stops.</summary>
     public bool IsStreaming
@@ -407,7 +410,13 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
     internal bool NeedsDrawerText =>
         source is not null && sourceSeq > 0 && loadedText is null && raw is null && text is null && materialized is null;
 
-    /// <summary>Reads the stored block this stretch was written as (the drawer's one selected step).</summary>
+    /// <summary>The store check that verifies the stored block before the streamed text is dropped (tests await it).</summary>
+    internal Task TextVerification => textVerification;
+
+    /// <summary>
+    /// Reads the stored block this stretch was written as (the drawer's one selected step). A block that is not found
+    /// leaves the text unread rather than settling it empty, so a later attempt can still read it.
+    /// </summary>
     internal async Task LoadDrawerTextAsync(CancellationToken ct)
     {
         if (source is null || sourceSeq <= 0)
@@ -417,7 +426,12 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
 
         var stored = await source.ReadThinkingAsync(sourceSeq, sourceBlock, ct).ConfigureAwait(true);
         ct.ThrowIfCancellationRequested();
-        loadedText = stored is null ? string.Empty : Collapse(stored);
+        if (stored is null)
+        {
+            return;
+        }
+
+        loadedText = Collapse(stored);
         OnPropertyChanged(nameof(Text));
     }
 
@@ -434,8 +448,9 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
     }
 
     /// <summary>
-    /// Binds a live stretch to the stored message it became and drops the text it streamed, keeping only its gist: the
-    /// drawer reads the text back by the stored position from now on.
+    /// Binds a live stretch to the stored message it became and, once the store hands the block back, drops the text it
+    /// streamed keeping only its gist: the drawer reads the text back by the stored position from now on. A missing block or
+    /// a store failure keeps the streamed text and logs a line, so the drawer is never left empty.
     /// </summary>
     internal void AttachSource(TranscriptMessageSource messageSource, long seq, int blockIndex)
     {
@@ -448,6 +463,29 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
         sourceSeq = seq;
         sourceBlock = blockIndex;
         gist = ComputeGist();
+        textVerification = VerifyAndDropTextAsync(seq, blockIndex);
+    }
+
+    private async Task VerifyAndDropTextAsync(long seq, int blockIndex)
+    {
+        string? stored;
+        try
+        {
+            stored = await source!.ReadThinkingAsync(seq, blockIndex, CancellationToken.None).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException
+            or ObjectDisposedException or InvalidDataException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            AppLogs.Session.ZLogWarning($"drawer text read failed: {exception.GetType().Name}: {exception.Message}");
+            return;
+        }
+
+        if (stored is null)
+        {
+            AppLogs.Session.ZLogWarning($"drawer text read failed: the thinking block {blockIndex} was not found at seq {seq}");
+            return;
+        }
+
         raw = null;
         text = null;
         materialized = null;

@@ -217,6 +217,7 @@ public sealed class TranscriptTextOnDemandTests : IDisposable
         Assert.False(thinking.NeedsDrawerText);
 
         card.AttachAssistantPersisted(assistantSeq, thinkingBlocks: 1);
+        await thinking.TextVerification;
         Assert.Equal(string.Empty, thinking.Text);
         Assert.Equal("first line", thinking.Gist);
         Assert.True(thinking.NeedsDrawerText);
@@ -225,11 +226,13 @@ public sealed class TranscriptTextOnDemandTests : IDisposable
         var row = card.AddTool(new ToolCall("c1", "read", arguments), At, messageSeq: assistantSeq);
         Assert.Equal(arguments, row.Arguments);
         row.Complete(new ToolResult("file content"));
+        await row.ArgumentsVerification;
         Assert.Equal(string.Empty, row.Arguments);
         Assert.Equal("file content", row.Result);
         Assert.Equal("file content", row.OutputBody);
 
         card.AttachToolPersisted("c1", toolSeq);
+        await row.ResultVerification;
         Assert.Null(row.Result);
         Assert.Empty(row.OutputBody);
         Assert.True(row.NeedsDrawerText);
@@ -314,22 +317,150 @@ public sealed class TranscriptTextOnDemandTests : IDisposable
     }
 
     [Fact]
-    public async Task A_missing_stored_message_settles_to_empty_text_without_retrying()
+    public async Task A_missing_stored_message_is_not_cached_as_empty_and_loads_once_the_message_arrives()
     {
         await using var store = await OpenStoreAsync();
         var session = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "missing"), CancellationToken.None);
         var source = new TranscriptMessageSource(store, session.Id);
-        var row = new ToolRowViewModel("read", """{"path":"gone.cs"}""", "c404", source, argumentsSeq: 99);
-        row.Complete(new ToolResult("gone"), resultSeq: 99);
+        var row = new ToolRowViewModel("read", """{"path":"a.cs"}""", "c1", source, argumentsSeq: 2);
+        row.Complete(new ToolResult("shown"), resultSeq: 3);
 
+        // A replayed row drops its inline text at once; the drawer reads it back by seq.
         Assert.Empty(row.Arguments);
         Assert.Null(row.Result);
         Assert.True(row.NeedsDrawerText);
 
         await row.LoadDrawerTextAsync(CancellationToken.None);
 
+        // Nothing in the store yet: the read settles nothing, so a later attempt can still fill the drawer.
         Assert.Equal(string.Empty, row.Arguments);
         Assert.Equal(string.Empty, row.OutputBody);
+        Assert.True(row.NeedsDrawerText);
+
+        await store.AppendAsync(session.Id, ChatMessage.User("go"), null, CancellationToken.None);
+        await store.AppendAsync(
+            session.Id,
+            new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "read", """{"path":"a.cs"}""")]),
+            null,
+            CancellationToken.None);
+        await store.AppendAsync(
+            session.Id,
+            new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", "recovered")]),
+            null,
+            CancellationToken.None);
+
+        await row.LoadDrawerTextAsync(CancellationToken.None);
+
+        Assert.Equal("""{"path":"a.cs"}""", row.Arguments);
+        Assert.Equal("recovered", row.OutputBody);
         Assert.False(row.NeedsDrawerText);
+    }
+
+    [Fact]
+    public async Task An_empty_stored_result_text_settles_as_an_empty_output()
+    {
+        await using var store = await OpenStoreAsync();
+        var session = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "empty-result"), CancellationToken.None);
+        await store.AppendAsync(session.Id, ChatMessage.User("run"), null, CancellationToken.None);
+        await store.AppendAsync(
+            session.Id,
+            new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "read", """{"path":"a.cs"}""")]),
+            null,
+            CancellationToken.None);
+        await store.AppendAsync(
+            session.Id,
+            new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", string.Empty)]),
+            null,
+            CancellationToken.None);
+
+        var source = new TranscriptMessageSource(store, session.Id);
+        var row = new ToolRowViewModel("read", """{"path":"a.cs"}""", "c1", source, argumentsSeq: 2);
+        row.Complete(new ToolResult("shown"), resultSeq: 3);
+        Assert.True(row.NeedsDrawerText);
+
+        await row.LoadDrawerTextAsync(CancellationToken.None);
+
+        // An empty result text is a real answer, unlike a missing message: it settles and is not retried.
+        Assert.Equal("""{"path":"a.cs"}""", row.Arguments);
+        Assert.Equal(string.Empty, row.Result);
+        Assert.Equal(string.Empty, row.OutputBody);
+        Assert.False(row.NeedsDrawerText);
+    }
+
+    [Fact]
+    public async Task A_persisted_result_is_dropped_only_when_the_store_returns_it()
+    {
+        await using var store = await OpenStoreAsync();
+        var session = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "verify"), CancellationToken.None);
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false)
+        {
+            MessageSource = new TranscriptMessageSource(store, session.Id),
+        };
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        var arguments = """{"path":"a.cs"}""";
+        var row = card.AddTool(new ToolCall("c1", "read", arguments), At, messageSeq: 99);
+        row.Complete(new ToolResult("kept inline"));
+        await row.ArgumentsVerification;
+        Assert.Equal(arguments, row.Arguments);
+
+        card.AttachToolPersisted("c1", 99);
+        await row.ResultVerification;
+
+        // The store has no such message: the inline texts survive so opening the drawer cannot show it empty.
+        Assert.Equal(arguments, row.Arguments);
+        Assert.Equal("kept inline", row.Result);
+        Assert.Equal("kept inline", row.OutputBody);
+        Assert.False(row.NeedsDrawerText);
+    }
+
+    [Fact]
+    public async Task A_result_dropped_while_the_drawer_is_open_is_loaded_without_reopening()
+    {
+        await using var store = await OpenStoreAsync();
+        var session = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "drawer-race"), CancellationToken.None);
+        var arguments = """{"path":"a.cs"}""";
+        var assistantSeq = await store.AppendAsync(
+            session.Id,
+            new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "read", arguments)]),
+            null,
+            CancellationToken.None);
+        var toolSeq = await store.AppendAsync(
+            session.Id,
+            new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", "file content")]),
+            null,
+            CancellationToken.None);
+
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false)
+        {
+            MessageSource = new TranscriptMessageSource(store, session.Id),
+        };
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        var row = card.AddTool(new ToolCall("c1", "read", arguments), At, messageSeq: assistantSeq);
+        var bar = Assert.IsType<TurnBarViewModel>(Assert.Single(card.Blocks.OfType<TurnBarViewModel>()));
+        var step = Assert.Single(bar.Steps);
+
+        // The drawer opens on the running call: nothing to read yet.
+        bar.Select(step.Index - 1, 1);
+        Assert.Null(bar.TextLoad);
+
+        // The call finishes: the drawer reads the dropped arguments while the result is still inline.
+        row.Complete(new ToolResult("file content"));
+        await row.ArgumentsVerification;
+        Assert.NotNull(bar.TextLoad);
+        var argumentLoad = bar.TextLoad;
+
+        // The tool message persists while the drawer stays open: the result is read back without a second click.
+        card.AttachToolPersisted("c1", toolSeq);
+        await row.ResultVerification;
+        if (ReferenceEquals(bar.TextLoad, argumentLoad))
+        {
+            await argumentLoad;
+        }
+
+        Assert.NotNull(bar.TextLoad);
+        await bar.TextLoad!;
+        Assert.Equal("file content", bar.OutputText);
     }
 }
