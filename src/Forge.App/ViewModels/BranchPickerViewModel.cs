@@ -83,6 +83,12 @@ internal sealed class BranchPickerViewModel : ObservableObject
     private bool skipCurrentBranch;
     private string? pendingRef;
     private int loadGeneration;
+
+    /// <summary>
+    /// The read whose answer owns the lists right now: a load that a newer one replaced waits on it, so a caller that
+    /// reads the selection after <see cref="LoadAsync"/> returns finds the answer that won rather than an unsettled picker.
+    /// </summary>
+    private TaskCompletionSource? activeLoad;
     private AsyncRelayCommand? reloadCommand;
 
     /// <param name="git">The git reader.</param>
@@ -184,7 +190,11 @@ internal sealed class BranchPickerViewModel : ObservableObject
         this.workingDirectory = workingDirectory;
         this.skipCurrentBranch = skipCurrentBranch;
         var generation = Interlocked.Increment(ref loadGeneration);
-        var snapshot = await Task.Run(
+        var settle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Interlocked.Exchange(ref activeLoad, settle);
+        try
+        {
+            var snapshot = await Task.Run(
                 async () =>
                 {
                     if (workingDirectory.Length == 0
@@ -201,41 +211,54 @@ internal sealed class BranchPickerViewModel : ObservableObject
                 ct)
             .ConfigureAwait(true);
 
-        if (generation != Volatile.Read(ref loadGeneration))
-        {
-            // A newer load started while this one ran: its result is the one to show.
-            return;
-        }
-
-        // A base restored from the saved state may have arrived while this read was in flight: it is the selection to restore,
-        // and reading it here (rather than before the await) is what lets a restart find the base the reader left behind even
-        // when the state read loses the race with this one.
-        var previousRef = selectedBranch?.RefName ?? pendingRef;
-        defaultBranch = snapshot.DefaultBranch;
-        OnPropertyChanged(nameof(DefaultBranch));
-        LocalBranches.Clear();
-        RemoteBranches.Clear();
-        var choices = new List<BranchChoiceViewModel>(snapshot.Branches.Count);
-        foreach (var branch in snapshot.Branches)
-        {
-            // A base must be a different ref from the current branch. Remote HEAD is a symbolic alias, not a branch
-            // choice: its short name is the bare remote ("origin"), so it is recognized by the full ref name.
-            if ((branch.IsRemote && IsRemoteHead(branch)) || (skipCurrentBranch && branch.IsCurrent))
+            if (generation != Volatile.Read(ref loadGeneration))
             {
-                continue;
+                // A newer load started while this one ran: its result is the one to show. Wait for it to settle, so a caller
+                // that reads the selection once this returns finds the branch list the newer load applied - not the empty
+                // picker an unanswered read leaves behind.
+                if (Volatile.Read(ref activeLoad) is { } next)
+                {
+                    await next.Task.ConfigureAwait(true);
+                }
+
+                return;
             }
 
-            var choice = new BranchChoiceViewModel(branch, SelectBranch)
+            // A base restored from the saved state may have arrived while this read was in flight: it is the selection to restore,
+            // and reading it here (rather than before the await) is what lets a restart find the base the reader left behind even
+            // when the state read loses the race with this one.
+            var previousRef = selectedBranch?.RefName ?? pendingRef;
+            defaultBranch = snapshot.DefaultBranch;
+            OnPropertyChanged(nameof(DefaultBranch));
+            LocalBranches.Clear();
+            RemoteBranches.Clear();
+            var choices = new List<BranchChoiceViewModel>(snapshot.Branches.Count);
+            foreach (var branch in snapshot.Branches)
             {
-                IsDefault = snapshot.DefaultBranch is { Length: > 0 } name && string.Equals(branch.Name, name, StringComparison.Ordinal),
-            };
-            choices.Add(choice);
-            (branch.IsRemote ? RemoteBranches : LocalBranches).Add(choice);
-        }
+                // A base must be a different ref from the current branch. Remote HEAD is a symbolic alias, not a branch
+                // choice: its short name is the bare remote ("origin"), so it is recognized by the full ref name.
+                if ((branch.IsRemote && IsRemoteHead(branch)) || (skipCurrentBranch && branch.IsCurrent))
+                {
+                    continue;
+                }
 
-        RaiseBranchGroupProperties();
-        SetSelectedBranch(RestoreSelection(choices, previousRef, snapshot.DefaultBranch), notify: false);
-        pendingRef = null;
+                var choice = new BranchChoiceViewModel(branch, SelectBranch)
+                {
+                    IsDefault = snapshot.DefaultBranch is { Length: > 0 } name && string.Equals(branch.Name, name, StringComparison.Ordinal),
+                };
+                choices.Add(choice);
+                (branch.IsRemote ? RemoteBranches : LocalBranches).Add(choice);
+            }
+
+            RaiseBranchGroupProperties();
+            SetSelectedBranch(RestoreSelection(choices, previousRef, snapshot.DefaultBranch), notify: false);
+            pendingRef = null;
+        }
+        finally
+        {
+            settle.TrySetResult();
+            Interlocked.CompareExchange(ref activeLoad, null, settle);
+        }
     }
 
     /// <summary>
@@ -270,6 +293,7 @@ internal sealed class BranchPickerViewModel : ObservableObject
     public void Clear()
     {
         Interlocked.Increment(ref loadGeneration);
+        Interlocked.Exchange(ref activeLoad, null)?.TrySetResult();
         workingDirectory = string.Empty;
         LocalBranches.Clear();
         RemoteBranches.Clear();
