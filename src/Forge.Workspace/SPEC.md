@@ -40,6 +40,8 @@ Git 与 Worktree、统一 Diff、规格树(spec-graph)、评审意见存储。�
 
 **Git 走系统 `git` 命令行。** 用 `ProcessStartInfo.ArgumentList`(不 shell 拼接);防注入由类型化接口负责(R1),底层 `RunAsync` 不受限。子进程先移除继承的仓库定位/发现变量(`GIT_DIR`、`GIT_WORK_TREE`、`GIT_COMMON_DIR`、`GIT_INDEX_FILE`、`GIT_OBJECT_DIRECTORY`、`GIT_ALTERNATE_OBJECT_DIRECTORIES`、`GIT_NAMESPACE`、`GIT_PREFIX`、`GIT_CEILING_DIRECTORIES`、`GIT_DISCOVERY_ACROSS_FILESYSTEM`),再应用调用方显式覆盖,仓库发现只取决于工作目录(用户外层的发现边界因此不生效)。
 
+**只读状态读取不回写 index。** `GetStatusAsync` 与 `GetBranchStatusAsync` 都带 `--no-optional-locks`:它们不得刷新 index、争用 `index.lock`,也不得写 `.git/index` 唤醒工作区 watcher;只读调用与轮询因此不会让一次 git 读取变成一串后续 git 进程。
+
 **分支列表保留引用身份。** `GitBranch.Name` 是给界面显示的短名称，`RefName` 保留 `refs/heads/...` 或 `refs/remotes/...` 完整引用，`IsRemote` 标识远端跟踪分支；调用方不得按名称中的 `/` 猜测分支类型，比较时使用完整引用以区分同名本地/远端分支。
 
 **远程操作失败不抛、推送永不裸 `--force`。** 远程/分支操作的预期失败(非快进、远端不存在、落后/冲突、认证、超时)以 `GitRemoteResult` 返回,仅取消抛 `OperationCanceledException`。推送只允许 `--force-with-lease`,lease 对着推送前刚读的 `ls-remote` tip;git 在“Everything up-to-date”时不校验 lease 直接退 0,故该短语触发 lease 的二次核对,空或过期的 lease 升级为非快进失败。merge/rebase/pull/continue 的冲突报告打印在 stdout 而非 stderr、分类器只扫 stderr,故失败时再查 `GetConflictStateAsync` 把结果升级为冲突;git 2.56 的 `(fetch first)` 与旧的 `(non-fast-forward)` 都识别。

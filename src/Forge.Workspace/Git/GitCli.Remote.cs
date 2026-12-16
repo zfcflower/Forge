@@ -25,10 +25,13 @@ public sealed partial class GitCli
     /// <summary>Timeout for fetch, pull, push and ls-remote unless a call overrides it.</summary>
     public TimeSpan NetworkTimeout { get; init; } = TimeSpan.FromMinutes(2);
 
-    /// <summary>Current branch, HEAD, upstream and ahead/behind in one read; never touches the network.</summary>
+    /// <summary>
+    /// Current branch, HEAD, upstream and ahead/behind in one read; never touches the network. Read-only by contract: no
+    /// optional index refresh, so a poll never writes the index or wakes a worktree watcher.
+    /// </summary>
     public async Task<GitBranchStatus> GetBranchStatusAsync(string workingDirectory, CancellationToken ct = default)
     {
-        var arguments = Args("status", "--porcelain=v2", "--branch", "-z", "--untracked-files=no");
+        var arguments = Args("--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=no");
         var output = await RunCheckedAsync(workingDirectory, arguments, ct).ConfigureAwait(false);
         return ParseBranchStatus(output);
     }
