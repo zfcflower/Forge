@@ -374,6 +374,37 @@ public interface ISubAgentStateStore
     Task<IReadOnlyList<RestorableSubAgent>> LoadSubAgentStatesAsync(string rootSessionId, CancellationToken ct = default);
 }
 
+/// <summary>
+/// One root session's ACP agent session state (<c>provider_sessions</c>, forge-core-storage R5): which provider served it,
+/// the agent's own session id, the directory and branch it was started in, and the agent's id and version. A continuation is
+/// valid only while all of them still match (forge-acp R4).
+/// </summary>
+public sealed record ProviderSession(
+    string SessionId,
+    string ProviderId,
+    string AgentSessionId,
+    string Cwd,
+    string? Branch,
+    string? AgentId,
+    string? AgentVersion,
+    DateTimeOffset UpdatedAt);
+
+/// <summary>
+/// Where an ACP provider remembers the agent session a root session is continuing. The table, its migration and its
+/// per-session cleanup belong to <c>Forge.Core</c>; <c>Forge.Acp</c> only reads and writes one row.
+/// </summary>
+public interface IProviderSessionStore
+{
+    /// <summary>The stored state of one Forge session, or null when it has none.</summary>
+    Task<ProviderSession?> GetAsync(string sessionId, CancellationToken ct = default);
+
+    /// <summary>Inserts or replaces the session's state.</summary>
+    Task SaveAsync(ProviderSession session, CancellationToken ct = default);
+
+    /// <summary>Drops the session's state (a continuation that can no longer be used is invalidated by deleting it).</summary>
+    Task DeleteAsync(string sessionId, CancellationToken ct = default);
+}
+
 public interface IArtifactStore
 {
     Task<ArtifactInfo> PutAsync(string sessionId, string name, ReadOnlyMemory<byte> content, CancellationToken ct);

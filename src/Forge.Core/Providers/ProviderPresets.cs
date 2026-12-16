@@ -22,12 +22,18 @@ public enum ProviderProtocol
     /// <see cref="Forge.Abstractions.GoogleWire"/> decides.
     /// </summary>
     GoogleGemini,
+
+    /// <summary>
+    /// A loop-owning external agent provider (ACP, see <c>forge-acp</c>): the agent runs its own loop and tools, so there is
+    /// no HTTP endpoint, no FORGE credential and no request pipeline. The App supplies the provider through the session's
+    /// channel; the factory never builds one.
+    /// </summary>
+    Acp,
 }
 
 /// <summary>
-/// How a provider's credential can be obtained. A provider may offer several: Anthropic takes a Console API key and also
-/// the subscription the user is already signed in to with Claude Code, and those are two different ways to reach the same
-/// endpoint with two different shapes of credential header.
+/// How a provider's credential can be obtained. A provider may offer several; each option is one sign-in or key flow, and
+/// the credential kind decides which one is in use.
 /// </summary>
 [Flags]
 public enum ProviderAuthOptions
@@ -36,9 +42,6 @@ public enum ProviderAuthOptions
 
     /// <summary>A key the user pastes, or the name of an environment variable that holds it.</summary>
     ApiKey = 1,
-
-    /// <summary>The account the user already signed in to in the local <c>claude</c> CLI; usage draws on that subscription.</summary>
-    ClaudeSubscription = 2,
 
     /// <summary>GitHub's device-code flow, exchanged for a short-lived Copilot session token.</summary>
     GitHubCopilot = 4,
@@ -140,7 +143,7 @@ public static class ProviderPresets
     /// <summary>The preset id of the free-form entry, which has no base URL until the user types one.</summary>
     public const string CustomId = "custom-openai";
 
-    /// <summary>Anthropic, by API key or by the local Claude Code subscription. The product's default provider.</summary>
+    /// <summary>Anthropic, by API key. The product's default provider.</summary>
     public const string AnthropicId = "anthropic";
 
     public const string OpenAiId = "openai";
@@ -177,10 +180,10 @@ public static class ProviderPresets
             "Anthropic",
             ProviderProtocol.Anthropic,
             AnthropicBaseUrl,
-            ProviderAuthOptions.ApiKey | ProviderAuthOptions.ClaudeSubscription,
+            ProviderAuthOptions.ApiKey,
             AnthropicEnvironmentVariable,
             "https://platform.claude.com/settings/keys",
-            // Both ways in list their models: /v1/models answers to an API key and to the account's OAuth token alike.
+            // The listing answers to the API key like every other request.
             SupportsModelListing: true,
             // The offline first screen only; the listing replaces these as soon as it answers.
             ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]),

@@ -300,63 +300,6 @@ public sealed class ProviderCredentialAndTimeoutTests : IDisposable
     #region 8. Credentials caching, refresh gate, and proactive refresh
 
     [Fact]
-    public async Task ClaudeSubscriptionCredentials_caches_token_and_reloads_on_file_modification_or_invalidation()
-    {
-        var credentialsPath = Path.Combine(tempDir, "claude-credentials.json");
-        var clock = new ManualTimeProvider(TimeSpan.FromSeconds(1));
-
-        // Initial token valid until far future
-        var initialJson = """
-        {
-            "claudeAiOauth": {
-                "accessToken": "tok-1",
-                "refreshToken": "ref-1",
-                "expiresAt": 1893456000000
-            }
-        }
-        """;
-        await File.WriteAllTextAsync(credentialsPath, initialJson, TestContext.Current.CancellationToken);
-        File.SetLastWriteTimeUtc(credentialsPath, new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc));
-
-        var credentials = new ClaudeSubscriptionCredentials(credentialsPath, new HttpClient(), clock);
-
-        // 1. Initial read parses file and caches
-        var sub1 = await credentials.ReadAsync(TestContext.Current.CancellationToken);
-        Assert.Equal("tok-1", sub1.AccessToken);
-        Assert.True(credentials.IsCachedValid());
-
-        // 2. Repeat read returns cached token without re-reading
-        var sub2 = await credentials.ReadAsync(TestContext.Current.CancellationToken);
-        Assert.Equal("tok-1", sub2.AccessToken);
-        Assert.Same(sub1, sub2);
-
-        // 3. File modified on disk (new token and updated mtime)
-        var updatedJson = """
-        {
-            "claudeAiOauth": {
-                "accessToken": "tok-2",
-                "refreshToken": "ref-1",
-                "expiresAt": 1893456000000
-            }
-        }
-        """;
-        await File.WriteAllTextAsync(credentialsPath, updatedJson, TestContext.Current.CancellationToken);
-        File.SetLastWriteTimeUtc(credentialsPath, new DateTime(2026, 1, 1, 10, 0, 5, DateTimeKind.Utc));
-
-        var sub3 = await credentials.ReadAsync(TestContext.Current.CancellationToken);
-        Assert.Equal("tok-2", sub3.AccessToken);
-        Assert.True(credentials.IsCachedValid());
-
-        // 4. InvalidateCache drops in-memory cache
-        credentials.InvalidateCache();
-        Assert.False(credentials.IsCachedValid());
-
-        var sub4 = await credentials.ReadAsync(TestContext.Current.CancellationToken);
-        Assert.Equal("tok-2", sub4.AccessToken);
-        Assert.True(credentials.IsCachedValid());
-    }
-
-    [Fact]
     public async Task ProviderCredentials_coalesces_concurrent_copilot_exchanges_into_single_http_request()
     {
         var secretsDir = Path.Combine(tempDir, "secrets");
@@ -436,7 +379,7 @@ public sealed class ProviderCredentialAndTimeoutTests : IDisposable
             ProviderCredentialKind.GitHubCopilot,
             "https://api.example/v1",
             credentials,
-            (token, baseUrl, authStyle, preamble, headers) =>
+            (token, baseUrl, authStyle, headers) =>
             {
                 return new StubChatProvider(providerId, req =>
                 {

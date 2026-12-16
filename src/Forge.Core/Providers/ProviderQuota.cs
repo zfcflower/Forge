@@ -24,7 +24,6 @@ public static partial class ProviderQuota
         "insufficient_quota",                 // OpenAI: error.code on 429
         "exceeded_current_quota",             // Kimi / Moonshot: exceeded_current_quota_error
         "usage_limit_reached",                // Codex / ChatGPT
-        "usage limit reached",                // Claude subscription ("Claude AI usage limit reached", sent as rate_limit_error)
         "billing_hard_limit_reached",         // OpenAI: organization hard limit
         "credit balance is too low",          // Anthropic: 400 invalid_request_error
         "余额不足",                            // GLM / Zhipu, DeepSeek-CN: insufficient balance
@@ -59,7 +58,7 @@ public static partial class ProviderQuota
     [
         "exceeded your current quota",        // OpenAI and Gemini: error.message, per-minute reused
         "quota exceeded",                     // Gemini / generic OpenAI-compatible
-        "usage limit",                        // Claude subscription / Codex: "usage limit reached"
+        "usage limit",                        // Codex / generic plan wording: "usage limit reached"
         "使用上限",                            // GLM / Zhipu: usage cap reached
     ];
 
@@ -75,20 +74,6 @@ public static partial class ProviderQuota
         // retryDelay live in error.details, not in the sentence a reader sees.
         var evidence = ProviderErrors.MatchText(exception);
         var hasRetryAfter = ProviderErrors.TryGetRetryAfter(exception, out var retryAfter) && retryAfter > TimeSpan.Zero;
-
-        // The response's own reading outranks every inference from status and wording: the server states which window is in
-        // the way and when it resets. It is also the only evidence on a 429 that carries neither a Retry-After nor one of
-        // the marker phrases — the shape Anthropic actually sends for a spent window.
-        if (exception.RateLimit is { IsRejected: true } reading)
-        {
-            var windowReset = reading.ResetAt;
-            // A reported window is a window: whatever the wording says, waiting for its reset is the right move.
-            return new ProviderQuotaExhausted(
-                model.ProviderId,
-                model.Model,
-                windowReset > now ? windowReset : null,
-                Trim(message));
-        }
 
         // A 429 is a spent window only when a code says so, when the server states a wait longer than a rate-limit blip, or
         // when its wording says quota and nothing says rate. A stated wait of seconds is the server answering the rate-limit

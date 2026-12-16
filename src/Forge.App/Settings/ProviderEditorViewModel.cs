@@ -76,6 +76,12 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
     private InputError? keyError;
     private string? headersError;
     private bool? vertexError;
+    private readonly bool isAcp;
+    private string acpCommand = string.Empty;
+    private string acpArguments = string.Empty;
+    private string acpEnvironment = string.Empty;
+    private string acpDataDir = string.Empty;
+    private InputError? acpCommandError;
 
     /// <summary>
     /// Opens the dialog for a new provider (<paramref name="startPreset"/> is the built-in vendor, or the custom entry) or for an
@@ -108,6 +114,7 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
         else
         {
             preset = ProviderPresets.FindOrDefault(definition.PresetId);
+            isAcp = definition.IsAcp;
             name = definition.DisplayName;
             baseUrl = definition.BaseUrl;
             project = definition.Project ?? string.Empty;
@@ -118,6 +125,15 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
             headersText = FormatHeaders(definition.Headers);
             maxOutput = definition.MaxOutputTokens;
             testedModels = definition.Models;
+            if (isAcp)
+            {
+                var config = definition.Acp ?? AcpProviderConfig.Empty;
+                acpCommand = config.Command;
+                acpArguments = FormatArguments(config.Arguments);
+                acpEnvironment = FormatEnvironment(config.Environment);
+                acpDataDir = config.DataDirectory ?? string.Empty;
+            }
+
             // Editing a provider that already works: saving needs no re-test until the URL or the key changes.
             testState = ProviderTestState.Passed;
         }
@@ -131,7 +147,10 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
             new(ProviderProtocol.OpenAiResponses, ProviderStrings.ProvidersProtocolOpenaiResponses),
             new(ProviderProtocol.GoogleGemini, ProviderStrings.ProvidersProtocolGoogleGemini),
         ];
-        selectedProtocol = ProtocolChoices.First(choice => choice.Protocol == (definition?.Protocol ?? preset.Protocol));
+        // An ACP provider has no wire protocol to pick: the first choice only fills the (hidden) picker's selection.
+        selectedProtocol = isAcp
+            ? ProtocolChoices[0]
+            : ProtocolChoices.First(choice => choice.Protocol == (definition?.Protocol ?? preset.Protocol));
 
         TestOrSaveCommand = new AsyncRelayCommand(_ => TestOrSaveAsync(), () => !IsBusy);
         CancelCommand = new RelayCommand(() => Cancelled?.Invoke(this, EventArgs.Empty));
@@ -147,14 +166,20 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
 
     public bool IsCustom => preset.Id == ProviderPresets.CustomId;
 
+    /// <summary>True when editing a loop-owning ACP provider: the form shows command, arguments, environment and data directory instead of the HTTP fields.</summary>
+    public bool IsAcp => isAcp;
+
+    /// <summary>The HTTP-only fields (base URL, protocol, key, headers, output cap): hidden for an ACP provider.</summary>
+    public bool ShowsHttpFields => !isAcp;
+
     /// <summary>Only a custom provider's address is typed; a built-in one comes from its preset and is shown read-only.</summary>
-    public bool CanEditBaseUrl => IsCustom;
+    public bool CanEditBaseUrl => IsCustom && !isAcp;
 
     /// <summary>
     /// Only a custom provider chooses its wire protocol. A built-in vendor's preset names the one its endpoint speaks, and a
     /// picker there would invite an entry that cannot reach the vendor at all.
     /// </summary>
-    public bool CanChooseProtocol => IsCustom;
+    public bool CanChooseProtocol => IsCustom && !isAcp;
 
     public string ProtocolLabel => ProviderStrings.ProvidersEditorProtocol;
 
@@ -179,7 +204,7 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
     }
 
     /// <summary>Whether the dialog asks for a key at all: a sign-in provider has none to type.</summary>
-    public bool ShowsKey => (original?.CredentialKind ?? ProviderCredentialKind.ApiKey) == ProviderCredentialKind.ApiKey;
+    public bool ShowsKey => !isAcp && (original?.CredentialKind ?? ProviderCredentialKind.ApiKey) == ProviderCredentialKind.ApiKey;
 
     public string Title => IsNew ? ProviderStrings.ProvidersEditorNew : ProviderStrings.ProvidersEditorEdit;
 
@@ -220,7 +245,7 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
     {
         ProviderTestState.Passed => SaveText,
         ProviderTestState.Testing => TestingText,
-        _ => TestText,
+        _ => isAcp ? ProviderStrings.ProvidersEditorAcpTest : TestText,
     };
 
     public AsyncRelayCommand TestOrSaveCommand { get; }
@@ -257,7 +282,75 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
     /// Whether the dialog asks for a Google Cloud project and region. Only a Vertex AI entry has them: the Gemini API
     /// addresses its endpoint by base URL alone, and every other vendor has no such notion.
     /// </summary>
-    public bool ShowsVertex => string.Equals(preset.Id, ProviderPresets.VertexId, StringComparison.Ordinal);
+    public bool ShowsVertex => !isAcp && string.Equals(preset.Id, ProviderPresets.VertexId, StringComparison.Ordinal);
+
+    public string AcpCommandLabel => ProviderStrings.ProvidersEditorAcpCommand;
+
+    public string AcpCommandHint => ProviderStrings.ProvidersEditorAcpCommandHint;
+
+    public string AcpArgumentsLabel => ProviderStrings.ProvidersEditorAcpArguments;
+
+    public string AcpEnvironmentLabel => ProviderStrings.ProvidersEditorAcpEnvironment;
+
+    public string AcpEnvironmentHint => ProviderStrings.ProvidersEditorAcpEnvironmentHint;
+
+    public string AcpDataDirLabel => ProviderStrings.ProvidersEditorAcpDataDir;
+
+    public string AcpDataDirHint => ProviderStrings.ProvidersEditorAcpDataDirHint;
+
+    /// <summary>The ACP agent's command: required, and changing it invalidates a passing probe like a URL change.</summary>
+    public string AcpCommand
+    {
+        get => acpCommand;
+        set
+        {
+            if (Set(ref acpCommand, value ?? string.Empty))
+            {
+                RevalidateAcpCommand();
+                MarkUntested();
+            }
+        }
+    }
+
+    public string AcpArguments
+    {
+        get => acpArguments;
+        set
+        {
+            if (Set(ref acpArguments, value ?? string.Empty))
+            {
+                MarkUntested();
+            }
+        }
+    }
+
+    public string AcpEnvironment
+    {
+        get => acpEnvironment;
+        set
+        {
+            if (Set(ref acpEnvironment, value ?? string.Empty))
+            {
+                MarkUntested();
+            }
+        }
+    }
+
+    public string AcpDataDir
+    {
+        get => acpDataDir;
+        set
+        {
+            if (Set(ref acpDataDir, value ?? string.Empty))
+            {
+                MarkUntested();
+            }
+        }
+    }
+
+    public string? AcpCommandError => acpCommandError is null ? null : InputValidationStrings.Describe(acpCommandError);
+
+    public bool HasAcpCommandError => acpCommandError is not null;
 
     public string ProjectLabel => ProviderStrings.ProvidersEditorProject;
 
@@ -424,6 +517,14 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
         }
     }
 
+    private void RevalidateAcpCommand()
+    {
+        if (acpCommandError is not null)
+        {
+            SetError(ref acpCommandError, InputRules.ValidateRequired(AcpCommand), nameof(AcpCommandError), nameof(HasAcpCommandError));
+        }
+    }
+
     private void RevalidateBaseUrl()
     {
         if (baseUrlError is not null)
@@ -496,6 +597,11 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
     /// </summary>
     public ProviderDefinition? TryBuild()
     {
+        if (isAcp)
+        {
+            return TryBuildAcp();
+        }
+
         var trimmedName = Name.Trim();
         var url = BaseUrl.Trim();
         var variable = KeyText.Trim();
@@ -552,6 +658,44 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
     }
 
     /// <summary>
+    /// Builds an ACP provider: only the name, command, arguments, environment and data directory are editable (the agent id
+    /// and version stay as the catalogue entry or the last save recorded), and the probed model list is kept.
+    /// </summary>
+    private ProviderDefinition? TryBuildAcp()
+    {
+        var trimmedName = Name.Trim();
+        var commandText = AcpCommand.Trim();
+        SetError(ref nameError, InputRules.ValidateRequired(trimmedName), nameof(NameError), nameof(HasNameError));
+        SetError(ref acpCommandError, InputRules.ValidateRequired(commandText), nameof(AcpCommandError), nameof(HasAcpCommandError));
+        if (nameError is not null || acpCommandError is not null)
+        {
+            Error = null;
+            return null;
+        }
+
+        Error = null;
+        var basis = original!;
+        var models = testedModels ?? basis.Models;
+        var remembered = basis.DefaultModel;
+        var defaultModel = remembered.Length > 0 && models.Contains(remembered, StringComparer.Ordinal)
+            ? remembered
+            : models.Count > 0 ? models[0] : string.Empty;
+        return basis with
+        {
+            DisplayName = trimmedName,
+            Models = [.. models],
+            DefaultModel = defaultModel,
+            Acp = new AcpProviderConfig(
+                commandText,
+                AcpDefinitions.ParseArguments(AcpArguments),
+                AcpDefinitions.ParseEnvironment(AcpEnvironment),
+                string.IsNullOrWhiteSpace(AcpDataDir) ? null : AcpDataDir.Trim(),
+                basis.Acp?.AgentId,
+                basis.Acp?.AgentVersion),
+        };
+    }
+
+    /// <summary>
     /// Reads the header box: each non-blank line is <c>Name: Value</c>, split at the first colon; a later line of the same name
     /// wins. A line without a colon, with an empty side or with whitespace in the name fails with its 1-based number.
     /// </summary>
@@ -588,6 +732,17 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
     private static string FormatHeaders(IReadOnlyDictionary<string, string> headers) =>
         string.Join(Environment.NewLine, headers.Select(pair => pair.Key + ": " + pair.Value));
 
+    /// <summary>Arguments one per line back as a command line: words with spaces or quotes are double-quoted (undoes <see cref="AcpDefinitions.ParseArguments"/>).</summary>
+    private static string FormatArguments(IReadOnlyList<string> arguments) =>
+        string.Join(" ", arguments.Select(static argument =>
+            argument.Length > 0 && argument.IndexOfAny([' ', '\t', '"', '\'']) < 0
+                ? argument
+                : "\"" + argument + "\""));
+
+    /// <summary>The agent environment as <c>KEY=VALUE</c> lines, one per variable (undoes <see cref="AcpDefinitions.ParseEnvironment"/>).</summary>
+    private static string FormatEnvironment(IReadOnlyDictionary<string, string?> environment) =>
+        string.Join(Environment.NewLine, environment.Select(static pair => pair.Key + "=" + (pair.Value ?? string.Empty)));
+
     /// <summary>Detaches the language subscription; the window calls this on every close, saved or not.</summary>
     public void Dispose() => Loc.Instance.LanguageChanged -= OnLanguageChanged;
 
@@ -600,6 +755,8 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
 
         OnPropertyChanged(nameof(NameError));
         OnPropertyChanged(nameof(HasNameError));
+        OnPropertyChanged(nameof(AcpCommandError));
+        OnPropertyChanged(nameof(HasAcpCommandError));
         OnPropertyChanged(nameof(BaseUrlError));
         OnPropertyChanged(nameof(HasBaseUrlError));
         OnPropertyChanged(nameof(KeyError));
@@ -655,8 +812,9 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
 
     /// <summary>
     /// Runs the connection test against the typed values: <c>GET /models</c> where the preset can list models, otherwise one
-    /// tiny turn (Anthropic-protocol vendors have no listing this app can rely on). A pass records the fetched models. A result
-    /// that arrives after the URL or the key changed, or after the dialog closed, is discarded.
+    /// tiny turn (Anthropic-protocol vendors have no listing this app can rely on); an ACP provider runs its probe session.
+    /// A pass records the fetched models. A result that arrives after the URL or the key changed, or after the dialog closed,
+    /// is discarded.
     /// </summary>
     private async Task TestAsync()
     {
@@ -676,6 +834,34 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
         Status = null;
         try
         {
+            if (isAcp)
+            {
+                // 「测试/刷新模型」 on an ACP provider: one probe session reads the agent's configOptions and closes; no
+                // model is probed one by one and no FORGE key is written (forge-app-settings R9).
+                var probed = await services.ProbeAcpDefinitionAsync(definition.Id, definition, token).ConfigureAwait(true);
+                if (version == inputVersion && !abandoned)
+                {
+                    if (probed.Ok)
+                    {
+                        testedModels = probed.Models;
+                        Status = ProviderStrings.ProvidersEditorAcpTestPassed(
+                            TextFormat.Number(probed.Models.Count),
+                            string.IsNullOrWhiteSpace(definition.Acp?.AgentVersion)
+                                ? ProviderStrings.ProvidersEditorAcpVersionUnknown
+                                : definition.Acp!.AgentVersion!);
+                        testState = ProviderTestState.Passed;
+                    }
+                    else
+                    {
+                        Error = probed.LoginRequired
+                            ? probed.Error + " " + ProviderStrings.ProvidersAcpLoginHint
+                            : probed.Error;
+                    }
+                }
+
+                return;
+            }
+
             var testReference = await WriteDraftKeyAsync(definition).ConfigureAwait(true);
             var transient = services.CreateTransient(definition with { SecretReference = testReference });
             if (preset.SupportsModelListing)

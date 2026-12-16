@@ -25,7 +25,8 @@ internal sealed class OutsideDirectoryGrants
         // An Antigravity action is another agent's tool call, and the places it names do not bound what it does: one command
         // can write anywhere it likes. A directory allowed here would then answer every later action in it without a card, so
         // these cards keep asking and never hand out a grant (see the channel's scope judgement for why the boundary still holds).
-        if (request.ToolName == ExternalAgentToolNames.Antigravity)
+        // The same holds for every provider-owned call (an ACP agent's own action): forge-acp R6 says it never gets a grant.
+        if (request.ToolName == ExternalAgentToolNames.Antigravity || request.Source == ToolCallSource.ProviderOwned)
         {
             return null;
         }

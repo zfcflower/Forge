@@ -551,6 +551,9 @@ public sealed partial class SqliteSessionStore
                     await demote.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
                 }
 
+                // The demoted row is archived: its ACP continuation ends with it (forge-acp R4 / forge-core-storage R5).
+                await InvalidateProviderSessionAsync(connection, transaction, parentId).ConfigureAwait(false);
+
                 await using (var adopt = Command(
                     connection,
                     transaction,
@@ -594,13 +597,24 @@ public sealed partial class SqliteSessionStore
 
     private static async Task<int> SoftDeleteTreeAsync(SqliteConnection connection, SqliteTransaction transaction, string idsJson)
     {
-        await using var command = Command(
+        int changed;
+        await using (var command = Command(
             connection,
             transaction,
-            TreeCte + "\nUPDATE sessions SET status = 'Deleted', deleted_at = $at WHERE id IN (SELECT id FROM tree) AND status <> 'Deleted'");
-        command.Parameters.AddWithValue("$ids", idsJson);
-        command.Parameters.AddWithValue("$at", StorageDb.FormatTimestamp(DateTimeOffset.UtcNow));
-        return await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            TreeCte + "\nUPDATE sessions SET status = 'Deleted', deleted_at = $at WHERE id IN (SELECT id FROM tree) AND status <> 'Deleted'"))
+        {
+            command.Parameters.AddWithValue("$ids", idsJson);
+            command.Parameters.AddWithValue("$at", StorageDb.FormatTimestamp(DateTimeOffset.UtcNow));
+            changed = await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
+        // A deleted tree's ACP continuations end with it (forge-acp R4 / forge-core-storage R5).
+        await InvalidateProviderSessionsAsync(
+            connection,
+            transaction,
+            TreeCte + "\nDELETE FROM provider_sessions WHERE session_id IN (SELECT id FROM tree)",
+            command => command.Parameters.AddWithValue("$ids", idsJson)).ConfigureAwait(false);
+        return changed;
     }
 
     /// <summary>Deletes every row of the purged sessions from one table keyed by <c>session_id</c>.</summary>
@@ -704,7 +718,11 @@ public sealed partial class SqliteSessionStore
             command.Parameters.AddWithValue("$at", StorageDb.FormatTimestamp(DateTimeOffset.UtcNow));
             try
             {
-                return await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
+                var changed = await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
+                // Archiving or restoring a session ends its ACP agent conversation: the next turn starts a fresh agent session
+                // (forge-acp R4 / forge-core-storage R5). A status that did not change on a missing row writes nothing.
+                await InvalidateProviderSessionAsync(connection, transaction, sessionId).ConfigureAwait(false);
+                return changed;
             }
             catch (SqliteException exception) when (IsOccupancyViolation(exception))
             {
@@ -728,6 +746,18 @@ public sealed partial class SqliteSessionStore
     private static async Task AdoptPriorRootsAsync(SqliteConnection connection, SqliteTransaction transaction, string key, string rootId)
     {
         var prior = "id FROM sessions WHERE occupancy_key = $key AND parent_session_id IS NULL AND id <> $root AND status IN ('Archived', 'Deleted')";
+
+        // Every demoted prior root is archived: its ACP continuation ends with it (forge-acp R4 / forge-core-storage R5).
+        await InvalidateProviderSessionsAsync(
+            connection,
+            transaction,
+            $"DELETE FROM provider_sessions WHERE session_id IN (SELECT {prior})",
+            command =>
+            {
+                command.Parameters.AddWithValue("$root", rootId);
+                command.Parameters.AddWithValue("$key", key);
+            }).ConfigureAwait(false);
+
         await using (var agents = Command(
             connection,
             transaction,
@@ -797,6 +827,9 @@ public sealed partial class SqliteSessionStore
                     throw new SessionNotActiveException(oldSessionId);
                 }
             }
+
+            // The archived session's ACP continuation goes with it (forge-acp R4 / forge-core-storage R5).
+            await InvalidateProviderSessionAsync(connection, transaction, oldSessionId).ConfigureAwait(false);
 
             SessionInfo taker;
             if (resumeSessionId is not null)
@@ -1010,12 +1043,16 @@ public sealed partial class SqliteSessionStore
                     }
 
                     // Nothing runs under it any more: the root is archived on its own, exactly like a plain archive.
-                    await using var alone = Command(
+                    await using (var alone = Command(
                         connection,
                         transaction,
-                        "UPDATE sessions SET status = 'Archived' WHERE id = $root AND status = 'Active'");
-                    alone.Parameters.AddWithValue("$root", rootSessionId);
-                    await alone.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+                        "UPDATE sessions SET status = 'Archived' WHERE id = $root AND status = 'Active'"))
+                    {
+                        alone.Parameters.AddWithValue("$root", rootSessionId);
+                        await alone.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
+
+                    await InvalidateProviderSessionAsync(connection, transaction, rootSessionId).ConfigureAwait(false);
                     return null;
                 }
 
@@ -1036,6 +1073,9 @@ public sealed partial class SqliteSessionStore
                     throw new SessionNotActiveException(rootSessionId);
                 }
             }
+
+            // The demoted root is archived: its ACP continuation ends with it (forge-acp R4 / forge-core-storage R5).
+            await InvalidateProviderSessionAsync(connection, transaction, rootSessionId).ConfigureAwait(false);
 
             // 2. Promote the successor: no parent, no child driver; its status is already Active.
             await using (var promote = Command(
@@ -1167,6 +1207,12 @@ public sealed partial class SqliteSessionStore
                 }
             }
 
+            // The ACP continuation state arrives with the v24 step; a database at an older version has no table yet.
+            if (await TableExistsAsync(connection, transaction, "provider_sessions").ConfigureAwait(false))
+            {
+                await DeleteSessionRowsAsync(connection, transaction, "provider_sessions", json).ConfigureAwait(false);
+            }
+
             await using (var sessions = Command(connection, transaction, "DELETE FROM sessions WHERE id IN (SELECT value FROM json_each($ids))"))
             {
                 sessions.Parameters.AddWithValue("$ids", json);
@@ -1244,13 +1290,19 @@ public sealed partial class SqliteSessionStore
 
         protected override async ValueTask<int> ExecuteAsync(SqliteConnection connection, SqliteTransaction transaction, SeqAllocator sequences)
         {
+            // A branch rename is a different branch: the ACP continuations of the sessions it renames are invalidated with
+            // it (forge-acp R4 / forge-core-storage R5). The old branch is invalidated before its rows move, so
+            // continuations of other branches in the same worktree keep theirs.
+            await InvalidateBranchProviderSessionsAsync(connection, transaction, projectId, key, oldBranch).ConfigureAwait(false);
+
             int changed;
             await using (var branch = Command(
                 connection,
                 transaction,
-                "UPDATE sessions SET branch = $new WHERE project_id = $project AND occupancy_key = $key AND branch IS NOT $new"))
+                "UPDATE sessions SET branch = $new WHERE project_id = $project AND occupancy_key = $key AND branch = $old"))
             {
                 branch.Parameters.AddWithValue("$new", newBranch);
+                branch.Parameters.AddWithValue("$old", oldBranch);
                 branch.Parameters.AddWithValue("$project", projectId);
                 branch.Parameters.AddWithValue("$key", key);
                 changed = await branch.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
@@ -1263,7 +1315,9 @@ public sealed partial class SqliteSessionStore
             forks.Parameters.AddWithValue("$new", newBranch);
             forks.Parameters.AddWithValue("$old", oldBranch);
             forks.Parameters.AddWithValue("$project", projectId);
-            return changed + await forks.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            var renamed = await forks.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+
+            return changed + renamed;
         }
     }
 

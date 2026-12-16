@@ -17,11 +17,14 @@ internal enum ProviderStatusKind
     /// <summary>Will authenticate with an API key, but no key is present.</summary>
     NeedsKey,
 
-    /// <summary>Uses a sign-in (Claude subscription, GitHub Copilot, Kimi For Coding, xAI, Meta or ChatGPT) that has not happened yet.</summary>
+    /// <summary>Uses a sign-in (GitHub Copilot, Kimi For Coding, xAI, Meta or ChatGPT) that has not happened yet.</summary>
     NeedsSignIn,
 
     /// <summary>Configured, but something is wrong (no URL, an unreadable credential file).</summary>
     Error,
+
+    /// <summary>An ACP provider that is installed but has not been probed yet: no model list exists until 「测试/刷新模型」 runs.</summary>
+    Unprobed,
 }
 
 internal sealed record ProviderStatus(ProviderStatusKind Kind, LocText Detail)
@@ -33,6 +36,8 @@ internal sealed record ProviderStatus(ProviderStatusKind Kind, LocText Detail)
     public static ProviderStatus NeedsSignIn(LocText detail) => new(ProviderStatusKind.NeedsSignIn, detail);
 
     public static ProviderStatus Error(LocText detail) => new(ProviderStatusKind.Error, detail);
+
+    public static ProviderStatus Unprobed(LocText detail) => new(ProviderStatusKind.Unprobed, detail);
 }
 
 /// <summary>
@@ -232,7 +237,7 @@ internal sealed class ConnectedProvider
     private readonly ProviderCredentials credentials;
     private readonly ModelCatalogStore? modelCatalog;
     private readonly ModelMetadataMemo? memo;
-    private readonly ClaudeWire? wire;
+    private readonly AcpModelSurface? acpSurface;
 
     public ConnectedProvider(
         ProviderDefinition definition,
@@ -241,7 +246,7 @@ internal sealed class ConnectedProvider
         ProviderCredentials credentials,
         ModelCatalogStore? modelCatalog = null,
         ModelMetadataMemo? memo = null,
-        ClaudeWire? wire = null)
+        AcpModelSurface? acpSurface = null)
     {
         ArgumentNullException.ThrowIfNull(definition);
         Definition = definition;
@@ -250,7 +255,7 @@ internal sealed class ConnectedProvider
         this.credentials = credentials;
         this.modelCatalog = modelCatalog;
         this.memo = memo;
-        this.wire = wire;
+        this.acpSurface = acpSurface;
     }
 
     public ProviderDefinition Definition { get; }
@@ -265,11 +270,23 @@ internal sealed class ConnectedProvider
 
     public ProviderCredentialKind CredentialKind => Definition.CredentialKind;
 
-    /// <summary>The models the menu offers: what the provider was configured with, or what its last refresh returned.</summary>
+    /// <summary>The models the menu offers: what the provider was configured with, or what its last refresh returned.
+    /// An ACP provider's list is what its last probe read from the session's <c>configOptions</c> (never a static table).</summary>
     public IReadOnlyList<string> Models
     {
         get
         {
+            if (Definition.Protocol == ProviderProtocol.Acp)
+            {
+                var probed = acpSurface?.ModelsOf(Id);
+                if (probed is { Count: > 0 })
+                {
+                    return probed;
+                }
+
+                return Definition.Models;
+            }
+
             var discovered = cache.ModelsOf(Id);
             return discovered is { Count: > 0 } ? discovered : Definition.Models;
         }
@@ -311,6 +328,15 @@ internal sealed class ConnectedProvider
     {
         get
         {
+            // An ACP provider has no FORGE credential and no URL: its state is whether it has been probed (a model list read
+            // from the agent's own configOptions) - 「已安装，未探测」 until then (forge-app-settings R7).
+            if (Definition.Protocol == ProviderProtocol.Acp)
+            {
+                return Models.Count > 0
+                    ? ProviderStatus.Ready(ProviderStrings.ProvidersStatusAcpText(Models.Count))
+                    : ProviderStatus.Unprobed(ProviderStrings.ProvidersStatusAcpUnprobedText());
+            }
+
             if (string.IsNullOrWhiteSpace(Definition.BaseUrl))
             {
                 return ProviderStatus.Error(ProviderStrings.ProvidersStatusNoBaseUrlText());
@@ -325,9 +351,6 @@ internal sealed class ConnectedProvider
                     : ProviderStatus.NeedsKey(string.IsNullOrWhiteSpace(Definition.EnvironmentVariable)
                         ? ProviderStrings.ProvidersStatusNeedsKeyText()
                         : ProviderStrings.ProvidersStatusNeedsKeyVariableText(Definition.EnvironmentVariable!)),
-                ProviderCredentialKind.ClaudeSubscription => credentials.HasClaudeLogin()
-                    ? ProviderStatus.Ready(ProviderCredentials.ClaudeLoginSummary())
-                    : ProviderStatus.NeedsSignIn(ProviderStrings.ProvidersStatusClaudeSignInText()),
                 ProviderCredentialKind.GitHubCopilot => credentials.HasCopilotLogin(Id)
                     ? ProviderStatus.Ready(ProviderStrings.ProvidersStatusCopilotText())
                     : ProviderStatus.NeedsSignIn(ProviderStrings.ProvidersStatusCopilotSignInText()),
@@ -407,11 +430,24 @@ internal sealed class ConnectedProvider
     /// </summary>
     public IReadOnlyList<ThinkingEffort> ThinkingStepsFor(string? modelId)
     {
+        // An ACP provider's steps are what the agent's own configOptions offer for this model (forge-app-settings R9): the
+        // static table and the fetched catalogue describe HTTP models and never answer here. Off alone when the agent
+        // reports no thinking option; a value outside the enum is kept out of the list (and remembered for the reason shown).
+        if (Definition.Protocol == ProviderProtocol.Acp)
+        {
+            return acpSurface?.ThinkingStepsFor(Id, modelId) ?? [ThinkingEffort.Off];
+        }
+
         var known = ThinkingLevels.For(modelId);
         return known.Count > 1
             ? known
             : modelCatalog?.ReasoningStepsFor(Definition.PresetId, Definition.Id, Definition.DisplayName, modelId) ?? known;
     }
+
+    /// <summary>The config values an ACP agent offered for this model that the seven-step enum cannot express, so the UI can
+    /// say why they are not selectable; empty for every other provider or a model with none.</summary>
+    public IReadOnlyList<string> UnmappedThinkingValues(string? modelId) =>
+        Definition.Protocol == ProviderProtocol.Acp ? acpSurface?.UnmappedFor(Id, modelId) ?? [] : [];
 
     /// <summary>
     /// Builds the provider for one turn. A key provider is built immediately; a sign-in provider is built behind a
@@ -421,6 +457,13 @@ internal sealed class ConnectedProvider
     public IChatProvider CreateProvider(HttpClient http)
     {
         ArgumentNullException.ThrowIfNull(http);
+        if (Definition.Protocol == ProviderProtocol.Acp)
+        {
+            // A loop-owning provider is built by the session that owns its channel (SessionRuntime's Providers closure), never
+            // from the catalogue: the channel holds the child process and the agent session, which are per-session state.
+            return Missing(ProviderStrings.ProvidersStatusAcpNoChannelText());
+        }
+
         switch (Definition.CredentialKind)
         {
             case ProviderCredentialKind.ApiKey:
@@ -429,7 +472,6 @@ internal sealed class ConnectedProvider
                     ? Build(key)
                     : Missing(ProviderStrings.ProvidersStatusNeedsKeyText());
 
-            case ProviderCredentialKind.ClaudeSubscription:
             case ProviderCredentialKind.GitHubCopilot:
             case ProviderCredentialKind.KimiCode:
             case ProviderCredentialKind.XAiSubscription:
@@ -440,8 +482,8 @@ internal sealed class ConnectedProvider
                     Definition.CredentialKind,
                     Definition.BaseUrl,
                     credentials,
-                    (key, baseUrl, style, preamble, extraHeaders) => ChatProviderPipeline.Build(
-                        ProviderFactory.Create(BuildConfig(key, baseUrl, style, preamble, extraHeaders), http, Options),
+                    (key, baseUrl, style, extraHeaders) => ChatProviderPipeline.Build(
+                        ProviderFactory.Create(BuildConfig(key, baseUrl, style, extraHeaders), http, Options),
                         new RetryMiddleware(ProviderRateLimiter.Shared)));
 
             default:
@@ -450,7 +492,7 @@ internal sealed class ConnectedProvider
 
         IChatProvider Build(string apiKey) => ChatProviderPipeline.Build(
             ProviderFactory.Create(
-                BuildConfig(apiKey, Definition.BaseUrl, ProviderAuthStyle.Default, preamble: null),
+                BuildConfig(apiKey, Definition.BaseUrl, ProviderAuthStyle.Default),
                 http,
                 Options),
             new RetryMiddleware(ProviderRateLimiter.Shared));
@@ -486,7 +528,6 @@ internal sealed class ConnectedProvider
         string apiKey,
         string baseUrl,
         ProviderAuthStyle style,
-        string? preamble,
         IReadOnlyDictionary<string, string>? credentialHeaders = null)
     {
         Dictionary<string, string>? headers = null;
@@ -494,9 +535,6 @@ internal sealed class ConnectedProvider
         {
             headers = new Dictionary<string, string>(Definition.Headers, StringComparer.OrdinalIgnoreCase);
         }
-
-        // Only a subscription request has a client identity to claim; an API key speaks as itself.
-        var claimedWire = Definition.CredentialKind == ProviderCredentialKind.ClaudeSubscription ? wire : null;
 
         // Headers that come with the credential itself: a ChatGPT plan has to be named on every request, and the caller that
         // resolved the token is the only one that knows the account id.
@@ -534,10 +572,6 @@ internal sealed class ConnectedProvider
             apiKey,
             headers,
             style,
-            // With the claim on, the preamble is the official client's sentence rather than the older interactive one: the
-            // identity block is part of what the request claims, so a caller may not supply a different string.
-            claimedWire is null ? preamble : AnthropicWire.Identity,
-            claimedWire,
             Definition.Google);
     }
 
@@ -563,7 +597,14 @@ internal sealed record ProviderCatalogOptions(
     string? ModelCatalogSourceUrl = null,
     ModelCatalogStore? ModelCatalog = null,
     ModelMetadataMemo? Memo = null,
-    ClaudeWire? Wire = null);
+    List<RemovedProviderNotice>? Removed = null);
+
+/// <summary>
+/// A stored provider entry the app no longer connects: today the removed Claude direct-disguise credential
+/// (<c>auth.kind = "claude-subscription"</c>). The settings page lists it as removed and points at the ACP Claude Code
+/// entry; the next save drops it from the file (forge-app-settings R10).
+/// </summary>
+internal sealed record RemovedProviderNotice(string Id, string Name);
 
 /// <summary>
 /// Every connected provider plus the default one. Immutable: editing the list produces a new catalogue, which the
@@ -574,7 +615,6 @@ internal sealed class ProviderCatalog
 {
     private readonly ProviderModelCache cache;
     private readonly ModelCatalogStore? modelCatalog;
-    private readonly bool claimsOfficialIdentity;
 
     private ProviderCatalog(
         IReadOnlyList<ConnectedProvider> providers,
@@ -588,15 +628,18 @@ internal sealed class ProviderCatalog
         StatusText = status;
         this.cache = cache;
         modelCatalog = options?.ModelCatalog;
-        // The claim is a property of a request to a subscription provider: with none connected nothing claims the official
-        // identity, so the prompt must not behave as if something did (an API-key-only setup keeps its own name).
-        claimsOfficialIdentity = options?.Wire is not null
-            && providers.Any(provider => provider.Definition.CredentialKind == ProviderCredentialKind.ClaudeSubscription);
+        RemovedProviders = options?.Removed is { Count: > 0 } removed ? [.. removed] : [];
         DefaultContextWindow = options?.DefaultContextWindow ?? ContextWindowDefault.Empty;
         ModelCatalogSourceUrl = string.IsNullOrWhiteSpace(options?.ModelCatalogSourceUrl)
             ? ModelCatalogFetcher.DefaultSourceUrl
             : options.ModelCatalogSourceUrl!.Trim();
     }
+
+    /// <summary>
+    /// Stored provider entries the app no longer connects (the removed Claude direct disguise). The settings page lists each
+    /// as removed and points at the ACP Claude Code entry; the next save drops them from the file (forge-app-settings R10).
+    /// </summary>
+    public IReadOnlyList<RemovedProviderNotice> RemovedProviders { get; }
 
     /// <summary>The connected providers in stored order.</summary>
     public IReadOnlyList<ConnectedProvider> Providers { get; }
@@ -626,12 +669,6 @@ internal sealed class ProviderCatalog
 
     /// <summary>The fetched catalog layer (null when no catalogue is built).</summary>
     public ModelCatalogStore? ModelCatalog => modelCatalog;
-
-    /// <summary>
-    /// Whether a subscription request claims the official client's identity. The prompt follows it: a request that claims to be
-    /// Claude must not then introduce itself by another name, and a request that claims nothing has no reason to hide it.
-    /// </summary>
-    public bool ClaimsOfficialIdentity => claimsOfficialIdentity;
 
     /// <summary>
     /// The context window every model uses when it has no per-model override, or <see cref="ContextWindowDefault.Empty"/> to
@@ -675,12 +712,14 @@ internal sealed class ProviderCatalog
                 sharedCredentials,
                 options?.ModelCatalog,
                 options?.Memo,
-                options?.Wire));
+                AcpModelSurface.Shared));
         }
 
-        var defaultProvider = providers.FirstOrDefault(provider =>
-                                  string.Equals(provider.Id, defaultId, StringComparison.Ordinal)) ??
-                              providers.FirstOrDefault();
+        // An installed-but-unprobed ACP provider has no model list yet, so it is never the provider a new session starts on
+        // (forge-app-settings R7/R8): a default that names one falls back to the first usable provider.
+        var defaultProvider =
+            providers.FirstOrDefault(provider => string.Equals(provider.Id, defaultId, StringComparison.Ordinal) && !provider.Definition.IsUnprobed) ??
+            providers.FirstOrDefault(provider => !provider.Definition.IsUnprobed);
         var status = defaultProvider is null
             ? ProviderStrings.ProvidersStoreSectionMissingText()
             : ProviderStrings.ProvidersStoreReadyText(defaultProvider.DisplayName + " · " + defaultProvider.DefaultModel);
@@ -706,8 +745,19 @@ internal sealed class ProviderCatalog
         return null;
     }
 
-    /// <summary>The default model settings (provider + model + effort), or an empty model when nothing is configured.</summary>
-    public ModelSettings DefaultModelSettings => Default?.Definition.DefaultModelSettings ?? new ModelSettings(string.Empty);
+    /// <summary>
+    /// The default model settings (provider + model + effort), or an empty model when nothing is configured. Never an ACP
+    /// provider: its model list is empty until probed and it only runs inside a root session's channel, so no default
+    /// resolution (automation, sub-agent fallback) may land on it (forge-app-settings R7/R8).
+    /// </summary>
+    public ModelSettings DefaultModelSettings
+    {
+        get
+        {
+            var chosen = Providers.FirstOrDefault(static provider => !provider.Definition.IsAcp);
+            return chosen is null ? new ModelSettings(string.Empty) : chosen.Definition.DefaultModelSettings;
+        }
+    }
 
     /// <summary>
     /// Metadata for a model in the context of the provider that serves it. The session readout knows both, so the same
@@ -825,6 +875,15 @@ internal sealed class ProviderCatalog
         }
 
         return provider?.CreateProvider(http) ?? MissingCredentialProviderForNoProvider();
+    }
+
+    /// <summary>The shared root-only predicate for ACP providers (forge-app-settings R8): consulted by the model picker outside a
+    /// root session and by every non-root resolution point (<c>AgentDefaultsStore</c>, <c>SpawnModelResolver</c>, <c>ModelsTool</c>,
+    /// automation settings).</summary>
+    public bool SelectableOutsideRoot(string? providerId)
+    {
+        var provider = Find(providerId) ?? Default;
+        return provider is not null && !provider.Definition.IsAcp;
     }
 
     private static IChatProvider MissingCredentialProviderForNoProvider() =>

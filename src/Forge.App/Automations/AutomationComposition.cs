@@ -114,7 +114,8 @@ internal static class AutomationComposition
         AutomationService service,
         IProjectRegistry projects,
         ISessionCatalog catalog,
-        AutomationUiBridge bridge) =>
+        AutomationUiBridge bridge,
+        Func<string?, bool> selectableOutsideRoot) =>
         new(
             SettingsSectionIds.Automations,
             AutomationSettingsStrings.Keys.AutomationsSettingsSectionTitle,
@@ -128,7 +129,8 @@ internal static class AutomationComposition
                 id => bridge.OpenSession?.Invoke(id),
                 editor => ActiveWindow() is { } owner ? AutomationEditorWindow.ShowAsync(owner, editor) : Task.FromResult(false),
                 action => Avalonia.Threading.Dispatcher.UIThread.Post(action),
-                name => bridge.Confirm?.Invoke(name) ?? Task.FromResult(true)),
+                name => bridge.Confirm?.Invoke(name) ?? Task.FromResult(true),
+                selectableOutsideRoot),
             SettingsGroups.Agent,
             "IconBolt");
 

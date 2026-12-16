@@ -1,19 +1,25 @@
 using System.Text.Json;
-using Forge.Abstractions;
 
-namespace Forge.IO.Tools;
+namespace Forge.Abstractions;
 
 /// <summary>
 /// The workspace boundary of one file or shell call, answered from its arguments alone: an argument that can only mean something
 /// outside the workspace (an absolute path outside it, a home path, a <c>..</c> that escapes) makes the whole call an outside
 /// call, so the approval policy asks the user once. Nothing here touches the disk - a plain relative path is inside, and a link
 /// inside the workspace that points outside is left to the tool's own containment check.
+/// <para>Shared vocabulary: the file and shell tools (<c>Forge.IO</c>) and the ACP provider's permission bridge judge an outside
+/// boundary with this one implementation, so the two paths can never drift apart into different answers.</para>
 /// </summary>
-internal static class CallScope
+public static class CallScope
 {
+    /// <summary>What makes an argument a pattern rather than a path.</summary>
+    private static readonly char[] Wildcards = ['*', '?', '[', '{'];
+
     /// <summary>The scope of a call from the path arguments it names (<c>path</c>, <c>from</c>, <c>to</c>, …).</summary>
-    internal static ToolCallScope Of(string workingDirectory, ToolCall call, params string[] pathNames)
+    public static ToolCallScope Of(string workingDirectory, ToolCall call, params string[] pathNames)
     {
+        ArgumentNullException.ThrowIfNull(call);
+        ArgumentNullException.ThrowIfNull(pathNames);
         var values = Values(call.ArgumentsJson, pathNames);
         return values is null ? ToolCallScope.OutsideWorkspace : Of(workingDirectory, values);
     }
@@ -23,15 +29,16 @@ internal static class CallScope
     /// way the file tools expand it, so the judgement is the real home directory rather than a keyword; a form the tools refuse
     /// (<c>~user</c>, or no home directory) is left to the tool - the call cannot do anything, so there is nothing to approve.
     /// </summary>
-    internal static ToolCallScope Of(string workingDirectory, IEnumerable<string> values) =>
+    public static ToolCallScope Of(string workingDirectory, IEnumerable<string> values) =>
         Judge(workingDirectory, values, expandHome: true);
 
     /// <summary>
     /// The scope of one <c>shell</c> call: its work directory plus every piece of the command line that can stand alone as a path.
     /// Unlike the file tools, a shell does expand <c>~</c>, so a home path is an outside path here.
     /// </summary>
-    internal static ToolCallScope OfCommand(string workingDirectory, ToolCall call)
+    public static ToolCallScope OfCommand(string workingDirectory, ToolCall call)
     {
+        ArgumentNullException.ThrowIfNull(call);
         JsonDocument document;
         try
         {
@@ -87,9 +94,9 @@ internal static class CallScope
             {
                 try
                 {
-                    candidate = WorkspacePath.ExpandHome(value);
+                    candidate = HomePath.Expand(value);
                 }
-                catch (WorkspacePathException)
+                catch (ArgumentException)
                 {
                     // The tool answers with the error; a card would ask the user to approve a call that cannot run.
                     continue;
@@ -153,7 +160,7 @@ internal static class CallScope
             case JsonValueKind.String:
                 if (value.GetString() is { } text)
                 {
-                    into.Add(PathPatterns.LiteralPrefix(text));
+                    into.Add(LiteralPrefix(text));
                 }
 
                 break;
@@ -162,11 +169,32 @@ internal static class CallScope
                 {
                     if (item.ValueKind == JsonValueKind.String && item.GetString() is { } element)
                     {
-                        into.Add(PathPatterns.LiteralPrefix(element));
+                        into.Add(LiteralPrefix(element));
                     }
                 }
 
                 break;
         }
+    }
+
+    /// <summary>
+    /// The literal part a pattern starts from: the text before its first wildcard, cut back to the last separator
+    /// (<c>src/**/*.cs</c> → <c>src</c>); empty when the pattern starts at the workspace root.
+    /// </summary>
+    private static string LiteralPrefix(string pattern)
+    {
+        var wildcard = pattern.AsSpan().IndexOfAny(Wildcards);
+        if (wildcard < 0)
+        {
+            return pattern;
+        }
+
+        if (wildcard == 0)
+        {
+            return string.Empty;
+        }
+
+        var separator = pattern.LastIndexOfAny(['/', '\\'], wildcard - 1);
+        return separator < 0 ? pattern[..wildcard] : pattern[..separator];
     }
 }

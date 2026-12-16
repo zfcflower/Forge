@@ -633,12 +633,6 @@ internal sealed class AppComposition : IAsyncDisposable
             throw;
         }
 
-        if (providers.Catalog.ClaimsOfficialIdentity)
-        {
-            // Warm the local CLI probe in the background so the first subscription turn does not stall on process start.
-            ClaudeCliProbe.WarmUp();
-        }
-
         // The catalog refresh is one service with three callers (the daily automation, the startup check, the settings
         // button); it needs the provider list it also refreshes, so it is built here rather than inside automations.
         var modelCatalogRefresh = new ModelCatalogRefreshService(providers, metadataHttpClient);
@@ -744,12 +738,14 @@ internal sealed class AppComposition : IAsyncDisposable
         // host is built; the conversation's process starts on the first delegation.
         var antigravity = AntigravityServices.Create(ReadInformationalVersion(), preferences);
         runtimeServices.Antigravity = antigravity;
+        runtimeServices.ClientVersion = ReadInformationalVersion();
+        // The ACP continuation table lives in the same forge.db the session store owns (forge-core-storage R5).
+        runtimeServices.ProviderSessions = sessions;
         runtimeServices.PromptTemplates = promptTemplates;
         runtimeServices.AgentDefaults = agentId => agentDefaults.Resolve(agentId, providers.Catalog);
         runtimeServices.Providers = () => providers.Catalog;
         runtimeServices.IsModelHidden = model => preferences.Current.IsModelHidden(model);
         runtimeServices.SpawnModels = new SpawnModelResolver(() => providers.Catalog).Resolve;
-        runtimeServices.ClaimsOfficialIdentity = () => providers.Catalog.ClaimsOfficialIdentity;
         runtimeServices.ReviewTools = reviewTools;
         runtimeServices.Projects = projects;
         runtimeServices.SubAgentCheckpoint = checkpoints;
@@ -1016,7 +1012,7 @@ internal sealed class AppComposition : IAsyncDisposable
             promptTemplates,
             idleArchive: () => IdleArchiveSettings.From(preferences.Current));
         composition.Automations = automations;
-        settings.Add(AutomationComposition.Section(automations, projects, sessions, composition.AutomationUi));
+        settings.Add(AutomationComposition.Section(automations, projects, sessions, composition.AutomationUi, id => providers.Catalog.SelectableOutsideRoot(id)));
 
         // The three instrument sections: the click target of each counter in the session strip. They read the composition
         // lazily (on the settings page opening), so they are registered here, still inside the composition root, once the

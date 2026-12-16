@@ -29,6 +29,9 @@
     <Style Selector="Ellipse.provider-state.error">
       <Setter Property="Fill" Value="{DynamicResource StatusErrorBrush}" />
     </Style>
+    <Style Selector="Ellipse.provider-state.unprobed">
+      <Setter Property="Fill" Value="{DynamicResource StatusWarningBrush}" />
+    </Style>
   </UserControl.Styles>
 
   <StackPanel Spacing="14">
@@ -138,6 +141,7 @@
                        Classes.warning="{Binding NeedsKey}"
                        Classes.signin="{Binding NeedsSignIn}"
                        Classes.error="{Binding HasError}"
+                       Classes.unprobed="{Binding IsUnprobed}"
                        ToolTip.Tip="{Binding StatusTooltip}"
                        VerticalAlignment="Center" />
 
@@ -188,10 +192,40 @@
                TextWrapping="Wrap"
                Text="{Binding Problem}" />
 
+    <!-- Entries the app no longer connects (the removed Claude direct disguise): listed apart, explained, dropped on save. -->
+    <StackPanel Spacing="4"
+                IsVisible="{Binding HasRemovedRows}"
+                AutomationProperties.AutomationId="providers-removed">
+      <TextBlock Classes="h2" Text="{Binding RemovedTitle}" />
+      <ItemsControl ItemsSource="{Binding RemovedRows}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="settings:RemovedProviderRowViewModel">
+            <Border Classes="provider-row">
+              <StackPanel Spacing="2">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                  <Border Background="{DynamicResource SurfaceHoverBrush}"
+                          CornerRadius="4"
+                          Padding="6,1">
+                    <TextBlock Text="{Binding Badge}"
+                               FontSize="{DynamicResource FontSizeXs}"
+                               Foreground="{DynamicResource StatusWarningBrush}" />
+                  </Border>
+                </StackPanel>
+                <TextBlock Classes="caption"
+                           TextWrapping="Wrap"
+                           Text="{Binding Hint}" />
+              </StackPanel>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
+
     <!-- 2. Custom: any OpenAI-compatible server, typed by hand. -->
     <Border Classes="divider" Margin="0,6" />
 
-    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
       <StackPanel Spacing="4" VerticalAlignment="Center">
         <TextBlock Classes="h2" Text="{Binding CustomTitle}" />
         <TextBlock Classes="caption"
@@ -199,6 +233,12 @@
                    TextWrapping="Wrap" />
       </StackPanel>
       <Button Grid.Column="1"
+              Classes="ghost"
+              Click="OnAcpClick"
+              VerticalAlignment="Center"
+              Content="{Binding AcpText}"
+              AutomationProperties.AutomationId="providers-add-acp" />
+      <Button Grid.Column="2"
               Classes="primary"
               Click="OnAddClick"
               VerticalAlignment="Center"
