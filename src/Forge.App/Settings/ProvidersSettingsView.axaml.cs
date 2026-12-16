@@ -22,6 +22,17 @@ internal sealed partial class ProvidersSettingsView : UserControl
     /// <summary>The custom entry: any OpenAI-compatible server, so it starts with no URL and no vendor's key variable.</summary>
     private void OnAddClick(object? sender, RoutedEventArgs e) => _ = OpenEditorAsync(definition: null, ProviderPresets.Custom);
 
+    /// <summary>The ACP catalog: registry install/update, a hand-filled command form and 「测试/刷新模型」.</summary>
+    private async void OnAcpClick(object? sender, RoutedEventArgs e)
+    {
+        if (Model is not { } page || TopLevel.GetTopLevel(this) is not Window owner)
+        {
+            return;
+        }
+
+        await new AcpCatalogWindow(page).ShowDialog(owner);
+    }
+
     /// <summary>A built-in vendor's "API 密钥" button: the same dialog, starting on that vendor's preset.</summary>
     private void OnApiKeyClick(object? sender, RoutedEventArgs e)
     {
