@@ -2,7 +2,7 @@
 id: forge-acp
 type: module-design
 title: Forge.Acp
-status: draft
+status: active
 parent: forge-architecture
 depends-on:
   - forge-architecture
@@ -24,14 +24,14 @@ references:
 
 - **R1** 只依赖 BCL 与 `Forge.Abstractions`；不含 UI、安装器、模型目录与存储。(manual)
 - **R2** 一个 Forge 会话一个 agent 子进程与一个 ACP 会话：惰性启动、`session/prompt` 串行、随会话释放；提示词重载不重启；同一供应商同一时刻只服务一个根会话。(manual)
-- **R3** 只有 `session/prompt` 真正结束才产出无工具调用段；结束无文本产占位段；工具调用由桥等待 agent 报告的结果，不查 FORGE 工具注册表。(manual)
-- **R4** 续接优先 `session/resume`，其次 `session/load`；`session/load` 应答前的重放更新全部丢弃；工作目录或分支变化即作废。(manual)
+- **R3** 只有 `session/prompt` 真正结束才产出无工具调用段；结束无文本产占位段；工具调用由桥等待 agent 报告的结果，不查 FORGE 工具注册表。
+- **R4** 续接优先 `session/resume`，其次 `session/load`；`session/load` 应答前的重放更新全部丢弃；工作目录或分支变化即作废。
 - **R5** 取消先 `session/cancel`，宽限后杀整棵进程树；用户根会话回合无墙钟上限；stdout 按行读且有单行上限，超限即连接失败。(manual)
-- **R6** 权限映射：副作用 `execute` 为 Execute、其余（含未知 kind）为 Write；范围 execute 看命令行片段、其余看 `locations`，读不出即域外；只用 agent 提供的选项，不记 `allow_always`，不给目录授予。(manual)
+- **R6** 权限映射：副作用 `execute` 为 Execute、其余（含未知 kind）为 Write；范围 execute 看命令行片段、其余看 `locations`，读不出即域外；只用 agent 提供的选项，不记 `allow_always`，不给目录授予。
 - **R7** 对话记录归 FORGE：段与工具结果落 Forge 消息；续接失败新开 agent 会话用 FORGE 转录的有界摘要回灌首条 prompt；不注入 FORGE 系统提示与工具定义。(manual)
-- **R8** 模型列表来自会话 `configOptions`；档位跟当前模型选项走，不逐模型探测；未知的模型元数据保持未知。(manual)
-- **R9** ACP 供应商只允许根会话选择：不进子 Agent 种类默认、自动化、`spawn_agent` 覆盖与 `models` 工具。(manual)
-- **R10** 目录里的 Claude Code（`claude-acp`）走 ACP 供应商：登录归 Claude Code 自己（FORGE 不读不改 `~/.claude`）；数据目录只对 `claude-acp` 注入 `CLAUDE_CONFIG_DIR`；权限模式保持默认，不暴露 `bypassPermissions`/`acceptEdits`；`CLAUDE_CODE_EXECUTABLE` 过旧报原因。(manual)
+- **R8** 模型列表来自会话 `configOptions`；档位跟当前模型选项走，不逐模型探测；未知的模型元数据保持未知。
+- **R9** ACP 供应商只允许根会话选择：不进子 Agent 种类默认、自动化、`spawn_agent` 覆盖与 `models` 工具。
+- **R10** 目录里的 Claude Code（`claude-acp`）走 ACP 供应商：登录归 Claude Code 自己（FORGE 不读不改 `~/.claude`）；数据目录只对 `claude-acp` 注入 `CLAUDE_CONFIG_DIR`；权限模式保持默认，不暴露 `bypassPermissions`/`acceptEdits`；`CLAUDE_CODE_EXECUTABLE` 过旧报原因。
 
 ## 边界
 

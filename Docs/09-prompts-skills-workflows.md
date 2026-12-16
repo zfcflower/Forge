@@ -6,7 +6,7 @@
 
 可覆盖的三层按文件作用域叠加（系统提示词 → 全局 Agent → 项目 Agent），`# Artifacts` 作为固定段插在系统层之后，角色层是内置或用户 Agent 的正文；完整顺序是 **系统 → Artifacts → 全局 Agent → 项目 Agent → 角色**。动态信息（时间、工作区状态）只作为请求末尾的一条临时 user 消息，不进历史与存储。
 
-- 系统层是可覆盖的槽位 `system`；`PromptComposer` 把 `PromptLayers.System` 当作完整系统层，空时回落 `BuiltInPrompts.System`。`System` 与 `SystemNamed` 共用同一段 `Rules`，只差首句。
+- 系统层是可覆盖的槽位 `system`；`PromptComposer` 把 `PromptLayers.System` 当作完整系统层，空时回落 `BuiltInPrompts.System`（只有一份文本，首句自称 Forge；无名身份变体随 Claude 直连伪装一并移除）。
 - **指令优先级写在系统层首条规则里**：用户当前请求（子 Agent 为所领任务，受 `AGENTS.md` 约束）> 项目 `AGENTS.md` > 全局 `AGENTS.md` > 内置规则、技能与工作流。编排块虽追加在 role 层末尾（位置靠后），声明上仍让位于前三者；单条消息的编排 chip 指令是用户请求的一部分。
 - **规范纪律是项目规则，不是全局规则**：`Rules` 不要求“先读 spec”——没建规范的项目不该被它约束；这组规则（读属主 spec、契约变就同步规范化节、spec 不写证据与故事）由技能 `writing-specs` 在项目落下第一份 spec 时写进 `<workspace>/AGENTS.md`，再经上一行那个优先级生效。
 - **`# Artifacts` 段不可覆盖**：`PromptComposer` 在系统层之后固定插入 `BuiltInPrompts.Artifacts`（产物写哪、路径即入口、**回答本身就是文档、长到聊天里读着吃力且持有写工具时落 `reports/`，图与短表留在回复里**、就地更新、只许删自己在 `_work/` 下建的文件、不写临时目录；`_work/<session-id>/` 才是“本次会话的临时文件”，随会话释放，要跨会话复用的东西留在 `_work/` 根本身，两级语义见 forge-io「每个会话有自己的临时目录」），因此替换 `system` 槽位只会换掉身份文本，不会悄悄丢掉产物契约。段内目录名由 `WorkspaceLayout` 常量插值，与 `WorkspaceSeed` 建出的目录同源；这段是固定字节，改它等于一次性清掉所有会话的前缀缓存。

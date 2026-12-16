@@ -1,4 +1,4 @@
-﻿---
+---
 id: forge-app-settings
 type: submodule-design
 title: Forge.App 组合与设置
@@ -16,11 +16,11 @@ parent: forge-app
 - **R3** 设置项在每次使用时现读,改完对下一次生效,不重建宿主。(manual)
 - **R4** 自动更新失败回滚到旧版本,不留下半个新版本。(manual)
 - **R5** 崩溃与未观察异常的记录带上异常本身(内层异常与栈),不只类型名。
-- **R6** ACP 目录/安装只在 App:registry 缓存 6 小时(失败用旧副本);二进制包流式下载并校验 sha256,解压/落盘复用 `PayloadFetcher`/`UpdatePackages.Extract`/`DependencyInstaller` 的防护、staging 与原子改名并写 marker;`npx`/`uvx` 只写命令;信任只防损坏,不防源被篡改。(manual)
-- **R7** ACP 供应商持久化进 `providers.items`(protocol `acp`、命令/参数/环境/数据目录/agent id+version),无 FORGE 密钥;未探测前显示「已安装,未探测」,不被任何默认模型解析选中。(manual)
-- **R8** ACP 供应商只允许根会话选择:一个共享谓词同时挡住子 Agent 种类默认、`spawn_agent` 覆盖、自动化、`models` 工具与非根会话的模型选择器。(manual)
-- **R9** ACP 模型与档位来自 agent 当前会话的 `configOptions`(不逐模型探测);`ThinkingStepsFor` 增加按供应商的模型选项来源,`Off` 不发送该选项,枚举外值不可选并写明原因。(manual)
-- **R10** Claude 直连伪装已移除:`claude-subscription` 条目不连接、在设置页标为已移除并指引改用 ACP 的 Claude Code,`claudeWire` 段保存时删掉;不读不改不删 `~/.claude`。(manual)
+- **R6** ACP 目录/安装只在 App:registry 缓存 6 小时(失败用旧副本);二进制包流式下载并校验 sha256,解压/落盘复用 `PayloadFetcher`/`UpdatePackages.Extract`/`DependencyInstaller` 的防护、staging 与原子改名并写 marker;`npx`/`uvx` 只写命令;信任只防损坏,不防源被篡改。
+- **R7** ACP 供应商持久化进 `providers.items`(protocol `acp`、命令/参数/环境/数据目录/agent id+version),无 FORGE 密钥;未探测前显示「已安装,未探测」,不被任何默认模型解析选中。
+- **R8** ACP 供应商只允许根会话选择:一个共享谓词同时挡住子 Agent 种类默认、`spawn_agent` 覆盖、自动化、`models` 工具与非根会话的模型选择器。
+- **R9** ACP 模型与档位来自 agent 当前会话的 `configOptions`(不逐模型探测);`ThinkingStepsFor` 增加按供应商的模型选项来源,`Off` 不发送该选项,枚举外值不可选并写明原因。
+- **R10** Claude 直连伪装已移除:`claude-subscription` 条目不连接、在设置页标为已移除并指引改用 ACP 的 Claude Code,`claudeWire` 段保存时删掉;不读不改不删 `~/.claude`。
 
 ## 组合根
 

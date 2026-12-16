@@ -11,15 +11,16 @@ using Forge.Core.Providers;
 namespace Forge.App.Providers;
 
 /// <summary>
-/// The sign-in credentials the app supports, and the one place that knows how to obtain them: the Claude subscription the
-/// user already has in the local CLI, the GitHub Copilot login (device code → user token → short-lived session token), the
-/// Kimi For Coding login and the xAI login (device code → access/refresh token bundle), the Meta subscription (device code →
-/// identity token → minted API key), the ChatGPT plan (device code → access/refresh token bundle that names its account) and
-/// the OpenRouter browser sign-in (PKCE → a long-lived API key). API keys are otherwise not here — they are read straight from
-/// the secret store or the environment — and the OpenRouter flow only is because it has to fetch one over the network; what it
-/// stores is an ordinary key, so every later request path is the plain key path.
-/// <para>Nothing in this class touches the network until a turn or an explicit sign-in asks it to; <see cref="HasClaudeLogin"/>,
-/// <see cref="HasCopilotLogin"/>, <see cref="HasKimiLogin"/>, <see cref="HasXAiLogin"/>, <see cref="HasMetaLogin"/> and
+/// The sign-in credentials the app supports, and the one place that knows how to obtain them: the GitHub Copilot login
+/// (device code → user token → short-lived session token), the Kimi For Coding login and the xAI login (device code →
+/// access/refresh token bundle), the Meta subscription (device code → identity token → minted API key), the ChatGPT plan
+/// (device code → access/refresh token bundle that names its account) and the OpenRouter browser sign-in (PKCE → a
+/// long-lived API key). API keys are otherwise not here — they are read straight from the secret store or the environment —
+/// and the OpenRouter flow only is because it has to fetch one over the network; what it stores is an ordinary key, so every
+/// later request path is the plain key path. There is no Claude subscription credential: that direct disguise was removed
+/// and Claude subscriptions now go through the ACP Claude Code entry (forge-app-settings R10).
+/// <para>Nothing in this class touches the network until a turn or an explicit sign-in asks it to; <see cref="HasCopilotLogin"/>,
+/// <see cref="HasKimiLogin"/>, <see cref="HasXAiLogin"/>, <see cref="HasMetaLogin"/> and
 /// <see cref="HasChatGptLogin"/> only look at local state, so a settings row can render without a round trip.</para>
 /// </summary>
 internal sealed class ProviderCredentials
@@ -27,14 +28,12 @@ internal sealed class ProviderCredentials
     private readonly HttpClient http;
     private readonly ProviderSecretStore secrets;
     private readonly TimeProvider time;
-    private readonly ClaudeSubscriptionCredentials claude;
     private readonly CopilotAuthentication copilot;
     private readonly KimiAuthentication kimi;
     private readonly XAiAuthentication xai;
     private readonly MetaAuthentication meta;
     private readonly ChatGptAuthentication chatGpt;
     private readonly OpenRouterAuthentication openRouter;
-    private readonly string claudeCredentialsPath;
     private readonly Lock gate = new();
     private readonly Dictionary<string, CopilotSession> copilotSessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SemaphoreSlim> copilotRefreshGates = new(StringComparer.Ordinal);
@@ -50,7 +49,6 @@ internal sealed class ProviderCredentials
     public ProviderCredentials(
         HttpClient http,
         ProviderSecretStore secrets,
-        string? claudeCredentialsPath = null,
         TimeProvider? time = null)
     {
         ArgumentNullException.ThrowIfNull(http);
@@ -58,8 +56,6 @@ internal sealed class ProviderCredentials
         this.http = http;
         this.secrets = secrets;
         this.time = time ?? TimeProvider.System;
-        this.claudeCredentialsPath = claudeCredentialsPath ?? ClaudeSubscriptionCredentials.DefaultCredentialsPath;
-        claude = new ClaudeSubscriptionCredentials(this.claudeCredentialsPath, http, this.time);
         copilot = new CopilotAuthentication(http, this.time);
         kimi = new KimiAuthentication(http, this.time);
         xai = new XAiAuthentication(http, this.time);
@@ -68,27 +64,12 @@ internal sealed class ProviderCredentials
         openRouter = new OpenRouterAuthentication(http, this.time);
     }
 
-    /// <summary>
-    /// True when the Claude Code credentials file holds a usable access token (it may still need a refresh before it is
-    /// used). A file that exists but has no token reads as "not signed in": the row must not promise what the turn cannot do.
-    /// </summary>
-    public bool HasClaudeLogin() => ClaudeSubscriptionCredentials.LooksSignedIn(claudeCredentialsPath);
-
-    public static LocText ClaudeLoginSummary() => ProviderStrings.ProvidersStatusClaudeText();
-
-    /// <summary>Reads (and, when close to expiry, refreshes) the Claude access token.</summary>
-    public Task<ClaudeSubscription> ReadClaudeAsync(CancellationToken ct) => claude.ReadAsync(ct);
-
-    /// <summary>Drops the in-memory Claude file cache after an auth rejection so the next attempt reloads from disk.</summary>
-    public void InvalidateClaude() => claude.InvalidateCache();
-
     /// <summary>Whether the cached credential for <paramref name="providerId"/> is still within its validity margin.</summary>
     public bool IsCachedValid(ProviderCredentialKind kind, string providerId)
     {
         var now = time.GetUtcNow();
         return kind switch
         {
-            ProviderCredentialKind.ClaudeSubscription => claude.IsCachedValid(),
             ProviderCredentialKind.GitHubCopilot => CachedSession(providerId) is not null,
             ProviderCredentialKind.KimiCode => CachedKimiBundle(providerId)?.IsValidAt(now) == true,
             ProviderCredentialKind.XAiSubscription => CachedXAiBundle(providerId)?.IsValidAt(now) == true,
@@ -1062,7 +1043,7 @@ internal sealed class CredentialedChatProvider : IChatProvider
     private readonly ProviderCredentials credentials;
     private readonly string providerId;
     private readonly string defaultBaseUrl;
-    private readonly Func<string, string, ProviderAuthStyle, string?, IReadOnlyDictionary<string, string>?, IChatProvider> build;
+    private readonly Func<string, string, ProviderAuthStyle, IReadOnlyDictionary<string, string>?, IChatProvider> build;
     private IChatProvider? inner;
 
     public CredentialedChatProvider(
@@ -1070,7 +1051,7 @@ internal sealed class CredentialedChatProvider : IChatProvider
         ProviderCredentialKind kind,
         string defaultBaseUrl,
         ProviderCredentials credentials,
-        Func<string, string, ProviderAuthStyle, string?, IReadOnlyDictionary<string, string>?, IChatProvider> build)
+        Func<string, string, ProviderAuthStyle, IReadOnlyDictionary<string, string>?, IChatProvider> build)
     {
         ArgumentNullException.ThrowIfNull(credentials);
         ArgumentNullException.ThrowIfNull(build);
@@ -1131,40 +1112,25 @@ internal sealed class CredentialedChatProvider : IChatProvider
         IChatProvider built;
         switch (kind)
         {
-            case ProviderCredentialKind.ClaudeSubscription:
-                var subscription = await credentials.ReadClaudeAsync(ct).ConfigureAwait(false);
-                if (!subscription.IsSignedIn)
-                {
-                    throw new ProviderException(ProviderStrings.ProvidersStatusClaudeSignInText().Resolve(), retryable: false);
-                }
-
-                built = build(
-                    subscription.AccessToken,
-                    defaultBaseUrl,
-                    ProviderAuthStyle.BearerOnly,
-                    ClaudeSubscriptionCredentials.IdentityPreamble,
-                    null);
-                break;
-
             case ProviderCredentialKind.GitHubCopilot:
                 var session = await credentials.GetCopilotSessionAsync(providerId, ct).ConfigureAwait(false);
-                built = build(session.Token, session.ApiBaseUrl, ProviderAuthStyle.BearerOnly, null, null);
+                built = build(session.Token, session.ApiBaseUrl, ProviderAuthStyle.BearerOnly, null);
                 break;
 
             case ProviderCredentialKind.KimiCode:
                 var accessToken = await credentials.GetKimiAccessTokenAsync(providerId, ct).ConfigureAwait(false);
-                built = build(accessToken, defaultBaseUrl, ProviderAuthStyle.BearerOnly, null, null);
+                built = build(accessToken, defaultBaseUrl, ProviderAuthStyle.BearerOnly, null);
                 break;
 
             case ProviderCredentialKind.XAiSubscription:
                 var xaiAccessToken = await credentials.GetXAiAccessTokenAsync(providerId, ct).ConfigureAwait(false);
-                built = build(xaiAccessToken, defaultBaseUrl, ProviderAuthStyle.BearerOnly, null, null);
+                built = build(xaiAccessToken, defaultBaseUrl, ProviderAuthStyle.BearerOnly, null);
                 break;
 
             case ProviderCredentialKind.MetaSubscription:
                 // The minted key is the whole credential: the Meta models are Responses-only, so nothing else is needed.
                 var metaApiKey = await credentials.GetMetaApiKeyAsync(providerId, ct).ConfigureAwait(false);
-                built = build(metaApiKey, defaultBaseUrl, ProviderAuthStyle.BearerOnly, null, null);
+                built = build(metaApiKey, defaultBaseUrl, ProviderAuthStyle.BearerOnly, null);
                 break;
 
             case ProviderCredentialKind.ChatGptSubscription:
@@ -1176,7 +1142,6 @@ internal sealed class CredentialedChatProvider : IChatProvider
                     chatGptBundle.AccessToken,
                     defaultBaseUrl,
                     ProviderAuthStyle.BearerOnly,
-                    null,
                     chatGptHeaders);
                 break;
 
@@ -1211,10 +1176,6 @@ internal sealed class CredentialedChatProvider : IChatProvider
             case ProviderCredentialKind.ChatGptSubscription:
                 // The refresh token stays, the cached access token does not: the next attempt refreshes and re-reads the account.
                 credentials.InvalidateChatGpt(providerId);
-                break;
-            case ProviderCredentialKind.ClaudeSubscription:
-                // Drop the in-memory file cache so the next attempt reloads from disk before retrying.
-                credentials.InvalidateClaude();
                 break;
         }
 

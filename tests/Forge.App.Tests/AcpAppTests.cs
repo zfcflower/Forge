@@ -1,0 +1,340 @@
+using System.IO.Compression;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Xunit;
+using Forge.Abstractions;
+using Forge.Acp;
+using Forge.Acp.Protocol;
+using Forge.Acp.Registry;
+using Forge.App.Providers;
+using Forge.Core.Providers;
+using Forge.Core.Storage;
+
+namespace Forge.App.Tests;
+
+/// <summary>
+/// The App side of the ACP provider and the removed Claude direct disguise: provider_sessions storage and lifecycle, the
+/// registry installer over a local archive, the old settings.json migration, the root-only predicate and the thinking-step
+/// source (forge-core-storage R5, forge-app-settings R6-R10).
+/// </summary>
+public sealed class AcpAppTests : IDisposable
+{
+    private readonly string root = TempDirectories.Create("forge-acp-");
+
+    public void Dispose() => TempDirectories.Delete(root);
+
+    private SqliteSessionStore OpenStore(out string dataRoot)
+    {
+        dataRoot = Path.Combine(root, "db-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dataRoot);
+        return new SqliteSessionStore(dataRoot);
+    }
+
+    // forge-core-storage/R5: provider_sessions round-trips, is deleted with the session and is invalidated by archive/restore
+    [Fact]
+    public async Task Provider_session_state_round_trips_and_is_cleaned_with_its_session()
+    {
+        await using var store = OpenStore(out var dataRoot);
+        var ct = TestContext.Current.CancellationToken;
+        var created = await store.CreateAsync(new SessionCreate(Path.Combine(root, "ws"), "acp"), ct);
+        var state = new ProviderSession(created.Id, "claude", "agent-1", "/ws", "main", "claude-acp", "1.0", DateTimeOffset.UtcNow);
+
+        await store.SaveAsync(state, ct);
+        var read = await store.GetAsync(created.Id, ct);
+
+        Assert.NotNull(read);
+        Assert.Equal("agent-1", read!.AgentSessionId);
+        Assert.Equal("claude", read.ProviderId);
+        Assert.Equal("/ws", read.Cwd);
+        Assert.Equal("main", read.Branch);
+        Assert.Equal("claude-acp", read.AgentId);
+        Assert.Equal("1.0", read.AgentVersion);
+
+        // Archiving invalidates the continuation: the next turn starts a fresh agent session.
+        await store.SetStatusAsync(created.Id, SessionStatus.Archived, ct);
+        Assert.Null(await store.GetAsync(created.Id, ct));
+
+        await store.SetStatusAsync(created.Id, SessionStatus.Active, ct);
+        await store.SaveAsync(state with { UpdatedAt = DateTimeOffset.UtcNow }, ct);
+        await store.SetStatusAsync(created.Id, SessionStatus.Archived, ct);
+        await store.PurgeAsync(created.Id, ct);
+        Assert.Null(await store.GetAsync(created.Id, ct));
+        _ = dataRoot;
+    }
+
+    // forge-acp/R4, forge-core-storage/R5: a branch rename invalidates the continuation of the renamed branch
+    [Fact]
+    public async Task Renaming_a_branch_invalidates_the_provider_session_of_that_branch()
+    {
+        await using var store = OpenStore(out _);
+        var ct = TestContext.Current.CancellationToken;
+        var worktree = Path.Combine(root, "repo-wt");
+        var created = await store.CreateAsync(
+            new SessionCreate(Path.Combine(root, "repo"), "branch")
+            {
+                WorktreePath = worktree,
+                Branch = "old-name",
+                ProjectId = "p",
+            },
+            ct);
+        await store.SaveAsync(new ProviderSession(created.Id, "claude", "agent-1", worktree, "old-name", null, null, DateTimeOffset.UtcNow), ct);
+
+        var changed = await store.RenameBranchAsync("p", worktree, "old-name", "new-name", ct);
+
+        Assert.True(changed > 0);
+        Assert.Null(await store.GetAsync(created.Id, ct));
+    }
+
+    // forge-app-settings/R10: a stored claude-subscription entry never connects, is reported as removed and is dropped on save
+    [Fact]
+    public async Task A_removed_claude_subscription_entry_is_reported_and_cleaned_on_save()
+    {
+        var settingsPath = Path.Combine(root, "settings.json");
+        await File.WriteAllTextAsync(
+            settingsPath,
+            """
+            {
+              "providers": {
+                "version": 1,
+                "items": [
+                  {"id": "anthropic", "preset": "anthropic", "name": "Claude", "protocol": "anthropic",
+                   "baseUrl": "https://api.anthropic.com", "auth": {"kind": "claude-subscription"}}
+                ]
+              },
+              "claudeWire": {"enabled": true, "version": "2.1.317"}
+            }
+            """,
+            TestContext.Current.CancellationToken);
+        var secrets = new ProviderSecretStore(root);
+        using var http = new HttpClient();
+        var credentials = new ProviderCredentials(http, secrets);
+        var store = new ProviderStore(settingsPath);
+
+        var catalog = store.Load(secrets, credentials);
+
+        Assert.Empty(catalog.Providers);
+        var removed = Assert.Single(catalog.RemovedProviders);
+        Assert.Equal("anthropic", removed.Id);
+
+        // Saving (even of the same empty list) drops the removed entry and the claudeWire section, nothing else is rewritten.
+        store.Save([], null, ContextWindowDefault.Empty);
+        var saved = await File.ReadAllTextAsync(settingsPath, TestContext.Current.CancellationToken);
+        Assert.DoesNotContain("claude-subscription", saved, StringComparison.Ordinal);
+        Assert.DoesNotContain("claudeWire", saved, StringComparison.Ordinal);
+    }
+
+    // forge-app-settings/R8, forge-acp/R9: an ACP provider never becomes the default model and is not a candidate outside the root
+    [Fact]
+    public async Task An_acp_provider_is_never_the_default_and_is_not_selectable_outside_the_root()
+    {
+        await using var fixture = new AcpCatalogFixture(root);
+        var catalog = fixture.Create("acp-1", acpFirst: true);
+
+        Assert.Equal("http-1", catalog.DefaultModelSettings.ProviderId);
+        Assert.False(catalog.SelectableOutsideRoot("acp-1"));
+        Assert.True(catalog.SelectableOutsideRoot("http-1"));
+    }
+
+    // forge-app-settings/R9, forge-acp/R8: thinking steps of an ACP model come from the agent's configOptions
+    [Fact]
+    public async Task Thinking_steps_of_an_acp_model_come_from_the_probed_config_options()
+    {
+        await using var fixture = new AcpCatalogFixture(root);
+        var catalog = fixture.Create("http-1", acpFirst: false);
+        var options = AcpSessionConfig.Parse(JsonElement.Parse(
+            """
+            [{"id":"model","category":"model","type":"select","currentValue":"m1","options":[{"value":"m1","name":"M1"}]},
+             {"id":"thought_level","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"},{"value":"turbo","name":"Turbo"}]}]
+            """));
+
+        AcpModelSurface.Shared.Set("acp-1", ["m1"], options);
+        try
+        {
+            var provider = Assert.Single(catalog.Providers, p => p.Id == "acp-1");
+            Assert.Equal([ThinkingEffort.Off, ThinkingEffort.Low, ThinkingEffort.High], provider.ThinkingStepsFor("m1"));
+            Assert.Equal(["turbo"], provider.UnmappedThinkingValues("m1"));
+            // A model the probe has not switched to yet follows the option set the agent currently reports (the picker walks
+            // the agent's own answer; set_config_option's answer then replaces it for the new model).
+            Assert.Equal([ThinkingEffort.Off, ThinkingEffort.Low, ThinkingEffort.High], provider.ThinkingStepsFor("unknown-model"));
+            Assert.Equal(ProviderStatusKind.Ready, provider.Status.Kind);
+        }
+        finally
+        {
+            AcpModelSurface.Shared.Forget("acp-1");
+        }
+    }
+
+    // forge-app-settings/R7: an ACP provider with no probed models is 「已安装，未探测」
+    [Fact]
+    public async Task An_unprobed_acp_provider_says_installed_not_probed()
+    {
+        await using var fixture = new AcpCatalogFixture(root);
+        var catalog = fixture.Create("acp-1", acpFirst: true);
+        AcpModelSurface.Shared.Forget("acp-1");
+
+        var provider = Assert.Single(catalog.Providers, p => p.Id == "acp-1");
+
+        Assert.Equal(ProviderStatusKind.Unprobed, provider.Status.Kind);
+        Assert.Empty(provider.Models);
+    }
+
+    // forge-app-settings/R6: the installer verifies the checksum, rejects a zip-slip archive and only answers a runner command for npx
+    [Fact]
+    public async Task The_installer_installs_a_verified_archive_and_refuses_a_bad_checksum_or_zip_slip()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var archive = Path.Combine(root, "good.zip");
+        CreateArchive(archive, ("bin/agent.sh", "#!/bin/sh\n"), ("readme.txt", "hi"));
+        var goodSha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(archive, ct)));
+        var handler = new StaticFiles();
+        handler.Add("https://registry.invalid/good.zip", await File.ReadAllBytesAsync(archive, ct));
+        using var http = new HttpClient(handler);
+        var installer = new AcpInstaller(http, Path.Combine(root, "data"));
+
+        var entry = new AcpRegistryEntry(
+            "gemini",
+            "Gemini",
+            "d",
+            "1.0.0",
+            null,
+            new AcpDistribution(AcpInstallKind.Binary, new AcpBinaryTarget("linux-x64", "https://registry.invalid/good.zip", goodSha, "bin/agent.sh", ["--acp"]), null, []));
+        var result = await installer.InstallAsync(entry, "linux-x64", progress: null, ct);
+
+        Assert.True(File.Exists(result.Command));
+        Assert.Equal(["--acp"], result.Arguments);
+        var installed = installer.InstalledOf("gemini", "linux-x64");
+        Assert.NotNull(installed);
+        Assert.Equal(goodSha, installed!.Marker.Sha256);
+        Assert.Equal(64, installed.Marker.Sha256!.Length);
+
+        // A wrong checksum is refused and puts nothing under agents/.
+        var bad = entry with
+        {
+            Id = "bad-sha",
+            Distribution = entry.Distribution with { Target = entry.Distribution.Target! with { Sha256 = new string('0', 64) } },
+        };
+        var failure = await Assert.ThrowsAsync<AcpInstallException>(() => installer.InstallAsync(bad, "linux-x64", null, ct));
+        Assert.Contains("SHA-256", failure.Message, StringComparison.Ordinal);
+        Assert.Null(installer.InstalledOf("bad-sha", "linux-x64"));
+
+        // A zip-slip archive fails extraction and leaves no installed tree.
+        var slip = Path.Combine(root, "slip.zip");
+        CreateArchive(slip, ("../escape.txt", "x"), ("bin/agent.sh", "#!/bin/sh\n"));
+        var slipSha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(slip, ct)));
+        handler.Add("https://registry.invalid/slip.zip", await File.ReadAllBytesAsync(slip, ct));
+        var slipEntry = entry with
+        {
+            Id = "slip",
+            Distribution = entry.Distribution with { Target = entry.Distribution.Target! with { Url = "https://registry.invalid/slip.zip", Sha256 = slipSha } },
+        };
+        await Assert.ThrowsAsync<AcpInstallException>(() => installer.InstallAsync(slipEntry, "linux-x64", null, ct));
+        Assert.Null(installer.InstalledOf("slip", "linux-x64"));
+        Assert.False(File.Exists(Path.Combine(root, "escape.txt")));
+    }
+
+    // forge-app-settings/R6: an npx entry downloads nothing and only answers the runner command
+    [Fact]
+    public async Task An_npx_entry_writes_the_runner_command_without_downloading()
+    {
+        using var http = new HttpClient(new StaticFiles());
+        var installer = new AcpInstaller(http, Path.Combine(root, "data-npx"));
+        var entry = new AcpRegistryEntry(
+            "copilot",
+            "Copilot",
+            "d",
+            "0.9",
+            null,
+            new AcpDistribution(AcpInstallKind.Npx, null, "npx", ["--yes", "@x/copilot"]));
+
+        if (AcpInstaller.LocateOnPath("npx") is null)
+        {
+            var failure = await Assert.ThrowsAsync<AcpInstallException>(
+                () => installer.InstallAsync(entry, "linux-x64", null, TestContext.Current.CancellationToken));
+            Assert.Contains("npx", failure.Message, StringComparison.Ordinal);
+            return;
+        }
+
+        var result = await installer.InstallAsync(entry, "linux-x64", null, TestContext.Current.CancellationToken);
+        Assert.Equal("npx", result.Command);
+        Assert.Equal(["--yes", "@x/copilot"], result.Arguments);
+        Assert.Empty(installer.Installed());
+    }
+
+    private static void CreateArchive(string path, params (string Name, string Content)[] entries)
+    {
+        using var stream = File.Create(path);
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Create);
+        foreach (var (name, content) in entries)
+        {
+            var entry = archive.CreateEntry(name);
+            using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+            writer.Write(content);
+        }
+    }
+
+    /// <summary>One process-wide model surface is shared by every catalogue; the tests use ids of their own and forget them.</summary>
+    private sealed class AcpCatalogFixture(string root) : IAsyncDisposable
+    {
+        private readonly HttpClient http = new();
+        private readonly ProviderSecretStore secrets = new(Path.Combine(root, "catalog-" + Guid.NewGuid().ToString("N")));
+
+        public ProviderCatalog Create(string defaultId, bool acpFirst)
+        {
+            var acp = new ProviderDefinition
+            {
+                Id = "acp-1",
+                PresetId = "custom",
+                DisplayName = "ACP agent",
+                Protocol = ProviderProtocol.Acp,
+                BaseUrl = string.Empty,
+                CredentialKind = ProviderCredentialKind.None,
+                Models = [],
+                DefaultModel = string.Empty,
+                Overrides = new Dictionary<string, ModelMetadata>(StringComparer.Ordinal),
+                Acp = new AcpProviderConfig("claude-agent-acp", [], new Dictionary<string, string?>(), null, AcpAgentIds.ClaudeCode, "1.0"),
+            };
+            var httpProvider = new ProviderDefinition
+            {
+                Id = "http-1",
+                PresetId = "custom",
+                DisplayName = "HTTP",
+                Protocol = ProviderProtocol.OpenAiCompatible,
+                BaseUrl = "https://example.invalid",
+                CredentialKind = ProviderCredentialKind.ApiKey,
+                Models = ["m-http"],
+                DefaultModel = "m-http",
+                Overrides = new Dictionary<string, ModelMetadata>(StringComparer.Ordinal),
+            };
+            ProviderDefinition[] definitions = acpFirst ? [acp, httpProvider] : [httpProvider, acp];
+            return ProviderCatalog.Create(definitions, defaultId, secrets, new ProviderCredentials(http, secrets));
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            http.Dispose();
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    /// <summary>An HTTP handler serving the few named payloads a test registered and 404 for everything else.</summary>
+    private sealed class StaticFiles : HttpMessageHandler
+    {
+        private readonly Dictionary<string, byte[]> files = new(StringComparer.Ordinal);
+
+        public void Add(string url, byte[] content) => files[url] = content;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var key = request.RequestUri?.ToString() ?? string.Empty;
+            if (files.TryGetValue(key, out var content))
+            {
+                var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(content) };
+                response.Content.Headers.ContentLength = content.Length;
+                return Task.FromResult(response);
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+    }
+}

@@ -204,6 +204,13 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
     /// <summary>Work the owner piggybacks on the refresh click (the composer drops its cached skill and file lists there).</summary>
     private readonly Action? refreshStarted;
 
+    /// <summary>
+    /// Whether ACP providers are offered as choices. Only the root session's composer (and the root agent's default card) may
+    /// pick one: a sub-agent's default card and every other non-root choice mount the same picker with this off, which is the
+    /// shared root-only rule of forge-app-settings R8.
+    /// </summary>
+    private readonly bool allowAcp;
+
     private readonly List<ComposerModelOption> allModels = [];
     private readonly ICommand selectModelCommand;
     private readonly ICommand togglePinCommand;
@@ -234,13 +241,15 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
         Func<string?, string?, IReadOnlyList<ThinkingEffort>>? thinkingLevels = null,
         bool keepUnlistedSelection = false,
         string automationId = "composer-model",
-        Action? refreshStarted = null)
+        Action? refreshStarted = null,
+        bool allowAcp = false)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(preferences);
         this.services = services;
         this.preferences = preferences;
         this.appPreferences = appPreferences;
+        this.allowAcp = allowAcp;
         this.modelRefresh = modelRefresh ?? RefreshAllProvidersAsync;
         this.thinkingLevels = thinkingLevels ?? ((modelId, provider) => services.Catalog.ThinkingStepsFor(modelId, provider));
         this.keepUnlistedSelection = keepUnlistedSelection;
@@ -612,6 +621,13 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
         {
             foreach (var provider in catalog.Providers)
             {
+                // An ACP provider only serves the root session (forge-app-settings R8): a picker that is not the root's never
+                // offers it, so no sub-agent default or automation can land on an external agent's conversation.
+                if (!allowAcp && provider.Protocol == ProviderProtocol.Acp)
+                {
+                    continue;
+                }
+
                 var group = new ComposerModelProviderGroup(provider.Id, provider.DisplayName);
                 group.Header.Toggled += OnGroupToggled;
                 foreach (var name in provider.Models)

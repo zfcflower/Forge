@@ -1,0 +1,346 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using Forge.Abstractions;
+using Forge.Acp.Protocol;
+
+namespace Forge.Acp.Segments;
+
+/// <summary>The result the agent reported for one tool call: text and whether it failed.</summary>
+public sealed record AcpToolResult(string Text, bool IsError);
+
+/// <summary>The context occupancy the agent reported through <c>usage_update</c>; null fields are ones it did not name.</summary>
+public sealed record AcpUsageUpdate(long? UsedTokens, long? SizeTokens);
+
+/// <summary>
+/// The segment mapper: the pure component that turns one prompt's <c>session/update</c> stream and its result into the
+/// assistant segments the agent loop reads and the tool results the bridge waits for.
+/// <para>
+/// The rules are the contract (see <c>forge-acp</c> R3/R4): text and thinking are buffered and a segment is committed only at a
+/// tool-call boundary or when the prompt truly ends, so a turn never sees a no-tool segment before the agent is done; a prompt
+/// that ends with no text yields a placeholder segment instead of an empty completion; a tool call's result is handed over
+/// when <c>tool_call_update</c> reports it completed or failed; every update that arrives while a <c>session/load</c> replay is
+/// being read is discarded by an explicit flag (not a time window).
+/// </para>
+/// </summary>
+public sealed class AcpSegmentMapper
+{
+    /// <summary>The text a prompt that ended without any reply is stored with, so the loop never throws an empty completion.</summary>
+    public const string EmptyReplyPlaceholder = "(the agent finished the turn without a reply)";
+
+    private readonly Lock gate = new();
+    private readonly StringBuilder text = new();
+    private readonly StringBuilder thinking = new();
+    private readonly Dictionary<string, TaskCompletionSource<AcpToolResult>> waiting = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AcpToolResult> early = new(StringComparer.Ordinal);
+    private readonly List<string> openCalls = [];
+
+    /// <summary>
+    /// True while a <c>session/load</c> answer is being awaited: the agent replays the whole conversation as
+    /// <c>session/update</c> notifications before it, and none of that history may enter Forge's transcript.
+    /// </summary>
+    public bool Discard { get; set; }
+
+    /// <summary>Raised for each committed segment, on whichever thread produced it (the read pump or the prompt's completion).</summary>
+    public Action<AcpSegment>? SegmentReady { get; set; }
+
+    /// <summary>Raised when the agent reports a context occupancy.</summary>
+    public Action<AcpUsageUpdate>? UsageUpdated { get; set; }
+
+    /// <summary>Raised when the agent pushes a new option set.</summary>
+    public Action<IReadOnlyList<AcpConfigOption>>? ConfigUpdated { get; set; }
+
+    /// <summary>
+    /// Consumes one <c>session/update</c> notification's params. Called on the reading thread; must not block.
+    /// </summary>
+    public void OnUpdate(JsonElement parameters)
+    {
+        if (Discard || !AcpJson.TryGetObject(parameters, "update", out var update))
+        {
+            return;
+        }
+
+        switch (AcpJson.GetString(update, "sessionUpdate"))
+        {
+            case "agent_message_chunk":
+                AppendText(update);
+                return;
+            case "agent_thought_chunk":
+                AppendThinking(update);
+                return;
+            case "tool_call":
+                OnToolCall(update);
+                return;
+            case "tool_call_update":
+                OnToolCallUpdate(update);
+                return;
+            case "usage_update":
+                UsageUpdated?.Invoke(new AcpUsageUpdate(
+                    (long?)AcpJson.GetUInt64(update, "used"),
+                    (long?)AcpJson.GetUInt64(update, "size")));
+                return;
+            case "config_option_update":
+                if (update.TryGetProperty("configOptions", out var reported))
+                {
+                    ConfigUpdated?.Invoke(AcpSessionConfig.Parse(reported));
+                }
+
+                return;
+            default:
+                return;
+        }
+    }
+
+    /// <summary>
+    /// The prompt request has answered. Whatever the agent said since the last boundary becomes the turn's final segment
+    /// (never carrying a tool call), and any call the agent never reported a result for fails rather than leaving the loop waiting.
+    /// </summary>
+    public void OnPromptEnded()
+    {
+        AcpSegment final;
+        lock (gate)
+        {
+            final = new AcpSegment(FlushLocked(forceText: true), IsFinal: true);
+            foreach (var id in openCalls.ToArray())
+            {
+                ResolveLocked(id, new AcpToolResult("The agent ended the turn before this tool call reported a result.", IsError: true));
+            }
+        }
+
+        SegmentReady?.Invoke(final);
+    }
+
+    /// <summary>
+    /// The turn or the connection ended without a prompt answer: every call still open fails with <paramref name="reason"/>,
+    /// so a bridge wait never parks forever.
+    /// </summary>
+    public void FailPending(string reason)
+    {
+        lock (gate)
+        {
+            foreach (var id in openCalls.ToArray())
+            {
+                ResolveLocked(id, new AcpToolResult(reason, IsError: true));
+            }
+        }
+    }
+
+    /// <summary>Waits for the result the agent reports for one call; a result that already arrived is returned at once.</summary>
+    public Task<AcpToolResult> WhenResultAsync(string callId, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(callId);
+        TaskCompletionSource<AcpToolResult> source;
+        lock (gate)
+        {
+            if (early.Remove(callId, out var ready))
+            {
+                return Task.FromResult(ready);
+            }
+
+            if (!waiting.TryGetValue(callId, out source!))
+            {
+                source = new TaskCompletionSource<AcpToolResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                waiting[callId] = source;
+            }
+        }
+
+        return cancellationToken.CanBeCanceled ? source.Task.WaitAsync(cancellationToken) : source.Task;
+    }
+
+    private void AppendText(JsonElement update)
+    {
+        if (!AcpJson.TryGetObject(update, "content", out var content))
+        {
+            return;
+        }
+
+        if (!string.Equals(AcpJson.GetString(content, "type"), "text", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (AcpJson.GetString(content, "text") is not { Length: > 0 } chunk)
+        {
+            return;
+        }
+
+        lock (gate)
+        {
+            text.Append(chunk);
+        }
+    }
+
+    private void AppendThinking(JsonElement update)
+    {
+        if (!AcpJson.TryGetObject(update, "content", out var content))
+        {
+            return;
+        }
+
+        if (!string.Equals(AcpJson.GetString(content, "type"), "text", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (AcpJson.GetString(content, "text") is not { Length: > 0 } chunk)
+        {
+            return;
+        }
+
+        lock (gate)
+        {
+            thinking.Append(chunk);
+        }
+    }
+
+    private void OnToolCall(JsonElement update)
+    {
+        var callId = AcpJson.GetString(update, "toolCallId");
+        if (string.IsNullOrWhiteSpace(callId))
+        {
+            return;
+        }
+
+        var name = AcpJson.GetString(update, "title") ?? AcpJson.GetString(update, "name") ?? "tool";
+        var args = AcpJson.GetRawStructured(update, "rawInput") ?? AcpJson.GetRawStructured(update, "args") ?? "{}";
+        AcpSegment segment;
+        lock (gate)
+        {
+            var blocks = FlushLocked(forceText: false);
+            blocks.Add(new ToolCallBlock(callId, name, args) { Source = ToolCallSource.ProviderOwned });
+            openCalls.Add(callId);
+            segment = new AcpSegment(blocks);
+        }
+
+        SegmentReady?.Invoke(segment);
+    }
+
+    private void OnToolCallUpdate(JsonElement update)
+    {
+        var callId = AcpJson.GetString(update, "toolCallId");
+        if (string.IsNullOrWhiteSpace(callId))
+        {
+            return;
+        }
+
+        var status = AcpJson.GetString(update, "status");
+        if (!string.Equals(status, "completed", StringComparison.Ordinal)
+            && !string.Equals(status, "failed", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var failed = string.Equals(status, "failed", StringComparison.Ordinal);
+        var result = new AcpToolResult(ReadToolOutput(update, failed), failed);
+        lock (gate)
+        {
+            ResolveLocked(callId, result);
+        }
+    }
+
+    private static string ReadToolOutput(JsonElement update, bool failed)
+    {
+        var builder = new StringBuilder();
+        if (AcpJson.TryGetArray(update, "content", out var content))
+        {
+            foreach (var block in content.EnumerateArray())
+            {
+                if (block.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                // ACP wraps a content block in {"type":"content","content":{...}}; a bare text block is accepted too.
+                var inner = AcpJson.TryGetObject(block, "content", out var wrapped) ? wrapped : block;
+                var kind = AcpJson.GetString(inner, "type");
+                if (kind is "text" or "content" && AcpJson.GetString(inner, "text") is { Length: > 0 } text)
+                {
+                    Append(builder, text);
+                }
+                else if (kind == "resource" && AcpJson.GetString(inner, "text") is { Length: > 0 } resourceText)
+                {
+                    Append(builder, resourceText);
+                }
+            }
+        }
+
+        if (builder.Length == 0)
+        {
+            var raw = AcpJson.GetRawStructured(update, "rawOutput") ?? AcpJson.GetRawStructured(update, "output");
+            if (raw is not null)
+            {
+                builder.Append(raw);
+            }
+        }
+
+        if (builder.Length == 0)
+        {
+            builder.Append(failed ? "The tool call failed." : "The tool call finished without output.");
+        }
+
+        return builder.ToString();
+    }
+
+    private static void Append(StringBuilder builder, string text)
+    {
+        if (builder.Length > 0)
+        {
+            builder.Append('\n');
+        }
+
+        builder.Append(text);
+    }
+
+    /// <summary>
+    /// Takes what has accumulated into content blocks, in the order a message shows them: thinking, text, then the caller's
+    /// extra block. With <paramref name="forceText"/> (the prompt ended) a message with no text gets the placeholder, so the
+    /// loop's empty-completion rule never fires on a finished turn.
+    /// </summary>
+    private List<ContentBlock> FlushLocked(bool forceText)
+    {
+        var blocks = new List<ContentBlock>(3);
+        if (thinking.Length > 0)
+        {
+            blocks.Add(new ThinkingBlock(thinking.ToString()));
+            thinking.Clear();
+        }
+
+        var body = text.ToString();
+        text.Clear();
+        if (body.Trim().Length > 0)
+        {
+            blocks.Add(new TextBlock(body));
+        }
+        else if (forceText)
+        {
+            blocks.Add(new TextBlock(EmptyReplyPlaceholder));
+        }
+
+        return blocks;
+    }
+
+    private void ResolveLocked(string callId, AcpToolResult result)
+    {
+        openCalls.Remove(callId);
+        if (waiting.Remove(callId, out var source))
+        {
+            source.TrySetResult(result);
+            return;
+        }
+
+        early[callId] = result;
+    }
+
+    /// <summary>A usage line's numbers as the input bar shows them.</summary>
+    public static string FormatUsage(AcpUsageUpdate update) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"{update.UsedTokens?.ToString(CultureInfo.InvariantCulture) ?? "?"} / {update.SizeTokens?.ToString(CultureInfo.InvariantCulture) ?? "?"}");
+}
+
+/// <summary>
+/// One assistant message the mapper committed: thinking, text and the provider-owned tool calls it carried.
+/// <see cref="IsFinal"/> marks the segment committed by the prompt's own end - the only one allowed to carry no tool call, and
+/// the one that ends the agent loop's turn.
+/// </summary>
+public sealed record AcpSegment(IReadOnlyList<ContentBlock> Content, bool IsFinal = false);

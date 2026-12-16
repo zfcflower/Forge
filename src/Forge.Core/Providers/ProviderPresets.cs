@@ -22,6 +22,13 @@ public enum ProviderProtocol
     /// <see cref="Forge.Abstractions.GoogleWire"/> decides.
     /// </summary>
     GoogleGemini,
+
+    /// <summary>
+    /// A loop-owning external agent provider (ACP, see <c>forge-acp</c>): the agent runs its own loop and tools, so there is
+    /// no HTTP endpoint, no FORGE credential and no request pipeline. The App supplies the provider through the session's
+    /// channel; the factory never builds one.
+    /// </summary>
+    Acp,
 }
 
 /// <summary>
@@ -36,9 +43,6 @@ public enum ProviderAuthOptions
 
     /// <summary>A key the user pastes, or the name of an environment variable that holds it.</summary>
     ApiKey = 1,
-
-    /// <summary>The account the user already signed in to in the local <c>claude</c> CLI; usage draws on that subscription.</summary>
-    ClaudeSubscription = 2,
 
     /// <summary>GitHub's device-code flow, exchanged for a short-lived Copilot session token.</summary>
     GitHubCopilot = 4,
@@ -177,7 +181,7 @@ public static class ProviderPresets
             "Anthropic",
             ProviderProtocol.Anthropic,
             AnthropicBaseUrl,
-            ProviderAuthOptions.ApiKey | ProviderAuthOptions.ClaudeSubscription,
+            ProviderAuthOptions.ApiKey,
             AnthropicEnvironmentVariable,
             "https://platform.claude.com/settings/keys",
             // Both ways in list their models: /v1/models answers to an API key and to the account's OAuth token alike.

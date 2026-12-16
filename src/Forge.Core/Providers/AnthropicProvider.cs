@@ -34,35 +34,27 @@ public sealed class AnthropicProvider : HttpChatProvider
     /// </summary>
     public static void ForgetDegradations() => ProviderDegradations.Clear();
 
-    private readonly Func<string?> runtimeBuild;
-    private readonly Func<IReadOnlyList<string>?> runtimeBetas;
     private bool downgraded;
 
-    /// <param name="runtimeBuild">
-    /// The build suffix to claim when settings do not pin one. Defaults to asking the locally installed CLI once per process;
-    /// injectable so the request does not need the CLI installed on the machine.
-    /// </param>
-    /// <param name="runtimeBetas">
-    /// The <c>anthropic-beta</c> list to announce. Defaults to the list the same local CLI announces — the set is version specific,
-    /// so a frozen copy disagrees with the version this request claims.
-    /// </param>
+    /// <summary>
+    /// The one beta an API-key request announces: the one-hour prompt-cache lifetime. A downgrade drops it and falls back to
+    /// the server's own five-minute default (see <see cref="Degrade"/>).
+    /// </summary>
+    private const string ExtendedCacheTtlBeta = "extended-cache-ttl-2025-04-11";
+
     public AnthropicProvider(
         ProviderConfig config,
         HttpClient http,
         TimeSpan? idleTimeout = null,
-        Func<string?>? runtimeBuild = null,
-        Func<IReadOnlyList<string>?>? runtimeBetas = null,
         ProviderOptions? options = null,
         TimeProvider? time = null)
         : base(config, http, idleTimeout, options, time)
     {
-        this.runtimeBuild = runtimeBuild ?? (static () => ClaudeCliProbe.CachedBuild);
-        this.runtimeBetas = runtimeBetas ?? (static () => ClaudeCliProbe.Cached.Value?.Betas);
         downgraded = ProviderDegradations.Contains(DegradationKey);
     }
 
     /// <summary>Identity under which "this account refuses the announced betas" is remembered.</summary>
-    private string DegradationKey => Id + "|" + Config.AuthStyle + "|" + (Wire?.Entrypoint ?? string.Empty);
+    private string DegradationKey => Id + "|" + Config.AuthStyle;
 
     /// <summary>
     /// A 400 that names <c>anthropic-beta</c> is the account (or a gateway) refusing a beta, not refusing the request: the answer is
@@ -84,79 +76,28 @@ public sealed class AnthropicProvider : HttpChatProvider
     /// smaller bill does not turn into an unexplained one.
     /// </summary>
     protected override string? DegradationNotice =>
-        "This account or gateway refused one of the announced beta features, so the request was resent with the beta list reduced to "
-        + "the ones a subscription requires and the five-minute prompt cache. The answer is unaffected; cache writes will cost more "
-        + "often until the account accepts the longer lifetime.";
+        "This account or gateway refused one of the announced beta features, so the request was resent with no beta list and the "
+        + "five-minute prompt cache. The answer is unaffected; cache writes will cost more often until the account accepts the "
+        + "longer lifetime.";
 
     protected override string Endpoint => "v1/messages";
 
-    /// <summary>
-    /// Anthropic names the account's spending windows in the response, so the same request that costs the user quota also
-    /// reports how much of it is gone — including on the 429 that refuses it.
-    /// </summary>
+    /// <summary>The generic <c>x-ratelimit-*</c> family is the one reading the base class takes; an Anthropic API key has no
+    /// account spending windows to parse.</summary>
     protected override ProviderRateLimit? ReadRateLimit(HttpResponseMessage response) =>
-        // Anthropic reports its own families; the generic x-ratelimit-* family is the fallback for a gateway in front of it
-        // (an OpenAI-shaped proxy speaks the generic headers even when it forwards Anthropic bodies).
-        AnthropicRateLimits.Read(response.Headers)
-        ?? RateLimitHeaders.ReadRateLimit(response.Headers, Options.Time.GetUtcNow());
-
-    /// <summary>The official client posts to <c>v1/messages?beta=true</c>; the query is part of what its requests look like.</summary>
-    protected override string EndpointQuery => Wire is null ? string.Empty : "?beta=true";
-
-    /// <summary>
-    /// The claimed-identity mode, or null when this provider sends an ordinary API request. Only a bearer (subscription)
-    /// credential can claim to be the official client — an API key has no client identity to claim.
-    /// </summary>
-    private ClaudeWire? Wire => Config.AuthStyle == ProviderAuthStyle.BearerOnly ? Config.Wire : null;
-
-    /// <summary>
-    /// The wire to put on this request: a build pinned in settings wins, otherwise the one the local CLI calls itself right now,
-    /// otherwise none — the billing block then omits the dot part rather than inventing a value that no client sends.
-    /// </summary>
-    private ClaudeWire Effective(ClaudeWire wire) =>
-        wire.Build is { Length: > 0 } ? wire : wire with { Build = runtimeBuild() ?? string.Empty };
+        RateLimitHeaders.ReadRateLimit(response.Headers, Options.Time.GetUtcNow());
 
     protected override void ApplyAuth(HttpRequestMessage request)
     {
-        // Every Messages request names the API version; an OAuth token still needs it.
+        // Every Messages request names the API version.
         request.Headers.TryAddWithoutValidation("anthropic-version", Version);
 
         if (Config.AuthStyle == ProviderAuthStyle.BearerOnly)
         {
-            // A subscription token (or a gateway that speaks OAuth) authenticates as a bearer token, not as an API key, and
-            // the request must opt into the betas that admit an OAuth credential and the Claude Code client identity.
+            // A bearer credential (an OAuth-style gateway) authenticates as a bearer token rather than as an API key.
             if (!string.IsNullOrEmpty(Config.ApiKey))
             {
                 request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + Config.ApiKey);
-            }
-
-            var betas = Wire is null || downgraded
-                ? ClaudeSubscriptionCredentials.Betas
-                : runtimeBetas() ?? (Wire.Betas is { Count: > 0 } claimed ? claimed : ClaudeSubscriptionCredentials.Betas);
-            request.Headers.TryAddWithoutValidation("anthropic-beta", string.Join(',', betas));
-
-            if (Wire is { } wire)
-            {
-                // Everything the official client sends alongside the identity it claims. Omitting any of these while claiming
-                // the entrypoint would be a request that contradicts itself.
-                request.Headers.TryAddWithoutValidation("accept", "application/json");
-                request.Headers.TryAddWithoutValidation("user-agent", AnthropicWire.UserAgent(wire));
-                request.Headers.TryAddWithoutValidation("x-app", AnthropicWire.AppHeader);
-                request.Headers.TryAddWithoutValidation("anthropic-dangerous-direct-browser-access", "true");
-                request.Headers.TryAddWithoutValidation("x-stainless-lang", AnthropicWire.Language);
-                request.Headers.TryAddWithoutValidation("x-stainless-package-version", AnthropicWire.StainlessPackageVersion);
-                request.Headers.TryAddWithoutValidation("x-stainless-os", OperatingSystemName());
-                request.Headers.TryAddWithoutValidation("x-stainless-arch", RuntimeInformation.ProcessArchitecture switch
-                {
-                    Architecture.X64 => "x64",
-                    Architecture.Arm64 => "arm64",
-                    Architecture.X86 => "ia32",
-                    _ => RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
-                });
-                request.Headers.TryAddWithoutValidation("x-stainless-runtime", AnthropicWire.Runtime);
-                request.Headers.TryAddWithoutValidation("x-stainless-runtime-version", AnthropicWire.StainlessRuntimeVersion);
-                request.Headers.TryAddWithoutValidation("x-stainless-retry-count", "0");
-                request.Headers.TryAddWithoutValidation("x-stainless-timeout", "600");
             }
 
             return;
@@ -167,13 +108,12 @@ public sealed class AnthropicProvider : HttpChatProvider
             request.Headers.TryAddWithoutValidation("x-api-key", Config.ApiKey);
         }
 
-        // One request shape for both credentials: the cache lifetime below is the one-hour beta, so an API key announces it too
-        // rather than maintaining a second, shorter-lived configuration that only differs by credential. After a downgrade the
-        // lifetime falls back to the server default and there is nothing left to announce.
+        // The one-hour cache lifetime needs the beta that admits it; after a downgrade the lifetime falls back to the server
+        // default and there is nothing left to announce.
         request.Headers.TryAddWithoutValidation("accept", "application/json");
         if (!downgraded)
         {
-            request.Headers.TryAddWithoutValidation("anthropic-beta", AnthropicWire.ExtendedCacheTtlBeta);
+            request.Headers.TryAddWithoutValidation("anthropic-beta", ExtendedCacheTtlBeta);
         }
     }
 
@@ -197,20 +137,6 @@ public sealed class AnthropicProvider : HttpChatProvider
         WriteMessages(writer, request);
         WriteTools(writer, request);
     });
-
-    /// <summary>
-    /// The session header the official client sends: a per-session uuid. Forge's session ids are its own strings, so one that
-    /// is not already a uuid is hashed into one — stable for the life of the session, never a made-up constant.
-    /// </summary>
-    protected override void ApplyRequestHeaders(HttpRequestMessage message, ChatRequest request)
-    {
-        if (Wire is null || string.IsNullOrEmpty(request.SessionId))
-        {
-            return;
-        }
-
-        message.Headers.TryAddWithoutValidation("x-claude-code-session-id", SessionUuid(request.SessionId));
-    }
 
     /// <summary>
     /// A uuid shaped from a session id: the id itself when it already is one, else a name-based uuid — SHA-256 over the id,
@@ -247,12 +173,6 @@ public sealed class AnthropicProvider : HttpChatProvider
         return new Guid(uuid, bigEndian: true).ToString("D");
     }
 
-    private static string OperatingSystemName() =>
-        OperatingSystem.IsWindows() ? "Windows"
-        : OperatingSystem.IsMacOS() ? "MacOS"
-        : OperatingSystem.IsLinux() ? "Linux"
-        : "Other";
-
     private void WriteSystem(Utf8JsonWriter writer, ChatRequest request)
     {
         string? first = request.SystemPrompt.Length > 0 ? request.SystemPrompt : null;
@@ -282,12 +202,9 @@ public sealed class AnthropicProvider : HttpChatProvider
 
         var systemText = builder is not null ? builder.ToString() : first;
 
-        // An OAuth (subscription) request is only accepted when the preamble is its own first system block; for an API-key
-        // request the preamble is empty and the array keeps its single block.
-        var preamble = Config.SystemPromptPreamble;
-        var hasPreamble = !string.IsNullOrEmpty(preamble);
-        var billing = Wire is { } claimedWire ? AnthropicWire.BillingHeader(Effective(claimedWire)) : null;
-        if (systemText is null && !hasPreamble && billing is null)
+        // One block, one breakpoint: the system prefix is the same bytes for every provider and credential, and the single
+        // breakpoint at its end also caches the tools that follow it (forge-core-providers「缓存纪律」).
+        if (systemText is null)
         {
             return;
         }
@@ -297,41 +214,15 @@ public sealed class AnthropicProvider : HttpChatProvider
         // short one. Mixing them would mean the same prefix is written twice at two prices.
         var ttl = CacheTtl(request);
         writer.WriteStartArray("system"u8);
-        if (billing is not null)
+        writer.WriteStartObject();
+        writer.WriteString("type"u8, "text"u8);
+        ProviderJson.WriteLongString(writer, "text"u8, systemText);
+        if (cache)
         {
-            // The official client puts the billing block first, ahead of the identity block; the server strips it before the
-            // model sees anything, so it carries no instruction and gets no cache breakpoint.
-            writer.WriteStartObject();
-            writer.WriteString("type"u8, "text"u8);
-            writer.WriteString("text"u8, billing);
-            writer.WriteEndObject();
+            WriteCacheControl(writer, ttl);
         }
 
-        if (hasPreamble)
-        {
-            writer.WriteStartObject();
-            writer.WriteString("type"u8, "text"u8);
-            ProviderJson.WriteLongString(writer, "text"u8, preamble!);
-            if (cache)
-            {
-                WriteCacheControl(writer, ttl);
-            }
-
-            writer.WriteEndObject();
-        }
-
-        if (systemText is not null)
-        {
-            writer.WriteStartObject();
-            writer.WriteString("type"u8, "text"u8);
-            ProviderJson.WriteLongString(writer, "text"u8, systemText);
-            if (cache)
-            {
-                WriteCacheControl(writer, ttl);
-            }
-
-            writer.WriteEndObject();
-        }
+        writer.WriteEndObject();
 
         writer.WriteEndArray();
     }
@@ -634,7 +525,7 @@ public sealed class AnthropicProvider : HttpChatProvider
     private string? CacheTtl(ChatRequest request) =>
         downgraded || string.Equals(request.Cache?.Ttl, "5m", StringComparison.OrdinalIgnoreCase)
             ? null
-            : AnthropicWire.CacheTtl;
+            : "1h";
 
     private static void WriteCacheControl(Utf8JsonWriter writer, string? ttl)
     {

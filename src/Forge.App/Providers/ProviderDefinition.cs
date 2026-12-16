@@ -12,9 +12,6 @@ internal enum ProviderCredentialKind
     /// <summary>A key the user pasted (secret store) or an environment variable that holds one.</summary>
     ApiKey,
 
-    /// <summary>The account already signed in to the local Claude Code CLI; usage draws on that subscription.</summary>
-    ClaudeSubscription,
-
     /// <summary>GitHub device-code login, exchanged for a short-lived Copilot session token.</summary>
     GitHubCopilot,
 
@@ -117,6 +114,21 @@ internal sealed record ProviderDefinition
     public IReadOnlyDictionary<string, string> Headers { get; init; } =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// The ACP process configuration (command, arguments, environment, data directory, registry id and version) when this
+    /// provider is a loop-owning ACP provider (forge-app-settings R7); null for every HTTP provider.
+    /// </summary>
+    public AcpProviderConfig? Acp { get; init; }
+
+    /// <summary>Whether this provider is a loop-owning ACP provider.</summary>
+    public bool IsAcp => Protocol == ProviderProtocol.Acp || Acp is not null;
+
+    /// <summary>
+    /// True when the provider has no probed model list yet (an ACP provider that was saved but never tested/probed): the
+    /// settings row shows 「已安装，未探测」 and no default-model resolution may pick it.
+    /// </summary>
+    public bool IsUnprobed => IsAcp && Models.Count == 0;
+
     public ProviderPreset Preset => ProviderPresets.FindOrDefault(PresetId);
 
     public ModelSettings DefaultModelSettings => new(DefaultModel, Thinking, MaxOutputTokens, Id);
@@ -134,6 +146,7 @@ internal sealed record ProviderDefinition
             ProviderProtocol.Anthropic => ProviderFactory.AnthropicKind,
             ProviderProtocol.OpenAiResponses => ProviderFactory.OpenAiResponsesKind,
             ProviderProtocol.GoogleGemini => ProviderFactory.GoogleGeminiKind,
+            ProviderProtocol.Acp => ProviderKinds.Acp,
             _ => ProviderFactory.OpenAiCompatibleKind,
         },
         BaseUrl = BaseUrl,
@@ -144,7 +157,6 @@ internal sealed record ProviderDefinition
             Kind = CredentialKind switch
             {
                 ProviderCredentialKind.ApiKey => "api-key",
-                ProviderCredentialKind.ClaudeSubscription => "claude-subscription",
                 ProviderCredentialKind.GitHubCopilot => "github-copilot",
                 ProviderCredentialKind.KimiCode => "kimi-code",
                 ProviderCredentialKind.XAiSubscription => "xai-subscription",
@@ -155,6 +167,14 @@ internal sealed record ProviderDefinition
             EnvironmentVariable = EnvironmentVariable,
             SecretReference = SecretReference,
         },
+        Command = Acp?.Command,
+        Arguments = Acp is { Arguments.Count: > 0 } ? [.. Acp.Arguments] : null,
+        Environment = Acp is { Environment.Count: > 0 }
+            ? Acp.Environment.ToDictionary(static pair => pair.Key, static pair => pair.Value, StringComparer.Ordinal)
+            : null,
+        DataDir = string.IsNullOrWhiteSpace(Acp?.DataDirectory) ? null : Acp!.DataDirectory,
+        Agent = Acp?.AgentId,
+        AgentVersion = Acp?.AgentVersion,
         Models = [.. Models],
         DefaultModel = DefaultModel,
         Thinking = ThinkingEfforts.Name(Thinking),
@@ -172,7 +192,6 @@ internal sealed record ProviderDefinition
     /// </summary>
     private static ProviderCredentialKind PresetCredentialKind(ProviderAuthOptions auth) => auth switch
     {
-        var value when value.HasFlag(ProviderAuthOptions.ClaudeSubscription) => ProviderCredentialKind.ClaudeSubscription,
         var value when value.HasFlag(ProviderAuthOptions.GitHubCopilot) => ProviderCredentialKind.GitHubCopilot,
         var value when value.HasFlag(ProviderAuthOptions.KimiCode) => ProviderCredentialKind.KimiCode,
         var value when value.HasFlag(ProviderAuthOptions.XAiSubscription) => ProviderCredentialKind.XAiSubscription,
@@ -183,11 +202,10 @@ internal sealed record ProviderDefinition
 
     /// <summary>
     /// True for the kinds that come from a sign-in rather than a key, which is what decides whether the preset's subscription
-    /// endpoint applies. A preset that has none (Anthropic, Kimi For Coding, GitHub Copilot, xAI, Meta) is reached at the
+    /// endpoint applies. A preset that has none (Kimi For Coding, GitHub Copilot, xAI, Meta) is reached at the
     /// same address either way, so only OpenAI's plan actually moves.
     /// </summary>
     private static bool IsSubscription(ProviderCredentialKind kind) => kind is
-        ProviderCredentialKind.ClaudeSubscription or
         ProviderCredentialKind.GitHubCopilot or
         ProviderCredentialKind.KimiCode or
         ProviderCredentialKind.XAiSubscription or
@@ -260,6 +278,14 @@ internal sealed record ProviderDefinition
     }
 
     /// <summary>
+    /// True when a stored entry is the removed Claude direct-disguise credential (<c>auth.kind == "claude-subscription"</c>).
+    /// Such an entry never connects: the load path keeps it out of the connected list, the settings page says it was removed
+    /// and points at the ACP Claude Code entry, and the next save drops it (forge-app-settings R10).
+    /// </summary>
+    public static bool IsRemovedClaudeEntry(ProviderEntryDocument entry) =>
+        string.Equals((entry.Auth?.Kind ?? string.Empty).Trim(), "claude-subscription", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Reads one stored entry. A missing field falls back to the preset, an id is never empty, and a model list that
     /// disagrees with the chosen default puts the default first so the menu and the session agree.
     /// </summary>
@@ -272,6 +298,7 @@ internal sealed record ProviderDefinition
             ProviderFactory.AnthropicKind => ProviderProtocol.Anthropic,
             ProviderFactory.OpenAiResponsesKind => ProviderProtocol.OpenAiResponses,
             ProviderFactory.GoogleGeminiKind => ProviderProtocol.GoogleGemini,
+            ProviderKinds.Acp => ProviderProtocol.Acp,
             ProviderFactory.OpenAiCompatibleKind or "openai" or "" => preset.Protocol,
             _ => preset.Protocol,
         };
@@ -285,13 +312,12 @@ internal sealed record ProviderDefinition
         var credentialKind = (entry.Auth?.Kind ?? string.Empty).Trim().ToLowerInvariant() switch
         {
             "api-key" or "apikey" or "env" or "secret" => ProviderCredentialKind.ApiKey,
-            "claude-subscription" => ProviderCredentialKind.ClaudeSubscription,
             "github-copilot" => ProviderCredentialKind.GitHubCopilot,
             "kimi-code" => ProviderCredentialKind.KimiCode,
             "xai-subscription" => ProviderCredentialKind.XAiSubscription,
             "meta-subscription" => ProviderCredentialKind.MetaSubscription,
             "chatgpt-subscription" => ProviderCredentialKind.ChatGptSubscription,
-            "none" => ProviderCredentialKind.None,
+            "none" => protocol == ProviderProtocol.Acp ? ProviderCredentialKind.None : PresetCredentialKind(preset.Auth),
             _ => PresetCredentialKind(preset.Auth),
         };
 
@@ -305,7 +331,9 @@ internal sealed record ProviderDefinition
             }
         }
 
-        if (models.Count == 0)
+        // An ACP provider keeps its empty model list: it is 「已安装，未探测」 until a probe reads the session's configOptions,
+        // and it must not inherit a preset's seeds (forge-app-settings R7).
+        if (models.Count == 0 && protocol != ProviderProtocol.Acp)
         {
             models.AddRange(preset.SeedModels);
         }
@@ -353,6 +381,15 @@ internal sealed record ProviderDefinition
             Headers = headers,
             SendPromptCacheKey = entry.SendPromptCacheKey,
             PromptCacheTtl = ProviderDefinition.ParsePromptCacheTtl(entry.PromptCacheTtl),
+            Acp = protocol == ProviderProtocol.Acp || !string.IsNullOrWhiteSpace(entry.Command)
+                ? new AcpProviderConfig(
+                    (entry.Command ?? string.Empty).Trim(),
+                    [.. (entry.Arguments ?? []).Where(static argument => !string.IsNullOrWhiteSpace(argument))],
+                    (entry.Environment ?? []).ToDictionary(static pair => pair.Key, static pair => pair.Value, StringComparer.Ordinal),
+                    string.IsNullOrWhiteSpace(entry.DataDir) ? null : entry.DataDir.Trim(),
+                    string.IsNullOrWhiteSpace(entry.Agent) ? null : entry.Agent.Trim(),
+                    string.IsNullOrWhiteSpace(entry.AgentVersion) ? null : entry.AgentVersion.Trim())
+                : null,
         };
     }
 

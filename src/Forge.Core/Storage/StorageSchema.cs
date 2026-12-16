@@ -12,7 +12,7 @@ namespace Forge.Core.Storage;
 internal static class StorageSchema
 {
     /// <summary>Schema version this build writes and reads.</summary>
-    public const int Version = 23;
+    public const int Version = 24;
 
     public const string StatusActive = "Active";
     public const string StatusArchived = "Archived";
@@ -247,7 +247,26 @@ internal static class StorageSchema
         ("storage_notices", ["id"], ["created_at", "acknowledged_at"]),
         ("automation_runs", ["id"], ["started_at", "ended_at", "resume_at"]),
         ("artifacts", ["id"], ["at"]),
+        ("provider_sessions", ["session_id"], ["updated_at"]),
     ];
+
+    /// <summary>
+    /// The ACP provider's continuation state of a root session (forge-core-storage R5): which provider served it, the agent's
+    /// own session id, and the directory, branch and agent identity it was created under. The v24 step creates it and a fresh
+    /// database gets it from the V1 build; `SqliteSessionStore.Lifecycle.cs` deletes the row with its session.
+    /// </summary>
+    public const string ProviderSessionsSql = """
+        CREATE TABLE IF NOT EXISTS provider_sessions (
+            session_id       TEXT PRIMARY KEY,
+            provider_id      TEXT NOT NULL,
+            agent_session_id TEXT NOT NULL,
+            cwd              TEXT NOT NULL,
+            branch           TEXT NULL,
+            agent_id         TEXT NULL,
+            agent_version    TEXT NULL,
+            updated_at       TEXT NOT NULL
+        );
+        """;
 
     private const string StorageNoticesSql = """
         CREATE TABLE IF NOT EXISTS storage_notices (
@@ -480,6 +499,10 @@ internal static class StorageSchema
             case 22:
                 await MigrateToV23Async(connection, transaction, ct).ConfigureAwait(false);
                 break;
+            case 23:
+                await ExecuteAsync(connection, transaction, ProviderSessionsSql, ct).ConfigureAwait(false);
+                await InstallTimestampGuardsAsync(connection, transaction, ct).ConfigureAwait(false);
+                break;
             default:
                 throw new InvalidOperationException($"No migration from schema {current.ToString(CultureInfo.InvariantCulture)}.");
         }
@@ -499,6 +522,8 @@ internal static class StorageSchema
         await ExecuteAsync(connection, transaction, BaseSchemaSql, ct).ConfigureAwait(false);
         await ExecuteAsync(connection, transaction, SessionColumnsSql, ct).ConfigureAwait(false);
         await ExecuteAsync(connection, transaction, V1SchemaSql, ct).ConfigureAwait(false);
+        // A fresh database is born with the ACP continuation table; an older one gains it at the v24 step.
+        await ExecuteAsync(connection, transaction, ProviderSessionsSql, ct).ConfigureAwait(false);
         await BackfillActivityAsync(connection, transaction, databasePath, ct).ConfigureAwait(false);
     }
 

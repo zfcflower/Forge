@@ -344,6 +344,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             modelRefresh,
             thinkingLevels,
             automationId: "composer-model",
+            allowAcp: true,
             refreshStarted: () =>
             {
                 skills = null;
