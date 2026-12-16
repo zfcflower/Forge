@@ -217,6 +217,42 @@ public sealed class SubAgentRestartTests : IDisposable
             rootId,
             CancellationToken.None);
 
+    [Fact]
+    public async Task Only_a_childs_first_run_announces_itself_as_its_first_turn()
+    {
+        var clock = new Clock();
+        await using var store = new SqliteSessionStore(directory);
+        var root = await ((ISessionCatalog)store).CreateAsync(
+            new SessionCreate(directory, "first-turn"),
+            TestContext.Current.CancellationToken);
+        var scheduler = Scheduler(store, clock);
+        var sink = new RecordingSink();
+
+        var first = await scheduler.SpawnAsync(
+            "Worker", Task1, resumeId: null, new ToolContext(root.Id, directory, 0), sink, root.Id, TestContext.Current.CancellationToken);
+
+        Assert.False(first.IsError, first.Text);
+        var started = Assert.Single(sink.Events.OfType<AgentSubAgentStarted>());
+        Assert.True(started.FirstTurn);
+        Assert.Equal(first.AgentId, started.ChildId);
+
+        // The same child continued (an explicit resume) already holds messages: its naming window never reopens.
+        var second = await scheduler.SpawnAsync(
+            "Worker", Task1, resumeId: first.AgentId, new ToolContext(root.Id, directory, 0), sink, root.Id, TestContext.Current.CancellationToken);
+
+        Assert.False(second.IsError, second.Text);
+        var continued = sink.Events.OfType<AgentSubAgentStarted>().Last();
+        Assert.False(continued.FirstTurn);
+        Assert.Equal(first.AgentId, continued.ChildId);
+    }
+
+    private sealed class RecordingSink : IAgentEventSink
+    {
+        public List<AgentEvent> Events { get; } = [];
+
+        public void Emit(AgentEvent value) => Events.Add(value);
+    }
+
     private sealed class Clock : TimeProvider
     {
         public DateTimeOffset Now { get; set; } = new(2026, 11, 25, 9, 0, 0, TimeSpan.Zero);

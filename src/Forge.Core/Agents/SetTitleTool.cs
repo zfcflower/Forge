@@ -8,8 +8,8 @@ namespace Forge.Core.Agents;
 /// the store, and it decides when: the name lands only in the session's first turn, a name a person typed is never replaced,
 /// and a name the model already wrote stays put - a late or repeated call is harmless instead of a fight over the label.
 /// <para>It names the calling instance's own session, taken from the tool context: a session that hangs under another one
-/// (the user's Agent session) is titled by its own name rather than the root's, and the host answers "kept" for a session
-/// whose naming window is not open - which is what a model-spawned child gets.</para>
+/// (the user's Agent session or a model-spawned child) is titled by its own name rather than the root's, and the host
+/// answers "kept" for a session whose naming window is not open - a reused child, a later turn, or a name a person set.</para>
 /// <para>The definition stays neutral on purpose: it says what the tool does and that a settled name is kept, never when to
 /// call it or how to word the name. The cue to name a chat is the app's per-request tail, injected only while the session is
 /// unnamed, so a session that already has a name is never prompted to rename itself.</para>

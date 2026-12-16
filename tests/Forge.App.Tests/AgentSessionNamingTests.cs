@@ -66,17 +66,17 @@ public sealed class AgentSessionNamingTests : IDisposable
             Assert.NotNull(childId);
             var named = await store.GetSessionAsync(childId, CancellationToken.None);
             Assert.NotNull(named);
-            Assert.Equal(ChildTitle, named.Title);
+            Assert.Equal(ChildTitle + " · Worker", named.Title);
             Assert.Equal(SessionTitleSource.Agent, named.TitleSource);
 
             // The cards an approval or a question opens for this child read the runtime's own registry, which follows
             // the write.
-            Assert.Equal(ChildTitle, ((IAgentSessionScope)runtime).ChildSessionTitle(childId));
+            Assert.Equal(ChildTitle + " · Worker", ((IAgentSessionScope)runtime).ChildSessionTitle(childId));
 
             // Everything the shell shows reads the store's name: the label, its unread spelling, and the tip's full path.
-            Assert.Equal(ChildTitle, tab.Title);
-            Assert.Equal(ChildTitle, tab.TabTitle);
-            Assert.Equal(RootTitle + " › " + ChildTitle, tab.AgentFullTitle);
+            Assert.Equal(ChildTitle + " · Worker", tab.Title);
+            Assert.Equal(ChildTitle + " · Worker", tab.TabTitle);
+            Assert.Equal(RootTitle + " › " + ChildTitle + " · Worker", tab.AgentFullTitle);
 
             // The second turn is not its first: no line, and the model's attempt is answered by what the tab still shows.
             await SendAndWaitAsync(tab, "再跑一次");
@@ -87,8 +87,8 @@ public sealed class AgentSessionNamingTests : IDisposable
             Assert.Contains("Chat title kept: this chat's name is already settled.", Results(provider.Captured[3]), StringComparison.Ordinal);
             var afterSecond = await store.GetSessionAsync(childId, CancellationToken.None);
             Assert.NotNull(afterSecond);
-            Assert.Equal(ChildTitle, afterSecond.Title);
-            Assert.Equal(ChildTitle, tab.Title);
+            Assert.Equal(ChildTitle + " · Worker", afterSecond.Title);
+            Assert.Equal(ChildTitle + " · Worker", tab.Title);
         }
         finally
         {
@@ -133,9 +133,9 @@ public sealed class AgentSessionNamingTests : IDisposable
             Assert.NotNull(childId);
             var named = await store.GetSessionAsync(childId, CancellationToken.None);
             Assert.NotNull(named);
-            Assert.Equal(ChildTitle, named.Title);
+            Assert.Equal(ChildTitle + " · Worker", named.Title);
             Assert.Equal(SessionTitleSource.Agent, named.TitleSource);
-            Assert.Equal(ChildTitle, tab.Title);
+            Assert.Equal(ChildTitle + " · Worker", tab.Title);
         }
         finally
         {
@@ -181,10 +181,10 @@ public sealed class AgentSessionNamingTests : IDisposable
             Assert.NotNull(childId);
             var named = await store.GetSessionAsync(childId, CancellationToken.None);
             Assert.NotNull(named);
-            Assert.Equal(ChildTitle, named.Title);
+            Assert.Equal(ChildTitle + " · Worker", named.Title);
             Assert.Equal(newRoot.Id, named.ParentSessionId);
             // The name came back through the new runtime's TitleNamed, so the tab and its tree row show it.
-            Assert.Equal(ChildTitle, tab.Title);
+            Assert.Equal(ChildTitle + " · Worker", tab.Title);
         }
         finally
         {

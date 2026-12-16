@@ -89,18 +89,22 @@ internal sealed partial class ChangesViewModel
     }
 
     /// <summary>
-    /// Whether a saved state may still fill the document in: nothing has been chosen, so the default range with no commit and no
-    /// base move of the reader's own is the untouched document. Anything else means the reader got there first, and a state read
-    /// in the background must not take their choice back.
+    /// Whether a saved state may still fill the document in: nothing has been chosen, so a document still on the panel's
+    /// own default range (uncommitted or the clean-tree fallback) with no commit and no base move of the reader's own is
+    /// the untouched document. Anything else means the reader got there first, and a state read in the background must
+    /// not take their choice back.
     /// </summary>
     internal static bool MayApplyState(bool readerMoved, ChangeScope scope, CommitChoiceViewModel? commit) =>
-        !readerMoved && scope == ChangeScope.Uncommitted && commit is null;
+        !readerMoved && scope is ChangeScope.Uncommitted or ChangeScope.All && commit is null;
 
     /// <summary>Applies the range half of a saved state; the base is already selected by then.</summary>
     private async Task ApplyStateAsync(ChangesState state)
     {
         switch (state.Scope)
         {
+            case ChangesState.ScopeUncommitted:
+                SetScope(ChangeScope.Uncommitted);
+                break;
             case ChangesState.ScopeCommit when state.Commit is { } commit:
                 SelectCommit(new CommitChoiceViewModel(
                     new GitCommitInfo(
@@ -147,14 +151,27 @@ internal sealed partial class ChangesViewModel
         _ = states.WriteAsync(context.WorkingDirectory, CurrentState(), CancellationToken.None);
     }
 
-    /// <summary>The state a restart would come back to: the base, and the range with whatever it needs to be rebuilt.</summary>
+    /// <summary>
+    /// The state a restart would come back to: the base, and — when the range is the reader's own — the range with
+    /// whatever it needs to be rebuilt. A document still on the panel's default range records no range
+    /// (<see cref="ChangesState.ScopeAuto"/>): which default that is depends on the tree it comes back to.
+    /// </summary>
     private ChangesState CurrentState()
     {
         var state = new ChangesState { BaseRef = picker.SelectedBranch?.RefName };
+        if (!scopeChosen)
+        {
+            state.Scope = ChangesState.ScopeAuto;
+            return state;
+        }
+
         switch (scope)
         {
             case ChangeScope.All:
                 state.Scope = ChangesState.ScopeAll;
+                break;
+            case ChangeScope.Uncommitted:
+                state.Scope = ChangesState.ScopeUncommitted;
                 break;
             case ChangeScope.Commit when Volatile.Read(ref selectedCommit) is { } commit:
                 state.Scope = ChangesState.ScopeCommit;

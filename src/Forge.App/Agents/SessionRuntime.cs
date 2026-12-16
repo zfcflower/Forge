@@ -563,6 +563,18 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     private readonly HashSet<string> namingWindows = new(StringComparer.Ordinal);
 
     /// <summary>
+    /// The agent kind of each running child session, by session id: the name a child's model writes carries the kind after
+    /// it (<c>SessionTitles.Name</c>), the same kind its row and tab already show.
+    /// </summary>
+    private readonly Dictionary<string, string> sessionKinds = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Naming nudges already sent for each open child window, by session id: the same two-request cap the root's own tab
+    /// keeps, spent only while the window is open and dropped when it closes.
+    /// </summary>
+    private readonly Dictionary<string, int> childNamingNudges = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// The name a session is now called, which session it was, and who wrote it (<c>derived</c> placeholder or <c>agent</c>),
     /// raised after the store accepted it. The shell relabels its tab and tree row from this; a write the store refused raises
     /// nothing.
@@ -660,6 +672,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             if (!disposed)
             {
                 namingWindows.Add(sessionId);
+                childNamingNudges.Remove(sessionId);
             }
         }
     }
@@ -670,6 +683,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         lock (gate)
         {
             namingWindows.Remove(sessionId);
+            childNamingNudges.Remove(sessionId);
         }
     }
 
@@ -696,7 +710,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
     }
 
-    /// <summary>The trailing text one request carries: the first registered provider that answers for that agent id.</summary>
+    /// <summary>
+    /// The trailing text one request carries: the first registered provider that answers for that agent id, else the naming
+    /// line a model-spawned child's own open window owes it (its tab does not exist to answer).
+    /// </summary>
     internal string? DynamicContext(string agentId)
     {
         (object Owner, Func<string, string?> Text)[] snapshot;
@@ -713,22 +730,67 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             }
         }
 
-        return null;
+        return ChildNamingNudge(agentId);
     }
 
     /// <summary>
-    /// The <c>set_title</c> seam: the name the model asked for, cut to one tab label and written only for a session whose
-    /// naming window is open - its first turn, and only while nobody else named it (the store decides that). Null when nothing
-    /// was written.
+    /// The naming line a model-spawned child's request carries while its first run holds the window: the same cue the root
+    /// and a user-driven session get, capped at two requests per run. A user-driven session's own tab answers for its
+    /// instance, so only model-spawned children (the ones with no tab of their own) come here.
+    /// </summary>
+    private string? ChildNamingNudge(string agentId)
+    {
+        lock (gate)
+        {
+            if (!childSessions.TryGetValue(agentId, out var sessionId)
+                || userChildren.ContainsKey(sessionId)
+                || !namingWindows.Contains(sessionId))
+            {
+                return null;
+            }
+
+            var sent = childNamingNudges.GetValueOrDefault(sessionId);
+            if (sent >= 2)
+            {
+                return null;
+            }
+
+            childNamingNudges[sessionId] = sent + 1;
+        }
+
+        return SessionTitles.Nudge(null);
+    }
+
+    /// <summary>
+    /// The <c>set_title</c> seam: the name the model asked for, cut to one tab label (with the agent kind appended when the
+    /// session has one) and written only for a session whose naming window is open - its first turn, and only while nobody
+    /// else named it (the store decides that). Null when nothing was written.
     /// </summary>
     private async ValueTask<string?> NameSessionAsync(string sessionId, string title, CancellationToken ct)
     {
-        if (!CanNameSession(sessionId) || SessionTitles.Name(title) is not { } name)
+        if (!CanNameSession(sessionId) || SessionTitles.Name(title, KindOf(sessionId)) is not { } name)
         {
             return null;
         }
 
         return await TryWriteTitleAsync(sessionId, name, SessionTitleSource.Agent, ct).ConfigureAwait(false) ? name : null;
+    }
+
+    /// <summary>
+    /// The agent kind a session is named after, or null for a root session that is no kind of agent: a running child's kind
+    /// comes from its start event (user-driven sessions and model-spawned children alike), the root's from its own row.
+    /// </summary>
+    private string? KindOf(string sessionId)
+    {
+        lock (gate)
+        {
+            if (sessionKinds.TryGetValue(sessionId, out var kind))
+            {
+                return kind;
+            }
+        }
+
+        return string.Equals(sessionId, SessionId, StringComparison.Ordinal) ? Session.AgentKind : null;
     }
 
     /// <summary>True while the title is still the creation default or the placeholder derived from the first message.</summary>
@@ -1264,18 +1326,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             // The tab's funnel is keyed by the session id, and this run announces it before any tool of the run can spawn a
             // child - so the child's events find the tab from the very first one.
             SetSessionSink(started.ChildSessionId, sink);
-        }
-    }
-
-    /// <summary>
-    /// The session a model-spawned child runs as, while its run is registered; null for the root and for any id this runtime
-    /// never saw start. The naming nudge asks this to find the window it may still write through.
-    /// </summary>
-    internal string? ChildSessionOf(string agentId)
-    {
-        lock (gate)
-        {
-            return childSessions.TryGetValue(agentId, out var sessionId) ? sessionId : null;
         }
     }
 
@@ -1846,7 +1896,20 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                     }
 
                     childSessions[started.ChildId] = started.ChildSessionId;
+                    if (!string.IsNullOrWhiteSpace(started.Kind))
+                    {
+                        sessionKinds[started.ChildSessionId] = started.Kind;
+                    }
+
                     router?.Register(started.ChildSessionId, this);
+                    // A model-spawned child names itself by the same rule as the root: only a run that starts the child's
+                    // first turn opens the window (Core read LastSeqAsync == 0 before this event), so a reused child's
+                    // later run never gets a second naming chance. A user-driven session's tab decides for its own row.
+                    if (started.FirstTurn && !userChildren.ContainsKey(started.ChildSessionId))
+                    {
+                        namingWindows.Add(started.ChildSessionId);
+                        childNamingNudges.Remove(started.ChildSessionId);
+                    }
                 }
 
                 break;
@@ -1860,8 +1923,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                     }
 
                     router?.Unregister(sessionId, this);
+                    sessionKinds.Remove(sessionId);
                     // The run that held the child's naming window ended: whatever became of it, the next run does not get one.
                     namingWindows.Remove(sessionId);
+                    childNamingNudges.Remove(sessionId);
                 }
 
                 break;

@@ -84,6 +84,9 @@ public sealed record AgentCompacted(string AgentId, int TokensBefore, int Tokens
 /// <param name="Thinking">The reasoning step the child runs with; null when nothing named one. The App prints it as the
 /// <c>provider/model:step</c> reference a round's model line and its round-end row show, so a live round and a replayed one
 /// (whose step comes from <c>turn_metrics</c>) read the same.</param>
+/// <param name="FirstTurn">True when the child's session holds no message yet at the moment the run starts (the store's
+/// <c>LastSeqAsync == 0</c>) - the one run in which the child may name itself, like the root's first turn. False for a
+/// reused or resumed child, and for a user-driven session (its own tab decides whether that row may be named).</param>
 public sealed record AgentSubAgentStarted(
     string AgentId,
     string ChildId,
@@ -93,7 +96,8 @@ public sealed record AgentSubAgentStarted(
     string ChildSessionId,
     DateTimeOffset At,
     string? ProviderId = null,
-    ThinkingEffort? Thinking = null) : AgentEvent(AgentId);
+    ThinkingEffort? Thinking = null,
+    bool FirstTurn = false) : AgentEvent(AgentId);
 /// <param name="StreamElapsed">How long the model spent streaming this turn's answers, first output increment to
 /// last, accumulated over every call the turn made (an instance-cumulative counter exactly like
 /// <paramref name="Usage"/>, so the turn's own share is the difference against the turn-start snapshot). Zero for a

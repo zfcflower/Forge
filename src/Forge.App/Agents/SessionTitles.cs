@@ -55,20 +55,44 @@ internal static class SessionTitles
         return Name(string.Join(' ', kept));
     }
 
+    /// <summary>Between a name the model wrote and the agent kind it belongs to: the name says the task, the kind says whose.</summary>
+    internal const string KindSeparator = " · ";
+
     /// <summary>
     /// The name a session shows for a line of text - the model's <c>set_title</c> argument, or the phrase derived from the
-    /// first message: folded onto one line, edges of punctuation shed, and cut to one tab label. Null when there is nothing
-    /// readable in it.
+    /// first message: folded onto one line, edges of punctuation shed, and cut to one tab label. With a non-empty
+    /// <paramref name="agentKind"/> the kind is appended after the name (a child or user-driven agent session keeps whose
+    /// name it is, still within <see cref="MaxLength"/> characters: the kind's room is reserved first, the name cut to the
+    /// rest). Null when there is nothing readable in it.
     /// </summary>
-    public static string? Name(string? raw)
+    public static string? Name(string? raw, string? agentKind = null)
     {
-        var text = string.Join(' ', (raw ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim(Edges);
-        if (text.Length == 0 || !text.Any(char.IsLetterOrDigit))
+        var text = Fold(raw);
+        if (text is null)
         {
             return null;
         }
 
-        return text.Length <= MaxLength ? text : Cut(text);
+        if (Fold(agentKind) is not { } kind)
+        {
+            return text.Length <= MaxLength ? text : Cut(text, MaxLength);
+        }
+
+        var suffix = KindSeparator + kind;
+        var budget = MaxLength - suffix.Length;
+        if (budget < 1)
+        {
+            return Cut(text + suffix, MaxLength);
+        }
+
+        return (text.Length <= budget ? text : Cut(text, budget)) + suffix;
+    }
+
+    /// <summary>Folds a raw name onto one line and sheds edge punctuation; null when there is nothing readable in it.</summary>
+    private static string? Fold(string? raw)
+    {
+        var text = string.Join(' ', (raw ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim(Edges);
+        return text.Length == 0 || !text.Any(char.IsLetterOrDigit) ? null : text;
     }
 
     /// <summary>The first line with a readable word in it; skips a leading fence, blank lines and a bare list marker.</summary>
@@ -118,22 +142,23 @@ internal static class SessionTitles
     }
 
     /// <summary>
-    /// Cuts a long name to the label budget: at the first clause end it can keep (a name that arrives as a sentence keeps the
-    /// part that says what the task is - "修复登录跳转：src/… 里写错了" → "修复登录跳转"), else at a word boundary, else hard, so
-    /// the label never overflows its row.
+    /// Cuts a long name to a label budget (at most <paramref name="maxLength"/> characters): at the first clause end it can
+    /// keep (a name that arrives as a sentence keeps the part that says what the task is - "修复登录跳转：src/… 里写错了" →
+    /// "修复登录跳转"), else at a word boundary, else hard, so the label never overflows its row. Callers pass a title
+    /// longer than the budget.
     /// </summary>
-    private static string Cut(string title)
+    private static string Cut(string title, int maxLength)
     {
         var clause = title.AsSpan().IndexOfAny(BreakChars);
-        if (clause is > 1 && clause <= MaxLength)
+        if (clause is > 1 && clause <= maxLength)
         {
             return title[..clause].TrimEnd(Edges);
         }
 
-        var cut = title[..(MaxLength + 1)];
+        var cut = title[..(maxLength + 1)];
         var boundary = cut.LastIndexOf(' ');
-        var result = (boundary > 0 ? cut[..boundary] : title[..MaxLength]).TrimEnd(Edges);
-        return result.Length == 0 ? title[..MaxLength].TrimEnd(Edges) : result;
+        var result = (boundary > 0 ? cut[..boundary] : title[..maxLength]).TrimEnd(Edges);
+        return result.Length == 0 ? title[..maxLength].TrimEnd(Edges) : result;
     }
 
     /// <summary>

@@ -19,7 +19,7 @@ namespace Forge.App.Workbench;
 /// </summary>
 internal sealed record ChangesState
 {
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
 
     public const string ScopeUncommitted = "uncommitted";
 
@@ -28,6 +28,12 @@ internal sealed record ChangesState
     public const string ScopeCommit = "commit";
 
     public const string ScopeTurn = "turn";
+
+    /// <summary>
+    /// No range of the reader's own: the panel's default, which depends on the tree when it comes back (uncommitted
+    /// changes while there are any, the branch's committed changes against the base once it is clean).
+    /// </summary>
+    public const string ScopeAuto = "";
 
     [JsonPropertyName("version")]
     public int Version { get; set; }

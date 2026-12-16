@@ -91,9 +91,18 @@ internal sealed partial class ChangesViewModel
     /// <summary>Reloads the branch list (the refresh icon of the picker).</summary>
     public AsyncRelayCommand ReloadBranchesCommand => picker.ReloadBranchesCommand;
 
+    /// <summary>
+    /// The range the panel shows while the reader has not chosen one: uncommitted changes while the working tree has
+    /// any, otherwise the branch's committed changes against the compare base. A repository with no compare base to
+    /// show (only the current branch) keeps uncommitted, the one comparison that always has something to say.
+    /// </summary>
+    internal static ChangeScope DefaultScope(bool hasUncommitted, bool hasBase) =>
+        hasUncommitted || !hasBase ? ChangeScope.Uncommitted : ChangeScope.All;
+
     private void SetScope(ChangeScope next, bool forceRefresh = false)
     {
         MarkReaderMoved();
+        scopeChosen = true;
         var changed = scope != next;
         if (!changed && !forceRefresh)
         {
@@ -103,18 +112,39 @@ internal sealed partial class ChangesViewModel
         if (changed)
         {
             scope = next;
-            OnPropertyChanged(nameof(SelectedScope));
-            OnPropertyChanged(nameof(IsByTurn));
-            OnPropertyChanged(nameof(IsUncommitted));
-            OnPropertyChanged(nameof(IsAllChanges));
-            OnPropertyChanged(nameof(IsCommitScope));
-            OnPropertyChanged(nameof(ScopeLabel));
-            OnPropertyChanged(nameof(Summary));
-            RefreshPickerChecks();
+            RaiseScopeChanged();
         }
 
         SaveState();
         _ = LoadAsync(reloadChoices: false, ct: CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Switches to the panel's own default <paramref name="next"/>: not the reader's choice, so it is neither saved to
+    /// <c>ui_state</c> nor remembered as one — the next clean/dirty turn of the tree moves it again.
+    /// </summary>
+    private void ApplyDefaultScope(ChangeScope next)
+    {
+        if (scope == next)
+        {
+            return;
+        }
+
+        scope = next;
+        RaiseScopeChanged();
+    }
+
+    /// <summary>Re-raises everything derived from <see cref="scope"/>: the picker checks, the tab's name and the summary.</summary>
+    private void RaiseScopeChanged()
+    {
+        OnPropertyChanged(nameof(SelectedScope));
+        OnPropertyChanged(nameof(IsByTurn));
+        OnPropertyChanged(nameof(IsUncommitted));
+        OnPropertyChanged(nameof(IsAllChanges));
+        OnPropertyChanged(nameof(IsCommitScope));
+        OnPropertyChanged(nameof(ScopeLabel));
+        OnPropertyChanged(nameof(Summary));
+        RefreshPickerChecks();
     }
 
     private bool SetSelectedTurn(TurnChoiceViewModel? value)
@@ -204,13 +234,15 @@ internal sealed partial class ChangesViewModel
     /// <param name="read">The status the file panel just read for the same change; null (or a read of another directory) reads it here.</param>
     public async Task RefreshFromFileSystemChangeAsync(WorkingTreeStatus? read, CancellationToken ct)
     {
-        if (!IsUncommitted || !context.HasSession)
+        // Both live ranges follow the working tree; a range the reader chose (a commit, a turn) is history and stays put,
+        // and so does a compare range they picked themselves.
+        if (!context.HasSession || !(IsUncommitted || (IsAllChanges && !scopeChosen)))
         {
             return;
         }
 
         var currentGeneration = Volatile.Read(ref generation);
-        var uncommitted = await ReadUncommittedAsync(context.WorkingDirectory, read, ct).ConfigureAwait(true);
+        var uncommitted = await ReadUncommittedAsync(context.WorkingDirectory, read, ct, picker.SelectedBranch?.RefName).ConfigureAwait(true);
         if (currentGeneration != Volatile.Read(ref generation)
             || string.Equals(uncommitted?.Fingerprint, Volatile.Read(ref uncommittedFingerprint), StringComparison.Ordinal))
         {
@@ -224,10 +256,18 @@ internal sealed partial class ChangesViewModel
     /// What the uncommitted scope was read against: the repository root and HEAD (the diff that follows reuses both) and a
     /// fingerprint of the status that changes whenever a changed file is written again.
     /// </summary>
-    private sealed record UncommittedRead(string Root, string? Head, string Fingerprint);
+    private sealed record UncommittedRead(string Root, string? Head, int ChangedCount, string Fingerprint);
 
     /// <summary>The uncommitted read of <paramref name="workingDirectory"/>, or null when it is not inside a repository.</summary>
-    private async Task<UncommittedRead?> ReadUncommittedAsync(string workingDirectory, WorkingTreeStatus? known, CancellationToken ct) =>
+    /// <param name="baseRef">
+    /// The compare base whose tip the fingerprint covers as well: the branch's committed range is read between that ref's
+    /// merge base and HEAD, so a fetch that moves it is a change the watcher has to see (null when nothing is compared).
+    /// </param>
+    private async Task<UncommittedRead?> ReadUncommittedAsync(
+        string workingDirectory,
+        WorkingTreeStatus? known,
+        CancellationToken ct,
+        string? baseRef = null) =>
         await Task.Run(
                 async () =>
                 {
@@ -243,6 +283,12 @@ internal sealed partial class ChangesViewModel
                     var head = await git.RevParseAsync(root, "HEAD", ct).ConfigureAwait(false);
                     var builder = new StringBuilder(workingDirectory);
                     builder.Append('\n').Append(head ?? "<unborn>");
+                    if (baseRef is { Length: > 0 })
+                    {
+                        var tip = await git.RevParseAsync(root, baseRef, ct).ConfigureAwait(false);
+                        builder.Append('\n').Append(baseRef).Append('=').Append(tip ?? "<none>");
+                    }
+
                     foreach (var entry in read.Entries)
                     {
                         ct.ThrowIfCancellationRequested();
@@ -267,7 +313,7 @@ internal sealed partial class ChangesViewModel
                         }
                     }
 
-                    return new UncommittedRead(root, head, builder.ToString());
+                    return new UncommittedRead(root, head, read.Entries.Count, builder.ToString());
                 },
                 ct)
             .ConfigureAwait(true);
