@@ -45,7 +45,8 @@ internal static class NotificationPermissionTexts
 /// <see cref="NotificationPermissionState.Unknown"/> otherwise, and only a real test notification settles it to
 /// <see cref="NotificationPermissionState.Granted"/> or <see cref="NotificationPermissionState.Denied"/>.
 /// <para>The probe is a real notification, not a permission query: no platform in the supported set lets an unpackaged
-/// program ask whether its notifications are switched on (Windows would need an installed AppUserModelID), so the honest
+/// program ask whether its notifications are switched on (Windows exposes that state only to a package, and Forge
+/// registers a bare AppUserModelId — see <see cref="NotificationIdentity"/>), so the honest
 /// answer is "unknown until something was actually sent"; a dropped notification comes back as a non-zero exit code or a
 /// failing tool and settles the state as denied. Test results are remembered for the life of the process; the OS can still
 /// change its mind, which is why the section also offers the settings page.</para>

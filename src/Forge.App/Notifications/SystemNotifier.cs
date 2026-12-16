@@ -42,11 +42,12 @@ internal enum NotifyPlatform
 /// Desktop notification by the tool the platform already has, started as a child process:
 /// <list type="bullet">
 /// <item>Windows: Windows PowerShell (<c>powershell.exe -NoProfile -NonInteractive -Command</c>) raising a toast through the
-/// WinRT <c>ToastNotificationManager</c>. The toast is attributed to Windows PowerShell's own application id: an
-/// unpackaged program has no identity of its own, and registering one needs a Start Menu shortcut with an
-/// AppUserModelID, which Forge does not install.</item>
-/// <item>macOS: <c>osascript</c> running <c>display notification</c>.</item>
-/// <item>Linux: <c>notify-send</c>.</item>
+/// WinRT <c>ToastNotificationManager</c> under Forge's own application id (<see cref="NotificationIdentity"/>). Windows
+/// attributes a toast by that id and not by the process that raised it, so the notifier writes Forge's display name and
+/// icon into the user's registry before the script runs: an unpackaged program has no identity of its own.</item>
+/// <item>macOS: <c>osascript</c> running <c>display notification</c>; the banner is attributed to Script Editor, because
+/// naming Forge there needs native notification code inside the shipped bundle (a known limitation).</item>
+/// <item>Linux: <c>notify-send</c>, with Forge's name and the shipped icon.</item>
 /// </list>
 /// The title and body never become part of a script or a command line that a shell or interpreter parses: Windows passes
 /// them through two environment variables the (fixed) script reads, macOS as the arguments of the AppleScript
@@ -83,7 +84,7 @@ internal sealed class SystemNotifier : ISystemNotifier
         "[void]$nodes.Item(0).AppendChild($xml.CreateTextNode($env:" + TitleVariable + ")); " +
         "[void]$nodes.Item(1).AppendChild($xml.CreateTextNode($env:" + BodyVariable + ")); " +
         "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml); " +
-        "$appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe'; " +
+        "$appId = '" + NotificationIdentity.AppUserModelId + "'; " +
         "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast)";
 
     private const int MaxCapturedErrorCharacters = 1024;
@@ -91,6 +92,7 @@ internal sealed class SystemNotifier : ISystemNotifier
     private readonly Func<ProcessStartInfo, CancellationToken, Task<int>> run;
     private readonly NotifyPlatform platform;
     private readonly TimeProvider time;
+    private readonly Action registerWindowsIdentity;
 
     /// <param name="run">
     /// Starts the process and returns its exit code. It must honour the token (cancel = kill the process tree) and may throw
@@ -98,14 +100,20 @@ internal sealed class SystemNotifier : ISystemNotifier
     /// </param>
     /// <param name="platform">The family to talk to; the running OS when null.</param>
     /// <param name="time">Clock of the 5 second limit; a caller passes its own.</param>
+    /// <param name="registerWindowsIdentity">
+    /// Writes Forge's name and icon into the user's registry before a Windows toast goes out; null writes <c>HKCU</c>. A
+    /// caller can pass a recording fake.
+    /// </param>
     public SystemNotifier(
         Func<ProcessStartInfo, CancellationToken, Task<int>>? run = null,
         NotifyPlatform? platform = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        Action? registerWindowsIdentity = null)
     {
         this.run = run ?? RunProcessAsync;
         this.platform = platform ?? CurrentPlatform();
         this.time = time ?? TimeProvider.System;
+        this.registerWindowsIdentity = registerWindowsIdentity ?? NotificationIdentity.RegisterWindows;
     }
 
     /// <inheritdoc />
@@ -123,6 +131,11 @@ internal sealed class SystemNotifier : ISystemNotifier
         {
             AppLogs.Notify.ZLogInformation($"skipped: no notification tool for this platform");
             return false;
+        }
+
+        if (platform == NotifyPlatform.Windows)
+        {
+            RegisterWindowsIdentity();
         }
 
         using var limit = new CancellationTokenSource(Timeout, time);
@@ -182,7 +195,8 @@ internal sealed class SystemNotifier : ISystemNotifier
                 break;
             case NotifyPlatform.Linux:
                 info = new ProcessStartInfo("notify-send");
-                info.ArgumentList.Add("--app-name=Forge");
+                info.ArgumentList.Add("--app-name=" + NotificationIdentity.DisplayName);
+                info.ArgumentList.Add("--icon=" + NotificationIdentity.IconPath);
                 info.ArgumentList.Add("--");
                 info.ArgumentList.Add(title);
                 info.ArgumentList.Add(body);
@@ -194,6 +208,22 @@ internal sealed class SystemNotifier : ISystemNotifier
         info.UseShellExecute = false;
         info.CreateNoWindow = true;
         return info;
+    }
+
+    /// <summary>
+    /// Names Forge on the toast. A registration that fails costs the name and icon, not the notification itself, so it is
+    /// traced and the script still runs.
+    /// </summary>
+    private void RegisterWindowsIdentity()
+    {
+        try
+        {
+            registerWindowsIdentity();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            AppLogs.Notify.ZLogWarning($"registering the Windows notification identity failed: {exception.Message}");
+        }
     }
 
     /// <summary>The platform family this process runs on; shared with <see cref="SystemNotificationPermissionGuide"/>.</summary>

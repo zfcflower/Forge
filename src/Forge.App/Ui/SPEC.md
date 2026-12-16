@@ -24,6 +24,7 @@ parent: forge-app
 - **R11** 比较基线与当前范围按工作目录存 `ui_state`(Windows 上路径先折叠大小写);轮次范围只对记录它的会话恢复,commit 范围自带可重建的身份,读回来的状态不覆盖读者自己已做的选择。
 - **R12** 「忽略空白」按 `git diff -w` 读;块撤销照旧,整文件撤销先重读不带 `-w` 的完整 diff 再写;开关不落盘。
 - **R13** 已查看的文件名变淡,行首眼睛、状态字母与计数不变。
+- **R14** 桌面通知显示 Forge 自己的图标与名称:Windows 发送前登记 `dev.forge.app`(DisplayName + 发布目录 `Assets/forge.png`)并用它发 toast,Linux 带同一图标;不借其它程序的 AUMID。
 
 ## 关键决策
 
@@ -192,6 +193,8 @@ UI 自动化只认 `AutomationProperties.AutomationId`,它不随语言变。
   - 动画不用 `RenderTransform` 的样式动画(headless 里没有对应动画器):样式只管透明度,位移由 `Notifications/ToastStackPanel` 把“附加属性动画 → `TranslateTransform.Y`”镜像出来,新条目从 -6px 滑入、离开的卡片在 `IsLeaving` 翻转时下滑 6px。计时用 `TimeProvider` 的 `ITimer`(测试注入假时钟),集合与计时只在 UI 线程动,`NotifyAsync` 可从任意线程调用(经 `post` 缝合,默认 `UiThreadDispatcher.Instance.Post`)。
   - 视图 `Views/NotificationOverlay` 在主窗口工作区行顶部居中。浮层与目录面板不带底色,不接收指针;**只有常驻(`Error`)卡片是 `IsHitTestVisible`**,其余是纯展示。常驻卡片头部一枚 ×(`notifications.dismiss`),正文四行被截断时悬停给出全文(`ToolTip.Tip` = 正文)。它挂到窗口后盯着主窗口 `WindowState` 与所有 Forge 窗口的 `IsActive`,只把“最小化或没有 Forge 窗口在前台”写进 `IsBackground`。开关是偏好 `notifications`(默认开,旧 `gitNotifications` 只读兼容、不再写回),设置分区 `notifications`(order 550)只有这一个复选框。
   - **释放**:组合根在 `ConfigureAwait(false)` 之后拆除,`Dispose` 可能落在池线程,所以用 `Interlocked` 幂等、就地停计时器与字典、只在 UI 线程清空绑定的 toast 集合(否则走 `post`),并把 `disposed` 作为排队动作与计时器回调的第一道闸;三条用例钉住池线程释放不清集合、释放前排队的 toast 被丢弃、释放后的通知既不显示也不发桌面。
+
+**桌面通知身份。** `Notifications/NotificationIdentity.cs` 是归属的唯一来源:AUMID `dev.forge.app`、显示名 `Forge`、图标 `IconPath` = 运行目录下 `Assets/forge.png`(这份 PNG 与 `forge.ico` 一样复制到输出与发布目录,供按路径读取)。Windows 按 AUMID 归属通知、不看发送进程:`SystemNotifier.TryNotifyAsync` 在 Windows 分支启动脚本前幂等写 `HKCU\Software\Classes\AppUserModelId\dev.forge.app` 的 `DisplayName` 与 `IconUri`,脚本里的 `$appId` 用同一个 AUMID——仍由 `powershell.exe` 发 WinRT toast,但横幅与「设置 → 通知」里显示 Forge 的图标与名称;登记失败只 trace,不挡通知。Linux 的 `notify-send` 带 `--app-name=Forge` 与 `--icon=<同一个 PNG>`。**已知限制**:macOS 仍走 `osascript`,归属 Script Editor(要显示 Forge 需在打包的 `Forge.app` 里调 `UNUserNotificationCenter`,尚未实现);点击桌面通知没有动作(不注册 COM 激活器、不建开始菜单快捷方式);自登记的注册表键不随退出清理(无安装器)。横幅实际外观只能真机发测试通知确认。
 
 **通知权限引导。** `Notifications/NotificationPermissionGuide.cs` 的 `INotificationPermissionGuide`(状态 + 两个动作)。`NotificationPermissionState` 四个值:`NotApplicable`(平台上没有可用的通知工具)、`Unknown`(平台问不出来,也还没试过)、`Granted`/`Denied`(真发了一条测试通知的结果)。配置分区用的宽面是 `INotificationPermissionSection : INotificationPermissionGuide`(加同步的 `State`、`CanOpenSettings` 与 `SendTestAsync`),不往已调用的冻结接口上加成员。
   - `SystemNotificationPermissionGuide` 的初值按平台定(无工具→`NotApplicable`,否则 `Unknown`),`SendTestAsync` 发一条真通知并用 `ISystemNotifier.TryNotifyAsync` 的返回值把状态落成 `Granted`/`Denied`(volatile 字段,进程内记住)。探测只能真发一条:未打包程序在受支持的平台上查不到通知权限。
