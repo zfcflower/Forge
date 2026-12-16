@@ -39,7 +39,7 @@ public sealed class GitCommitToolTests : IDisposable
     }
 
     private GitTools Tools(SessionCommitScope scope) =>
-        new(git, new GitToolSettings(), new GitReviewLedger(), new FixedCommitScopes(scope));
+        new(git, new GitToolSettings(), new FixedCommitScopes(scope));
 
     private static ToolCall CommitCall(string subject) =>
         new("1", GitToolNames.Commit, "{\"subject\":\"" + subject + "\"}");
@@ -88,7 +88,7 @@ public sealed class GitCommitToolTests : IDisposable
         Assert.NotNull(withScopes.Commit);
         Assert.Contains(GitToolNames.Commit, withScopes.All.Select(static tool => tool.Definition.Name));
 
-        var withoutScopes = new GitTools(git, new GitToolSettings(), new GitReviewLedger());
+        var withoutScopes = new GitTools(git, new GitToolSettings());
         Assert.Null(withoutScopes.Commit);
         Assert.DoesNotContain(GitToolNames.Commit, withoutScopes.All.Select(static tool => tool.Definition.Name));
     }

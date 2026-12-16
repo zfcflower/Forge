@@ -137,16 +137,13 @@ internal static class CodeModeTools
         return candidates;
     }
 
-    private static bool IsScriptCallableGitTool(ITool tool) =>
-        tool.SideEffect == ToolSideEffect.ReadOnly && !CreditsConversationReview(tool);
-
     /// <summary>
-    /// A tool whose direct call credits the conversation's review ledger (<see cref="GitReviewLedger"/>): <c>git_diff</c>
-    /// proves the conversation saw the full diff at HEAD for the pull-request gate, whereas a script running under the same
-    /// session id could read it and hand back only a summary.
+    /// <c>git_diff</c> stays out of the script surface: a diff has to arrive in the conversation as a tool result, whereas a
+    /// script running under the same session id would hand the model only whatever summary it printed.
     /// </summary>
-    private static bool CreditsConversationReview(ITool tool) =>
-        string.Equals(tool.Definition.Name, GitTools.DiffName, StringComparison.Ordinal);
+    private static bool IsScriptCallableGitTool(ITool tool) =>
+        tool.SideEffect == ToolSideEffect.ReadOnly
+        && !string.Equals(tool.Definition.Name, GitTools.DiffName, StringComparison.Ordinal);
 
     private static void AppendAll(List<ITool> into, HashSet<string> names, IReadOnlyList<ITool> tools)
     {

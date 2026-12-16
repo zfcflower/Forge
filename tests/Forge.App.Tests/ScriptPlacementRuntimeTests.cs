@@ -310,7 +310,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
                 Todos: TempDirectories.Todos(directory),
                 Model: new ModelSettings("test-model"))
             {
-                Git = new GitTools(new GitCli(), new GitToolSettings(), new GitReviewLedger()),
+                Git = new GitTools(new GitCli(), new GitToolSettings()),
             };
             using var runtime = new SessionRuntime(services, root);
 

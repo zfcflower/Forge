@@ -16,7 +16,7 @@ public sealed class GitLogToolTests : IDisposable
 
     public GitLogToolTests()
     {
-        tools = new GitTools(new GitCli(), new GitToolSettings(), new GitReviewLedger());
+        tools = new GitTools(new GitCli(), new GitToolSettings());
         Directory.CreateDirectory(repo);
         Run("init", "-q", "-b", "main");
         Run("config", "user.email", "t@t");

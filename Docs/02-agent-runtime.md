@@ -145,7 +145,6 @@
 - 结论落 `reviews.db` 的 `review_conclusions`：session、工作目录、`stepId` 或 `base`、HEAD、结论态、Reviewer 原文（截 8000 字符）。结论态六值固定：`0 Unstructured / 1 Approve / 2 RequestChanges / 3 Stopped / 4 Failed / 5 ApproveBlocked`，后三者与 `Unstructured` 都不是定论通过。
 - 评审没有“方式”开关：Agent 发起的评审走独立的 Reviewer 会话，人也可以在评审面板里评审并批准；自动重评由一个开关（`reviewAutoRereview`）决定。
 - 模型与推理强度：Reviewer 用 `agents.reviewer` 的当前值，每次评审启动现读（设置页保存后下一次评审生效；评审已经跑起来就保持启动时的模型）；`spawn_agent` 的 `model`/`provider`/`thinking` 对 Reviewer 与其它种类同规则——覆盖这一次、与 `resumeId` 互斥、带覆盖不参与复用。
-- 评审与作者自评互不影响：Reviewer 的 `git_diff` 记在它自己的子会话上（`GitReviewLedger` 按 session + worktree 分键），所以一次评审既不会替作者满足任何门禁，也不会被当成作者自评。
 - 评审者与其他子 Agent 同规则复用：同一会话里上一次评审已结束（1 小时内）、类型相同且任务文本与它读过的变更集足够相似时，步骤评审续跑同一个 Reviewer 而不是新开一个。它自己的提示词要求按本次 package 判断，所以上一次的报告块不是这一次的结论；不变量只剩“结论只认它本次最后一个 ```json 报告块”。
 
 ## 2.8 提问卡（`ask_user`）
