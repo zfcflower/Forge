@@ -17,7 +17,7 @@ public sealed class GrepTool : ToolBase
     private const int MaxContextLines = ToolOptions.MaxGrepContextLines;
 
     private const string Schema =
-        """{"type":"object","properties":{"pattern":{"type":"string","description":"Literal text or .NET regex (`regex: true`)."},"path":{"type":"string","description":"Directory or file to search (default: workspace root)."},"glob":{"type":"string","description":"Filter paths (`*` segment, `**` recursive, `?`, `[...]`, `{a,b}`; without `/` matches name at any depth)."},"regex":{"type":"boolean","description":"Interpret `pattern` as .NET regex (default false)."},"caseSensitive":{"type":"boolean","description":"Case-sensitive match (default true)."},"context":{"type":"integer","description":"Context lines before/after match (default 0, max 5)."},"limit":{"type":"integer","description":"Max matching lines (default 100, max 10000).","minimum":1},"filesOnly":{"type":"boolean","description":"Return only `path: N matching line(s)` per file (default false)."},"totalChars":{"type":"integer","description":"Char budget for whole answer (default/max: session inline budget; trims densest file first)."},"includeIgnored":{"type":"boolean","description":"Search `.gitignore`/build-output directories too (default false; `.git`/symlinks stay skipped)."}},"required":["pattern"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"pattern":{"type":"string","description":"Literal text or .NET regex (`regex: true`)."},"path":{"type":"string","description":"Directory or file to search (default: workspace root)."},"glob":{"type":"string","description":"Filter paths (`*` segment, `**` recursive, `?`, `[...]`, `{a,b}`; without `/` matches name at any depth)."},"regex":{"type":"boolean","description":"Interpret `pattern` as .NET regex (default false)."},"caseSensitive":{"type":"boolean","description":"Case-sensitive match (default true)."},"context":{"type":"integer","description":"Context lines before/after match (default 0, max 5).","maximum":5},"limit":{"type":"integer","description":"Max matching lines (default 100, max 10000).","minimum":1},"filesOnly":{"type":"boolean","description":"Return only `path: N matching line(s)` per file (default false)."},"totalChars":{"type":"integer","description":"Char budget for whole answer (default/max: session inline budget; trims densest file first)."},"includeIgnored":{"type":"boolean","description":"Search `.gitignore`/build-output directories too (default false; `.git`/symlinks stay skipped)."}},"required":["pattern"],"additionalProperties":false}""";
 
     private readonly Func<ToolOptions> options;
     private readonly IProcessRunner? runner;
@@ -92,7 +92,7 @@ public sealed class GrepTool : ToolBase
 
         if (contextNote is not null)
         {
-            capNotes.Add(contextNote);
+            capNotes.Add(contextNote + " · use read for more context");
         }
 
         var root = WorkspacePath.ResolveRealPath(Root(context));

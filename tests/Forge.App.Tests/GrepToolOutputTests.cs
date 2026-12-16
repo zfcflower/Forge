@@ -133,7 +133,16 @@ public sealed class GrepToolOutputTests : IDisposable
         Assert.Equal("a.txt-8-line8", lines2[0]);
         Assert.Equal("a.txt:13:needle", lines2[5]);
         Assert.Equal("a.txt-18-line18", lines2[10]);
-        Assert.Equal("[--- context 10 requested · capped at 5 ---]", lines2[11]);
+        Assert.Equal("[--- context 10 requested · capped at 5 · use read for more context ---]", lines2[11]);
+    }
+
+    [Fact]
+    public void The_schema_publishes_the_context_ceiling_it_enforces()
+    {
+        using var schema = JsonDocument.Parse(new GrepTool().Definition.InputSchemaJson);
+
+        var context = schema.RootElement.GetProperty("properties").GetProperty("context");
+        Assert.Equal(ToolOptions.MaxGrepContextLines, context.GetProperty("maximum").GetInt32());
     }
 
     [Fact]
@@ -216,7 +225,7 @@ public sealed class GrepToolOutputTests : IDisposable
                 "a.txt:1:needle",
                 "[--- limit 50000 requested · capped at 10000 ---]",
                 "[--- totalChars 100000 requested · capped at 32000 ---]",
-                "[--- context 10 requested · capped at 5 ---]",
+                "[--- context 10 requested · capped at 5 · use read for more context ---]",
             ],
             lines);
     }
