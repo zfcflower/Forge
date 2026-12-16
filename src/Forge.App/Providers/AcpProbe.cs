@@ -120,6 +120,7 @@ internal static class AcpProbe
                     RedirectStandardError = true,
                 },
             };
+            ct.ThrowIfCancellationRequested();
             process.StartInfo.ArgumentList.Add("--version");
             if (!process.Start())
             {
@@ -127,34 +128,45 @@ internal static class AcpProbe
             }
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            ct.ThrowIfCancellationRequested();
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
             var stdout = ReadCappedAsync(process.StandardOutput, timeout.Token);
             var stderr = ReadCappedAsync(process.StandardError, timeout.Token);
             try
             {
-                await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+                try
+                {
+                    await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+                    var output = await stdout.ConfigureAwait(false);
+                    _ = await stderr.ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+
+                    var version = ParseVersion(output);
+                    if (version is not null && version < MinimumClaudeCodeVersion)
+                    {
+                        return string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"CLAUDE_CODE_EXECUTABLE is {version}; claude-acp requires {MinimumClaudeCodeVersion} or newer.");
+                    }
+
+                    return null;
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    // A wrapper that will not answer in five seconds is left alone: the adapter reports its own startup error.
+                    return null;
+                }
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            finally
             {
-                // A wrapper that will not answer in five seconds is left alone: the adapter reports its own startup error.
-                KillQuietly(process);
-                return null;
+                // Every exit path (answer, timeout, outer cancel) stops the child and observes both pipe readers.
+                if (!process.HasExited)
+                {
+                    KillQuietly(process);
+                }
+
+                await ObserveAsync(stdout).ConfigureAwait(false);
+                await ObserveAsync(stderr).ConfigureAwait(false);
             }
-
-            ct.ThrowIfCancellationRequested();
-            var output = await stdout.ConfigureAwait(false);
-            _ = await stderr.ConfigureAwait(false);
-
-            var version = ParseVersion(output);
-            if (version is not null && version < MinimumClaudeCodeVersion)
-            {
-                return string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"CLAUDE_CODE_EXECUTABLE is {version}; claude-acp requires {MinimumClaudeCodeVersion} or newer.");
-            }
-
-            return null;
         }
         catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {
@@ -180,6 +192,19 @@ internal static class AcpProbe
         }
 
         return new string(buffer, 0, read);
+    }
+
+    /// <summary>Observes a pipe reader after the child was stopped: the cancelled read or closed pipe has no answer left.</summary>
+    private static async Task ObserveAsync(Task reader)
+    {
+        try
+        {
+            await reader.ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or IOException)
+        {
+            // The five-second budget or the child exit ended this read and the result is discarded with the process.
+        }
     }
 
     private static void KillQuietly(Process process)
