@@ -133,6 +133,58 @@ public sealed class ShellOutputTests : IDisposable
     }
 
     [Fact]
+    public async Task A_held_output_of_a_referenced_project_fails_the_build_before_anything_runs()
+    {
+        // The report's production failure: a test project builds Forge.App first, and the running app's lock is on
+        // Forge.App.dll, not on the test project's own bin. The reference graph (with a cycle) is probed too.
+        Assert.SkipWhen(!OperatingSystem.IsWindows(), "holding an assembly open is a Windows file-sharing rule");
+
+        Directory.CreateDirectory(Path.Combine(workspace, "Lib"));
+        File.WriteAllText(
+            Path.Combine(workspace, "Demo.csproj"),
+            """<Project><ItemGroup><ProjectReference Include="Lib/Lib.csproj" /></ItemGroup></Project>""");
+        File.WriteAllText(
+            Path.Combine(workspace, "Lib", "Lib.csproj"),
+            """<Project><ItemGroup><ProjectReference Include="../Demo.csproj" /></ItemGroup></Project>""");
+        var assembly = Path.Combine(workspace, "Lib", "bin", "Debug", "net11.0", "Lib.dll");
+        Directory.CreateDirectory(Path.GetDirectoryName(assembly)!);
+        File.WriteAllText(assembly, "x");
+
+        using var held = new FileStream(assembly, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var (result, runner) = await RunAsync("dotnet build Demo.csproj", Result("should not run\n"));
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            $"shell: not started: '{assembly}' is held open by another process (a running build output is the usual cause); "
+            + "close it or build a copy.",
+            result.Content);
+        Assert.Empty(runner.Requests);
+    }
+
+    [Fact]
+    public async Task A_conditional_reference_does_not_block_a_build()
+    {
+        // MSBuild evaluates a Condition on the ItemGroup or an ancestor too: a reference that would not be built must not
+        // let a lock on its output stop the build.
+        Assert.SkipWhen(!OperatingSystem.IsWindows(), "holding an assembly open is a Windows file-sharing rule");
+
+        Directory.CreateDirectory(Path.Combine(workspace, "Lib"));
+        File.WriteAllText(
+            Path.Combine(workspace, "Demo.csproj"),
+            """<Project><ItemGroup Condition="'$(TargetFramework)' == 'net11.0'"><ProjectReference Include="Lib/Lib.csproj" /></ItemGroup></Project>""");
+        File.WriteAllText(Path.Combine(workspace, "Lib", "Lib.csproj"), "<Project />");
+        var assembly = Path.Combine(workspace, "Lib", "bin", "Debug", "net11.0", "Lib.dll");
+        Directory.CreateDirectory(Path.GetDirectoryName(assembly)!);
+        File.WriteAllText(assembly, "x");
+
+        using var held = new FileStream(assembly, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var (result, runner) = await RunAsync("dotnet build Demo.csproj", Result("done\n"));
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Single(runner.Requests);
+    }
+
+    [Fact]
     public async Task A_build_whose_output_is_free_still_runs()
     {
         var project = Path.Combine(workspace, "Demo.csproj");

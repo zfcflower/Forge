@@ -83,6 +83,17 @@ public sealed class OrchestrationSkillsTests : IDisposable
     }
 
     [Fact]
+    public void The_router_skill_sends_behavior_preserving_tool_description_text_edits_directly()
+    {
+        var router = DiscoverBuiltIn().Single(skill => skill.Name == "choosing-a-workflow");
+
+        var text = File.ReadAllText(router.Path);
+
+        Assert.Contains("tool-description or prompt wording edit that keeps behavior and schema unchanged", text, StringComparison.Ordinal);
+        Assert.Contains("is no route when tests guard it", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_brainstorming_skill_hands_spec_writing_to_the_shipped_technique()
     {
         var brainstorming = DiscoverBuiltIn().Single(skill => skill.Name == "brainstorming");

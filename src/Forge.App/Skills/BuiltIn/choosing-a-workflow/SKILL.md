@@ -21,11 +21,12 @@ Judge by **what changes**, not by how the user phrased the request ("refactor", 
 | The test suite itself: hardening a critical module's tests, pinning behavior for an important refactor (plus behavior-preserving edits), or a one-off/scheduled test audit | `hardening-tests` |
 | Reviewing someone else's pull request (judging diff against intent and producing a review brief) | `reviewing-a-pr` |
 | Creating or tending your own pull request (CI failures, review comments, syncing with base, PR description) | `shipping-a-pr` |
-| Nothing user-visible changes: question, explanation, read-only lookup, running tests once, self-review of uncommitted work, typo, prose-only doc edit, or pure rename keeping all observable behavior | no route |
+| Nothing user-visible changes: question, explanation, read-only lookup, running tests once, self-review of uncommitted work, typo, prose-only doc edit, tool-description or prompt wording edit that keeps behavior and schema unchanged, or pure rename keeping all observable behavior | no route |
 
 Boundary clarifications:
 - A proposal decides *what will be* (open choices belong to the user before writing it), unlike an investigation which reports *what is*.
 - Requirements or acceptance criteria already stated in the request stay inside `brainstorming`; they simply skip re-asking those parts.
+- A tool-description or prompt text edit that only shortens or corrects wording, leaving tool behavior, schema, and contracts unchanged, is no route when tests guard it; changing schema, contract, or behavior is `brainstorming`.
 - A reported bug goes to `brainstorming` (the failing repro test is its evidence), not `hardening-tests`. Checking one suspected hollow test is a direct look; sweeping a module's tests is `hardening-tests`.
 - Reviewing someone else's PR goes to `reviewing-a-pr`; creating or tending your own PR goes to `shipping-a-pr`; reviewing your own uncommitted work/branch stays direct (`/review` / `git_diff`) or inside `brainstorming` (`spawn_agent` Reviewer).
 - Route the task as a whole, never step by step.
