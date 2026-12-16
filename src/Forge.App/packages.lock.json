@@ -443,7 +443,7 @@
       "forge.acp": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.2, )"
+          "Forge.Abstractions": "[0.0.3, )"
         }
       },
       "forge.approval": {
@@ -455,29 +455,29 @@
       "forge.core": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.2, )",
+          "Forge.Abstractions": "[0.0.3, )",
           "Microsoft.Data.Sqlite": "[11.0.1, 11.0.1]"
         }
       },
       "forge.editor": {
         "type": "Project",
         "dependencies": {
-          "Forge.IO": "[0.0.2, )"
+          "Forge.IO": "[0.0.3, )"
         }
       },
       "forge.hostclient": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.2, )",
-          "Forge.Ipc": "[0.0.2, )",
-          "Forge.Ipc.Protocol": "[0.0.2, )",
+          "Forge.Abstractions": "[0.0.3, )",
+          "Forge.Ipc": "[0.0.3, )",
+          "Forge.Ipc.Protocol": "[0.0.3, )",
           "Forge.Plugin.Sdk": "[3.0.0, )"
         }
       },
       "forge.io": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.2, )",
+          "Forge.Abstractions": "[0.0.3, )",
           "System.IO.Hashing": "[10.*, )"
         }
       },
@@ -490,7 +490,7 @@
       "forge.ipc.protocol": {
         "type": "Project",
         "dependencies": {
-          "Forge.Ipc": "[0.0.2, )",
+          "Forge.Ipc": "[0.0.3, )",
           "Forge.Plugin.Sdk": "[3.0.0, )",
           "MessagePack": "[4.0.0, )"
         }
@@ -498,7 +498,7 @@
       "forge.mcp": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.2, )"
+          "Forge.Abstractions": "[0.0.3, )"
         }
       },
       "forge.plugin.sdk": {
@@ -510,8 +510,8 @@
       "forge.workspace": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.2, )",
-          "Forge.IO": "[0.0.2, )",
+          "Forge.Abstractions": "[0.0.3, )",
+          "Forge.IO": "[0.0.3, )",
           "Microsoft.Data.Sqlite": "[11.0.1, 11.0.1]"
         }
       }
