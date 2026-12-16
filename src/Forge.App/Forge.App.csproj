@@ -20,6 +20,9 @@
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
     <None Update="Assets\forge.ico" CopyToPublishDirectory="PreserveNewest" />
+    <!-- The desktop notifications read the PNG by path while Forge runs (Windows AppUserModelId IconUri, Linux
+         notify-send icon; see Notifications/NotificationIdentity.cs), so it must sit beside the executable. -->
+    <None Update="Assets\forge.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- The string tables: standard .resx fed to the localization generator as analysis inputs. They are translation
        sources, not resource payloads - nothing of them may be embedded, or the app would ship .resources it never reads. -->
