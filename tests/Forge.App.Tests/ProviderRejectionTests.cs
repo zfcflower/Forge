@@ -190,4 +190,51 @@ public sealed class ProviderRejectionTests : IDisposable
         Assert.Equal(window > 0, ProviderErrors.TryReadContextLimit(failure, out var limit, out var counted));
         Assert.Equal((window, prompt), (limit, counted));
     }
+
+    /// <summary>
+    /// forge-core-providers R11, forge-core-loop「轮内模型回退」: the status decides first and the text only speaks for the
+    /// statuses a model refusal arrives under - a bare 410 is a gone model, a 403 or a plain 400 is not, and a retryable or
+    /// 429 failure never counts even when its text names a model.
+    /// </summary>
+    [Theory]
+    [InlineData(410, "gone", false, true)]
+    [InlineData(410, "model_not_found", false, true)]
+    [InlineData(429, "model_not_found", false, false)]
+    [InlineData(400, "model_not_found", true, false)]
+    [InlineData(400, "model_not_found", false, true)]
+    [InlineData(403, "model_not_found", false, false)]
+    [InlineData(400, "the request was malformed", false, false)]
+    [InlineData(404, "not_found_error", false, true)]
+    [InlineData(null, "unknown model", false, true)]
+    public void Model_unavailable_classification_follows_status_and_retryability(int? status, string text, bool retryable, bool expected)
+    {
+        var exception = new ProviderException($"provider refused: {text}", retryable, status);
+
+        Assert.Equal(expected, ProviderErrors.IsModelUnavailable(exception));
+    }
+
+    /// <summary>
+    /// Every phrase the built-in wire formats use for a refused model reads as model-unavailable on the statuses that carry
+    /// it (400, 404, and an in-stream error with no status), so a provider that spells its refusal one of these ways reaches
+    /// the loop's fallback instead of failing the run.
+    /// </summary>
+    [Theory]
+    [InlineData("model_not_found")]
+    [InlineData("not_found_error")]
+    [InlineData("does not exist")]
+    [InlineData("not a valid model")]
+    [InlineData("no endpoints found")]
+    [InlineData("unknown model")]
+    [InlineData("deprecated")]
+    [InlineData("not available")]
+    [InlineData("invalid model")]
+    public void Every_listed_model_unavailable_phrase_counts_on_400_404_and_in_stream(string phrase)
+    {
+        foreach (var status in new int?[] { 400, 404, null })
+        {
+            var exception = new ProviderException($"provider refused: {phrase}", retryable: false, statusCode: status);
+
+            Assert.True(ProviderErrors.IsModelUnavailable(exception));
+        }
+    }
 }

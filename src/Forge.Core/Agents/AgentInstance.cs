@@ -125,7 +125,13 @@ public sealed class AgentInstance
 
     public string Id { get; }
 
-    public AgentDefinition Definition { get; }
+    public AgentDefinition Definition { get; private set; }
+
+    /// <summary>
+    /// Swaps this instance's model for <paramref name="model"/> (the loop's one model fallback when the configured model turns
+    /// out unavailable, forge-core-loop「轮内模型回退」). Only the model changes: the kind, its prompt and its tools stay.
+    /// </summary>
+    internal void SwitchModel(ModelSettings model) => Definition = Definition with { Model = model };
 
     public string SessionId { get; }
 
