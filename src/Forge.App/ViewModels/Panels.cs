@@ -4755,6 +4755,8 @@ internal sealed class SpecTreeViewModel : ObservableObject, IDisposable
     private readonly HashSet<string> collapsedIds = new(StringComparer.Ordinal);
     private PanelContext context = PanelContext.Empty;
     private LocText summary = InspectorStrings.SpecNoProjectText();
+    private int refreshGeneration;
+    private bool disposed;
 
     /// <summary>The thread the tree was built on (the UI thread); a language notification from another one is not ours.</summary>
     private readonly int uiThread = Environment.CurrentManagedThreadId;
@@ -4795,6 +4797,7 @@ internal sealed class SpecTreeViewModel : ObservableObject, IDisposable
 
     public async Task RefreshAsync(CancellationToken ct)
     {
+        var generation = Interlocked.Increment(ref refreshGeneration);
         if (context.ProjectRoot is not { } root || !Directory.Exists(root))
         {
             tree.Clear();
@@ -4806,11 +4809,22 @@ internal sealed class SpecTreeViewModel : ObservableObject, IDisposable
         try
         {
             var built = await Task.Run(() => BuildAsync(root, collapsed, ct), ct).ConfigureAwait(true);
+            if (generation != Volatile.Read(ref refreshGeneration) || disposed)
+            {
+                // A newer read took over while this one ran; its rows are the ones that belong on screen.
+                return;
+            }
+
             tree.Replace(built.Rows);
             SetSummary(InspectorStrings.SpecCountText(built.Count));
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or ArgumentException or UnauthorizedAccessException)
         {
+            if (generation != Volatile.Read(ref refreshGeneration) || disposed)
+            {
+                return;
+            }
+
             SetSummary(LocText.Literal(exception.Message));
         }
     }
@@ -4833,7 +4847,11 @@ internal sealed class SpecTreeViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Drops the language subscription; a panel that is gone must not be refreshed by the next language switch.</summary>
-    public void Dispose() => Loc.Instance.LanguageChanged -= OnLanguageChanged;
+    public void Dispose()
+    {
+        disposed = true;
+        Loc.Instance.LanguageChanged -= OnLanguageChanged;
+    }
 
     /// <summary>Reads the graph, maps it to node view models and flattens the visible rows, all on one pool thread.</summary>
     private async Task<(List<SpecNodeViewModel> Rows, int Count)> BuildAsync(
