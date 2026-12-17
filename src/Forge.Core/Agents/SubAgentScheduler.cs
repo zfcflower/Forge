@@ -969,11 +969,15 @@ public sealed class SubAgentScheduler : ISubAgentControl
         ArgumentException.ThrowIfNullOrWhiteSpace(kind);
         ArgumentNullException.ThrowIfNull(task);
 
-        if (context.AgentDepth >= options.MaxSubAgentDepth)
+        // Only a session's own agent delegates: the root's (depth 0) and the one the user drives (a registered user
+        // session, within the structural depth cap). A model-spawned child is the bottom of the tree - no grandchildren -
+        // and holds no spawn tool; this refusal answers any caller that still reaches the scheduler.
+        var fromUserSession = TryGetInstance(parentId, out var spawningSession) && spawningSession.IsUserSession;
+        if (!AgentHost.CanSpawnSubAgent(context.AgentDepth, fromUserSession, options.MaxSubAgentDepth))
         {
             return new SubAgentOutcome(
                 resumeId ?? string.Empty,
-                $"Sub-agents cannot be spawned at depth {context.AgentDepth}: the limit is {options.MaxSubAgentDepth}.",
+                "Sub-agents cannot spawn sub-agents: only a session's own agent (the root or a user-opened agent session) delegates. Do this task yourself, or report back what needs delegating.",
                 IsError: true);
         }
 
