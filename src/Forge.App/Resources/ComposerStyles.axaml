@@ -1,7 +1,7 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-  <!-- The session composer's rules: its readout strip, buttons, input, queued chips and suggestions. Included by Views/SessionView on the automation banner and the composer only: a style sheet that applies to every Border, Button or TextBlock costs every control of those types a match when it attaches, and the transcript above them builds hundreds of rows (see src/Forge.App/SPEC.md, transcript scroll). -->
+  <!-- The session composer's rules: its readout strip, buttons, input, queued chips and suggestions. Included by Views/SessionView on the automation banner and the composer only: a style sheet that applies to every Border, Button or TextBlock costs every control of those types a match when it attaches, and the transcript above them builds hundreds of rows. -->
 
     <!-- The composer is two rounded panels sharing one outline, exactly like the reference: the white strip carries the
          session's readout and buttons, and the grey input panel lies over the bottom of it, so its own rounded top edge is

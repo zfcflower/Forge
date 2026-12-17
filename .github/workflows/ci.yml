@@ -2,11 +2,11 @@ name: CI
 
 # Run by hand, on purpose: `gh workflow run ci.yml --ref <branch>` (or Actions › CI › Run workflow), optionally
 # narrowed to one job with `-f jobs=test` / `-f jobs=aot`. Nothing runs on push and nothing runs on a pull request,
-# so CI is not a merge gate any more: judge a branch by the run you started plus the local suite (Docs/13 §13.5).
+# so CI is not a merge gate any more: judge a branch by the run you started plus the local suite.
 # No concurrency group either: `jobs=test` followed by `jobs=aot` on the same branch is deliberate, and a group would
 # either cancel the first run or make the second wait for it.
 #
-# The gates the specs name for cross-platform confidence:
+# The gates for cross-platform confidence:
 #   * the three-stage pipeline AGENTS.md §3 calls for:
 #       1. build-cache    - one locked restore + build per OS (the build IS the analyze pass: AnalysisMode=Recommended
 #                           with TreatWarningsAsErrors is on in Directory.Build.props, so one analyzer warning fails it;
@@ -31,7 +31,7 @@ on:
 
 # Avalonia's build task reports one telemetry record per Avalonia build and prints a licence notice on every build. A
 # runner carries no Avalonia licence, which is the case where the opt-out is honoured; a Trial/Community ticket on a
-# developer machine overrides it, so the notice still shows locally (Docs/13 §13.5).
+# developer machine overrides it, so the notice still shows locally.
 env:
   AVALONIA_TELEMETRY_OPTOUT: 1
 

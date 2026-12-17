@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
@@ -440,7 +440,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             // The same settings.json defaults the session's agent hosts resolve a kind's model with, so the agent chip names
             // the model the instance runs on rather than the session's own.
             agentDefaults: runtime?.AgentDefaults,
-            // Only a root session may pick an ACP provider (forge-app-settings R8): an agent-session tab's picker skips it.
+            // Only a root session may pick an ACP provider: an agent-session tab's picker skips it.
             allowAcp: agentSession is null);
         Composer.AttachmentsChanged += RefreshCanSend;
         if (agentSession is not null)

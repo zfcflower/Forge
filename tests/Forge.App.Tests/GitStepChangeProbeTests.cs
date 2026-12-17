@@ -1,4 +1,4 @@
-// forge-core-sessions/R3: an agent session's step gate judges only its own paths' status and fingerprint.
+// an agent session's step gate judges only its own paths' status and fingerprint.
 using System.Diagnostics;
 using Forge.Abstractions;
 using Forge.App.Git;

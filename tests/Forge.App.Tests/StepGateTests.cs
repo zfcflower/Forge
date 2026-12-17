@@ -189,7 +189,6 @@ public sealed class StepGateTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => gate.CaptureBaselineAsync(Session, "wd", CancellationToken.None));
     }
 
-    // forge-core-sessions/R6
     [Fact]
     public async Task An_open_blocking_finding_blocks_a_step_its_approving_review_would_let_through()
     {
@@ -206,7 +205,6 @@ public sealed class StepGateTests
         Assert.Contains("review_comment_resolve", decision.NextStep);
     }
 
-    // forge-core-sessions/R6
     [Fact]
     public async Task No_open_finding_leaves_the_approving_review_deciding_alone()
     {
@@ -217,7 +215,6 @@ public sealed class StepGateTests
         Assert.True((await Check(gate, Step("abc1234"))).Allowed);
     }
 
-    // forge-core-sessions/R6
     [Fact]
     public async Task A_findings_source_that_cannot_answer_refuses_the_step()
     {

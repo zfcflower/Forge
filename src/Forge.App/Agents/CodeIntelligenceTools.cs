@@ -570,7 +570,7 @@ internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions>
                 IsError: true);
         }
 
-        // Absent, null and blank all mean "not given" (forge-io/R4): a model that fills an unused optional string with "" or
+        // Absent, null and blank all mean "not given": a model that fills an unused optional string with "" or
         // "   " is saying nothing, not naming a language, so it takes the same default as an omitted property instead of
         // failing on an error that teaches it nothing about the value it meant to pass.
         var requested = ToolJson.OptionalString(arguments, "language") is { } given && !string.IsNullOrWhiteSpace(given)

@@ -10,7 +10,6 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class HeapSettleTests
 {
-    // forge-app/R13
     [Fact]
     public void Reclaimable_bytes_are_the_committed_bytes_that_carry_no_object()
     {
@@ -18,7 +17,6 @@ public sealed class HeapSettleTests
         Assert.Equal(192L * 1024 * 1024, HeapSettle.ReclaimableBytes(302L * 1024 * 1024, 245L * 1024 * 1024, 135L * 1024 * 1024));
     }
 
-    // forge-app/R13
     [Theory]
     [InlineData(192, 12, 11, 60, true)]   // the peak of the measured session, a full collection behind it, cooldown elapsed
     [InlineData(192, 12, 12, 60, false)]  // no full collection since the last look: the fragmentation figure is a young one's
@@ -37,7 +35,6 @@ public sealed class HeapSettleTests
             HeapSettle.ShouldSettle(reclaimable, collections, collectionsAtLastLook, TimeSpan.FromSeconds(secondsSinceLastSettle)));
     }
 
-    // forge-app/R13
     [Fact]
     public void A_compaction_gives_back_the_bytes_the_estimate_promised()
     {

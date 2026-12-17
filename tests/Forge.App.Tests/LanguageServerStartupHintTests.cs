@@ -7,7 +7,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The one startup fact nothing else in the shell states (forge-app-editor/R6): a machine where no language here names a
+/// The one startup fact nothing else in the shell states: a machine where no language here names a
 /// server that actually exists, opening a code project, gets one warning toast naming what is missing. Without it the editor
 /// simply looks unhelpful, and the per-file banner cannot say it either — that one only speaks once a file of that language
 /// is opened, which a user who does not know what is missing never gets to.
@@ -59,7 +59,6 @@ public sealed class LanguageServerStartupHintTests : IDisposable
     [Fact]
     public async Task A_code_project_without_any_language_server_is_told_once()
     {
-        // forge-app-editor/R6
         File.WriteAllText(Path.Combine(root, "Forge.slnx"), string.Empty);
         var notifications = new RecordingNotifications();
         await using var pool = Pool(Resolve(NoServers()));

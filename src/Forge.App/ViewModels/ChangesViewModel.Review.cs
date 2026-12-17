@@ -117,7 +117,7 @@ internal sealed partial class ChangesViewModel
     public bool WordWrap => wordWrap;
 
     /// <summary>
-    /// Whether the diff hides changes that are only whitespace (<c>forge-app-ui/R12</c>). A view mode, like split/stacked or wrap:
+    /// Whether the diff hides changes that are only whitespace. A view mode, like split/stacked or wrap:
     /// it is not saved, and it changes which blocks exist, so the 「已查看」「已保留」 marks - both content-addressed - start over
     /// when it is switched.
     /// </summary>
@@ -940,7 +940,7 @@ internal sealed partial class ChangesViewModel
     /// <summary>
     /// Reverts every change in the file. Under 「忽略空白」 the loaded diff hides the lines that only differ in whitespace, so
     /// reverting by it would leave the file still dirty: that one action reads the file's own diff again, whitespace included,
-    /// before writing (<c>forge-app-ui/R12</c>). A confirmation already happened, and the read is one call on one path.
+    /// before writing. A confirmation already happened, and the read is one call on one path.
     /// </summary>
     private async Task<RevertResult> RevertWholeFileAsync(string root, FileDiffViewModel file)
     {
@@ -1009,7 +1009,7 @@ internal sealed partial class ChangesViewModel
     }
 
     /// <summary>
-    /// Says that the revert happened and offers to take it back (<c>forge-app-ui/R9</c>): the undo lives on the toast that
+    /// Says that the revert happened and offers to take it back: the undo lives on the toast that
     /// reports the write, because it is the write's own receipt and expires with the offer. Nothing goes on the status line -
     /// a successful revert is done, and its sentence already has a place.
     /// </summary>

@@ -49,7 +49,6 @@ public sealed class FileEncodingToolsTests : IDisposable
             CancellationToken.None);
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Edit_writes_a_utf16_le_file_back_as_utf16_le_with_its_bom()
     {
@@ -67,7 +66,6 @@ public sealed class FileEncodingToolsTests : IDisposable
         Assert.Equal([.. Utf16LeBom, .. Utf16Le.GetBytes("ALPHA\r\nbeta\r\n")], File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Edit_writes_a_utf16_be_file_back_as_utf16_be_with_its_bom()
     {
@@ -85,7 +83,6 @@ public sealed class FileEncodingToolsTests : IDisposable
         Assert.Equal([.. Utf16BeBom, .. Utf16Be.GetBytes("alpha\nBETA\n")], File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Write_overwrite_keeps_the_encoding_of_a_utf16_file()
     {
@@ -102,7 +99,6 @@ public sealed class FileEncodingToolsTests : IDisposable
         Assert.Equal([.. Utf16LeBom, .. Utf16Le.GetBytes("new\n")], File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Read_decodes_gbk_text()
     {
@@ -115,7 +111,6 @@ public sealed class FileEncodingToolsTests : IDisposable
         Assert.Equal("中文测试\nsecond 行", result.Content);
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Edit_keeps_a_gbk_file_in_gbk_and_replaces_only_the_match()
     {
@@ -133,7 +128,6 @@ public sealed class FileEncodingToolsTests : IDisposable
         Assert.Equal(Gbk.GetBytes("// 中文注释\r\nvar 名 = 2;\r\n"), File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Append_keeps_a_gbk_file_in_gbk()
     {
@@ -151,7 +145,6 @@ public sealed class FileEncodingToolsTests : IDisposable
         Assert.Equal(Gbk.GetBytes("第一行\n第二行\n"), File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Read_and_edit_round_trip_on_a_windows1252_file()
     {
@@ -160,7 +153,7 @@ public sealed class FileEncodingToolsTests : IDisposable
 
         var read = await InvokeAsync(new ReadTool(), Context(), ("path", "latin1.txt"));
         Assert.False(read.IsError, read.Content);
-        // The file's own text: the CRLF line's carriage return is content (forge-io/R14).
+        // The file's own text: the CRLF line's carriage return is content.
         Assert.Equal("café au lait\r", read.Content);
 
         var edit = await InvokeAsync(
@@ -173,7 +166,6 @@ public sealed class FileEncodingToolsTests : IDisposable
         Assert.Equal(Cp1252.GetBytes("café crème\r\n"), File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Edit_refuses_a_character_the_file_encoding_cannot_store()
     {
@@ -195,7 +187,6 @@ public sealed class FileEncodingToolsTests : IDisposable
         Assert.Equal(original, File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Write_refuses_content_the_existing_files_encoding_cannot_store()
     {
@@ -216,7 +207,6 @@ public sealed class FileEncodingToolsTests : IDisposable
         Assert.Equal(original, File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task A_file_with_invalid_utf8_after_8k_is_read_as_windows1252_and_its_bytes_survive_an_edit()
     {
@@ -244,7 +234,6 @@ public sealed class FileEncodingToolsTests : IDisposable
             File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Read_refuses_a_utf16_file_whose_bytes_are_not_valid_utf16()
     {
@@ -259,7 +248,6 @@ public sealed class FileEncodingToolsTests : IDisposable
             result.Content);
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Read_still_refuses_a_binary_file()
     {
@@ -274,7 +262,6 @@ public sealed class FileEncodingToolsTests : IDisposable
             result.Content);
     }
 
-    // forge-io/R5
     [Fact]
     public async Task The_writer_refuses_an_unpaired_surrogate_instead_of_writing_a_replacement_character()
     {

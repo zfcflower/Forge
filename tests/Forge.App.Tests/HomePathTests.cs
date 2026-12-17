@@ -7,7 +7,7 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// `~` is the user's home directory in every file tool: one expansion, then the ordinary workspace rules (reads open, writes
-/// outside ask, an unsupported form is the tool's own error rather than a card). See forge-io/R3 and forge-io/R7.
+/// outside ask, an unsupported form is the tool's own error rather than a card). See.
 /// </summary>
 public sealed class HomePathTests : IDisposable
 {
@@ -36,7 +36,6 @@ public sealed class HomePathTests : IDisposable
         }
     }
 
-    // forge-io/R3
     [Fact]
     public void A_home_path_resolves_under_the_home_directory()
     {
@@ -51,7 +50,6 @@ public sealed class HomePathTests : IDisposable
             WorkspacePath.ResolveReadable(workspace, "~/notes.txt"));
     }
 
-    // forge-io/R3
     [Fact]
     public void A_home_path_outside_the_workspace_asks_once()
     {
@@ -67,7 +65,6 @@ public sealed class HomePathTests : IDisposable
             delete.ScopeOf(new ToolCall("call", "delete", """{"path":"~/notes/*.md"}"""), workspace));
     }
 
-    // forge-io/R3
     [Fact]
     public void A_redundant_separator_is_folded_but_a_rooted_remainder_is_refused()
     {
@@ -82,7 +79,6 @@ public sealed class HomePathTests : IDisposable
         }
     }
 
-    // forge-io/R3
     [Fact]
     public void The_scope_scan_and_grants_use_the_expanded_home_path()
     {
@@ -94,7 +90,7 @@ public sealed class HomePathTests : IDisposable
             Assert.Single(ToolScopes.OutsidePaths("""{"target":"~/notes.txt"}""", workspace)));
     }
 
-    // forge-io/R3 — a form the tools refuse must not put a card in front of a call that cannot run.
+    //  — a form the tools refuse must not put a card in front of a call that cannot run.
     [Fact]
     public async Task An_unsupported_home_form_is_the_tools_error_not_a_card()
     {
@@ -107,7 +103,7 @@ public sealed class HomePathTests : IDisposable
         Assert.Contains("not supported", result.Content, StringComparison.Ordinal);
     }
 
-    // forge-io/R7 — asserted on ResolveEntry rather than by running delete: if the guard regressed, the test would otherwise
+    //  — asserted on ResolveEntry rather than by running delete: if the guard regressed, the test would otherwise
     // recurse into the developer's real home directory.
     [Fact]
     public void The_home_directory_itself_cannot_be_a_move_or_delete_target()

@@ -23,7 +23,6 @@ public sealed class RunCodeApiWhitelistTests
     private static string Error(ScriptCompilation compilation) =>
         Assert.IsType<string>(compilation.Error);
 
-    // forge-scripting/R7
     [Fact]
     public async Task Path_string_arithmetic_compiles_inside_the_banned_namespace()
     {
@@ -85,7 +84,6 @@ public sealed class RunCodeApiWhitelistTests
         Assert.Contains("banned API: System.IO.File.ReadAllText", Error(compilation), StringComparison.Ordinal);
     }
 
-    // forge-scripting/R7
     [Fact]
     public async Task Stopwatch_compiles_inside_the_banned_diagnostics_namespace()
     {
@@ -116,7 +114,6 @@ public sealed class RunCodeApiWhitelistTests
         Assert.True(compilation.Ok, compilation.Error);
     }
 
-    // forge-scripting/R7
     [Fact]
     public async Task Non_stopwatch_types_in_system_diagnostics_remain_refused()
     {
@@ -147,7 +144,6 @@ public sealed class RunCodeApiWhitelistTests
         Assert.Contains("banned API: System.Diagnostics.Debugger.Break", Error(debugger), StringComparison.Ordinal);
     }
 
-    // forge-scripting/R7
     [Fact]
     public async Task Path_uri_and_json_nodes_compile_without_a_using_of_their_own()
     {

@@ -74,7 +74,7 @@ internal sealed partial class ChangesViewModel
     };
 
     /// <summary>
-    /// The fixed changes tab's name, with the range it lists (<c>forge-app-ui/R10</c>): 「改动 · 未提交」, 「改动 · 全部改动」,
+    /// The fixed changes tab's name, with the range it lists: 「改动 · 未提交」, 「改动 · 全部改动」,
     /// 「改动 · 上一轮」 or the commit's own subject. The tab is one tab showing different comparisons, so its name is the only
     /// place outside the panel that says which one.
     /// </summary>

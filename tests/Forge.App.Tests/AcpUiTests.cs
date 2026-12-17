@@ -13,7 +13,7 @@ using TextBlock = Avalonia.Controls.TextBlock;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The settings-page side of the ACP provider (forge-app-settings R7/R10): the shared editor turns into the ACP form for an
+/// The settings-page side of the ACP provider: the shared editor turns into the ACP form for an
 /// ACP provider (own fields shown, HTTP fields hidden), and a stored removed entry is shown as removed with its guidance.
 /// </summary>
 [Collection("forge-app-ui")]
@@ -28,7 +28,6 @@ public sealed class AcpUiTests : IDisposable
         TempDirectories.Delete(root);
     }
 
-    // forge-app-settings/R7
     [Fact]
     public Task The_editor_of_an_acp_provider_shows_its_own_fields_and_hides_the_http_ones() => SharedUi.RunAsync(() =>
     {
@@ -76,7 +75,6 @@ public sealed class AcpUiTests : IDisposable
         return Task.CompletedTask;
     });
 
-    // forge-app-settings/R10
     [Fact]
     public Task A_removed_claude_subscription_entry_renders_on_the_settings_page() => SharedUi.RunAsync(() =>
     {
@@ -124,7 +122,7 @@ public sealed class AcpUiTests : IDisposable
         return Task.CompletedTask;
     });
 
-    // forge-app-settings/R6/R7/R9: the ACP catalog window lists the registry with its state, keeps progress hidden until
+    // the ACP catalog window lists the registry with its state, keeps progress hidden until
     // an install runs, and drives probe (reporting a failed start) and remove for a connected provider
     [Fact]
     public Task The_acp_catalog_window_shows_registry_state_and_drives_probe_and_remove() => SharedUi.RunAsync(async () =>

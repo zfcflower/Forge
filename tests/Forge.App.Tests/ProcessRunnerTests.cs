@@ -57,7 +57,6 @@ public sealed class ProcessRunnerTests : IDisposable
         Assert.Equal(OperatingSystem.IsWindows() ? null : PosixSignal.SIGKILL, result.Signal);
     }
 
-    // forge-io/R8
     [Fact]
     public async Task Arguments_reach_the_child_as_a_vector_not_as_a_command_line()
     {
@@ -74,7 +73,6 @@ public sealed class ProcessRunnerTests : IDisposable
         Assert.Contains("a file with spaces.txt", status.Stdout, StringComparison.Ordinal);
     }
 
-    // forge-io/R8
     [Fact]
     public async Task Output_beyond_the_cap_is_cut_but_the_child_still_finishes()
     {
@@ -297,8 +295,7 @@ public sealed class ProcessRunnerTests : IDisposable
         Assert.Equal("正" + newline + "[--- 43 bytes cut ---]" + newline + newline, cut.Stdout);
     }
 
-    // forge-io/R8: the answer's byte cap bounds the answer, not what the run left behind.
-    // forge-io/R18
+    // the answer's byte cap bounds the answer, not what the run left behind.
     [Fact]
     public async Task The_complete_stream_is_written_to_disk_even_when_the_answer_is_capped()
     {
@@ -324,7 +321,7 @@ public sealed class ProcessRunnerTests : IDisposable
         Assert.Null(result.StderrFile);
     }
 
-    // forge-io/R8: a stream the answer already carries whole leaves no file behind, so the tool has no path to name.
+    // a stream the answer already carries whole leaves no file behind, so the tool has no path to name.
     [Fact]
     public async Task A_stream_that_fits_the_answer_writes_no_file_at_all()
     {
@@ -346,7 +343,7 @@ public sealed class ProcessRunnerTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(workspace, "full")));
     }
 
-    // forge-io/R8: the file opens only once the stream outgrows the answer, and it still begins at the stream's first byte.
+    // the file opens only once the stream outgrows the answer, and it still begins at the stream's first byte.
     [Fact]
     public async Task The_file_starts_at_the_first_byte_even_though_it_opens_late()
     {

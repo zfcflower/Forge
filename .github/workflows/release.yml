@@ -153,7 +153,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          notes="See Docs/13 §13.9 for prerequisites and how the app installs them.
+          notes="The extension host needs a .NET 11 runtime; the app installs one into its data directory when it is missing.
 
           These artifacts are unsigned: Windows shows the SmartScreen warning, and on macOS clear the quarantine attribute before
           the first launch (xattr -dr com.apple.quarantine Forge.app) until signing and notarization are wired."

@@ -65,7 +65,6 @@ public sealed class AgentLoopEmptyCompletionTests : IDisposable
         return events;
     }
 
-    // forge-core-loop/R14
     [Fact]
     public async Task An_answer_with_no_text_and_no_tool_call_fails_the_turn_instead_of_completing_it()
     {

@@ -39,7 +39,6 @@ public sealed class ReviewBlockingTests : IDisposable
         return sent ? (await reviews.MarkSentAsync([comment.Id], TestContext.Current.CancellationToken)).Single() : comment;
     }
 
-    // forge-workspace/R11
     [Fact]
     public async Task A_draft_never_blocks_and_its_sent_copy_does()
     {
@@ -56,7 +55,6 @@ public sealed class ReviewBlockingTests : IDisposable
         Assert.Equal(4, blocking.StartLine);
     }
 
-    // forge-workspace/R11
     [Fact]
     public async Task A_push_back_stays_open_and_blocking_until_the_user_resolves_it()
     {

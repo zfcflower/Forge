@@ -31,7 +31,6 @@ public sealed class ChangedFileTreeRowTests
 
     private static ChangedTreeNodeViewModel Row(ChangedFileTree tree, string name) => tree.Rows.Single(row => row.Name == name);
 
-    // forge-app-ui/R7
     [Fact]
     public void A_folded_folder_states_the_totals_of_what_it_hides_and_stops_once_it_is_open()
     {
@@ -56,7 +55,6 @@ public sealed class ChangedFileTreeRowTests
         Assert.True(src.ShowsAggregate);
     }
 
-    // forge-app-ui/R7
     [Fact]
     public void A_folder_states_its_totals_at_any_depth_not_just_its_own_files()
     {
@@ -66,7 +64,6 @@ public sealed class ChangedFileTreeRowTests
         Assert.Equal(40, Row(tree, "docs").AggregateAdded);
     }
 
-    // forge-app-ui/R7
     [Fact]
     public void A_reveal_opens_the_folders_on_the_way_to_the_file()
     {
@@ -83,7 +80,6 @@ public sealed class ChangedFileTreeRowTests
         Assert.All(tree.Rows.Where(row => row.IsDirectory), row => Assert.True(row.IsExpanded));
     }
 
-    // forge-app-ui/R7
     [Fact]
     public void Marking_the_shown_file_again_never_reopens_what_the_reader_folded()
     {

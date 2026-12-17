@@ -25,7 +25,6 @@ public sealed class LanguageSessionRecycleTests : IDisposable
         }
     }
 
-    // forge-editor/R7
     [Fact]
     public async Task A_quiet_session_past_the_high_water_gets_a_new_process_and_its_documents_again()
     {

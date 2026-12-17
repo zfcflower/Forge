@@ -9,7 +9,6 @@ namespace Forge.App.Tests;
 /// request's dynamic tail, because the model sees neither the other tab nor its edits. Measured failure: one session prepared
 /// for forty minutes on files the other had already committed away.
 /// </summary>
-// forge-app-sessions/R14
 public sealed class WorktreeActivityTests
 {
     private static string Key() => OccupancyKey.Compute(null, Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));

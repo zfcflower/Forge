@@ -35,7 +35,6 @@ public sealed class PathArgumentTests : IDisposable
         return result.Content;
     }
 
-    // forge-io/R4
     [Fact]
     public async Task A_blank_path_makes_grep_search_the_workspace_root()
     {
@@ -46,7 +45,6 @@ public sealed class PathArgumentTests : IDisposable
             await RunAsync(new GrepTool(new ToolOptions { RipgrepPath = null }), ("pattern", "needle"), ("path", "")));
     }
 
-    // forge-io/R4
     [Fact]
     public async Task A_blank_path_makes_find_walk_the_workspace_root()
     {
@@ -55,7 +53,6 @@ public sealed class PathArgumentTests : IDisposable
         Assert.Equal("src/App.cs", await RunAsync(new FindTool(), ("glob", "*.cs"), ("path", "   ")));
     }
 
-    // forge-io/R4
     [Fact]
     public async Task A_blank_path_makes_ls_list_the_workspace_root()
     {

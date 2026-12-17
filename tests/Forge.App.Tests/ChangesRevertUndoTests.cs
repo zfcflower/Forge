@@ -62,7 +62,6 @@ public sealed class ChangesRevertUndoTests : IDisposable
         return (review, notifications);
     }
 
-    // forge-app-ui/R9
     [Fact]
     public Task A_revert_offers_an_undo_that_puts_the_file_back() => SharedUi.RunAsync(async () =>
     {
@@ -99,7 +98,6 @@ public sealed class ChangesRevertUndoTests : IDisposable
         Assert.Single(review.Files);
     });
 
-    // forge-app-ui/R9
     [Fact]
     public Task An_undo_whose_file_changed_since_is_refused_and_not_written_over() => SharedUi.RunAsync(async () =>
     {

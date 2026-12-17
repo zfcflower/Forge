@@ -207,7 +207,7 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
     /// <summary>
     /// Whether ACP providers are offered as choices. Only the root session's composer (and the root agent's default card) may
     /// pick one: a sub-agent's default card and every other non-root choice mount the same picker with this off, which is the
-    /// shared root-only rule of forge-app-settings R8.
+    /// shared root-only rule.
     /// </summary>
     private readonly bool allowAcp;
 
@@ -442,7 +442,7 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
         effort = step;
         if (!allowAcp && providerId.Length > 0 && !services.Catalog.SelectableOutsideRoot(providerId))
         {
-            // A picker that is not the root session's never shows or keeps an ACP selection (forge-app-settings R8): a
+            // A picker that is not the root session's never shows or keeps an ACP selection: a
             // stored pick from before the provider became ACP-only starts unset instead.
             model = string.Empty;
             providerId = string.Empty;
@@ -629,7 +629,7 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
         {
             foreach (var provider in catalog.Providers)
             {
-                // An ACP provider only serves the root session (forge-app-settings R8): a picker that is not the root's never
+                // An ACP provider only serves the root session: a picker that is not the root's never
                 // offers it, so no sub-agent default or automation can land on an external agent's conversation.
                 if (!allowAcp && !catalog.SelectableOutsideRoot(provider.Id))
                 {

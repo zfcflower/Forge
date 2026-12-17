@@ -22,7 +22,7 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class ForgeCoreRuleTests : IDisposable
 {
-    /// <summary>The only shape a <c>forge.db</c> timestamp column may hold (forge-core R11).</summary>
+    /// <summary>The only shape a <c>forge.db</c> timestamp column may hold.</summary>
     private static readonly Regex CanonicalTimestamp = new(
         @"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{7}[+-][0-9]{2}:[0-9]{2}\z",
         RegexOptions.CultureInvariant);
@@ -38,12 +38,11 @@ public sealed class ForgeCoreRuleTests : IDisposable
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>
-    /// forge-core R1: Core depends on <c>Forge.Abstractions</c>, the BCL and Microsoft.Data.Sqlite, and on nothing else -
+    /// Core depends on <c>Forge.Abstractions</c>, the BCL and Microsoft.Data.Sqlite, and on nothing else -
     /// no UI, no git, no MCP, no plugin loading. The assembly's own reference table is the closure a compile creates, so a
     /// project reference added to Forge.Core.csproj shows up here even when no source file mentions it yet, and "the BCL"
     /// is settled by what the runtime itself ships rather than by a hand-copied list of its assembly names.
     /// </summary>
-    // forge-core/R1
     [Fact]
     public void Core_references_only_abstractions_the_framework_and_sqlite()
     {
@@ -72,10 +71,9 @@ public sealed class ForgeCoreRuleTests : IDisposable
     }
 
     /// <summary>
-    /// forge-core R3: with no <see cref="IApprovalHandler"/> installed, a call the policy answers <c>Ask</c> is denied -
+    /// with no <see cref="IApprovalHandler"/> installed, a call the policy answers <c>Ask</c> is denied -
     /// the tool never runs, the denied event is the call's terminal one, and the model is told so in its tool result.
     /// </summary>
-    // forge-core/R3
     [Fact]
     public async Task A_call_that_needs_approval_is_denied_when_the_host_has_no_handler()
     {
@@ -109,10 +107,9 @@ public sealed class ForgeCoreRuleTests : IDisposable
     }
 
     /// <summary>
-    /// forge-core R5: the dynamic text is one transient user message at the end of every request, behind the fixed carrier
+    /// the dynamic text is one transient user message at the end of every request, behind the fixed carrier
     /// message, and neither it nor the carrier is ever written to the history or the store.
     /// </summary>
-    // forge-core/R5
     [Fact]
     public async Task The_dynamic_text_rides_only_as_a_trailing_transient_user_message()
     {
@@ -170,10 +167,9 @@ public sealed class ForgeCoreRuleTests : IDisposable
     }
 
     /// <summary>
-    /// forge-core R6: when the turn is cancelled mid-batch, every call of that assistant message still gets a result - the
+    /// when the turn is cancelled mid-batch, every call of that assistant message still gets a result - the
     /// pending ones as a cancelled error - so the tool message pairs with the calls one for one and the history stays legal.
     /// </summary>
-    // forge-core/R6
     [Fact]
     public async Task A_cancelled_tool_batch_leaves_a_cancelled_result_for_every_pending_call()
     {
@@ -217,11 +213,10 @@ public sealed class ForgeCoreRuleTests : IDisposable
     }
 
     /// <summary>
-    /// forge-core R10: SQLite is the only copy of a message, so the seq comes back after the row is committed - a separate
+    /// SQLite is the only copy of a message, so the seq comes back after the row is committed - a separate
     /// connection to the file sees it, and a second store on the same directory reads it back; and a summary row is only
     /// ever appended, so writing a newer one leaves the older row exactly as it was.
     /// </summary>
-    // forge-core/R10
     [Fact]
     public async Task A_returned_seq_is_already_on_disk_and_summaries_are_only_appended()
     {
@@ -258,10 +253,9 @@ public sealed class ForgeCoreRuleTests : IDisposable
     }
 
     /// <summary>
-    /// forge-core R11: every <c>forge.db</c> timestamp column holds the <c>"O"</c> text and nothing else - the guard the
+    /// every <c>forge.db</c> timestamp column holds the <c>"O"</c> text and nothing else - the guard the
     /// schema installs refuses a foreign shape from any writer, and the reader refuses it rather than guess a zone.
     /// </summary>
-    // forge-core/R11
     [Fact]
     public async Task Forge_db_timestamps_are_canonical_text_and_a_foreign_shape_is_refused()
     {
@@ -293,11 +287,10 @@ public sealed class ForgeCoreRuleTests : IDisposable
     }
 
     /// <summary>
-    /// forge-core R13: <c>web_fetch</c> refuses loopback, private and link-local addresses by default without dialling, and
+    /// <c>web_fetch</c> refuses loopback, private and link-local addresses by default without dialling, and
     /// the client the app hands it - one the <see cref="NetworkStack"/> built - refuses the same address at connect time, so
     /// the check follows the address actually dialled rather than the name it came from.
     /// </summary>
-    // forge-core/R13
     [Fact]
     public async Task Web_fetch_refuses_loopback_private_and_link_local_addresses_by_default()
     {

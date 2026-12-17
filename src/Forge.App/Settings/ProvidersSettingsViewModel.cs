@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.Localization;
@@ -219,7 +219,7 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
         }
 
         // Entries the app no longer connects (a stored claude-subscription credential) are listed apart and explained; the
-        // next save drops them from settings.json (forge-app-settings R10).
+        // next save drops them from settings.json.
         RemovedRows.Clear();
         foreach (var removed in catalog.RemovedProviders)
         {
@@ -488,7 +488,7 @@ internal sealed class BuiltInProviderRowViewModel
         // A row offers 登录 only when the dialog has a flow for it: Copilot, Kimi For Coding and xAI run a device code,
         // Meta and ChatGPT sign in to their own plan through their own device flow, and OpenRouter runs its browser sign-in
         // for an ordinary key. Claude has no sign-in of its own any more: its subscription goes through the ACP Claude Code
-        // entry (forge-app-settings R10).
+        // entry.
         ShowsLogin = preset.Auth.HasFlag(ProviderAuthOptions.GitHubCopilot) ||
                      preset.Auth.HasFlag(ProviderAuthOptions.KimiCode) ||
                      preset.Auth.HasFlag(ProviderAuthOptions.XAiSubscription) ||
@@ -513,7 +513,7 @@ internal sealed class BuiltInProviderRowViewModel
 
 /// <summary>
 /// One stored entry the app no longer connects (the removed Claude direct disguise): the row says it was removed and
-/// points at the ACP Claude Code entry; the next save drops it from <c>settings.json</c> (forge-app-settings R10).
+/// points at the ACP Claude Code entry; the next save drops it from <c>settings.json</c>.
 /// </summary>
 internal sealed class RemovedProviderRowViewModel(RemovedProviderNotice notice)
 {

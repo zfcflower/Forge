@@ -138,7 +138,7 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
                 {
                     // Somebody else wrote the file between the read and this call: that is a state notice the model must
                     // act on, so it is a reminder at the end of the result - never a sentence spliced into the tool's
-                    // own answer, where it would read as part of the failure description (forge-io R15).
+                    // own answer, where it would read as part of the failure description.
                     changed = "\n" + HarnessMarkers.Reminder(
                         $"the file changed after your read ({read.Length} → {before.Length} bytes) · "
                         + "read it again and edit against what is there now");

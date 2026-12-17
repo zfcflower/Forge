@@ -97,7 +97,6 @@ public sealed class QuestionCardTests
         Assert.Equal(string.Empty, question.Options[1].Note);
     }
 
-    // forge-app-sessions/「耗时取自事件本身」
     [Fact]
     public async Task Ask_user_RunElapsed_records_only_active_time_and_excludes_user_wait()
     {
@@ -119,7 +118,6 @@ public sealed class QuestionCardTests
         Assert.Equal(TimeSpan.FromMilliseconds(10), result.RunElapsed);
     }
 
-    // forge-app-sessions/「耗时取自事件本身」
     [Fact]
     public async Task Ask_user_RunElapsed_excludes_wait_when_cancelled_or_handler_fails()
     {

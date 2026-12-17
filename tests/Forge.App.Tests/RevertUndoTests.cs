@@ -54,7 +54,6 @@ public sealed class RevertUndoTests : IDisposable
         return Assert.Single(diffs);
     }
 
-    // forge-workspace/R16
     [Fact]
     public async Task A_revert_can_be_taken_back_and_the_file_comes_back_exactly()
     {
@@ -76,7 +75,6 @@ public sealed class RevertUndoTests : IDisposable
         Assert.Equal("one\nTWO\n", File.ReadAllText(Path.Combine(repo, "a.txt")));
     }
 
-    // forge-workspace/R16
     [Fact]
     public async Task An_undo_is_refused_when_the_file_changed_after_the_revert()
     {
@@ -94,7 +92,6 @@ public sealed class RevertUndoTests : IDisposable
         Assert.Equal("someone else wrote this\n", File.ReadAllText(Path.Combine(repo, "a.txt")));
     }
 
-    // forge-workspace/R16
     [Fact]
     public async Task Taking_back_the_revert_of_an_added_file_puts_the_file_back()
     {
@@ -114,7 +111,6 @@ public sealed class RevertUndoTests : IDisposable
         Assert.Equal("added\n", File.ReadAllText(Path.Combine(repo, "new.txt")));
     }
 
-    // forge-workspace/R16
     [Fact]
     public async Task Taking_back_the_revert_of_a_deleted_file_deletes_it_again()
     {
@@ -131,7 +127,6 @@ public sealed class RevertUndoTests : IDisposable
         Assert.False(File.Exists(Path.Combine(repo, "gone.txt")));
     }
 
-    // forge-workspace/R16
     [Fact]
     public async Task A_file_too_large_to_hold_gets_reverted_without_an_undo_offer()
     {

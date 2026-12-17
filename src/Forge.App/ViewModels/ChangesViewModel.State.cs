@@ -4,7 +4,7 @@ using Forge.Workspace;
 namespace Forge.App.ViewModels;
 
 /// <summary>
-/// The half of the changes document that outlives the window (<c>forge-app-ui/R11</c>): which comparison base and which range it
+/// The half of the changes document that outlives the window: which comparison base and which range it
 /// was showing in a worktree, kept in <c>ui_state</c> per worktree.
 /// <para>Why the range is part of it: the panel is one surface showing different comparisons, and a reader who was reviewing one
 /// commit against another base finds the working tree again on every restart otherwise. Why the state names what it needs to
@@ -28,7 +28,7 @@ internal sealed partial class ChangesViewModel
     /// <summary>
     /// Reads what this worktree was left showing and applies it. A state naming a commit that no longer exists is not an error
     /// here: the commit scope goes through the ordinary load, which answers a vanished commit the same way it answers one that was
-    /// rebased away while the panel was open (<c>forge-app-ui/R6</c>).
+    /// rebased away while the panel was open.
     /// </summary>
     private void RestoreState(string workDirectory)
     {

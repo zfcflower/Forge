@@ -22,7 +22,6 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class ProjectTreeScrollAnchorTests
 {
-    // forge-app-editor/R7
     [Fact]
     public Task Expanding_a_row_leaves_the_tree_where_the_reader_scrolled_it() => SharedUi.RunAsync(async () =>
     {
@@ -54,7 +53,6 @@ public sealed class ProjectTreeScrollAnchorTests
         Assert.NotNull(list.SelectedItem);
     });
 
-    // forge-app-editor/R7
     [Fact]
     public Task The_arrow_keys_still_bring_the_row_they_move_to_into_view() => SharedUi.RunAsync(async () =>
     {

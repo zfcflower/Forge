@@ -192,7 +192,7 @@ public sealed class ProviderRejectionTests : IDisposable
     }
 
     /// <summary>
-    /// forge-core-providers R11, forge-core-loop「轮内模型回退」: the status decides first and the text only speaks for the
+    /// forge-core-loop「轮内模型回退」: the status decides first and the text only speaks for the
     /// statuses a model refusal arrives under - a bare 410 is a gone model, a 403 or a plain 400 is not, and a retryable or
     /// 429 failure never counts even when its text names a model.
     /// </summary>

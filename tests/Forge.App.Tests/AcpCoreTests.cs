@@ -10,7 +10,7 @@ using Forge.App.Providers;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The pure ACP rules (forge-acp R3/R4/R6/R8/R10): segment mapping, permission mapping, thinking mapping, registry parsing,
+/// The pure ACP rules: segment mapping, permission mapping, thinking mapping, registry parsing,
 /// the claude-acp executable guard and the <c>CLAUDE_CONFIG_DIR</c> injection. None of these starts a process.
 /// </summary>
 public sealed class AcpCoreTests
@@ -21,7 +21,7 @@ public sealed class AcpCoreTests
         return document.RootElement.Clone();
     }
 
-    // forge-acp/R3: text is buffered, a tool call commits a segment, the prompt's end commits the one no-tool segment
+    // text is buffered, a tool call commits a segment, the prompt's end commits the one no-tool segment
     [Fact]
     public void A_segment_is_committed_at_a_tool_call_boundary_and_only_the_prompt_end_makes_one_without_a_call()
     {
@@ -51,7 +51,7 @@ public sealed class AcpCoreTests
         Assert.Equal("all set", Assert.IsType<TextBlock>(Assert.Single(segments[1].Content)).Text);
     }
 
-    // forge-acp/R3: a prompt that ended without any text still yields a segment, so the loop never throws an empty completion
+    // a prompt that ended without any text still yields a segment, so the loop never throws an empty completion
     [Fact]
     public void A_prompt_that_ended_with_no_text_yields_a_placeholder_final_segment()
     {
@@ -66,7 +66,7 @@ public sealed class AcpCoreTests
         Assert.Equal(AcpSegmentMapper.EmptyReplyPlaceholder, Assert.IsType<TextBlock>(Assert.Single(final.Content)).Text);
     }
 
-    // forge-acp/R3: a tool call's result is handed over when tool_call_update reports completed or failed
+    // a tool call's result is handed over when tool_call_update reports completed or failed
     [Fact]
     public async Task A_tool_result_arrives_when_the_update_reports_completed_or_failed()
     {
@@ -87,7 +87,7 @@ public sealed class AcpCoreTests
         Assert.False(string.IsNullOrWhiteSpace(failed.Text));
     }
 
-    // forge-acp/R4: every update during a session/load replay is discarded by the explicit flag
+    // every update during a session/load replay is discarded by the explicit flag
     [Fact]
     public void Updates_are_discarded_while_the_load_replay_flag_is_set()
     {
@@ -108,7 +108,7 @@ public sealed class AcpCoreTests
         Assert.Equal("new", text);
     }
 
-    // forge-acp/R6: execute reads the command line, everything else reads locations, an unreadable target is outside
+    // execute reads the command line, everything else reads locations, an unreadable target is outside
     [Theory]
     [InlineData("execute", "{\"kind\":\"execute\",\"rawInput\":{\"command\":\"rm -rf ../outside\"}}", "OutsideWorkspace")]
     [InlineData("execute", "{\"kind\":\"execute\",\"rawInput\":{\"command\":\"dotnet build\"}}", "InsideWorkspace")]
@@ -127,7 +127,7 @@ public sealed class AcpCoreTests
         Assert.Equal(Enum.Parse<ToolCallScope>(expected), AcpPermissions.ScopeOf("/workspace", toolCall, kind));
     }
 
-    // forge-acp/R6: the option answered is one the agent offered, preferring allow_once / reject_once
+    // the option answered is one the agent offered, preferring allow_once / reject_once
     [Theory]
     [InlineData(true, "once")]
     [InlineData(false, "no-once")]
@@ -140,7 +140,7 @@ public sealed class AcpCoreTests
         Assert.Equal(expectedOption, picked);
     }
 
-    // forge-acp/R6: an allow with no allow option is cancelled rather than turned into some other option
+    // an allow with no allow option is cancelled rather than turned into some other option
     [Fact]
     public void An_allow_request_with_no_allow_option_is_cancelled()
     {
@@ -150,7 +150,7 @@ public sealed class AcpCoreTests
         Assert.Equal("no", AcpPermissions.SelectOption(parameters, allow: false));
     }
 
-    // forge-acp/R6: allow_always is never answered, even when it is the only allow option the agent offers
+    // allow_always is never answered, even when it is the only allow option the agent offers
     [Fact]
     public void An_allow_always_option_is_never_picked()
     {
@@ -160,7 +160,7 @@ public sealed class AcpCoreTests
         Assert.Equal("no-always", AcpPermissions.SelectOption(onlyAlways, allow: false));
     }
 
-    // forge-acp/R8: only names of the seven steps are selectable; a value outside the enum is reported as unmapped
+    // only names of the seven steps are selectable; a value outside the enum is reported as unmapped
     [Fact]
     public void Thinking_steps_come_from_the_agents_values_and_unmapped_values_are_reported()
     {
@@ -180,7 +180,7 @@ public sealed class AcpCoreTests
         Assert.Equal("high", AcpThinking.ValueOf(ThinkingEffort.High));
     }
 
-    // forge-acp/R10: only the Claude Code adapter is told about the data directory (CLAUDE_CONFIG_DIR)
+    // only the Claude Code adapter is told about the data directory (CLAUDE_CONFIG_DIR)
     [Fact]
     public void The_data_directory_is_injected_as_claude_config_dir_only_for_claude_acp()
     {
@@ -200,7 +200,7 @@ public sealed class AcpCoreTests
         Assert.False(AcpChannel.ChildEnvironment(claude with { DataDirectory = null }).ContainsKey("CLAUDE_CONFIG_DIR"));
     }
 
-    // forge-acp/R10: an older local claude named through CLAUDE_CODE_EXECUTABLE is refused with its version and the requirement
+    // an older local claude named through CLAUDE_CODE_EXECUTABLE is refused with its version and the requirement
     [Fact]
     public void An_older_claude_executable_names_its_version_and_the_minimum()
     {
@@ -211,7 +211,7 @@ public sealed class AcpCoreTests
         Assert.Equal(new Version(2, 1, 327), AcpProbe.MinimumClaudeCodeVersion);
     }
 
-    // forge-app-settings/R6: the registry document is read tolerantly; a platform without a target is kept as installable nowhere
+    // the registry document is read tolerantly; a platform without a target is kept as installable nowhere
     [Fact]
     public void The_registry_document_parses_binary_npx_and_a_missing_platform()
     {

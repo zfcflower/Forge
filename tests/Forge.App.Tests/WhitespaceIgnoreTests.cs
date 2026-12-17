@@ -6,7 +6,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// 「忽略空白」 - the switch that hides changes that are only whitespace (<c>forge-app-ui/R12</c>). What these cases pin is that it
+/// 「忽略空白」 - the switch that hides changes that are only whitespace. What these cases pin is that it
 /// really reads the diff under <c>-w</c>, that a real change beside a reindented line still shows, and - the part that has to
 /// hold for the button to be safe - that reverting the whole file still puts the file back exactly, whitespace included.
 /// </summary>
@@ -82,7 +82,6 @@ public sealed class WhitespaceIgnoreTests : IDisposable
         }
     }
 
-    // forge-app-ui/R12
     [Fact]
     public Task A_whitespace_only_change_disappears_when_whitespace_is_ignored() => SharedUi.RunAsync(async () =>
     {
@@ -96,7 +95,6 @@ public sealed class WhitespaceIgnoreTests : IDisposable
         Assert.Empty(review.Files);
     });
 
-    // forge-app-ui/R12
     [Fact]
     public Task A_real_change_beside_a_reindented_line_keeps_only_the_real_one() => SharedUi.RunAsync(async () =>
     {
@@ -114,7 +112,6 @@ public sealed class WhitespaceIgnoreTests : IDisposable
         Assert.Equal(1, only.Removed);
     });
 
-    // forge-app-ui/R12
     [Fact]
     public Task Reverting_the_whole_file_restores_it_including_the_whitespace() => SharedUi.RunAsync(async () =>
     {
@@ -131,7 +128,6 @@ public sealed class WhitespaceIgnoreTests : IDisposable
         Assert.Equal("one\ntwo\n", File.ReadAllText(file));
     });
 
-    // forge-app-ui/R12
     [Fact]
     public async Task The_flag_reaches_git_as_ignore_all_space()
     {

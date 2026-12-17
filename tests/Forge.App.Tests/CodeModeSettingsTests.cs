@@ -20,7 +20,6 @@ public sealed class CodeModeSettingsTests
         CodeScriptInnerResultChars = innerResultChars,
     };
 
-    // forge-app-settings/R3
     [Theory]
     [InlineData(4_000, 500)]
     [InlineData(32_000, 500)]
@@ -37,7 +36,6 @@ public sealed class CodeModeSettingsTests
         Assert.Equal(ToolPreferences.From(preferences).ReadMaxChars, effective);
     }
 
-    // forge-app-settings/R3
     [Fact]
     public void A_dial_above_the_inline_limit_still_wins()
     {
@@ -46,7 +44,6 @@ public sealed class CodeModeSettingsTests
         Assert.Equal(100_000, CodeModeSettings.From(preferences).ToExecution().MaxInnerResultChars);
     }
 
-    // forge-app-settings/R3
     [Fact]
     public void The_runtime_without_a_settings_store_bounds_a_script_like_untouched_settings()
     {
@@ -56,7 +53,6 @@ public sealed class CodeModeSettingsTests
         Assert.Equal(ToolOptions.DefaultReadMaxChars, CodeModeSettings.Default.InnerResultChars);
     }
 
-    // forge-app-settings/R3
     [Fact]
     public void The_description_prints_the_bound_that_runs()
     {

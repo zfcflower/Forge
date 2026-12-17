@@ -1706,7 +1706,7 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
 
         // The number is taken here, when the call arrives, and not when its answer is ready: a call that waited on the gate
         // or on an approval card must keep the number its arrival earned, or a script's log header and the ledger's line
-        // name the same call by two different numbers (forge-host-client R8).
+        // name the same call by two different numbers.
         var number = run.Ledger?.Reserve() ?? 0;
 
         if (!string.Equals(run.PluginId, call.PluginId, StringComparison.Ordinal))

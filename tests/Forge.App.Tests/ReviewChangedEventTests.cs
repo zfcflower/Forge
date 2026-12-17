@@ -20,7 +20,6 @@ public sealed class ReviewChangedEventTests : IDisposable
         TempDirectories.Delete(dir);
     }
 
-    // forge-workspace/R14
     [Fact]
     public async Task One_write_transaction_raises_one_event_carrying_its_scope()
     {
@@ -61,7 +60,6 @@ public sealed class ReviewChangedEventTests : IDisposable
         Assert.Single(events);
     }
 
-    // forge-workspace/R14
     [Fact]
     public async Task A_subscriber_that_throws_does_not_break_the_write()
     {

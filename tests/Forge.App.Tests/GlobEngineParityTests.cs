@@ -52,7 +52,6 @@ public sealed class GlobEngineParityTests : IDisposable
         Make("readme.md");
     }
 
-    // forge-io/R15
     [Fact]
     public async Task The_same_tree_and_pattern_give_the_same_set_for_find_grep_and_path_expansion()
     {
@@ -85,7 +84,6 @@ public sealed class GlobEngineParityTests : IDisposable
         Assert.True(File.Exists(Path.Combine(workspace, "lib", "b.cs")), "the pattern is anchored under src/");
     }
 
-    // forge-io/R15
     [Fact]
     public async Task A_brace_group_names_either_alternative_in_find_and_in_a_path_pattern()
     {
@@ -104,7 +102,6 @@ public sealed class GlobEngineParityTests : IDisposable
         Assert.True(quoted.IsError, quoted.Content);
     }
 
-    // forge-io/R15
     [Fact]
     public async Task A_gitignore_rule_reads_a_brace_as_a_character_because_git_does()
     {
@@ -117,7 +114,6 @@ public sealed class GlobEngineParityTests : IDisposable
         Assert.Equal(["a.txt"], await FindAsync(("glob", "*.txt")));
     }
 
-    // forge-io/R15
     [Fact]
     public async Task Search_finds_a_hidden_name_while_a_path_pattern_needs_a_segment_that_starts_with_a_dot()
     {
@@ -142,7 +138,6 @@ public sealed class GlobEngineParityTests : IDisposable
         Assert.False(File.Exists(Path.Combine(workspace, "dots", "plain.txt")));
     }
 
-    // forge-io/R16
     [Fact]
     public async Task Include_ignored_searches_the_ignored_directories_but_never_dot_git()
     {

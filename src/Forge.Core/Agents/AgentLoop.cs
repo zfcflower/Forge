@@ -230,7 +230,6 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // the fold block plus one entry per finished turn, never the raw exchange of turns that already closed. A session
         // with no ledger rows (or a host without a ledger) keeps whatever history it already carried. A provider-owned turn
         // (ACP) is not Forge's history to rewrite: the agent owns its context, so the managed reload is closed for it
-        // (forge-core-loop R16).
         if (!providerOwned)
         {
             await ReloadManagedAsync(instance, hasInFlightTurn: false, ct).ConfigureAwait(false);
@@ -2567,7 +2566,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
     /// <summary>
     /// Whether a call can change files its arguments do not name, judged by call source and name: a provider-owned call
-    /// (<see cref="ToolCallSource.ProviderOwned"/>, another agent's own tool call) enters it by source (forge-core-loop R15),
+    /// (<see cref="ToolCallSource.ProviderOwned"/>, another agent's own tool call) enters it by source,
     /// as does <c>shell</c> and a script whose code reaches a command (any mention of `shell` or `bash` in its arguments —
     /// covers <c>new ShellRequest(...)</c> and <c>CallAsync("shell", ...)</c>). A plain-text check of a script is enough: it
     /// decides only whether the working tree is looked at, never what counts; a false positive costs one snapshot.
@@ -2981,7 +2980,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// Runs one provider-owned call: an ACP agent's own tool call. Forge's registry is not consulted (the name belongs to the
     /// agent), the policy is not evaluated here (the bridge asks through the delegate bound at the turn's start), and the
     /// bridge waits for the result the agent reports. The result is persisted and shown like any other tool result. The
-    /// working tree before and after the call is the turn's record of what the agent changed on disk (forge-core-loop R15).
+    /// working tree before and after the call is the turn's record of what the agent changed on disk.
     /// </summary>
     private async Task<ContentBlock> RunProviderOwnedAsync(
         AgentInstance instance,

@@ -237,7 +237,7 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
         Assert.Equal([Retired], provider.Requests);
     }
 
-    // forge-core-loop/R16, forge-core-loop「轮内模型回退」
+    // forge-core-loop「轮内模型回退」
     [Fact]
     public async Task A_loop_owning_provider_turn_never_asks_for_a_fallback()
     {

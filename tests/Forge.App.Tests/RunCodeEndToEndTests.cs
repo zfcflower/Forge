@@ -283,7 +283,6 @@ public sealed class RunCodeEndToEndTests : IDisposable
     /// with it. Two numbers that could disagree would be worse than no numbers, so the link is asserted through a real host
     /// and a real executor rather than by feeding the facade an index.
     /// </summary>
-    // forge-host-client/R8, forge-script-runtime/R7
     [Fact]
     public async Task Real_extension_host_prints_the_same_call_number_in_the_log_block_and_in_the_ledger()
     {
@@ -318,7 +317,6 @@ public sealed class RunCodeEndToEndTests : IDisposable
         }
     }
 
-    // forge-extension-host/R1, forge-extension-host/R7
     [Fact]
     public async Task Real_extension_host_runs_sequential_scripts_through_prewarmed_executors_and_shuts_down_cleanly()
     {
@@ -372,7 +370,6 @@ public sealed class RunCodeEndToEndTests : IDisposable
         }
     }
 
-    // forge-extension-host/R7
     [Fact]
     public async Task Real_extension_host_stops_cleanly_while_prewarm_and_compiler_warmup_are_in_flight()
     {
@@ -392,7 +389,6 @@ public sealed class RunCodeEndToEndTests : IDisposable
         }
     }
 
-    // forge-extension-host/R1, forge-extension-host/R7
     [Fact]
     public async Task Real_extension_host_handles_concurrent_burst_beyond_prewarm_pool_and_shuts_down_cleanly()
     {
@@ -431,7 +427,6 @@ public sealed class RunCodeEndToEndTests : IDisposable
         }
     }
 
-    // forge-extension-host/R3
     [Fact]
     public async Task Real_extension_host_deletes_live_workflow_extension_concurrently_with_status_queries()
     {

@@ -115,7 +115,6 @@ public sealed class AgentDefaultsStoreTests : IDisposable
         Assert.Null(readable);
     }
 
-    // forge-app-settings/R11
     [Fact]
     public void A_sub_agent_model_missing_from_the_providers_list_falls_back_to_the_default_above_the_floor()
     {
@@ -128,7 +127,6 @@ public sealed class AgentDefaultsStoreTests : IDisposable
         Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Medium, null, "opencode"), resolved);
     }
 
-    // forge-app-settings/R11
     [Fact]
     public void A_listed_sub_agent_model_keeps_the_kinds_own_step()
     {
@@ -140,7 +138,6 @@ public sealed class AgentDefaultsStoreTests : IDisposable
         Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Low, null, "opencode"), resolved);
     }
 
-    // forge-app-settings/R11
     [Fact]
     public void An_inherited_sub_agent_is_raised_to_its_kinds_floor_and_the_reviewer_to_high()
     {
@@ -154,7 +151,6 @@ public sealed class AgentDefaultsStoreTests : IDisposable
         Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.High, null, "opencode"), reviewer);
     }
 
-    // forge-app-settings/R11
     [Fact]
     public void The_request_time_fallback_takes_the_kinds_floor_from_the_failing_providers_default()
     {
@@ -171,7 +167,6 @@ public sealed class AgentDefaultsStoreTests : IDisposable
         Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.High, null, "opencode"), reviewer);
     }
 
-    // forge-app-settings/R11
     [Fact]
     public void The_request_time_fallback_never_returns_the_identity_that_just_failed()
     {
@@ -183,7 +178,6 @@ public sealed class AgentDefaultsStoreTests : IDisposable
         Assert.Null(store.FallbackFor(reviewer: false, failing, catalog));
     }
 
-    // forge-app-settings/R11
     [Fact]
     public void A_provider_with_no_model_list_keeps_the_configured_sub_agent_model_and_step()
     {
@@ -199,7 +193,6 @@ public sealed class AgentDefaultsStoreTests : IDisposable
         Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Low, null, "opencode"), resolved);
     }
 
-    // forge-app-settings/R11
     [Fact]
     public void The_cross_provider_fallback_takes_the_first_non_acp_providers_first_model()
     {
@@ -219,7 +212,6 @@ public sealed class AgentDefaultsStoreTests : IDisposable
         Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.High, null, "backup"), reviewer);
     }
 
-    // forge-app-settings/R11
     [Fact]
     public void A_failing_provider_that_is_gone_does_not_mask_the_same_model_on_another_provider()
     {

@@ -14,7 +14,6 @@ public sealed class GrepBackendParityTests : IDisposable
 
     public void Dispose() => TempDirectories.Delete(dir);
 
-    // forge-io/R10
     [Fact]
     public async Task The_managed_engine_and_ripgrep_find_the_same_lines()
     {
@@ -51,7 +50,6 @@ public sealed class GrepBackendParityTests : IDisposable
         Assert.Equal(Shape(managed), Shape(outcome.Result!));
     }
 
-    // forge-io/R10
     [Theory]
     [InlineData(".forge/context")]
     [InlineData("src/obj")]
@@ -97,7 +95,6 @@ public sealed class GrepBackendParityTests : IDisposable
         Assert.Equal(Shape(managed), Shape(outcome.Result!));
     }
 
-    // forge-io/R10
     [Theory]
     [InlineData("artifacts")]
     [InlineData("bundle")]

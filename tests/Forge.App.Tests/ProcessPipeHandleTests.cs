@@ -26,7 +26,6 @@ public sealed class ProcessPipeHandleTests : IDisposable
 
     public void Dispose() => TempDirectories.Delete(workspace);
 
-    // forge-io/R9
     [Fact]
     public async Task Git_runs_do_not_keep_their_pipe_handles()
     {
@@ -34,7 +33,6 @@ public sealed class ProcessPipeHandleTests : IDisposable
         await AssertHandlesReturnedAsync(() => git.IsRepositoryAsync(workspace, CancellationToken.None));
     }
 
-    // forge-io/R9
     [Fact]
     public async Task Process_runner_runs_do_not_keep_their_pipe_handles()
     {

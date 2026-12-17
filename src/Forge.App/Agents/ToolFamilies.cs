@@ -1,4 +1,4 @@
-﻿using System.Collections.Frozen;
+using System.Collections.Frozen;
 using Forge.Abstractions;
 
 namespace Forge.App.Agents;
@@ -6,7 +6,7 @@ namespace Forge.App.Agents;
 /// <summary>
 /// What kind of step a segment of the duration bar stands for. The bar draws one colour family per value, so a reader can
 /// tell a read from a script at a glance; the family says <em>what ran</em>, never how it went (a failure only reddens the
-/// 1px edge, see forge-app-tokens R4).
+/// 1px edge).
 /// </summary>
 internal enum StepFamily
 {

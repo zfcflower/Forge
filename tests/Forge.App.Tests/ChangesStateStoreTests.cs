@@ -8,7 +8,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The comparison a worktree's changes panel was left showing: which base and which range (<c>forge-app-ui/R11</c>). The store's
+/// The comparison a worktree's changes panel was left showing: which base and which range. The store's
 /// rule is that a missing key, a foreign version or unreadable JSON is simply "nothing remembered" - deciding what range to show
 /// can never be the reason the panel fails to open.
 /// </summary>
@@ -16,7 +16,6 @@ public sealed class ChangesStateStoreTests
 {
     private const string Worktree = @"C:\work\tree";
 
-    // forge-app-ui/R11
     [Fact]
     public void Two_spellings_of_one_directory_share_one_state_on_windows()
     {
@@ -87,7 +86,6 @@ public sealed class ChangesStateStoreTests
         Assert.Null(await store.ReadAsync(Worktree, TestContext.Current.CancellationToken));
     }
 
-    // forge-app-ui/R10
     [Fact]
     public void The_changes_tab_is_named_after_the_range_it_lists()
     {

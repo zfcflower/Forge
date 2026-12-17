@@ -7,7 +7,7 @@
   <!-- Button, text and surface classes that only the panels, dialogs and settings pages use (not the transcript).
        Every view that uses one of them includes this sheet on its own subtree: a sheet that applies to every Button, Border
        or TextBlock costs every control of those types a match when it attaches, and the transcript builds hundreds of
-       rows (see src/Forge.App/Sessions/SPEC.md, 样式表按面板/类型收窄). The shared vocabulary (link, caption, label,
+       rows. The shared vocabulary (link, caption, label,
        mono, tree-chevron) stays in `Controls.axaml`; the transcript's own row/bubble/turn rules live in
        `Resources/TranscriptStyles.axaml` and are attached by `TranscriptListView` itself. -->
   <!-- The form controls (text field, dropdown, number field) are NOT here: `Resources/FieldStyles.axaml` is application-wide

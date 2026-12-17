@@ -4,7 +4,7 @@ namespace Forge.IO;
 
 /// <summary>Crash-safe whole-file replacement for files other programs may have open. No locking:
 /// it is safe for user workspace files. A read-only destination is refused before any rename, and on Unix a
-/// replacement keeps the destination's file mode. See <c>SPEC.md</c> for the retry policy.</summary>
+/// replacement keeps the destination's file mode.</summary>
 public static class AtomicFile
 {
     private const int BufferSize = 4096;
@@ -324,7 +324,7 @@ public static class AtomicFile
     }
 
     /// <summary>Refuses a destination that rejects writes before any rename, and carries the destination's Unix
-    /// mode onto <paramref name="temporary"/> so the replacement keeps the file's permissions. See <c>SPEC.md</c>.</summary>
+    /// mode onto <paramref name="temporary"/> so the replacement keeps the file's permissions.</summary>
     private static void PreparePublication(string temporary, string destination)
     {
         if (!File.Exists(destination))

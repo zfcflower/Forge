@@ -140,7 +140,7 @@ public partial class FilesToolView : UserControl
 
     /// <summary>
     /// A double click opens the file the row points at in an editor tab of its own. A single click stays what it was - the row in
-    /// the changes document - so the two gestures answer two different questions (<c>forge-app-ui/R8</c>).
+    /// the changes document - so the two gestures answer two different questions.
     /// </summary>
     private void OnChangedDoubleTapped(object? sender, TappedEventArgs e)
     {

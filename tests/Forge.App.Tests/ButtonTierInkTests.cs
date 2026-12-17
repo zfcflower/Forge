@@ -13,7 +13,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// One ink per tier, in every state (see src/Forge.App/SPEC.md, 「控件形态 › 按钮」: 状态只换底色与边框). Fluent's own
+/// One ink per tier, in every state (状态只换底色与边框). Fluent's own
 /// <c>:pointerover</c>/<c>:pressed</c>/<c>:disabled</c> rules repaint the content presenter's fill, edge <em>and ink</em> on top
 /// of the template binding, so a tier that names only the fill in those states hands the label — and every icon inside it,
 /// which inherits from the presenter — back to Fluent's body ink. That is what a brand button used to show on hover: white

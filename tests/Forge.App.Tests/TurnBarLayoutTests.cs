@@ -1,4 +1,4 @@
-﻿using Forge.Abstractions;
+using Forge.Abstractions;
 using Forge.App.ViewModels;
 using Xunit;
 
@@ -29,7 +29,6 @@ public sealed class TurnBarLayoutTests
         return total;
     }
 
-    // forge-app-sessions/R16
     [Fact]
     public void Four_equal_steps_share_the_width_equally()
     {
@@ -45,7 +44,6 @@ public sealed class TurnBarLayoutTests
         }
     }
 
-    // forge-app-sessions/R16
     [Fact]
     public void A_step_twice_as_long_as_its_neighbour_is_twice_as_wide()
     {
@@ -56,7 +54,6 @@ public sealed class TurnBarLayoutTests
         Assert.Equal(3 * slots[1].Width, slots[0].Width, 3);
     }
 
-    // forge-app-sessions/R17
     [Fact]
     public void A_failure_is_never_merged_and_its_thin_neighbours_keep_their_own_target()
     {
@@ -76,7 +73,6 @@ public sealed class TurnBarLayoutTests
         Assert.Equal(200, Span(count, slots), 3);
     }
 
-    // forge-app-sessions/R17
     [Fact]
     public void Two_narrow_neighbours_become_one_cluster_wide_enough_to_click()
     {
@@ -90,7 +86,6 @@ public sealed class TurnBarLayoutTests
         Assert.Equal(240, Span(count, slots), 3);
     }
 
-    // forge-app-sessions/R17
     [Fact]
     public void A_running_step_is_never_merged_into_a_cluster()
     {
@@ -106,7 +101,6 @@ public sealed class TurnBarLayoutTests
         Assert.Equal(220, Span(count, slots), 3);
     }
 
-    // forge-app-sessions/R16
     [Fact]
     public void A_hundred_steps_still_fill_the_container_exactly()
     {
@@ -145,7 +139,6 @@ public sealed class TurnBarLayoutTests
         Assert.True(count < durations.Length, "the narrow steps should have merged into fewer targets");
     }
 
-    // forge-app-sessions/R16
     [Fact]
     public void A_zero_length_step_keeps_a_thin_slot_instead_of_disappearing()
     {
@@ -157,7 +150,6 @@ public sealed class TurnBarLayoutTests
         Assert.Equal(100, Span(count, slots), 3);
     }
 
-    // forge-app-sessions/R17
     [Fact]
     public void When_the_minimums_alone_would_overflow_the_bar_shrinks_them_instead()
     {
@@ -176,7 +168,6 @@ public sealed class TurnBarLayoutTests
         Assert.All(slots.AsSpan(0, count).ToArray(), slot => Assert.True(slot.Width > 0));
     }
 
-    // forge-app-sessions/R16
     [Fact]
     public void Stage_name_picks_highest_frequency_tool_and_breaks_interleaved_ties_by_first_appearance()
     {

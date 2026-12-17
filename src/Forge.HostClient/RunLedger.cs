@@ -32,7 +32,7 @@ internal sealed class RunLedger
     /// <summary>
     /// Takes the next number in this run, counting from 1, at the moment the call arrives - before it waits for the run's
     /// gate or for an approval card. A call that finished first but started second must not take the lower number
-    /// (forge-host-client R8), and every call carries its number to its own reply.
+    /// and every call carries its number to its own reply.
     /// </summary>
     internal int Reserve()
     {

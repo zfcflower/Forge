@@ -16,7 +16,6 @@ public sealed class SecretStoreTests : IDisposable
 
     public void Dispose() => TempDirectories.Delete(dir);
 
-    // forge-app/R11
     [Fact]
     public void A_secret_is_encrypted_at_rest_and_a_damaged_store_reads_as_unreadable()
     {

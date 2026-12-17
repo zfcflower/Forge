@@ -127,7 +127,6 @@ public sealed class ToolOutputRecoveryTests
         }
     }
 
-    // forge-core/R7
     [Fact]
     public async Task A_spilled_result_names_what_it_kept_and_the_call_that_reads_the_tail()
     {
@@ -288,7 +287,6 @@ public sealed class ToolOutputRecoveryTests
         }
     }
 
-    // forge-core/R7
     [Fact]
     public async Task By_default_the_inline_limit_is_one_number_for_spilling_and_for_read_paging()
     {
@@ -541,7 +539,6 @@ public sealed class ToolOutputRecoveryTests
     /// A script's call ledger is harness annotation, not tool output: a result long enough to spill keeps it whole after the
     /// receipt, so the calls that did not succeed - the lines a reader needs - are never the ones a preview cuts.
     /// </summary>
-    // forge-core/R7, forge-host-client/R8
     [Fact]
     public async Task A_spilled_script_result_keeps_its_whole_call_ledger_after_the_receipt()
     {

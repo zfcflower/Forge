@@ -14,7 +14,6 @@ namespace Forge.App.Tests;
 /// including the column of a line that was cut inside itself, so continuing with <c>offset=N+1</c> never looks like the line
 /// ended there.
 /// </summary>
-// forge-io/R14
 public sealed class ReadToolOutputTests : IDisposable
 {
     private readonly string workspace = TempDirectories.Create("forge-read-output-");

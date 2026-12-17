@@ -11,7 +11,6 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class MessageJsonToolCallSignatureTests
 {
-    // forge-core-providers/R5
     [Fact]
     public void A_tool_call_signature_round_trips()
     {
@@ -38,7 +37,6 @@ public sealed class MessageJsonToolCallSignatureTests
             Assert.IsType<ToolCallBlock>(Assert.Single(message.Content)));
     }
 
-    // forge-core-providers/R5
     [Fact]
     public void An_empty_signature_is_written_as_no_signature_and_reads_back_as_none()
     {
@@ -72,7 +70,6 @@ public sealed class MessageJsonToolCallSignatureTests
         Assert.Equal("sig-1", call.Signature);
     }
 
-    // forge-core-providers/R5
     [Fact]
     public void A_call_without_a_signature_serializes_to_the_old_bytes()
     {

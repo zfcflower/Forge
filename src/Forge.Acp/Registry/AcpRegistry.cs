@@ -278,7 +278,7 @@ public static class AcpRegistryDocument
 /// <summary>
 /// Reads the ACP registry with the trust boundary the dependency installer already has: the list is a convenience, and what
 /// protects the machine is the downloaded archive's SHA-256 against the registry's own value - a tampered source is not
-/// defended against (forge-app-settings R6).
+/// defended against.
 /// </summary>
 public sealed class AcpRegistryClient
 {

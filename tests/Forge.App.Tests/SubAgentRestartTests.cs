@@ -141,7 +141,6 @@ public sealed class SubAgentRestartTests : IDisposable
         }
     }
 
-    // forge-core-loop/「没给 resumeId 时自动复用」
     [Fact]
     public async Task A_child_without_assistant_context_is_not_restored_even_if_state_exists()
     {

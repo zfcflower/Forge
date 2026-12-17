@@ -10,7 +10,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// How long a toast stays (see src/Forge.App/SPEC.md, 「通知」): an error has no stay at all — it is dismissed with the × on
+/// How long a toast stays: an error has no stay at all — it is dismissed with the × on
 /// its card — while the three quiet levels still time out. The clock is the test's, so "eight seconds went by" is an exact
 /// statement and nothing sleeps.
 /// </summary>
@@ -72,7 +72,6 @@ public sealed class NotificationCenterTests
         Assert.False(item.IsLeaving);
     }
 
-    // forge-app-ui/R9
     [Fact]
     public async Task A_toast_with_an_action_stays_eight_seconds_and_the_action_runs_once()
     {
@@ -106,7 +105,6 @@ public sealed class NotificationCenterTests
         Assert.True(item.IsLeaving);
     }
 
-    // forge-app-ui/R9
     [Fact]
     public Task A_toast_with_an_action_draws_its_button() => SharedUi.RunAsync(async () =>
     {

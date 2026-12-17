@@ -41,7 +41,6 @@ public sealed class LineEndingToolsTests : IDisposable
             CancellationToken.None);
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Edit_matches_a_crlf_file_through_the_lf_view_and_preserves_crlf()
     {
@@ -61,7 +60,6 @@ public sealed class LineEndingToolsTests : IDisposable
         Assert.Equal(Utf8.GetBytes("ALPHA\nBETA\r\ngamma\r\n"), File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Edit_of_a_match_that_ends_on_a_line_break_replaces_the_whole_break()
     {
@@ -80,7 +78,6 @@ public sealed class LineEndingToolsTests : IDisposable
         Assert.Equal(Utf8.GetBytes("alpha\r\nBETA\ngamma\r\n"), File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Edit_matches_through_a_bare_carriage_return_and_writes_the_replacement_verbatim()
     {
@@ -115,7 +112,6 @@ public sealed class LineEndingToolsTests : IDisposable
         Assert.Equal(original, File.ReadAllText(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Edit_counts_every_occurrence_and_names_the_first_two_lines_of_a_crlf_file()
     {
@@ -154,7 +150,6 @@ public sealed class LineEndingToolsTests : IDisposable
         Assert.Equal("alphabeta", File.ReadAllText(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Write_lands_the_bytes_it_was_given_crlf_included()
     {
@@ -170,7 +165,6 @@ public sealed class LineEndingToolsTests : IDisposable
         Assert.Equal(Utf8.GetBytes("one\r\ntwo\r\n"), File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Append_adds_the_text_verbatim_and_never_touches_the_bytes_already_there()
     {
@@ -188,7 +182,6 @@ public sealed class LineEndingToolsTests : IDisposable
         Assert.Equal(Utf8.GetBytes("kept\r\nadded\n"), File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Edit_preserves_utf8_bom_and_crlf_when_editing_a_bom_crlf_file()
     {
@@ -207,7 +200,6 @@ public sealed class LineEndingToolsTests : IDisposable
         Assert.Equal([.. bom, .. Utf8.GetBytes("// 中文注释\r\nvar x = 2;\r\n")], File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Edit_preserves_utf8_bom_and_lf_when_editing_a_bom_lf_file()
     {
@@ -226,7 +218,6 @@ public sealed class LineEndingToolsTests : IDisposable
         Assert.Equal([.. bom, .. Utf8.GetBytes("// 中文注释\nvar x = 2;\n")], File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Write_overwrite_keeps_the_bom_and_lands_the_text_as_given()
     {
@@ -277,7 +268,6 @@ public sealed class LineEndingToolsTests : IDisposable
         Assert.Equal(bom, File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Write_overwrite_and_append_land_their_text_as_given_on_a_cr_only_file()
     {
@@ -305,7 +295,6 @@ public sealed class LineEndingToolsTests : IDisposable
         Assert.Equal(Utf8.GetBytes("one\ntwo\n"), File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Append_preserves_utf8_bom_without_emitting_a_second_bom()
     {
@@ -324,7 +313,6 @@ public sealed class LineEndingToolsTests : IDisposable
         Assert.Equal([.. bom, .. Utf8.GetBytes("first\r\nsecond\n")], File.ReadAllBytes(path));
     }
 
-    // forge-io/R5
     [Fact]
     public async Task Append_on_utf16_le_file_keeps_its_encoding_and_adds_the_text_as_given()
     {

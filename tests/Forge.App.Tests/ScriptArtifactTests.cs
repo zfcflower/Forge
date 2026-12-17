@@ -11,7 +11,6 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class ScriptArtifactTests
 {
-    // forge-script-runtime/R4
     [Fact]
     public void A_descriptor_from_another_script_runtime_is_refused_with_the_cause_and_the_remedy()
     {

@@ -318,7 +318,7 @@ public sealed class SessionMessagingTests
 
     /// <summary>
     /// The turn already took this session's receipt, so sending straight back is exactly the ping-pong the refusal exists for
-    /// (forge-core-sessions/R7) - while the rest of the batch's fan-out still goes out: one receipt does not close the turn's
+    ///  - while the rest of the batch's fan-out still goes out: one receipt does not close the turn's
     /// deliveries to the other sessions.
     /// </summary>
     [Fact]

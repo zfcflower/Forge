@@ -68,7 +68,7 @@ public sealed class WorkspaceRemovalTests : IDisposable
     }
 
     /// <summary>
-    /// forge-app-sessions/R11: the switch is what asks for the branch, and the branch goes only after the directory was
+    /// the switch is what asks for the branch, and the branch goes only after the directory was
     /// recycled and the registration pruned - a branch still checked out in the worktree could not be deleted, and the
     /// switch off must leave it alone even when deleting it would have been safe.
     /// </summary>
@@ -107,7 +107,7 @@ public sealed class WorkspaceRemovalTests : IDisposable
     }
 
     /// <summary>
-    /// forge-app-sessions/R11: the plan decides the switch before the dialog shows it, so an unmerged branch - and the
+    /// the plan decides the switch before the dialog shows it, so an unmerged branch - and the
     /// repository's default branch - are greyed out with the reason instead of being deleted afterwards.
     /// </summary>
     [Fact]
@@ -137,7 +137,7 @@ public sealed class WorkspaceRemovalTests : IDisposable
         Assert.DoesNotContain(unmerged.Calls, static call => call.StartsWith("delete:", StringComparison.Ordinal));
     }
 
-    /// <summary>forge-app-sessions/R11: the plan says yes to a merged, non-default work branch.</summary>
+    /// <summary>: the plan says yes to a merged, non-default work branch.</summary>
     [Fact]
     public async Task The_plan_allows_a_merged_work_branch()
     {
@@ -155,7 +155,7 @@ public sealed class WorkspaceRemovalTests : IDisposable
     }
 
     /// <summary>
-    /// forge-app-sessions/R11: a branch git still refuses (it moved since the plan, or something else checked it out) is a
+    /// a branch git still refuses (it moved since the plan, or something else checked it out) is a
     /// warning, never an error - the directory is already in the trash and the sessions are removed anyway.
     /// </summary>
     [Fact]

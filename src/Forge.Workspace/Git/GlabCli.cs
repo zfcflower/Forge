@@ -134,7 +134,7 @@ public sealed class GlabCli
 
         process.StandardInput.Close();
         // Disposed here, not by the process: Process.Dispose leaves a stream the caller has read open, and on Windows its
-        // overlapped pipe handle roots itself once read, leaking two handles per run (forge-io/R9).
+        // overlapped pipe handle roots itself once read, leaking two handles per run.
         using var stdoutPipe = process.StandardOutput;
         using var stderrPipe = process.StandardError;
         using var timer = new CancellationTokenSource(timeout);

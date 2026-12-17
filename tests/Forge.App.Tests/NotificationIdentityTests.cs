@@ -6,13 +6,12 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// Which application a desktop notification belongs to (src/Forge.App/Ui/SPEC.md, 「通知」): Windows attributes a toast
+/// Which application a desktop notification belongs to: Windows attributes a toast
 /// by the AppUserModelID it is raised with and resolves that id from the user's registry, which is what stops Forge's
 /// banner from showing Windows PowerShell; Linux is told Forge's name and icon on the command line.
 /// </summary>
 public sealed class NotificationIdentityTests
 {
-    // forge-app-ui/R14
     [Fact]
     public async Task A_windows_toast_registers_forge_and_is_raised_under_forges_own_app_id()
     {

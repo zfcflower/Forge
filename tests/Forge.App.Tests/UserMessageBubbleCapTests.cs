@@ -24,7 +24,6 @@ public sealed class UserMessageBubbleCapTests
     /// that stays on one line keeps hugging its words. Before this, the bubble hugged the longest line it held, so a wrapped
     /// message left a ragged gap on the right that grew with the window.
     /// </summary>
-    // forge-app-sessions/R9
     [Fact]
     public Task A_wrapped_message_fills_the_column_and_a_single_line_hugs_it() => SharedUi.RunAsync(() =>
     {
@@ -74,7 +73,6 @@ public sealed class UserMessageBubbleCapTests
     });
 
     [Fact]
-    // forge-app-sessions/R9
     public Task A_long_user_message_is_capped_and_scrolls_inside_its_bubble() => SharedUi.RunAsync(() =>
     {
         var transcript = new TranscriptViewModel(collapseOlderTurns: false);

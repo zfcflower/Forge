@@ -284,7 +284,7 @@ public sealed class ReadSessionTool : ITool
             // An argument the model can copy as it stands, and the same bound it asked for: a pointer that dropped an explicit
             // toSeq would read past it to the newest message, turning a bounded read into a wider one.
             // One shape for every continuable tool: `next: <tool> {json}`, printed so it can be sent as it stands - and it is a
-            // fact of its own, because a copy of it must not carry an ellipsis glued to the payload (forge-io R19).
+            // fact of its own, because a copy of it must not carry an ellipsis glued to the payload.
             builder.Append('\n').Append(HarnessMarkers.Fact(Continuation.Next(Name, toSeq is { } last
                 ? Continuation.Arguments(
                     Continuation.Json("scope", SessionScope.Messages),

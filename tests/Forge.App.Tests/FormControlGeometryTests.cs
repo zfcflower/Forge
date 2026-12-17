@@ -417,7 +417,7 @@ public sealed class FormControlGeometryTests
     /// <summary>
     /// A question card is a popup whose rows are the small tier: the chip strip (one button per question) and the discuss
     /// toggle beside the prompt are the same 26 px, and the chip's face carries no padding of its own - the frame, the fill and
-    /// the radius are the chip Border's (see src/Forge.App/SPEC.md, 「控件形态」). The footer keeps the medium tier, since it is
+    /// the radius are the chip Border's. The footer keeps the medium tier, since it is
     /// the card's own action line.
     /// </summary>
     [Fact]
@@ -451,7 +451,7 @@ public sealed class FormControlGeometryTests
     });
 
     /// <summary>A shown window carrying the same chrome sheet a settings page gets. The field sheet itself is application-wide
-    /// (see src/Forge.App/SPEC.md, 「输入控件」), so a window in this suite already has it.</summary>
+    /// sheet, so a window in this suite already has it.</summary>
     private static Window Pane(Control content)
     {
         var window = new Window { Width = 640, Height = 480, Content = content };

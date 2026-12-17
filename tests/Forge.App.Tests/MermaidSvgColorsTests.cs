@@ -27,11 +27,10 @@ public sealed class MermaidSvgColorsTests
     private static MermaidPalette Palette => new("#FAFAFD", "#202020", "#0063C1", "#63646B", "#F0F0F3", "#E4E5E6", "#63646B", UiFont, MonoFont);
 
     /// <summary>
-    /// forge-app-tokens R1: the fallback a host without theme resources gets has to be the palette those tokens spell, or a
+    /// the fallback a host without theme resources gets has to be the palette those tokens spell, or a
     /// diagram drawn before the tree is attached paints colours nothing else in the app has. Read out of the Light
     /// dictionary itself - comparing the fallback against a second literal copied into this file would pass while both drifted.
     /// </summary>
-    // forge-app-tokens/R1
     [Fact]
     public void The_fallback_palette_is_the_light_theme_tokens()
     {

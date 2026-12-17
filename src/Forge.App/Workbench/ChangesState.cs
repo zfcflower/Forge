@@ -9,12 +9,12 @@ using ZLogger;
 namespace Forge.App.Workbench;
 
 /// <summary>
-/// Which comparison the changes document was showing in one worktree, as stored in <c>ui_state</c> (<c>forge-app-ui/R11</c>).
+/// Which comparison the changes document was showing in one worktree, as stored in <c>ui_state</c>.
 /// The range is part of it because it is a decision the reader made and the panel cannot derive: without it, every restart puts
 /// a reader who was reviewing one commit back on the working tree.
 /// <para>The commit carries what the scope needs to be rebuilt without the commit list (which is read only when the picker
 /// opens): a sha that no longer resolves is then the same "this range is gone" case the document already answers
-/// (<c>forge-app-ui/R6</c>). A turn names its session, because a turn number only means something to the session that recorded
+/// A turn names its session, because a turn number only means something to the session that recorded
 /// it.</para>
 /// </summary>
 internal sealed record ChangesState

@@ -405,7 +405,7 @@ internal sealed class AutomationEditorViewModel : NotifyingObject
 
         var model = ModelText.Trim();
         var provider = ProviderText.Trim();
-        // An ACP provider only runs inside a root session's channel; a scheduled automation has none (forge-app-settings R8).
+        // An ACP provider only runs inside a root session's channel; a scheduled automation has none.
         if (provider.Length > 0 && selectableOutsideRoot is { } selectable && !selectable(provider))
         {
             Error = loc.Format(AutomationSettingsStrings.Keys.AutomationsSettingsErrorProviderRootOnly, provider);

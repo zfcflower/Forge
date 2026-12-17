@@ -75,7 +75,6 @@ public sealed class ChangesScopeFallbackTests : IDisposable
         File.Delete(file);
     }
 
-    // forge-app-ui/R6
     [Fact]
     public Task A_commit_that_is_no_longer_on_the_branch_falls_back_to_all_changes_and_says_so() => SharedUi.RunAsync(async () =>
     {
@@ -97,7 +96,6 @@ public sealed class ChangesScopeFallbackTests : IDisposable
         Assert.Equal("changes-scope:" + repo, shown.Key);
     });
 
-    // forge-app-ui/R6
     [Fact]
     public Task A_turn_whose_checkpoint_vanished_falls_back_to_all_changes_and_says_so() => SharedUi.RunAsync(async () =>
     {

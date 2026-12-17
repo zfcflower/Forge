@@ -1,4 +1,4 @@
-// forge-core-sessions/R3: git_commit commits only the calling session's own paths.
+// git_commit commits only the calling session's own paths.
 using Forge.Abstractions;
 using Forge.Workspace;
 using Xunit;

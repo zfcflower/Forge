@@ -3,7 +3,7 @@
         xmlns:wc="using:Forge.App.Workbench.Controls"
         xmlns:ac="using:AvaloniaEdit.CodeCompletion">
 
-  <!-- The files panel's git row, ship row and banner, and the +x -y counts of the changes tree. Included by Views/FilesToolView only: a style sheet that applies to every Border, Button or TextBlock costs every control of those types a match when it attaches, so the rules of one panel live with the panel (see src/Forge.App/SPEC.md, transcript scroll). -->
+  <!-- The files panel's git row, ship row and banner, and the +x -y counts of the changes tree. Included by Views/FilesToolView only: a style sheet that applies to every Border, Button or TextBlock costs every control of those types a match when it attaches, so the rules of one panel live with the panel. -->
 
   <!-- The files panel's git row: a 28 px status line, the same height as a panel title bar and as the scope row above the
        tree, so every band of the panel lines up with the chrome around it. Its type is body size, regular weight: the

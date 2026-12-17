@@ -1,4 +1,4 @@
-// forge-core-sessions/R3: root sessions isolate their own turn paths from pre-existing worktree WIP,
+// root sessions isolate their own turn paths from pre-existing worktree WIP,
 // and uncommitted step re-reviews read a true tree-to-tree incremental diff.
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -255,7 +255,7 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
         Assert.Equal(SessionCommitScopeSource.ModelChildReason, scope.Reason);
     }
 
-    // forge-core-sessions/R3 — deleting a tracked file moves the owned fingerprint and surfaces in round 2 tree delta.
+    //  — deleting a tracked file moves the owned fingerprint and surfaces in round 2 tree delta.
     [Fact]
     public async Task Owned_fingerprint_and_tree_delta_track_tracked_file_deletions_and_unrelated_wip_isolation()
     {
@@ -311,7 +311,7 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
         Assert.NotEqual(p2.Tree, t3);
     }
 
-    // forge-core-sessions/R3 — round 2 combined edit + tracked deletion + rename stays sorted and accurate, and restoring a round 1 deletion reads as added.
+    //  — round 2 combined edit + tracked deletion + rename stays sorted and accurate, and restoring a round 1 deletion reads as added.
     [Fact]
     public async Task Tree_delta_handles_combined_edit_delete_rename_and_restored_deletion()
     {
@@ -366,7 +366,7 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
         Assert.Equal("renamed", byPath["rename-target.txt"]);
     }
 
-    // forge-core-sessions/R3 — an orphaned unclosed earlier checkpoint does not hide later completed turns or sweep unrelated WIP.
+    //  — an orphaned unclosed earlier checkpoint does not hide later completed turns or sweep unrelated WIP.
     [Fact]
     public async Task Orphaned_unclosed_earlier_checkpoint_does_not_poison_later_turns_or_sweep_wip()
     {
@@ -456,7 +456,7 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
         Assert.Empty((await scopes.ResolveAsync(blankAttempt.Session!.Id, ct)).Paths!);
     }
 
-    // forge-core-sessions/R3 — failed turn checkpoint fails closed while the worktree is dirty and clears once clean.
+    //  — failed turn checkpoint fails closed while the worktree is dirty and clears once clean.
     [Fact]
     public async Task Checkpoint_failure_fails_closed_when_worktree_is_dirty_and_recovers_when_clean()
     {
@@ -527,7 +527,7 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
         public void Emit(AgentEvent value) => onEvent(value);
     }
 
-    // forge-core-sessions/R3 — background Worker edits finishing after the parent's turn ended stay inside the parent's
+    //  — background Worker edits finishing after the parent's turn ended stay inside the parent's
     // commit scope, step-gate probe, review change set, and step commit (while unrelated WIP stays excluded).
     [Fact]
     public async Task Background_worker_edits_after_root_turn_ends_stay_in_roots_scope_review_probe_and_commit()
@@ -652,7 +652,7 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
         Assert.Equal("M wip.txt", await GitOutputAsync("status", "--porcelain"));
     }
 
-    // forge-core-sessions/R3 — user-driven child sessions keep their own Worker edits isolated from root,
+    //  — user-driven child sessions keep their own Worker edits isolated from root,
     // and read-only Scout runs skip checkpointing so concurrent external WIP is never swept into root's scope.
     [Fact]
     public async Task User_child_worker_stays_isolated_from_root_and_readonly_scout_skips_checkpointing()
@@ -763,7 +763,7 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
         Assert.NotEqual(userSessionId, row.SessionId);
     }
 
-    // forge-core-sessions/R3 — a path another session's own tool calls recorded in the same worktree stays out of this
+    //  — a path another session's own tool calls recorded in the same worktree stays out of this
     // session's turn-window diff unless this session recorded it too; shared and unrecorded paths keep the window rule.
     [Fact]
     public async Task Another_sessions_written_paths_in_the_same_worktree_stay_out_of_this_sessions_scope()

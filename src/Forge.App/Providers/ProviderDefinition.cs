@@ -116,7 +116,7 @@ internal sealed record ProviderDefinition
 
     /// <summary>
     /// The ACP process configuration (command, arguments, environment, data directory, registry id and version) when this
-    /// provider is a loop-owning ACP provider (forge-app-settings R7); null for every HTTP provider.
+    /// provider is a loop-owning ACP provider; null for every HTTP provider.
     /// </summary>
     public AcpProviderConfig? Acp { get; init; }
 
@@ -279,7 +279,7 @@ internal sealed record ProviderDefinition
     /// <summary>
     /// True when a stored entry is the removed Claude direct-disguise credential (<c>auth.kind == "claude-subscription"</c>).
     /// Such an entry never connects: the load path keeps it out of the connected list, the settings page says it was removed
-    /// and points at the ACP Claude Code entry, and the next save drops it (forge-app-settings R10).
+    /// and points at the ACP Claude Code entry, and the next save drops it.
     /// </summary>
     public static bool IsRemovedClaudeEntry(ProviderEntryDocument entry) =>
         string.Equals((entry.Auth?.Kind ?? string.Empty).Trim(), "claude-subscription", StringComparison.OrdinalIgnoreCase);
@@ -331,7 +331,7 @@ internal sealed record ProviderDefinition
         }
 
         // An ACP provider keeps its empty model list: it is 「已安装，未探测」 until a probe reads the session's configOptions,
-        // and it must not inherit a preset's seeds (forge-app-settings R7).
+        // and it must not inherit a preset's seeds.
         if (models.Count == 0 && protocol != ProviderProtocol.Acp)
         {
             models.AddRange(preset.SeedModels);

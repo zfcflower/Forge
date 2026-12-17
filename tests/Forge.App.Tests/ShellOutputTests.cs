@@ -99,7 +99,7 @@ public sealed class ShellOutputTests : IDisposable
     [Fact]
     public async Task A_stream_that_stopped_on_a_read_error_is_not_reported_as_the_whole_output()
     {
-        // forge-io/R13: a pump that ended on a read error (a killed grandchild holding the pipe, a closed handle) captured less
+        // a pump that ended on a read error (a killed grandchild holding the pipe, a closed handle) captured less
         // than the child wrote. The header has to say so, or a short capture reads exactly like a complete one.
         var (result, _) = await RunAsync("cat build.log", Result("first line\n") with { StdoutIncomplete = true });
 

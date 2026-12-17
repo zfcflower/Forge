@@ -41,7 +41,6 @@ public sealed class SessionScratchTests : IDisposable
         }
     }
 
-    // forge-io/R17
     [Fact]
     public async Task The_child_environment_points_every_temp_variable_at_the_session_scratch()
     {
@@ -64,7 +63,6 @@ public sealed class SessionScratchTests : IDisposable
         Assert.True(Directory.Exists(scratch));
     }
 
-    // forge-io/R17
     [Fact]
     public async Task A_shell_command_writes_through_its_temp_variable_into_the_workspace_and_read_returns_the_text()
     {
@@ -101,7 +99,6 @@ public sealed class SessionScratchTests : IDisposable
         Assert.Equal("written through temp", read.Content);
     }
 
-    // forge-io/R17
     [Fact]
     public async Task Naming_the_os_temp_folder_itself_is_still_refused_with_a_scratch_folder_in_place()
     {
@@ -117,7 +114,6 @@ public sealed class SessionScratchTests : IDisposable
         Assert.Empty(runner.Requests);
     }
 
-    // forge-io/R17
     [Fact]
     public async Task Releasing_the_session_removes_its_scratch_folder()
     {
@@ -142,7 +138,6 @@ public sealed class SessionScratchTests : IDisposable
         Assert.False(Directory.Exists(scratch));
     }
 
-    // forge-io/R17
     [Fact]
     public void The_scratch_helper_is_idempotent_both_ways_and_removes_the_tree()
     {

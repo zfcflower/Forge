@@ -70,7 +70,6 @@ public sealed class ProviderToolCallSignatureTests : IDisposable
     private static HttpResponseMessage Answer() =>
         FakeSse.Ok(FakeSse.Body(CallStream(null, late: false)));
 
-    // forge-core-providers/R5
     [Fact]
     public async Task A_signature_on_the_opening_chunk_lands_on_the_call()
     {
@@ -133,7 +132,6 @@ public sealed class ProviderToolCallSignatureTests : IDisposable
         Assert.DoesNotContain("thought_signature\":\"\"", sent, StringComparison.Ordinal);
     }
 
-    // forge-core-providers/R5
     [Fact]
     public async Task Another_endpoint_gets_no_signature_field_even_when_the_call_has_one()
     {

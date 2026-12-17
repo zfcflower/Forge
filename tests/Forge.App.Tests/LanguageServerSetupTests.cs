@@ -62,7 +62,7 @@ public sealed class LanguageServerSetupTests : IDisposable
     [Fact]
     public void A_server_missing_from_PATH_is_found_in_the_global_npm_folders()
     {
-        // forge-editor/「自己装的语言服务器」: npm install -g writes the command into a folder the desktop launcher's PATH
+        // npm install -g writes the command into a folder the desktop launcher's PATH
         // need not contain. Without this lookup such a server is installed and still reported as missing.
         var npm = Path.Combine(root, "npm");
         Directory.CreateDirectory(npm);

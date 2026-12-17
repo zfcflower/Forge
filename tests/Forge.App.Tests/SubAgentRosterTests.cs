@@ -407,7 +407,7 @@ public sealed class SubAgentRosterTests : IDisposable
     /// <summary>
     /// No ending of a child run announces itself: a clean finish, a stop and a failure all read as the tab's state word and
     /// the tree's status dot, and a failure keeps its reason on the row for the turn card's footnote. A toast for each of
-    /// them sat on top of a report that already lands in the parent's transcript. (forge-app-sessions/R13)
+    /// them sat on top of a report that already lands in the parent's transcript.
     /// </summary>
     [Fact]
     public Task No_ending_of_a_child_run_raises_a_notification() => SharedUi.RunAsync(async () =>
@@ -479,7 +479,6 @@ public sealed class SubAgentRosterTests : IDisposable
     /// A run ends once, but the tab does not assume it was told once: a second terminal event for a row that already ended is
     /// dropped, so the real ending (status, stamp, error, the baseline its usage was differenced against) survives. The
     /// duplicate here is a conflicting one on purpose - if it were processed the row would read as failed.
-    /// (forge-app-sessions/R7)
     /// </summary>
     [Fact]
     public Task A_terminal_event_that_arrives_twice_leaves_the_row_as_it_ended() => SharedUi.RunAsync(async () =>

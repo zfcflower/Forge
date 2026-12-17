@@ -837,7 +837,7 @@ internal sealed class ProviderEditorViewModel : NotifyingObject, IDisposable
             if (isAcp)
             {
                 // 「测试/刷新模型」 on an ACP provider: one probe session reads the agent's configOptions and closes; no
-                // model is probed one by one and no FORGE key is written (forge-app-settings R9).
+                // model is probed one by one and no FORGE key is written.
                 var probed = await services.ProbeAcpDefinitionAsync(definition.Id, definition, token).ConfigureAwait(true);
                 if (version == inputVersion && !abandoned)
                 {

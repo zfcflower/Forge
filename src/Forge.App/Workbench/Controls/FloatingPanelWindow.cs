@@ -159,7 +159,7 @@ internal sealed class FloatingPanelWindow : Window
 
     /// <summary>
     /// The header's tool cluster: the group's tools, then the dock button that sends the page back to its group. The title,
-    /// the frame and the drag rule are the shell's (see src/Forge.App/SPEC.md, 「独立窗口与窗口级浮层」).
+    /// the frame and the drag rule are the shell's.
     /// </summary>
     private Control BuildHeaderActions()
     {

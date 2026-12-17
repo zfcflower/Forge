@@ -1,4 +1,4 @@
-﻿using Forge.Abstractions;
+using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
 using Forge.Core.Agents;
@@ -64,7 +64,6 @@ public sealed class TranscriptRoundsTests
     /// previous message ended instead - the interval the store can actually witness - so the segment keeps a length a reader
     /// can compare with the step next to it.
     /// </summary>
-    // forge-app-sessions/R20
     [Fact]
     public void A_replayed_reasoning_step_without_stored_steps_measures_the_interval_since_the_previous_message()
     {
@@ -88,7 +87,6 @@ public sealed class TranscriptRoundsTests
         Assert.False(step.IsRunning);
     }
 
-    // forge-app-sessions/R5/R20
     [Fact]
     public void A_replayed_turn_stays_one_stage_across_its_tool_results()
     {
@@ -122,7 +120,6 @@ public sealed class TranscriptRoundsTests
     /// replay puts every stretch of reasoning back in its own segment with the words the message store kept - the order the
     /// messages alone imply put both of them after the narration.
     /// </summary>
-    // forge-app-sessions/R20
     [Fact]
     public void A_replayed_segment_keeps_its_own_reasoning_text()
     {
@@ -176,7 +173,6 @@ public sealed class TranscriptRoundsTests
     /// A row written before the segment key existed: the replay still rebuilds the steps, placing the reasoning before the call
     /// it precedes - the shape the replay itself derives from the messages.
     /// </summary>
-    // forge-app-sessions/R20
     [Fact]
     public void Steps_from_a_row_without_a_segment_still_replay()
     {
@@ -202,7 +198,6 @@ public sealed class TranscriptRoundsTests
         Assert.Equal("a thought", bar.Steps[0].Thinking!.Text);
     }
 
-    // forge-app-sessions/R18
     [Fact]
     public void A_narration_that_outgrows_its_clamp_opens_with_a_toggle_and_lifts_it()
     {
@@ -228,7 +223,6 @@ public sealed class TranscriptRoundsTests
         Assert.Equal(double.PositiveInfinity, text.ClampMaxHeight);
     }
 
-    // forge-app-sessions/R18
     [Fact]
     public void A_streaming_reply_is_the_answer_and_only_a_cut_stretch_becomes_narration()
     {
@@ -259,7 +253,6 @@ public sealed class TranscriptRoundsTests
         Assert.True(answer.IsFinal);
     }
 
-    // forge-app-sessions/R18
     [Fact]
     public void Text_cut_by_a_step_is_narration_and_the_last_text_is_the_answer()
     {
@@ -280,7 +273,6 @@ public sealed class TranscriptRoundsTests
         Assert.False(texts[1].IsIntermediate);
     }
 
-    // forge-app-sessions/R16/R20
     [Fact]
     public void Step_durations_come_from_the_events_not_from_the_flush()
     {
@@ -307,7 +299,6 @@ public sealed class TranscriptRoundsTests
         Assert.Equal(5000, records[1].EndMs);
     }
 
-    // forge-app-sessions/R20
     [Fact]
     public void A_turns_steps_are_stored_and_hand_their_rows_back_on_replay()
     {
@@ -361,7 +352,6 @@ public sealed class TranscriptRoundsTests
     /// A step that began late in the turn used to come back lasting its whole offset from the start - every step near the end
     /// of a turn showed nearly the same inflated time, and the stage total multiplied it.
     /// </summary>
-    // forge-app-sessions/R20
     [Fact]
     public void A_reopened_turn_keeps_each_steps_real_duration_and_the_stage_total()
     {
@@ -621,7 +611,6 @@ public sealed class TranscriptRoundsTests
     /// A long result is drawn whole: the panel owns the one scroll area and its height, so no block keeps a fold of its own
     /// (the retired 200px cap plus "show all" is what used to split one result across two scrollbars).
     /// </summary>
-    // forge-app-sessions/R21
     [Fact]
     public void A_long_result_keeps_its_whole_text_for_the_panel_to_scroll()
     {
@@ -636,7 +625,6 @@ public sealed class TranscriptRoundsTests
     /// wrong: the run's first child IS that step, so opening row one of the list only ever re-showed the list - the first step
     /// of a merged run could not be opened at all.
     /// </summary>
-    // forge-app-sessions/R21
     [Fact]
     public void The_first_row_of_a_merged_run_opens_that_step()
     {
@@ -663,7 +651,6 @@ public sealed class TranscriptRoundsTests
     /// The drawer draws a step's text as code where a grammar is known: a script's arguments are the program it ran (C#), every
     /// other call's are its JSON, and only <c>read</c>'s answer is a file whose suffix names its language.
     /// </summary>
-    // forge-app-sessions/R21
     [Fact]
     public void The_drawer_knows_which_texts_are_code()
     {
@@ -691,7 +678,6 @@ public sealed class TranscriptRoundsTests
             bar.ArgumentsCode);
     }
 
-    // forge-app-sessions/R5/R16
     [Fact]
     public void Consecutive_calls_share_one_bar_and_the_drawer_follows_the_click()
     {
@@ -724,7 +710,6 @@ public sealed class TranscriptRoundsTests
         Assert.Null(bar.Selected);
     }
 
-    // forge-app-sessions/R5
     [Fact]
     public void A_result_that_overtakes_its_calls_start_shows_the_call_once()
     {
@@ -744,7 +729,6 @@ public sealed class TranscriptRoundsTests
         Assert.Equal(1, card.ToolCount);
     }
 
-    // forge-app-sessions/R20, forge-app-sessions/「耗时取自事件本身」
     [Fact]
     public void Ask_user_step_does_not_accumulate_wait_time_live_or_on_replay()
     {
@@ -798,7 +782,6 @@ public sealed class TranscriptRoundsTests
         Assert.Equal(TimeSpan.FromMilliseconds(35), replayedBar.Elapsed);
     }
 
-    // forge-app-sessions/「耗时取自事件本身」
     [Fact]
     public void Ask_user_step_cancelled_or_closed_without_RunElapsed_does_not_count_wait_duration()
     {

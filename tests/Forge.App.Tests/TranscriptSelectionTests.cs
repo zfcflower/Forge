@@ -256,9 +256,8 @@ public sealed class TranscriptSelectionTests
     /// <summary>
     /// A card is one selectable area, so the menu answers everywhere on it: a right press on the border's own padding - which
     /// belongs to no block, and used to show nothing at all - opens the card's menu, and with no selection Copy is the whole
-    /// card (forge-app-sessions/R2).
+    /// card.
     /// </summary>
-    // forge-app-sessions/R2
     [Fact]
     public Task The_card_menu_opens_from_the_padding_that_holds_no_block() => SharedUi.RunAsync(async () =>
     {

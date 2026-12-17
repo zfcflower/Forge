@@ -329,7 +329,7 @@ internal sealed class ConnectedProvider
         get
         {
             // An ACP provider has no FORGE credential and no URL: its state is whether it has been probed (a model list read
-            // from the agent's own configOptions) - 「已安装，未探测」 until then (forge-app-settings R7).
+            // from the agent's own configOptions) - 「已安装，未探测」 until then.
             if (Definition.Protocol == ProviderProtocol.Acp)
             {
                 return Models.Count > 0
@@ -430,7 +430,7 @@ internal sealed class ConnectedProvider
     /// </summary>
     public IReadOnlyList<ThinkingEffort> ThinkingStepsFor(string? modelId)
     {
-        // An ACP provider's steps are what the agent's own configOptions offer for this model (forge-app-settings R9): the
+        // An ACP provider's steps are what the agent's own configOptions offer for this model: the
         // static table and the fetched catalogue describe HTTP models and never answer here. Off alone when the agent
         // reports no thinking option; a value outside the enum is kept out of the list (and remembered for the reason shown).
         if (Definition.Protocol == ProviderProtocol.Acp)
@@ -602,7 +602,7 @@ internal sealed record ProviderCatalogOptions(
 /// <summary>
 /// A stored provider entry the app no longer connects: today the removed Claude direct-disguise credential
 /// (<c>auth.kind = "claude-subscription"</c>). The settings page lists it as removed and points at the ACP Claude Code
-/// entry; the next save drops it from the file (forge-app-settings R10).
+/// entry; the next save drops it from the file.
 /// </summary>
 internal sealed record RemovedProviderNotice(string Id, string Name);
 
@@ -637,7 +637,7 @@ internal sealed class ProviderCatalog
 
     /// <summary>
     /// Stored provider entries the app no longer connects (the removed Claude direct disguise). The settings page lists each
-    /// as removed and points at the ACP Claude Code entry; the next save drops them from the file (forge-app-settings R10).
+    /// as removed and points at the ACP Claude Code entry; the next save drops them from the file.
     /// </summary>
     public IReadOnlyList<RemovedProviderNotice> RemovedProviders { get; }
 
@@ -716,7 +716,7 @@ internal sealed class ProviderCatalog
         }
 
         // An installed-but-unprobed ACP provider has no model list yet, so it is never the provider a new session starts on
-        // (forge-app-settings R7/R8): a default that names one falls back to the first usable provider.
+        // a default that names one falls back to the first usable provider.
         var defaultProvider =
             providers.FirstOrDefault(provider => string.Equals(provider.Id, defaultId, StringComparison.Ordinal) && !provider.Definition.IsUnprobed) ??
             providers.FirstOrDefault(provider => !provider.Definition.IsUnprobed);
@@ -748,7 +748,7 @@ internal sealed class ProviderCatalog
     /// <summary>
     /// The default model settings (provider + model + effort), or an empty model when nothing is configured. Never an ACP
     /// provider: its model list is empty until probed and it only runs inside a root session's channel, so no default
-    /// resolution (automation, sub-agent fallback) may land on it (forge-app-settings R7/R8).
+    /// resolution (automation, sub-agent fallback) may land on it.
     /// </summary>
     public ModelSettings DefaultModelSettings
     {
@@ -877,7 +877,7 @@ internal sealed class ProviderCatalog
         return provider?.CreateProvider(http) ?? MissingCredentialProviderForNoProvider();
     }
 
-    /// <summary>The shared root-only predicate for ACP providers (forge-app-settings R8): consulted by the model picker outside a
+    /// <summary>The shared root-only predicate for ACP providers: consulted by the model picker outside a
     /// root session and by every non-root resolution point (<c>AgentDefaultsStore</c>, <c>SpawnModelResolver</c>, <c>ModelsTool</c>,
     /// automation settings).</summary>
     public bool SelectableOutsideRoot(string? providerId)

@@ -437,7 +437,6 @@ public sealed class TurnLedgerLoopTests : IDisposable
             completion.ConclusionText);
     }
 
-    // forge-core/R12
     [Fact]
     public async Task A_begin_that_never_lands_still_settles_under_a_number_the_store_picks()
     {
@@ -637,7 +636,6 @@ public sealed class TurnLedgerLoopTests : IDisposable
         Assert.Equal("exit 0\n\n[--- changed 2 files ---]\n- a.txt\n- gen/b.txt", Assert.IsType<TextBlock>(Assert.Single(result.Blocks)).Text);
     }
 
-    // forge-core/R12
     [Fact]
     public async Task A_turn_cancelled_before_its_first_delta_is_recorded_missing_from_no_text_of_its_own()
     {
