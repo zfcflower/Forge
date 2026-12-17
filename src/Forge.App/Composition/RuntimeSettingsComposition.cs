@@ -39,6 +39,10 @@ internal static class RuntimeSettingsComposition
         if (composition.AgentDefaultsStore is { } agentDefaults)
         {
             agentDefaults.Changed += (_, _) => composition.Runtimes.RefreshAgentModels();
+            // A provider edit or a refreshed model list can make a kind's configured model disappear (forge-app-settings R11):
+            // the kind definitions re-resolve the same way a saved default does, so the fallback is in force at the next
+            // spawn or review without a settings save.
+            composition.Providers.Changed += (_, _) => composition.Runtimes.RefreshAgentModels();
         }
 
         // The model defaults (context window, compaction, per-agent models) moved here from the provider page: none of the

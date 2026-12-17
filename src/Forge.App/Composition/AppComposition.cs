@@ -743,6 +743,11 @@ internal sealed class AppComposition : IAsyncDisposable
         runtimeServices.ProviderSessions = sessions;
         runtimeServices.PromptTemplates = promptTemplates;
         runtimeServices.AgentDefaults = agentId => agentDefaults.Resolve(agentId, providers.Catalog);
+        runtimeServices.SubAgentDefaults = agentId => agentDefaults.ResolveSubAgent(agentId, providers.Catalog);
+        runtimeServices.ModelFallback = definition => agentDefaults.FallbackFor(
+            AgentIds.IsReviewer(definition.Name),
+            definition.Model,
+            providers.Catalog);
         runtimeServices.Providers = () => providers.Catalog;
         runtimeServices.IsModelHidden = model => preferences.Current.IsModelHidden(model);
         runtimeServices.SpawnModels = new SpawnModelResolver(() => providers.Catalog).Resolve;
