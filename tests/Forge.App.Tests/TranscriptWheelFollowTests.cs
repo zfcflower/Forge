@@ -14,14 +14,13 @@ namespace Forge.App.Tests;
 /// What the wheel means for "follow the reply" on the real list, panel and follower: an upward wheel that actually scrolls
 /// the transcript stops following on the first notch and leaves the reader where they scrolled, even when the pointer sits
 /// over a horizontal code view inside a reply; a wheel inside an inner scroll area that consumes it (the capped user
-/// bubble, forge-app-sessions/R9) stays that area's and leaves following on.
+/// bubble) stays that area's and leaves following on.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class TranscriptWheelFollowTests
 {
     private static readonly DateTimeOffset At = new(2026, 12, 5, 9, 0, 0, TimeSpan.Zero);
 
-    // forge-app-sessions/R9
     [Fact]
     public Task A_wheel_inside_a_scrollable_bubble_scrolls_the_bubble_and_keeps_following() => SharedUi.RunAsync(() =>
     {

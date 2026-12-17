@@ -97,7 +97,6 @@ public sealed class TodoPanelTests : IDisposable
     /// Only an item the user added carries the delete button; a step of the plan and a loose item the agent queued are the
     /// agent's to finish or correct.
     /// </summary>
-    // forge-app-editor/R5
     [Fact]
     public Task Only_an_item_the_user_added_can_be_deleted() => SharedUi.RunAsync(async () =>
     {

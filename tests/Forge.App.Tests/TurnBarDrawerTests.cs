@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -42,7 +42,6 @@ public sealed class TurnBarDrawerTests
         return Assert.IsType<TurnBarViewModel>(card.LastBar);
     }
 
-    // forge-app-sessions/R21
     [Fact]
     public Task The_drawer_is_built_only_while_a_segment_is_open() => SharedUi.RunAsync(() =>
     {
@@ -80,7 +79,6 @@ public sealed class TurnBarDrawerTests
     private static bool IsDrawerPart(Visual visual) =>
         AutomationProperties.GetAutomationId(visual) is "turn-bar-args-label" or "turn-bar-output";
 
-    // forge-app-sessions/R21
     [Fact]
     public Task A_script_s_drawer_lists_its_calls_while_it_runs_and_its_ledger_once_it_returns() => SharedUi.RunAsync(() =>
     {
@@ -161,7 +159,6 @@ public sealed class TurnBarDrawerTests
     /// strength, so the reader can still see which segment the panel below describes. It survives opening one child of a merged
     /// run (the run is still the open slot) and it is gone once the drawer closes.
     /// </summary>
-    // forge-app-sessions/R16
     [Fact]
     public void The_open_slot_is_the_one_the_bar_paints_as_current()
     {
@@ -199,7 +196,6 @@ public sealed class TurnBarDrawerTests
     /// second. A reasoning stretch has no arguments, so its own first line stands in — an empty second line was the row with
     /// "nothing happened here" in the merged list.
     /// </summary>
-    // forge-app-sessions/R17
     [Fact]
     public void A_segment_s_tip_keeps_the_state_and_the_duration_on_one_line()
     {
@@ -226,7 +222,6 @@ public sealed class TurnBarDrawerTests
     /// slot, so the tip opens directly above it. Anchored to the control it would sit at the bar's centre, a whole segment away
     /// from the one the reader is asking about.
     /// </summary>
-    // forge-app-sessions/R17
     [Fact]
     public Task The_hover_tip_is_anchored_to_the_segment_under_the_pointer() => SharedUi.RunAsync(() =>
     {
@@ -278,7 +273,6 @@ public sealed class TurnBarDrawerTests
     /// is added to the window's overlay layer - outside the transcript list's logical tree, where the list's own scoped sheet
     /// cannot reach it.
     /// </summary>
-    // forge-app-sessions/R17
     [Fact]
     public Task The_hover_tip_wears_the_tooltip_card_border_and_background() => SharedUi.RunAsync(() =>
     {
@@ -331,7 +325,6 @@ public sealed class TurnBarDrawerTests
     /// card there invalidates layout mid-frame and Avalonia terminates the app. The hide lands after the frame, and the next
     /// slot still opens its own tip.
     /// </summary>
-    // forge-app-sessions/R16
     [Fact]
     public Task A_bar_that_loses_the_hovered_slot_hides_the_tip_after_the_frame() => SharedUi.RunAsync(() =>
     {
@@ -391,7 +384,6 @@ public sealed class TurnBarDrawerTests
         return (bars[0], bars[1]);
     }
 
-    // forge-app-sessions/R21
     [Fact]
     public void Opening_a_segment_closes_the_drawer_another_segment_left_open()
     {
@@ -409,7 +401,6 @@ public sealed class TurnBarDrawerTests
         Assert.False(second.HasDrawer);
     }
 
-    // forge-app-sessions/R21
     [Fact]
     public Task The_drawer_takes_forty_percent_of_the_transcript_and_its_grip_resizes_it() => SharedUi.RunAsync(() =>
     {
@@ -459,7 +450,6 @@ public sealed class TurnBarDrawerTests
         return Task.CompletedTask;
     });
 
-    // forge-app-sessions/R21
     [Fact]
     public Task The_drawer_opens_at_the_top_of_its_body_and_another_segment_starts_there_too() => SharedUi.RunAsync(() =>
     {
@@ -521,7 +511,6 @@ public sealed class TurnBarDrawerTests
     /// wrong, because the run's first child IS that step. Opening row one therefore only re-showed the list — the first step of
     /// any merged run could not be opened at all. The row is the template's own button, so a broken binding fails here too.
     /// </summary>
-    // forge-app-sessions/R21
     [Fact]
     public Task The_first_row_of_a_merged_run_opens_its_step() => SharedUi.RunAsync(() =>
     {
@@ -559,7 +548,6 @@ public sealed class TurnBarDrawerTests
         return Task.CompletedTask;
     });
 
-    // forge-app-sessions/R16, forge-app-sessions/R17
     [Fact]
     public Task Duration_bar_handles_incremental_steps_selection_and_theme_switch() => SharedUi.RunAsync(() =>
     {

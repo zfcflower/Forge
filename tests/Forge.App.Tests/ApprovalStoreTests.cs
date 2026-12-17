@@ -60,7 +60,6 @@ public sealed class ApprovalStoreTests : IDisposable
         command.ExecuteNonQuery();
     }
 
-    // forge-approval/R1
     [Fact]
     public void A_version_runs_only_while_all_three_hashes_still_match_its_approval()
     {
@@ -76,7 +75,6 @@ public sealed class ApprovalStoreTests : IDisposable
         Assert.Equal(ApprovalOutcome.RequiresApproval, ApprovalEngine.Evaluate(Candidate(sdk: "other"), store).Outcome);
     }
 
-    // forge-approval/R2
     [Fact]
     public void Approving_again_never_lifts_a_block_and_enable_only_lifts_disabled()
     {
@@ -102,7 +100,6 @@ public sealed class ApprovalStoreTests : IDisposable
         Assert.Equal(ApprovalOutcome.Blocked, ApprovalEngine.Evaluate(Candidate() with { Version = "2.0.0" }, store).Outcome);
     }
 
-    // forge-approval/R3
     [Fact]
     public void A_cancelled_write_leaves_the_database_and_the_snapshot_alone()
     {
@@ -118,7 +115,6 @@ public sealed class ApprovalStoreTests : IDisposable
         Assert.Equal(0, reopened.Count);
     }
 
-    // forge-approval/R4
     [Fact]
     public void A_write_is_already_on_disk_when_it_returns()
     {
@@ -135,7 +131,6 @@ public sealed class ApprovalStoreTests : IDisposable
         Assert.Equal(written!.ApprovedHash, record.ApprovedHash);
     }
 
-    // forge-approval/R5
     [Fact]
     public void Bytes_that_are_not_a_database_are_refused_instead_of_read_as_empty()
     {
@@ -144,7 +139,6 @@ public sealed class ApprovalStoreTests : IDisposable
         Assert.Throws<InvalidDataException>(() => new ApprovalStore(dir));
     }
 
-    // forge-approval/R5
     [Fact]
     public void A_directory_where_the_database_belongs_is_refused()
     {
@@ -153,7 +147,6 @@ public sealed class ApprovalStoreTests : IDisposable
         Assert.Throws<InvalidDataException>(() => new ApprovalStore(dir));
     }
 
-    // forge-approval/R5
     [Fact]
     public void A_schema_written_by_a_newer_build_is_refused()
     {
@@ -167,7 +160,6 @@ public sealed class ApprovalStoreTests : IDisposable
         Assert.Throws<InvalidDataException>(() => new ApprovalStore(dir));
     }
 
-    // forge-approval/R5
     [Fact]
     public void A_row_with_an_unknown_status_makes_the_reload_fail()
     {
@@ -179,7 +171,6 @@ public sealed class ApprovalStoreTests : IDisposable
         Assert.Throws<InvalidDataException>(() => store.Reload());
     }
 
-    // forge-approval/R6
     [Fact]
     public void The_legacy_file_is_imported_once_and_a_revoked_approval_does_not_come_back()
     {
@@ -215,7 +206,6 @@ public sealed class ApprovalStoreTests : IDisposable
         Assert.Null(record.ApprovedHash);
     }
 
-    // forge-approval/R7
     [Fact]
     public void A_permanent_block_needs_a_new_version_because_there_is_no_delete()
     {

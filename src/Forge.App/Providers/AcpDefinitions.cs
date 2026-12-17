@@ -3,7 +3,7 @@ using Forge.Core.Providers;
 
 namespace Forge.App.Providers;
 
-/// <summary>Builds ACP provider definitions for the settings page (forge-app-settings R7).</summary>
+/// <summary>Builds ACP provider definitions for the settings page.</summary>
 internal static class AcpDefinitions
 {
     /// <summary>A fresh definition with no FORGE credential, no HTTP fields and an empty model list (「已安装，未探测」).</summary>

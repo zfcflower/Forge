@@ -47,7 +47,7 @@ public sealed class PromptAndToolSetTests
             ValueTask.FromResult(new ToolResult("no matches"));
     }
 
-    // forge-core-providers/「已移除的 Claude 直连伪装」: one system prompt text, naming Forge
+    // one system prompt text, naming Forge
     [Fact]
     public void The_system_prompt_is_one_text_and_it_names_forge()
     {
@@ -68,7 +68,6 @@ public sealed class PromptAndToolSetTests
         Assert.DoesNotContain("read/ls/find/grep", BuiltInPrompts.System, StringComparison.OrdinalIgnoreCase);
     }
 
-    // forge-app-agents/R4, forge-app-agents/「工具面」
     [Theory]
     [InlineData("Scout")]
     [InlineData("Plan")]
@@ -83,7 +82,6 @@ public sealed class PromptAndToolSetTests
         Assert.Contains("find_references", kind.Prompt, StringComparison.Ordinal);
     }
 
-    // forge-app-agents/「工具面」
     [Fact]
     public void The_editing_kind_routes_a_type_or_a_definition_to_its_own_tool()
     {
@@ -166,7 +164,6 @@ public sealed class PromptAndToolSetTests
         }
     }
 
-    // forge-core-loop/R12
     [Fact]
     public async Task Parallel_delegation_guidance_reaches_root_and_user_sessions_only_when_spawn_is_enabled()
     {

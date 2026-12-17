@@ -1,4 +1,4 @@
-﻿using Forge.Abstractions;
+using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.ViewModels.Settings;
 using Forge.Core.Agents;
@@ -121,7 +121,6 @@ public sealed class ToolCatalogTests : IDisposable
     /// one deliberate exception - it is the script layer over every group and wears its own colour), or the bar would paint a
     /// new tool as an unclassified grey step without anyone noticing.
     /// </summary>
-    // forge-app-tokens/R4
     [Fact]
     public async Task Every_catalogued_tool_lands_in_the_family_of_its_group()
     {

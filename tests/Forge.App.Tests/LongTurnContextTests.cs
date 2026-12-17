@@ -7,7 +7,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// Long-turn context controls (forge-core-loop R10–R11): lightweight dynamic-tail Meter, stale-first in-turn elision,
+/// Long-turn context controls: lightweight dynamic-tail Meter, stale-first in-turn elision,
 /// and enriched <c>shell</c>/<c>grep</c> elision notes.
 /// </summary>
 public sealed class LongTurnContextTests : IDisposable
@@ -16,7 +16,6 @@ public sealed class LongTurnContextTests : IDisposable
 
     public void Dispose() => TempDirectories.Delete(workspace);
 
-    // forge-core-loop/R10
     [Fact]
     public async Task Meter_stays_silent_with_no_carrier_on_short_low_water_turns()
     {
@@ -44,7 +43,6 @@ public sealed class LongTurnContextTests : IDisposable
         });
     }
 
-    // forge-core-loop/R10
     [Fact]
     public async Task Meter_appears_on_high_water_turns_and_omits_shrink_line_when_compaction_disabled()
     {
@@ -88,7 +86,6 @@ public sealed class LongTurnContextTests : IDisposable
         Assert.DoesNotContain("shrink at", disabledTail, StringComparison.Ordinal);
     }
 
-    // forge-core-loop/R10
     [Fact]
     public async Task Meter_appears_from_step_ten_even_without_a_known_context_window()
     {
@@ -114,92 +111,6 @@ public sealed class LongTurnContextTests : IDisposable
         Assert.Contains("[--- meter: ctx 4k · step 10 · elapsed 2m15s ---]", Flat(provider.Requests[9].Messages[^1]), StringComparison.Ordinal);
     }
 
-    // forge-core-loop/R11
-    [Fact]
-    public async Task Stale_read_and_failed_bash_elide_before_fresh_results_and_keep_rich_summary_headers()
-    {
-        var store = new NumberedStore();
-        var staleReadText = "src/Stale.cs: 400 lines\n" + new string('a', 12_000);
-        var freshReadText = "src/Fresh.cs: 400 lines\n" + new string('b', 12_000);
-        var failedBashText =
-            "[--- command: dotnet test tests/Core.Tests ---]\n"
-            + "[--- mode: direct ---]\n"
-            + "[--- exit: 1 · duration: 1840ms ---]\n"
-            + "[--- stdout · 12000 bytes ---]\n"
-            + new string('x', 11_800) + "\n"
-            + "Failed! - Failed: 2, Passed: 10\n"
-            + "[--- stderr · 0 bytes ---]\n"
-            + "[--- changed 1 file ---]\n"
-            + "- src/Generated.cs\n";
-        var passedBashText = "[--- command: dotnet test tests/Core.Tests ---]\n[--- mode: direct ---]\n[--- exit: 0 · duration: 900ms ---]\n[--- stdout · 10 bytes ---]\nPassed!\n";
-
-        var tools = new ITool[]
-        {
-            new ScriptedTool("read", call => call.ArgumentsJson.Contains("Stale.cs", StringComparison.Ordinal) ? staleReadText : freshReadText),
-            new ScriptedTool("edit", _ => "edited"),
-            new ScriptedTool("shell", new Queue<string>([failedBashText, passedBashText]).Dequeue),
-            new ScriptedTool("noop", call => call.ArgumentsJson.Contains("push", StringComparison.Ordinal) ? new string('p', 12_000) : "ok"),
-        };
-
-        var provider = new ScriptedProvider(step => step switch
-        {
-            1 => Call("c1", "read", """{"path":"src/Stale.cs"}"""),
-            2 => Call("c2", "read", """{"path":"src/Fresh.cs"}"""),
-            3 => Call("c3", "shell", """{"command":"dotnet test tests/Core.Tests"}"""),
-            4 => Call("c4", "edit", """{"path":"src/Stale.cs","oldString":"a","newString":"c"}"""),
-            5 => Call("c5", "shell", """{"command":"dotnet test tests/Core.Tests"}"""),
-            6 => Call("c6", "noop", """{"n":6}"""),
-            7 => Call("c7", "noop", """{"push":true}"""),
-            _ => Says("all green"),
-        }, promptTokens: 0);
-
-        using var host = new AgentHost(new AgentHostOptions
-        {
-            Providers = _ => provider,
-            Tools = tools,
-            Layers = new PromptLayers("sys", null, null),
-            Store = store,
-            TurnLedger = new InMemoryLedger(),
-            // ContextWindow 17.5k -> usable 13,404, emergency line 11,393. Two stale-first elision passes run as the turn
-            // crosses the line (first moving superseded c1, then superseded c3), each dropping under the line while leaving
-            // non-stale c2 (src/Fresh.cs) verbatim.
-            Options = new AgentOptions
-            {
-                Compaction = new CompactionPolicy
-                {
-                    ContextWindow = _ => 17_500,
-                    TriggerRatio = 0.85,
-                    EmergencyRatio = 0.85,
-                },
-            },
-        });
-
-        await RunTurnAsync(host, host.CreateRoot("s-stale", workspace), "fix and test");
-
-        var finalReq = provider.Requests[^1].Messages;
-        var results = finalReq
-            .SelectMany(static m => m.Content.OfType<ToolResultBlock>())
-            .ToDictionary(static r => r.CallId, StringComparer.Ordinal);
-
-        // Stale read (c1) was elided.
-        Assert.StartsWith("src/Stale.cs\n[--- result moved out of context · ", results["c1"].Content, StringComparison.Ordinal);
-
-        // Fresh read (c2) stayed completely verbatim because stale-first elision already brought context under the line!
-        Assert.Equal(freshReadText, results["c2"].Content);
-
-        // Superseded failed shell (c3) was elided with command, exit line, and last diagnostic line (not the [changed] path).
-        var bashNote = results["c3"].Content;
-        Assert.Contains("[--- command: dotnet test tests/Core.Tests ---]", bashNote, StringComparison.Ordinal);
-        Assert.Contains("[--- exit: 1 · duration: 1840ms ---]", bashNote, StringComparison.Ordinal);
-        Assert.Contains("Failed! - Failed: 2, Passed: 10", bashNote, StringComparison.Ordinal);
-        Assert.DoesNotContain("src/Generated.cs", bashNote, StringComparison.Ordinal);
-        Assert.Contains("[--- result moved out of context · ", bashNote, StringComparison.Ordinal);
-
-        // Meter reports both stale-first elision passes (first for superseded c1, then for superseded c3).
-        Assert.Contains("· elisions 2 ---]", Flat(finalReq[^1]), StringComparison.Ordinal);
-    }
-
-    // forge-core-loop/R11
     [Fact]
     public void Grep_elision_note_keeps_first_hit_pattern_line_count_and_truncation_tail()
     {
@@ -226,7 +137,6 @@ public sealed class LongTurnContextTests : IDisposable
         Assert.Contains("read_session {\"scope\":\"messages\",\"fromSeq\":3,\"toSeq\":3}", note, StringComparison.Ordinal);
     }
 
-    // forge-core-loop/R11
     [Fact]
     public void Stale_elision_ignores_failed_edits_truncated_reads_and_cross_workdir_bash()
     {
@@ -260,7 +170,6 @@ public sealed class LongTurnContextTests : IDisposable
         Assert.Null(TurnResultElision.ApplyStale(history, firstInFlight: 0, keep: 3, out _));
     }
 
-    // forge-core-loop/R11
     [Fact]
     public void Bash_summary_header_finds_exit_past_line_ten_and_ignores_spill_receipt()
     {

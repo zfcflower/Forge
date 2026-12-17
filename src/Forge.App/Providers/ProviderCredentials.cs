@@ -18,7 +18,7 @@ namespace Forge.App.Providers;
 /// long-lived API key). API keys are otherwise not here — they are read straight from the secret store or the environment —
 /// and the OpenRouter flow only is because it has to fetch one over the network; what it stores is an ordinary key, so every
 /// later request path is the plain key path. There is no Claude subscription credential: that direct disguise was removed
-/// and Claude subscriptions now go through the ACP Claude Code entry (forge-app-settings R10).
+/// and Claude subscriptions now go through the ACP Claude Code entry.
 /// <para>Nothing in this class touches the network until a turn or an explicit sign-in asks it to; <see cref="HasCopilotLogin"/>,
 /// <see cref="HasKimiLogin"/>, <see cref="HasXAiLogin"/>, <see cref="HasMetaLogin"/> and
 /// <see cref="HasChatGptLogin"/> only look at local state, so a settings row can render without a round trip.</para>

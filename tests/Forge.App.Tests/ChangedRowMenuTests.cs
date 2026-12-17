@@ -46,7 +46,6 @@ public sealed class ChangedRowMenuTests
     private static string[] Ids(IEnumerable<Control> items) =>
         [.. items.OfType<MenuItem>().Select(item => AutomationProperties.GetAutomationId(item)).OfType<string>()];
 
-    // forge-app-ui/R8
     [Fact]
     public void A_file_row_can_be_opened_as_a_file_or_have_its_path_copied()
     {
@@ -60,7 +59,6 @@ public sealed class ChangedRowMenuTests
             : InspectorStrings.Keys.FilesCopyRelativePath], item.Header));
     }
 
-    // forge-app-ui/R8
     [Fact]
     public void A_folder_row_cannot_be_opened_as_a_file()
     {
@@ -71,7 +69,6 @@ public sealed class ChangedRowMenuTests
         Assert.False(items.OfType<MenuItem>().Single(item => AutomationProperties.GetAutomationId(item) == ChangedRowMenu.OpenInNewTabId).IsVisible);
     }
 
-    // forge-app-ui/R8
     [Fact]
     public void The_dock_writes_are_only_in_the_menu_where_they_can_act()
     {
@@ -96,7 +93,6 @@ public sealed class ChangedRowMenuTests
             Ids(Build(row, tree, sync)));
     }
 
-    // forge-app-ui/R8
     [Fact]
     public void Opening_a_file_row_as_a_file_hands_over_its_path_and_a_folder_does_nothing()
     {

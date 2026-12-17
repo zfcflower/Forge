@@ -201,7 +201,7 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// What the fixed changes tab is called right now, scope included (<c>forge-app-ui/R10</c>): the document names the range it
+    /// What the fixed changes tab is called right now, scope included: the document names the range it
     /// lists, so the tab says which one the reader is looking at. Kept here rather than on the tab, because a language switch
     /// rebuilds every fixed title from this file and would otherwise put the plain name back.
     /// </summary>

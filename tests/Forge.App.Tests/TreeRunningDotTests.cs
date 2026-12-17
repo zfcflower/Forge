@@ -18,7 +18,6 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class TreeRunningDotTests
 {
-    // forge-app-editor/R8
     [Fact]
     public Task A_running_sub_agent_lights_the_running_dot_of_its_agent_and_session_rows_only() => SharedUi.RunAsync(async () =>
     {
@@ -53,7 +52,6 @@ public sealed class TreeRunningDotTests
     /// The same fact where the reader sees it: the finished agent's row must draw the running dot and lose its green check.
     /// A row that keeps the check while its child runs tells the reader the branch is done when it is not.
     /// </summary>
-    // forge-app-editor/R8
     [Fact]
     public Task A_finished_agent_row_wears_the_running_dot_instead_of_its_check() => SharedUi.RunAsync(async () =>
     {
@@ -77,7 +75,6 @@ public sealed class TreeRunningDotTests
         Assert.False(check.IsVisible, "the finished check gives way to the run below it");
     });
 
-    // forge-app-editor/R8
     [Fact]
     public Task A_session_starting_its_turn_lights_its_own_row_and_stopping_dims_it() => SharedUi.RunAsync(async () =>
     {
@@ -105,7 +102,6 @@ public sealed class TreeRunningDotTests
     /// The drawn side of the same fact: with a session running, the view paints the dot in the session row's right-hand slot and
     /// nowhere on the branch and project name rows above it.
     /// </summary>
-    // forge-app-editor/R8
     [Fact]
     public Task Only_the_session_row_renders_the_running_dot_not_the_branch_and_project_rows() => SharedUi.RunAsync(async () =>
     {

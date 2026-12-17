@@ -10,7 +10,7 @@ namespace Forge.App.Settings;
 /// The "登录" dialog of a built-in provider that signs in instead of taking a key. GitHub Copilot, Kimi For Coding, xAI,
 /// Meta and ChatGPT run their device-code flows here, and OpenRouter runs its PKCE browser sign-in here; the dialog closes
 /// with the connected definition it produced. There is no Claude sign-in: that direct credential was removed and Claude
-/// subscriptions go through the ACP Claude Code entry (forge-app-settings R10).
+/// subscriptions go through the ACP Claude Code entry.
 /// </summary>
 internal sealed class ProviderLoginViewModel : NotifyingObject, IDisposable
 {

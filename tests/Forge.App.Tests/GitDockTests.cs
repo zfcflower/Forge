@@ -300,7 +300,6 @@ public sealed class GitDockTests : IDisposable
         Assert.True(sync.BeginCommitCommand.CanExecute(null));
     });
 
-    // forge-core-sessions/R3
     [Fact]
     public Task An_agent_tab_with_commit_rights_offers_the_commit_form_but_no_remote_writes() => SharedUi.RunAsync(async () =>
     {
@@ -327,7 +326,6 @@ public sealed class GitDockTests : IDisposable
         Assert.False(sync.BeginCommitCommand.CanExecute(null));
     });
 
-    // forge-core-sessions/R3
     [Fact]
     public Task The_root_tab_commits_only_the_paths_its_own_turns_changed() => SharedUi.RunAsync(async () =>
     {
@@ -353,7 +351,6 @@ public sealed class GitDockTests : IDisposable
         Assert.Equal("?? b.txt", status.StandardOutput.Trim());
     });
 
-    // forge-core-sessions/R3
     [Fact]
     public Task The_root_tab_discards_only_the_paths_its_own_turns_changed() => SharedUi.RunAsync(async () =>
     {

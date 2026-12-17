@@ -67,7 +67,6 @@ public sealed class SessionRoleRuntimeTests : IDisposable
         Assert.Equal(root.Id, runtime.SessionId);
     }
 
-    // forge-core/R9
     [Fact]
     public void The_extension_tools_reach_the_root_agent_and_no_agent_session()
     {
@@ -155,7 +154,6 @@ public sealed class SessionRoleRuntimeTests : IDisposable
             Names(userSession));
     }
 
-    // forge-core-sessions/R3
     [Fact]
     public void Git_commit_reaches_the_root_and_a_session_the_user_drives_but_never_a_model_child()
     {

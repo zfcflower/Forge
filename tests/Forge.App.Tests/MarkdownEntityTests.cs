@@ -7,7 +7,7 @@ namespace Forge.App.Tests;
 /// <summary>
 /// A Markdown text carries HTML character references — a language server's hover answer and a doc comment that went
 /// through an XML escaper both arrive with <c>&amp;nbsp;</c> in them — and the reader must see the character, not the
-/// escape (forge-app-sessions/R15). The hover card was where this showed: it renders the server's answer with this same
+/// escape. The hover card was where this showed: it renders the server's answer with this same
 /// parser, so the table's escapes reached the card verbatim.
 /// </summary>
 public sealed class MarkdownEntityTests

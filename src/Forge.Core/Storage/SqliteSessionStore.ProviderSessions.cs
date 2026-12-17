@@ -4,10 +4,10 @@ using Microsoft.Data.Sqlite;
 namespace Forge.Core.Storage;
 
 /// <summary>
-/// The <c>provider_sessions</c> half of the store (forge-core-storage R5): one root session's ACP agent session state - which
+/// The <c>provider_sessions</c> half of the store: one root session's ACP agent session state - which
 /// provider served it, the agent's own session id, and the directory, branch and agent identity it was created under. A row
 /// that no longer matches the session is invalidated by deleting it (archive or restore, a branch rename, a purge); the
-/// provider's own continuation check (forge-acp R4) reads the rest.
+/// provider's own continuation check  reads the rest.
 /// <para>The write rides the store's writer queue like every other write, so it is serialized with appends and drained by
 /// <see cref="DisposeAsync"/>.</para>
 /// </summary>
@@ -127,7 +127,7 @@ public sealed partial class SqliteSessionStore
             command.Parameters.AddWithValue("$session", session.SessionId);
             command.Parameters.AddWithValue("$provider", session.ProviderId);
             command.Parameters.AddWithValue("$agentSession", session.AgentSessionId);
-            // The directory is stored the way the occupancy key spells it (forge-core-storage R5): full, no trailing
+            // The directory is stored the way the occupancy key spells it: full, no trailing
             // separator, upper-cased on Windows, so a directory named two ways is one directory on every comparison.
             command.Parameters.AddWithValue("$cwd", OccupancyKey.Compute(session.Cwd, session.Cwd));
             command.Parameters.AddWithValue("$branch", (object?)session.Branch ?? DBNull.Value);

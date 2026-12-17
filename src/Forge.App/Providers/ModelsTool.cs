@@ -44,7 +44,7 @@ internal sealed class ModelsTool(Func<ProviderCatalog> catalog, Func<string, boo
         foreach (var provider in live.Providers)
         {
             // An ACP provider is never a `spawn_agent` candidate (it only runs inside the root session's channel), so it is not
-            // listed here either: models and spawn_agent read the same provider set (forge-app-settings R8).
+            // listed here either: models and spawn_agent read the same provider set.
             if (!live.SelectableOutsideRoot(provider.Id))
             {
                 continue;

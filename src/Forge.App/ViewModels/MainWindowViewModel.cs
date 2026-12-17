@@ -3321,7 +3321,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>
-    /// The fixed changes tab's name carries the range the document lists (<c>forge-app-ui/R10</c>): one tab shows different
+    /// The fixed changes tab's name carries the range the document lists: one tab shows different
     /// comparisons, so the tab is the only place outside the panel that says which one is in front.
     /// </summary>
     private void OnChangesPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)

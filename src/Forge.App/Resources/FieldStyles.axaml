@@ -16,7 +16,7 @@
        (`.multiline.tall`), four named not-a-field variants (`.row-input`, `.composer-input`, `.output-well`, `.cell-field`),
        and six states (rest, hover, focus, disabled, invalid, read-only) whose declarations appear rest -> hover -> focus ->
        disabled -> invalid, because Avalonia compares no selector weights and the last rule wins.
-       See src/Forge.App/SPEC.md, 「控件形态 › 输入控件」. -->
+       -->
 
   <Styles.Resources>
     <!-- The stock cut/copy/paste menu Fluent attaches to a text field; losing it would be a regression, so the theme keeps

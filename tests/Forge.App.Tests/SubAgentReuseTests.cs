@@ -375,7 +375,6 @@ public sealed class SubAgentReuseTests
         }
     }
 
-    // forge-core/R12
     [Fact]
     public async Task Failed_subagent_preserves_streamed_output_and_resumed_zero_output_failure_does_not_leak_previous_run()
     {
@@ -638,7 +637,6 @@ public sealed class SubAgentReuseTests
         Assert.Contains("cannot combine 'fresh' with 'resumeId'", invalid.Content, StringComparison.Ordinal);
     }
 
-    // forge-core-loop/「没给 resumeId 时自动复用」
     [Fact]
     public async Task An_identical_effective_model_and_thinking_override_auto_reuses_and_differing_thinking_starts_new()
     {
@@ -660,7 +658,6 @@ public sealed class SubAgentReuseTests
         Assert.NotEqual(first.AgentId, third.AgentId);
     }
 
-    // forge-core-loop/「没给 resumeId 时自动复用」, forge-core-loop/「回执消息」
     [Fact]
     public async Task An_empty_assistant_context_child_is_excluded_from_auto_reuse_and_reusable_report()
     {
@@ -727,7 +724,6 @@ public sealed class SubAgentReuseTests
         Assert.Equal("Worker-2", next.AgentId);
     }
 
-    // forge-core-loop/「回执消息」, forge-core-sessions/R8
     [Fact]
     public async Task Eligible_background_worker_and_reviewer_emit_shortest_reusable_header_and_respect_ineligible_cases()
     {

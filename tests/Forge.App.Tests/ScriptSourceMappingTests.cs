@@ -42,7 +42,6 @@ public sealed class ScriptSourceMappingTests
         Assert.True(compilation.Ok, compilation.Error);
     }
 
-    // forge-scripting/R6
     [Fact]
     public async Task A_compile_error_shows_the_line_it_saw_and_a_caret_under_the_column()
     {
@@ -61,7 +60,6 @@ public sealed class ScriptSourceMappingTests
             compilation.Error);
     }
 
-    // forge-scripting/R7
     [Fact]
     public async Task A_banned_api_shows_the_line_under_its_caret_as_well()
     {
@@ -80,7 +78,6 @@ public sealed class ScriptSourceMappingTests
             StringComparison.Ordinal);
     }
 
-    // forge-scripting/R6
     [Fact]
     public async Task A_diagnostic_on_a_lifted_using_names_the_script_s_own_line()
     {
@@ -132,7 +129,6 @@ public sealed class ScriptSourceMappingTests
         Assert.Contains("line 3", compilation.Error, StringComparison.Ordinal);
     }
 
-    // forge-scripting/R8
     [Fact]
     public async Task Top_level_type_declarations_compile_anywhere_and_preserve_trailing_expression()
     {
@@ -157,7 +153,6 @@ public sealed class ScriptSourceMappingTests
         Assert.True(bottomRecordAndClass.Ok, bottomRecordAndClass.Error);
     }
 
-    // forge-scripting/R8
     [Fact]
     public async Task Errors_and_banned_apis_inside_lifted_type_declarations_report_script_coordinates()
     {
@@ -185,7 +180,6 @@ public sealed class ScriptSourceMappingTests
         Assert.Contains("line 4, column 36: banned API: System.IO.File.ReadAllText", bannedApi.Error, StringComparison.Ordinal);
     }
 
-    // forge-scripting/R9
     [Theory]
     [InlineData("return await Tools.Names;")]
     [InlineData("return await Tools.Describe(\"read\");")]
@@ -206,7 +200,6 @@ public sealed class ScriptSourceMappingTests
         Assert.Contains("Tools.Names", compilation.Error, StringComparison.Ordinal);
     }
 
-    // forge-scripting/R9
     [Theory]
     [InlineData("return await 42;")]
     [InlineData("var s = \"abc\"; return await s;")]

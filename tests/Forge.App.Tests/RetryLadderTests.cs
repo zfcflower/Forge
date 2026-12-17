@@ -1,4 +1,4 @@
-﻿using System.Runtime.CompilerServices;
+using System.Runtime.CompilerServices;
 using Forge.Abstractions;
 using Forge.Core.Providers;
 using Xunit;
@@ -87,7 +87,6 @@ public sealed class RetryLadderTests
         Assert.All(harness.Waits, static wait => Assert.Equal(RetryReason.Transport, wait.Reason));
     }
 
-    // forge-core-providers/R8
     [Fact]
     public async Task A_silent_header_phase_is_not_paid_for_twice()
     {

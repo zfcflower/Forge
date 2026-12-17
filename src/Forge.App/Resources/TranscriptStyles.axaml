@@ -7,7 +7,7 @@
        由 TranscriptListView 自己挂（App.axaml 的 DataTemplates 把它们画在列表里，列表就是行模板的宿主）；放在全局
        样式表会让应用里每个 TextBlock/Border/Button 都为空转的 `Type.class` 规则建 StyleInstance 与 DynamicResourceExpression。
        时长条提示卡挂在窗口覆盖层上、不在列表子树内，留在 Controls.axaml。
-       见 src/Forge.App/Sessions/SPEC.md「样式表按面板/类型收窄」。 -->
+       -->
 
   <!-- A caption that carries the user's own words (a delivered interjection): body size, primary colour, no ellipsis. -->
   <Style Selector="TextBlock.caption.user">

@@ -83,7 +83,6 @@ public sealed class FileOperationToolsTests : IDisposable
         Assert.True(File.Exists(Path.Combine(workspace, "moved", "deeper", "c.txt")));
     }
 
-    // forge-io/R7
     [Fact]
     public async Task Delete_needs_recursive_for_a_full_directory_and_never_touches_root_or_git()
     {
@@ -275,7 +274,7 @@ public sealed class FileOperationToolsTests : IDisposable
         Directory.Delete(outside, recursive: true);
     }
 
-    // forge-io/R14 — the closing line of a truncated listing never points at a `limit` the tool does not have.
+    //  — the closing line of a truncated listing never points at a `limit` the tool does not have.
     [Fact]
     public void A_truncated_listing_says_what_it_showed_and_the_one_way_to_narrow()
     {

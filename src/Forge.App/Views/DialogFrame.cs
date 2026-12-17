@@ -7,8 +7,7 @@ namespace Forge.App.Views;
 /// The frame of the code-built prompts: a <see cref="WindowShell"/> in a modal window, plus the two button tiers its footer
 /// wears. Every prompt the shell raises (confirm, text, choose, pick, notice, handover, fork, install confirmation) is built
 /// from here, so no dialog falls back to Fluent's unclassed button or to a body padding of its own — each shows one
-/// brand-filled main action (`primary`) and the outlined light tier (`ghost`) for cancel and any secondary verb (see
-/// src/Forge.App/SPEC.md, 「控件形态 › 按钮」 and 「独立窗口与浮层」).
+/// brand-filled main action (`primary`) and the outlined light tier (`ghost`) for cancel and any secondary verb.
 /// </summary>
 internal static class DialogFrame
 {

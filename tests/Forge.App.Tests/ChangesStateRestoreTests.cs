@@ -7,7 +7,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// What the changes panel comes back to in a worktree it has been in before (<c>forge-app-ui/R11</c>): the comparison base the
+/// What the changes panel comes back to in a worktree it has been in before: the comparison base the
 /// reader picked and the range they were looking at. The base is a branch, the range carries whatever it needs to be rebuilt —
 /// a commit's own identity, or the session a turn number belongs to.
 /// </summary>
@@ -62,7 +62,6 @@ public sealed class ChangesStateRestoreTests : IDisposable
 
     private static Task Bounded(Task signal) => signal.WaitAsync(Budget, TestContext.Current.CancellationToken);
 
-    // forge-app-ui/R11
     [Fact]
     public async Task The_base_and_the_range_come_back_in_the_worktree_they_were_left_in()
     {
@@ -122,7 +121,6 @@ public sealed class ChangesStateRestoreTests : IDisposable
         Assert.Equal("a.txt", Assert.Single(review.Files).Path);
     }
 
-    // forge-app-ui/R11
     [Fact]
     public void A_saved_state_only_fills_an_untouched_document()
     {
@@ -141,7 +139,6 @@ public sealed class ChangesStateRestoreTests : IDisposable
         Assert.False(ChangesViewModel.MayApplyState(readerMoved: false, ChangeScope.Uncommitted, chosen));
     }
 
-    // forge-app-ui/R11
     [Fact]
     public async Task A_turn_range_is_only_restored_for_the_session_that_recorded_it()
     {
@@ -158,7 +155,6 @@ public sealed class ChangesStateRestoreTests : IDisposable
         Assert.Equal(ChangeScope.All, review.SelectedScope);
     }
 
-    // forge-app-ui/R11
     [Fact]
     public async Task Changing_the_range_remembers_it_for_the_next_open()
     {
@@ -174,7 +170,6 @@ public sealed class ChangesStateRestoreTests : IDisposable
         Assert.Equal(ChangesState.ScopeUncommitted, written.State?.Scope);
     }
 
-    // forge-app-ui/R11
     [Fact]
     public async Task Choosing_the_scope_already_shown_saves_it_as_the_readers_choice()
     {

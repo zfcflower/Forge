@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using Microsoft.Data.Sqlite;
 
 namespace Forge.Core.Storage;
@@ -251,7 +251,7 @@ internal static class StorageSchema
     ];
 
     /// <summary>
-    /// The ACP provider's continuation state of a root session (forge-core-storage R5): which provider served it, the agent's
+    /// The ACP provider's continuation state of a root session: which provider served it, the agent's
     /// own session id, and the directory, branch and agent identity it was created under. The v24 step creates it and a fresh
     /// database gets it from the V1 build; `SqliteSessionStore.Lifecycle.cs` deletes the row with its session.
     /// </summary>

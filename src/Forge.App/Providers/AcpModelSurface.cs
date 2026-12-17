@@ -8,7 +8,7 @@ internal sealed record AcpModelThinking(IReadOnlyList<ThinkingEffort> Steps, IRe
 
 /// <summary>
 /// What one ACP provider's probe last read from its agent's <c>configOptions</c>: the model list and, per model, the thinking
-/// steps that model offers (forge-app-settings R9). It is a cache of the agent's own answer - the agent decides, nothing here
+/// steps that model offers. It is a cache of the agent's own answer - the agent decides, nothing here
 /// is a written-down model table - and the session's own <c>set_config_option</c> answers refresh the per-model entry.
 /// </summary>
 internal sealed class AcpModelSurface

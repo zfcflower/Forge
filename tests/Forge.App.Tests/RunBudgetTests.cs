@@ -10,7 +10,6 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class RunBudgetTests
 {
-    // forge-host-client/R5
     [Fact]
     public void A_paused_budget_outlives_its_budget_and_resumes_with_what_was_left()
     {

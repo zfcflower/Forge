@@ -16,7 +16,7 @@ namespace Forge.App.Views;
 /// Items carry no bindings on purpose: every host gets its own instances, and the state is read when the menu is built and
 /// re-read by <see cref="Menu.Refresh"/> right before it opens. That is Native AOT safe — a string-path binding would need
 /// reflection — and it keeps the rows alive across openings, which is what a submenu needs: a fresh "显示" tree re-applied
-/// eleven row templates and opened in 30–40 ms, where refreshing the built one opens in ≈10 ms (Editor/SPEC.md「文件预览与编辑器」).
+/// eleven row templates and opened in 30–40 ms, where refreshing the built one opens in ≈10 ms.
 /// </para>
 /// </summary>
 internal sealed class EditorMenuBuilder(FileDocumentView view)

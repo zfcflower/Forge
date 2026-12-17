@@ -58,7 +58,6 @@ public sealed class TurnDividerTests
     /// differ in exactly the rounds a reader cares about. The clock is also the number the session's one-second tick re-raises,
     /// and the tool count is the number that used to ride the round-end rule.
     /// </summary>
-    // forge-app-sessions/R22
     [Fact]
     public void The_meta_line_counts_the_round_and_times_it_with_its_wall_clock()
     {
@@ -82,7 +81,6 @@ public sealed class TurnDividerTests
     /// The numbers on the round's line and on a stage's header move while the turn runs, not only when it ends: a tool call that
     /// starts is a call the round (and its stage) now holds, and the one-second clock keeps the duration moving under it.
     /// </summary>
-    // forge-app-sessions/R22
     [Fact]
     public void The_round_line_and_the_stage_header_count_tool_calls_live()
     {

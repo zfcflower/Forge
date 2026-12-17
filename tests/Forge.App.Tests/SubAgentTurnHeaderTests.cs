@@ -29,7 +29,6 @@ public sealed class SubAgentTurnHeaderTests
     private static string ElapsedWord => SessionStrings.TurnHeaderElapsed(string.Empty).Trim();
 
     [Fact]
-    // forge-app-sessions/R10
     public void A_childs_round_names_the_model_that_ran_it_and_freezes_its_own_clock()
     {
         // The tab installs the stamp itself, so this also guards the wiring from the run's start event (provider, model and
@@ -75,7 +74,6 @@ public sealed class SubAgentTurnHeaderTests
     /// frozen clock are already on the card, so the panel keeps showing them after the run ends and when its tab is reopened.
     /// </summary>
     [Fact]
-    // forge-app-sessions/R10
     public void The_status_row_keeps_the_last_rounds_model_line_after_the_run_ends()
     {
         var agent = new SubAgentViewModel(
@@ -110,7 +108,6 @@ public sealed class SubAgentTurnHeaderTests
     /// back from its <c>turn_metrics</c> row, so a reopened child's status row still reads <c>provider/model:step</c>.
     /// </summary>
     [Fact]
-    // forge-app-sessions/R10
     public void A_replayed_round_names_the_reasoning_step_its_metrics_row_recorded()
     {
         var transcript = new TranscriptViewModel(collapseOlderTurns: true);
@@ -142,7 +139,6 @@ public sealed class SubAgentTurnHeaderTests
     /// missing, so the two writers are pinned here through the session's own event funnel.
     /// </summary>
     [Fact]
-    // forge-app-sessions/R10
     public Task A_childs_turn_metrics_row_carries_the_runs_reasoning_step() => SharedUi.RunAsync(async () =>
     {
         var directory = TempDirectories.Create("forge-subagent-turn-header-");

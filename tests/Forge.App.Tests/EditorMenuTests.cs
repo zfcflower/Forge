@@ -15,7 +15,7 @@ namespace Forge.App.Tests;
 /// The editor menu is built once per host and refreshed as it opens. That is what keeps the second level fast — a rebuilt tree
 /// re-applied every row template and opened the "显示" submenu in 30–40 ms, a refreshed one opens it in ≈8 ms — so the rows must
 /// stay the same instances across openings and must still read the state at each one. Its glyphs are the app's icon size (12),
-/// the project tree's new-session glyph, not Fluent's 16 box and 8×16 chevron (Editor/SPEC.md「文件预览与编辑器」).
+/// the project tree's new-session glyph, not Fluent's 16 box and 8×16 chevron.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class EditorMenuTests

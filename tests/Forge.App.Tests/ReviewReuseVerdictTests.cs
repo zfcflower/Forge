@@ -54,7 +54,6 @@ public sealed class ReviewReuseVerdictTests
         Assert.Single(scheduler.Instances);
     }
 
-    // forge-core-loop/「Reviewer」, forge-core-sessions/「流程只有一个实现」
     [Fact]
     public async Task A_reviewer_with_identical_model_override_auto_reuses_and_differing_override_starts_new()
     {
@@ -125,7 +124,6 @@ public sealed class ReviewReuseVerdictTests
         Assert.All(deliveredReports, report => Assert.True(report.Reusable));
     }
 
-    // forge-core-loop/「Reviewer」, forge-core-sessions/「流程只有一个实现」
     [Fact]
     public async Task A_reviewer_supports_explicit_resumeId_and_fresh_through_the_review_pipeline()
     {

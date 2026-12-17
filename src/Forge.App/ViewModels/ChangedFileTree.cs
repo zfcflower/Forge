@@ -118,7 +118,7 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
     public bool ShowCounts => File is { IsBinary: false };
 
     /// <summary>
-    /// A folder only states its size while it is folded (<c>forge-app-ui/R7</c>): what a folder holds is then the reader's
+    /// A folder only states its size while it is folded: what a folder holds is then the reader's
     /// only hint about it, and once it is open its own rows say the same thing file by file.
     /// </summary>
     public bool ShowsAggregate => IsDirectory && !isExpanded;
@@ -187,7 +187,7 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
 
     public string? ToolTip => File?.Description;
 
-    /// <summary>True for a file the reader marked 已查看: its name goes quiet (<c>forge-app-ui/R13</c>).</summary>
+    /// <summary>True for a file the reader marked 已查看: its name goes quiet.</summary>
     public bool IsViewedFile => File is { IsViewed: true };
 
     /// <summary>True for the file the changes document currently shows.</summary>
@@ -353,7 +353,7 @@ internal sealed class ChangedFileTree
 
     /// <summary>
     /// Opens every folder on the way to <paramref name="file"/> and hands back its row, or null when the change set no longer
-    /// holds the file. Only an explicit reveal does this (<c>forge-app-ui/R7</c>): a rebuild runs <see cref="SetSelected"/> for
+    /// holds the file. Only an explicit reveal does this: a rebuild runs <see cref="SetSelected"/> for
     /// the same file on every watcher tick, and expanding there would reopen a folder the reader deliberately folded.
     /// </summary>
     public ChangedTreeNodeViewModel? Reveal(FileDiffViewModel? file)

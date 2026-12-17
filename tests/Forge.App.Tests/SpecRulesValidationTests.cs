@@ -35,7 +35,6 @@ public sealed class SpecRulesValidationTests : IDisposable
         return [.. result.Issues.Select(static issue => issue.Code)];
     }
 
-    // forge-workspace/R13
     [Fact]
     public async Task A_module_spec_without_a_rules_section_is_flagged()
     {
@@ -44,7 +43,6 @@ public sealed class SpecRulesValidationTests : IDisposable
         Assert.Equal([SpecIssueCode.MissingRules], await CodesAsync());
     }
 
-    // forge-workspace/R13
     [Fact]
     public async Task Rules_after_another_section_are_flagged()
     {
@@ -53,7 +51,6 @@ public sealed class SpecRulesValidationTests : IDisposable
         Assert.Equal([SpecIssueCode.RulesNotFirst], await CodesAsync());
     }
 
-    // forge-workspace/R13
     [Fact]
     public async Task A_rule_line_that_is_not_numbered_is_flagged()
     {
@@ -62,7 +59,6 @@ public sealed class SpecRulesValidationTests : IDisposable
         Assert.Equal([SpecIssueCode.MalformedRuleLine], await CodesAsync());
     }
 
-    // forge-workspace/R13
     [Fact]
     public async Task A_rule_number_used_twice_is_flagged()
     {
@@ -71,7 +67,6 @@ public sealed class SpecRulesValidationTests : IDisposable
         Assert.Equal([SpecIssueCode.DuplicateRuleNumber], await CodesAsync());
     }
 
-    // forge-workspace/R13
     [Fact]
     public async Task A_rules_section_over_the_budget_is_flagged()
     {
@@ -85,7 +80,6 @@ public sealed class SpecRulesValidationTests : IDisposable
         Assert.Equal("src/Foo/SPEC.md", result.Issues[0].Path);
     }
 
-    // forge-workspace/R13
     [Fact]
     public async Task A_compliant_spec_has_no_issues()
     {

@@ -3,9 +3,8 @@
                     xmlns:sys="using:System">
 
   <!-- The app's single colour source. Every key here is defined once per theme variant and consumed only through
-       DynamicResource; the authority for the palette, the usage principles and the extension tokens is the
-       "风格与配色" section of src/Forge.App/SPEC.md — this file is its implementation, so a value changed here without
-       the table changing is a bug, not a tweak.
+       DynamicResource; this file is the authority for the palette, the usage principles and the extension tokens — a value
+       changed here without the documentation changing is a bug, not a tweak.
 
        Two groups live below. The first is the specification's own set (brand / surface / typography / status /
        interaction). The second, marked "Extension", covers what a colour specification cannot know about a specific

@@ -62,7 +62,6 @@ public sealed class TranscriptRowsTests
         Assert.Equal(transcript.FlatRows(), transcript.Rows);
     }
 
-    // forge-app-sessions/R1
     [Fact]
     public Task A_long_round_is_realized_a_screen_at_a_time_and_reply_uses_one_markdown_view() => SharedUi.RunAsync(() =>
     {

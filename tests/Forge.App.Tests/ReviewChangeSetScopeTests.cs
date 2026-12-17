@@ -1,4 +1,4 @@
-// forge-core-sessions/R3: a user-driven session's review reads only its own paths.
+// a user-driven session's review reads only its own paths.
 using Forge.Abstractions;
 using Forge.App.Git;
 using Forge.Core.Tools;

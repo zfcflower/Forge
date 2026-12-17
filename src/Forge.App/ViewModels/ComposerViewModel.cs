@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using Forge.Abstractions;
 using Forge.App.Agents;
@@ -360,7 +360,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         var defaultProvider = catalog.Default;
         if (!allowAcp && defaultProvider is not null && !catalog.SelectableOutsideRoot(defaultProvider.Id))
         {
-            // A non-root composer never starts on an ACP provider (forge-app-settings R8): fall back to the first provider the
+            // A non-root composer never starts on an ACP provider: fall back to the first provider the
             // shared root-only predicate allows outside a root session.
             defaultProvider = catalog.Providers.FirstOrDefault(provider => catalog.SelectableOutsideRoot(provider.Id));
         }

@@ -8,7 +8,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The session-scratch step of <see cref="HousekeepingRunner"/> (forge-io R17): the per-session temporary folder a released
+/// The session-scratch step of <see cref="HousekeepingRunner"/>: the per-session temporary folder a released
 /// session, a crashed sub-agent or a child process left behind is reclaimed on the next run, while a folder a session still
 /// writes into stays. These cases pin the three limits of the step - the name has to be a session id, the session and every
 /// ancestor it hangs from have to be closed, and the folder has to be older than
@@ -61,7 +61,6 @@ public sealed class HousekeepingScratchTests : IDisposable
                 IdleArchiveScope.AutomationSessions))
         .RunAsync(new RunContext(clock.GetUtcNow()), TestContext.Current.CancellationToken);
 
-    // forge-io/R17
     [Fact]
     public async Task A_closed_sessions_expired_scratch_folder_is_removed_with_what_it_holds()
     {
@@ -79,7 +78,6 @@ public sealed class HousekeepingScratchTests : IDisposable
         Assert.True(Directory.Exists(ScratchRoot));
     }
 
-    // forge-io/R17
     [Fact]
     public async Task A_scratch_folder_a_session_still_uses_is_kept()
     {
@@ -103,7 +101,6 @@ public sealed class HousekeepingScratchTests : IDisposable
         Assert.True(Directory.Exists(draft));
     }
 
-    // forge-io/R17
     [Fact]
     public async Task A_scratch_folder_younger_than_the_minimum_age_is_kept()
     {
@@ -117,7 +114,6 @@ public sealed class HousekeepingScratchTests : IDisposable
         Assert.True(Directory.Exists(folder));
     }
 
-    // forge-io/R17
     [Fact]
     public async Task A_general_scratch_session_folder_is_reclaimed_beside_the_project()
     {
@@ -137,7 +133,6 @@ public sealed class HousekeepingScratchTests : IDisposable
         Assert.True(Directory.Exists(generalScratch));
     }
 
-    // forge-io/R17
     [Fact]
     public async Task A_scratch_folder_the_file_system_refuses_to_give_up_does_not_fail_the_run()
     {

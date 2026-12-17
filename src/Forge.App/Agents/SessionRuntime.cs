@@ -57,7 +57,7 @@ internal sealed record AgentRuntimeServices(
     public Func<string, ModelSettings?>? AgentDefaults { get; set; }
 
     /// <summary>
-    /// Sub-agent and review defaults resolved from settings.json (forge-app-settings R11): the chain of
+    /// Sub-agent and review defaults resolved from settings.json: the chain of
     /// <see cref="AgentDefaults"/> plus the unavailable-model fallback and the thinking floor. Null when the runtime has no
     /// store, like <see cref="AgentDefaults"/>.
     /// </summary>
@@ -96,7 +96,7 @@ internal sealed record AgentRuntimeServices(
     public string ClientVersion { get; set; } = "0.0.0";
 
     /// <summary>
-    /// Where ACP provider sessions are continued (<c>provider_sessions</c>, forge-core-storage R5). The session store is the
+    /// Where ACP provider sessions are continued (<c>provider_sessions</c>). The session store is the
     /// same <c>forge.db</c>; null when it does not implement the table (a test store), which keeps the continuation in memory.
     /// </summary>
     public IProviderSessionStore? ProviderSessions { get; set; }
@@ -2856,7 +2856,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// <c>settings.json</c> defaults substituted for the placeholder <c>ModelSettings("default", ...)</c>. An agent whose file
     /// sets an explicit model keeps it. The substituted <see cref="ModelSettings"/> carries the entry's provider id, so an
     /// agent pinned to another provider is routed there by the host's provider factory. These are the sub-agent and review
-    /// kinds, so the substitution is the sub-agent resolution (forge-app-settings R11: the unavailable-model fallback and the
+    /// kinds, so the substitution is the sub-agent resolution (the unavailable-model fallback and the
     /// thinking floor); without the defaults store the snapshot's definitions are used as they are.
     /// </summary>
     private IReadOnlyList<AgentDefinition> ResolveAgentDefaults(PromptTemplateSet templates)
@@ -3424,7 +3424,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
     /// <summary>
     /// This session's ACP conversation, built on the first model request that names an ACP provider and released with the
-    /// session (forge-acp R2). It lives on the runtime rather than in the host, so a rebuilt host (prompt reload) keeps the
+    /// session. It lives on the runtime rather than in the host, so a rebuilt host (prompt reload) keeps the
     /// agent session; the model list probe reads its last config options.
     /// </summary>
     internal AcpChannel? AcpChannel => acpChannel;
@@ -3480,7 +3480,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
     /// <summary>
     /// Forge's bounded transcript summary, prefixed to the first prompt of an agent session that was started fresh where a
-    /// continuation could not be used (forge-acp R7): the agent's own context copy is gone and Forge's messages are the only
+    /// continuation could not be used: the agent's own context copy is gone and Forge's messages are the only
     /// record of what came before. It summarizes only completed text (assistant replies and tool results), newest last, and
     /// stops at <see cref="AcpSummaryChars"/> characters; null when there is nothing to summarize.
     /// </summary>
@@ -3643,7 +3643,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         builtToRelease?.Dispose();
 
         // The ACP conversation goes with the session too: its child process tree is killed and the provider's occupancy claim
-        // is dropped (forge-acp R2).
+        // is dropped.
         acpToRelease?.Shutdown();
 
         // The session's own temporary folder goes with it: what a compiler or a package manager left there is exactly what

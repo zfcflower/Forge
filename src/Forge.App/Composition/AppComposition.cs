@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Net;
 using System.Reflection;
 using Avalonia;
@@ -728,7 +728,7 @@ internal sealed class AppComposition : IAsyncDisposable
             ?.Definition.PromptCacheTtl;
         runtimeServices.Approvals = approvals;
         runtimeServices.ClientVersion = ReadInformationalVersion();
-        // The ACP continuation table lives in the same forge.db the session store owns (forge-core-storage R5).
+        // The ACP continuation table lives in the same forge.db the session store owns.
         runtimeServices.ProviderSessions = sessions;
         runtimeServices.PromptTemplates = promptTemplates;
         runtimeServices.AgentDefaults = agentId => agentDefaults.Resolve(agentId, providers.Catalog);

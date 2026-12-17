@@ -391,7 +391,7 @@ public sealed class ReadArtifactTool : ITool
             var shown = cut ? TruncateRunes(line, maxChars) : line;
             runesOnLast = cut ? maxChars : runes;
             // A window that starts inside a line prints that line's suffix; the header fact above says so, so no ellipsis is
-            // glued in front of the artifact's own text (forge-io R19). The line number slot stays: it is this tool's
+            // glued in front of the artifact's own text. The line number slot stays: it is this tool's
             // documented format, not metadata about the window.
             builder.Append(' ', width - number.Length).Append(number).Append('→').Append(shown).Append('\n');
             used += runesOnLast;

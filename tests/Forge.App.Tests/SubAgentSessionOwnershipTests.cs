@@ -15,7 +15,7 @@ namespace Forge.App.Tests;
 /// <summary>
 /// The sub-agents an agent session spawns belong to that session: they never appear on the root's tab, and the root's model
 /// cannot reuse or continue them. One <see cref="AgentHost"/> holds both trees, which is why the boundary has to be stated in
-/// the code that routes events (forge-app-sessions/R6) and in the reuse pool (forge-core-sessions/R5).
+/// the code that routes events  and in the reuse pool.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class SubAgentSessionOwnershipTests : IDisposable
@@ -240,7 +240,6 @@ public sealed class SubAgentSessionOwnershipTests : IDisposable
     /// The boundary survives a restart on the App side too, not only in Core's instance table. A reopened agent session knows
     /// its own session id before the run starts, so its own start event must still claim the session (and its funnel) for
     /// itself - keyed off "this start is the session's own child session", not off "this run did not know its id yet".
-    /// (forge-app-sessions/R6)
     /// </summary>
     [Fact]
     public Task A_child_of_a_resumed_agent_session_lands_on_its_own_tab() => SharedUi.RunAsync(async () =>
@@ -438,7 +437,7 @@ public sealed class SubAgentSessionOwnershipTests : IDisposable
     /// <summary>
     /// The root of a host may be given another agent id than <c>root</c> (<see cref="AgentHost.CreateRoot"/> takes one). It is not
     /// in the scheduler's instance table, so the id is what tells a calling root from an unknown caller - and the model's control
-    /// tools have to keep reaching the tree the root derived under either name. (forge-core-sessions/R5)
+    /// tools have to keep reaching the tree the root derived under either name.
     /// </summary>
     [Fact]
     public async Task A_root_with_its_own_agentId_still_reaches_the_children_it_spawned()

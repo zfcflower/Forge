@@ -1,4 +1,4 @@
-﻿<Styles xmlns="https://github.com/avaloniaui"
+<Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:wc="using:Forge.App.Workbench.Controls"
         xmlns:ac="using:AvaloniaEdit.CodeCompletion"
@@ -44,7 +44,7 @@
     <Setter Property="Focusable" Value="False" />
   </Style>
 
-  <!-- The bar is 6 px wide and never widens (forge-app-tokens/R5): `Tokens.axaml` pins `ScrollBarSize` and both thumb scale
+  <!-- The bar is 6 px wide and never widens: `Tokens.axaml` pins `ScrollBarSize` and both thumb scale
        transforms, which is as far as a resource can go. What is left of Fluent's expanded state - the band across the bar
        and the two arrow buttons at its ends - is opacity, and opacity is what the theme animates on `IsExpanded`. These two
        rules therefore carry that property in their selector: it puts them on the theme's own trigger priority, and being

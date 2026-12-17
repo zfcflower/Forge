@@ -239,7 +239,7 @@ internal sealed class AgentDefaultsStore
         }
 
         // No entry anywhere: the model comes from the first connected provider, which only differs from the default one when
-        // the user picked another provider as default. An ACP provider only serves the root session (forge-app-settings R8):
+        // the user picked another provider as default. An ACP provider only serves the root session:
         // only the root kind (main) may resolve to one; every other kind skips it.
         var isRootKind = string.Equals(agentId, AgentIds.Main, StringComparison.Ordinal);
         ConnectedProvider? Eligible(ConnectedProvider? candidate) =>
@@ -271,7 +271,7 @@ internal sealed class AgentDefaultsStore
     }
 
     /// <summary>
-    /// The model settings a model-spawned sub-agent or a review runs with (forge-app-settings R11): the chain of
+    /// The model settings a model-spawned sub-agent or a review runs with: the chain of
     /// <see cref="Resolve"/> plus two rules only those kinds take. A configured model the target provider no longer lists
     /// falls back to that provider's default model, then to the first connected non-ACP provider's first model, and stays
     /// as configured when neither exists (the loop's request-time fallback is the second chance). The thinking step is
@@ -294,7 +294,7 @@ internal sealed class AgentDefaultsStore
         var entry = own ?? (string.Equals(agentId, AgentIds.Worker, StringComparison.Ordinal) ? null : Get(AgentIds.Worker));
 
         // Every kind this resolves is a sub-agent or a review: an ACP provider serves the root session alone
-        // (forge-app-settings R8), so none is a candidate here.
+        // so none is a candidate here.
         ConnectedProvider? Eligible(ConnectedProvider? candidate) =>
             candidate is not null && catalog.SelectableOutsideRoot(candidate.Id) ? candidate : null;
         ConnectedProvider? FirstEligible() =>

@@ -120,7 +120,6 @@ public sealed class ProviderRateLimiterTests
         AssertClose(TimeSpan.FromSeconds(3), spaced - afterSignal);
     }
 
-    // forge-core-providers/R9
     [Fact]
     public void A_budget_that_meters_tokens_asks_for_a_figure_it_was_not_given()
     {
@@ -136,7 +135,6 @@ public sealed class ProviderRateLimiterTests
         Assert.Equal(RateLimitDecision.Wait, limiter.Acquire("gemini", 400, out _));
     }
 
-    // forge-core-providers/R9
     [Fact]
     public void A_budget_that_reported_no_token_ceiling_prices_nothing()
     {
@@ -148,7 +146,6 @@ public sealed class ProviderRateLimiterTests
         Assert.Equal(RateLimitDecision.Authorized, limiter.Acquire("gemini", 0, out _));
     }
 
-    // forge-core-providers/R9
     [Fact]
     public async Task A_budget_that_cannot_meter_tokens_never_walks_the_prompt()
     {
@@ -179,7 +176,6 @@ public sealed class ProviderRateLimiterTests
         Assert.True(metered.TextWalks > 0, "a metered budget walks the prompt");
     }
 
-    // forge-core-providers/R9
     [Fact]
     public async Task A_ceiling_first_reported_by_a_refused_attempt_meters_the_retry()
     {
@@ -217,7 +213,6 @@ public sealed class ProviderRateLimiterTests
         Assert.Equal(1, counter.MessageWalks);
     }
 
-    // forge-core-providers/R9
     [Fact]
     public async Task A_ceiling_reported_while_waiting_for_a_window_meters_that_attempt()
     {

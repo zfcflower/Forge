@@ -640,7 +640,7 @@ public sealed class ManagedContextTests : IDisposable
 
         Assert.Equal("{\"n\":3}", calls[2].ArgumentsJson);
 
-        // forge-core-providers/R5: a rewritten input is not the call the provider signed, so its receipt goes with the original text and the replay
+        // a rewritten input is not the call the provider signed, so its receipt goes with the original text and the replay
         // falls back to the placeholder; every call still sent as it was keeps the signature it came with.
         Assert.Null(calls[0].Signature);
         Assert.Null(calls[1].Signature);

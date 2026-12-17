@@ -147,7 +147,6 @@ public sealed class ProviderGoogleTests : IDisposable
         Assert.Equal("skip_thought_signature_validator", part.GetProperty("thoughtSignature").GetString());
     }
 
-    // forge-core-providers/R6
     [Fact]
     public async Task Vertex_derives_its_regional_address_from_the_projects_location()
     {
@@ -178,7 +177,6 @@ public sealed class ProviderGoogleTests : IDisposable
             handler.Uri!.AbsoluteUri);
     }
 
-    // forge-core-providers/R6
     [Fact]
     public async Task A_vertex_entry_without_a_location_fails_before_it_reaches_a_wrong_host()
     {
@@ -196,7 +194,6 @@ public sealed class ProviderGoogleTests : IDisposable
         Assert.Null(handler.Uri);
     }
 
-    // forge-core-providers/R7
     [Fact]
     public async Task A_tools_schema_goes_out_as_json_schema_rather_than_the_narrower_parameters_field()
     {
@@ -342,7 +339,6 @@ public sealed class ProviderGoogleTests : IDisposable
         Assert.Equal(VertexIds, list.Ids);
     }
 
-    // forge-core-providers/R6
     [Fact]
     public async Task A_location_that_is_not_a_region_never_becomes_a_host()
     {

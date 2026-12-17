@@ -9,7 +9,7 @@ namespace Forge.App.Tests;
 /// Mermaider writes its four text steps as <c>rem</c> unless it is told a size, and Svg.Skia cannot convert a <c>rem</c> value at
 /// all: it drops the <c>font-size</c> and draws every label at its own default, a warning per label in the log. The render asks
 /// for pixels instead, and the preprocessor hands those pixel values to Skia inlined on each label rather than as CSS
-/// custom properties in a dropped style block. This pins the SVG that actually reaches Skia. (forge-app-sessions/R8)
+/// custom properties in a dropped style block. This pins the SVG that actually reaches Skia.
 /// </summary>
 public sealed class MermaidFontSizeTests
 {

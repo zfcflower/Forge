@@ -27,14 +27,12 @@ public sealed class DurationFormatTests
         Assert.Equal(expected, TextFormat.Duration(TimeSpan.FromMilliseconds(milliseconds)));
 
     /// <summary>Both rollovers: 999.6 ms is a second as displayed, 59.96 s is a minute as displayed.</summary>
-    // forge-app/R14
     [Theory]
     [InlineData(999.6, "1.0s")]
     [InlineData(59_960, "1m 00s")]
     public void A_reading_that_would_show_a_full_next_unit_moves_up_instead(double milliseconds, string expected) =>
         Assert.Equal(expected, TextFormat.Duration(TimeSpan.FromMilliseconds(milliseconds)));
 
-    // forge-app/R14
     [Fact]
     public void A_negative_duration_reads_as_zero_rather_than_a_negative_clock()
     {

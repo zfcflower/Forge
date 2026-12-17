@@ -6,7 +6,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// When a dispatch's reply reaches the agent that dispatched it (forge-core-loop/R13, the timing rule in「投递时机」): a report
+/// When a dispatch's reply reaches the agent that dispatched it (the timing rule in「投递时机」): a report
 /// or receipt folded into a running turn is read at the next tool-batch boundary, and a turn that would end without one reads
 /// its inbox once more and answers in the same turn instead of closing over a message nobody saw. Driven through the real loop
 /// with a scripted provider, so what is asserted is which requests the model made and what they carried.

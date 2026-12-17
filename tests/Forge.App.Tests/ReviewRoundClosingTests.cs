@@ -38,7 +38,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Severity = severity,
     };
 
-    // forge-workspace/R11 — nothing consumes a branch-level blocking comment (the gate asks per step, and no pull-request gate
+    //  — nothing consumes a branch-level blocking comment (the gate asks per step, and no pull-request gate
     // exists), so storing one as blocking would show a person a row that holds nothing back.
     [Fact]
     public async Task A_comment_that_names_no_step_is_stored_as_a_note_whatever_was_asked_for()
@@ -54,7 +54,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Empty(await reviews.OpenBlockingByFileAsync(Workspace, Session, ct));
     }
 
-    // forge-workspace/R11 — the same clamp has to hold on the write that raises a comment, not just on the one that creates it.
+    //  — the same clamp has to hold on the write that raises a comment, not just on the one that creates it.
     [Fact]
     public async Task Raising_a_step_less_comment_writes_a_note_back()
     {
@@ -72,7 +72,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Single(await reviews.OpenBlockingAsync(Session, Step, ct));
     }
 
-    // forge-workspace/R11 — clearing the step has to take the severity with it in the same write: a step-less row that still
+    //  — clearing the step has to take the severity with it in the same write: a step-less row that still
     // claims to block is a row nothing reads and a panel that lies about it.
     [Fact]
     public async Task Unbinding_a_comment_from_its_step_drops_it_to_a_note_in_one_write()
@@ -102,7 +102,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Empty(await reviews.OpenBlockingAsync(Session, Step, ct));
     }
 
-    // forge-workspace/R11 — a database written before the rule keeps rows that were blocking without a step; opening it has to
+    //  — a database written before the rule keeps rows that were blocking without a step; opening it has to
     // lower them once, and opening it again must not write anything further.
     [Fact]
     public async Task Opening_an_older_database_lowers_step_less_blocking_rows_once()
@@ -335,7 +335,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.True(await host.StartAutoRereviewAsync(Session, "wd", step.Id, ct));
     }
 
-    // forge-workspace/R14 — reassigning comments to the active fallback session moves their ownership and notifies each affected scope once.
+    //  — reassigning comments to the active fallback session moves their ownership and notifies each affected scope once.
     [Fact]
     public async Task Reassigning_comments_moves_them_to_the_target_session_and_notifies_both_scopes()
     {
@@ -401,7 +401,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
             ct));
     }
 
-    // forge-workspace/R14 — saving a guide raises Changed once, GetLatestGuideAsync returns the latest of step/branch guides,
+    //  — saving a guide raises Changed once, GetLatestGuideAsync returns the latest of step/branch guides,
     // empty guides do not overwrite, and copy/delete keep guides & regions intact.
     [Fact]
     public async Task Guide_writes_notify_latest_lookup_copy_and_delete()
@@ -473,7 +473,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Null(await reviews.GetLatestGuideAsync(Workspace, Session, ct));
     }
 
-    // forge-core-sessions/R6 — an approval given by hand is refused while a reviewer is still reading the step: the two write
+    //  — an approval given by hand is refused while a reviewer is still reading the step: the two write
     // the same ledger row, so the later one would silently replace the earlier.
     [Fact]
     public async Task A_hand_made_approval_is_refused_while_the_step_is_being_reviewed()
@@ -522,7 +522,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.True(approved.Ok, approved.Reason);
     }
 
-    // forge-core-sessions/R6 — a review that never started still ends with a notice, and the notice says how it ended rather
+    //  — a review that never started still ends with a notice, and the notice says how it ended rather
     // than looking like a verdict nobody reached.
     [Fact]
     public async Task A_review_with_nothing_to_read_reports_that_as_its_status()
@@ -566,7 +566,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Contains("Nothing to review", notice.Detail, StringComparison.Ordinal);
     }
 
-    // forge-core-sessions/R6 — the same for a change set that cannot be read at all.
+    //  — the same for a change set that cannot be read at all.
     [Fact]
     public async Task A_review_whose_change_set_cannot_be_read_reports_a_failure()
     {

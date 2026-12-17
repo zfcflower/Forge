@@ -23,7 +23,6 @@ public sealed class TranscriptStickyMessageTests
 {
     private static readonly DateTimeOffset At = new(2026, 12, 5, 9, 0, 0, TimeSpan.Zero);
 
-    // forge-app-sessions/R23
     [Fact]
     public Task The_floating_row_wears_the_panel_band_and_lands_the_bubble_one_pixel_down() => SharedUi.RunAsync(() =>
     {

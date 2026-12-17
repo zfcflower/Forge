@@ -10,7 +10,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The two tiers a code-built prompt is allowed to show (see src/Forge.App/SPEC.md, 「控件形态 › 按钮」): one
+/// The two tiers a code-built prompt is allowed to show: one
 /// borderless brand-filled action and the outlined light tier for cancel. The prompts of the shell are built in code —
 /// <c>ConfirmAsync</c>, <c>PromptTextAsync</c>, the notice, the handover and the fork — and a window's styles stop at that
 /// window's own tree, so the frame has to bring the sheet with it or the footer silently becomes Fluent's unclassed button.

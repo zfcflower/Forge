@@ -18,7 +18,7 @@ namespace Forge.App.Tests;
 /// <summary>
 /// The App side of the ACP provider and the removed Claude direct disguise: provider_sessions storage and lifecycle, the
 /// registry installer over a local archive, the old settings.json migration, the root-only predicate and the thinking-step
-/// source (forge-core-storage R5, forge-app-settings R6-R10).
+/// source.
 /// </summary>
 public sealed class AcpAppTests : IDisposable
 {
@@ -33,7 +33,7 @@ public sealed class AcpAppTests : IDisposable
         return new SqliteSessionStore(dataRoot);
     }
 
-    // forge-core-storage/R5: provider_sessions round-trips, is deleted with the session and is invalidated by archive/restore
+    // provider_sessions round-trips, is deleted with the session and is invalidated by archive/restore
     [Fact]
     public async Task Provider_session_state_round_trips_and_is_cleaned_with_its_session()
     {
@@ -66,7 +66,7 @@ public sealed class AcpAppTests : IDisposable
         _ = dataRoot;
     }
 
-    // forge-core-storage/R5: deleting one session's continuation leaves every other session's row alone
+    // deleting one session's continuation leaves every other session's row alone
     [Fact]
     public async Task Deleting_one_provider_session_leaves_the_other_sessions_alone()
     {
@@ -85,7 +85,7 @@ public sealed class AcpAppTests : IDisposable
         Assert.Equal("agent-2", (await store.GetAsync(second.Id, ct))!.AgentSessionId);
     }
 
-    // forge-core-storage/R5: restoring an archived session (status back to Active) invalidates a continuation row that names it
+    // restoring an archived session (status back to Active) invalidates a continuation row that names it
     [Fact]
     public async Task Restoring_a_session_invalidates_its_provider_session()
     {
@@ -104,7 +104,7 @@ public sealed class AcpAppTests : IDisposable
         Assert.Null(await store.GetAsync(created.Id, ct));
     }
 
-    // forge-core-storage/R5: a database last written at v23 gains provider_sessions at step 24 and round-trips through it
+    // a database last written at v23 gains provider_sessions at step 24 and round-trips through it
     [Fact]
     public async Task A_v23_database_gains_the_provider_sessions_table_and_round_trips()
     {
@@ -158,7 +158,7 @@ public sealed class AcpAppTests : IDisposable
         }
     }
 
-    // forge-acp/R4, forge-core-storage/R5: a branch rename invalidates the continuation of the renamed branch
+    // a branch rename invalidates the continuation of the renamed branch
     [Fact]
     public async Task Renaming_a_branch_invalidates_the_provider_session_of_that_branch()
     {
@@ -194,7 +194,7 @@ public sealed class AcpAppTests : IDisposable
         Assert.NotNull(await store.GetAsync(other.Id, ct));
     }
 
-    // forge-app-settings/R10: a stored claude-subscription entry never connects, is reported as removed and is dropped on save
+    // a stored claude-subscription entry never connects, is reported as removed and is dropped on save
     [Fact]
     public async Task A_removed_claude_subscription_entry_is_reported_and_cleaned_on_save()
     {
@@ -232,7 +232,7 @@ public sealed class AcpAppTests : IDisposable
         Assert.DoesNotContain("claudeWire", saved, StringComparison.Ordinal);
     }
 
-    // forge-app-settings/R8, forge-acp/R9: an ACP provider never becomes the default model and is not a candidate outside the root
+    // an ACP provider never becomes the default model and is not a candidate outside the root
     [Fact]
     public async Task An_acp_provider_is_never_the_default_and_is_not_selectable_outside_the_root()
     {
@@ -245,7 +245,7 @@ public sealed class AcpAppTests : IDisposable
         Assert.True(catalog.SelectableOutsideRoot("http-1"));
     }
 
-    // forge-app-settings/R7, forge-app-settings/R8: with only an unprobed ACP provider there is no default and no default model settings
+    // with only an unprobed ACP provider there is no default and no default model settings
     [Fact]
     public async Task An_unprobed_acp_provider_never_becomes_the_default()
     {
@@ -256,7 +256,7 @@ public sealed class AcpAppTests : IDisposable
         Assert.Equal(string.Empty, catalog.DefaultModelSettings.Model);
     }
 
-    // forge-app-settings/R9, forge-acp/R8: thinking steps of an ACP model come from the agent's configOptions
+    // thinking steps of an ACP model come from the agent's configOptions
     [Fact]
     public async Task Thinking_steps_of_an_acp_model_come_from_the_probed_config_options()
     {
@@ -285,7 +285,7 @@ public sealed class AcpAppTests : IDisposable
         }
     }
 
-    // forge-app-settings/R7: an ACP provider with no probed models is 「已安装，未探测」
+    // an ACP provider with no probed models is 「已安装，未探测」
     [Fact]
     public async Task An_unprobed_acp_provider_says_installed_not_probed()
     {
@@ -299,7 +299,7 @@ public sealed class AcpAppTests : IDisposable
         Assert.Empty(provider.Models);
     }
 
-    // forge-app-settings/R6: the installer verifies the checksum, rejects a zip-slip archive and only answers a runner command for npx
+    // the installer verifies the checksum, rejects a zip-slip archive and only answers a runner command for npx
     [Fact]
     public async Task The_installer_installs_a_verified_archive_and_refuses_a_bad_checksum_or_zip_slip()
     {
@@ -353,7 +353,7 @@ public sealed class AcpAppTests : IDisposable
         Assert.False(File.Exists(Path.Combine(root, "escape.txt")));
     }
 
-    // forge-app-settings/R6: an npx-style entry downloads nothing and answers the runner command; a missing runner is refused
+    // an npx-style entry downloads nothing and answers the runner command; a missing runner is refused
     [Fact]
     public async Task A_runner_entry_answers_the_runner_command_without_downloading_and_a_missing_runner_is_refused()
     {
@@ -387,7 +387,7 @@ public sealed class AcpAppTests : IDisposable
         Assert.Contains("PATH", failure.Message, StringComparison.Ordinal);
     }
 
-    // forge-app-settings/R7: an ACP provider is edited through its own fields (no HTTP URL, key or protocol) and keeps the registry id and version
+    // an ACP provider is edited through its own fields (no HTTP URL, key or protocol) and keeps the registry id and version
     [Fact]
     public void An_acp_provider_is_edited_through_its_own_fields_without_an_http_url_or_key()
     {
@@ -440,7 +440,7 @@ public sealed class AcpAppTests : IDisposable
         Assert.Equal(["claude-sonnet-4"], built.Models);
     }
 
-    // forge-app-settings/R10: a stored claude-subscription entry is listed on the settings page as removed, pointing at the ACP Claude Code entry
+    // a stored claude-subscription entry is listed on the settings page as removed, pointing at the ACP Claude Code entry
     [Fact]
     public async Task The_settings_page_lists_a_removed_claude_subscription_entry_as_removed()
     {

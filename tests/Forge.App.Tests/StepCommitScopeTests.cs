@@ -1,4 +1,4 @@
-// forge-core-sessions/R3: an agent session's finished step commits only the paths its own turns changed.
+// an agent session's finished step commits only the paths its own turns changed.
 using Forge.Abstractions;
 using Forge.App.Git;
 using Forge.Workspace;

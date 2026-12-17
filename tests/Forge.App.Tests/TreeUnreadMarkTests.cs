@@ -19,7 +19,6 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class TreeUnreadMarkTests
 {
-    // forge-app-editor/R10
     [Fact]
     public Task The_unread_mark_is_a_dot_of_its_own_and_not_part_of_the_name() => SharedUi.RunAsync(async () =>
     {
@@ -50,7 +49,6 @@ public sealed class TreeUnreadMarkTests
         }
     });
 
-    // forge-app-editor/R10
     [Fact]
     public Task A_row_that_ended_its_turn_off_screen_draws_the_purple_dot_before_its_name() => SharedUi.RunAsync(async () =>
     {

@@ -375,9 +375,9 @@ public interface ISubAgentStateStore
 }
 
 /// <summary>
-/// One root session's ACP agent session state (<c>provider_sessions</c>, forge-core-storage R5): which provider served it,
+/// One root session's ACP agent session state (<c>provider_sessions</c>): which provider served it,
 /// the agent's own session id, the directory and branch it was started in, and the agent's id and version. A continuation is
-/// valid only while all of them still match (forge-acp R4).
+/// valid only while all of them still match.
 /// </summary>
 public sealed record ProviderSession(
     string SessionId,

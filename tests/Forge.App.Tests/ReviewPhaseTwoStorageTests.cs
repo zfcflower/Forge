@@ -42,11 +42,10 @@ public sealed class ReviewPhaseTwoStorageTests : IDisposable
     }
 
     /// <summary>
-    /// forge-workspace R15 「评审级意见与行意见同权参与阻塞」: a comment with no file and no lines is a review-level remark —
+    ///  「评审级意见与行意见同权参与阻塞」: a comment with no file and no lines is a review-level remark —
     /// stored as such, still tied to its step — and the gate counts it exactly like a line comment. It carries no anchor,
     /// because it names no position; asking for one is an error, not a silently dropped write.
     /// </summary>
-    // forge-workspace/R15
     [Fact]
     public async Task A_review_level_comment_stores_reads_and_blocks_like_a_line_comment()
     {
@@ -122,10 +121,9 @@ public sealed class ReviewPhaseTwoStorageTests : IDisposable
     }
 
     /// <summary>
-    /// forge-workspace R15: a comment on the old side is about code that only exists relative to the commit that was
+    /// a comment on the old side is about code that only exists relative to the commit that was
     /// reviewed, so it is refused without one and stored with it.
     /// </summary>
-    // forge-workspace/R15
     [Fact]
     public async Task A_base_side_comment_needs_the_base_commit_it_was_written_against()
     {
@@ -168,12 +166,11 @@ public sealed class ReviewPhaseTwoStorageTests : IDisposable
     }
 
     /// <summary>
-    /// forge-workspace R15: archiving is filing away, not deleting — only a resolved or a dismissed comment is stamped, an
+    /// archiving is filing away, not deleting — only a resolved or a dismissed comment is stamped, an
     /// open one is skipped, the row stays in the database, and the default query hides it until a caller asks for the history
     /// of the round. The batch is one write and therefore one <see cref="ReviewStore.Changed"/> (R14); a second archive of
     /// the same rows changes nothing and announces nothing.
     /// </summary>
-    // forge-workspace/R15
     [Fact]
     public async Task Archive_hides_resolved_and_dismissed_rows_instead_of_deleting_them()
     {
@@ -218,10 +215,9 @@ public sealed class ReviewPhaseTwoStorageTests : IDisposable
     }
 
     /// <summary>
-    /// forge-workspace R15: a comment the agent was given is a record of what was asked and answered, so a batch delete
+    /// a comment the agent was given is a record of what was asked and answered, so a batch delete
     /// removes the drafts of the batch and leaves every sent one behind.
     /// </summary>
-    // forge-workspace/R15
     [Fact]
     public async Task Delete_drafts_takes_the_drafts_and_leaves_the_sent_ones()
     {
@@ -335,7 +331,6 @@ public sealed class ReviewPhaseTwoStorageTests : IDisposable
         Assert.Equal(1, names.Count(static name => name == "archived_at"));
     }
 
-    // forge-workspace/R15
     [Fact]
     public async Task An_archived_comment_is_hidden_and_stops_blocking()
     {

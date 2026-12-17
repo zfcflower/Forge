@@ -1,10 +1,10 @@
-﻿using Forge.App.Agents;
+using Forge.App.Agents;
 
 namespace Forge.App.Views;
 
 /// <summary>
 /// The token keys of one segment family. The duration bar and the drawer's step list both colour a step by it, so the two
-/// surfaces cannot disagree about what a read looks like; see forge-app-tokens R4 for the recipe every family follows.
+/// surfaces cannot disagree about what a read looks like.
 /// </summary>
 internal static class SegmentFamilies
 {

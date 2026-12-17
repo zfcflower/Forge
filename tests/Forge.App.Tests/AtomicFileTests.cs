@@ -14,7 +14,6 @@ public sealed partial class AtomicFileTests : IDisposable
 
     public void Dispose() => TempDirectories.Delete(dir);
 
-    // forge-io/R1
     [Fact]
     public void A_read_only_destination_keeps_its_bytes_and_a_writable_one_is_replaced_whole()
     {
@@ -34,7 +33,6 @@ public sealed partial class AtomicFileTests : IDisposable
         Assert.Single(Directory.GetFiles(dir));
     }
 
-    // forge-io/R2
     [Fact]
     public void A_corrupt_state_file_is_an_error_and_not_an_empty_state()
     {

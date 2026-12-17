@@ -7,7 +7,7 @@ using Forge.App.Services;
 
 namespace Forge.App.Providers;
 
-/// <summary>The marker an installed ACP agent writes beside its files (forge-app-settings R6): id, version, executable and integrity.</summary>
+/// <summary>The marker an installed ACP agent writes beside its files: id, version, executable and integrity.</summary>
 internal sealed class AcpInstallMarker
 {
     [JsonPropertyName("id")]
@@ -52,7 +52,7 @@ internal sealed record AcpInstalledAgent(string Id, string Version, string Platf
 
 /// <summary>
 /// Installs and updates ACP registry agents under <c>&lt;data root&gt;/acp/agents/&lt;id&gt;/&lt;version&gt;/&lt;platform&gt;</c>.
-/// <para>Everything it leans on already exists and is reused rather than re-implemented (forge-app-settings R6): the download
+/// <para>Everything it leans on already exists and is reused rather than re-implemented: the download
 /// is <see cref="PayloadFetcher"/> (streaming, SHA-256 while downloading, size cap, cancellation), the unpacking is
 /// <see cref="UpdatePackages.Extract(string, string)"/> (no absolute paths, no <c>..</c>, no links or devices, entry/size/ratio
 /// bounds), and staging plus one atomic rename is the same pattern <see cref="DependencyInstaller"/> uses. A <c>npx</c> or
@@ -129,7 +129,7 @@ internal sealed class AcpInstaller
                 if (target.Sha256.Length != 64)
                 {
                     // Only corruption is guarded against, and that guard is the checksum: an entry without one is refused
-                    // rather than run unverified (forge-app-settings R6).
+                    // rather than run unverified.
                     throw new AcpInstallException($"The registry entry '{entry.Id}' carries no SHA-256 for {platform}; refusing an unverified download.");
                 }
 
@@ -233,7 +233,7 @@ internal sealed class AcpInstaller
                 if (movedAside)
                 {
                     // A failed replace puts the earlier tree back: nothing half-installed stays reachable and the version it
-                    // promised to leave untouched is still on disk (forge-app-settings R6).
+                    // promised to leave untouched is still on disk.
                     TryDelete(installDirectory);
                     if (Directory.Exists(replaced))
                     {

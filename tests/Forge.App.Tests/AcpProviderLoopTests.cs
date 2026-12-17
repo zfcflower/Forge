@@ -10,7 +10,7 @@ namespace Forge.App.Tests;
 /// <summary>
 /// The ACP provider end to end over a scripted in-memory peer: the agent loop drives an <see cref="AcpProvider"/>, gets the
 /// agent's segments, executes its tool calls through the bridge, asks the approval policy through the one bound delegate and
-/// sees the prompt's own end as the turn's end (forge-acp R3/R6, forge-core-loop R16).
+/// sees the prompt's own end as the turn's end.
 /// </summary>
 public sealed class AcpProviderLoopTests : IDisposable
 {
@@ -68,7 +68,6 @@ public sealed class AcpProviderLoopTests : IDisposable
         return (events, messages);
     }
 
-    // forge-acp/R3, forge-acp/R6, forge-core-loop/R16
     [Fact]
     public async Task An_acp_turn_runs_the_agents_tool_through_the_bridge_and_ends_on_the_prompts_own_end()
     {
@@ -118,7 +117,7 @@ public sealed class AcpProviderLoopTests : IDisposable
         var completed = Assert.Single(events.OfType<AgentTurnCompleted>());
         Assert.Equal(StopReason.EndTurn, completed.Stop);
 
-        // The agent session the turn ran in is stored for the next turn to continue (forge-core-storage R5).
+        // The agent session the turn ran in is stored for the next turn to continue.
         var state = await store.GetAsync(row.Id, TestContext.Current.CancellationToken);
         Assert.NotNull(state);
         Assert.Equal("s-1", state!.AgentSessionId);
@@ -126,7 +125,6 @@ public sealed class AcpProviderLoopTests : IDisposable
         Assert.Equal(AcpPaths.Normalize(directory), state.Cwd);
     }
 
-    // forge-acp/R6
     [Fact]
     public async Task An_action_outside_the_workspace_goes_through_the_loops_approval_gate_and_the_denial_reaches_the_agent()
     {
@@ -157,7 +155,7 @@ public sealed class AcpProviderLoopTests : IDisposable
             .Any(static block => block.Text == Forge.Acp.Segments.AcpSegmentMapper.EmptyReplyPlaceholder));
     }
 
-    // forge-acp/R3: a refused prompt start leaves nothing in the delivery queue that would poison the next prompt
+    // a refused prompt start leaves nothing in the delivery queue that would poison the next prompt
     [Fact]
     public async Task A_refused_prompt_start_does_not_poison_the_next_prompt()
     {
@@ -189,7 +187,7 @@ public sealed class AcpProviderLoopTests : IDisposable
         channel.EndPrompt();
     }
 
-    // forge-core-loop/R15: a provider-owned call is judged by its source, so the tree around it is the turn's evidence
+    // a provider-owned call is judged by its source, so the tree around it is the turn's evidence
     [Fact]
     public async Task A_provider_owned_call_pins_what_the_agent_changed_as_the_turns_evidence()
     {

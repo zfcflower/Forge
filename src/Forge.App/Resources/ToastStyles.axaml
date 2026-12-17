@@ -9,7 +9,7 @@
        bar down the left edge, the level word, the title, up to four lines of body text and the xN badge of a merged
        repeated notification. The card keeps its width, so a long text wraps (or is cut) instead of pushing the stack
        around. -->
-  <!-- 通知不上壳（它是消息，不是卡片，见 src/Forge.App/SPEC.md「独立窗口与窗口级浮层」）：外框仍走同一条标准——
+  <!-- 通知不上壳（它是消息，不是卡片）：外框仍走同一条标准——
        `RadiusMd`(8)、1 px `BorderBrush`、一枚 `ShadowMd`。阴影与描边挂在裁剪层外：`ClipToBounds` 会把自己的阴影一起裁掉。 -->
   <Style Selector="Border.toast">
     <Setter Property="Width" Value="380" />

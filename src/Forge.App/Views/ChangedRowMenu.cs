@@ -12,7 +12,7 @@ namespace Forge.App.Views;
 /// the uncommitted scope of a session that may write.
 /// </summary>
 /// <remarks>
-/// The first group is the row's own: <c>forge-app-ui/R8</c>. 「评审」 is not one of them - a plain click already opens the
+/// The first group is the row's own: 「评审」 is not one of them - a plain click already opens the
 /// changes document on the row, so a menu item with the same outcome would be a second name for the same gesture. What a click
 /// cannot do is open the file itself, or hand its path to something outside Forge.
 /// </remarks>

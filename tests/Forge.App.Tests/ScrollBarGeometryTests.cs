@@ -21,7 +21,6 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class ScrollBarGeometryTests
 {
-    // forge-app-tokens/R5
     [Fact]
     public Task The_bar_is_6_wide_in_both_states_and_expanding_only_darkens_the_thumb() => SharedUi.RunAsync(() =>
     {

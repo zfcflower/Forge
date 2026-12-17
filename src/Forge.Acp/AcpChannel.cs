@@ -21,7 +21,7 @@ public sealed record AcpSessionOptions
     public IReadOnlyDictionary<string, string?> Environment { get; init; } = new Dictionary<string, string?>(StringComparer.Ordinal);
 
     /// <summary>The provider's data directory: for <c>claude-acp</c> it is injected as the child's <c>CLAUDE_CONFIG_DIR</c>
-    /// (forge-acp R10); not part of the stored session identity.</summary>
+    /// not part of the stored session identity.</summary>
     public string? DataDirectory { get; init; }
 
     /// <summary>The ACP registry entry the provider was installed from, or null for a hand-filled command.</summary>
@@ -181,7 +181,7 @@ public sealed class AcpChannel : IAsyncDisposable
     /// <summary>
     /// Starts the agent and one fresh ACP session only, reads the <c>configOptions</c> it reports (the model list and the
     /// thinking steps of the current model) and closes the session again. This is what 「测试/刷新模型」 calls: no prompt is
-    /// sent and no model is probed one by one (forge-acp R8). The session id is not stored: a probe never becomes the
+    /// sent and no model is probed one by one. The session id is not stored: a probe never becomes the
     /// conversation a turn continues.
     /// </summary>
     public async Task<IReadOnlyList<AcpConfigOption>> ProbeAsync(CancellationToken cancellationToken)
@@ -226,7 +226,7 @@ public sealed class AcpChannel : IAsyncDisposable
             ThrowIfDisposed();
             Claim();
             // Every prompt has its own generation: a delivery an earlier prompt left in the queue (a refused start, an
-            // abandoned turn whose agent answered late) is never part of this turn's stream (forge-acp R3).
+            // abandoned turn whose agent answered late) is never part of this turn's stream.
             var generation = Interlocked.Increment(ref promptGeneration);
             while (deliveries.Reader.TryRead(out _))
             {
@@ -514,7 +514,7 @@ public sealed class AcpChannel : IAsyncDisposable
 
     /// <summary>
     /// The environment one agent child inherits: the provider's own variables plus the one per-agent quirk this project
-    /// carries (forge-acp R10). Only the Claude Code adapter reads <c>CLAUDE_CONFIG_DIR</c>, and only when the provider has a
+    /// carries. Only the Claude Code adapter reads <c>CLAUDE_CONFIG_DIR</c>, and only when the provider has a
     /// data directory; every other agent keeps its own default login/config root and is never told about the directory.
     /// </summary>
     internal static Dictionary<string, string?> ChildEnvironment(AcpSessionOptions options)
@@ -570,7 +570,7 @@ public sealed class AcpChannel : IAsyncDisposable
         if (stored is not null)
         {
             // A stored state that no longer matches (another directory, branch or agent build) or that the agent refused
-            // is void: it is dropped before the fresh session replaces it (forge-acp R4 / forge-core-storage R5).
+            // is void: it is dropped before the fresh session replaces it.
             await ForgetAsync(cancellationToken).ConfigureAwait(false);
         }
 
@@ -783,7 +783,7 @@ public sealed class AcpChannel : IAsyncDisposable
             }
         }
 
-        // Off means "do not send the option" (forge-core-providers / forge-acp R8): the agent keeps whatever level it has.
+        // Off means "do not send the option": the agent keeps whatever level it has.
         if (AcpThinking.ValueOf(model.Thinking) is { } thinking)
         {
             var now = AcpSessionConfig.Find(Volatile.Read(ref config), "thought_level");
@@ -1066,7 +1066,7 @@ public static class AcpPaths
 }
 
 /// <summary>
-/// The permission mapping of an ACP action, one implementation shared by the channel and the tests (forge-acp R6):
+/// The permission mapping of an ACP action, one implementation shared by the channel and the tests:
 /// side effects are <c>execute</c> → Execute and everything else (an unknown kind, <c>switch_mode</c>) → Write; the boundary
 /// reads an execution's command line with the shared shell-fragment rules and an edit's <c>locations</c>, and anything whose
 /// target cannot be read is outside; the option answered is one the agent itself offered, preferring <c>allow_once</c> and
@@ -1114,7 +1114,7 @@ public static class AcpPermissions
     /// <summary>
     /// Picks the option that answers a permission request: <c>allow_once</c> for yes, an option that rejects for no
     /// (preferring <c>reject_once</c>). An allow with no <c>allow_once</c> is cancelled instead - <c>allow_always</c> is
-    /// never answered, because the permission is decided call by call (forge-acp R6).
+    /// never answered, because the permission is decided call by call.
     /// </summary>
     public static string? SelectOption(JsonElement parameters, bool allow)
     {

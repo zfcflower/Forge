@@ -406,7 +406,7 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
     {
         // Every framework line is one fact marker on its own line: the payload the child wrote lives between the stream
         // headers and nowhere else, so the model can tell a command's own `$ ` line from the harness's echo of the command
-        // it was given (forge-io R14).
+        // it was given.
         var text = new StringBuilder(command.Length + result.Stdout.Length + result.Stderr.Length + 256);
         text.Append(HarnessMarkers.Fact("command: " + command)).Append('\n');
         text.Append(HarnessMarkers.Fact("mode: " + mode)).Append('\n');

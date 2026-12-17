@@ -20,13 +20,13 @@ internal sealed record AcpProbeResult(
     bool LoginRequired);
 
 /// <summary>
-/// The probe behind 「测试/刷新模型」 for an ACP provider (forge-app-settings R9): it starts the agent, creates one session,
+/// The probe behind 「测试/刷新模型」 for an ACP provider: it starts the agent, creates one session,
 /// reads its <c>configOptions</c>, closes it, and fills <see cref="AcpModelSurface"/> with the model list so the model picker
 /// and <c>ThinkingStepsFor</c> have a source. It never probes a model one by one.
 /// </summary>
 internal static class AcpProbe
 {
-    /// <summary>The oldest local <c>claude</c> CLI <c>claude-acp</c> accepts through <c>CLAUDE_CODE_EXECUTABLE</c> (forge-acp R10).</summary>
+    /// <summary>The oldest local <c>claude</c> CLI <c>claude-acp</c> accepts through <c>CLAUDE_CODE_EXECUTABLE</c>.</summary>
     public static readonly Version MinimumClaudeCodeVersion = new(2, 1, 327);
 
     /// <summary>The environment variable that points <c>claude-acp</c> at a local <c>claude</c> executable.</summary>
@@ -97,7 +97,7 @@ internal static class AcpProbe
 
     /// <summary>
     /// Checks a local <c>claude</c> named through <see cref="ClaudeExecutableVariable"/>: the adapter requires 2.1.327 or
-    /// newer, and an older build is refused with its version and the requirement in the message (forge-acp R10).
+    /// newer, and an older build is refused with its version and the requirement in the message.
     /// Returns null when the executable is acceptable (or its version cannot be read: the adapter's own error then stands).
     /// </summary>
     internal static async Task<string?> CheckClaudeExecutableAsync(string path, CancellationToken ct)

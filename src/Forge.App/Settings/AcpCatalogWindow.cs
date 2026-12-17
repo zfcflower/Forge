@@ -14,7 +14,7 @@ using ZLogger;
 namespace Forge.App.Settings;
 
 /// <summary>
-/// The ACP catalog dialog (forge-app-settings R6/R7/R9): the registry's agents with install/update and progress, a
+/// The ACP catalog dialog: the registry's agents with install/update and progress, a
 /// hand-filled command form, and 「测试/刷新模型」 for every ACP provider already connected. It owns its controls directly -
 /// the catalog is a list of actions, not a bound form - and every action goes through <see cref="ProviderServices"/> so
 /// the same installer, probe and save path the settings page uses runs here.

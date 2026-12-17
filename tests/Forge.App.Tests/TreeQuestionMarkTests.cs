@@ -21,7 +21,6 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class TreeQuestionMarkTests
 {
-    // forge-app-editor/R9
     [Fact]
     public Task The_row_of_the_session_that_asked_carries_the_question_mark() => SharedUi.RunAsync(async () =>
     {
@@ -54,7 +53,6 @@ public sealed class TreeQuestionMarkTests
         }
     });
 
-    // forge-app-editor/R9
     [Fact]
     public Task The_mark_is_drawn_before_the_name_in_the_brand_colour() => SharedUi.RunAsync(async () =>
     {

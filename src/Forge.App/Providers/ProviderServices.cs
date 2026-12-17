@@ -1,4 +1,4 @@
-﻿using Forge.Abstractions;
+using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.Core.Providers;
 
@@ -328,7 +328,7 @@ internal sealed class ProviderServices
 
     /// <summary>
     /// The ACP installer over this installation's data root (<c>acp/agents/&lt;id&gt;/&lt;version&gt;/&lt;platform&gt;</c>). It reuses
-    /// the same download/extract guards as the dependency installer (forge-app-settings R6); nothing is fetched until an
+    /// the same download/extract guards as the dependency installer; nothing is fetched until an
     /// install or a registry read asks it to.
     /// </summary>
     public AcpInstaller AcpInstaller => acpInstaller ??= new AcpInstaller(http, dataDirectory);
@@ -374,7 +374,7 @@ internal sealed class ProviderServices
     }
 
     /// <summary>
-    /// 「测试/刷新模型」 on one ACP provider (forge-app-settings R9): probes a fresh session, records what the agent's
+    /// 「测试/刷新模型」 on one ACP provider: probes a fresh session, records what the agent's
     /// <c>configOptions</c> listed into <see cref="AcpModelSurface"/> and saves the probed model list into the definition.
     /// Nothing is saved when the probe fails; the returned result carries the reason (and whether it looks like a sign-in
     /// problem, which the form turns into the agent's own login guidance).
@@ -409,7 +409,7 @@ internal sealed class ProviderServices
 
     /// <summary>
     /// Runs one probe session for a definition that need not be saved yet (the editor tests an ACP provider before saving);
-    /// the answer fills <see cref="AcpModelSurface"/> under <paramref name="providerId"/> and nothing is written (forge-app-settings R9).
+    /// the answer fills <see cref="AcpModelSurface"/> under <paramref name="providerId"/> and nothing is written.
     /// </summary>
     public Task<AcpProbeResult> ProbeAcpDefinitionAsync(string providerId, ProviderDefinition definition, CancellationToken cancellationToken = default)
     {

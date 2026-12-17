@@ -129,7 +129,6 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task Goto_definition_refuses_a_line_without_the_identifier_instead_of_asking_about_another_token()
     {
-        // forge-app-agents/R3
         Make("caller.cs", "class C\n{\n    void M() { var v = Compute(1); }\n}\n");
         using var server = new FakeLspServer();
         var (tools, _, pool) = await StartAsync(server);
@@ -207,7 +206,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task The_answer_budget_is_the_inline_budget_the_user_edits()
     {
-        // forge-app-agents/R6: the five tools read ToolOptions.ReadMaxChars - the one number the settings page edits
+        // the five tools read ToolOptions.ReadMaxChars - the one number the settings page edits
         // (chatArtifactSpillChars) and the loop spills at - instead of a constant of their own, and a cut answer says how many
         // were left out. A private cap would cut an answer the user had already paid for, and the two numbers would disagree
         // with nothing to notice.
@@ -246,7 +245,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task Find_references_reports_a_server_without_references_provider_instead_of_no_references()
     {
-        // forge-app-agents/R8: an undeclared capability comes back from the client as an empty list, and rendering that as
+        // an undeclared capability comes back from the client as an empty list, and rendering that as
         // "no references" states something false about the code. The answer must name the missing capability.
         Make("caller.cs", "class C\n{\n    void M() { Use(); }\n}\n");
         using var server = new FakeLspServer { WithoutCapabilities = ["referencesProvider"] };
@@ -270,7 +269,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task Goto_definition_reports_a_server_without_definition_provider_instead_of_no_definition()
     {
-        // forge-app-agents/R8: "no definition found" from a server that was never asked is the false statement this rule
+        // "no definition found" from a server that was never asked is the false statement this rule
         // forbids; the answer names what the server does not implement.
         Make("caller.cs", "class C\n{\n    void M() { Compute(1); }\n}\n");
         using var server = new FakeLspServer { WithoutCapabilities = ["definitionProvider"] };
@@ -294,7 +293,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task File_outline_reports_a_server_without_document_symbol_provider_instead_of_no_symbols()
     {
-        // forge-app-agents/R8: an outline of "no symbols" is a claim about the file; a server without
+        // an outline of "no symbols" is a claim about the file; a server without
         // textDocument/documentSymbol never made one.
         Make("shape.cs", "class C { }\n");
         using var server = new FakeLspServer { WithoutCapabilities = ["documentSymbolProvider"] };
@@ -318,7 +317,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task Hover_reports_a_server_without_hover_provider_instead_of_no_hover_information()
     {
-        // forge-app-agents/R8: the fourth document tool. "no hover information" from a server that never declared
+        // the fourth document tool. "no hover information" from a server that never declared
         // hoverProvider reads as "this symbol has no signature", which is the same false statement about the code.
         Make("caller.cs", "class C\n{\n    void M() { Compute(1); }\n}\n");
         using var server = new FakeLspServer { WithoutCapabilities = ["hoverProvider"] };
@@ -341,7 +340,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task Find_symbol_with_an_explicit_language_asks_that_languages_server()
     {
-        // forge-app-agents/R9: one language answers per call, and `language` is what picks it. Both servers are real fakes, so
+        // one language answers per call, and `language` is what picks it. Both servers are real fakes, so
         // the assertion is about which process received the request, not about the answer's wording.
         using var csharp = new FakeLspServer();
         using var typeScript = new FakeLspServer
@@ -368,7 +367,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task Find_symbol_defaults_to_the_first_language_id_that_has_a_server()
     {
-        // forge-app-agents/R9: the omitted `language` picks the smallest id among the languages with a server - an ordering
+        // the omitted `language` picks the smallest id among the languages with a server - an ordering
         // fact, not whatever order the registry's dictionary happened to enumerate in. `bash` is configured last but sorts
         // before `csharp`, so an implementation that skipped the ordering would ask csharp and fail this test.
         using var csharp = new FakeLspServer();
@@ -413,7 +412,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task Find_symbol_without_a_language_falls_through_to_the_next_server_that_starts()
     {
-        // forge-app-agents/R9: which executables this machine has is not something the caller can know, so the default walks
+        // which executables this machine has is not something the caller can know, so the default walks
         // the candidates in id order instead of stopping at the first one that is merely configured. On a machine that only
         // has the TypeScript server installed, answering "the C# server did not start" would hide the server that would have
         // answered the question.
@@ -462,7 +461,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task Find_symbol_reads_a_blank_language_as_not_given()
     {
-        // forge-io/R4, and forge-app-agents/R9: a model that fills an unused optional string with "" or "   " is saying
+        // and: a model that fills an unused optional string with "" or "   " is saying
         // nothing. OptionalString only answers null for an absent key or JSON null, so a blank must take the same default
         // path as an omitted property instead of the argument error - otherwise the one mistake this repo already ruled on
         // turns the call into an error that names ids the model never meant to pass.
@@ -502,7 +501,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task Find_symbol_trims_the_language_id_the_way_it_trims_the_query()
     {
-        // forge-app-agents/R9: a value the model padded with whitespace names the same language. Comparing it untrimmed would
+        // a value the model padded with whitespace names the same language. Comparing it untrimmed would
         // answer "not a language with a server" for an id that is right there - an error about formatting, not about the
         // workspace.
         using var csharp = new FakeLspServer();
@@ -529,7 +528,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task Find_symbol_with_an_unknown_language_is_an_argument_error_listing_the_ids_that_have_a_server()
     {
-        // forge-app-agents/R9: the error is how the model learns the values the property takes, so it lists them.
+        // the error is how the model learns the values the property takes, so it lists them.
         using var csharp = new FakeLspServer();
         using var typeScript = new FakeLspServer();
         var (tools, pool) = await StartTwoLanguagesAsync(csharp, typeScript);
@@ -552,7 +551,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task Find_symbol_names_the_language_that_answered_when_the_workspace_has_several_servers()
     {
-        // forge-app-agents/R9: with more than one server in the workspace, a result the model cannot attribute reads as the
+        // with more than one server in the workspace, a result the model cannot attribute reads as the
         // workspace's answer; the trailing fact says whose it is. The single-server case asserts the opposite in
         // Find_symbol_reports_the_container_and_keeps_the_full_first_answer, whose exact content has no such line.
         using var csharp = new FakeLspServer
@@ -581,7 +580,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task Find_symbol_names_the_missing_capability_and_offers_the_other_languages()
     {
-        // forge-app-agents/R8/R9: a server that never declared workspace/symbol has not looked for anything, so the answer
+        // a server that never declared workspace/symbol has not looked for anything, so the answer
         // says so and points at the servers that might - passing `language` is the only way to ask them.
         using var csharp = new FakeLspServer { WithoutCapabilities = ["workspaceSymbolProvider"] };
         using var typeScript = new FakeLspServer();
@@ -604,7 +603,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task Find_symbol_an_empty_answer_names_the_server_that_gave_it_and_the_ones_left_to_ask()
     {
-        // forge-app-agents/R9: silence from one server is not silence from the workspace, and the grep fallback stays.
+        // silence from one server is not silence from the workspace, and the grep fallback stays.
         using var csharp = new FakeLspServer();
         using var typeScript = new FakeLspServer();
         var (tools, pool) = await StartTwoLanguagesAsync(csharp, typeScript);
@@ -687,7 +686,6 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         Assert.Equal("the language server did not answer for 'Bar': Cannot resolve symbol at line 12", generic.Content);
     }
 
-    // forge-app-agents/R9
     [Fact]
     public async Task Find_symbol_prefers_active_session_or_workspace_manifest_before_id_order()
     {
@@ -809,7 +807,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task No_tool_description_promises_find_symbol_a_workspace_wide_search()
     {
-        // forge-app-agents/R9: find_symbol asks one language server, so file_outline's and goto_definition's pointers at it
+        // find_symbol asks one language server, so file_outline's and goto_definition's pointers at it
         // ("for a name across the workspace", "searches by name across the workspace") sent the model to a tool that answers
         // for another language with an empty list it would read as "no such symbol".
         using var server = new FakeLspServer();
@@ -847,7 +845,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task Find_references_orders_by_line_number_not_by_the_rendered_text()
     {
-        // forge-app-agents/R7: the server returns references in its own order, and a lexical sort of the rendered
+        // the server returns references in its own order, and a lexical sort of the rendered
         // "path:line:col" puts line 10 before line 2. References are ordered by path, then by line and column numerically.
         var file = Make("caller.cs", "class C\n{\n    void M() { Use(); Use(); }\n}\n");
         var uri = LspUri.FromPath(file);
@@ -935,7 +933,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task An_optional_column_picks_the_second_occurrence_of_a_name_on_one_line()
     {
-        // forge-app-agents/R3: `x = x + 1` is the case the first-occurrence rule cannot answer, and the column is what the
+        // `x = x + 1` is the case the first-occurrence rule cannot answer, and the column is what the
         // caller adds to say "the second one".
         Make("caller.cs", "class C\n{\n    void M() { this.Value = Value; }\n}\n");
         using var server = new FakeLspServer
@@ -986,7 +984,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task A_document_left_open_by_an_earlier_call_is_refreshed_when_the_file_changed()
     {
-        // forge-app-agents/R2: a document the session already holds carries the text it was opened with. Reusing it without
+        // a document the session already holds carries the text it was opened with. Reusing it without
         // comparing would answer about text the file no longer contains - the staleness this family cuts at the root.
         // The outline call leaves nothing behind (it closes what it opened), so the second call is given a hand-made document
         // for the same path: the state an editor tab leaves in the session.
@@ -1044,7 +1042,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task A_query_opens_the_document_it_asks_about_and_closes_it_again()
     {
-        // forge-app-agents/R2: a server only answers for documents it was told about, so the tool opens the file, asks, and
+        // a server only answers for documents it was told about, so the tool opens the file, asks, and
         // closes the one it opened. Leaving it open would pin a second copy of a file the editor may also hold, and skipping
         // the open makes the whole family answer "no symbols" on a workspace whose server has indexed nothing yet.
         Make("shape.cs", "class C { }\n");
@@ -1075,7 +1073,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public void Every_built_in_kind_holds_the_five_tools()
     {
-        // forge-app-agents/R4: a kind whose whitelist omits one of them silently loses it, and the loss is invisible - the
+        // a kind whose whitelist omits one of them silently loses it, and the loss is invisible - the
         // model simply never sees the tool.
         foreach (var kind in Forge.Core.Prompts.BuiltInAgents.All)
         {
@@ -1088,7 +1086,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public void The_five_tools_are_switchable_in_the_tools_page()
     {
-        // forge-app-agents/R5: listed in the catalog and not in `Required`, so a stored switch takes effect. A tool the user
+        // listed in the catalog and not in `Required`, so a stored switch takes effect. A tool the user
         // cannot switch off is one the settings page shows a toggle for that does nothing.
         Assert.All(CodeToolNames.All, name => Assert.True(ToolCatalog.CanDisable(name), name));
     }
@@ -1096,7 +1094,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task A_language_table_without_a_server_gets_no_such_tool()
     {
-        // The conditional registration (forge-app-agents/R1): languages.json can disable every language with a server, and five
+        // The conditional registration: languages.json can disable every language with a server, and five
         // tools that could only report that would cost prefix bytes for nothing.
         var home = TempDirectories.Create("forge-code-intel-home-");
         try

@@ -9,10 +9,8 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The rules <c>src/Forge.Workspace/SPEC.md</c> states, held to: each case carries the <c>forge-workspace/R{n}</c> name of
-/// the rule it protects, which is what the spec's own traceability case links a rule to its test by. They assert what a
-/// caller can observe — the commit a push published, the text a refusal prints, the integer a column stores — not how the
-/// class is written.<para>
+/// Each case names the rule it protects and asserts what a caller can observe — the commit a push published, the text a
+/// refusal prints, the integer a column stores — not how the class is written.<para>
 /// They run alone (the collection is not parallelised) because one of them sets <c>GIT_DIR</c> in this process to prove a
 /// child git does not inherit it; in parallel that variable would redirect another class's git, too.
 /// </para>
@@ -35,12 +33,11 @@ public sealed class WorkspaceRuleGitTests : IDisposable
     public void Dispose() => WorkspaceRuleGit.DeleteTree(root);
 
     /// <summary>
-    /// forge-workspace R1 「Git 走系统 git 命令行」: arguments reach git as separate values (a path with a space, and a path
+    ///  「Git 走系统 git 命令行」: arguments reach git as separate values (a path with a space, and a path
     /// that starts with <c>-</c>, are each one pathspec rather than two tokens or an option), a revision that git would read
     /// as an option is refused before git runs, and the repository-location variables of this process do not decide which
     /// repository a child git reads.
     /// </summary>
-    // forge-workspace/R1
     [Fact]
     public async Task Git_arguments_are_separate_values_and_the_parent_repository_variables_are_dropped()
     {
@@ -85,11 +82,10 @@ public sealed class WorkspaceRuleGitTests : IDisposable
     }
 
     /// <summary>
-    /// forge-workspace R2 「远程操作失败不抛、推送永不裸 <c>--force</c>」: a rewrite of the remote branch needs a lease read
+    ///  「远程操作失败不抛、推送永不裸 <c>--force</c>」: a rewrite of the remote branch needs a lease read
     /// fresh from that remote, so a plain push of a non-fast-forward and a push holding a stale lease are both refused and
     /// leave the remote where it was; a missing remote is a result, not an exception; only cancellation throws.
     /// </summary>
-    // forge-workspace/R2
     [Fact]
     public async Task Pushing_rewrites_the_remote_only_under_a_fresh_lease_and_remote_failures_are_results()
     {
@@ -153,11 +149,10 @@ public sealed class WorkspaceRuleGitTests : IDisposable
     }
 
     /// <summary>
-    /// forge-workspace R3 「捕获字节级且诚实」: an output cut off at the capture limit is never handed back as the whole
+    ///  「捕获字节级且诚实」: an output cut off at the capture limit is never handed back as the whole
     /// structured answer — the typed read throws <see cref="GitOutputTruncatedException"/>, while the raw call reports that
     /// its text is only a prefix.
     /// </summary>
-    // forge-workspace/R3
     [Fact]
     public async Task A_structured_read_past_the_capture_limit_throws_instead_of_returning_the_cut_text()
     {
@@ -224,11 +219,10 @@ public sealed class WorkspaceRuleWorktreeTests : IDisposable
     private WorktreeManager Manager => new(git, new WorktreeOptions { RootDirectory = Path.Combine(root, "worktrees") });
 
     /// <summary>
-    /// forge-workspace R5 「Worktree 安全」: without force the removal is refused, in the rule's own words, when the worktree
+    ///  「Worktree 安全」: without force the removal is refused, in the rule's own words, when the worktree
     /// holds an uncommitted change, a commit that is not merged, a detached commit no ref contains, or when there is no base
     /// to judge the merge by — and the worktree is still there afterwards.
     /// </summary>
-    // forge-workspace/R5
     [Theory]
     [InlineData("uncommitted")]
     [InlineData("unmerged")]
@@ -284,11 +278,10 @@ public sealed class WorkspaceRuleWorktreeTests : IDisposable
     }
 
     /// <summary>
-    /// forge-workspace R5 「Worktree 安全」: a name, a directory or a worktree that already exists is stepped over or
+    ///  「Worktree 安全」: a name, a directory or a worktree that already exists is stepped over or
     /// reported, never deleted; and the rollback of a failed creation deletes only the branch that <c>worktree add -b</c>
     /// created, only while it still sits at the commit it was created at, and only with <c>branch -d</c>.
     /// </summary>
-    // forge-workspace/R5
     [Fact]
     public async Task Creating_never_deletes_what_exists_and_the_rollback_only_uses_branch_d()
     {
@@ -353,11 +346,10 @@ public sealed class WorkspaceRuleReviewTests : IDisposable
     public void Dispose() => WorkspaceRuleGit.DeleteTree(root);
 
     /// <summary>
-    /// forge-workspace R12 「<c>reviews.db</c> 的 <c>outcome</c> 整数只在末尾追加新值」: each outcome keeps the integer it was
+    ///  「<c>reviews.db</c> 的 <c>outcome</c> 整数只在末尾追加新值」: each outcome keeps the integer it was
     /// written with, and <c>review_conclusions.outcome</c> stores exactly that — so a new outcome added after these five
     /// takes the next number instead of shifting one of them.
     /// </summary>
-    // forge-workspace/R12
     [Fact]
     public async Task The_outcome_column_only_gains_values_at_the_end()
     {

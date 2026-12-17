@@ -30,7 +30,7 @@ public sealed class ForgeLogTests
 
     /// <summary>
     /// A task nobody awaited fails long after its owner is gone, so the line is the whole record: the exception itself is what
-    /// names the faulted code, and its type name alone names nothing a reader could open. (forge-app-settings/R5)
+    /// names the faulted code, and its type name alone names nothing a reader could open.
     /// </summary>
     [Fact]
     public void An_unobserved_task_exception_is_recorded_with_its_own_exception()

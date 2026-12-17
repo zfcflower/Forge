@@ -24,7 +24,7 @@ internal sealed class OutsideDirectoryGrants
     {
         // A provider-owned call is another agent's own tool call, and the places it names do not bound what it does: one
         // command can write anywhere it likes. A directory allowed here would then answer every later action in it without a
-        // card, so these cards keep asking and never hand out a grant (forge-acp R6).
+        // card, so these cards keep asking and never hand out a grant.
         if (request.Source == ToolCallSource.ProviderOwned)
         {
             return null;

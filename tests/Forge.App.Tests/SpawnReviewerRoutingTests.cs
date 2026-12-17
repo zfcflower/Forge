@@ -10,10 +10,10 @@ namespace Forge.App.Tests;
 /// <summary>
 /// The Reviewer kind of <c>spawn_agent</c> is the review pipeline's only entry: it runs the same <see cref="ReviewRunner"/> a
 /// person's review runs, so its verdict is parsed, its conclusion recorded and its report
-/// shaped — never a bare read-only child whose empty text would report as a completed run (forge-core-sessions/R8). A host
+/// shaped — never a bare read-only child whose empty text would report as a completed run. A host
 /// without the pipeline refuses the kind instead of starting it bare, and a child of any kind that ends with no text is a
-/// failure the receipt names, not a completion with an empty report (forge-core-loop/R14). The shared construction path
-/// for a review of the session's current work lives in the runner (forge-core-sessions/R8).
+/// failure the receipt names, not a completion with an empty report. The shared construction path
+/// for a review of the session's current work lives in the runner.
 /// </summary>
 public sealed class SpawnReviewerRoutingTests
 {

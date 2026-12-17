@@ -22,7 +22,7 @@ internal enum WindowFrame
 }
 
 /// <summary>
-/// The frame every independent window wears (see src/Forge.App/SPEC.md, 「独立窗口」): a 40 px
+/// The frame every independent window wears: a 40 px
 /// header (title, optional subtitle and tool cluster, the caption buttons), an optional sidebar, a card-coloured body, and
 /// an optional footer band. The shell owns the chrome — the colours, the paddings, the scroll gutter, the drag rule and the
 /// window buttons — so a window's XAML only fills slots and a new window cannot pick its own numbers.

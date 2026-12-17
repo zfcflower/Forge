@@ -114,7 +114,7 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Equal("[--- result ---]\ncut at 32000", result.Content);
     }
 
-    // forge-script-runtime/R9: tool names are exposed as the read-only property `Tools.Names` (ordinal-sorted, excluding
+    // tool names are exposed as the read-only property `Tools.Names` (ordinal-sorted, excluding
     // `run_code`), and JSON parsing lives at top level as `ScriptGlobals.ParseJson` / `ParseJson<T>` (usable both at
     // top level and inside lifted script types).
     [Fact]
@@ -139,7 +139,6 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Equal("[--- result ---]\nalpha,zeta|1|2|3|9", result.Content);
     }
 
-    // forge-script-runtime/R6
     [Fact]
     public async Task Built_in_calls_reach_the_host_with_the_tools_own_argument_names()
     {
@@ -184,7 +183,7 @@ public sealed class ScriptBuiltInCallsTests
             host.Calls);
     }
 
-    // forge-script-runtime/R6/R9: the description names the one call verb and the request-type rule the model derives
+    // the description names the one call verb and the request-type rule the model derives
     // every built-in from — there is no per-helper method list anymore.
     [Fact]
     public void The_run_code_description_names_the_call_verb_and_the_request_naming_rule()
@@ -228,7 +227,7 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Contains("ReadRequest(\"a.cs\", offset: 1, limit: 50)", text, StringComparison.Ordinal);
         Assert.Contains("(await Tools.CallAsync(...)).ValueOrThrow()", text, StringComparison.Ordinal);
         Assert.Contains("Tools.CallAsync(\"name\", new { arg = 1 })", text, StringComparison.Ordinal);
-        // forge-script-runtime/R6: an MCP or plugin schema may use snake_case, so the description must not promise camelCase -
+        // an MCP or plugin schema may use snake_case, so the description must not promise camelCase -
         // it sends the model to the schema itself, which is the only source that is right for every tool.
         Assert.DoesNotContain("(camelCase)", text, StringComparison.Ordinal);
         Assert.Contains("never assume a casing", text, StringComparison.Ordinal);
@@ -240,7 +239,7 @@ public sealed class ScriptBuiltInCallsTests
         Assert.True(asyncAt >= 0 && syncAt > asyncAt, "Async surface must precede Sync helpers.");
     }
 
-    // forge-script-runtime/R6: one vocabulary in the same order, and one naming rule the description relies on:
+    // one vocabulary in the same order, and one naming rule the description relies on:
     // every built-in's request type is PascalCase(tool name) + "Request" and takes the schema's property names verbatim.
     [Fact]
     public async Task Every_typed_request_is_named_and_parameterised_after_its_tools_schema()
@@ -314,7 +313,6 @@ public sealed class ScriptBuiltInCallsTests
             string.Concat(snake.Split('_').Select(static part => char.ToUpperInvariant(part[0]) + part[1..]));
     }
 
-    // forge-script-runtime/R8
     [Fact]
     public async Task Typed_requests_compile_without_generic_args_and_serialize_exact_schema_arguments()
     {
@@ -353,7 +351,6 @@ public sealed class ScriptBuiltInCallsTests
             host.Calls);
     }
 
-    // forge-script-runtime/R8
     [Fact]
     public async Task Typed_request_validation_and_undeclared_tool_fail_without_calling_host()
     {
@@ -387,7 +384,6 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Contains("False|Tool 'read' is not available to this agent. Available here: echo.", result.Content, StringComparison.Ordinal);
     }
 
-    // forge-script-runtime/R8
     [Fact]
     public async Task Tools_WhenAll_and_dynamic_CallAsync_preserve_surviving_results_on_partial_failure()
     {
@@ -406,7 +402,7 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Equal("[--- result ---]\nTrue:read ok|False:file missing|False:True", result.Content);
     }
 
-    // forge-script-runtime/R8: both WhenAll overloads take the ValueTask<ToolResult> a CallAsync leaves behind, for
+    // both WhenAll overloads take the ValueTask<ToolResult> a CallAsync leaves behind, for
     // positional arguments and for a LINQ projection alike.
     [Fact]
     public async Task Tools_WhenAll_accepts_typed_calls_by_value_and_by_enumeration()
@@ -436,7 +432,6 @@ public sealed class ScriptBuiltInCallsTests
         }
     }
 
-    // forge-script-runtime/R8
     [Fact]
     public async Task Typed_call_validation_and_sync_fast_path_allocate_zero_bytes_after_warmup()
     {
@@ -490,7 +485,6 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Equal(202, host.Calls);
     }
 
-    // forge-script-runtime/R7, forge-script-runtime/R8
     [Fact]
     public async Task Log_of_typed_call_result_names_its_numbered_call()
     {
@@ -507,7 +501,7 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Equal("[--- result ---]\nok\n\n[--- log 1 · call #1: read src/a.cs ---]\nanswer 1", result.Content);
     }
 
-    // forge-script-runtime/R7/R9: a failed result names its numbered call too (the CallNumber path, not the value text),
+    // a failed result names its numbered call too (the CallNumber path, not the value text),
     // and the boxed Log overload prints the same block as Log(in ToolResult).
     [Fact]
     public async Task Log_of_a_failed_result_names_its_call_and_matches_the_boxed_path()
@@ -531,7 +525,7 @@ public sealed class ScriptBuiltInCallsTests
             result.Content);
     }
 
-    // forge-script-runtime/R9: a default ToolResult is still a complete failure line, and an explicit ToolResult in a
+    // a default ToolResult is still a complete failure line, and an explicit ToolResult in a
     // script binds to the script-facing type despite Forge.Plugin.Sdk carrying a type of the same name.
     [Fact]
     public async Task Default_ToolResult_and_explicit_tool_result_type_work_in_a_script()
@@ -570,7 +564,7 @@ public sealed class ScriptBuiltInCallsTests
             result.Content);
     }
 
-    // forge-script-runtime/R6: a model that reached for a harness tool inside a script was using the tool it wanted in the
+    // a model that reached for a harness tool inside a script was using the tool it wanted in the
     // wrong place, not making a typo, and the bare "Unknown tool" cost a real session six turns. Both refusal sites - CallAsync
     // and Describe - have to name that, so the script re-sent for the right reason is one the model already knows.
     [Fact]
@@ -641,7 +635,6 @@ public sealed class ScriptBuiltInCallsTests
     /// A script's log is part of its result and is bounded only by the result's own transport bound: a log cut far below it
     /// is text the model can never read back, so it re-runs the same search in smaller pieces - one wasted request per cut.
     /// </summary>
-    // forge-script-runtime/R5
     [Fact]
     public async Task A_long_log_reaches_the_result_whole()
     {
@@ -665,7 +658,6 @@ public sealed class ScriptBuiltInCallsTests
     /// One bound for the value and the log together. They used to get one each, twice the transport bound, and the proxy's
     /// guard then cut the log off the tail - so the reader lost both the answer and what the script said about it.
     /// </summary>
-    // forge-script-runtime/R5
     [Fact]
     public async Task A_value_and_a_log_share_one_transport_bound()
     {
@@ -698,7 +690,6 @@ public sealed class ScriptBuiltInCallsTests
     /// results stay apart; a value that is no longer that exact text (or was never a tool result) falls back to the argument as
     /// the script wrote it, which is the only other fact there is.
     /// </summary>
-    // forge-script-runtime/R7
     [Fact]
     public async Task A_logged_tool_result_names_its_call_and_anything_else_names_the_expression()
     {
@@ -727,7 +718,6 @@ public sealed class ScriptBuiltInCallsTests
     /// A header stays one line whatever the argument looked like in the source: newlines and runs of spaces fold to one space
     /// and a long expression is cut, because a header names a block and must not become a second copy of the script.
     /// </summary>
-    // forge-script-runtime/R7
     [Fact]
     public async Task A_block_header_folds_and_cuts_the_expression_it_names()
     {
@@ -771,7 +761,6 @@ public sealed class ScriptBuiltInCallsTests
         Assert.DoesNotContain("ForgeScriptEntry.Run(", result.Content, StringComparison.Ordinal);
     }
 
-    // forge-scripting/R6
     [Fact]
     public async Task Trailing_statement_expression_compiles_with_replaced_syntax_tree_after_warmup()
     {
@@ -798,7 +787,6 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Equal("[--- log 1 · expression: \"side-effect\" ---]\nside-effect", voidResult.Content);
     }
 
-    // forge-script-runtime/R6
     [Fact]
     public async Task Tools_CallAsync_with_JsonElement_survives_disposing_its_JsonDocument_while_queued_on_concurrency_limit()
     {
@@ -856,7 +844,6 @@ public sealed class ScriptBuiltInCallsTests
     /// item limit of its own, so without the cap <c>Log(Ticks())</c> would enumerate until the run's budget killed it, and a
     /// long projection would be materialized to be then cut to the log's character bound.
     /// </summary>
-    // forge-script-runtime/R7
     [Fact]
     public async Task A_logged_sequence_is_read_up_to_the_item_cap_and_says_so()
     {
@@ -902,7 +889,6 @@ public sealed class ScriptBuiltInCallsTests
 
     /// <summary>The cap bounds sequences, not the shapes a sequence-like value must keep: a dictionary stays an object and a
     /// JSON value keeps its serialized text, because bounding those would change what the block says the value was.</summary>
-    // forge-script-runtime/R7
     [Fact]
     public async Task A_logged_dictionary_keeps_its_serialized_shape_under_the_cap()
     {

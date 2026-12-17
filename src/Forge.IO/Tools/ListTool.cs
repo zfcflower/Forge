@@ -90,7 +90,7 @@ public sealed class ListTool : ToolBase
 
         var lines = new List<string>(entries.Count + 2);
         // An ignored entry is listed like any other line: the note that it is ignored rides one fact line at the end,
-        // because a suffix glued to a path is harness text inside the payload (forge-io R14).
+        // because a suffix glued to a path is harness text inside the payload.
         var ignoredNames = new List<string>(2);
         foreach (var (entry, ignored) in entries)
         {
@@ -167,7 +167,7 @@ public sealed class ListTool : ToolBase
 
     /// <summary>
     /// The one line that says which listed entries the project ignores, never a suffix glued to a path: at most ten names,
-    /// then a count, so a tree with two hundred ignored directories still costs one line (forge-io R14).
+    /// then a count, so a tree with two hundred ignored directories still costs one line.
     /// </summary>
     private static string IgnoredFact(List<string> names)
     {

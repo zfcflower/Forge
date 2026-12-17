@@ -3,7 +3,7 @@
         xmlns:controls="using:Forge.App.Workbench.Controls"
         xmlns:loc="using:Forge.App.Localization">
 
-  <!-- 独立窗口与浮层的唯一骨架（见 src/Forge.App/SPEC.md「独立窗口与浮层」）。窗口只填槽位：标题、动作簇、边栏、
+  <!-- 独立窗口与浮层的唯一骨架。窗口只填槽位：标题、动作簇、边栏、
        正文、页脚。颜色、内边距、滚动条留白、拖动规则、窗口三键都在这里，视图里不再出现这些数字。 -->
 
   <Styles.Resources>

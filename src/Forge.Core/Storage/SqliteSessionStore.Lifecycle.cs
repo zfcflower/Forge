@@ -551,7 +551,7 @@ public sealed partial class SqliteSessionStore
                     await demote.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
                 }
 
-                // The demoted row is archived: its ACP continuation ends with it (forge-acp R4 / forge-core-storage R5).
+                // The demoted row is archived: its ACP continuation ends with it.
                 await InvalidateProviderSessionAsync(connection, transaction, parentId).ConfigureAwait(false);
 
                 await using (var adopt = Command(
@@ -608,7 +608,7 @@ public sealed partial class SqliteSessionStore
             changed = await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
-        // A deleted tree's ACP continuations end with it (forge-acp R4 / forge-core-storage R5).
+        // A deleted tree's ACP continuations end with it.
         await InvalidateProviderSessionsAsync(
             connection,
             transaction,
@@ -720,7 +720,7 @@ public sealed partial class SqliteSessionStore
             {
                 var changed = await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
                 // Archiving or restoring a session ends its ACP agent conversation: the next turn starts a fresh agent session
-                // (forge-acp R4 / forge-core-storage R5). A status that did not change on a missing row writes nothing.
+                // A status that did not change on a missing row writes nothing.
                 await InvalidateProviderSessionAsync(connection, transaction, sessionId).ConfigureAwait(false);
                 return changed;
             }
@@ -747,7 +747,7 @@ public sealed partial class SqliteSessionStore
     {
         var prior = "id FROM sessions WHERE occupancy_key = $key AND parent_session_id IS NULL AND id <> $root AND status IN ('Archived', 'Deleted')";
 
-        // Every demoted prior root is archived: its ACP continuation ends with it (forge-acp R4 / forge-core-storage R5).
+        // Every demoted prior root is archived: its ACP continuation ends with it.
         await InvalidateProviderSessionsAsync(
             connection,
             transaction,
@@ -828,7 +828,7 @@ public sealed partial class SqliteSessionStore
                 }
             }
 
-            // The archived session's ACP continuation goes with it (forge-acp R4 / forge-core-storage R5).
+            // The archived session's ACP continuation goes with it.
             await InvalidateProviderSessionAsync(connection, transaction, oldSessionId).ConfigureAwait(false);
 
             SessionInfo taker;
@@ -1074,7 +1074,7 @@ public sealed partial class SqliteSessionStore
                 }
             }
 
-            // The demoted root is archived: its ACP continuation ends with it (forge-acp R4 / forge-core-storage R5).
+            // The demoted root is archived: its ACP continuation ends with it.
             await InvalidateProviderSessionAsync(connection, transaction, rootSessionId).ConfigureAwait(false);
 
             // 2. Promote the successor: no parent, no child driver; its status is already Active.
@@ -1291,7 +1291,7 @@ public sealed partial class SqliteSessionStore
         protected override async ValueTask<int> ExecuteAsync(SqliteConnection connection, SqliteTransaction transaction, SeqAllocator sequences)
         {
             // A branch rename is a different branch: the ACP continuations of the sessions it renames are invalidated with
-            // it (forge-acp R4 / forge-core-storage R5). The old branch is invalidated before its rows move, so
+            // it. The old branch is invalidated before its rows move, so
             // continuations of other branches in the same worktree keep theirs.
             await InvalidateBranchProviderSessionsAsync(connection, transaction, projectId, key, oldBranch).ConfigureAwait(false);
 

@@ -200,7 +200,7 @@ public sealed class ReadTool : ToolBase
 
         var more = shown < lines.Length || window.Truncated;
         // The cap rides the pointer and never gains a line of its own: this answer is the file's own text, so nothing else may
-        // be added to it (forge-io R14). A capped limit the file never reached cut nothing, and then there is nothing to say.
+        // be added to it. A capped limit the file never reached cut nothing, and then there is nothing to say.
         if (cutLine > 0)
         {
             text.Append('\n').Append('\n').Append(HarnessMarkers.FactJoin(

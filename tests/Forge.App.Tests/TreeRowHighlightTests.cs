@@ -49,7 +49,6 @@ public sealed class TreeRowHighlightTests
     /// strong step is what keeps a picked row distinguishable from a plain selection, so this pins the strong step, not just
     /// "a colour".
     /// </summary>
-    // forge-app-tokens/R1
     [Fact]
     public Task A_row_that_is_both_open_and_picked_paints_the_strong_step() => SharedUi.RunAsync(() =>
     {

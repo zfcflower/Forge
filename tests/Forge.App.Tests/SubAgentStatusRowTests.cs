@@ -16,12 +16,11 @@ namespace Forge.App.Tests;
 /// A sub-agent panel's numbers live in the status row at the panel's own foot: the round's own model line on the left, the
 /// cache lifetime, the usage summary and the context gauge on the right. The breadcrumb above keeps only the account window, and
 /// the composer strip keeps all of them — one control with a <c>Reads</c> scope instead of three copies of the markup that drift
-/// apart. The row itself is the panel's band, not a card floating over the transcript (forge-app-sessions/R10).
+/// apart. The row itself is the panel's band, not a card floating over the transcript.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class SubAgentStatusRowTests
 {
-    // forge-app-sessions/R10
     [Fact]
     public Task Each_host_shows_exactly_the_readings_it_asks_for() => SharedUi.RunAsync(() =>
     {
@@ -43,7 +42,6 @@ public sealed class SubAgentStatusRowTests
     /// The status row's left half names the round it describes: its model, then its clock. It is the line that used to sit above
     /// the round's task bubble, so it has to appear with the round, keep moving while the round runs, and freeze once it ended.
     /// </summary>
-    // forge-app-sessions/R10
     [Fact]
     public Task The_status_row_names_the_model_of_the_round_it_belongs_to() => SharedUi.RunAsync(() =>
     {
@@ -85,7 +83,6 @@ public sealed class SubAgentStatusRowTests
     /// one hairline (on the top edge, because the body is above it), full width, and the model line and the readings sit on the
     /// row itself. A nested rounded surface is exactly what the floating pill was, so there may be none.
     /// </summary>
-    // forge-app-sessions/R10
     [Fact]
     public Task The_status_row_is_the_panels_foot_band_and_holds_its_readings_directly() => SharedUi.RunAsync(() =>
     {

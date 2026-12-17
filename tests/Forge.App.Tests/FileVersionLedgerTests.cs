@@ -68,7 +68,6 @@ public sealed class FileVersionLedgerTests : IDisposable
         Assert.Equal("second version", File.ReadAllText(Path.Combine(workspace, "new.txt")));
     }
 
-    // forge-io/R6
     [Fact]
     public async Task Write_refuses_an_existing_file_not_read_by_this_agent_without_changing_it()
     {
@@ -96,7 +95,6 @@ public sealed class FileVersionLedgerTests : IDisposable
         Assert.Equal("after", File.ReadAllText(path));
     }
 
-    // forge-io/R6
     [Fact]
     public async Task Write_refuses_a_file_changed_after_read_and_preserves_the_external_content()
     {
@@ -112,7 +110,6 @@ public sealed class FileVersionLedgerTests : IDisposable
         Assert.Equal("external content with a different length", File.ReadAllText(path));
     }
 
-    // forge-io/R6
     [Fact]
     public async Task A_partial_read_does_not_authorise_a_whole_file_overwrite_and_names_the_lines_it_did_not_read()
     {
@@ -134,7 +131,6 @@ public sealed class FileVersionLedgerTests : IDisposable
         Assert.Equal("first\nsecond\nthird\n", File.ReadAllText(path));
     }
 
-    // forge-io/R6
     [Fact]
     public async Task A_read_whose_answer_was_cut_short_does_not_authorise_a_whole_file_overwrite()
     {
@@ -157,7 +153,6 @@ public sealed class FileVersionLedgerTests : IDisposable
         Assert.Equal(content, File.ReadAllText(path));
     }
 
-    // forge-io/R6
     [Fact]
     public async Task A_line_cut_inside_itself_is_a_whole_read_only_once_the_column_continues_it()
     {
@@ -202,7 +197,6 @@ public sealed class FileVersionLedgerTests : IDisposable
         return int.Parse(answer[start..end], CultureInfo.InvariantCulture);
     }
 
-    // forge-io/R6
     [Fact]
     public async Task A_column_no_answer_named_does_not_authorise_a_whole_file_overwrite()
     {
@@ -225,7 +219,6 @@ public sealed class FileVersionLedgerTests : IDisposable
         Assert.Equal(content, File.ReadAllText(path));
     }
 
-    // forge-io/R6
     [Fact]
     public async Task A_read_past_the_end_says_nothing_about_the_lines_a_partial_read_missed()
     {
@@ -244,7 +237,6 @@ public sealed class FileVersionLedgerTests : IDisposable
         Assert.Equal("first\nsecond\nthird\n", File.ReadAllText(path));
     }
 
-    // forge-io/R6
     [Fact]
     public async Task A_file_this_agent_just_wrote_can_be_written_again_after_something_only_touched_it()
     {
@@ -264,7 +256,6 @@ public sealed class FileVersionLedgerTests : IDisposable
         Assert.Equal("second", File.ReadAllText(path));
     }
 
-    // forge-io/R6
     [Fact]
     public async Task Reading_every_line_then_authorises_the_overwrite()
     {
@@ -281,7 +272,6 @@ public sealed class FileVersionLedgerTests : IDisposable
         Assert.Equal("replacement", File.ReadAllText(path));
     }
 
-    // forge-io/R6
     [Fact]
     public async Task An_unchanged_file_whose_identity_moved_can_be_overwritten()
     {
@@ -299,7 +289,6 @@ public sealed class FileVersionLedgerTests : IDisposable
         Assert.Equal("replacement", File.ReadAllText(path));
     }
 
-    // forge-io/R6
     [Fact]
     public async Task A_file_whose_identity_and_content_both_moved_is_still_refused()
     {
@@ -318,7 +307,6 @@ public sealed class FileVersionLedgerTests : IDisposable
         Assert.Equal("bbbb\n", File.ReadAllText(path));
     }
 
-    // forge-io/R6
     [Fact]
     public async Task An_unchanged_part_of_the_file_does_not_authorise_the_overwrite_even_when_the_identity_moved()
     {

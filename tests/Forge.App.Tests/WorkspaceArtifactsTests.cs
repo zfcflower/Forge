@@ -95,7 +95,6 @@ public sealed class WorkspaceArtifactsTests : IDisposable
         Assert.Equal("text", File.ReadAllText(Path.Combine(workspace, "notes.md")));
     }
 
-    // forge-io/R17
     [Fact]
     public async Task Deleting_a_file_in_a_temporary_folder_is_refused()
     {
@@ -120,7 +119,6 @@ public sealed class WorkspaceArtifactsTests : IDisposable
         }
     }
 
-    // forge-io/R17
     [Fact]
     public async Task Copying_a_file_out_of_a_temporary_folder_is_allowed()
     {
