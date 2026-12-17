@@ -2085,6 +2085,12 @@ internal sealed class TranscriptViewModel : ObservableObject
     private TurnCardViewModel? current;
 
     /// <summary>
+    /// The round card the status row names once the round is over: <see cref="EndIsolatedTurn"/> forgets <see cref="current"/>
+    /// so the next content begins a fresh card, while the model line keeps the round the panel last ran.
+    /// </summary>
+    private TurnCardViewModel? lastRound;
+
+    /// <summary>
     /// Set while <see cref="TranscriptReplay.Apply"/> draws a stored page: the card it opens then knows it is a replay, so the
     /// reasoning views the messages produce stay reachable by the segment the metrics row puts them in. Cleared before the
     /// live turns that follow the restore, which never track them.
@@ -2289,9 +2295,11 @@ internal sealed class TranscriptViewModel : ObservableObject
     /// <summary>
     /// <c>probe/kimi-k2:high · 运行中 1m 20s</c>: the model running the round this transcript is on, and that round's own clock.
     /// It is the line a sub-agent round used to draw above its task bubble; the sub-agent panel now draws it in the floating
-    /// status row instead, so the transcript owns the text and the panel only shows it. Empty until a round exists.
+    /// status row instead, so the transcript owns the text and the panel only shows it. Empty until a round exists; once the
+    /// round closed (<see cref="EndIsolatedTurn"/> forgets it) the line keeps that last round and its frozen clock, so the
+    /// panel still names it after the run ends and when its tab is reopened.
     /// </summary>
-    internal string RoundHeader => current is { } card
+    internal string RoundHeader => (current ?? lastRound) is { } card
         ? SessionStrings.TurnHeaderLine(
             card.DividerModelText,
             card.TurnClock is { } clock ? TextFormat.Elapsed(clock) : TextFormat.None,
@@ -2299,7 +2307,7 @@ internal sealed class TranscriptViewModel : ObservableObject
         : string.Empty;
 
     /// <summary>True once a round exists, so the status row knows whether the left half of it has anything to say.</summary>
-    internal bool HasRoundHeader => current is not null;
+    internal bool HasRoundHeader => (current ?? lastRound) is not null;
 
     /// <summary>Lets the status row re-read the model line: a round began or ended, the model arrived, or the clock ticked.</summary>
     internal void RoundHeaderChanged()
@@ -2418,6 +2426,7 @@ internal sealed class TranscriptViewModel : ObservableObject
         }
 
         current = card;
+        lastRound = card;
         card.Owner = this;
         // A new round is what the panel's status row names: its model and its clock start here.
         RoundHeaderChanged();
@@ -2822,11 +2831,14 @@ internal sealed class TranscriptViewModel : ObservableObject
         items.Clear();
         rounds.Clear();
         current = null;
+        lastRound = null;
         round = 0;
         lastUserAt = null;
         pendingRound = null;
         pendingUserMessage = null;
         OnPropertyChanged(nameof(IsEmpty));
+        // The model line reads the card too: a cleared transcript keeps none, so a bound status row must re-read it.
+        RoundHeaderChanged();
     }
 
     /// <summary>
