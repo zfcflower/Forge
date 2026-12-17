@@ -87,6 +87,36 @@ public sealed record SpecGraphSlice(
     IReadOnlyList<SpecGraphNode> Nodes,
     IReadOnlyList<SpecGraphEdgeLink> Edges);
 
+/// <summary>Narrows a spec search or grep to specs whose frontmatter matches every given field; null means unconstrained.</summary>
+public sealed record SpecSearchFilter(string? Type = null, string? Tag = null, string? Parent = null, string? DependsOn = null);
+
+/// <summary>A word-ranked section search: <see cref="Texts"/> holds one question, or several phrasings of it that are ranked separately and fused.</summary>
+public sealed record SpecSearchQuery(IReadOnlyList<string> Texts, int Limit, SpecSearchFilter? Filter = null);
+
+/// <summary>One matching section: <see cref="Heading"/> is its heading trail (<c>Parent › Child</c>, empty for a preamble), lines are 1-based file lines.</summary>
+public sealed record SpecSearchHit(
+    string Path,
+    string Id,
+    string Title,
+    string Type,
+    string Heading,
+    int Line,
+    int EndLine,
+    string Snippet,
+    int SnippetLine,
+    int Matched,
+    int Terms);
+
+public sealed record SpecSearchResult(IReadOnlyList<SpecSearchHit> Hits, int Total);
+
+/// <summary>A literal or regex scan of spec bodies, paged by <see cref="Limit"/> and <see cref="Offset"/>.</summary>
+public sealed record SpecGrepQuery(string Pattern, bool Regex, bool IgnoreCase, int Limit, int Offset, SpecSearchFilter? Filter = null);
+
+public sealed record SpecGrepMatch(string Path, int Line, string Snippet);
+
+/// <summary>One page of matches; <see cref="NextOffset"/> continues the scan when <see cref="Truncated"/>.</summary>
+public sealed record SpecGrepResult(IReadOnlyList<SpecGrepMatch> Matches, bool Truncated, int? NextOffset);
+
 public sealed record SpecRefreshResult(int FilesScanned, int SpecsIndexed, int Added, int Updated, int Removed);
 
 public sealed record SpecGraphOptions

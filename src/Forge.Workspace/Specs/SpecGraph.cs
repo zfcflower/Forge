@@ -24,6 +24,7 @@ public sealed class SpecGraph
     private readonly SemaphoreSlim mutex = new(1, 1);
     private Snapshot snapshot = Snapshot.Empty;
     private bool loaded;
+    private SearchIndexCache? searchIndex;
 
     public SpecGraph(string workspaceRoot, SpecGraphOptions? options = null)
     {
@@ -162,6 +163,51 @@ public sealed class SpecGraph
             _ => BuildNeighbors(snapshot, root, maxDepth, edge),
         };
     }
+
+    /// <summary>Word-ranked search over the active specs' sections; see <see cref="SpecSearchIndex"/> for the ranking.</summary>
+    public async Task<SpecSearchResult> SearchAsync(SpecSearchQuery query, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        await EnsureLoadedAsync(ct).ConfigureAwait(false);
+        return Index(snapshot).Search(query);
+    }
+
+    /// <summary>Literal or regex scan of the active specs' bodies.</summary>
+    public async Task<SpecGrepResult> GrepAsync(SpecGrepQuery query, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        await EnsureLoadedAsync(ct).ConfigureAwait(false);
+        return Index(snapshot).Grep(query);
+    }
+
+    /// <summary>
+    /// The search index of the snapshot's active specs, rebuilt only when their content changed. Keyed by the
+    /// (path, content hash) pairs rather than by snapshot identity, because every scan swaps in a fresh snapshot
+    /// even when no spec changed.
+    /// </summary>
+    private SpecSearchIndex Index(Snapshot current)
+    {
+        var keys = current.Active.Select(static entry => new SearchKey(entry.RelativePath, entry.ContentHash)).ToArray();
+        if (Volatile.Read(ref searchIndex) is { } cached && cached.Keys.AsSpan().SequenceEqual(keys))
+        {
+            return cached.Index;
+        }
+
+        var built = SpecSearchIndex.Build([.. current.Active.Select(static entry => new SpecSearchSource(
+            entry.RelativePath,
+            entry.Id,
+            entry.Frontmatter.Title ?? entry.Id,
+            entry.Frontmatter.Type!,
+            entry.Frontmatter,
+            entry.Body,
+            entry.BodyStartLine))]);
+        Volatile.Write(ref searchIndex, new SearchIndexCache(keys, built));
+        return built;
+    }
+
+    private readonly record struct SearchKey(string RelativePath, string ContentHash);
+
+    private sealed record SearchIndexCache(SearchKey[] Keys, SpecSearchIndex Index);
 
     public async Task<SpecValidationResult> ValidateAsync(CancellationToken ct = default)
     {
@@ -394,8 +440,25 @@ public sealed class SpecGraph
             LastWriteTicks = file.LastWriteTimeUtc.Ticks,
             ContentHash = Hex(text),
             Body = body,
+            BodyStartLine = BodyStartLineOf(text, body),
             Frontmatter = frontmatter,
         };
+    }
+
+    /// <summary>The 1-based file line the body's first line sits on (the line after the closing <c>---</c>).</summary>
+    private static int BodyStartLineOf(string text, string body)
+    {
+        var head = text.AsSpan(0, text.Length - body.Length);
+        var newlines = 0;
+        foreach (var ch in head)
+        {
+            if (ch == '\n')
+            {
+                newlines++;
+            }
+        }
+
+        return newlines + 1;
     }
 
     /// <summary>
@@ -691,6 +754,9 @@ public sealed class SpecGraph
         public required string ContentHash { get; init; }
 
         public required string Body { get; init; }
+
+        /// <summary>The 1-based file line of the body's first line, which is what a search hit reports.</summary>
+        public required int BodyStartLine { get; init; }
 
         public required SpecFrontmatter Frontmatter { get; init; }
 

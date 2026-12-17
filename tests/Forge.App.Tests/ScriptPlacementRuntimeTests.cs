@@ -126,7 +126,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             RepoMapTool.Name,
             CodeToolNames.FileOutline, CodeToolNames.FindSymbol, CodeToolNames.Hover,
             CodeToolNames.GotoDefinition, CodeToolNames.FindReferences,
-            "spec_get", "spec_graph", "spec_validate",
+            "spec_get", "spec_graph", "spec_search", "spec_validate",
         ];
 
         var specTools = new SpecTools().All;

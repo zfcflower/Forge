@@ -130,6 +130,7 @@ internal static class TimelineNodeMap
             // Searches.
             ["find"] = TimelineNodeKind.Search,
             ["grep"] = TimelineNodeKind.Search,
+            ["spec_search"] = TimelineNodeKind.Search,
             [SearchSessionTool.Name] = TimelineNodeKind.Search,
 
             // Writes and edits.

@@ -276,8 +276,8 @@ public sealed class ScriptBuiltInCallsTests
                 static type => (string)type.GetProperty(nameof(IScriptToolRequest.ToolName), BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!,
                 StringComparer.Ordinal);
 
-        Assert.Equal(24, tools.Count);
-        Assert.Equal(24, requestTypes.Count);
+        Assert.Equal(25, tools.Count);
+        Assert.Equal(25, requestTypes.Count);
 
         var gaps = new List<string>();
         foreach (var (name, tool) in tools)
@@ -327,16 +327,19 @@ public sealed class ScriptBuiltInCallsTests
             var r6 = await Tools.CallAsync(new SpecGetRequest(id: "forge-io"));
             var r7 = await Tools.CallAsync(new GitStatusRequest());
             var r8 = await Tools.CallAsync(new SpecValidateRequest());
-            return $"{r1.IsSuccess}|{r2.IsSuccess}|{r3.IsSuccess}|{r4.IsSuccess}|{r5.IsSuccess}|{r6.IsSuccess}|{r7.IsSuccess}|{r8.IsSuccess}";
+            var r9 = await Tools.CallAsync(new SpecSearchRequest(query: ["rename session", "session history"], tag: "ui"));
+            var r10 = await Tools.CallAsync(new SpecSearchRequest(pattern: "renam\\w", regex: true, ignoreCase: false, limit: 5, offset: 2));
+            var r11 = await Tools.CallAsync(new SpecSearchRequest(query: ["", "rename"]));
+            return $"{r1.IsSuccess}|{r2.IsSuccess}|{r3.IsSuccess}|{r4.IsSuccess}|{r5.IsSuccess}|{r6.IsSuccess}|{r7.IsSuccess}|{r8.IsSuccess}|{r9.IsSuccess}|{r10.IsSuccess}|{r11.IsSuccess}";
             """,
             host,
             [
                 Declared("read"), Declared("copy"), Declared("delete"), Declared("git_status"),
-                Declared("hover"), Declared("spec_get"), Declared("spec_validate"),
+                Declared("hover"), Declared("spec_get"), Declared("spec_validate"), Declared("spec_search"),
             ]);
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("[--- result ---]\nTrue|True|True|True|True|True|True|True", result.Content);
+        Assert.Equal("[--- result ---]\nTrue|True|True|True|True|True|True|True|True|True|True", result.Content);
         Assert.Equal(
             [
                 ("read", """{"path":"a.cs","offset":1,"limit":50}"""),
@@ -347,6 +350,10 @@ public sealed class ScriptBuiltInCallsTests
                 ("spec_get", """{"id":"forge-io"}"""),
                 ("git_status", "{}"),
                 ("spec_validate", "{}"),
+                ("spec_search", """{"query":["rename session","session history"],"tag":"ui"}"""),
+                ("spec_search", """{"pattern":"renam\\w","regex":true,"ignoreCase":false,"limit":5,"offset":2}"""),
+                // A blank phrasing is dropped by the tool's ranking, not refused, so the request accepts it too.
+                ("spec_search", """{"query":["","rename"]}"""),
             ],
             host.Calls);
     }
@@ -362,6 +369,10 @@ public sealed class ScriptBuiltInCallsTests
             var badUrl = await Tools.CallAsync(new WebFetchRequest("ftp://invalid"));
             var badSpec = await Tools.CallAsync(new SpecGetRequest(id: "a", path: "b"));
             var badHover = await Tools.CallAsync(new HoverRequest("a.cs", 0, "X"));
+            var searchNeither = await Tools.CallAsync(new SpecSearchRequest());
+            var searchBoth = await Tools.CallAsync(new SpecSearchRequest(query: "a", pattern: "b"));
+            var searchRegexOnQuery = await Tools.CallAsync(new SpecSearchRequest(query: "a", regex: true));
+            var searchBlankQuery = await Tools.CallAsync(new SpecSearchRequest(query: ["  ", ""]));
             var missing = await Tools.CallAsync(new ReadRequest("a.cs"));
             return string.Join('\n',
                 badOffset.IsSuccess + "|" + badOffset.Error,
@@ -369,6 +380,10 @@ public sealed class ScriptBuiltInCallsTests
                 badUrl.IsSuccess + "|" + badUrl.Error,
                 badSpec.IsSuccess + "|" + badSpec.Error,
                 badHover.IsSuccess + "|" + badHover.Error,
+                searchNeither.IsSuccess + "|" + searchNeither.Error,
+                searchBoth.IsSuccess + "|" + searchBoth.Error,
+                searchRegexOnQuery.IsSuccess + "|" + searchRegexOnQuery.Error,
+                searchBlankQuery.IsSuccess + "|" + searchBlankQuery.Error,
                 missing.IsSuccess + "|" + missing.Error);
             """,
             host,
@@ -381,6 +396,9 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Contains("False|'url' must be an absolute http or https URL.", result.Content, StringComparison.Ordinal);
         Assert.Contains("False|spec_get needs exactly one of 'id' or 'path'.", result.Content, StringComparison.Ordinal);
         Assert.Contains("False|'line' must be at least 1.", result.Content, StringComparison.Ordinal);
+        Assert.Contains("False|spec_search needs exactly one of 'query' or 'pattern'.", result.Content, StringComparison.Ordinal);
+        Assert.Contains("False|'regex', 'ignoreCase' and 'offset' apply to 'pattern', not to 'query'.", result.Content, StringComparison.Ordinal);
+        Assert.Contains("False|'query' must not be empty.", result.Content, StringComparison.Ordinal);
         Assert.Contains("False|Tool 'read' is not available to this agent. Available here: echo.", result.Content, StringComparison.Ordinal);
     }
 

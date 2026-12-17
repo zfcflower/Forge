@@ -268,7 +268,7 @@ internal sealed record AgentRuntimeServices(
     public Func<string?, IReadOnlyList<ITool>>? CodeTools { get; set; }
 
     /// <summary>
-    /// The spec-graph tools (<c>spec_get</c>, <c>spec_graph</c>, <c>spec_validate</c>), all read-only. Stateless across sessions
+    /// The spec-graph tools (<c>spec_get</c>, <c>spec_graph</c>, <c>spec_search</c>, <c>spec_validate</c>), all read-only. Stateless across sessions
     /// like <see cref="FileTools"/>: every call resolves the graph of its <see cref="ToolContext"/> directory, and the resolver
     /// caches one index per directory for the whole app. Handed to a host only while the session's workspace has specs (or the
     /// orchestration is on); the <c>tools</c> page lists it regardless, because its switch is global.
