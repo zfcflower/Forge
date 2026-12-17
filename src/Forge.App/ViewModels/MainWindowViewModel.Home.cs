@@ -25,7 +25,7 @@ internal sealed partial class MainWindowViewModel
             (project, ct) => StartHomeFlowAsync(project, SpecWorkflow, HomeStrings.HomeSpecPrompt, ct),
             (project, ct) => StartHomeFlowAsync(project, TestsWorkflow, HomeStrings.HomeTestsPrompt, ct),
             ct => composition.Projects.ListAsync(ct),
-            async (root, ct) => (await new SpecGraph(root).ListAsync(ct).ConfigureAwait(false)).Count > 0,
+            async (root, ct) => (await new SpecGraph(root).ListAllAsync(ct).ConfigureAwait(false)).Count > 0,
             OnCommandFailed);
 
     /// <summary>The home page is on screen exactly while the main group has no tab to show.</summary>

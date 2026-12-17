@@ -3,8 +3,33 @@ namespace Forge.Workspace;
 
 public enum SpecEdgeKind { Parent, DependsOn, References, Implements, Covers }
 
+/// <summary>
+/// A spec's lifecycle: only <see cref="Active"/> is in force. A missing <c>status</c> field counts as
+/// <see cref="Draft"/>; a value outside the three counts as <see cref="Active"/>.
+/// </summary>
+public enum SpecStatus { Draft, Active, Deprecated }
+
+public static class SpecStatuses
+{
+    public static SpecStatus Parse(string? value) => string.IsNullOrWhiteSpace(value)
+        ? SpecStatus.Draft
+        : value.Trim().ToLowerInvariant() switch
+        {
+            "draft" => SpecStatus.Draft,
+            "deprecated" => SpecStatus.Deprecated,
+            _ => SpecStatus.Active,
+        };
+
+    public static string Name(SpecStatus status) => status switch
+    {
+        SpecStatus.Active => "active",
+        SpecStatus.Deprecated => "deprecated",
+        _ => "draft",
+    };
+}
+
 /// <summary>Identity of one indexed spec; <see cref="Path"/> is workspace-relative with forward slashes.</summary>
-public sealed record SpecNodeSummary(string Id, string Type, string? Title, string Path);
+public sealed record SpecNodeSummary(string Id, string Type, string? Title, string Path, SpecStatus Status);
 
 /// <summary>A declared link; <see cref="Target"/> is null when the target id is not in the index.</summary>
 public sealed record SpecLink(SpecEdgeKind Kind, string TargetId, SpecNodeSummary? Target);
@@ -30,20 +55,11 @@ public enum SpecIssueCode
     DanglingLink,
     ParentCycle,
 
-    /// <summary>A module or submodule spec has no <c>## Rules</c> section, so <c>spec_get</c> hands out nothing.</summary>
-    MissingRules,
+    /// <summary>A rule line's identifier is not <c>&lt;spec-id&gt;-&lt;n&gt;</c> with <c>n &gt;= 1</c>.</summary>
+    MalformedRuleId,
 
-    /// <summary><c>## Rules</c> is not the first level-2 section of a module or submodule spec.</summary>
-    RulesNotFirst,
-
-    /// <summary>A line under <c>## Rules</c> is not <c>- **R&lt;n&gt;** …</c>.</summary>
-    MalformedRuleLine,
-
-    /// <summary>Two rules carry the same number, so <c>/R&lt;n&gt;</c> cannot name one of them.</summary>
-    DuplicateRuleNumber,
-
-    /// <summary>The <c>## Rules</c> section is longer than the budget <c>spec_get</c> hands out.</summary>
-    RulesTooLong,
+    /// <summary>Two rule lines of one spec carry the same identifier, so a test comment cannot name one of them.</summary>
+    DuplicateRuleId,
 }
 
 public sealed record SpecIssue(SpecIssueCode Code, string Message, string? SpecId, string? Path);

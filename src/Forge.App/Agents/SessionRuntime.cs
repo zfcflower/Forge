@@ -2537,7 +2537,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
         try
         {
-            return Task.Run(async () => (await new SpecGraph(workspacePath).ListAsync().ConfigureAwait(false)).Count > 0)
+            return Task.Run(async () => (await new SpecGraph(workspacePath).ListAllAsync().ConfigureAwait(false)).Count > 0)
                 .GetAwaiter().GetResult();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)

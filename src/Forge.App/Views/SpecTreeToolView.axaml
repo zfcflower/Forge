@@ -17,7 +17,7 @@
                                     VerticalAlignment="Stretch"
                                     GuideMask="{Binding GuideMask}" />
           <Border Grid.Column="1" Classes="tree-row-content">
-            <Grid ColumnDefinitions="Auto,Auto,*">
+            <Grid ColumnDefinitions="Auto,Auto,*,Auto">
               <Border Grid.Column="0" Width="10" Margin="6,0,0,0">
                 <Button Classes="tree-chevron-button"
                         Command="{Binding ToggleCommand}"
@@ -43,6 +43,13 @@
                       Content="{Binding Title}"
                       AutomationProperties.AutomationId="spec-row"
                       AutomationProperties.Name="{Binding Title}" />
+              <TextBlock Grid.Column="3"
+                         Classes="caption"
+                         Margin="8,0,6,0"
+                         VerticalAlignment="Center"
+                         Text="{Binding StatusNote}"
+                         IsVisible="{Binding ShowsStatus}"
+                         AutomationProperties.AutomationId="spec-row-status" />
             </Grid>
           </Border>
         </Grid>

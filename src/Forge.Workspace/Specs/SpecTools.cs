@@ -162,7 +162,7 @@ public sealed class SpecTools
     private sealed class SpecGetTool(Func<string, SpecGraph> resolve) : SpecToolBase(
         resolve,
         "spec_get",
-        "Read a spec by `id`, or by code `path` (owning specs, nearest first). Returns frontmatter, links, section outline, and `## Rules`; "
+        "Read a spec by `id`, or by code `path` (owning specs, nearest first). Returns frontmatter, status, links and a section outline; "
         + "pass `section` for one section's full text (incl. subsections). Call with target path before changing code and read only needed sections.",
         """{"type":"object","properties":{"id":{"type":"string","description":"Spec id from frontmatter (provide `id` or `path`, not both)."},"path":{"type":"string","description":"File/dir inside the workspace (relative or absolute) to find owning specs (provide `id` or `path`, not both)."},"section":{"type":"string","description":"Heading to read in full (nearest owner for `path`)."}},"additionalProperties":false}""",
         ToolSideEffect.ReadOnly)
@@ -223,11 +223,6 @@ public sealed class SpecTools
                     .ToArray();
             }
 
-            if (SpecSections.Rules(view.Body) is { } rules)
-            {
-                payload["rules"] = rules;
-            }
-
             if (owners.Count > 1)
             {
                 payload["outer_owners"] = owners.Skip(1).Take(MaxOuterOwners)
@@ -236,7 +231,6 @@ public sealed class SpecTools
                         ["id"] = owner.Node.Id,
                         ["title"] = owner.Node.Title,
                         ["path"] = owner.Node.Path,
-                        ["rules"] = SpecSections.Rules(owner.Body),
                     })
                     .ToArray();
             }
@@ -288,6 +282,13 @@ public sealed class SpecTools
             var slice = await graph.GetGraphAsync(id, direction, depth.Value, edge, ct).ConfigureAwait(false);
             if (slice is null)
             {
+                if (await graph.GetAsync(id, ct).ConfigureAwait(false) is { } hidden)
+                {
+                    return new ToolResult(
+                        $"Spec '{id}' is {SpecStatuses.Name(hidden.Node.Status)}, not active, so it is not in the spec graph; "
+                        + "set `status: active` in its frontmatter to include it.", IsError: true);
+                }
+
                 return new ToolResult($"No spec with id '{id}' exists in '{graph.WorkspaceRoot}'.", IsError: true);
             }
 
@@ -329,7 +330,8 @@ public sealed class SpecTools
     private sealed class SpecValidateTool(Func<string, SpecGraph> resolve) : SpecToolBase(
         resolve,
         "spec_validate",
-        "Validate spec graph (duplicate ids, missing parents, dangling links, parent cycles) and module/submodule `## Rules` (present, first `##`, single-line `- **R<n>** ...`, unique numbers, <= 1500 chars).",
+        "Validate the active specs: duplicate ids, missing parents, dangling links, parent cycles, and rule ids in spec bodies "
+        + "(`<spec-id>-<n>` prefix, unique numbers).",
         """{"type":"object","properties":{},"additionalProperties":false}""",
         ToolSideEffect.ReadOnly)
     {
@@ -433,11 +435,8 @@ internal static class SpecToolJson
         SpecIssueCode.DanglingParent => "dangling-parent",
         SpecIssueCode.DanglingLink => "dangling-link",
         SpecIssueCode.ParentCycle => "parent-cycle",
-        SpecIssueCode.MissingRules => "missing-rules",
-        SpecIssueCode.RulesNotFirst => "rules-not-first",
-        SpecIssueCode.MalformedRuleLine => "malformed-rule-line",
-        SpecIssueCode.DuplicateRuleNumber => "duplicate-rule-number",
-        SpecIssueCode.RulesTooLong => "rules-too-long",
+        SpecIssueCode.MalformedRuleId => "malformed-rule-id",
+        SpecIssueCode.DuplicateRuleId => "duplicate-rule-id",
         _ => "unknown",
     };
 
@@ -446,6 +445,7 @@ internal static class SpecToolJson
         ["id"] = view.Node.Id,
         ["type"] = view.Node.Type,
         ["title"] = view.Node.Title,
+        ["status"] = SpecStatuses.Name(view.Node.Status),
         ["path"] = view.Node.Path,
         ["frontmatter"] = view.Frontmatter.Fields.ToDictionary(
             static field => field.Name,

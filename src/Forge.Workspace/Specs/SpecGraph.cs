@@ -1,7 +1,5 @@
-using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using Forge.IO;
 using Forge.IO.Tools;
 
@@ -57,7 +55,15 @@ public sealed class SpecGraph
         }
     }
 
+    /// <summary>The specs in force (status <c>active</c>), ordered by path; draft and deprecated specs stay out of the graph.</summary>
     public async Task<IReadOnlyList<SpecNodeSummary>> ListAsync(CancellationToken ct = default)
+    {
+        await EnsureLoadedAsync(ct).ConfigureAwait(false);
+        return snapshot.Active.Select(static entry => entry.Summary).ToArray();
+    }
+
+    /// <summary>Every indexed spec whatever its status - what the spec panel lists, each with the status beside it.</summary>
+    public async Task<IReadOnlyList<SpecNodeSummary>> ListAllAsync(CancellationToken ct = default)
     {
         await EnsureLoadedAsync(ct).ConfigureAwait(false);
         return snapshot.Ordered.Select(static entry => entry.Summary).ToArray();
@@ -89,7 +95,7 @@ public sealed class SpecGraph
         var relative = WorkspacePath.RelativeTo(WorkspaceRoot, full);
         await EnsureLoadedAsync(ct).ConfigureAwait(false);
         var current = snapshot;
-        return current.Ordered
+        return current.Active
             .Select(entry => (Entry: entry, Scope: LongestOwningScope(entry, relative)))
             .Where(static owner => owner.Scope >= 0)
             .OrderByDescending(static owner => owner.Scope)
@@ -142,7 +148,7 @@ public sealed class SpecGraph
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         await EnsureLoadedAsync(ct).ConfigureAwait(false);
-        var root = FindById(snapshot, id);
+        var root = FindActiveById(snapshot, id);
         if (root is null)
         {
             return null;
@@ -162,23 +168,26 @@ public sealed class SpecGraph
         await EnsureLoadedAsync(ct).ConfigureAwait(false);
         var issues = new List<SpecIssue>();
 
-        foreach (var pair in snapshot.ById.Where(static pair => pair.Value.Count > 1).OrderBy(static pair => pair.Key, StringComparer.Ordinal))
+        foreach (var group in snapshot.Active
+                     .GroupBy(static entry => entry.Id, StringComparer.Ordinal)
+                     .Where(static group => group.Count() > 1)
+                     .OrderBy(static group => group.Key, StringComparer.Ordinal))
         {
-            foreach (var entry in pair.Value)
+            foreach (var entry in group)
             {
                 issues.Add(new SpecIssue(
                     SpecIssueCode.DuplicateId,
-                    $"Id '{pair.Key}' is declared by {pair.Value.Count} files.",
-                    pair.Key,
+                    $"Id '{group.Key}' is declared by {group.Count()} files.",
+                    group.Key,
                     entry.RelativePath));
             }
         }
 
-        foreach (var entry in snapshot.Ordered)
+        foreach (var entry in snapshot.Active)
         {
             ct.ThrowIfCancellationRequested();
             var parent = entry.Frontmatter.Parent;
-            if (!string.IsNullOrEmpty(parent) && !snapshot.ById.ContainsKey(parent))
+            if (!string.IsNullOrEmpty(parent) && FindActiveById(snapshot, parent) is null)
             {
                 issues.Add(new SpecIssue(SpecIssueCode.DanglingParent, $"Parent '{parent}' does not exist.", entry.Id, entry.RelativePath));
             }
@@ -188,13 +197,13 @@ public sealed class SpecGraph
                          .Concat(ForwardTargets(entry, SpecEdgeKind.Implements))
                          .Concat(ForwardTargets(entry, SpecEdgeKind.Covers)))
             {
-                if (!snapshot.ById.ContainsKey(target))
+                if (FindActiveById(snapshot, target) is null)
                 {
                     issues.Add(new SpecIssue(SpecIssueCode.DanglingLink, $"Linked spec '{target}' does not exist.", entry.Id, entry.RelativePath));
                 }
             }
 
-            ValidateRules(entry, issues);
+            ValidateRuleIds(entry, issues);
         }
 
         issues.AddRange(FindCycles(snapshot));
@@ -407,11 +416,11 @@ public sealed class SpecGraph
         var forward = new List<SpecLink>();
         foreach (var (kind, target) in DeclaredLinks(entry))
         {
-            forward.Add(new SpecLink(kind, target, FindById(current, target)?.Summary));
+            forward.Add(new SpecLink(kind, target, FindActiveById(current, target)?.Summary));
         }
 
         var reverse = new List<SpecLink>();
-        foreach (var other in current.Ordered)
+        foreach (var other in current.Active)
         {
             if (string.Equals(other.Id, entry.Id, StringComparison.Ordinal))
             {
@@ -494,7 +503,7 @@ public sealed class SpecGraph
             var next = new List<SpecEntry>();
             foreach (var parent in frontier)
             {
-                foreach (var child in current.Ordered)
+                foreach (var child in current.Active)
                 {
                     if (string.Equals(child.Frontmatter.Parent, parent.Id, StringComparison.Ordinal) && seen.Add(child.Id))
                     {
@@ -525,7 +534,7 @@ public sealed class SpecGraph
                 break;
             }
 
-            var parent = FindById(current, parentId);
+            var parent = FindActiveById(current, parentId);
             edges.Add(new SpecGraphEdgeLink(currentEntry.Id, SpecEdgeKind.Parent, parentId, false));
             if (parent is null || !seen.Add(parent.Id))
             {
@@ -554,7 +563,7 @@ public sealed class SpecGraph
                 foreach (var target in ForwardTargets(entry, edge))
                 {
                     edges.Add(new SpecGraphEdgeLink(entry.Id, edge, target, false));
-                    var targetEntry = FindById(current, target);
+                    var targetEntry = FindActiveById(current, target);
                     if (targetEntry is not null && seen.Add(targetEntry.Id))
                     {
                         nodes.Add(new SpecGraphNode(targetEntry.Summary, level));
@@ -562,7 +571,7 @@ public sealed class SpecGraph
                     }
                 }
 
-                foreach (var other in current.Ordered)
+                foreach (var other in current.Active)
                 {
                     if (string.Equals(other.Id, entry.Id, StringComparison.Ordinal))
                     {
@@ -587,72 +596,31 @@ public sealed class SpecGraph
         return new SpecGraphSlice(root.Id, SpecGraphDirection.Neighbors, depth, nodes, edges);
     }
 
-    /// <summary>The character budget of one <c>## Rules</c> section: the part <c>spec_get</c> hands to every agent.</summary>
-    private const int RulesBudget = 1500;
-
-    /// <summary>One rule of a <c>## Rules</c> section: <c>- **R3** text</c>, on one line.</summary>
-    private static readonly Regex RuleLine = new(@"^- \*\*R(?<n>[1-9][0-9]*)\*\* \S", RegexOptions.CultureInvariant);
-
     /// <summary>
-    /// A module or submodule spec's rules are what <c>spec_get</c> hands out and what the built-in writing-specs skill
-    /// mandates, so a section that is missing, misplaced, malformed, numbered twice or over budget is a defect the graph
-    /// can see without reading anything the snapshot does not already hold.
+    /// A rule line's identifier must name this spec (<c>&lt;spec-id&gt;-&lt;n&gt;</c>, <c>n &gt;= 1</c>) and be unique within the
+    /// spec, so a test comment citing it names exactly one rule. Whether a rule is protected by a test or carries the
+    /// <c>(manual)</c> suffix is the writing-specs skill's discipline, which the graph cannot see.
     /// </summary>
-    private static void ValidateRules(SpecEntry entry, List<SpecIssue> issues)
+    private static void ValidateRuleIds(SpecEntry entry, List<SpecIssue> issues)
     {
-        if (entry.Frontmatter.Type is not ("module-design" or "submodule-design"))
+        var seen = new HashSet<int>();
+        foreach (var rule in SpecRules.Scan(entry.Body))
         {
-            return;
-        }
-
-        if (SpecSections.Rules(entry.Body) is not { } rules)
-        {
-            issues.Add(new SpecIssue(
-                SpecIssueCode.MissingRules,
-                $"Spec '{entry.Id}' has no ## Rules section.",
-                entry.Id,
-                entry.RelativePath));
-            return;
-        }
-
-        var first = SpecSections.Outline(entry.Body).FirstOrDefault(static section => section.Level == 2);
-        if (first is null || !string.Equals(first.Title, SpecSections.RulesTitle, StringComparison.OrdinalIgnoreCase))
-        {
-            issues.Add(new SpecIssue(
-                SpecIssueCode.RulesNotFirst,
-                $"Spec '{entry.Id}' must open with ## Rules.",
-                entry.Id,
-                entry.RelativePath));
-        }
-
-        if (rules.Length > RulesBudget)
-        {
-            issues.Add(new SpecIssue(
-                SpecIssueCode.RulesTooLong,
-                $"Spec '{entry.Id}' has {rules.Length} characters of rules, over {RulesBudget}.",
-                entry.Id,
-                entry.RelativePath));
-        }
-
-        var numbers = new HashSet<int>();
-        foreach (var line in rules.Split('\n').Select(static line => line.TrimEnd('\r')).Where(static line => line.Length > 0))
-        {
-            if (RuleLine.Match(line) is not { Success: true } match)
+            if (!SpecRules.TryNumber(entry.Id, rule.Id, out var number))
             {
                 issues.Add(new SpecIssue(
-                    SpecIssueCode.MalformedRuleLine,
-                    $"Spec '{entry.Id}' has a rule line that is not '- **R<n>** ...': {line}",
+                    SpecIssueCode.MalformedRuleId,
+                    $"Spec '{entry.Id}' has rule id '{rule.Id}'; a rule id is '{entry.Id}-<n>' with n >= 1.",
                     entry.Id,
                     entry.RelativePath));
                 continue;
             }
 
-            var number = int.Parse(match.Groups["n"].Value, CultureInfo.InvariantCulture);
-            if (!numbers.Add(number))
+            if (!seen.Add(number))
             {
                 issues.Add(new SpecIssue(
-                    SpecIssueCode.DuplicateRuleNumber,
-                    $"Spec '{entry.Id}' numbers rule R{number} twice.",
+                    SpecIssueCode.DuplicateRuleId,
+                    $"Spec '{entry.Id}' numbers rule '{entry.Id}-{number}' twice.",
                     entry.Id,
                     entry.RelativePath));
             }
@@ -661,14 +629,14 @@ public sealed class SpecGraph
 
     private static IEnumerable<SpecIssue> FindCycles(Snapshot current)
     {
-        foreach (var entry in current.Ordered)
+        foreach (var entry in current.Active)
         {
             var visited = new List<string>();
             var currentId = entry.Id;
             string? cycleStart = null;
             while (true)
             {
-                var node = FindById(current, currentId);
+                var node = FindActiveById(current, currentId);
                 var parent = node?.Frontmatter.Parent;
                 if (string.IsNullOrWhiteSpace(parent))
                 {
@@ -704,6 +672,12 @@ public sealed class SpecGraph
     private static SpecEntry? FindById(Snapshot current, string id) =>
         current.ById.TryGetValue(id, out var entries) && entries.Count > 0 ? entries[0] : null;
 
+    /// <summary>The active spec with this id, or null when it is missing or not in force (draft/deprecated).</summary>
+    private static SpecEntry? FindActiveById(Snapshot current, string id) =>
+        current.ById.TryGetValue(id, out var entries)
+            ? entries.FirstOrDefault(static entry => entry.Status == SpecStatus.Active)
+            : null;
+
     private sealed record SpecEntry
     {
         public required string FullPath { get; init; }
@@ -722,7 +696,9 @@ public sealed class SpecGraph
 
         public string Id => Frontmatter.Id!;
 
-        public SpecNodeSummary Summary => new(Id, Frontmatter.Type!, Frontmatter.Title, RelativePath);
+        public SpecStatus Status => Frontmatter.Lifecycle;
+
+        public SpecNodeSummary Summary => new(Id, Frontmatter.Type!, Frontmatter.Title, RelativePath, Status);
     }
 
     private sealed class Snapshot
@@ -732,18 +708,24 @@ public sealed class SpecGraph
         private Snapshot(
             IReadOnlyDictionary<string, SpecEntry> byPath,
             IReadOnlyDictionary<string, IReadOnlyList<SpecEntry>> byId,
-            IReadOnlyList<SpecEntry> ordered)
+            IReadOnlyList<SpecEntry> ordered,
+            IReadOnlyList<SpecEntry> active)
         {
             ByPath = byPath;
             ById = byId;
             Ordered = ordered;
+            Active = active;
         }
 
         public IReadOnlyDictionary<string, SpecEntry> ByPath { get; }
 
         public IReadOnlyDictionary<string, IReadOnlyList<SpecEntry>> ById { get; }
 
+        /// <summary>Every spec, whatever its status.</summary>
         public IReadOnlyList<SpecEntry> Ordered { get; }
+
+        /// <summary>The specs in force: the graph, the search and the ownership lookup see only these.</summary>
+        public IReadOnlyList<SpecEntry> Active { get; }
 
         public static Snapshot Create(IEnumerable<SpecEntry> entries)
         {
@@ -771,7 +753,7 @@ public sealed class SpecGraph
                 idIndex[pair.Key] = pair.Value;
             }
 
-            return new Snapshot(byPath, idIndex, ordered);
+            return new Snapshot(byPath, idIndex, ordered, ordered.Where(static entry => entry.Status == SpecStatus.Active).ToArray());
         }
     }
 }

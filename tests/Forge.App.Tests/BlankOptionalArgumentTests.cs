@@ -100,11 +100,11 @@ public sealed class BlankOptionalArgumentTests : IDisposable
     {
         var directory = Path.Combine(root, "specs");
         Directory.CreateDirectory(directory);
-        File.WriteAllText(Path.Combine(directory, "a.md"), "---\nid: a\ntype: module-design\ntitle: A\n---\n\n# A\n");
+        File.WriteAllText(Path.Combine(directory, "a.md"), "---\nid: a\ntype: module-design\ntitle: A\nstatus: active\n---\n\n# A\n");
         File.WriteAllText(
             Path.Combine(directory, "b.md"),
-            "---\nid: b\ntype: submodule-design\ntitle: B\nparent: a\ndepends-on:\n  - c\n---\n\n# B\n");
-        File.WriteAllText(Path.Combine(directory, "c.md"), "---\nid: c\ntype: module-design\ntitle: C\n---\n\n# C\n");
+            "---\nid: b\ntype: submodule-design\ntitle: B\nstatus: active\nparent: a\ndepends-on:\n  - c\n---\n\n# B\n");
+        File.WriteAllText(Path.Combine(directory, "c.md"), "---\nid: c\ntype: module-design\ntitle: C\nstatus: active\n---\n\n# C\n");
         return directory;
     }
 }
