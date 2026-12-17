@@ -127,8 +127,9 @@ public static class SessionReplies
     /// <summary>What a background child's receipt calls the task it was given: the same <c>read_session</c> call.</summary>
     public const string TaskMark = " · 任务: ";
 
-    /// <summary>Prefix of the trailing reusability hint appended to eligible background child receipts.</summary>
-    public const string ReusableMark = " · 可复用(";
+    /// <summary>The trailing marker on an eligible background child's receipt: its opening already names the agentId, and this
+    /// says that id can be passed as <c>resumeId</c> to reuse the child (no id is repeated).</summary>
+    public const string ReusableMark = " · 可复用";
 
     public static string Build(
         string dispatchId,
@@ -208,18 +209,25 @@ public static class SessionReplies
     {
         report = Defused(report);
         var text = new System.Text.StringBuilder(128 + Math.Min(report.Length, ReportCharLimit));
-        text.Append(Marker).Append(" · 子 Agent ").Append(Label(Defused(childName)));
-        if (!string.IsNullOrWhiteSpace(agentId))
+        // The opening names the child by its agent id - callers pass that id back verbatim as resumeId, so it is never
+        // truncated - with the kind in parentheses for kinds whose id was sanitized to non-letters. No id means the kind alone
+        // is what the receipt has to offer.
+        var id = string.IsNullOrWhiteSpace(agentId) ? string.Empty : Label(Defused(agentId), limit: null);
+        text.Append(Marker).Append(" · 子 Agent ");
+        if (id.Length == 0)
         {
-            text.Append(" (").Append(Label(agentId, 32)).Append(')');
+            text.Append(Label(Defused(childName)));
+        }
+        else
+        {
+            text.Append(id).Append(" (").Append(Label(Defused(childName))).Append(')');
         }
 
         text.Append(StatusMark).Append(StatusText(status, reason));
         AppendPrompt(text, TaskMark, promptSeq);
-        if (reusable && !string.IsNullOrWhiteSpace(agentId))
+        if (reusable && id.Length > 0)
         {
-            // Keep the full agentId untruncated: custom agent kinds can exceed 32 chars and callers pass resumeId verbatim.
-            text.Append(ReusableMark).Append("resumeId:").Append(Label(Defused(agentId), limit: null)).Append(')');
+            text.Append(ReusableMark);
         }
 
         text.Append(HarnessMarkers.ReminderEnd).Append('\n').Append("报告: ");

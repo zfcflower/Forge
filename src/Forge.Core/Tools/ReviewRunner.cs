@@ -651,7 +651,6 @@ public sealed class ReviewRunner
                     .Append("The review was stopped before it finished, so it has no verdict and is not an approval: ask for another review before relying on it.")
                     .Append(ResultSeparator)
                     .Append(ReviewReportText.Clamp(outcome.Text))
-                    .Append(outcome.AgentId.Length > 0 ? "\n" + HarnessMarkers.Fact("agentId: " + outcome.AgentId) : string.Empty)
                     .ToString();
             }
 
@@ -750,11 +749,6 @@ public sealed class ReviewRunner
             builder.Append("\n\n").Append(ReviewReportText.NextStep(verdict, fixPolicy?.Invoke(), round, approveBlocked ? openCount : 0))
                 .Append(ResultSeparator)
                 .Append(ReviewReportText.Clamp(outcome.Text));
-            if (outcome.AgentId.Length > 0)
-            {
-                builder.Append('\n').Append(HarnessMarkers.Fact("agentId: " + outcome.AgentId));
-            }
-
             if (!readable)
             {
                 builder.Append('\n').Append(HarnessMarkers.Fact("report error: " + (reportError ?? "the reviewer returned no valid report block")));

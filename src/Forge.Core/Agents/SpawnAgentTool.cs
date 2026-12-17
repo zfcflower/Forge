@@ -51,7 +51,7 @@ public sealed class SpawnAgentTool : ITool
         "spawn_agent's 'review' object only applies to kind \"Reviewer\": drop it, or name the Reviewer to review the change set.";
 
     private const string SchemaHead =
-        """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind from Kinds above."},"task":{"type":"string","description":"Self-contained task (delta only when reusing/resuming)."},"resumeId":{"type":"string","description":"Finished same-kind child id to resume."},"fresh":{"type":"boolean","description":"Force a new child instead of auto-reuse (incompatible with resumeId)."}""";
+        """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind from Kinds above."},"task":{"type":"string","description":"Self-contained task (delta only when reusing/resuming)."},"resumeId":{"type":"string","description":"The child's agentId named in a receipt (`子 Agent <agentId> (...)`): resumes that idle finished same-kind child."},"fresh":{"type":"boolean","description":"Force a new child instead of auto-reuse (incompatible with resumeId)."}""";
 
     private const string OverrideFields =
         ""","model":{"type":"string","description":"Per-spawn model id from `models` (incompatible with resumeId)."},"provider":{"type":"string","description":"Connected provider id or display name to disambiguate `model`."},"thinking":{"type":"string","description":"Per-spawn reasoning step: off, minimal, low, medium, high, xhigh, max (clamped)."}""";
@@ -307,9 +307,7 @@ public sealed class SpawnAgentTool : ITool
         }
 
         var outcome = await SpawnAsync(scope, kind, task, resumeId, fresh, context, resolved, ct).ConfigureAwait(false);
-        var content = outcome.AgentId.Length == 0
-            ? outcome.Text
-            : string.Concat(outcome.Text, "\n", HarnessMarkers.Fact("agentId: " + outcome.AgentId + (outcome.Resumed ? " · resumed" : string.Empty)));
+        var content = outcome.Text;
         if (resolved is not null && outcome.AgentId.Length > 0)
         {
             content = string.Concat(
@@ -554,7 +552,7 @@ public sealed class SpawnAgentTool : ITool
         var builder = new StringBuilder(256);
         builder.Append("Delegate one self-contained task to an async background sub-agent (no prior conversation unless reused/resumed; no `ask_user`/`todo`).\n")
             .Append("- Returns immediately; each child reports separately via session-reply (root/user-driven sessions wake when idle). Wait for every spawned id before integrating; steer running children with `subagent_steer`/`subagent_followup`/`subagent_stop`.\n")
-            .Append("- Reuse: `resumeId` from a receipt (`可复用(resumeId:<id>)`) continues an idle finished same-kind child (delta only); without it, identical model/thinking auto-reuses within 1h; `fresh: true` forces a new child.\n\nKinds:\n");
+            .Append("- Reuse: a receipt names the child's agentId in its opening (`子 Agent <agentId> (<kind>)`); a receipt ending `· 可复用` means that idle finished child was still reusable when it was written - pass its agentId as `resumeId` to continue that live child (delta only); without `resumeId`, identical model/thinking auto-reuses within 1h; `fresh: true` forces a new child.\n\nKinds:\n");
         foreach (var kind in kinds)
         {
             builder.Append("- ").Append(kind.Name).Append(": ").Append(kind.Description).Append('\n');
