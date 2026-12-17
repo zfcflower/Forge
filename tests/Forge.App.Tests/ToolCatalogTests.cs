@@ -206,6 +206,15 @@ public sealed class ToolCatalogTests : IDisposable
         {
             Assert.Contains("`" + name + "`", skill, StringComparison.Ordinal);
         }
+
+        // The script's ToolResult is the four members the skill names - a model that reads .Content writes a script that
+        // cannot compile, so the surface is pinned here rather than discovered by a CS1061 at run time.
+        foreach (var member in new[] { "IsSuccess", "Value", "Error", "ValueOrThrow()" })
+        {
+            Assert.Contains("`" + member + "`", skill, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain(".Content", skill, StringComparison.Ordinal);
     }
 
     /// <summary>The tested binary lives under <c>tests/Forge.App.Tests/bin/&lt;configuration&gt;/&lt;tfm&gt;</c>.</summary>
