@@ -109,7 +109,10 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
     /// <summary>Diagnostics: number of controls rented from this panel's reuse pool.</summary>
     internal int RentedCount { get; private set; }
 
-    /// <summary>Diagnostics: number of controls waiting in this panel's pool that still hold a non-null DataContext.</summary>
+    /// <summary>
+    /// Diagnostics: number of controls waiting in this panel's pool that still hold a non-null DataContext. A correctly
+    /// pooled control carries a local null, so it neither keeps its last row's view model nor inherits the panel's.
+    /// </summary>
     internal int WaitingWithData
     {
         get
@@ -1280,7 +1283,11 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
             {
                 ResetControlForReuse(control);
                 control.IsVisible = false;
-                control.ClearValue(StyledElement.DataContextProperty);
+                // A local null, not ClearValue: the pooled control stays a child of this panel, so clearing the value would
+                // let it inherit the panel's DataContext (the SessionWorkspaceViewModel in a live session) and re-bind every
+                // pooled row's template against it - the wrong view model type for each binding, re-evaluating the drawer
+                // and transcript rows the pool is supposed to leave dormant.
+                control.DataContext = null;
                 stack.Push(control);
                 poolCount++;
                 return;
@@ -1288,8 +1295,9 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
         }
 
         ResetControlForReuse(control);
-        control.ClearValue(StyledElement.DataContextProperty);
+        // Detach before clearing: while the control is still a child, clearing would inherit the panel's DataContext.
         Children.Remove(control);
+        control.ClearValue(StyledElement.DataContextProperty);
     }
 
     private void RecycleAll()
@@ -1309,8 +1317,9 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
         {
             while (stack.TryPop(out var control))
             {
-                control.ClearValue(StyledElement.DataContextProperty);
+                // Detach before clearing: while the control is still a child, clearing would inherit the panel's DataContext.
                 Children.Remove(control);
+                control.ClearValue(StyledElement.DataContextProperty);
             }
         }
 
