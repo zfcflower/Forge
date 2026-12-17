@@ -24,7 +24,7 @@ Agent 循环与工具面、托管上下文、轮末收尾与工具交互。
 - **R12** 仅根与用户驱动会话持有 `spawn_agent` 时于 `# Role` 携带并行派生引导(`BuiltInPrompts.Delegation`);模型派生子 Agent 不带。
 - **R13** 回合内消息(子 Agent 报告、会话回执、用户插话)在工具批次边界交付,结束前再排空一次补一轮;排空后才到的消息让回合正常结束、成为下一条任务。
 - **R14** 空答案永不冒充完成:无文本也无工具调用按可重试 `ProviderException` 收尾(控制项与插话排空后判),子 Agent 正常结束却无文本按失败回执。
-- **R15** 外部 agent 调用(`antigravity` 与 ACP provider 拥有型调用)与 `shell`/`run_code` 同级进入「可能改树」(按调用来源判定):循环前后取工作树快照,其改动进入该轮 `[changed]` 与评审输入。
+- **R15** 外部 agent 调用(ACP provider 拥有型调用)与 `shell`/`run_code` 同级进入「可能改树」(按调用来源判定):循环前后取工作树快照,其改动进入该轮 `[changed]` 与评审输入。
 - **R16** provider 拥有型回合(ACP,见 `forge-acp`):不拼提示词/工具定义、不压缩,关闭无进展收尾/溢出重发/模型回退/回合内插话(插话排为下一条 prompt);工具调用交外部桥,审批只经循环绑给桥的委托。
 
 ## 关键决策
@@ -84,7 +84,7 @@ Agent 循环与工具面、托管上下文、轮末收尾与工具交互。
 
 **审批只有一处。** 循环把「`Policy.Evaluate` + `IsApprovedAsync`」组成一个委托绑给桥(保留 `approvalGate` 的逐张放行与宿主释放期拒绝语义),桥在 JSON-RPC 读泵上调用它以按时应答 `session/request_permission`;循环分支不再对 provider 拥有型调用评估策略。权限请求的映射、选项选择与域判定见 `forge-acp` R6;域判定词汇(`CallScope` 与 shell 片段规则)在 `Forge.Abstractions`,与 `Forge.IO` 共用一份。
 
-**按调用来源标记,不按工具名。** provider 拥有型调用带来源标记,四处据它判断:目录授予(`OutsideDirectoryGrants.Offer` 返回 null,不给「本会话允许此目录」)、改动快照(R15:`MayChangeTree` 取前后快照,改的文件进 `[changed]` 与评审输入)、账本证据(`TurnLedgerEvidence` 计入)、审批不重复评估。工具名名单只继续服务 `antigravity` 与内置工具,不枚举 agent 的工具名。
+**按调用来源标记,不按工具名。** provider 拥有型调用带来源标记,四处据它判断:目录授予(`OutsideDirectoryGrants.Offer` 返回 null,不给「本会话允许此目录」)、改动快照(R15:`MayChangeTree` 取前后快照,改的文件进 `[changed]` 与评审输入)、账本证据(`TurnLedgerEvidence` 计入)、审批不重复评估。工具名名单只继续服务内置工具,不枚举 agent 的工具名。
 
 **会话状态。** 每会话一个通道与一个 ACP 会话状态(`provider_sessions`),挂在会话运行时上;续接、作废与摘要回灌见 `forge-acp` 与 `forge-core-storage`,生命周期归 `forge-core-sessions`。ACP 供应商只在根会话可选(见 `forge-app-settings` 的共享谓词)。
 
