@@ -343,6 +343,90 @@ public sealed class LongTurnContextTests : IDisposable
         Assert.Contains(turn3.Select(Flat), static text => text == "Token rotation avoids long-lived secrets; proceed with rotation.");
     }
 
+    [Fact]
+    public async Task Stale_read_and_failed_bash_elide_before_fresh_results_and_keep_rich_summary_headers()
+    {
+        var store = new NumberedStore();
+        var staleReadText = "src/Stale.cs: 400 lines\n" + new string('a', 12_000);
+        var freshReadText = "src/Fresh.cs: 400 lines\n" + new string('b', 12_000);
+        var failedBashText =
+            "[--- command: dotnet test tests/Core.Tests ---]\n"
+            + "[--- mode: direct ---]\n"
+            + "[--- exit: 1 · duration: 1840ms ---]\n"
+            + "[--- stdout · 12000 bytes ---]\n"
+            + new string('x', 11_800) + "\n"
+            + "Failed! - Failed: 2, Passed: 10\n"
+            + "[--- stderr · 0 bytes ---]\n"
+            + "[--- changed 1 file ---]\n"
+            + "- src/Generated.cs\n";
+        var passedBashText = "[--- command: dotnet test tests/Core.Tests ---]\n[--- mode: direct ---]\n[--- exit: 0 · duration: 900ms ---]\n[--- stdout · 10 bytes ---]\nPassed!\n";
+
+        var tools = new ITool[]
+        {
+            new ScriptedTool("read", call => call.ArgumentsJson.Contains("Stale.cs", StringComparison.Ordinal) ? staleReadText : freshReadText),
+            new ScriptedTool("edit", _ => "edited"),
+            new ScriptedTool("shell", new Queue<string>([failedBashText, passedBashText]).Dequeue),
+            new ScriptedTool("noop", call => call.ArgumentsJson.Contains("push", StringComparison.Ordinal) ? new string('p', 12_000) : "ok"),
+        };
+
+        var provider = new ScriptedProvider(step => step switch
+        {
+            1 => Call("c1", "read", """{"path":"src/Stale.cs"}"""),
+            2 => Call("c2", "read", """{"path":"src/Fresh.cs"}"""),
+            3 => Call("c3", "shell", """{"command":"dotnet test tests/Core.Tests"}"""),
+            4 => Call("c4", "edit", """{"path":"src/Stale.cs","oldString":"a","newString":"c"}"""),
+            5 => Call("c5", "shell", """{"command":"dotnet test tests/Core.Tests"}"""),
+            6 => Call("c6", "noop", """{"n":6}"""),
+            7 => Call("c7", "noop", """{"push":true}"""),
+            _ => Says("all green"),
+        }, promptTokens: 0);
+
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = tools,
+            Layers = new PromptLayers("sys", null, null),
+            Store = store,
+            TurnLedger = new InMemoryLedger(),
+            // ContextWindow 17.5k -> usable 13,404, emergency line 11,393. As the turn crosses the line one stale-first pass
+            // moves both superseded results out (superseded c1 and superseded c3): two items, dropping under the line while
+            // leaving non-stale c2 (src/Fresh.cs) verbatim.
+            Options = new AgentOptions
+            {
+                Compaction = new CompactionPolicy
+                {
+                    ContextWindow = _ => 17_500,
+                    TriggerRatio = 0.85,
+                    EmergencyRatio = 0.85,
+                },
+            },
+        });
+
+        await RunTurnAsync(host, host.CreateRoot("s-stale", workspace), "fix and test");
+
+        var finalReq = provider.Requests[^1].Messages;
+        var results = finalReq
+            .SelectMany(static m => m.Content.OfType<ToolResultBlock>())
+            .ToDictionary(static r => r.CallId, StringComparer.Ordinal);
+
+        // Stale read (c1) was elided.
+        Assert.StartsWith("src/Stale.cs\n[--- result moved out of context · ", results["c1"].Content, StringComparison.Ordinal);
+
+        // Fresh read (c2) stayed completely verbatim because stale-first elision already brought context under the line!
+        Assert.Equal(freshReadText, results["c2"].Content);
+
+        // Superseded failed shell (c3) was elided with command, exit line, and last diagnostic line (not the [changed] path).
+        var bashNote = results["c3"].Content;
+        Assert.Contains("[--- command: dotnet test tests/Core.Tests ---]", bashNote, StringComparison.Ordinal);
+        Assert.Contains("[--- exit: 1 · duration: 1840ms ---]", bashNote, StringComparison.Ordinal);
+        Assert.Contains("Failed! - Failed: 2, Passed: 10", bashNote, StringComparison.Ordinal);
+        Assert.DoesNotContain("src/Generated.cs", bashNote, StringComparison.Ordinal);
+        Assert.Contains("[--- result moved out of context · ", bashNote, StringComparison.Ordinal);
+
+        // Meter reports the two items one stale-first pass elided (superseded c1 and superseded c3).
+        Assert.Contains("· elisions 2 ---]", Flat(finalReq[^1]), StringComparison.Ordinal);
+    }
+
     private sealed class StubQuestionHandler(UserQuestionResponse response) : IUserQuestionHandler
     {
         public ValueTask<UserQuestionResponse> AskAsync(UserQuestionRequest request, CancellationToken ct) =>
