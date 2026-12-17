@@ -81,6 +81,7 @@
 - 内置四种：**Scout**（只读侦察，read/grep/find/ls + `web_search`/`web_fetch`）、**Worker**（实现一个任务，加 edit/write/copy/move/delete/shell + 两个 web 工具）、**Plan**（只读产出有序计划，同样带两个 web 工具）、**Reviewer**（只读评审，多一个只读 `git_diff`，**不带** web 工具——抓来的网页是不可信输入，不进结论）。模型与思考强度可分别设置。
 - 生成：`spawn_agent` 按 `<kind>-<n>` 登记实例，同类型共享稳定提示词前缀以命中缓存；同类型实例可按 id 续跑（当前未在运行）——完成回执头行用 agentId 命名孩子（`子 Agent <agentId> (<kind>)`），可复用的回执末尾带 `· 可复用`，把该 agentId 当 `resumeId` 传回即确定性续跑，`fresh: true` 新开。可选 `model`/`provider`/`thinking` 只作用于这一次派生：`models` 给出确切 id 与接受档位，解析器绝不猜（多命中一律列候选），thinking 夹到模型接受档并在回执注明，覆盖不写设置、与 `resumeId` 互斥。
 - 并发与深度：只有会话顶层 Agent（根、用户驱动的 Agent 会话）能派生一层子 Agent，模型派生的子 Agent 不能再派生（无孙级）；整棵树的活跃 Agent 数默认 4，可在 `agents` 分区调到 1–16（扩容立即唤醒排队中的 Agent，缩容不打断已在跑的一轮）；父 Agent 等子结果时交还名额，避免嵌套死锁。
+- 模型不可用：非根、非用户手开的 Agent 会话里，启动前发现目标提供商没有清单（未探测）时不回退；有清单而不含所配模型时回退到该提供商默认模型（非空、在清单内且不等于所配模型），默认模型不可用时再取第一个已连接（非 ACP）提供商的第一个模型；请求失败时再回退一次（见 `forge-core-loop` 的轮内模型回退）。推理档位下限只在回退或该种类没有自己的条目（继承）时生效：Reviewer `high`，其余至少 `medium`（用户显式设的可用档位照旧）。回退静默、不写设置；根与用户手开的 Agent 会话不变（规则见 `forge-app-settings` R11 与 `forge-core-loop`、`forge-core-providers` 的模型回退条目）。
 - 生命周期事件：`Started`（父发出）→ 仅在确实等名额时 `Queued` → `Running` → 每个 run 恰一次 `Finished`（含异常与父取消；父取消记 `Stopped "parent cancelled"`）。用量是本 run 增量，耗时从 spawn 起算（含排队）。
 - 控制语义：转向只在工具批次边界生效（批次内多条转向合并成一条消息、一个事件）；后续指令在子 Agent 本应结束时注入；停止只取消该子 Agent。
 - 树上的子 Agent 行有两个来源：存储里按 `parent_session_id` 推出的历史行（重启后也在），与会话加载后的实时名单（带运行状态）；状态从最后几条存储消息推断，推不出显示“已结束”，不把未知当完成。

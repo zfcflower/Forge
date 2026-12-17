@@ -19,13 +19,13 @@ Agent 循环与工具面、托管上下文、轮末收尾与工具交互。
 - **R6** 一个量、一种单位:内联预算与 `read_artifact` 窗口都是字符,同取 `OutputBudget.InlineChars`;`read_session` 另有 200,000 字符硬上限。(manual)
 - **R7** `read_artifact` 只读本会话的 artifact;别的会话的 id 与不存在返回同一句。(manual)
 - **R8** 取回工具(`read_artifact`/`read_session`/`search_session`)对所有 Agent 保留:子 Agent 可按 id 续跑、跨多轮工作,需要自己找到未知轮号或 seq 的范围。(manual)
-- **R10** 单轮步数 ≥ 10、上下文达可用预算 50% 或本轮已发生收缩时,动态尾附一行轻量 Meter(水位/步数/耗时/收缩次数);短轮低水位不发,零缓存与零分配开销。
+- **R10** 单轮步数 ≥ 10、上下文达可用预算 50% 或本轮已发生收缩时,动态尾附一行轻量 Meter;短轮低水位不发,零缓存与零分配开销。
 - **R11** 轮内收缩先收回已过期的旧结果(后被改写或重读的 `read`、同命令重跑前的失败 `shell`)再收其余,并为 `shell`/`grep` 注记保留命令/退出码/尾行或模式/行数摘要。
 - **R12** 仅根与用户驱动会话持有 `spawn_agent` 时于 `# Role` 携带并行派生引导(`BuiltInPrompts.Delegation`);模型派生子 Agent 不带。
 - **R13** 回合内消息(子 Agent 报告、会话回执、用户插话)在工具批次边界交付,结束前再排空一次补一轮;排空后才到的消息让回合正常结束、成为下一条任务。
 - **R14** 空答案永不冒充完成:无文本也无工具调用按可重试 `ProviderException` 收尾(控制项与插话排空后判),子 Agent 正常结束却无文本按失败回执。
 - **R15** 外部 agent 调用(`antigravity` 与 ACP provider 拥有型调用)与 `shell`/`run_code` 同级进入「可能改树」(按调用来源判定):循环前后取工作树快照,其改动进入该轮 `[changed]` 与评审输入。
-- **R16** provider 拥有型回合(ACP,见 `forge-acp`):不拼提示词/工具定义、不压缩,关闭无进展收尾/溢出重发/回合内插话(插话排为下一条 prompt);工具调用交外部桥,审批只经循环绑给桥的委托。
+- **R16** provider 拥有型回合(ACP,见 `forge-acp`):不拼提示词/工具定义、不压缩,关闭无进展收尾/溢出重发/模型回退/回合内插话(插话排为下一条 prompt);工具调用交外部桥,审批只经循环绑给桥的委托。
 
 ## 关键决策
 
@@ -80,7 +80,7 @@ Agent 循环与工具面、托管上下文、轮末收尾与工具交互。
 
 **不拼 FORGE 提示词。** 这类回合 `BuildRequest` 不拼系统提示与工具定义,不跑提示指纹与缓存断点;不向 agent 注入 FORGE 系统提示/项目指令;不产生每模型请求的用量,只取 `session/prompt` 的结果作为本轮 `MessageCompleted.Usage`,缺的字段未知/0。
 
-**显式关闭的自愈与协作机制。** 上下文压缩(自动与手动)、溢出重发、无进展收尾与提醒、`ElapsedReminder`、回合内插话交付、控制延续、托管上下文重载对这类回合全部关闭:agent 自己循环与压缩,FORGE 的判定会把仍在跑的 prompt 提前结束或与 agent 的状态机错位。用户插话不打断进行中的 prompt,排为下一条 `session/prompt`。这些关闭只作用于循环拥有型回合,普通 HTTP 供应商回合照旧。
+**显式关闭的自愈与协作机制。** 上下文压缩(自动与手动)、溢出重发、模型回退重发、无进展收尾与提醒、`ElapsedReminder`、回合内插话交付、控制延续、托管上下文重载对这类回合全部关闭:agent 自己循环与压缩,FORGE 的判定会把仍在跑的 prompt 提前结束或与 agent 的状态机错位。用户插话不打断进行中的 prompt,排为下一条 `session/prompt`。这些关闭只作用于循环拥有型回合,普通 HTTP 供应商回合照旧。
 
 **审批只有一处。** 循环把「`Policy.Evaluate` + `IsApprovedAsync`」组成一个委托绑给桥(保留 `approvalGate` 的逐张放行与宿主释放期拒绝语义),桥在 JSON-RPC 读泵上调用它以按时应答 `session/request_permission`;循环分支不再对 provider 拥有型调用评估策略。权限请求的映射、选项选择与域判定见 `forge-acp` R6;域判定词汇(`CallScope` 与 shell 片段规则)在 `Forge.Abstractions`,与 `Forge.IO` 共用一份。
 
@@ -129,6 +129,8 @@ Agent 循环与工具面、托管上下文、轮末收尾与工具交互。
 条目里的任务与回复都**逐字**进入请求视图，不裁剪：超长的提问、超长的报告都原样带进后续每轮。一段剪短的 assistant 消息是**模型没写过的过去**，它分不出哪条是残缺的，只会按首尾把中间补齐并当真。篇幅因此由生成侧负责（系统提示：结论先行、文档型产出落 `reports/`），历史预算由折叠负责，`read_session`（scope `turns`）仍是折掉那一轮的取回入口。确定性不变：同一份行永远渲染成同样字节。
 
 **轮内溢出。** 撞窗口时走同一条折叠(加大折叠区间、降到 1),再走「轮内收缩」的阶梯,重发那一次请求一次;仍被拒(最新一批自身就超窗口)才以原 provider 错误失败。拒绝写明了窗口 L 时(`ProviderErrors.TryReadContextLimit`：OpenAI 兼容的 `maximum context length is L tokens`，提示大小 P 取 `P in the messages`，没有就取 `resulted in`/`requested P tokens`；Anthropic 的 `prompt is too long: P tokens > L maximum`)，L 记在实例上(`CompactionState.RefusedWindow`，按 provider+模型，只在进程内；由它算不出预算——比输出预留还小——时不记，沿用目录窗口)，此后该实例该模型的预算与上下文仪表都用它与目录窗口中较小的一个，目录未知时由它补上；只收窄不放宽。同时写明 P 时，L 按“被拒请求的本地估计 / P”换算成本地估计的口径，阶梯收到回合内线以下即停；只有 L 没有 P、或什么数字都没有时，出错的正是本地估计，阶梯走到底。
+
+**轮内模型回退。** 模型派生的子 Agent 与评审（`Depth > 0` 且不是用户驱动的会话）的请求被提供商判为「模型不可用」（分类见 `forge-core-providers` 的 `ProviderErrors.IsModelUnavailable`）且这次请求还没收到任何流事件时，循环向宿主问一次 `AgentHostOptions.ModelFallback`（Core 不认模型目录，App 实现：按种类给出回退设置与下限档位——`Reviewer` 取 `high`，其余至少 `medium`），拿到就把该实例的模型换成回退设置、重取提供商并把这次请求重发一次；实例从此跑在回退模型上（模型键控的压缩状态按 `ModelKey` 自然失效，自动复用的同模型全等匹配随之不再命中它）。每个实例每次运行至多回退一次（与溢出重发各自计数）：回调缺省、答 `null`、回退模型与原模型相同、或重发仍被拒时，原错误照旧失败。回退**静默**：不发提示行，回执与工具结果不变。根会话、用户手开的 Agent 会话与循环拥有型（ACP）回合不回退。取舍：清单可能过时，启动前的核对（`forge-app-settings`）查不清时只剩这一次机会；再猜一次会把真实的权限/参数错误掩盖成换模型后的同样失败。
 
 **检索。** 两个工具、一个 `scope` 分工固定:`read_session` 的 `turns` scope 按轮取回 entry 原文(与请求里同一次渲染),`fromTurn` 取收据的 `turn` 或折叠块的 `turns a–b`,一次最多 50 轮;同一个工具的 `messages` scope 按 seq 取回原始消息(`MessageJson.ExtractVisibleText`,省略内部 `ThinkingBlock` 思考正文以降低噪音,原始思考仍保留在存储中),头行回显轮号;`search_session` 的 `turns` scope 走 `turn_ledger_fts`,命中行是 `turn 3 · seq 7-9 · 0.83: <片段>`,`messages` scope 走消息全文索引(`MessageJson.ExtractSearchText`,同样省略内部 `ThinkingBlock`)。**读工具按条目边界分页**:装不下就在边界停,末尾附一条可直接照抄的 `next` 指针(原请求带了上界时指针带上同一个上界),绝不静默截断、不切开一条 entry;单条自身超 budget 时整体返回并转存 artifact。两者都只读本会话自己的存储:别的会话的 seq 与轮号不可达。
 
