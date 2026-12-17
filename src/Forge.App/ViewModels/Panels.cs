@@ -856,6 +856,13 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or GitException or UnauthorizedAccessException)
         {
+            // A refresh a newer one superseded owns nothing: its failure must not overwrite what that one left behind (the
+            // success path and the finally guard on the same generation).
+            if (generation != Volatile.Read(ref refreshGeneration))
+            {
+                return;
+            }
+
             error = LocText.Literal(exception.Message);
             RaisePanelState();
 
@@ -903,6 +910,9 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
         // The status read runs beside the index walk: the tree decorates what it lists, it never waits twice for git.
         var indexTask = reuse is null ? FileIndex.BuildAsync(workingDirectory, git, ct) : Task.FromResult(reuse);
         var statusTask = ReadFileStatusAsync(workingDirectory, ct);
+        // Both reads are awaited to their end: an index that fails first must not leave the status read's own failure
+        // unobserved.
+        await Task.WhenAll(indexTask, statusTask).ConfigureAwait(false);
         var built = await indexTask.ConfigureAwait(false);
         var (status, read) = await statusTask.ConfigureAwait(false);
         if (reuse is not null && read is not null && marked is not null && marked.Describes(workingDirectory)
@@ -930,20 +940,13 @@ internal sealed class FilesPanelViewModel : NotifyingObject, IDisposable
     }
 
     /// <summary>
-    /// What the tree marks: the working tree's own status. A read that fails leaves the tree unmarked rather than empty -
-    /// a directory that git cannot describe still lists its files.
+    /// What the tree marks: the working tree's own status (<c>null</c> for a directory that is no working tree, which lists
+    /// its files unmarked). A repository git refuses to describe throws, and the refresh reports that read as failed.
     /// </summary>
     private async Task<(FileStatusMap Map, WorkingTreeStatus? Read)> ReadFileStatusAsync(string workingDirectory, CancellationToken ct)
     {
-        try
-        {
-            var read = await WorkingTreeStatus.ReadAsync(git, workingDirectory, ct).ConfigureAwait(false);
-            return (read is null ? FileStatusMap.None : FileStatusMap.From(read.Entries, read.Prefix), read);
-        }
-        catch (Exception exception) when (exception is GitException or IOException or InvalidOperationException)
-        {
-            return (FileStatusMap.None, null);
-        }
+        var read = await WorkingTreeStatus.ReadAsync(git, workingDirectory, ct).ConfigureAwait(false);
+        return (read is null ? FileStatusMap.None : FileStatusMap.From(read.Entries, read.Prefix), read);
     }
 
     /// <summary>Moves one path to the OS recycle bin, then rebuilds the tree; the row's DeleteCommand.</summary>
