@@ -37,7 +37,6 @@ parent: forge-architecture
 - **文件**(`Files/`):`FileWalker`、`TextFileReader`(有界窗口读)、`LineEndings`(行尾归一,写入与匹配共用)、`TextFileWriter`(原子整写与追加)。
 - **进程**(`Process/`):`ProcessRunner` 有界字节捕获的进程执行;`ShellResolver` 平台 shell 解析;`CommandLine` 引用感知切分与 direct/script 判定。
   - **实时输出尾部**:`ProcessRequest.OnOutput`(空则零开销)收到 stdout/stderr 按到达顺序合并后的最新尾部快照(≤ `OutputTailChars`,默认 16 KiB),至多每 `OutputInterval`(默认 250 ms)一次,间隔内的输出由一次性定时器补报;每路一个 UTF-8 `Decoder`;`ProcessOutputTail` 持锁调用监听者,快照因此严格有序、不并发,监听者须不阻塞、抛异常被吞;进程退出时未报的尾部丢弃(结果含全部输出)。
-- **外部 Agent 委托**(`Antigravity/`):官方 `agy` CLI 的 ACP 客户端与 `antigravity` 工具;协议、审批桥、进程与会话生命周期、模型覆盖与额度读数见 `Antigravity/SPEC.md`(`forge-io-antigravity`)。协议形状内化自 CodeAlta(BSD-2),出处见 `THIRD_PARTY_NOTICES.md`。
 - **搜索**(`Search/`):`GlobMatcher`、`GitIgnore`(完整 gitignore 语义)、`GrepEngine`(托管)、`RipgrepBackend`(可选加速)。
 - **工具**(`Tools/`):十个 `ITool`、`FileTools` 聚合、`FileOps`(复制/删除的树遍历与路径规则)、`ToolOptions`、`ToolBase`。
 - `AtomicFile`:无锁,可用于用户工作区文件。两组入口:整份写入 `WriteAllBytes`/`WriteAllBytesAsync`,以及只做发布的 `ReplaceFile`/`ReplaceFileAsync`(给已流式写好并落盘的临时文件);读取带 `FileShare.ReadWrite | Delete`。

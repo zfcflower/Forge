@@ -13,7 +13,6 @@ references:
   - forge-core-storage
   - forge-app-settings
   - forge-app-sessions
-  - forge-io-antigravity
 ---
 
 # Forge.Acp
@@ -36,14 +35,14 @@ references:
 ## 边界
 
 - **只做协议与适配。** 协议内核、目录读取、会话适配与段映射在本模块；下载/校验/解压/更新在 `forge-app-settings`；审批策略与闸门在 `forge-core-loop`；存储表在 `forge-core-storage`；模型选择器与转录在 `forge-app-sessions`。Core 不引用本模块，循环与适配之间只经 `Forge.Abstractions` 的桥词汇。
-- **协议形状内化自 CodeAlta `src/CodeAlta.Acp`**（BSD-2；署名写入本模块与 `Forge.IO` 的 `THIRD_PARTY_NOTICES.md`）。委托工具 `antigravity`（`forge-io-antigravity`）保留原样，是另一条路径；本轮不迁它的协议内核，两份内核的合并是已记录的技术债。
+- **协议形状内化自 CodeAlta `src/CodeAlta.Acp`**（BSD-2；署名写入本模块的 `THIRD_PARTY_NOTICES.md`）。
 - **不做**：把 FORGE 自己的工具借给 agent（反向 MCP 工具桥）；FORGE 做 ACP 服务端；沙箱与独立 home；`elicitation` 转提问；侧问独立会话；每家 agent 的命名/目录怪癖层；`allow_always` 记忆；向 agent 注入 FORGE 系统提示与工具定义。
 
 ## 协议内核与段映射
 
 - **调用集。** stdio NDJSON JSON-RPC。客户端方向：`initialize`（能力声明含 `loadSession` 等）、`session/new`、`session/load`、`session/resume`、`session/prompt`、`session/cancel`、`session/set_config_option`、`session/close`；入站：`session/update` 全事件（文本/思考/`tool_call`/`tool_call_update`/`usage_update`/`config_option_update`）与 `session/request_permission`；未知服务端请求答 `-32601`。
 - **段映射器是独立纯组件**（吃 `session/update` 流与 prompt 结果，吐 assistant 段与工具结果，单独用假 agent 回放测试）：文本缓冲，只在工具调用边界或 prompt 真正结束时提交段；prompt 结束且无文本时产出占位段（不触发循环的空完成异常）；`session/load` 应答前的重放更新按显式状态位丢弃，不靠时间窗；工具调用在 `tool_call_update` 报完成/失败时交出结果。
-- **会话适配器。** 每 Forge 会话一个通道——一个子进程 + 一个 ACP 会话，惰性启动，挂在 `SessionRuntime` 上（提示词重载不重启，随会话释放）；`session/prompt` 串行门（排队进度可见）；取消、宽限、杀进程树、单行上限、stderr 尾巴进错误文本、断连令未决请求失败（与 `forge-io-antigravity` 的进程规则同型）；不搬 60 分钟委托墙钟上限。
+- **会话适配器。** 每 Forge 会话一个通道——一个子进程 + 一个 ACP 会话，惰性启动，挂在 `SessionRuntime` 上（提示词重载不重启，随会话释放）；`session/prompt` 串行门（排队进度可见）；取消、宽限、杀进程树、单行上限、stderr 尾巴进错误文本、断连令未决请求失败。
 - **占用。** 同一供应商同一时刻只服务一个根会话（数据目录与登录共享，进程并发未验）：占用时提示或排队，不复制 profile。
 
 ## 会话状态与续接
@@ -76,4 +75,3 @@ references:
 - agent 自己的权限预设/自动批准可能先于 FORGE 放行，只对「它问到 FORGE 的动作」负责。
 - FORGE 没有 OS 沙箱：下载的第三方二进制与 `npx`/`uvx` 拉来的包以用户权限运行，可读环境变量里的密钥。
 - 每会话一个外部子进程（冷启动等待）；费用与上下文多数未知；`session/resume`/`session/close`/`systemPrompt` 属 ACP 不稳定面。
-- `antigravity` 委托与 ACP 供应商并存，合并前协议内核维护两份。

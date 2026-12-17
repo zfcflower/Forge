@@ -17,7 +17,7 @@ depends-on: [forge-goal]
 | 项目 | 职责 |
 |---|---|
 | `Forge.Abstractions` | 主程序内部共享契约(工具、审批、存储、提示词、Agent 事件),以及**全产品唯一一套日志实现**(`ForgeLog` 门面 + `ForgeLogStart` 写入器);零项目依赖,但带 `Microsoft.Extensions.Logging` + `ZLogger` |
-| `Forge.IO` | 文件与进程原语 + Agent 的十个文件/搜索/shell `ITool`,以及 Antigravity 的 ACP 委托通道与 `antigravity` 工具(内化自 CodeAlta,BSD-2);只依赖 BCL 与 `Abstractions` |
+| `Forge.IO` | 文件与进程原语 + Agent 的十个文件/搜索/shell `ITool`;只依赖 BCL 与 `Abstractions` |
 | `Forge.Acp` | 外部 ACP agent 的协议内核、ACP 目录读取与会话适配(循环拥有型供应商);只依赖 BCL 与 `Abstractions` |
 | `Forge.Ipc` | 命名管道 + 4 字节长度前缀 MessagePack 帧的传输、帧编解码、请求关联、协议版本;AOT 兼容 |
 | `Forge.Ipc.Protocol` | 宿主内部各操作的类型化负载(插件执行、Worker、`host.tool_call`、终端);依赖 `Ipc`、`Plugin.Sdk`,不属插件 SDK |
@@ -87,7 +87,7 @@ depends-on: [forge-goal]
 
 **扩展点统一为契约,执行在进程外。** 工具、命令、提示词、Agent、工作流经 `Forge.Plugin.Sdk` 注册,由 `ExtensionHost` 通过 IPC 向主程序报告;主程序侧以代理 `ITool` 暴露。模型提供商内置,仅在设置中配置,不开放插件注册;分两类:四种 HTTP 协议的内置模型供应商,与循环拥有型外部 agent 供应商(ACP,见 `forge-acp`)。
 
-**循环拥有型外部 agent 供应商(ACP)。** 模型供应商还内置一类 `acp`(协议与会话见 `forge-acp`):agent 跑自己的循环与工具,FORGE 只管转录、权限判断、界面显示与会话续接。不向它提供 FORGE 工具、不注入 FORGE 系统提示与工具定义;会话里没有 FORGE 工具/spec 图/评审闸门/压缩/费用刻度,费用与上下文只按它报的算。下载的第三方 agent 以用户权限运行(无 OS 沙箱),agent 自己的权限预设可能先于 FORGE 放行。委托工具 `antigravity` 保留,是另一条路径。
+**循环拥有型外部 agent 供应商(ACP)。** 模型供应商还内置一类 `acp`(协议与会话见 `forge-acp`):agent 跑自己的循环与工具,FORGE 只管转录、权限判断、界面显示与会话续接。不向它提供 FORGE 工具、不注入 FORGE 系统提示与工具定义;会话里没有 FORGE 工具/spec 图/评审闸门/压缩/费用刻度,费用与上下文只按它报的算。下载的第三方 agent 以用户权限运行(无 OS 沙箱),agent 自己的权限预设可能先于 FORGE 放行。
 
 **插件 UI 为声明式。** 插件不能返回进程内控件,改由 IPC 返回 UI Schema(第一阶段 Form、Table、Markdown、Text、Button、Status)。当前仅定义并传递 `UiSchema`,App 尚未注册或渲染插件面板。
 
