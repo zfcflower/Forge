@@ -84,8 +84,7 @@ public sealed class SubAgentNamingTests
             new[] { named, unnamed }.ToLookup(child => child.ParentSessionId!),
             "root",
             "root",
-            [],
-            level: 1);
+            []);
 
         // A name the model wrote outlives the live id that prompted it; a row it never named stays the kind alone.
         Assert.Equal("梳理登录跳转", rows[0].Title);

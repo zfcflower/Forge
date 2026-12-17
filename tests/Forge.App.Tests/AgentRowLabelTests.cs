@@ -37,7 +37,7 @@ public sealed class AgentRowLabelTests
             Child("no-kind-session", agentKind: null),
         }.ToLookup(child => child.ParentSessionId!);
 
-        var rows = ProjectTreeViewModel.PlanStoredAgents(children, "root-session", "root-session", running: [], level: 1);
+        var rows = ProjectTreeViewModel.PlanStoredAgents(children, "root-session", "root-session", running: []);
 
         Assert.Equal(["Reviewer", SessionStrings.SubagentTitle], rows.Select(row => row.Title));
         Assert.All(rows, row => Assert.DoesNotContain("Read-only review", row.Title, StringComparison.Ordinal));

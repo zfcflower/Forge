@@ -39,8 +39,6 @@ public sealed class AgentSessionChildRowTests
         Assert.Equal(TreeNodeKind.SubAgent, row.Kind);
         Assert.Equal("agent:Worker-2", row.Key);
         Assert.Equal("Worker-2", row.Title);
-        // The agent session is the depth-1 agent, so its children sit at the last depth the runtime allows.
-        Assert.Equal(2, row.AgentLevel);
         // A row opens the tab of the session that owns the agent: here the agent session, not the root above it.
         Assert.Equal("agent-session", row.AgentSessionId);
     }
@@ -57,7 +55,6 @@ public sealed class AgentSessionChildRowTests
         Assert.Equal(TreeNodeKind.SubAgent, row.Kind);
         Assert.Equal("agent:child-session", row.Key);
         Assert.Equal("Worker", row.Title);
-        Assert.Equal(2, row.AgentLevel);
         Assert.True(row.IsRunning);
     }
 

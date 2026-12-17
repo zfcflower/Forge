@@ -3294,36 +3294,7 @@
   <data name="review.guide.title" feature="inspector" xml:space="preserve">
     <value>评审指南</value>
   </data>
-  <data name="review.completed.title" feature="inspector" xml:space="preserve">
-    <value>评审结束</value>
-  </data>
-  <data name="review.completed.body" feature="inspector" xml:space="preserve">
-    <value>步骤 {0}：{1}</value>
-  </data>
-  <data name="review.completed.bodyNoStep" feature="inspector" xml:space="preserve">
-    <value>评审：{0}</value>
-  </data>
-  <data name="review.completed.approve" feature="inspector" xml:space="preserve">
-    <value>通过</value>
-  </data>
-  <data name="review.completed.changes" feature="inspector" xml:space="preserve">
-    <value>要求修改</value>
-  </data>
-  <data name="review.completed.none" feature="inspector" xml:space="preserve">
-    <value>无结论</value>
-  </data>
-  <data name="review.completed.stopped" feature="inspector" xml:space="preserve">
-    <value>未出结论即被停止</value>
-  </data>
-  <data name="review.completed.failed" feature="inspector" xml:space="preserve">
-    <value>没能跑起来，无结论</value>
-  </data>
-  <data name="review.completed.nothing" feature="inspector" xml:space="preserve">
-    <value>没有可评审的改动</value>
-  </data>
-  <data name="review.completed.blocked" feature="inspector" xml:space="preserve">
-    <value>通过，但仍有未关闭的评审意见（未定论）</value>
-  </data>
+
   <data name="review.panel.completeRound" feature="inspector" xml:space="preserve">
     <value>完成本轮</value>
   </data>

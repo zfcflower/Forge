@@ -149,9 +149,6 @@ internal sealed record AgentRuntimeServices(
     /// <summary>The auto-fix loop settings (<c>preferences.reviewAutoFix</c>, <c>reviewAutoFixMaxRounds</c>), read on every review result. Null = defaults.</summary>
     public Func<ReviewFixPolicy>? ReviewFix { get; set; }
 
-    /// <summary>One finished step review, for the shell's notice (null = nobody listens). Wired to the notification centre.</summary>
-    public Action<Forge.Core.Tools.ReviewCompletion>? ReviewCompleted { get; set; }
-
     /// <summary>
     /// The directory the product's own skills were materialized into (<c>&lt;UserData&gt;/builtin-skills/&lt;version&gt;</c>),
     /// published once by the composition root at startup; null when they could not be written. Process-wide because an
@@ -2646,7 +2643,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 StepGatesEnabled = services.StepReviewRequired,
                 PlanApprovalRequired = services.PlanApprovalRequired,
                 ReviewFix = services.ReviewFix,
-                ReviewCompleted = gitToolsOn ? services.ReviewCompleted : null,
                 ReviewLimits = services.ReviewLimits,
                 ReviewConclusions = services.ReviewConclusions,
                 // Same rule as Reviews and StepChanges above: a General session shares its repository with every other

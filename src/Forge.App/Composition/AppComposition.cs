@@ -845,36 +845,7 @@ internal sealed class AppComposition : IAsyncDisposable
         runtimeServices.PlanApprovalRequired = () => preferences.Current.PlanApprovalRequired;
         runtimeServices.ReviewToolEnabled = () => preferences.Current.ReviewToolEnabled;
         runtimeServices.ReviewFix = () => new Forge.Core.Tools.ReviewFixPolicy(preferences.Current.ReviewAutoFix, preferences.Current.ReviewAutoFixMaxRounds);
-        runtimeServices.ReviewCompleted = completion =>
-        {
-            // One notice per finished review, de-duplicated by step and status: the panel is where the findings are, this is
-            // how a person learns there are any without keeping it open - and how they learn that a review ended without one.
-            var verdict = completion.Status switch
-            {
-                Forge.Core.Tools.ReviewCompletionStatus.Stopped => Loc.Instance[InspectorStrings.Keys.ReviewCompletedStopped],
-                Forge.Core.Tools.ReviewCompletionStatus.Failed => Loc.Instance[InspectorStrings.Keys.ReviewCompletedFailed],
-                Forge.Core.Tools.ReviewCompletionStatus.NothingToReview => Loc.Instance[InspectorStrings.Keys.ReviewCompletedNothing],
-                Forge.Core.Tools.ReviewCompletionStatus.ApproveBlocked => Loc.Instance[InspectorStrings.Keys.ReviewCompletedBlocked],
-                _ => completion.Verdict switch
-                {
-                    Forge.Core.Tools.ReviewVerdict.Approve => Loc.Instance[InspectorStrings.Keys.ReviewCompletedApprove],
-                    Forge.Core.Tools.ReviewVerdict.RequestChanges => Loc.Instance[InspectorStrings.Keys.ReviewCompletedChanges],
-                    _ => Loc.Instance[InspectorStrings.Keys.ReviewCompletedNone],
-                },
-            };
-            // A review of the branch rather than a step has no step id to name, so it says so instead of showing a blank.
-            var body = string.IsNullOrEmpty(completion.StepId)
-                ? Loc.Instance.Format(InspectorStrings.Keys.ReviewCompletedBodyNoStep, verdict)
-                : Loc.Instance.Format(InspectorStrings.Keys.ReviewCompletedBody, completion.StepId, verdict);
-            // The key carries the status: a second round with a different answer must not fold into the first toast's text.
-            notifications.Notify(
-                completion.Status == Forge.Core.Tools.ReviewCompletionStatus.Finished
-                    ? NotificationLevel.Info
-                    : NotificationLevel.Warning,
-                LocText.Literal(Loc.Instance[InspectorStrings.Keys.ReviewCompletedTitle]),
-                LocText.Literal(body),
-                key: $"review:{completion.SessionId}:{completion.StepId}:{completion.Status}:{completion.Verdict}");
-        };
+
         runtimeServices.ReviewLimits = () => GitToolPreferences.ReviewLimits(preferences.Current);
         // Each finished review is recorded into reviews.db (wave W17b), so a verdict outlives the turn that produced it. The
         // same store the review panels use; without a workspace services block the fallback is the same reviews directory
