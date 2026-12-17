@@ -4695,13 +4695,6 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
     public string? ParentAgentId { get; }
 
     /// <summary>
-    /// True for an agent at the first level: one the session's own agent spawned. Its parent link is the main agent's
-    /// <c>"root"</c> (or absent, for a child replayed from a store row without a parent), which is what tells the first
-    /// level apart from an agent hanging under another one - the two levels wear different icons.
-    /// </summary>
-    public bool IsFirstLevel => ParentAgentId is not { Length: > 0 } || string.Equals(ParentAgentId, "root", StringComparison.Ordinal);
-
-    /// <summary>
     /// True for a child an automation started outside any turn (the CI chain's Scout, a prompt automation); false for one the
     /// session's own agent spawned. The resource window lists only the former, because the latter already have a tab and the
     /// sub-agent strip.

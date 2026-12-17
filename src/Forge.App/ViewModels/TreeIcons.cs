@@ -54,16 +54,16 @@ internal static class TreeIcons
     /// <summary>The agent-session row while it is the active one: the filled <c>comment_mention</c>.</summary>
     public static Geometry CommentMentionFilled => Set.CommentMentionFilled;
 
-    /// <summary>A sub-agent that may still delegate: Fluent <c>chat_arrow_back_down</c>.</summary>
+    /// <summary>An agent that may still delegate (a user-driven agent session's own main agent): Fluent <c>chat_arrow_back_down</c>.</summary>
     public static Geometry ChatArrowBackDown => Set.ChatArrowBackDown;
 
-    /// <summary>The sub-agent row while its tab is the one in front: the filled <c>chat_arrow_back_down</c>.</summary>
+    /// <summary>The delegating agent's row while its tab is the one in front: the filled <c>chat_arrow_back_down</c>.</summary>
     public static Geometry ChatArrowBackDownFilled => Set.ChatArrowBackDownFilled;
 
-    /// <summary>The last agent level (<c>MaxSubAgentDepth</c>): a sub-agent that cannot spawn another one.</summary>
+    /// <summary>A model-spawned sub-agent, which never spawns another one: Fluent <c>chat_lock</c>.</summary>
     public static Geometry ChatLock => Set.ChatLock;
 
-    /// <summary>The deepest agent row while its tab is the one in front: the filled <c>chat_lock</c>.</summary>
+    /// <summary>A model-spawned sub-agent's row while its tab is in front: the filled <c>chat_lock</c>.</summary>
     public static Geometry ChatLockFilled => Set.ChatLockFilled;
 
     public static Geometry Worktree => Set.Worktree;

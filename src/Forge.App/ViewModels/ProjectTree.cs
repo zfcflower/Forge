@@ -856,12 +856,6 @@ internal sealed record TreeNodePlan(
     bool StartCollapsed,
     IReadOnlyList<TreeNodePlan> Children)
 {
-    /// <summary>
-    /// Agent depth of a sub-agent row: 1 under a root session, 2 (the last level <c>MaxSubAgentDepth</c> allows) under an
-    /// agent session. It picks the row icon - only a level-1 agent may still delegate.
-    /// </summary>
-    public int AgentLevel { get; init; }
-
     /// <summary>The run state shown on an agent row, empty when the row has none.</summary>
     public string StatusText { get; init; } = string.Empty;
 
@@ -1241,7 +1235,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                 ? PlanAgentSessionChildren(storedChildren, node.SessionId, running, snapshot)
                 : snapshot.Count > 0
                     ? PlanSessionAgents(snapshot, node.SessionId)
-                    : PlanStoredAgents(storedChildren, node.SessionId, node.SessionId, running, level: 1);
+                    : PlanStoredAgents(storedChildren, node.SessionId, node.SessionId, running);
 
             Merge(node.Children, rows, node.Depth + 1);
             node.NotifyChildrenChanged();
@@ -2112,13 +2106,11 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         IReadOnlyDictionary<string, IReadOnlyList<AgentNodeSnapshot>> agents) =>
         agents.TryGetValue(sessionId, out var snapshot) && snapshot.Count > 0
             ? PlanSessionAgents(snapshot, sessionId)
-            : PlanStoredAgents(storedChildren, sessionId, sessionId, running, level: 1);
+            : PlanStoredAgents(storedChildren, sessionId, sessionId, running);
 
     /// <summary>
     /// The agent rows under an agent session: its own live roster when its tab is open, the store's parent links when it is
-    /// not - the same rule as a root session's children. The base level is 1 because the agent session row itself is a
-    /// depth-1 agent, which puts its sub-agents at depth 2 (the icon that says they cannot spawn further); the store path
-    /// spells that out as level 2.
+    /// not - the same rule as a root session's children.
     /// </summary>
     internal static List<TreeNodePlan> PlanAgentSessionChildren(
         ILookup<string, SessionInfo> storedChildren,
@@ -2126,8 +2118,8 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         HashSet<string> running,
         IReadOnlyList<AgentNodeSnapshot> snapshot) =>
         snapshot.Count > 0
-            ? PlanSessionAgents(snapshot, agentSessionId, level: 1)
-            : PlanStoredAgents(storedChildren, agentSessionId, agentSessionId, running, level: 2);
+            ? PlanSessionAgents(snapshot, agentSessionId)
+            : PlanStoredAgents(storedChildren, agentSessionId, agentSessionId, running);
 
     /// <summary>
     /// The agent-session rows of a root session: the user-driven child sessions of it, drawn as sessions (a comment-mention icon
@@ -2177,17 +2169,15 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
     /// <summary>
     /// The rows under a session that is not loaded in this run: its sub-agent sessions come straight from the store, by the
-    /// parent link, so a restarted window still shows the agent rows (and the chevron that expands them). <paramref name="level"/>
-    /// is the agent depth they stand at (1 under a root session, 2 under an agent session), which is what picks the row icon;
-    /// the run state lives in the transcript, which is not read here, so these rows carry no state mark until the session is
-    /// opened and the live roster replaces them.
+    /// parent link, so a restarted window still shows the agent rows (and the chevron that expands them). The run state lives
+    /// in the transcript, which is not read here, so these rows carry no state mark until the session is opened and the live
+    /// roster replaces them.
     /// </summary>
     internal static List<TreeNodePlan> PlanStoredAgents(
         ILookup<string, SessionInfo> children,
         string parentSessionId,
         string rootSessionId,
-        HashSet<string> running,
-        int level)
+        HashSet<string> running)
     {
         var plans = new List<TreeNodePlan>();
         foreach (var child in children[parentSessionId])
@@ -2214,9 +2204,8 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                 child.WorktreePath ?? child.WorkspacePath,
                 child.Branch,
                 false,
-                PlanStoredAgents(children, child.Id, rootSessionId, running, level + 1))
+                PlanStoredAgents(children, child.Id, rootSessionId, running))
             {
-                AgentLevel = level,
                 AgentId = child.Id,
                 AgentSessionId = rootSessionId,
             });
@@ -2231,10 +2220,9 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     /// </summary>
     internal static List<TreeNodePlan> PlanSessionAgents(
         IReadOnlyList<AgentNodeSnapshot> snapshot,
-        string sessionId,
-        int level = 0)
+        string sessionId)
     {
-        var plans = PlanAgents(snapshot, sessionId, level);
+        var plans = PlanAgents(snapshot, sessionId);
         if (plans.Count == 0)
         {
             return plans;
@@ -2256,8 +2244,8 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         return lifted;
     }
 
-    /// <summary>Nests a session's agents by the parent link into 子 Agent → 孙 Agent rows.</summary>
-    internal static List<TreeNodePlan> PlanAgents(IReadOnlyList<AgentNodeSnapshot> snapshot, string sessionId, int level = 0)
+    /// <summary>Nests a session's agents by the parent link into child rows.</summary>
+    internal static List<TreeNodePlan> PlanAgents(IReadOnlyList<AgentNodeSnapshot> snapshot, string sessionId)
     {
         if (snapshot.Count == 0)
         {
@@ -2282,14 +2270,14 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         var plans = new List<TreeNodePlan>();
         foreach (var agent in snapshot.Where(static a => a.IsMain))
         {
-            plans.Add(PlanAgent(agent, byParent, sessionId, level));
+            plans.Add(PlanAgent(agent, byParent, sessionId));
         }
 
         foreach (var agent in snapshot)
         {
             if (!agent.IsMain && (agent.ParentAgentId is not { Length: > 0 } parent || snapshot.All(a => !string.Equals(a.AgentId, parent, StringComparison.Ordinal))))
             {
-                plans.Add(PlanAgent(agent, byParent, sessionId, level));
+                plans.Add(PlanAgent(agent, byParent, sessionId));
             }
         }
 
@@ -2299,15 +2287,14 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     private static TreeNodePlan PlanAgent(
         AgentNodeSnapshot agent,
         Dictionary<string, List<AgentNodeSnapshot>> byParent,
-        string sessionId,
-        int level)
+        string sessionId)
     {
         var children = new List<TreeNodePlan>();
         if (byParent.TryGetValue(agent.AgentId, out var nested))
         {
             foreach (var child in nested)
             {
-                children.Add(PlanAgent(child, byParent, sessionId, level + 1));
+                children.Add(PlanAgent(child, byParent, sessionId));
             }
         }
 
@@ -2324,7 +2311,6 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             false,
             children)
         {
-            AgentLevel = level,
             StatusText = agent.StatusText,
             AgentId = agent.AgentId,
             AgentSessionId = sessionId,
@@ -2410,9 +2396,10 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         TreeNodeKind.Worktree => TreeIcons.Worktree,
         TreeNodeKind.History => TreeIcons.History,
         TreeNodeKind.AgentSession => TreeIcons.CommentMention,
-        // A level-1 agent may delegate further, so its row keeps the conversation-and-return glyph; the last level (an agent
-        // session's own agents) cannot spawn another and wears the lock instead.
-        TreeNodeKind.MainAgent or TreeNodeKind.SubAgent => plan.AgentLevel >= 2 ? TreeIcons.ChatLock : TreeIcons.ChatArrowBackDown,
+        // A model-spawned sub-agent never delegates, so its row wears the lock; the agent session's own main agent
+        // still delegates and keeps the conversation-and-return glyph.
+        TreeNodeKind.MainAgent => TreeIcons.ChatArrowBackDown,
+        TreeNodeKind.SubAgent => TreeIcons.ChatLock,
         _ => TreeIcons.Session,
     };
 
@@ -2426,7 +2413,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         TreeNodeKind.Session => TreeIcons.BubbleFilled,
         TreeNodeKind.AgentSession => TreeIcons.CommentMentionFilled,
         TreeNodeKind.MainAgent => TreeIcons.ChatArrowBackDownFilled,
-        TreeNodeKind.SubAgent => plan.AgentLevel >= 2 ? TreeIcons.ChatLockFilled : TreeIcons.ChatArrowBackDownFilled,
+        TreeNodeKind.SubAgent => TreeIcons.ChatLockFilled,
         _ => null,
     };
 

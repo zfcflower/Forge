@@ -157,10 +157,7 @@ internal sealed partial class TabHeaderView : TemplatedControl
         var (rest, active) = Model switch
         {
             // The tree's own glyphs for the rows whose tab used to fall back to the plain chat bubble: the agent session's
-            // mention bubble, and the sub-agent's conversation-and-return glyph - the lock for the last level, which is any
-            // agent that hangs under another agent rather than directly under the session.
-            { Content: SubAgentViewModel { IsFirstLevel: true } } =>
-                (TreeIcons.ChatArrowBackDown, TreeIcons.ChatArrowBackDownFilled),
+            // mention bubble, and the lock every model-spawned sub-agent wears - it never delegates.
             { Content: SubAgentViewModel } => (TreeIcons.ChatLock, TreeIcons.ChatLockFilled),
             { Content: SessionWorkspaceViewModel { IsAgentSession: true } } =>
                 (TreeIcons.CommentMention, TreeIcons.CommentMentionFilled),

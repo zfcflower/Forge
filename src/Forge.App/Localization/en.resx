@@ -3270,36 +3270,7 @@ Try again once it is idle.</value>
   <data name="review.guide.title" feature="inspector" xml:space="preserve">
     <value>Review guide</value>
   </data>
-  <data name="review.completed.title" feature="inspector" xml:space="preserve">
-    <value>Review finished</value>
-  </data>
-  <data name="review.completed.body" feature="inspector" xml:space="preserve">
-    <value>Step {0}: {1}</value>
-  </data>
-  <data name="review.completed.bodyNoStep" feature="inspector" xml:space="preserve">
-    <value>Review: {0}</value>
-  </data>
-  <data name="review.completed.approve" feature="inspector" xml:space="preserve">
-    <value>approved</value>
-  </data>
-  <data name="review.completed.changes" feature="inspector" xml:space="preserve">
-    <value>requested changes</value>
-  </data>
-  <data name="review.completed.none" feature="inspector" xml:space="preserve">
-    <value>no verdict</value>
-  </data>
-  <data name="review.completed.stopped" feature="inspector" xml:space="preserve">
-    <value>stopped before a verdict</value>
-  </data>
-  <data name="review.completed.failed" feature="inspector" xml:space="preserve">
-    <value>could not run — no verdict</value>
-  </data>
-  <data name="review.completed.nothing" feature="inspector" xml:space="preserve">
-    <value>nothing to review</value>
-  </data>
-  <data name="review.completed.blocked" feature="inspector" xml:space="preserve">
-    <value>approved — findings still open (not settled)</value>
-  </data>
+
   <data name="review.panel.completeRound" feature="inspector" xml:space="preserve">
     <value>Finish round</value>
   </data>
