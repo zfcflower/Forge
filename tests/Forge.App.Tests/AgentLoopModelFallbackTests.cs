@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Forge.Abstractions;
 using Forge.Core.Agents;
+using Forge.Core.Storage;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -100,7 +101,8 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
     private static AgentHost Host(
         Func<ModelSettings, IChatProvider> providers,
         Func<AgentDefinition, ModelSettings?>? fallback,
-        out List<AgentDefinition> asked)
+        out List<AgentDefinition> asked,
+        ITurnLedgerStore? ledger = null)
     {
         var questions = new List<AgentDefinition>();
         asked = questions;
@@ -110,6 +112,7 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
             Tools = [],
             Agents = [new AgentDefinition("Worker", "d", "p", Retired, ["read"])],
             Layers = new PromptLayers("sys", null, null),
+            TurnLedger = ledger,
             ModelFallback = fallback is null
                 ? null
                 : definition =>
@@ -313,5 +316,76 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
         var started = Assert.Single(sink.Events.OfType<AgentSubAgentStarted>());
         Assert.True(host.SubAgents.TryGetInstance(started.ChildId, out var child));
         Assert.Equal(Retired, child.Definition.Model);
+    }
+
+    /// <summary>A provider that streams a text event and only then fails: content was already observed, so nothing may be resent.</summary>
+    private sealed class ContentThenRefusingProvider(Exception failure, string refusedModel) : IChatProvider
+    {
+        public List<ModelSettings> Requests { get; } = [];
+
+        public string Id => "scripted-fallback";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            lock (Requests)
+            {
+                Requests.Add(request.Model);
+            }
+
+            yield return new TextDelta("half an answer");
+            if (request.Model.Model == refusedModel)
+            {
+                throw failure;
+            }
+
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock("done")]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
+        }
+    }
+
+    // forge-core-loop「轮内模型回退」
+    [Fact]
+    public async Task A_refusal_after_content_was_streamed_never_asks_for_a_fallback()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var provider = new ContentThenRefusingProvider(ModelGone(), Retired.Model);
+        using var host = Host(_ => provider, _ => Fallback, out var asked);
+        var root = host.CreateRoot("session-fallback-streamed", workspace);
+        var sink = new Sink();
+
+        var outcome = await host.SpawnChildAsync(root, "Worker", "do the task", sink, ct);
+
+        // A stream already delivered content: resending would duplicate what the user saw. No callback, no second request.
+        Assert.True(outcome.IsError);
+        Assert.Empty(asked);
+        Assert.Equal([Retired], provider.Requests);
+        Assert.Equal(
+            "scripted-fallback returned 410 Gone: model_not_found",
+            Assert.Single(sink.Events.OfType<AgentFailed>()).Error);
+    }
+
+    // forge-core-loop「轮内模型回退」
+    [Fact]
+    public async Task A_fallback_turn_settles_its_ledger_row_under_the_model_it_actually_ran_on()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var provider = new ModelRefusingProvider(ModelGone());
+        await using var ledger = new SqliteTurnLedgerStore(Path.Combine(workspace, "ledger"));
+        using var host = Host(_ => provider, _ => Fallback, out _, ledger);
+        var root = host.CreateRoot("session-fallback-ledger", workspace);
+        var sink = new Sink();
+
+        var outcome = await host.SpawnChildAsync(root, "Worker", "do the task", sink, ct);
+
+        Assert.False(outcome.IsError, outcome.Text);
+        var started = Assert.Single(sink.Events.OfType<AgentSubAgentStarted>());
+        var row = Assert.Single(await ledger.ListRangeAsync(started.ChildSessionId, 1, null, 10, ct));
+        Assert.Equal("live-model", row.Model);
+        Assert.Equal("p", row.ProviderId);
     }
 }

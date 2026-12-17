@@ -10,7 +10,8 @@ internal sealed record FixtureProvider(
     string Name,
     string[] Models,
     int? MaxOutputTokens = null,
-    IReadOnlyDictionary<string, ModelMetadata>? Overrides = null);
+    IReadOnlyDictionary<string, ModelMetadata>? Overrides = null,
+    ProviderProtocol Protocol = ProviderProtocol.OpenAiCompatible);
 
 /// <summary>
 /// A real <see cref="ProviderCatalog"/> over a throwaway directory and HTTP client. The tests that need the catalogue
@@ -57,11 +58,11 @@ internal sealed class ProviderCatalogFixture : IDisposable
                 Id = provider.Id,
                 PresetId = "custom",
                 DisplayName = provider.Name,
-                Protocol = ProviderProtocol.OpenAiCompatible,
+                Protocol = provider.Protocol,
                 BaseUrl = "https://example.invalid",
                 CredentialKind = ProviderCredentialKind.ApiKey,
                 Models = provider.Models,
-                DefaultModel = provider.Models[0],
+                DefaultModel = provider.Models.Length > 0 ? provider.Models[0] : string.Empty,
                 MaxOutputTokens = provider.MaxOutputTokens,
                 Overrides = provider.Overrides ?? new Dictionary<string, ModelMetadata>(StringComparer.Ordinal),
             };
