@@ -3826,7 +3826,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     tools,
                     agent.ProviderId,
                     agent.Model.Length == 0 ? null : agent.Model,
-                    effort: null,
+                    agent.Thinking,
                     lastSeq: completed.LastSeq is 0 ? null : completed.LastSeq,
                     stepsJson: card.StepsJson));
             }
@@ -3910,7 +3910,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 tools,
                 agent.ProviderId,
                 agent.Model.Length == 0 ? null : agent.Model,
-                effort: null,
+                agent.Thinking,
                 lastSeq: finished.LastSeq is > 0 ? finished.LastSeq : null,
                 stepsJson: card.StepsJson));
         }

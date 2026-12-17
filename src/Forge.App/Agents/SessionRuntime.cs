@@ -58,6 +58,19 @@ internal sealed record AgentRuntimeServices(
     public Func<string, ModelSettings?>? AgentDefaults { get; set; }
 
     /// <summary>
+    /// Sub-agent and review defaults resolved from settings.json (forge-app-settings R11): the chain of
+    /// <see cref="AgentDefaults"/> plus the unavailable-model fallback and the thinking floor. Null when the runtime has no
+    /// store, like <see cref="AgentDefaults"/>.
+    /// </summary>
+    public Func<string, ModelSettings?>? SubAgentDefaults { get; set; }
+
+    /// <summary>
+    /// The request-time fallback for a model-spawned sub-agent or a review whose request was refused because its model is
+    /// unavailable (forge-core-loop「轮内模型回退」); handed to <c>AgentHostOptions.ModelFallback</c>. Null = no fallback.
+    /// </summary>
+    public Func<AgentDefinition, ModelSettings?>? ModelFallback { get; set; }
+
+    /// <summary>
     /// The live provider catalogue (<c>ProviderServices.Catalog</c>): the models tool lists it and a per-spawn model
     /// override is matched against it. Read on every use rather than captured, so a provider saved while a session runs
     /// is visible to the next tool call. Null without the composition root, which then has neither the models tool nor
@@ -2223,7 +2236,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// </summary>
     internal void RefreshAgentModels()
     {
-        if (services.AgentDefaults is not { } resolve)
+        if (services.SubAgentDefaults is not { } resolve)
         {
             return;
         }
@@ -2660,6 +2673,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 SessionEvents = OnSessionOwnedEvent,
                 Agents = agentDefinitions,
                 SpawnModels = services.SpawnModels,
+                ModelFallback = services.ModelFallback,
                 // The shell's per-request line: never part of the cached prefix or the history.
                 DynamicContext = DynamicContext,
                 // set_title: the tool exists in every host this runtime builds, so the tool segment stays byte-stable.
@@ -2854,12 +2868,13 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// Every agent kind of the template snapshot (built-ins, possibly overridden, then user agents) with its
     /// <c>settings.json</c> defaults substituted for the placeholder <c>ModelSettings("default", ...)</c>. An agent whose file
     /// sets an explicit model keeps it. The substituted <see cref="ModelSettings"/> carries the entry's provider id, so an
-    /// agent pinned to another provider is routed there by the host's provider factory. Without the defaults store
-    /// the snapshot's definitions are used as they are.
+    /// agent pinned to another provider is routed there by the host's provider factory. These are the sub-agent and review
+    /// kinds, so the substitution is the sub-agent resolution (forge-app-settings R11: the unavailable-model fallback and the
+    /// thinking floor); without the defaults store the snapshot's definitions are used as they are.
     /// </summary>
     private IReadOnlyList<AgentDefinition> ResolveAgentDefaults(PromptTemplateSet templates)
     {
-        if (services.AgentDefaults is not { } resolve)
+        if (services.SubAgentDefaults is not { } resolve)
         {
             return templates.Agents;
         }
