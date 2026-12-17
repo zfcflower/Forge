@@ -21,6 +21,7 @@ public sealed class SpecGraph
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     private readonly SpecGraphOptions options;
+    private readonly IPathFilter filter;
     private readonly SemaphoreSlim mutex = new(1, 1);
     private Snapshot snapshot = Snapshot.Empty;
     private bool loaded;
@@ -31,9 +32,16 @@ public sealed class SpecGraph
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);
         WorkspaceRoot = WorkspacePaths.Normalize(workspaceRoot);
         this.options = options ?? new SpecGraphOptions();
+        filter = this.options.PathFilter ?? new SearchFilter(WorkspaceRoot, ToolOptions.DefaultIgnoredDirectories);
     }
 
     public string WorkspaceRoot { get; }
+
+    /// <summary>The file extension a spec file carries.</summary>
+    public string Extension => options.Extension;
+
+    /// <summary>True when the index skips this workspace-relative path, which is the filter every walk here shares.</summary>
+    internal bool IsIgnored(string relativePath, bool isDirectory) => filter.IsIgnored(relativePath, isDirectory);
 
     /// <summary>Re-scans the workspace, reading only files whose size or write time changed.</summary>
     public async Task<SpecRefreshResult> RefreshAsync(CancellationToken ct = default) => await RefreshAsync(force: false, ct).ConfigureAwait(false);
@@ -350,9 +358,16 @@ public sealed class SpecGraph
     private string Relative(DirectoryInfo directory, FileSystemInfo entry) =>
         Path.GetRelativePath(WorkspaceRoot, entry.FullName).Replace(Path.DirectorySeparatorChar, '/');
 
-    private IEnumerable<FileInfo> EnumerateSpecFiles(CancellationToken ct)
+    /// <summary>The '/'-separated path of a file or directory inside the workspace.</summary>
+    internal string RelativePathOf(string fullPath) =>
+        Path.GetRelativePath(WorkspaceRoot, fullPath).Replace(Path.DirectorySeparatorChar, '/');
+
+    private IEnumerable<FileInfo> EnumerateSpecFiles(CancellationToken ct) =>
+        EnumerateFiles(ct).Where(file => string.Equals(file.Extension, options.Extension, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Every file the index can see: inside the workspace, not ignored, not a link, not oversized.</summary>
+    internal IEnumerable<FileInfo> EnumerateFiles(CancellationToken ct)
     {
-        var filter = options.PathFilter ?? new SearchFilter(WorkspaceRoot, ToolOptions.DefaultIgnoredDirectories);
         var pending = new Stack<DirectoryInfo>();
         pending.Push(new DirectoryInfo(WorkspaceRoot));
         while (pending.Count > 0)
@@ -384,7 +399,6 @@ public sealed class SpecGraph
                 }
 
                 if (child is not FileInfo file
-                    || !string.Equals(file.Extension, options.Extension, StringComparison.OrdinalIgnoreCase)
                     || filter.IsIgnored(Relative(directory, file), isDirectory: false))
                 {
                     continue;

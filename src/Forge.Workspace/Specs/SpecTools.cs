@@ -4,9 +4,8 @@ using Forge.Abstractions;
 namespace Forge.Workspace;
 
 /// <summary>
-/// The spec-graph tool surface: get, graph, search and validate, all read-only (writing a spec is a file edit). Each
-/// call resolves a <see cref="SpecGraph"/> for the tool context's working directory, refreshing the index first so the
-/// model never reads a stale tree.
+/// The spec-graph tool surface: get, graph, search, edit and validate. Each call resolves a <see cref="SpecGraph"/> for the
+/// tool context's working directory, refreshing the index first so the model never reads a stale tree.
 /// </summary>
 public sealed class SpecTools
 {
@@ -40,9 +39,10 @@ public sealed class SpecTools
         Get = new SpecGetTool(graphFactory);
         Graph = new SpecGraphTool(graphFactory);
         Search = new SpecSearchTool(graphFactory);
+        Edit = new SpecEditTool(graphFactory);
         Validate = new SpecValidateTool(graphFactory);
 
-        All = [Get, Graph, Search, Validate];
+        All = [Get, Graph, Search, Validate, Edit];
     }
 
     public ITool Get { get; }
@@ -52,6 +52,8 @@ public sealed class SpecTools
     public ITool Search { get; }
 
     public ITool Validate { get; }
+
+    public ITool Edit { get; }
 
     public IReadOnlyList<ITool> All { get; }
 
@@ -480,6 +482,431 @@ public sealed class SpecTools
         }
     }
 
+    private sealed class SpecEditTool(Func<string, SpecGraph> resolve) : SpecToolBase(
+        resolve,
+        "spec_edit",
+        "Create, update or delete a spec. `create` writes a new spec file from its frontmatter plus a heading-only body stub for "
+        + "its `type` (fails when the file exists or the id is in use, whatever its status). `update` edits frontmatter only — "
+        + "`set` scalars, `remove` fields, `addList`/`removeList` list entries; `set: {\"id\": …}` renames the spec and rewrites "
+        + "every `<old-id>-<n>` citation (spec bodies, tests, sources) and link to the new id. `delete` removes the file and "
+        + "reports its rule ids still cited elsewhere. Write prose with `write`/`edit`.",
+        """
+        {"type":"object","properties":{"action":{"type":"string","enum":["create","update","delete"],"description":"What to do."},"id":{"type":"string","description":"Spec id: the spec to update or delete, or the id of the new spec for `create`."},"path":{"type":"string","description":"`create`: workspace-relative path of the new spec file, ending in .md (e.g. src/Foo/SPEC.md)."},"type":{"type":"string","description":"`create`: spec type (goal-and-requirements, architecture-design, module-design, submodule-design, task-spec)."},"title":{"type":"string","description":"`create`: human-readable title."},"status":{"type":"string","enum":["draft","active","deprecated"],"description":"`create`: lifecycle status (default draft)."},"parent":{"type":"string","description":"`create`: parent spec id."},"dependsOn":{"type":"array","items":{"type":"string"},"description":"`create`: depends-on link ids."},"references":{"type":"array","items":{"type":"string"},"description":"`create`: references link ids."},"implements":{"type":"array","items":{"type":"string"},"description":"`create`: implements link ids."},"covers":{"type":"array","items":{"type":"string"},"description":"`create`: covers link ids."},"tags":{"type":"array","items":{"type":"string"},"description":"`create`: tags."},"set":{"type":"object","additionalProperties":{"type":"string"},"description":"`update`: scalar frontmatter fields to set or overwrite (title, status, parent, id); list fields go through addList/removeList."},"remove":{"type":"array","items":{"type":"string"},"description":"`update`: frontmatter field names to remove."},"addList":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}},"description":"`update`: entries to add to list fields (depends-on, references, implements, covers, tags, paths)."},"removeList":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}},"description":"`update`: entries to drop from list fields."}},"required":["action"],"additionalProperties":false}
+        """,
+        ToolSideEffect.Write)
+    {
+        private const string ActionCreate = "create";
+        private const string ActionUpdate = "update";
+        private const string ActionDelete = "delete";
+
+        protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, SpecGraph graph, CancellationToken ct)
+        {
+            return SpecToolJson.String(arguments, "action") switch
+            {
+                ActionCreate => await CreateAsync(arguments, graph, ct).ConfigureAwait(false),
+                ActionUpdate => await UpdateAsync(arguments, graph, ct).ConfigureAwait(false),
+                ActionDelete => await DeleteAsync(arguments, graph, ct).ConfigureAwait(false),
+                _ => new ToolResult($"{Definition.Name}: 'action' must be create, update or delete.", IsError: true),
+            };
+        }
+
+        private async Task<ToolResult> CreateAsync(JsonElement arguments, SpecGraph graph, CancellationToken ct)
+        {
+            var id = RequiredString(arguments, "id")!;
+            var type = RequiredString(arguments, "type")!;
+            var title = RequiredString(arguments, "title")!;
+            var path = RequiredString(arguments, "path")!;
+            var status = SpecToolJson.String(arguments, "status");
+            if (status is not null && StatusError(status) is { } statusError)
+            {
+                return new ToolResult($"{Definition.Name}: {statusError}", IsError: true);
+            }
+
+            if (!TryResolveNewSpecPath(graph, path, out var relative, out var full, out var pathError))
+            {
+                return new ToolResult($"{Definition.Name}: {pathError}", IsError: true);
+            }
+
+            if (File.Exists(full) || Directory.Exists(full))
+            {
+                return new ToolResult($"{Definition.Name}: '{relative}' already exists.", IsError: true);
+            }
+
+            await RefreshAsync(graph, ct).ConfigureAwait(false);
+            if (await HasIdAsync(graph, id, ct).ConfigureAwait(false))
+            {
+                return new ToolResult($"{Definition.Name}: spec id '{id}' is already in use.", IsError: true);
+            }
+
+            var fields = new List<SpecField>
+            {
+                new(SpecFrontmatter.IdField, [id]),
+                new(SpecFrontmatter.TypeField, [type]),
+            };
+            if (status is not null)
+            {
+                fields.Add(new SpecField(SpecFrontmatter.StatusField, [status]));
+            }
+
+            fields.Add(new SpecField(SpecFrontmatter.TitleField, [title]));
+            if (SpecToolJson.String(arguments, "parent") is { } parent)
+            {
+                fields.Add(new SpecField(SpecFrontmatter.ParentField, [parent]));
+            }
+
+            AddListField(fields, arguments, "dependsOn", SpecFrontmatter.DependsOnField);
+            AddListField(fields, arguments, "references", SpecFrontmatter.ReferencesField);
+            AddListField(fields, arguments, "implements", SpecFrontmatter.ImplementsField);
+            AddListField(fields, arguments, "covers", SpecFrontmatter.CoversField);
+            AddListField(fields, arguments, "tags", SpecFrontmatter.TagsField);
+
+            var text = SpecFrontmatter.Serialize(fields) + "\n" + Scaffold(type);
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                await File.WriteAllTextAsync(full, text, ct).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return new ToolResult($"{Definition.Name}: failed to write '{relative}': {exception.Message}", IsError: true);
+            }
+
+            await graph.RefreshAsync(force: true, ct).ConfigureAwait(false);
+            return Success(new Dictionary<string, object?>
+            {
+                ["id"] = id,
+                ["path"] = relative,
+                ["status"] = SpecStatuses.Name(SpecStatuses.Parse(status)),
+            });
+        }
+
+        private async Task<ToolResult> UpdateAsync(JsonElement arguments, SpecGraph graph, CancellationToken ct)
+        {
+            var id = RequiredString(arguments, "id")!;
+            var set = new Dictionary<string, string>(SpecToolJson.Map(arguments, "set"), StringComparer.Ordinal);
+            var remove = SpecToolJson.Strings(arguments, "remove").Select(SpecToolJson.NormalizeName).ToArray();
+            var addList = SpecToolJson.ListMap(arguments, "addList");
+            var removeList = SpecToolJson.ListMap(arguments, "removeList");
+            if (set.Count == 0 && remove.Length == 0 && addList.Count == 0 && removeList.Count == 0)
+            {
+                return new ToolResult(
+                    $"{Definition.Name}: 'update' needs at least one of 'set', 'remove', 'addList' or 'removeList'.", IsError: true);
+            }
+
+            foreach (var name in remove)
+            {
+                if (name is SpecFrontmatter.IdField or SpecFrontmatter.TypeField)
+                {
+                    return new ToolResult(
+                        $"{Definition.Name}: '{name}' cannot be removed; a spec needs its id and type.", IsError: true);
+                }
+            }
+
+            foreach (var name in set.Keys)
+            {
+                if (SpecFrontmatter.IsListField(name))
+                {
+                    return new ToolResult(
+                        $"{Definition.Name}: '{name}' is a list field; edit it with 'addList' or 'removeList'.", IsError: true);
+                }
+            }
+
+            foreach (var name in addList.Keys.Concat(removeList.Keys))
+            {
+                if (!SpecFrontmatter.IsListField(name))
+                {
+                    return new ToolResult($"{Definition.Name}: '{name}' is not a list field; set it with 'set'.", IsError: true);
+                }
+            }
+
+            if (NormalizeSet(set) is { } setError)
+            {
+                return new ToolResult($"{Definition.Name}: {setError}", IsError: true);
+            }
+
+            await RefreshAsync(graph, ct).ConfigureAwait(false);
+            var view = await graph.GetAsync(id, ct).ConfigureAwait(false);
+            if (view is null)
+            {
+                return new ToolResult($"No spec with id '{id}' exists in '{graph.WorkspaceRoot}'.", IsError: true);
+            }
+
+            foreach (var name in addList.Keys.Concat(removeList.Keys))
+            {
+                if (view.Frontmatter.Field(name)?.RawText is not null)
+                {
+                    return new ToolResult(
+                        $"{Definition.Name}: '{name}' is written in a form this tool cannot rewrite; edit that field with 'edit'.",
+                        IsError: true);
+                }
+            }
+
+            var renamed = set.GetValueOrDefault(SpecFrontmatter.IdField);
+            var isRename = renamed is not null && !string.Equals(renamed, id, StringComparison.Ordinal);
+            if (isRename && await HasIdAsync(graph, renamed!, ct).ConfigureAwait(false))
+            {
+                return new ToolResult($"{Definition.Name}: spec id '{renamed}' is already in use.", IsError: true);
+            }
+
+            var full = Path.Combine(graph.WorkspaceRoot, view.Node.Path.Replace('/', Path.DirectorySeparatorChar));
+            if (await SpecTextFile.ReadAsync(full, ct).ConfigureAwait(false) is not { } file)
+            {
+                return new ToolResult($"{Definition.Name}: '{view.Node.Path}' is not a readable UTF-8 text file.", IsError: true);
+            }
+
+            var updated = SpecFrontmatter.Update(file.Content, new SpecFrontmatterEdit(set, remove, addList, removeList));
+            await SpecTextFile.WriteAsync(full, updated, file.HasBom, ct).ConfigureAwait(false);
+            await graph.RefreshAsync(force: true, ct).ConfigureAwait(false);
+
+            var payload = new Dictionary<string, object?>
+            {
+                ["id"] = renamed ?? id,
+                ["path"] = view.Node.Path,
+            };
+            if (isRename)
+            {
+                var citations = await SpecCitations.RewriteAsync(graph, id, renamed!, ct).ConfigureAwait(false);
+                var relinked = await RelinkAsync(graph, id, renamed!, ct).ConfigureAwait(false);
+                await graph.RefreshAsync(force: true, ct).ConfigureAwait(false);
+                payload["renamed_from"] = id;
+                payload["rewritten"] = citations
+                    .Select(static entry => (object?)new Dictionary<string, object?>
+                    {
+                        ["path"] = entry.Path,
+                        ["citations"] = entry.Count,
+                    })
+                    .ToArray();
+                payload["relinked"] = relinked;
+            }
+
+            return Success(payload);
+        }
+
+        private async Task<ToolResult> DeleteAsync(JsonElement arguments, SpecGraph graph, CancellationToken ct)
+        {
+            var id = RequiredString(arguments, "id")!;
+            await RefreshAsync(graph, ct).ConfigureAwait(false);
+            var view = await graph.GetAsync(id, ct).ConfigureAwait(false);
+            if (view is null)
+            {
+                return new ToolResult($"No spec with id '{id}' exists in '{graph.WorkspaceRoot}'.", IsError: true);
+            }
+
+            var full = Path.Combine(graph.WorkspaceRoot, view.Node.Path.Replace('/', Path.DirectorySeparatorChar));
+            try
+            {
+                File.Delete(full);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return new ToolResult($"{Definition.Name}: failed to delete '{view.Node.Path}': {exception.Message}", IsError: true);
+            }
+
+            await graph.RefreshAsync(force: true, ct).ConfigureAwait(false);
+            var ruleIds = SpecRules.Scan(view.Body).Select(static rule => rule.Id).Distinct(StringComparer.Ordinal).ToArray();
+            var cited = await SpecCitations.FindAsync(graph, id, ruleIds, ct).ConfigureAwait(false);
+            return Success(new Dictionary<string, object?>
+            {
+                ["id"] = id,
+                ["path"] = view.Node.Path,
+                ["still_cited"] = cited
+                    .Select(static citation => (object?)new Dictionary<string, object?>
+                    {
+                        ["rule"] = citation.RuleId,
+                        ["path"] = citation.Path,
+                    })
+                    .ToArray(),
+            });
+        }
+
+        /// <summary>The heading-only body stub a new spec of this type starts with, so its sections are there to fill in.</summary>
+        private static string Scaffold(string type) => type switch
+        {
+            "module-design" or "submodule-design" => "## Responsibility\n\n## Boundary\n",
+            "architecture-design" => "## Drivers\n\n## Decisions\n\n## Invariants\n\n## Out of scope\n",
+            "goal-and-requirements" => "## Goal\n\n## Scope\n",
+            "task-spec" => "## Purpose\n\n## Open items\n",
+            _ => string.Empty,
+        };
+
+        private static void AddListField(List<SpecField> fields, JsonElement arguments, string argument, string field)
+        {
+            if (SpecToolJson.Strings(arguments, argument) is { Count: > 0 } items)
+            {
+                fields.Add(new SpecField(field, items));
+            }
+        }
+
+        /// <summary>The error for a <c>status</c> outside the lifecycle, or null when it names one of the three states.</summary>
+        private static string? StatusError(string status) => status is "draft" or "active" or "deprecated"
+            ? null
+            : $"'status' is '{status}'; expected draft, active or deprecated.";
+
+        /// <summary>
+        /// Trims and checks the scalar fields <c>set</c> names the way <c>create</c> does, so an update cannot write a
+        /// blank <c>id</c>/<c>type</c>/<c>title</c>/<c>parent</c> or a <c>status</c> outside the lifecycle into the file.
+        /// Unknown fields pass through as given.
+        /// </summary>
+        private static string? NormalizeSet(Dictionary<string, string> set)
+        {
+            foreach (var name in NamedScalarFields)
+            {
+                if (!set.TryGetValue(name, out var value))
+                {
+                    continue;
+                }
+
+                var trimmed = value.Trim();
+                if (trimmed.Length == 0)
+                {
+                    return $"'{name}' must not be empty.";
+                }
+
+                set[name] = trimmed;
+            }
+
+            return set.TryGetValue(SpecFrontmatter.StatusField, out var status) ? StatusError(status) : null;
+        }
+
+        private static readonly string[] NamedScalarFields =
+        [
+            SpecFrontmatter.IdField,
+            SpecFrontmatter.TypeField,
+            SpecFrontmatter.TitleField,
+            SpecFrontmatter.StatusField,
+            SpecFrontmatter.ParentField,
+        ];
+
+        private static async Task<bool> HasIdAsync(SpecGraph graph, string id, CancellationToken ct)
+        {
+            var all = await graph.ListAllAsync(ct).ConfigureAwait(false);
+            return all.Any(summary => string.Equals(summary.Id, id, StringComparison.Ordinal));
+        }
+
+        /// <summary>
+        /// Points other specs' links at the renamed id, so a rename leaves no dangling link behind. The renamed spec itself is
+        /// already indexed under its new id by the time this runs.
+        /// </summary>
+        private static async Task<IReadOnlyList<string>> RelinkAsync(SpecGraph graph, string oldId, string newId, CancellationToken ct)
+        {
+            var relinked = new List<string>();
+            foreach (var summary in await graph.ListAllAsync(ct).ConfigureAwait(false))
+            {
+                var other = await graph.GetAsync(summary.Id, ct).ConfigureAwait(false);
+                if (other is null)
+                {
+                    continue;
+                }
+
+                var set = new Dictionary<string, string>(StringComparer.Ordinal);
+                var addList = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+                var removeList = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+                if (string.Equals(other.Frontmatter.Parent, oldId, StringComparison.Ordinal))
+                {
+                    set[SpecFrontmatter.ParentField] = newId;
+                }
+
+                foreach (var (field, values) in LinkLists(other.Frontmatter))
+                {
+                    if (values.Contains(oldId, StringComparer.Ordinal))
+                    {
+                        addList[field] = [newId];
+                        removeList[field] = [oldId];
+                    }
+                }
+
+                if (set.Count == 0 && addList.Count == 0)
+                {
+                    continue;
+                }
+
+                var full = Path.Combine(graph.WorkspaceRoot, other.Node.Path.Replace('/', Path.DirectorySeparatorChar));
+                if (await SpecTextFile.ReadAsync(full, ct).ConfigureAwait(false) is not { } file)
+                {
+                    continue;
+                }
+
+                var updated = SpecFrontmatter.Update(file.Content, new SpecFrontmatterEdit(set, null, addList, removeList));
+                await SpecTextFile.WriteAsync(full, updated, file.HasBom, ct).ConfigureAwait(false);
+                relinked.Add(other.Node.Path);
+            }
+
+            return relinked;
+        }
+
+        private static IEnumerable<(string Field, IReadOnlyList<string> Values)> LinkLists(SpecFrontmatter frontmatter)
+        {
+            yield return (SpecFrontmatter.DependsOnField, frontmatter.DependsOn);
+            yield return (SpecFrontmatter.ReferencesField, frontmatter.References);
+            yield return (SpecFrontmatter.ImplementsField, frontmatter.Implements);
+            yield return (SpecFrontmatter.CoversField, frontmatter.Covers);
+        }
+
+        /// <summary>
+        /// Resolves the new spec's path: workspace-relative, ending in the spec extension, not ignored by the index and not
+        /// reached through a link, so the file the tool writes is the file the index reads.
+        /// </summary>
+        private static bool TryResolveNewSpecPath(
+            SpecGraph graph,
+            string path,
+            out string relative,
+            out string full,
+            out string error)
+        {
+            relative = string.Empty;
+            full = string.Empty;
+            error = string.Empty;
+            var normalized = path.Replace('\\', '/').Trim();
+            if (Path.IsPathRooted(normalized))
+            {
+                error = $"'{path}' must be workspace-relative, not absolute.";
+                return false;
+            }
+
+            if (!normalized.EndsWith(graph.Extension, StringComparison.OrdinalIgnoreCase))
+            {
+                error = $"'{path}' must end in '{graph.Extension}'.";
+                return false;
+            }
+
+            var segments = normalized.Split('/');
+            if (segments.Any(static segment => segment is "" or "." or ".."))
+            {
+                error = $"'{path}' must stay inside the workspace '{graph.WorkspaceRoot}'.";
+                return false;
+            }
+
+            full = Path.GetFullPath(Path.Combine(graph.WorkspaceRoot, normalized));
+            if (!Forge.IO.WorkspacePath.IsUnder(full, graph.WorkspaceRoot))
+            {
+                error = $"'{path}' is outside the workspace '{graph.WorkspaceRoot}'.";
+                return false;
+            }
+
+            for (var index = 0; index < segments.Length; index++)
+            {
+                if (graph.IsIgnored(string.Join('/', segments[..(index + 1)]), isDirectory: index < segments.Length - 1))
+                {
+                    error = $"'{path}' is ignored by the workspace's ignore rules, so the spec would not be indexed.";
+                    return false;
+                }
+            }
+
+            try
+            {
+                WorkspacePaths.EnsurePlainPathInside(graph.WorkspaceRoot, full);
+            }
+            catch (ArgumentException exception)
+            {
+                error = exception.Message;
+                return false;
+            }
+
+            relative = graph.RelativePathOf(full);
+            return true;
+        }
+    }
+
     private sealed class SpecValidateTool(Func<string, SpecGraph> resolve) : SpecToolBase(
         resolve,
         "spec_validate",
@@ -574,6 +1001,86 @@ internal static class SpecToolJson
         return texts;
     }
 
+    /// <summary>A string array argument; empty when absent, blank entries dropped.</summary>
+    public static IReadOnlyList<string> Strings(JsonElement root, string name)
+    {
+        if (!Has(root, name))
+        {
+            return [];
+        }
+
+        var value = root.GetProperty(name);
+        if (value.ValueKind != JsonValueKind.Array)
+        {
+            throw new ArgumentException($"'{name}' must be an array of strings.");
+        }
+
+        return value.EnumerateArray()
+            .Select(item => item.ValueKind == JsonValueKind.String
+                ? item.GetString() ?? string.Empty
+                : throw new ArgumentException($"'{name}' must be an array of strings."))
+            .Where(static text => !string.IsNullOrWhiteSpace(text))
+            .ToArray();
+    }
+
+    /// <summary>An object of string values, keyed by frontmatter field name; empty when absent.</summary>
+    public static IReadOnlyDictionary<string, string> Map(JsonElement root, string name)
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var property in Properties(root, name, "an object of strings"))
+        {
+            if (property.Value.ValueKind != JsonValueKind.String)
+            {
+                throw new ArgumentException($"'{name}.{property.Name}' must be a string.");
+            }
+
+            map[NormalizeName(property.Name)] = property.Value.GetString() ?? string.Empty;
+        }
+
+        return map;
+    }
+
+    /// <summary>An object of string arrays, keyed by frontmatter field name; empty when absent.</summary>
+    public static IReadOnlyDictionary<string, IReadOnlyList<string>> ListMap(JsonElement root, string name)
+    {
+        var map = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        foreach (var property in Properties(root, name, "an object of string arrays"))
+        {
+            if (property.Value.ValueKind != JsonValueKind.Array)
+            {
+                throw new ArgumentException($"'{name}.{property.Name}' must be an array of strings.");
+            }
+
+            map[NormalizeName(property.Name)] = property.Value.EnumerateArray()
+                .Select(item => item.ValueKind == JsonValueKind.String
+                    ? item.GetString() ?? string.Empty
+                    : throw new ArgumentException($"'{name}.{property.Name}' must be an array of strings."))
+                .Where(static text => !string.IsNullOrWhiteSpace(text))
+                .ToArray();
+        }
+
+        return map;
+    }
+
+    private static IEnumerable<JsonProperty> Properties(JsonElement root, string name, string expected)
+    {
+        if (!Has(root, name))
+        {
+            yield break;
+        }
+
+        var value = root.GetProperty(name);
+        if (value.ValueKind != JsonValueKind.Object)
+        {
+            throw new ArgumentException($"'{name}' must be {expected}.");
+        }
+
+        foreach (var property in value.EnumerateObject())
+        {
+            yield return property;
+        }
+    }
+
     public static bool Boolean(JsonElement root, string name, bool fallback) =>
         root.ValueKind == JsonValueKind.Object
         && root.TryGetProperty(name, out var value)
@@ -663,5 +1170,5 @@ internal static class SpecToolJson
         ? field.Values.ToArray()
         : field.RawText ?? (field.Values.Count == 1 ? field.Values[0] : (object)field.Values.ToArray());
 
-    private static string NormalizeName(string name) => name.Replace('_', '-');
+    public static string NormalizeName(string name) => name.Replace('_', '-');
 }

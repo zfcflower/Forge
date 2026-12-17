@@ -13,6 +13,20 @@ public sealed record SpecField(string Name, IReadOnlyList<string> Values)
 }
 
 /// <summary>
+/// What one frontmatter update asks: scalar fields to set, field names to remove, and entries to add to or drop from the
+/// list fields. Only the lines of the fields it names are rewritten.
+/// </summary>
+public sealed record SpecFrontmatterEdit(
+    IReadOnlyDictionary<string, string>? Set = null,
+    IReadOnlyList<string>? Remove = null,
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? AddList = null,
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? RemoveList = null)
+{
+    public bool IsEmpty =>
+        (Set?.Count ?? 0) == 0 && (Remove?.Count ?? 0) == 0 && (AddList?.Count ?? 0) == 0 && (RemoveList?.Count ?? 0) == 0;
+}
+
+/// <summary>
 /// YAML-like frontmatter of a spec file: flat <c>name: value</c> pairs, flow lists (<c>[a, "b,c"]</c>) and block
 /// lists (<c>- a</c>). Quoted scalars and list items are scanned with their escapes, so parsing and writing are
 /// inverse; unsupported syntax keeps its raw text. Unknown fields are kept in their original order so updates
@@ -95,6 +109,8 @@ public sealed class SpecFrontmatter
 
     public bool Has(string name) => indexByName.ContainsKey(name);
 
+    public SpecField? Field(string name) => indexByName.TryGetValue(name, out var index) ? Fields[index] : null;
+
     public string? Scalar(string name) => indexByName.TryGetValue(name, out var index) && Fields[index].Values.Count > 0
         ? Fields[index].Values[0]
         : null;
@@ -156,6 +172,253 @@ public sealed class SpecFrontmatter
     }
 
     public static SpecFrontmatter Empty { get; } = new(Array.Empty<SpecField>());
+
+    private static readonly IReadOnlyDictionary<string, string> NoValues = new Dictionary<string, string>(StringComparer.Ordinal);
+    private static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> NoLists =
+        new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+
+    /// <summary>The frontmatter block of a new spec: the fields in the order given, lists as flow lists.</summary>
+    public static string Serialize(IReadOnlyList<SpecField> fields)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        var builder = new StringBuilder("---\n");
+        foreach (var field in fields)
+        {
+            if (field.Values.Count == 0)
+            {
+                continue;
+            }
+
+            var value = IsListField(field.Name) ? FormatList(field.Values) : FormatScalar(field.Values[0]);
+            builder.Append(field.Name).Append(": ").Append(value).Append('\n');
+        }
+
+        return builder.Append("---\n").ToString();
+    }
+
+    /// <summary>
+    /// Rewrites only the frontmatter lines of the fields <paramref name="edit"/> names and appends the fields the file does
+    /// not have yet; every other line — comments, unknown fields, syntax this parser keeps as raw text, and the whole
+    /// body — is copied through unchanged.
+    /// </summary>
+    public static string Update(string text, SpecFrontmatterEdit edit)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(edit);
+        if (!TrySplit(text, out var prefix, out var lines, out var suffix))
+        {
+            throw new ArgumentException("The file has no frontmatter block to update.");
+        }
+
+        var newline = prefix.EndsWith("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var current = new SpecFrontmatter(ReadFields(lines));
+        var output = new List<string>();
+        var present = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var span in Spans(lines))
+        {
+            if (span.Name is null)
+            {
+                output.AddRange(lines[span.Start..span.End]);
+                continue;
+            }
+
+            present.Add(span.Name);
+            if (edit.Remove?.Contains(span.Name, StringComparer.Ordinal) == true)
+            {
+                continue;
+            }
+
+            if (edit.Set?.TryGetValue(span.Name, out var value) == true)
+            {
+                output.Add($"{span.Name}: {FormatScalar(value)}");
+                continue;
+            }
+
+            if (MergedList(current, edit, span.Name) is { } merged)
+            {
+                if (merged.Count > 0)
+                {
+                    output.Add($"{span.Name}: {FormatList(merged)}");
+                }
+
+                continue;
+            }
+
+            output.AddRange(lines[span.Start..span.End]);
+        }
+
+        foreach (var (name, value) in edit.Set ?? NoValues)
+        {
+            if (!present.Contains(name))
+            {
+                output.Add($"{name}: {FormatScalar(value)}");
+            }
+        }
+
+        foreach (var (name, items) in edit.AddList ?? NoLists)
+        {
+            if (!present.Contains(name) && items.Count > 0)
+            {
+                output.Add($"{name}: {FormatList(items)}");
+            }
+        }
+
+        return output.Count == 0
+            ? prefix + suffix
+            : prefix + string.Join(newline, output) + newline + suffix;
+    }
+
+    /// <summary>
+    /// Splits a file into what precedes the frontmatter's fields (a BOM and the opening <c>---</c> line), the field lines
+    /// themselves, and what follows them (the closing <c>---</c> and the body), so an update can rewrite single lines and
+    /// leave every other byte of the file where it was.
+    /// </summary>
+    private static bool TrySplit(string text, out string prefix, out List<string> lines, out string suffix)
+    {
+        prefix = string.Empty;
+        lines = [];
+        suffix = string.Empty;
+        var start = text.Length > 0 && text[0] == '\uFEFF' ? 1 : 0;
+        var firstLineEnd = text.IndexOf('\n', start);
+        if (firstLineEnd < 0 || !text.AsSpan(start, firstLineEnd - start).Trim().SequenceEqual("---"))
+        {
+            return false;
+        }
+
+        prefix = text[..(firstLineEnd + 1)];
+        var position = firstLineEnd + 1;
+        while (position <= text.Length)
+        {
+            var end = text.IndexOf('\n', position);
+            var hasNewLine = end >= 0;
+            if (!hasNewLine)
+            {
+                end = text.Length;
+            }
+
+            var line = text[position..end].TrimEnd('\r');
+            if (line.Trim().SequenceEqual("---"))
+            {
+                suffix = text[position..];
+                return true;
+            }
+
+            lines.Add(line);
+            if (!hasNewLine)
+            {
+                break;
+            }
+
+            position = end + 1;
+        }
+
+        return false;
+    }
+
+    private readonly record struct FieldSpan(string? Name, int Start, int End);
+
+    /// <summary>Groups the field lines into the spans one field owns, read the way <see cref="ReadFields"/> reads them.</summary>
+    private static List<FieldSpan> Spans(IReadOnlyList<string> lines)
+    {
+        var spans = new List<FieldSpan>();
+        for (var index = 0; index < lines.Count; index++)
+        {
+            var line = lines[index];
+            var trimmed = line.Trim();
+            if (trimmed.Length == 0 || trimmed[0] == '#')
+            {
+                spans.Add(new FieldSpan(null, index, index + 1));
+                continue;
+            }
+
+            if (trimmed.StartsWith("- ", StringComparison.Ordinal) || trimmed == "-")
+            {
+                if (spans.Count > 0 && spans[^1].Name is not null)
+                {
+                    spans[^1] = spans[^1] with { End = index + 1 };
+                }
+                else
+                {
+                    spans.Add(new FieldSpan(null, index, index + 1));
+                }
+
+                continue;
+            }
+
+            var colon = line.IndexOf(':');
+            var name = colon > 0 ? line[..colon].Trim() : string.Empty;
+            if (name.Length == 0)
+            {
+                spans.Add(new FieldSpan(null, index, index + 1));
+                continue;
+            }
+
+            var end = index + 1;
+            if (IsUnsupported(line[(colon + 1)..].Trim()))
+            {
+                while (end < lines.Count && IsContinuation(lines[end]))
+                {
+                    end++;
+                }
+            }
+
+            spans.Add(new FieldSpan(name, index, end));
+            index = end - 1;
+        }
+
+        return spans;
+    }
+
+    /// <summary>The list <paramref name="name"/> becomes under the edit, or null when the edit does not touch it.</summary>
+    private static List<string>? MergedList(SpecFrontmatter current, SpecFrontmatterEdit edit, string name)
+    {
+        var add = Lookup(edit.AddList, name);
+        var remove = Lookup(edit.RemoveList, name);
+        if (add is null && remove is null)
+        {
+            return null;
+        }
+
+        var merged = new List<string>();
+        foreach (var item in current.List(name))
+        {
+            if (remove is null || !remove.Contains(item, StringComparer.Ordinal))
+            {
+                merged.Add(item);
+            }
+        }
+
+        foreach (var item in add ?? [])
+        {
+            if (!merged.Contains(item, StringComparer.Ordinal))
+            {
+                merged.Add(item);
+            }
+        }
+
+        return merged;
+    }
+
+    private static IReadOnlyList<string>? Lookup(IReadOnlyDictionary<string, IReadOnlyList<string>>? map, string name) =>
+        map is not null && map.TryGetValue(name, out var items) ? items : null;
+
+    private static string FormatList(IReadOnlyList<string> items) => "[" + string.Join(", ", items.Select(Format)) + "]";
+
+    private static string FormatScalar(string value) => Format(value);
+
+    /// <summary>Quotes a value when leaving it bare would parse back as something else (a list, a map, a comment).</summary>
+    private static string Format(string value)
+    {
+        var needsQuotes = value.Length == 0
+            || value[0] is '[' or '{' or '|' or '>' or '&' or '*' or '!' or '"' or '\'' or '#' or ' ' or '\t'
+            || value[^1] is ' ' or '\t'
+            || value.Contains(',', StringComparison.Ordinal)
+            || value.Contains(": ", StringComparison.Ordinal)
+            || value.Contains('\n');
+        return needsQuotes
+            ? "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\""
+            : value;
+    }
 
     private static List<SpecField> ReadFields(List<string> lines)
     {

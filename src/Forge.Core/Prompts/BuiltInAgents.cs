@@ -41,7 +41,7 @@ public static class BuiltInAgents
         - Report the outcome, exact verification commands and results, and any remaining risk or assumption.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),
-        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "edit", "write", "copy", "move", "delete", "shell", "git_status", "git_log", "git_diff", "spec_get", "spec_graph", "spec_search", "spec_validate", "web_search", "web_fetch", "run_code"]);
+        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "edit", "write", "copy", "move", "delete", "shell", "git_status", "git_log", "git_diff", "spec_get", "spec_graph", "spec_search", "spec_edit", "spec_validate", "web_search", "web_fetch", "run_code"]);
 
     public static AgentDefinition Plan { get; } = new(
         "Plan",

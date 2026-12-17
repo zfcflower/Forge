@@ -275,6 +275,7 @@ internal static class BuiltInToolSlots
     internal const int SpecGraph = 22;
     internal const int SpecValidate = 23;
     internal const int SpecSearch = 24;
+    internal const int SpecEdit = 25;
 
     public static int GetSlot(string toolName) => toolName switch
     {
@@ -303,6 +304,7 @@ internal static class BuiltInToolSlots
         "spec_graph" => SpecGraph,
         "spec_search" => SpecSearch,
         "spec_validate" => SpecValidate,
+        "spec_edit" => SpecEdit,
         _ => -1,
     };
 }
@@ -1105,5 +1107,155 @@ public readonly record struct SpecSearchRequest(
         {
             writer.WriteNumber("offset"u8, offset.Value);
         }
+    }
+}
+
+public readonly record struct SpecEditRequest(
+    string action,
+    string? id = null,
+    string? path = null,
+    string? type = null,
+    string? title = null,
+    string? status = null,
+    string? parent = null,
+    IReadOnlyList<string>? dependsOn = null,
+    IReadOnlyList<string>? references = null,
+    IReadOnlyList<string>? implements = null,
+    IReadOnlyList<string>? covers = null,
+    IReadOnlyList<string>? tags = null,
+    IReadOnlyDictionary<string, string>? set = null,
+    IReadOnlyList<string>? remove = null,
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? addList = null,
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? removeList = null) : IScriptToolRequest
+{
+    public static string ToolName => "spec_edit";
+    public static int BuiltInSlot => BuiltInToolSlots.SpecEdit;
+    public string? Subject => id;
+
+    public string? Validate()
+    {
+        if (action is not ("create" or "update" or "delete"))
+        {
+            return "spec_edit: 'action' must be create, update or delete.";
+        }
+
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return "'id' must be a non-empty string.";
+        }
+
+        if (action == "create")
+        {
+            if (string.IsNullOrWhiteSpace(type))
+            {
+                return "'type' must be a non-empty string.";
+            }
+
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                return "'title' must be a non-empty string.";
+            }
+
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return "'path' must be a non-empty string.";
+            }
+        }
+
+        if (action == "update"
+            && (set is null || set.Count == 0)
+            && (remove is null || remove.Count == 0)
+            && (addList is null || addList.Count == 0)
+            && (removeList is null || removeList.Count == 0))
+        {
+            return "spec_edit: 'update' needs at least one of 'set', 'remove', 'addList' or 'removeList'.";
+        }
+
+        return null;
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("action"u8, action);
+        WriteString(writer, "id"u8, id);
+        WriteString(writer, "path"u8, path);
+        WriteString(writer, "type"u8, type);
+        WriteString(writer, "title"u8, title);
+        WriteString(writer, "status"u8, status);
+        WriteString(writer, "parent"u8, parent);
+        WriteStrings(writer, "dependsOn"u8, dependsOn);
+        WriteStrings(writer, "references"u8, references);
+        WriteStrings(writer, "implements"u8, implements);
+        WriteStrings(writer, "covers"u8, covers);
+        WriteStrings(writer, "tags"u8, tags);
+        WriteMap(writer, "set"u8, set);
+        WriteStrings(writer, "remove"u8, remove);
+        WriteListMap(writer, "addList"u8, addList);
+        WriteListMap(writer, "removeList"u8, removeList);
+    }
+
+    private static void WriteString(Utf8JsonWriter writer, ReadOnlySpan<byte> name, string? value)
+    {
+        if (value is not null)
+        {
+            writer.WriteString(name, value);
+        }
+    }
+
+    private static void WriteStrings(Utf8JsonWriter writer, ReadOnlySpan<byte> name, IReadOnlyList<string>? values)
+    {
+        if (values is null)
+        {
+            return;
+        }
+
+        writer.WriteStartArray(name);
+        for (var i = 0; i < values.Count; i++)
+        {
+            writer.WriteStringValue(values[i]);
+        }
+
+        writer.WriteEndArray();
+    }
+
+    private static void WriteMap(Utf8JsonWriter writer, ReadOnlySpan<byte> name, IReadOnlyDictionary<string, string>? values)
+    {
+        if (values is null)
+        {
+            return;
+        }
+
+        writer.WriteStartObject(name);
+        foreach (var (key, value) in values)
+        {
+            writer.WriteString(key, value);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void WriteListMap(
+        Utf8JsonWriter writer,
+        ReadOnlySpan<byte> name,
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? values)
+    {
+        if (values is null)
+        {
+            return;
+        }
+
+        writer.WriteStartObject(name);
+        foreach (var (key, items) in values)
+        {
+            writer.WriteStartArray(key);
+            for (var i = 0; i < items.Count; i++)
+            {
+                writer.WriteStringValue(items[i]);
+            }
+
+            writer.WriteEndArray();
+        }
+
+        writer.WriteEndObject();
     }
 }

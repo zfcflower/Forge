@@ -54,8 +54,8 @@ internal static class CodeModeTools
 
     /// <summary>
     /// Whether a tool is offered directly even to an agent holding <c>run_code</c>: <see cref="AlwaysDirectCore"/> plus the
-    /// spec tools this session provides. A spec tool is a read-only lookup that ends in one call like the rest, but which
-    /// ones exist is the session's input (specs come and go), so they come in from the caller instead of a literal here.
+    /// spec tools this session provides. A spec tool is a lookup or a single write that ends in one call like the rest, but
+    /// which ones exist is the session's input (specs come and go), so they come in from the caller instead of a literal here.
     /// </summary>
     internal static bool IsAlwaysDirect(string name, IReadOnlyList<ITool> specTools)
     {

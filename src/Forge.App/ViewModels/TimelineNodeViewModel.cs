@@ -136,6 +136,7 @@ internal static class TimelineNodeMap
             // Writes and edits.
             ["edit"] = TimelineNodeKind.EditFile,
             ["write"] = TimelineNodeKind.EditFile,
+            ["spec_edit"] = TimelineNodeKind.EditFile,
 
             // Copying, moving and deleting a path are their own icons: a pencil for "copy" or "delete" reads as an edit.
             ["copy"] = TimelineNodeKind.CopyFile,

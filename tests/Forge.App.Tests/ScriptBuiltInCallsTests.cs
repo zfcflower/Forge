@@ -276,8 +276,8 @@ public sealed class ScriptBuiltInCallsTests
                 static type => (string)type.GetProperty(nameof(IScriptToolRequest.ToolName), BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!,
                 StringComparer.Ordinal);
 
-        Assert.Equal(25, tools.Count);
-        Assert.Equal(25, requestTypes.Count);
+        Assert.Equal(26, tools.Count);
+        Assert.Equal(26, requestTypes.Count);
 
         var gaps = new List<string>();
         foreach (var (name, tool) in tools)
@@ -330,16 +330,18 @@ public sealed class ScriptBuiltInCallsTests
             var r9 = await Tools.CallAsync(new SpecSearchRequest(query: ["rename session", "session history"], tag: "ui"));
             var r10 = await Tools.CallAsync(new SpecSearchRequest(pattern: "renam\\w", regex: true, ignoreCase: false, limit: 5, offset: 2));
             var r11 = await Tools.CallAsync(new SpecSearchRequest(query: ["", "rename"]));
-            return $"{r1.IsSuccess}|{r2.IsSuccess}|{r3.IsSuccess}|{r4.IsSuccess}|{r5.IsSuccess}|{r6.IsSuccess}|{r7.IsSuccess}|{r8.IsSuccess}|{r9.IsSuccess}|{r10.IsSuccess}|{r11.IsSuccess}";
+            var r12 = await Tools.CallAsync(new SpecEditRequest("create", id: "app", path: "src/App/SPEC.md", type: "module-design", title: "App", tags: ["ui"]));
+            var r13 = await Tools.CallAsync(new SpecEditRequest("update", id: "app", set: new Dictionary<string, string> { ["title"] = "App" }, addList: new Dictionary<string, IReadOnlyList<string>> { ["tags"] = ["ui"] }));
+            return $"{r1.IsSuccess}|{r2.IsSuccess}|{r3.IsSuccess}|{r4.IsSuccess}|{r5.IsSuccess}|{r6.IsSuccess}|{r7.IsSuccess}|{r8.IsSuccess}|{r9.IsSuccess}|{r10.IsSuccess}|{r11.IsSuccess}|{r12.IsSuccess}|{r13.IsSuccess}";
             """,
             host,
             [
                 Declared("read"), Declared("copy"), Declared("delete"), Declared("git_status"),
-                Declared("hover"), Declared("spec_get"), Declared("spec_validate"), Declared("spec_search"),
+                Declared("hover"), Declared("spec_get"), Declared("spec_validate"), Declared("spec_search"), Declared("spec_edit"),
             ]);
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("[--- result ---]\nTrue|True|True|True|True|True|True|True|True|True|True", result.Content);
+        Assert.Equal("[--- result ---]\nTrue|True|True|True|True|True|True|True|True|True|True|True|True", result.Content);
         Assert.Equal(
             [
                 ("read", """{"path":"a.cs","offset":1,"limit":50}"""),
@@ -354,6 +356,8 @@ public sealed class ScriptBuiltInCallsTests
                 ("spec_search", """{"pattern":"renam\\w","regex":true,"ignoreCase":false,"limit":5,"offset":2}"""),
                 // A blank phrasing is dropped by the tool's ranking, not refused, so the request accepts it too.
                 ("spec_search", """{"query":["","rename"]}"""),
+                ("spec_edit", """{"action":"create","id":"app","path":"src/App/SPEC.md","type":"module-design","title":"App","tags":["ui"]}"""),
+                ("spec_edit", """{"action":"update","id":"app","set":{"title":"App"},"addList":{"tags":["ui"]}}"""),
             ],
             host.Calls);
     }
