@@ -4,9 +4,9 @@ using Forge.Abstractions;
 namespace Forge.Workspace;
 
 /// <summary>
-/// The spec-graph tool surface: get, graph and validate, all read-only (writing a spec is a file edit, and searching
-/// one is the ordinary grep). Each call resolves a <see cref="SpecGraph"/> for the tool context's working directory, refreshing
-/// the index first so the model never reads a stale tree.
+/// The spec-graph tool surface: get, graph, search and validate, all read-only (writing a spec is a file edit). Each
+/// call resolves a <see cref="SpecGraph"/> for the tool context's working directory, refreshing the index first so the
+/// model never reads a stale tree.
 /// </summary>
 public sealed class SpecTools
 {
@@ -39,14 +39,17 @@ public sealed class SpecTools
 
         Get = new SpecGetTool(graphFactory);
         Graph = new SpecGraphTool(graphFactory);
+        Search = new SpecSearchTool(graphFactory);
         Validate = new SpecValidateTool(graphFactory);
 
-        All = [Get, Graph, Validate];
+        All = [Get, Graph, Search, Validate];
     }
 
     public ITool Get { get; }
 
     public ITool Graph { get; }
+
+    public ITool Search { get; }
 
     public ITool Validate { get; }
 
@@ -327,6 +330,156 @@ public sealed class SpecTools
         }
     }
 
+    private sealed class SpecSearchTool(Func<string, SpecGraph> resolve) : SpecToolBase(
+        resolve,
+        "spec_search",
+        "Search the active specs: `query` ranks sections by words (spec title ×3, heading trail ×2, body ×1; word forms and "
+        + "camelCase/snake_case identifiers matched; exact phrase first; an array of strings passes several phrasings that are "
+        + "ranked separately and fused), `pattern` greps spec bodies (substring, or .NET regex with `regex: true`). Narrow "
+        + "either with `type`/`tag`/`parent`/`dependsOn`. Draft and deprecated specs are never searched. Hits are `path:line` "
+        + "with the heading trail and a snippet; read one in full with `spec_get` or `read`. It matches words, not meaning: "
+        + "when nothing fits, retry with the words a spec would use.",
+        """
+        {"type":"object","properties":{"query":{"description":"Question or topic in the words a spec would use; an array passes several phrasings (synonyms, the names the code uses) that are ranked separately and fused (provide `query` or `pattern`, not both).","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"pattern":{"type":"string","description":"Text or regex to find in spec bodies (provide `query` or `pattern`, not both)."},"regex":{"type":"boolean","description":"Treat `pattern` as a .NET regex (default false)."},"ignoreCase":{"type":"boolean","description":"Case-insensitive `pattern` match (default true)."},"type":{"type":"string","description":"Only specs with this frontmatter type."},"tag":{"type":"string","description":"Only specs carrying this tag."},"parent":{"type":"string","description":"Only specs whose parent is this id."},"dependsOn":{"type":"string","description":"Only specs that depend on this id."},"limit":{"type":"integer","minimum":1,"description":"Max hits (`query`: default 8, max 25) or matches (`pattern`: default 200, max 200)."},"offset":{"type":"integer","minimum":0,"description":"Zero-based match offset for `pattern` (default 0); continue with `next_offset` and the same filters."}},"additionalProperties":false}
+        """,
+        ToolSideEffect.ReadOnly)
+    {
+        private const int DefaultSearchLimit = 8;
+        private const int MaxSearchLimit = 25;
+        private const int DefaultGrepLimit = 200;
+        private const int MaxGrepLimit = 200;
+
+        protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, SpecGraph graph, CancellationToken ct)
+        {
+            var texts = SpecToolJson.Texts(arguments, "query");
+            var pattern = SpecToolJson.String(arguments, "pattern");
+            if ((texts is null) == (pattern is null))
+            {
+                return new ToolResult("spec_search needs exactly one of 'query' or 'pattern'.", IsError: true);
+            }
+
+            if (texts is not null)
+            {
+                foreach (var name in GrepOnlyArguments)
+                {
+                    if (SpecToolJson.Has(arguments, name))
+                    {
+                        return new ToolResult($"spec_search: '{name}' applies to 'pattern', not to 'query'.", IsError: true);
+                    }
+                }
+            }
+
+            var filter = new SpecSearchFilter(
+                SpecToolJson.String(arguments, "type"),
+                SpecToolJson.String(arguments, "tag"),
+                SpecToolJson.String(arguments, "parent"),
+                SpecToolJson.String(arguments, "dependsOn"));
+            await RefreshAsync(graph, ct).ConfigureAwait(false);
+            return texts is not null
+                ? await SearchAsync(graph, texts, filter, arguments, ct).ConfigureAwait(false)
+                : await GrepAsync(graph, pattern!, filter, arguments, ct).ConfigureAwait(false);
+        }
+
+        private static readonly string[] GrepOnlyArguments = ["regex", "ignoreCase", "offset"];
+
+        private async Task<ToolResult> SearchAsync(
+            SpecGraph graph,
+            IReadOnlyList<string> texts,
+            SpecSearchFilter filter,
+            JsonElement arguments,
+            CancellationToken ct)
+        {
+            var requested = SpecToolJson.Integer(arguments, "limit", DefaultSearchLimit);
+            if (requested < 1)
+            {
+                return new ToolResult($"{Definition.Name}: 'limit' is {requested}; it must be at least 1.", IsError: true);
+            }
+
+            var limit = ToolNumber.Capped("limit", requested, MaxSearchLimit);
+            var result = await graph.SearchAsync(new SpecSearchQuery(texts, limit.Value, filter), ct).ConfigureAwait(false);
+            var payload = new Dictionary<string, object?>
+            {
+                ["total"] = result.Total,
+                ["hits"] = result.Hits
+                    .Select(static hit => (object?)new Dictionary<string, object?>
+                    {
+                        ["path"] = hit.Path,
+                        ["line"] = hit.Line,
+                        ["end_line"] = hit.EndLine,
+                        ["id"] = hit.Id,
+                        ["title"] = hit.Title,
+                        ["type"] = hit.Type,
+                        ["heading"] = hit.Heading,
+                        ["snippet"] = hit.Snippet,
+                        ["snippet_line"] = hit.SnippetLine,
+                        ["matched"] = hit.Matched,
+                        ["terms"] = hit.Terms,
+                    })
+                    .ToArray(),
+            };
+            if (limit.Note is { } note)
+            {
+                payload["note"] = note;
+            }
+
+            return Success(payload);
+        }
+
+        private async Task<ToolResult> GrepAsync(
+            SpecGraph graph,
+            string pattern,
+            SpecSearchFilter filter,
+            JsonElement arguments,
+            CancellationToken ct)
+        {
+            var offset = SpecToolJson.Integer(arguments, "offset", 0);
+            if (offset < 0)
+            {
+                return new ToolResult($"{Definition.Name}: 'offset' is {offset}; it must be at least 0.", IsError: true);
+            }
+
+            var requested = SpecToolJson.Integer(arguments, "limit", DefaultGrepLimit);
+            if (requested < 1)
+            {
+                return new ToolResult($"{Definition.Name}: 'limit' is {requested}; it must be at least 1.", IsError: true);
+            }
+
+            var limit = ToolNumber.Capped("limit", requested, MaxGrepLimit);
+            var result = await graph.GrepAsync(
+                new SpecGrepQuery(
+                    pattern,
+                    SpecToolJson.Boolean(arguments, "regex", false),
+                    SpecToolJson.Boolean(arguments, "ignoreCase", true),
+                    limit.Value,
+                    offset,
+                    filter),
+                ct).ConfigureAwait(false);
+            var payload = new Dictionary<string, object?>
+            {
+                ["truncated"] = result.Truncated,
+                ["matches"] = result.Matches
+                    .Select(static match => (object?)new Dictionary<string, object?>
+                    {
+                        ["path"] = match.Path,
+                        ["line"] = match.Line,
+                        ["snippet"] = match.Snippet,
+                    })
+                    .ToArray(),
+            };
+            if (result.NextOffset is { } next)
+            {
+                payload["next_offset"] = next;
+            }
+
+            if (limit.Note is { } note)
+            {
+                payload["note"] = note;
+            }
+
+            return Success(payload);
+        }
+    }
+
     private sealed class SpecValidateTool(Func<string, SpecGraph> resolve) : SpecToolBase(
         resolve,
         "spec_validate",
@@ -383,6 +536,42 @@ internal static class SpecToolJson
         }
 
         return value;
+    }
+
+    /// <summary>True when the argument is present and not null, so a caller can refuse an argument that does not apply.</summary>
+    public static bool Has(JsonElement root, string name) =>
+        root.ValueKind == JsonValueKind.Object
+        && root.TryGetProperty(name, out var value)
+        && value.ValueKind != JsonValueKind.Null;
+
+    /// <summary>
+    /// A required argument that is one string or a non-empty array of strings (several phrasings of one question);
+    /// null when the argument is absent, so the caller can tell "not given" from "given empty".
+    /// </summary>
+    public static IReadOnlyList<string>? Texts(JsonElement root, string name)
+    {
+        if (!Has(root, name))
+        {
+            return null;
+        }
+
+        var value = root.GetProperty(name);
+        var texts = value.ValueKind switch
+        {
+            JsonValueKind.String => [value.GetString() ?? string.Empty],
+            JsonValueKind.Array => value.EnumerateArray()
+                .Select(item => item.ValueKind == JsonValueKind.String
+                    ? item.GetString() ?? string.Empty
+                    : throw new ArgumentException($"'{name}' must be a string or an array of strings."))
+                .ToArray(),
+            _ => throw new ArgumentException($"'{name}' must be a string or an array of strings."),
+        };
+        if (texts.All(static text => string.IsNullOrWhiteSpace(text)))
+        {
+            throw new ArgumentException($"'{name}' must not be empty.");
+        }
+
+        return texts;
     }
 
     public static bool Boolean(JsonElement root, string name, bool fallback) =>

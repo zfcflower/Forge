@@ -87,6 +87,31 @@ public readonly struct StringOrArray : IEquatable<StringOrArray>, IEnumerable<st
 
     public static implicit operator StringOrArray(List<string> values) => FromList(values);
 
+    /// <summary>
+    /// True when at least one entry carries non-whitespace text. Fields whose consumers drop blank entries instead of
+    /// refusing them (the search phrasings) validate with this, so both layers of one tool agree on what is empty.
+    /// </summary>
+    internal bool HasAnyText()
+    {
+        if (single is not null)
+        {
+            return !string.IsNullOrWhiteSpace(single);
+        }
+
+        if (many is not null)
+        {
+            for (var i = 0; i < many.Count; i++)
+            {
+                if (!string.IsNullOrWhiteSpace(many[i]))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     internal string? Validate(string fieldName)
     {
         if (single is not null)
@@ -249,6 +274,7 @@ internal static class BuiltInToolSlots
     internal const int SpecGet = 21;
     internal const int SpecGraph = 22;
     internal const int SpecValidate = 23;
+    internal const int SpecSearch = 24;
 
     public static int GetSlot(string toolName) => toolName switch
     {
@@ -275,6 +301,7 @@ internal static class BuiltInToolSlots
         "find_references" => FindReferences,
         "spec_get" => SpecGet,
         "spec_graph" => SpecGraph,
+        "spec_search" => SpecSearch,
         "spec_validate" => SpecValidate,
         _ => -1,
     };
@@ -981,5 +1008,102 @@ public readonly record struct SpecValidateRequest() : IScriptToolRequest
 
     public void WriteArguments(Utf8JsonWriter writer)
     {
+    }
+}
+
+public readonly record struct SpecSearchRequest(
+    StringOrArray? query = null,
+    string? pattern = null,
+    bool? regex = null,
+    bool? ignoreCase = null,
+    string? type = null,
+    string? tag = null,
+    string? parent = null,
+    string? dependsOn = null,
+    int? limit = null,
+    int? offset = null) : IScriptToolRequest
+{
+    public static string ToolName => "spec_search";
+    public static int BuiltInSlot => BuiltInToolSlots.SpecSearch;
+    public string? Subject => null;
+
+    public string? Validate()
+    {
+        if (query.HasValue == (pattern is not null))
+        {
+            return "spec_search needs exactly one of 'query' or 'pattern'.";
+        }
+
+        if (query is { } texts)
+        {
+            if (!texts.HasAnyText())
+            {
+                return "'query' must not be empty.";
+            }
+
+            if (regex.HasValue || ignoreCase.HasValue || offset.HasValue)
+            {
+                return "'regex', 'ignoreCase' and 'offset' apply to 'pattern', not to 'query'.";
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(pattern))
+        {
+            return "'pattern' must not be empty.";
+        }
+
+        return RequestValidation.PositiveInt(limit, "limit") ?? (offset is < 0 ? "'offset' must be at least 0." : null);
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        if (query is { } texts)
+        {
+            texts.WriteProperty(writer, "query"u8);
+        }
+
+        if (pattern is not null)
+        {
+            writer.WriteString("pattern"u8, pattern);
+        }
+
+        if (regex is { } asRegex)
+        {
+            writer.WriteBoolean("regex"u8, asRegex);
+        }
+
+        if (ignoreCase is { } caseInsensitive)
+        {
+            writer.WriteBoolean("ignoreCase"u8, caseInsensitive);
+        }
+
+        if (type is not null)
+        {
+            writer.WriteString("type"u8, type);
+        }
+
+        if (tag is not null)
+        {
+            writer.WriteString("tag"u8, tag);
+        }
+
+        if (parent is not null)
+        {
+            writer.WriteString("parent"u8, parent);
+        }
+
+        if (dependsOn is not null)
+        {
+            writer.WriteString("dependsOn"u8, dependsOn);
+        }
+
+        if (limit.HasValue)
+        {
+            writer.WriteNumber("limit"u8, limit.Value);
+        }
+
+        if (offset.HasValue)
+        {
+            writer.WriteNumber("offset"u8, offset.Value);
+        }
     }
 }

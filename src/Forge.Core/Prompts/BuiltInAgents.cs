@@ -41,7 +41,7 @@ public static class BuiltInAgents
         - Report the outcome, exact verification commands and results, and any remaining risk or assumption.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),
-        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "edit", "write", "copy", "move", "delete", "shell", "git_status", "git_log", "git_diff", "spec_get", "spec_graph", "spec_validate", "web_search", "web_fetch", "run_code"]);
+        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "edit", "write", "copy", "move", "delete", "shell", "git_status", "git_log", "git_diff", "spec_get", "spec_graph", "spec_search", "spec_validate", "web_search", "web_fetch", "run_code"]);
 
     public static AgentDefinition Plan { get; } = new(
         "Plan",
@@ -56,7 +56,7 @@ public static class BuiltInAgents
         - Output the plan only: no edits, no code, no diffs.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),
-        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_log", "git_status", "spec_get", "spec_graph", "web_search", "web_fetch", "run_code"]);
+        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_log", "git_status", "spec_get", "spec_graph", "spec_search", "web_search", "web_fetch", "run_code"]);
 
     public static AgentDefinition Reviewer { get; } = new(
         "Reviewer",
@@ -87,7 +87,7 @@ public static class BuiltInAgents
         - `summary` and up to 12 `readingOrder` entries are optional (omit empty arrays). The block is validated as a whole: a malformed field, finding or verdict makes the whole review invalid. When clean, output {"verdict":"approve","summary":"...","findings":[]}.
         """,
         new ModelSettings("default", ThinkingEffort.Medium),
-        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_diff", "spec_get", "spec_graph", "run_code"]);
+        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_diff", "spec_get", "spec_graph", "spec_search", "run_code"]);
 
     public static IReadOnlyList<AgentDefinition> All { get; } = [Scout, Worker, Plan, Reviewer];
 }

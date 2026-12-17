@@ -63,6 +63,7 @@ internal static class ToolFamilies
         ["read_artifact"] = StepFamily.Retrieval,
         ["spec_get"] = StepFamily.Retrieval,
         ["spec_graph"] = StepFamily.Retrieval,
+        ["spec_search"] = StepFamily.Retrieval,
         ["spec_validate"] = StepFamily.Retrieval,
 
         ["web_fetch"] = StepFamily.Web,
