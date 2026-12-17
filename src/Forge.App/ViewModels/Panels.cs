@@ -4650,6 +4650,13 @@ internal sealed class SpecNodeViewModel : ObservableObject, IFlatTreeNode<SpecNo
 
     public required string Id { get; init; }
 
+    public required SpecStatus Status { get; init; }
+
+    /// <summary>A spec that is not in force is named as such beside its title; an active one carries no note.</summary>
+    public bool ShowsStatus => Status != SpecStatus.Active;
+
+    public string StatusNote => SpecStatuses.Name(Status);
+
     public int Depth { get; private set; }
 
     /// <summary>Bitmask of expanded ancestors, rendered by <see cref="Views.IndentGuideControl"/>.</summary>
@@ -4835,7 +4842,7 @@ internal sealed class SpecTreeViewModel : ObservableObject, IDisposable
         CancellationToken ct)
     {
         var graph = graphFactory(root);
-        var nodes = await graph.ListAsync(ct).ConfigureAwait(false);
+        var nodes = await graph.ListAllAsync(ct).ConfigureAwait(false);
         var parents = new Dictionary<string, string?>(StringComparer.Ordinal);
         foreach (var node in nodes)
         {
@@ -4850,6 +4857,7 @@ internal sealed class SpecTreeViewModel : ObservableObject, IDisposable
             byId[node.Id] = new SpecNodeViewModel(0, !collapsed.Contains(node.Id), OnExpansionChanged)
             {
                 Id = node.Id,
+                Status = node.Status,
                 Title = node.Title ?? node.Id,
                 FullPath = Path.Combine(root, node.Path.Replace('/', Path.DirectorySeparatorChar)),
                 OpenFile = openFile,

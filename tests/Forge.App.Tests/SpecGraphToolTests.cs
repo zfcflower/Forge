@@ -32,4 +32,23 @@ public sealed class SpecGraphToolTests : IDisposable
         Assert.True(result.IsError);
         Assert.Contains(expected, result.Content, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task A_graph_root_that_is_not_active_names_its_status()
+    {
+        File.WriteAllText(
+            Path.Combine(root, "SPEC.md"),
+            "---\nid: draft-doc\ntype: module-design\n---\n\n# Body\n");
+
+        var result = await tool.InvokeAsync(
+            new ToolCall("call", "spec_graph", """{"id":"draft-doc"}"""),
+            new ToolContext("session", root),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            "Spec 'draft-doc' is draft, not active, so it is not in the spec graph; "
+            + "set `status: active` in its frontmatter to include it.",
+            result.Content);
+    }
 }

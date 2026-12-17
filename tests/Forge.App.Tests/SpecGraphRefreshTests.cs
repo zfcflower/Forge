@@ -45,6 +45,7 @@ public sealed class SpecGraphRefreshTests : IDisposable
         id: spec-refresh-doc
         type: module-design
         title: {title}
+        status: active
         ---
 
         # Body

@@ -9,16 +9,15 @@ internal sealed record SpecSection(int Level, string Title, int StartLine, int L
 /// </summary>
 internal static class SpecSections
 {
-    /// <summary>The heading of the section that holds a spec's rules for the code it owns.</summary>
-    public const string RulesTitle = "Rules";
-
-    public static IReadOnlyList<SpecSection> Outline(string body)
+    /// <summary>
+    /// The body's lines outside fenced code blocks, each with its 0-based line index: a fence opens on a line starting
+    /// with <c>```</c> or <c>~~~</c> and closes on the next line starting with the same marker.
+    /// </summary>
+    public static IEnumerable<(int Line, string Text)> ProseLines(IReadOnlyList<string> lines)
     {
-        ArgumentNullException.ThrowIfNull(body);
-        var lines = TextLines.Split(body).ToArray();
-        var headings = new List<(int Level, string Title, int Line)>();
+        ArgumentNullException.ThrowIfNull(lines);
         var fence = (string?)null;
-        for (var index = 0; index < lines.Length; index++)
+        for (var index = 0; index < lines.Count; index++)
         {
             var trimmed = lines[index].TrimStart();
             if (fence is not null)
@@ -37,6 +36,18 @@ internal static class SpecSections
                 continue;
             }
 
+            yield return (index, lines[index]);
+        }
+    }
+
+    public static IReadOnlyList<SpecSection> Outline(string body)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        var lines = TextLines.Split(body).ToArray();
+        var headings = new List<(int Level, string Title, int Line)>();
+        foreach (var (index, text) in ProseLines(lines))
+        {
+            var trimmed = text.TrimStart();
             var level = trimmed.Length - trimmed.TrimStart('#').Length;
             if (level >= 2 && level <= 6 && trimmed.Length > level && trimmed[level] == ' ')
             {
@@ -76,20 +87,5 @@ internal static class SpecSections
         return section is null
             ? null
             : string.Join('\n', TextLines.Split(body).Skip(section.StartLine).Take(section.LineCount)).TrimEnd();
-    }
-
-    /// <summary>The body of the spec's <c>## Rules</c> section without its heading, or null when it has none or it is empty.</summary>
-    public static string? Rules(string body)
-    {
-        ArgumentNullException.ThrowIfNull(body);
-        var section = Outline(body).FirstOrDefault(static section =>
-            section.Level == 2 && string.Equals(section.Title, RulesTitle, StringComparison.OrdinalIgnoreCase));
-        if (section is null)
-        {
-            return null;
-        }
-
-        var text = string.Join('\n', TextLines.Split(body).Skip(section.StartLine + 1).Take(section.LineCount - 1)).Trim();
-        return text.Length > 0 ? text : null;
     }
 }

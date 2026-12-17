@@ -4,9 +4,10 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The rules-shape half of <c>spec_validate</c>: the <c>## Rules</c> section is what <c>spec_get</c> hands to every
-/// agent, so a section that is missing, misplaced, malformed, numbered twice or over budget is reported instead of
-/// being served as if it were fine.
+/// The rule-identifier half of <c>spec_validate</c>: a rule lives in the spec body as a list item whose first token is its
+/// backticked <c>&lt;spec-id&gt;-&lt;n&gt;</c> identifier, so a test comment citing it names exactly one rule. The graph checks
+/// only that identifier's shape and uniqueness — whether a rule is protected by a test or carries <c>(manual)</c> is the
+/// writing-specs skill's discipline.
 /// </summary>
 public sealed class SpecRulesValidationTests : IDisposable
 {
@@ -14,77 +15,104 @@ public sealed class SpecRulesValidationTests : IDisposable
 
     public void Dispose() => TempDirectories.Delete(root);
 
-    private void Write(string relative, string id, string body, string type = "module-design")
+    private void Write(string relative, string id, string body, string status = "active")
     {
         var path = Path.Combine(root, relative);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, $"""
             ---
             id: {id}
-            type: {type}
+            type: module-design
             title: {id}
+            status: {status}
             ---
 
             {body}
             """);
     }
 
-    private async Task<SpecIssueCode[]> CodesAsync()
+    private async Task<SpecIssue[]> IssuesAsync()
     {
         var result = await new SpecGraph(root).ValidateAsync(TestContext.Current.CancellationToken);
-        return [.. result.Issues.Select(static issue => issue.Code)];
+        return [.. result.Issues];
     }
 
     [Fact]
-    public async Task A_module_spec_without_a_rules_section_is_flagged()
+    public async Task A_rule_id_naming_another_spec_is_flagged()
     {
-        Write("src/Foo/SPEC.md", "foo", "# Foo\n\n## 边界\n\n- nothing.");
+        Write("src/Foo/SPEC.md", "foo", "# Foo\n\n## Boundary\n\n- `bar-3` No UI in Core.");
 
-        Assert.Equal([SpecIssueCode.MissingRules], await CodesAsync());
+        var issue = Assert.Single(await IssuesAsync());
+        Assert.Equal(SpecIssueCode.MalformedRuleId, issue.Code);
+        Assert.Equal("Spec 'foo' has rule id 'bar-3'; a rule id is 'foo-<n>' with n >= 1.", issue.Message);
+        Assert.Equal("src/Foo/SPEC.md", issue.Path);
     }
 
     [Fact]
-    public async Task Rules_after_another_section_are_flagged()
+    public async Task A_rule_id_without_a_positive_number_is_flagged()
     {
-        Write("src/Foo/SPEC.md", "foo", "# Foo\n\n## 边界\n\n- nothing.\n\n## Rules\n\n- **R1** it holds.");
+        Write("src/Foo/SPEC.md", "foo", "# Foo\n\n## Boundary\n\n- `foo-0` No UI in Core.");
 
-        Assert.Equal([SpecIssueCode.RulesNotFirst], await CodesAsync());
+        Assert.Equal([SpecIssueCode.MalformedRuleId], (await IssuesAsync()).Select(static issue => issue.Code));
     }
 
     [Fact]
-    public async Task A_rule_line_that_is_not_numbered_is_flagged()
+    public async Task A_rule_id_whose_number_is_not_canonical_is_flagged()
     {
-        Write("src/Foo/SPEC.md", "foo", "# Foo\n\n## Rules\n\n- it holds without a number.");
+        Write("src/Foo/SPEC.md", "foo", "# Foo\n\n## Boundary\n\n- `foo-bar-1` No UI in Core.\n- `foo-01` No UI in Core.");
 
-        Assert.Equal([SpecIssueCode.MalformedRuleLine], await CodesAsync());
+        var issues = await IssuesAsync();
+        Assert.Equal(
+            [
+                "Spec 'foo' has rule id 'foo-bar-1'; a rule id is 'foo-<n>' with n >= 1.",
+                "Spec 'foo' has rule id 'foo-01'; a rule id is 'foo-<n>' with n >= 1.",
+            ],
+            issues.Select(static issue => issue.Message));
+        Assert.All(issues, static issue => Assert.Equal(SpecIssueCode.MalformedRuleId, issue.Code));
     }
 
     [Fact]
-    public async Task A_rule_number_used_twice_is_flagged()
+    public async Task A_rule_id_used_twice_in_one_spec_is_flagged()
     {
-        Write("src/Foo/SPEC.md", "foo", "# Foo\n\n## Rules\n\n- **R1** first.\n- **R1** second.");
+        Write("src/Foo/SPEC.md", "foo", "# Foo\n\n## Boundary\n\n- `foo-1` First.\n- `foo-1` Second.");
 
-        Assert.Equal([SpecIssueCode.DuplicateRuleNumber], await CodesAsync());
+        var issue = Assert.Single(await IssuesAsync());
+        Assert.Equal(SpecIssueCode.DuplicateRuleId, issue.Code);
+        Assert.Equal("Spec 'foo' numbers rule 'foo-1' twice.", issue.Message);
     }
 
     [Fact]
-    public async Task A_rules_section_over_the_budget_is_flagged()
+    public async Task Backticked_list_items_that_are_not_rule_ids_are_not_flagged()
     {
-        var long_rule = new string('x', 1600);
-        Write("src/Foo/SPEC.md", "foo", $"# Foo\n\n## Rules\n\n- **R1** {long_rule}");
+        Write("src/Foo/SPEC.md", "foo", "# Foo\n\n## Boundary\n\n- `spec_get` reads a spec.\n- **R1** the old shape is prose now.\n- `foo-1` No UI in Core.\n- `foo-2` Never write without a transaction. (manual)");
 
-        var result = await new SpecGraph(root).ValidateAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal([SpecIssueCode.RulesTooLong], result.Issues.Select(static issue => issue.Code));
-        Assert.Contains("over 1500", result.Issues[0].Message, StringComparison.Ordinal);
-        Assert.Equal("src/Foo/SPEC.md", result.Issues[0].Path);
+        Assert.Empty(await IssuesAsync());
     }
 
     [Fact]
-    public async Task A_compliant_spec_has_no_issues()
+    public async Task Rule_lines_inside_a_fenced_example_are_not_rules()
     {
-        Write("src/Foo/SPEC.md", "foo", "# Foo\n\n## Rules\n\n- **R1** it holds.\n- **R2** it still holds.");
+        Write("src/Foo/SPEC.md", "foo", """
+            # Foo
 
-        Assert.Empty(await CodesAsync());
+            ## Boundary
+
+            - `foo-1` No UI in Core.
+
+            ```md
+            - `bar-1` An example of another spec's rule.
+            - `foo-1` Shown again as documentation.
+            ```
+            """);
+
+        Assert.Empty(await IssuesAsync());
+    }
+
+    [Fact]
+    public async Task A_draft_spec_keeps_its_rule_problems_out_of_validation()
+    {
+        Write("src/Foo/SPEC.md", "foo", "# Foo\n\n- `bar-3` No UI in Core.", status: "draft");
+
+        Assert.Empty(await IssuesAsync());
     }
 }

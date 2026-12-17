@@ -23,6 +23,7 @@ public sealed class SpecFrontmatter
     public const string IdField = "id";
     public const string TypeField = "type";
     public const string TitleField = "title";
+    public const string StatusField = "status";
     public const string ParentField = "parent";
     public const string DependsOnField = "depends-on";
     public const string ReferencesField = "references";
@@ -68,6 +69,11 @@ public sealed class SpecFrontmatter
     public string? Type => Scalar(TypeField);
 
     public string? Title => Scalar(TitleField);
+
+    /// <summary>The raw <c>status</c> value, or null when the field is absent (which counts as draft).</summary>
+    public string? Status => Scalar(StatusField);
+
+    public SpecStatus Lifecycle => SpecStatuses.Parse(Status);
 
     public string? Parent => Scalar(ParentField);
 

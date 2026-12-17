@@ -76,15 +76,12 @@ public sealed class SpecGraphScopeTests : IDisposable
             id: {id}
             type: module-design
             title: Foo
+            status: active
             ---
 
             # Body
 
             Excerpt text.
-
-            ## Rules
-
-            - **R1** the fixture's one rule.
             """);
     }
 }
