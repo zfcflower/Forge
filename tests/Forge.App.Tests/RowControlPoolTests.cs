@@ -79,6 +79,46 @@ public sealed class RowControlPoolTests
     });
 
     [Fact]
+    public Task A_pooled_control_inherits_no_data_context_from_its_host() => SharedUi.RunAsync(() =>
+    {
+        TranscriptPanel.PoolEnabled = true;
+        var window = new Window { Width = 400, Height = 300 };
+        try
+        {
+            var row = new Row("kept");
+            var host = Host(Text());
+            // The panel's ancestor carries a view model of its own (in the app: the session workspace). A pooled row
+            // that merely cleared its DataContext would inherit that view model and re-bind every template against it.
+            host.DataContext = new object();
+            window.Content = host;
+            window.Show();
+
+            host.ItemsSource = new[] { row };
+            SharedUi.Settle(window);
+            var control = Assert.Single(host.GetRealizedContainers());
+            Assert.Same(row, control.DataContext);
+
+            host.ItemsSource = Array.Empty<Row>();
+            SharedUi.Settle(window);
+            Assert.Null(control.DataContext);
+            Assert.Equal(0, host.Panel.WaitingWithData);
+
+            // Changing the ancestor's view model must not reach the pooled control either.
+            host.DataContext = new object();
+            SharedUi.Settle(window);
+            Assert.Null(control.DataContext);
+            Assert.Equal(0, host.Panel.WaitingWithData);
+        }
+        finally
+        {
+            TranscriptPanel.PoolEnabled = true;
+            window.Close();
+        }
+
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task A_reused_control_starts_at_the_top_of_its_inner_viewer_with_nothing_selected() => SharedUi.RunAsync(() =>
     {
         TranscriptPanel.PoolEnabled = true;
