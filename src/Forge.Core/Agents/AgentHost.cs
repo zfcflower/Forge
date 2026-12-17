@@ -971,23 +971,23 @@ public sealed class AgentHost : IDisposable
     public ToolRegistry SelectTools(AgentDefinition? definition, int depth, bool isUserSession) =>
         toolSurface.Tools.Select(
             definition?.ToolNames,
-            depth < options.MaxSubAgentDepth,
+            CanSpawnSubAgent(depth, isUserSession, options.MaxSubAgentDepth),
             SubAgentTools.Names,
             depth == 0,
             depth == 0 || isUserSession,
             // The same rule the loop applies: a kind that declares its own narrow face does not get the user-session tools, so the
             // inspector and the next request cannot describe two different surfaces.
-            isUserSession && definition?.HoldsUserSessionTools != false,
-            leaf: IsLeafSubAgent(depth, options.MaxSubAgentDepth, isUserSession));
+            isUserSession && definition?.HoldsUserSessionTools != false);
 
     /// <summary>
-    /// Whether an agent at <paramref name="depth"/> is the deepest kind of sub-agent: it cannot spawn, its work is the one task
-    /// its parent handed it, and it therefore keeps the pointer tools without the searches. One place computes this, because the
-    /// resource window and the request that reaches the model have to agree (see <see cref="AgentLoop"/>).
-    /// A session the user drives is never one: it is interactive and keeps finding as its own work.
+    /// Whether an agent at <paramref name="depth"/> may delegate: only a session's own top agent does - the root's (depth 0)
+    /// and the one the user drives (<paramref name="isUserSession"/>, within <paramref name="maxSubAgentDepth"/>). A
+    /// model-spawned child is the bottom of the tree; there are no grandchildren, and it holds no spawn or control tools.
+    /// One place computes this, because the resource window and the request that reaches the model have to agree (see
+    /// <see cref="AgentLoop"/>).
     /// </summary>
-    public static bool IsLeafSubAgent(int depth, int maxSubAgentDepth, bool isUserSession) =>
-        depth > 0 && !isUserSession && depth >= maxSubAgentDepth;
+    public static bool CanSpawnSubAgent(int depth, bool isUserSession, int maxSubAgentDepth) =>
+        (depth == 0 || isUserSession) && depth < maxSubAgentDepth;
 
     /// <summary>
     /// <c>prefix_fingerprint</c> of what <paramref name="instance"/>'s next request would send ahead of its messages: its

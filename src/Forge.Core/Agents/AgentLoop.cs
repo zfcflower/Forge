@@ -201,7 +201,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         var tools = new ToolSelection(
             services.Tools,
             instance.Definition.ToolNames,
-            instance.Depth < services.Options.MaxSubAgentDepth,
+            AgentHost.CanSpawnSubAgent(instance.Depth, instance.IsUserSession, services.Options.MaxSubAgentDepth),
             services.SubAgentToolNames,
             instance.Depth == 0,
             // Only the root and the sessions the user drives hold the delivery tool; a model-spawned child never does. A receipt
@@ -210,8 +210,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             (instance.Depth == 0 || instance.IsUserSession),
             // A session that declares its own narrow face keeps exactly that face: the user-session tools ride along with every
             // session the user drives, and a review chat is the one such session that must not hold them.
-            instance.IsUserSession && instance.Definition.HoldsUserSessionTools,
-            AgentHost.IsLeafSubAgent(instance.Depth, services.Options.MaxSubAgentDepth, instance.IsUserSession));
+            instance.IsUserSession && instance.Definition.HoldsUserSessionTools);
         var provider = services.Providers(instance.Definition.Model);
         // A loop-owning provider (ACP, see forge-core-loop「循环拥有型回合(ACP)」): the agent runs its own loop, so the
         // turn's self-healing set is closed, BuildRequest carries no Forge prompt or tools, and the agent's tool calls go to
@@ -3509,8 +3508,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         IReadOnlyList<string> subAgentTools,
         bool isRoot,
         bool canMessage,
-        bool userSession,
-        bool leaf)
+        bool userSession)
     {
         private Selected? selected;
 
@@ -3542,7 +3540,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 return cached;
             }
 
-            var fresh = new Selected(published.Version, published.Tools.Select(toolNames, canSpawn, subAgentTools, isRoot, canMessage, userSession, leaf));
+            var fresh = new Selected(published.Version, published.Tools.Select(toolNames, canSpawn, subAgentTools, isRoot, canMessage, userSession));
             Volatile.Write(ref selected, fresh);
             return fresh;
         }

@@ -423,29 +423,28 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         Assert.Contains(ReadSessionTool.Name, selected);
         Assert.Contains(SearchSessionTool.Name, selected);
 
-        // The deepest sub-agent is a leaf: it keeps the pointers the loop writes and loses the discovery that would turn it into
-        // a second investigator of a task it was handed finished.
-        var leaf = host.SelectTools(kind, depth: 2, isUserSession: false).Definitions
+        // A model-spawned child keeps the same retrieval set at every depth: it can be resumed across turns and has to find
+        // ranges it was not handed, and the no-grandchild rule does not take that away.
+        var deepest = host.SelectTools(kind, depth: 2, isUserSession: false).Definitions
             .Select(static definition => definition.Name)
             .ToHashSet(StringComparer.Ordinal);
-        Assert.Contains(ReadArtifactTool.Name, leaf);
-        Assert.Contains(ReadSessionTool.Name, leaf);
-        Assert.DoesNotContain(SearchSessionTool.Name, leaf);
+        Assert.Contains(ReadArtifactTool.Name, deepest);
+        Assert.Contains(ReadSessionTool.Name, deepest);
+        Assert.Contains(SearchSessionTool.Name, deepest);
 
-        // A kind that names a search tool itself does not out-vote the rule: a leaf's shape is the tree's, not the list's.
+        // A kind that names a search tool itself keeps it at every depth too.
         var naming = new AgentDefinition("Naming", "names a search", string.Empty, new ModelSettings("test-model"), ["read", SearchSessionTool.Name]);
-        Assert.DoesNotContain(
-            SearchSessionTool.Name,
-            host.SelectTools(naming, depth: 2, isUserSession: false).Definitions.Select(static definition => definition.Name));
         Assert.Contains(
             SearchSessionTool.Name,
-            host.SelectTools(naming, depth: 1, isUserSession: false).Definitions.Select(static definition => definition.Name));
+            host.SelectTools(naming, depth: 2, isUserSession: false).Definitions.Select(static definition => definition.Name));
 
-        // The branch and the request that reaches the model share this one predicate, so its boundary is asserted here too.
-        Assert.False(AgentHost.IsLeafSubAgent(depth: 0, maxSubAgentDepth: 2, isUserSession: false));
-        Assert.False(AgentHost.IsLeafSubAgent(depth: 1, maxSubAgentDepth: 2, isUserSession: false));
-        Assert.True(AgentHost.IsLeafSubAgent(depth: 2, maxSubAgentDepth: 2, isUserSession: false));
-        Assert.False(AgentHost.IsLeafSubAgent(depth: 1, maxSubAgentDepth: 1, isUserSession: true));
+        // Only a session's top agent delegates: the root (depth 0) and a user-driven agent session (depth 1), each within the
+        // structural depth cap; a model-spawned child at any depth never does. The branch and the request that reaches the model
+        // share this one predicate, so its boundary is asserted here too.
+        Assert.True(AgentHost.CanSpawnSubAgent(depth: 0, isUserSession: false, maxSubAgentDepth: 2));
+        Assert.False(AgentHost.CanSpawnSubAgent(depth: 1, isUserSession: false, maxSubAgentDepth: 2));
+        Assert.True(AgentHost.CanSpawnSubAgent(depth: 1, isUserSession: true, maxSubAgentDepth: 2));
+        Assert.False(AgentHost.CanSpawnSubAgent(depth: 2, isUserSession: true, maxSubAgentDepth: 2));
     }
 
     [Fact]

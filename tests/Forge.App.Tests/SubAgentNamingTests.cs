@@ -47,16 +47,16 @@ public sealed class SubAgentNamingTests
         var userSession = registry.Select(toolNames: ["read"], canSpawn: true, subAgentTools: [], isRoot: false, userSession: true);
         var childAll = registry.Select(toolNames: null, canSpawn: true, subAgentTools: [], isRoot: false, userSession: false);
         var childExplicit = registry.Select(toolNames: ["read", "set_title"], canSpawn: true, subAgentTools: [], isRoot: false, userSession: false);
-        var leaf = registry.Select(toolNames: ["read", "set_title"], canSpawn: false, subAgentTools: [], isRoot: false, userSession: false, leaf: true);
+        var childThatCannotSpawn = registry.Select(toolNames: ["read", "set_title"], canSpawn: false, subAgentTools: [], isRoot: false, userSession: false);
 
         // A definition's list narrows the work, never the name the agent reports under: set_title is allow-list-proof for
-        // every agent, leaf included, while ask_user still needs someone in front of the window.
+        // every agent, the one that cannot spawn included, while ask_user still needs someone in front of the window.
         Assert.Equal(["ask_user", "read", "set_title"], Names(root));
         Assert.Equal(["read", "set_title"], Names(rootListed));
         Assert.Equal(["ask_user", "read", "set_title"], Names(userSession));
         Assert.Equal(["read", "set_title"], Names(childAll));
         Assert.Equal(["read", "set_title"], Names(childExplicit));
-        Assert.Equal(["read", "set_title"], Names(leaf));
+        Assert.Equal(["read", "set_title"], Names(childThatCannotSpawn));
     }
 
     private static IReadOnlyList<string> Names(ToolRegistry registry) =>

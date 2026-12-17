@@ -26,7 +26,11 @@ public sealed record AgentOptions
     /// </summary>
     public int MaxParallelSubAgents { get; init; } = 4;
 
-    /// <summary>How many generations may spawn: the root (depth 0) and its children (depth 1) can, a grandchild (depth 2) cannot.</summary>
+    /// <summary>
+    /// The structural depth cap on a session's agent tree. Only a session's own top agent delegates - the root (depth 0) and
+    /// a user-driven agent session (depth 1, <c>IsUserSession</c>); a model-spawned child never spawns (no grandchildren),
+    /// and this number is what caps a user session's own child at depth 2.
+    /// </summary>
     public int MaxSubAgentDepth { get; init; } = 2;
 
     /// <summary>The default roster window: how long a finished sub-agent stays reusable.</summary>
