@@ -81,7 +81,7 @@ internal readonly struct TurnMetricsRow
 
     public int? ToolCalls { get; }
 
-    /// <summary>The reasoning step the turn ran with; null when nobody recorded one (a sub-agent's turn, an undelivered turn).</summary>
+    /// <summary>The reasoning step the turn ran with; null when nobody recorded one (an undelivered turn, a child turn whose start carried no step).</summary>
     public ThinkingEffort? Effort { get; }
 
     /// <summary>
