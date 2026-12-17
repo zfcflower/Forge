@@ -383,7 +383,7 @@ public sealed class BackgroundSpawnTests : IDisposable
             }
 
             var receipt = Assert.Single(texts, static text => text.StartsWith(SessionReplies.Marker, StringComparison.Ordinal));
-            Assert.Contains("子 Agent Worker (Worker-1)", receipt, StringComparison.Ordinal);
+            Assert.Contains("子 Agent Worker-1 (Worker)", receipt, StringComparison.Ordinal);
             Assert.Contains("状态:完成", receipt, StringComparison.Ordinal);
             Assert.Contains("the analysis is done", receipt, StringComparison.Ordinal);
 

@@ -609,14 +609,14 @@ public sealed class SubAgentReuseTests
         await firstDone.Task;
         Assert.True(reports[0].Reusable);
 
-        // Same file -> background auto-reuse announces Resumed + resumed fact.
+        // Same file -> background auto-reuse announces Resumed in the opening sentence, with no trailing agentId fact.
         var start2 = await tool.InvokeAsync(
             new ToolCall("c2", SpawnAgentTool.Name, """{"kind":"Worker","task":"Verify src/Forge.App/Views/SubAgentView.axaml alignment."}"""),
             context,
             TestContext.Current.CancellationToken);
         Assert.False(start2.IsError, start2.Content);
         Assert.Contains("Resumed Worker 'Worker-1'", start2.Content, StringComparison.Ordinal);
-        Assert.Contains("[--- agentId: Worker-1 · resumed ---]", start2.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("[--- agentId:", start2.Content, StringComparison.Ordinal);
         await secondDone.Task;
 
         // `fresh: true` bypasses auto-reuse and allocates a fresh child despite overlapping files.
@@ -719,7 +719,7 @@ public sealed class SubAgentReuseTests
             reports[0].PromptSeq,
             reports[0].Report,
             reusable: reports[0].Reusable);
-        Assert.DoesNotContain("可复用(", formatted, StringComparison.Ordinal);
+        Assert.DoesNotContain("可复用", formatted, StringComparison.Ordinal);
 
         // Next spawn with overlapping files must NOT reuse the empty-context child.
         var next = await Spawn(scheduler, "Worker", BadgeTask);
@@ -790,7 +790,10 @@ public sealed class SubAgentReuseTests
             reports[0].PromptSeq,
             reports[0].Report,
             reusable: reports[0].Reusable).Split('\n')[0];
-        Assert.EndsWith(" · 可复用(resumeId:Worker-1)</system-reminder>", workerHeader, StringComparison.Ordinal);
+        Assert.StartsWith("<system-reminder>会话回复 · 子 Agent Worker-1 (Worker) · 状态:完成", workerHeader, StringComparison.Ordinal);
+        Assert.EndsWith(" · 可复用</system-reminder>", workerHeader, StringComparison.Ordinal);
+        Assert.Equal(workerHeader.IndexOf("Worker-1", StringComparison.Ordinal), workerHeader.LastIndexOf("Worker-1", StringComparison.Ordinal));
+        Assert.DoesNotContain("resumeId:", workerHeader, StringComparison.Ordinal);
         Assert.DoesNotContain("claude-opus-4-6", workerHeader, StringComparison.Ordinal);
 
         var reviewerHeader = SessionReplies.BuildChildReport(
@@ -801,7 +804,9 @@ public sealed class SubAgentReuseTests
             reports[1].PromptSeq,
             reports[1].Report,
             reusable: reports[1].Reusable).Split('\n')[0];
-        Assert.EndsWith(" · 可复用(resumeId:Reviewer-1)</system-reminder>", reviewerHeader, StringComparison.Ordinal);
+        Assert.StartsWith("<system-reminder>会话回复 · 子 Agent Reviewer-1 (Reviewer) · 状态:完成", reviewerHeader, StringComparison.Ordinal);
+        Assert.EndsWith(" · 可复用</system-reminder>", reviewerHeader, StringComparison.Ordinal);
+        Assert.Equal(reviewerHeader.IndexOf("Reviewer-1", StringComparison.Ordinal), reviewerHeader.LastIndexOf("Reviewer-1", StringComparison.Ordinal));
 
         var freshHeader = SessionReplies.BuildChildReport(
             reports[2].Kind,
@@ -811,7 +816,7 @@ public sealed class SubAgentReuseTests
             reports[2].PromptSeq,
             reports[2].Report,
             reusable: reports[2].Reusable).Split('\n')[0];
-        Assert.DoesNotContain("可复用(", freshHeader, StringComparison.Ordinal);
+        Assert.DoesNotContain("可复用", freshHeader, StringComparison.Ordinal);
     }
 
     private static SubAgentScheduler Scheduler(TimeProvider clock, params AgentDefinition[] kinds)

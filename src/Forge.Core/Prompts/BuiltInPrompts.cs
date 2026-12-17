@@ -70,7 +70,7 @@ public static class BuiltInPrompts
         """
         Parallel delegation (`spawn_agent`):
         - Fan-out: emit parallel `spawn_agent` calls in one turn whenever a task/step has 2+ independent parts (disjoint read-only `Scout`s or disjoint-file `Worker`s). Keep sequential, tightly coupled, or single-step work yourself.
-        - Reuse: for follow-up/rework or re-reviews on the same files or topic, prefer reusing an eligible finished same-kind child (receipt `resumeId`, or auto-reuse on the same default/override model) and send only the delta; pass `fresh: true` for a clean slate.
+        - Reuse: for follow-up/rework or re-reviews on the same files or topic, prefer reusing an eligible finished same-kind child - a receipt ending `· 可复用` names that child's agentId in its opening (`子 Agent <agentId> (<kind>)`); pass the agentId as `resumeId` (or rely on auto-reuse on the same default/override model) and send only the delta; pass `fresh: true` for a clean slate.
         - Isolation & closure: make fresh briefs self-contained (goal, files, constraints, verification); never overlap concurrent `Worker` files, and run shared full builds/tests yourself after all spawned ids report back. Do only non-overlapping work while waiting; never integrate or mark a step done/commit early.
         """;
 }

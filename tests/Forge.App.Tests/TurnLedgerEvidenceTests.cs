@@ -217,7 +217,7 @@ public sealed class TurnLedgerEvidenceTests : IDisposable
         var messages = TurnLedgerEvidence.UserMessages(held, fromSeq: 10, openingSeq: 10);
 
         Assert.Equal(2, messages.Count);
-        Assert.Equal("子 Agent Scout (Scout-1) · 状态:完成: Found 5 spec files with valid ids.", messages[0].Text);
+        Assert.Equal("子 Agent Scout-1 (Scout) · 状态:完成: Found 5 spec files with valid ids.", messages[0].Text);
         Assert.Equal("#4 · 来自 WorkerTab · 状态:完成: All unit tests passed without warnings.", messages[1].Text);
         Assert.DoesNotContain("<system-reminder>", messages[0].Text, StringComparison.Ordinal);
         Assert.DoesNotContain("read_session", messages[1].Text, StringComparison.Ordinal);
