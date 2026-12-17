@@ -160,10 +160,21 @@ public sealed class SubAgentSessionOwnershipTests : IDisposable
             return Task.FromResult(new AgentRunResult("done.", TokenUsage.Empty, StopReason.EndTurn));
         };
 
+        // Only a session's own top agent delegates: register the user-driven agent session so the scheduler holds it as one.
+        var userSession = await scheduler.StartUserSessionAsync(
+            new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ["read"]),
+            ChatMessage.User("open the agent session"),
+            sessionTitle: "Agent session",
+            rootSessionId: "root-session",
+            workingDirectory: Directory.GetCurrentDirectory(),
+            NoOpAgentEventSink.Instance,
+            CancellationToken.None);
+        Assert.False(userSession.IsError, userSession.Text);
+
         // One child of the agent session, then one of the root's own.
         var agentChild = await SpawnAsync(
             scheduler,
-            parentId: "session-1",
+            parentId: userSession.AgentId,
             new ToolContext("agent-session", Directory.GetCurrentDirectory(), 1),
             $"Review {SharedFile} and report what it renders.");
         Assert.False(agentChild.IsError, agentChild.Text);
@@ -192,14 +203,15 @@ public sealed class SubAgentSessionOwnershipTests : IDisposable
 
         var acrossFromAgentSession = await SpawnAsync(
             scheduler,
-            parentId: "session-1",
+            parentId: userSession.AgentId,
             new ToolContext("agent-session", Directory.GetCurrentDirectory(), 1),
             "continue the badge work",
             resumeId: "Worker-2");
         Assert.True(acrossFromAgentSession.IsError);
         Assert.Contains("No sub-agent with id 'Worker-2' exists.", acrossFromAgentSession.Text, StringComparison.Ordinal);
 
-        // A grandchild belongs to the same tree: the root derived it through its own child, so depth does not make it foreign.
+        // A model-spawned child is the bottom of the tree: a spawn from it is refused like any other refusal and no
+        // grandchild is created for it.
         var grandchild = await scheduler.SpawnAsync(
             "Worker",
             "Count the sand grains.",
@@ -209,22 +221,14 @@ public sealed class SubAgentSessionOwnershipTests : IDisposable
             parentId: rootChild.AgentId,
             CancellationToken.None,
             reuse: false);
-        Assert.False(grandchild.IsError, grandchild.Text);
-        Assert.NotEqual(rootChild.AgentId, grandchild.AgentId);
-
-        var grandchildResume = await SpawnAsync(
-            scheduler,
-            parentId: "root",
-            new ToolContext("root-session", Directory.GetCurrentDirectory(), 0),
-            "continue counting",
-            resumeId: grandchild.AgentId);
-        Assert.False(grandchildResume.IsError, grandchildResume.Text);
-        Assert.Equal(grandchild.AgentId, grandchildResume.AgentId);
+        Assert.True(grandchild.IsError);
+        Assert.Contains("Sub-agents cannot spawn sub-agents", grandchild.Text, StringComparison.Ordinal);
+        Assert.False(scheduler.TryGetInstance("Worker-3", out _));
 
         // Its own child is still a normal continuation: the boundary is the tree, not the host.
         var ownResume = await SpawnAsync(
             scheduler,
-            parentId: "session-1",
+            parentId: userSession.AgentId,
             new ToolContext("agent-session", Directory.GetCurrentDirectory(), 1),
             "continue the review",
             resumeId: "Worker-1");
@@ -365,9 +369,15 @@ public sealed class SubAgentSessionOwnershipTests : IDisposable
             agentSessionId = agentSession.Id;
 
             var first = Scheduler(store);
+            // The user-driven session has to be held by the scheduler as one: only a session's own top agent delegates.
+            var userInstance = await first.ResumeUserSessionAsync(
+                agentSessionId,
+                directory,
+                new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ["read"]),
+                CancellationToken.None);
             var spawned = await SpawnAsync(
                 first,
-                parentId: "session-1",
+                parentId: userInstance.Id,
                 new ToolContext(agentSessionId, directory, 1),
                 $"Review {SharedFile}.");
             Assert.False(spawned.IsError, spawned.Text);
@@ -391,9 +401,14 @@ public sealed class SubAgentSessionOwnershipTests : IDisposable
             Assert.True(acrossFromRoot.IsError);
             Assert.Contains("No sub-agent with id 'Worker-1' exists.", acrossFromRoot.Text, StringComparison.Ordinal);
 
+            var resumedUser = await rebuilt.ResumeUserSessionAsync(
+                agentSessionId,
+                directory,
+                new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ["read"]),
+                CancellationToken.None);
             var ownResume = await SpawnAsync(
                 rebuilt,
-                parentId: "session-1",
+                parentId: resumedUser.Id,
                 new ToolContext(agentSessionId, directory, 1),
                 "continue the review",
                 resumeId: "Worker-1");

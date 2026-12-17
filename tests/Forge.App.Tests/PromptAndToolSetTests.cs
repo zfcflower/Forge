@@ -207,7 +207,8 @@ public sealed class PromptAndToolSetTests
             ct);
         Assert.False(modelOutcome.IsError, modelOutcome.Text);
         var modelRequest = enabledProvider.Requests[1];
-        Assert.Contains(modelRequest.Tools, tool => tool.Name == SpawnAgentTool.Name);
+        // A model-spawned child holds no delegation tool at all (no grandchildren) and gets no delegation guidance.
+        Assert.DoesNotContain(modelRequest.Tools, tool => tool.Name == SpawnAgentTool.Name);
         Assert.DoesNotContain(BuiltInPrompts.Delegation, modelRequest.SystemPrompt, StringComparison.Ordinal);
 
         // Disabled host: spawn_agent is switched off, so neither root nor user-driven session receives delegation guidance.
