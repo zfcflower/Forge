@@ -445,6 +445,20 @@ public sealed class ContextRetrievalRegressionTests : IDisposable
         Assert.False(AgentHost.CanSpawnSubAgent(depth: 1, isUserSession: false, maxSubAgentDepth: 2));
         Assert.True(AgentHost.CanSpawnSubAgent(depth: 1, isUserSession: true, maxSubAgentDepth: 2));
         Assert.False(AgentHost.CanSpawnSubAgent(depth: 2, isUserSession: true, maxSubAgentDepth: 2));
+
+        // The delegation and control tools follow the same predicate: the root (depth 0) and a user-driven agent session
+        // (depth 1) hold spawn_agent/steer/followup/stop; a model-spawned child holds none of them at any depth.
+        var rootTools = host.SelectTools(null, depth: 0, isUserSession: false).Definitions
+            .Select(static definition => definition.Name).ToHashSet(StringComparer.Ordinal);
+        var userTools = host.SelectTools(kind, depth: 1, isUserSession: true).Definitions
+            .Select(static definition => definition.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var name in SubAgentTools.Names)
+        {
+            Assert.Contains(name, rootTools);
+            Assert.Contains(name, userTools);
+            Assert.DoesNotContain(name, selected);
+            Assert.DoesNotContain(name, deepest);
+        }
     }
 
     [Fact]
