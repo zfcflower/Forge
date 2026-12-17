@@ -1,0 +1,317 @@
+using System.Runtime.CompilerServices;
+using Forge.Abstractions;
+using Forge.Core.Agents;
+using Xunit;
+
+namespace Forge.App.Tests;
+
+/// <summary>
+/// forge-core-loop「轮内模型回退」: a model-spawned sub-agent or review whose configured model turns out unavailable gets one
+/// silent resend on the host's replacement model. These cases drive the real loop so the assertions are about the requests
+/// that went out, the instance that ran them, and the events the turn produced - not about the guard clause.
+/// </summary>
+public sealed class AgentLoopModelFallbackTests : IDisposable
+{
+    private static readonly ModelSettings Retired = new("retired-model", ThinkingEffort.Low, ProviderId: "p");
+    private static readonly ModelSettings Fallback = new("live-model", ThinkingEffort.Medium, ProviderId: "p");
+
+    private readonly string workspace = TempDirectories.Create("forge-model-fallback-");
+
+    public void Dispose() => TempDirectories.Delete(workspace);
+
+    private sealed class Sink : IAgentEventSink
+    {
+        public List<AgentEvent> Events { get; } = [];
+
+        public void Emit(AgentEvent value)
+        {
+            lock (Events)
+            {
+                Events.Add(value);
+            }
+        }
+    }
+
+    /// <summary>Refuses the named models with the failure the case gives, and answers "done" on any other.</summary>
+    private sealed class ModelRefusingProvider(Exception failure, params string[] refusedModels) : IChatProvider
+    {
+        private readonly string[] refused = refusedModels.Length > 0 ? refusedModels : [Retired.Model];
+
+        public List<ModelSettings> Requests { get; } = [];
+
+        public string Id => "scripted-fallback";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            lock (Requests)
+            {
+                Requests.Add(request.Model);
+            }
+
+            if (refused.Contains(request.Model.Model, StringComparer.Ordinal))
+            {
+                throw failure;
+            }
+
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock("done")]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
+        }
+    }
+
+    /// <summary>A loop-owning (ACP) provider: it owns the turn, so the loop must not heal its refusal with a fallback.</summary>
+    private sealed class LoopOwningRefusingProvider(Exception failure) : IChatProvider, IExternalToolBridge
+    {
+        public string Id => "fake-acp";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            if (request.Model.Model == Retired.Model)
+            {
+                throw failure;
+            }
+
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock("done")]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
+        }
+
+        public ValueTask<ToolResult> ExecuteAsync(ToolCall call, CancellationToken ct) =>
+            throw new InvalidOperationException("No call was expected to reach the bridge.");
+
+        public IDisposable BindApproval(ApprovalJudge approve) => new Binding();
+
+        private sealed class Binding : IDisposable
+        {
+            public void Dispose()
+            {
+            }
+        }
+    }
+
+    private static AgentHost Host(
+        Func<ModelSettings, IChatProvider> providers,
+        Func<AgentDefinition, ModelSettings?>? fallback,
+        out List<AgentDefinition> asked)
+    {
+        var questions = new List<AgentDefinition>();
+        asked = questions;
+        return new AgentHost(new AgentHostOptions
+        {
+            Providers = providers,
+            Tools = [],
+            Agents = [new AgentDefinition("Worker", "d", "p", Retired, ["read"])],
+            Layers = new PromptLayers("sys", null, null),
+            ModelFallback = fallback is null
+                ? null
+                : definition =>
+                {
+                    questions.Add(definition);
+                    return fallback(definition);
+                },
+        });
+    }
+
+    private static Exception ModelGone() =>
+        new ProviderException("scripted-fallback returned 410 Gone: model_not_found", retryable: false, statusCode: 410);
+
+    private static async Task<List<AgentEvent>> RunAsync(AgentHost host, AgentInstance root)
+    {
+        var events = new List<AgentEvent>();
+        await foreach (var evt in host.RunAsync(root, "go", TestContext.Current.CancellationToken))
+        {
+            events.Add(evt);
+        }
+
+        return events;
+    }
+
+    // forge-core-loop「轮内模型回退」
+    [Fact]
+    public async Task A_child_whose_model_is_unavailable_resends_once_on_the_fallback_model_silently()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var provider = new ModelRefusingProvider(ModelGone());
+        var fetched = new List<ModelSettings>();
+        using var host = Host(
+            settings =>
+            {
+                fetched.Add(settings);
+                return provider;
+            },
+            _ => Fallback,
+            out var asked);
+        var root = host.CreateRoot("session-fallback", workspace);
+        var sink = new Sink();
+
+        var outcome = await host.SpawnChildAsync(root, "Worker", "do the task", sink, ct);
+
+        // The child finished on the replacement: the request went out twice, the instance kept the fallback, and the host
+        // was asked once - with the definition naming the model that had just failed.
+        Assert.False(outcome.IsError, outcome.Text);
+        Assert.Equal([Retired, Fallback], provider.Requests);
+        Assert.Equal([Retired, Fallback], fetched);
+        var definition = Assert.Single(asked);
+        Assert.Equal("Worker", definition.Name);
+        Assert.Equal(Retired, definition.Model);
+        var started = Assert.Single(sink.Events.OfType<AgentSubAgentStarted>());
+        Assert.True(host.SubAgents.TryGetInstance(started.ChildId, out var child));
+        Assert.Equal(Fallback, child.Definition.Model);
+
+        // Silent: no notice and no failure event, a normal completion instead.
+        Assert.DoesNotContain(sink.Events, evt => evt is AgentNotice or AgentFailed);
+        Assert.Single(sink.Events.OfType<AgentTurnCompleted>());
+    }
+
+    // forge-core-loop「轮内模型回退」
+    [Fact]
+    public async Task A_child_refused_again_on_the_fallback_model_fails_without_a_second_fallback()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var provider = new ModelRefusingProvider(
+            new ProviderException("scripted-fallback returned 400: model_not_found", retryable: false, statusCode: 400),
+            Retired.Model,
+            Fallback.Model);
+        using var host = Host(_ => provider, _ => Fallback, out var asked);
+        var root = host.CreateRoot("session-fallback-twice", workspace);
+        var sink = new Sink();
+
+        var outcome = await host.SpawnChildAsync(root, "Worker", "do the task", sink, ct);
+
+        // One fallback per run: the second refusal is the run's failure, not another switch.
+        Assert.True(outcome.IsError);
+        Assert.Single(asked);
+        Assert.Equal([Retired, Fallback], provider.Requests);
+        Assert.Equal(
+            "scripted-fallback returned 400: model_not_found",
+            Assert.Single(sink.Events.OfType<AgentFailed>()).Error);
+    }
+
+    // forge-core-loop「轮内模型回退」
+    [Fact]
+    public async Task A_root_turn_never_asks_for_a_fallback()
+    {
+        var provider = new ModelRefusingProvider(ModelGone());
+        using var host = Host(_ => provider, _ => Fallback, out var asked);
+        var root = host.CreateRoot("session-fallback-root", workspace, new AgentDefinition("Root", "d", "p", Retired, null));
+
+        var events = await RunAsync(host, root);
+
+        Assert.Empty(asked);
+        Assert.Equal([Retired], provider.Requests);
+        Assert.Equal(
+            "scripted-fallback returned 410 Gone: model_not_found",
+            Assert.Single(events.OfType<AgentFailed>()).Error);
+    }
+
+    // forge-core-loop「轮内模型回退」
+    [Fact]
+    public async Task A_user_driven_session_never_asks_for_a_fallback()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var provider = new ModelRefusingProvider(ModelGone());
+        using var host = Host(_ => provider, _ => Fallback, out var asked);
+        _ = host.CreateRoot("session-fallback-user", workspace);
+        var sink = new Sink();
+
+        var outcome = await host.StartUserChildAsync(
+            new AgentDefinition("Worker", "d", "p", Retired, ["read"]),
+            ChatMessage.User("user-driven task"),
+            "User Worker",
+            sink,
+            ct);
+
+        Assert.True(outcome.IsError);
+        Assert.Empty(asked);
+        Assert.Equal([Retired], provider.Requests);
+    }
+
+    // forge-core-loop/R16, forge-core-loop「轮内模型回退」
+    [Fact]
+    public async Task A_loop_owning_provider_turn_never_asks_for_a_fallback()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var provider = new LoopOwningRefusingProvider(ModelGone());
+        using var host = Host(_ => provider, _ => Fallback, out var asked);
+        var root = host.CreateRoot("session-fallback-acp", workspace);
+        var sink = new Sink();
+
+        // Run as a child, so the Depth/IsUserSession gates would allow a fallback: only the loop-owning provider excludes it.
+        var outcome = await host.SpawnChildAsync(root, "Worker", "acp task", sink, ct);
+
+        Assert.True(outcome.IsError);
+        Assert.Empty(asked);
+    }
+
+    // forge-core-loop「轮内模型回退」
+    [Fact]
+    public async Task A_fallback_that_only_changes_the_thinking_level_is_no_fallback()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var provider = new ModelRefusingProvider(ModelGone());
+        var fetched = new List<ModelSettings>();
+        using var host = Host(
+            settings =>
+            {
+                fetched.Add(settings);
+                return provider;
+            },
+            _ => Retired with { Thinking = ThinkingEffort.Medium },
+            out var asked);
+        var root = host.CreateRoot("session-fallback-same-model", workspace);
+        var sink = new Sink();
+
+        var outcome = await host.SpawnChildAsync(root, "Worker", "do the task", sink, ct);
+
+        // Same provider and model means the same retired model: the original error stands and nothing is resent.
+        Assert.True(outcome.IsError);
+        Assert.Single(asked);
+        Assert.Equal([Retired], provider.Requests);
+        Assert.Equal([Retired], fetched);
+        Assert.Equal(
+            "scripted-fallback returned 410 Gone: model_not_found",
+            Assert.Single(sink.Events.OfType<AgentFailed>()).Error);
+    }
+
+    // forge-core-loop「轮内模型回退」
+    [Fact]
+    public async Task A_callback_that_throws_leaves_the_provider_error_standing_and_the_instance_unchanged()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var provider = new ModelRefusingProvider(ModelGone());
+        var fetched = new List<ModelSettings>();
+        using var host = Host(
+            settings =>
+            {
+                fetched.Add(settings);
+                return provider;
+            },
+            _ => throw new InvalidOperationException("the catalogue could not be read"),
+            out var asked);
+        var root = host.CreateRoot("session-fallback-broken", workspace);
+        var sink = new Sink();
+
+        var outcome = await host.SpawnChildAsync(root, "Worker", "do the task", sink, ct);
+
+        // The callback's failure is logged, never swapped for the provider's: the turn fails on the refusal it actually got,
+        // no provider was fetched for a model it did not receive, and the instance still names the model it tried.
+        Assert.True(outcome.IsError);
+        Assert.Single(asked);
+        Assert.Equal([Retired], provider.Requests);
+        Assert.Equal([Retired], fetched);
+        Assert.Equal(
+            "scripted-fallback returned 410 Gone: model_not_found",
+            Assert.Single(sink.Events.OfType<AgentFailed>()).Error);
+        var started = Assert.Single(sink.Events.OfType<AgentSubAgentStarted>());
+        Assert.True(host.SubAgents.TryGetInstance(started.ChildId, out var child));
+        Assert.Equal(Retired, child.Definition.Model);
+    }
+}

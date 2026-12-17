@@ -53,6 +53,24 @@ public static partial class ProviderErrors
         "reduce the length of the messages",
     ];
 
+    /// <summary>
+    /// Phrases the built-in wire formats and compatible servers write when they refuse a request because the model itself
+    /// is not usable - retired, misspelled, unauthorized or served by no endpoint. Matched case-insensitively against
+    /// <see cref="MatchText"/>, which carries both the readable sentence and the raw body.
+    /// </summary>
+    private static readonly string[] ModelUnavailablePhrases =
+    [
+        "model_not_found",
+        "not_found_error",
+        "does not exist",
+        "not a valid model",
+        "no endpoints found",
+        "unknown model",
+        "deprecated",
+        "not available",
+        "invalid model",
+    ];
+
     public static bool IsRetryableStatus(int statusCode) =>
         statusCode is 408 or 429 || statusCode is >= 500 and <= 599;
 
@@ -87,6 +105,51 @@ public static partial class ProviderErrors
 
             var text = MatchText(provider);
             foreach (var phrase in ContextOverflowPhrases)
+            {
+                if (text.Contains(phrase, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// True when <paramref name="exception"/> is a provider refusing the request because the model itself is unavailable -
+    /// the case the agent loop answers with one model fallback and one resend (forge-core-loop「轮内模型回退」). Rate limits
+    /// (429) and retryable failures never count; a 410 always does; a 400/404 or an in-stream error (no status) only when the
+    /// text says so. It answers "could another model rescue this request", not why the model was refused.
+    /// </summary>
+    public static bool IsModelUnavailable(Exception? exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is not ProviderException provider)
+            {
+                continue;
+            }
+
+            if (provider.Retryable || provider.StatusCode is 429)
+            {
+                return false;
+            }
+
+            if (provider.StatusCode is 410)
+            {
+                return true;
+            }
+
+            if (provider.StatusCode is not null and not 400 and not 404)
+            {
+                return false;
+            }
+
+            var text = MatchText(provider);
+            foreach (var phrase in ModelUnavailablePhrases)
             {
                 if (text.Contains(phrase, StringComparison.OrdinalIgnoreCase))
                 {

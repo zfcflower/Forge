@@ -37,6 +37,14 @@ public sealed record AgentHostOptions
     /// </summary>
     public Func<SpawnModelRequest, SpawnModelChoice>? SpawnModels { get; init; }
 
+    /// <summary>
+    /// Answers the replacement model for a model-spawned sub-agent or a review whose request failed because its configured
+    /// model is unavailable (forge-core-loop「轮内模型回退」). Core has no model catalogue, so it hands over the instance's
+    /// current definition - name for the kind, <see cref="AgentDefinition.Model"/> for the model that just failed - and the
+    /// app decides the fallback model and its thinking floor. Null = no fallback: the provider error stands.
+    /// </summary>
+    public Func<AgentDefinition, ModelSettings?>? ModelFallback { get; init; }
+
     public required PromptLayers Layers { get; init; }
 
     public IPromptComposer Composer { get; init; } = new PromptComposer();
@@ -439,7 +447,8 @@ public sealed class AgentHost : IDisposable
             options.CacheDiagnostics,
             options.TurnLedger,
             options.WorkingTree,
-            options.SessionWrites));
+            options.SessionWrites,
+            options.ModelFallback));
         scheduler.Runner = loop.RunAsync;
     }
 

@@ -25,7 +25,8 @@ public sealed record AgentLoopServices(
     Action<FirstRequestCacheReport>? CacheDiagnostics = null,
     ITurnLedgerStore? TurnLedger = null,
     IWorkingTreeChanges? WorkingTree = null,
-    ISessionWriteJournal? SessionWrites = null);
+    ISessionWriteJournal? SessionWrites = null,
+    Func<AgentDefinition, ModelSettings?>? ModelFallback = null);
 
 /// <summary>
 /// Usage of the first model request an instance made in this process, with how its session's context began. It answers
@@ -250,6 +251,9 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // A tool that declares a same-argument repeat as one call: what this turn already ran, so a model re-reading the same
         // instruction on the next request cannot make it run twice (a delivery is the case that matters).
         var repeats = new Dictionary<string, ToolResult>(StringComparer.Ordinal);
+        // One model fallback per run (forge-core-loop「轮内模型回退」): an instance whose configured model turned out
+        // unavailable runs on the replacement from here on, and a second refusal fails the turn like any provider error.
+        var modelFallbackRetried = false;
         var noEvidenceLimit = providerOwned ? 0 : services.Options.NoEvidenceTurnLimit;
         var noEvidenceTurns = 0;
         // A single turn can run for a long time; a quiet clock keeps the model from drifting away from the task. The first
@@ -379,6 +383,50 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                             throw;
                         }
 
+                        continue;
+                    }
+                    catch (Exception exception) when (!providerOwned
+                                                      && !modelFallbackRetried
+                                                      && !received
+                                                      && !ct.IsCancellationRequested
+                                                      && instance.Depth > 0
+                                                      && !instance.IsUserSession
+                                                      && services.ModelFallback is not null
+                                                      && Providers.ProviderErrors.IsModelUnavailable(exception))
+                    {
+                        // Model fallback: the configured model is gone or refused before anything was streamed. Ask the host
+                        // once for the replacement (Core has no model catalogue, the app picks the model and its thinking
+                        // floor) and resend the same request on it. The instance keeps the replacement from here on, and a
+                        // fallback that cannot be given - or a resend that fails too - leaves the provider error standing.
+                        modelFallbackRetried = true;
+                        ModelSettings? fallback = null;
+                        IChatProvider? replacement = null;
+                        try
+                        {
+                            fallback = services.ModelFallback(instance.Definition);
+                            // The same model identity (provider and model, what ModelKey counts) is no fallback: a
+                            // replacement that only raises the thinking level would resend the retired model once and fail
+                            // with the second error instead of this one.
+                            if (fallback is not null && ModelKey(fallback) != ModelKey(instance.Definition.Model))
+                            {
+                                replacement = services.Providers(fallback);
+                            }
+                        }
+                        catch (Exception failure) when (failure is not OutOfMemoryException)
+                        {
+                            // The host's answer or the provider it names failed: the provider's own error is the one that
+                            // says why the turn cannot go on, and nothing was switched, so it still stands.
+                            ForgeLog.Error("agent.fallback", $"session={instance.SessionId}", failure);
+                        }
+
+                        if (fallback is null || replacement is null)
+                        {
+                            throw;
+                        }
+
+                        instance.SwitchModel(fallback);
+                        ledger?.SwitchModel(fallback);
+                        provider = replacement;
                         continue;
                     }
 
@@ -1208,7 +1256,15 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         public long OpeningSeq { get; } = openingSeq;
 
         /// <summary>The begin record, kept for the once-only retry the settle makes when the first write never landed.</summary>
-        public TurnLedgerBegin Begin { get; } = begin;
+        public TurnLedgerBegin Begin { get; private set; } = begin;
+
+        /// <summary>
+        /// The instance runs on a different model than the turn began on (mid-turn model fallback, forge-core-loop「轮内模型回退」):
+        /// the begin record names the model the turn is actually running on, so the settled entry and the row it files
+        /// agree with the instance and its metrics.
+        /// </summary>
+        public void SwitchModel(ModelSettings model) =>
+            Begin = Begin with { ProviderId = model.ProviderId, Model = model.Model };
 
         /// <summary>The number the row was filed under; null while the begin has not landed (or lost it) - the settle
         /// retrieves it, and a settle that still has none files the row under the store's own number.</summary>
