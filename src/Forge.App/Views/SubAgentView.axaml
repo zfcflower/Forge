@@ -79,11 +79,11 @@
              ItemsSource="{Binding Transcript.Rows}"
              Padding="{DynamicResource ChatTranscriptPadding}" />
 
-    <!-- The status row is the panel's own foot band, not a card floating over the transcript: the round's model line on the
-         left, the numbers that belong to that round on the right - the cache lifetime, the usage summary with its flyout,
-         the context gauge. It is the same 28 px row as the files panel's git row (`Border.band` with its hairline on the top
-         edge, since the band sits below the body rather than above it): one fill, one edge line, and the readings sit on the
-         row itself instead of inside a nested pill. -->
+    <!-- The status row is the panel's own foot band, not a card floating over the transcript: the last round's model line on
+         the left, kept after the run ends and when the tab is reopened, and the numbers that belong to that round on the
+         right - the cache lifetime, the usage summary with its flyout, the context gauge. It is the same 28 px row as the
+         files panel's git row (`Border.band` with its hairline on the top edge, since the band sits below the body rather
+         than above it): one fill, one edge line, and the readings sit on the row itself instead of inside a nested pill. -->
     <Border Grid.Row="2"
             Classes="band band-top-line"
             AutomationProperties.AutomationId="subagent-status">
