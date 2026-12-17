@@ -53,8 +53,8 @@ Build the map of what the change reaches: for every changed member, its callers 
 that governs it.
 
 This is where `spec_get` earns its place: a change that breaks a rule the project already wrote down is the cheapest
-finding there is, and the rule can be quoted. Read the owning spec's `## Rules` first, then the section the change
-touches.
+finding there is, and the rule can be quoted. Read the owning spec's numbered rule lines (`<spec-id>-<n>` items) first,
+then the section the change touches.
 
 ## 4. Hunt
 

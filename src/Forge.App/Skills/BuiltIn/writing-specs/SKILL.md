@@ -1,38 +1,56 @@
 ---
 name: writing-specs
 description: >-
-  Use before creating/editing a spec or promoting durable rules from a task spec: ownership, normative rules,
-  frontmatter/`## Rules` validation, and graph hygiene. Not for deciding what to build (`brainstorming`) or non-spec
-  edits.
+  Use before creating/editing a spec or promoting durable rules from a task spec: the spec quality bar, status
+  lifecycle, ownership, numbered rule lines in the body, and the `spec_*` tools. Not for deciding what to build
+  (`brainstorming`) or non-spec edits.
 ---
 
 # Writing specs
 
 A spec is the normative standard that governs code and guides agents to follow the right design and best practices. It states rules, contracts, invariants, and boundaries — never stories, evidence, or implementation steps.
 
+The bar for every spec: **short, honest, on-rails**.
+
+- **Short**: small enough to read in one sitting; intent, not inventory — never a file listing or a restatement of the code.
+- **Honest**: only settled content. Never pad with `[TBD]` or placeholder sections — a section that is not settled simply does not exist yet. Anything inferred rather than confirmed is marked unconfirmed where it stands.
+- **On-rails**: high-signal enough that a future agent lands on the decisions without re-deriving them. The spec is the only home for rationale (decisions, invariants, trade-offs); code keeps at most a one-line pointer. One spec per *genuine* boundary — not per directory, not per file.
+
+A `goal-and-requirements` spec is the living record of what the product is and why — goal, problem, audience, capabilities, non-goals, durable principles. It describes the product, not a plan: no versions, releases, phases, MVP/v1/v2 splits, or "later" lists, and a change that adds a capability or overturns a principle updates it in the same change.
+
+## Status: draft, active, deprecated
+
+Frontmatter `status` carries the lifecycle: `draft` → `active` → `deprecated`. Missing `status` counts as `draft`; an unrecognised value counts as `active`.
+
+- **`draft`** — written but not yet in force. The graph surfaces exclude it: `spec_graph` traversal, `spec_search`, `spec_get {"path": …}` ownership and `spec_validate`. `spec_get {"id": …}` and `spec_edit` still address it — that is how a reviewed draft is flipped to `active`.
+- **`active`** — in force. The only status the graph, search, ownership and validation see.
+- **`deprecated`** — retired but kept for reference; hidden exactly like a draft.
+
+New specs are created `draft` and flip to `active` only after the user has reviewed them — the flip follows the user's review, never the drafting agent's own judgment. A spec that is still being settled stays `draft`; retiring a spec is `deprecated`, never deletion, when its rules are still cited.
+
 ## Ownership
 
-A spec is a Markdown file whose frontmatter declares **both `id` and `type`** (files missing either are invisible to `spec_get`/`spec_graph`/`spec_validate`).
+A spec is a Markdown file whose frontmatter declares **both `id` and `type`** (files missing either are invisible to the spec tools).
 
 - A spec owns the directory it sits in, or the workspace-relative prefixes listed in `paths` (**exact whole-segment prefixes only — no globs or wildcards**). Declare `paths` only when the spec does not sit in the directory it governs.
-- A file's owner is the spec with the longest matching prefix (ties break by deeper `parent` chain, then ordinal `id`). Look up the owner with `spec_get {"path": "<file>"}` (or `grep` for `^id:` in `*.md` if spec tools are unavailable).
+- A file's owner is the active spec with the longest matching prefix (ties break by deeper `parent` chain, then ordinal `id`). Look up the owner with `spec_get {"path": "<file>"}`.
 - Cross-module rules belong in their common parent (e.g., the architecture spec), never duplicated across child modules.
 
-## `## Rules` (validated by `spec_validate`)
+## Rule lines in the body
 
-Every `module-design` and `submodule-design` spec must open with a `## Rules` section — this is the summary `spec_get` hands to every agent inspecting files under that spec. `spec_validate` enforces all five constraints:
+There is no dedicated rules section: a rule is a **single-line list item in the spec body whose first token is its own backticked identifier**:
 
-1. **Present and non-empty** (`missing-rules`).
-2. **First level-2 (`##`) section** of the file (`rules-not-first`); only `# Title` and a brief scope line may precede it.
-3. **At most 1500 characters** for the section body excluding the heading (`rules-too-long`).
-4. **Every non-empty line** must be a single line matching `- **R<n>** <rule>` with `n >= 1` (`malformed-rule-line`): no intro prose, no `###` subheadings, no multi-line wrapping, no `R0`.
-5. **Unique rule numbers** within the spec (`duplicate-rule-number`). Never reuse a deleted rule's number.
+```md
+- `billing-core-3` An invoice is closed at most once; a second close is a no-op, never a second ledger entry.
+- `billing-core-4` Refunds above the review limit require an approver — checked manually by walking the refund form with two accounts. (manual)
+```
 
-Every rule is protected by either:
-- an automated test citing `<spec-id>/R<n>` in a comment (e.g., `billing-core/R3`), or
-- the literal suffix `(manual)` on the rule line when no automated test can check it, with the manual check criteria stated in the body.
-
-`## Rules` and the body below it must stay consistent: `## Rules` is the crisp checklist; the body gives exact contract details, boundaries, and edge cases.
+- The identifier is `<spec-id>-<n>` with `n >= 1`; the number is never reused and never duplicated within a spec, and a rule line outside fenced code blocks is the only place the identifier is declared.
+- **Never reuse a deleted rule's number**, and never reuse a deleted spec's `id`: the identifier is the permanent address that tests cite, so a reused one silently points an existing test at a different rule.
+- Every rule is protected by either:
+  - an automated test citing `<spec-id>-<n>` in a comment (e.g., `billing-core-3`), or
+  - the literal suffix `(manual)` on the rule line when no automated test can check it, with the manual check criteria stated in the body.
+- `spec_validate` checks only the identifier shape (it must start with `<spec-id>-` and end in a canonical number) and uniqueness within the spec — it does not scan the workspace for test citations.
 
 ## What goes in
 
@@ -59,7 +77,7 @@ Delete anything that falls into these categories — never write them into a spe
 - Tests follow the spec, never the code: never weaken a test assertion to match broken code.
 - When documenting existing code, record known defects as open issues — never canonize buggy behavior as a rule.
 
-## Seed the project's AGENTS.md
+## AGENTS.md: project spec rule and sub-module conventions
 
 Spec discipline is a project rule, not a global one: the system prompt does not tell an agent to read specs, so a project that keeps none is not bound to them. When the first spec in a project is created, write these into the workspace's `AGENTS.md` (create the file when absent; add only what is missing — never rewrite what the user put there):
 
@@ -67,22 +85,32 @@ Spec discipline is a project rule, not a global one: the system prompt does not 
 - When a documented contract, boundary, or invariant changes, update the spec's normative rules in the same change.
 - Never put evidence, logs, background stories, or plans in a spec.
 
+`AGENTS.md` is also where a **sub-module's own development conventions and constraints** go when they are narrower than the project-wide rules but do not warrant a spec of their own (build flags, naming rules, review requirements for one directory). This supplement is optional and unvalidated: nothing checks it, so keep it short and checkable. Prefer a rule line in the module's spec when the constraint is a real contract.
+
 A repository that already states its own spec policy keeps it: these lines are the default for a project that has none.
 
 ## One fact, one place
 
 - Define each rule, limit, or default once in its owning spec. Elsewhere, cite it by `<spec-id>` and section title — never copy values or duplicate rules.
-- Search existing specs before adding a rule; move or link instead of restating.
+- Search existing specs before adding a rule (`spec_search`); move or link instead of restating.
 - If two specs conflict, do not let code break the tie: fix the non-owning spec.
 
 ## Anchors, frontmatter, and size
 
 - **Anchors**: reference code by path and symbol (`src/Billing/Invoice.cs`, `InvoiceBuilder.Close`), never line numbers.
-- **Frontmatter**: flat YAML-like syntax only (`key: value`, `[a, b]`, or `- a` block lists — no `|`/`>` block scalars, `{...}` flow maps, multi-line quotes, or nested objects). Required: `id` (unique kebab-case), `type` (`goal-and-requirements`, `architecture-design`, `module-design`, `submodule-design`, or `task-spec`). Standard: `title`. Optional edges/metadata: `parent`, `depends-on`, `references`, `implements`, `covers`, `tags`, `paths`.
+- **Frontmatter**: flat YAML-like syntax only (`key: value`, `[a, b]`, or `- a` block lists — no `|`/`>` block scalars, `{...}` flow maps, multi-line quotes, or nested objects). Required: `id` (unique kebab-case), `type` (`goal-and-requirements`, `architecture-design`, `module-design`, `submodule-design`, or `task-spec`). Standard: `title`, `status`. Optional edges/metadata: `parent`, `depends-on`, `references`, `implements`, `covers`, `tags`, `paths`.
 - **Size**: keep each non-task spec under ~400 lines (or the repository's configured limit). When larger, split sections into `submodule-design` specs with `parent` pointing to the module spec, leaving a one-line pointer in the parent.
+
+## Tools
+
+- `spec_get` — one spec by `id`, or the owning specs of a code `path`; pass `section` for one section in full. Works on any status by `id`.
+- `spec_graph` — walk `subtree`, `ancestors`, or `neighbors` of one edge kind from an active spec.
+- `spec_search` — `query` (words, or an array of phrasings that are ranked and fused) ranks sections; `pattern` greps bodies (`regex`, `ignoreCase`); narrow either with `type`/`tag`/`parent`/`dependsOn`. Active specs only.
+- `spec_edit` — `create` (frontmatter plus a heading-only stub for its type; fails when the file exists or the id is in use), `update` (frontmatter only: `set`, `remove`, `addList`, `removeList`; changing `id` rewrites every `<old-id>-<n>` citation and link in the workspace's non-ignored text files), `delete` (removes the file and reports rule ids still cited elsewhere). Prose goes through `write`/`edit`.
+- `spec_validate` — `duplicate-id`, `dangling-parent`, `dangling-link`, `parent-cycle`, plus rule id shape and uniqueness, over the active specs.
 
 ## Before finishing
 
-1. Run `spec_validate` (if available) and fix all graph issues (`duplicate-id`, `dangling-parent`, `dangling-link`, `parent-cycle`) and `## Rules` issues.
-2. Check repository-enforced checks not covered by `spec_validate` (rule-to-test `<spec-id>/R<n>` coverage, file line limits).
+1. Run `spec_validate` and fix every issue it reports.
+2. Check what `spec_validate` cannot see: each rule line's identifier matches its spec id, is not reused from a deleted rule, and is protected by a test citation or `(manual)` with its criteria in the body; file line limits.
 3. Re-read your diff: every added line must be a checkable standard or boundary — zero evidence, zero background narrative, zero history, zero duplication.
