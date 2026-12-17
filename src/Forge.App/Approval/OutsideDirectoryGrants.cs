@@ -22,11 +22,10 @@ internal sealed class OutsideDirectoryGrants
     /// </summary>
     public static IReadOnlyList<string>? Offer(ApprovalRequest request)
     {
-        // An Antigravity action is another agent's tool call, and the places it names do not bound what it does: one command
-        // can write anywhere it likes. A directory allowed here would then answer every later action in it without a card, so
-        // these cards keep asking and never hand out a grant (see the channel's scope judgement for why the boundary still holds).
-        // The same holds for every provider-owned call (an ACP agent's own action): forge-acp R6 says it never gets a grant.
-        if (request.ToolName == ExternalAgentToolNames.Antigravity || request.Source == ToolCallSource.ProviderOwned)
+        // A provider-owned call is another agent's own tool call, and the places it names do not bound what it does: one
+        // command can write anywhere it likes. A directory allowed here would then answer every later action in it without a
+        // card, so these cards keep asking and never hand out a grant (forge-acp R6).
+        if (request.Source == ToolCallSource.ProviderOwned)
         {
             return null;
         }

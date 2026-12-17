@@ -55,16 +55,16 @@ public sealed class TranscriptScrollStabilityTests
         return Task.CompletedTask;
     });
 
-    /// <summary>A session shaped like the Antigravity greeting test: a tool call (duration bar) and alternating tall/short answers.</summary>
+    /// <summary>A session with a tool call (duration bar) and alternating tall/short answers.</summary>
     private static TranscriptViewModel Session()
     {
         var transcript = new TranscriptViewModel(collapseOlderTurns: false);
         for (var turn = 0; turn < 10; turn++)
         {
             var at = At.AddMinutes(turn);
-            transcript.AddUserMessage($"让 Antigravity 打招呼 {turn}", at);
+            transcript.AddUserMessage($"跑一次命令 {turn}", at);
             var card = transcript.BeginTurn(at, closePrevious: true);
-            var call = new ToolCall($"t{turn}", "antigravity", """{"task":"请回复一句简短的招呼语：hi"}""");
+            var call = new ToolCall($"t{turn}", "shell", """{"command":"echo hi"}""");
             card.AddTool(call, at);
             card.CompleteTool(call, new ToolResult("hi"), at.AddSeconds(1));
             card.AppendText(turn % 2 == 0

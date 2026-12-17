@@ -57,8 +57,6 @@ public sealed class ResourceInspectorUsageTests
     {
         public ProviderUsageView? ProviderUsage { get; set; }
 
-        public AntigravityUsageView? AntigravityUsage { get; set; }
-
         public bool PromptsStale => false;
 
         public PromptReloadState PromptReload => PromptReloadState.Ready;
@@ -72,12 +70,6 @@ public sealed class ResourceInspectorUsageTests
         public ResourceUsage DescribeUsage() => ResourceUsage.Empty;
 
         public ProviderUsageView? DescribeProviderUsage() => ProviderUsage;
-
-        public AntigravityUsageView? DescribeAntigravityUsage() => AntigravityUsage;
-
-        public void RequestAntigravityQuotaRefresh()
-        {
-        }
 
         public void OpenAgent(SubAgentViewModel agent)
         {

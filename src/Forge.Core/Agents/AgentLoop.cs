@@ -2568,17 +2568,14 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// <summary>
     /// Whether a call can change files its arguments do not name, judged by call source and name: a provider-owned call
     /// (<see cref="ToolCallSource.ProviderOwned"/>, another agent's own tool call) enters it by source (forge-core-loop R15),
-    /// as do <c>shell</c>, a script whose code reaches a command (any mention of `shell` or `bash` in its arguments —
-    /// covers <c>new ShellRequest(...)</c> and <c>CallAsync("shell", ...)</c>), and <c>antigravity</c> — the delegated agent
-    /// edits and runs inside this workspace, and the loop has to look at the tree around the call or the review gate would
-    /// never see those edits. A plain-text check of a script is enough: it decides only whether the working tree is looked
-    /// at, never what counts; a false positive costs one snapshot.
+    /// as does <c>shell</c> and a script whose code reaches a command (any mention of `shell` or `bash` in its arguments —
+    /// covers <c>new ShellRequest(...)</c> and <c>CallAsync("shell", ...)</c>). A plain-text check of a script is enough: it
+    /// decides only whether the working tree is looked at, never what counts; a false positive costs one snapshot.
     /// </summary>
     private bool MayChangeTree(ToolCall call) =>
         services.WorkingTree is not null
         && (call.Source == ToolCallSource.ProviderOwned
             || string.Equals(call.Name, "shell", StringComparison.Ordinal)
-            || string.Equals(call.Name, ExternalAgentToolNames.Antigravity, StringComparison.Ordinal)
             || (string.Equals(call.Name, ToolRegistry.ScriptToolName, StringComparison.Ordinal)
                 && (call.ArgumentsJson.Contains("shell", StringComparison.OrdinalIgnoreCase)
                     || call.ArgumentsJson.Contains("bash", StringComparison.OrdinalIgnoreCase))));

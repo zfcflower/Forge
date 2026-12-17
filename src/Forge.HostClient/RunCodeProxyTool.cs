@@ -335,7 +335,7 @@ internal static class RunCodeDescription
             .Append(" chars; output spills past session budget, cap ")
             .Append(execution.MaxResultChars.ToString(CultureInfo.InvariantCulture))
             .Append(" chars (`read_artifact`).\n")
-            .Append("Boundaries: appends `[--- calls N total ... ---]`/`[--- changed N files ---]`; no nesting; excludes harness tools, `mcp_tool_search`, `git_diff`, git write, review-comment, extension-authoring and `antigravity` tools.\n");
+            .Append("Boundaries: appends `[--- calls N total ... ---]`/`[--- changed N files ---]`; no nesting; excludes harness tools, `mcp_tool_search`, `git_diff`, git write, review-comment and extension-authoring tools.\n");
         return text.ToString();
     }
 

@@ -593,41 +593,6 @@ public sealed class TurnLedgerLoopTests : IDisposable
         Assert.Empty(completion.Evidence.ReadFiles);
     }
 
-    // forge-core-loop/R15
-    // forge-io-antigravity/R10
-    [Fact]
-    public async Task Files_a_delegated_agent_changed_are_pinned_as_the_turns_evidence()
-    {
-        var tree = new SnapshotsInOrder(
-            new() { ["a.txt"] = new FileVersion(1, 1) },
-            new() { ["a.txt"] = new FileVersion(2, 2), ["gen/b.txt"] = new FileVersion(5, 5) });
-        var (host, root, provider, ledger) = Host(
-            index => index == 1
-                ? new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "antigravity", """{"task":"do it"}""")])
-                : Says(ReceivedAnswer),
-            tools: [new DelegatedTool()],
-            workingTree: tree);
-
-        await RunTurnAsync(host, root, provider, "delegate it", TestContext.Current.CancellationToken);
-
-        var completion = Assert.Single(ledger.Completions);
-        Assert.Equal(["a.txt", "gen/b.txt"], completion.Evidence.ChangedFiles);
-        var result = Assert.Single(provider.Requests[1].Messages.Last(message => message.Role == MessageRole.Tool)
-            .Content.OfType<ToolResultBlock>());
-        Assert.Equal("delegated\n\n[--- changed 2 files ---]\n- a.txt\n- gen/b.txt", Assert.IsType<TextBlock>(Assert.Single(result.Blocks)).Text);
-    }
-
-    /// <summary>The delegated agent: another loop edits the tree without naming files, so the snapshot is the only evidence.</summary>
-    private sealed class DelegatedTool : ITool
-    {
-        public ToolDefinition Definition { get; } = new("antigravity", "delegates a task", "{}");
-
-        public ToolSideEffect SideEffect => ToolSideEffect.Execute;
-
-        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
-            ValueTask.FromResult(new ToolResult("delegated"));
-    }
-
     /// <summary>A command that changes files no argument names; the working tree around it is what tells.</summary>
     private sealed class CommandTool : ITool
     {
