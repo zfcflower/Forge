@@ -3,7 +3,6 @@ using Forge.Abstractions;
 using Forge.Core.Agents;
 using Forge.App.Providers;
 using Forge.Core.Tools;
-using Forge.IO.Antigravity;
 
 namespace Forge.App.Agents;
 
@@ -89,13 +88,6 @@ internal static class ToolCatalog
         foreach (var (name, group) in CoreTools)
         {
             Add(name, ToolOrigin.BuiltIn, group, canDisable: !Required.Contains(name));
-        }
-
-        // The Antigravity delegation exists exactly while the official CLI is installed; the catalog lists installation-level
-        // facts, so a session that never delegates still sees the row and its switch.
-        if (services.Antigravity is not null)
-        {
-            Add(AntigravityTool.Name, ToolOrigin.BuiltIn, ToolGroups.Agents);
         }
 
         foreach (var tool in services.FileTools)

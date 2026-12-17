@@ -897,14 +897,3 @@ public static class GitToolNames
     /// </summary>
     public const string Commit = "git_commit";
 }
-
-/// <summary>
-/// Names of tools that hand one task to an agent runtime outside Forge's own loop, rather than running it in-process.
-/// The name lives here because two assemblies must agree on it: the tool in <c>Forge.IO</c> and the loop in <c>Forge.Core</c>
-/// that snapshots the working tree around a call able to change it.
-/// </summary>
-public static class ExternalAgentToolNames
-{
-    /// <summary><c>antigravity</c>: one delegated task run by the official Antigravity CLI over ACP.</summary>
-    public const string Antigravity = "antigravity";
-}

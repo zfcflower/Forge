@@ -775,6 +775,22 @@ public sealed class ToolPermissionTests : IDisposable
         Assert.True(WorkspacePath.IsUnder(offered, home));
     }
 
+    // forge-acp/R6: a provider-owned card never offers a directory grant either
+    [Fact]
+    public void A_provider_owned_card_never_offers_a_directory_grant()
+    {
+        var outside = Path.Combine(Path.GetTempPath(), "forge-acp-outside.txt");
+        var arguments = JsonSerializer.Serialize(new { path = outside });
+        var owned = new ApprovalRequest("edit", arguments, ToolSideEffect.Write, workspace, ToolCallScope.OutsideWorkspace)
+        {
+            Source = ToolCallSource.ProviderOwned,
+        };
+        Assert.Null(OutsideDirectoryGrants.Offer(owned));
+
+        var ordinary = new ApprovalRequest("edit", arguments, ToolSideEffect.Write, workspace, ToolCallScope.OutsideWorkspace);
+        Assert.NotNull(OutsideDirectoryGrants.Offer(ordinary));
+    }
+
     // forge-io/R7
     [Fact]
     public async Task An_allowed_outside_call_still_cannot_delete_a_version_control_directory()

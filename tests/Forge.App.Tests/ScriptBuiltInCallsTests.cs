@@ -228,8 +228,6 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Contains("ReadRequest(\"a.cs\", offset: 1, limit: 50)", text, StringComparison.Ordinal);
         Assert.Contains("(await Tools.CallAsync(...)).ValueOrThrow()", text, StringComparison.Ordinal);
         Assert.Contains("Tools.CallAsync(\"name\", new { arg = 1 })", text, StringComparison.Ordinal);
-        // A script cannot call the antigravity channel tool: naming it in the boundaries keeps the exclusion list honest.
-        Assert.Contains("`antigravity`", text, StringComparison.Ordinal);
         // forge-script-runtime/R6: an MCP or plugin schema may use snake_case, so the description must not promise camelCase -
         // it sends the model to the schema itself, which is the only source that is right for every tool.
         Assert.DoesNotContain("(camelCase)", text, StringComparison.Ordinal);

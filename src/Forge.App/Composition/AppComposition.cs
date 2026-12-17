@@ -193,12 +193,6 @@ internal sealed class AppComposition : IAsyncDisposable
     public Func<IReadOnlyList<Forge.Abstractions.ToolDescriptor>> ToolInventory { get; set; } = static () => [];
 
     /// <summary>
-    /// The Antigravity delegation as the app owns it (its CLI path, process runner and settings default), or null when this
-    /// machine has no <c>agy</c>. Null removes the tool from every session's surface and from the tools page.
-    /// </summary>
-    public AntigravityServices? Antigravity { get; set; }
-
-    /// <summary>
     /// The working directory (worktree or scratch folder) of the session in front, or null. The prompts page's project
     /// scope writes to its <c>.forge</c>, the same directory that session's runtime and composer read.
     /// </summary>
@@ -733,11 +727,6 @@ internal sealed class AppComposition : IAsyncDisposable
             .FirstOrDefault(provider => string.Equals(provider.Id, providerId, StringComparison.Ordinal))
             ?.Definition.PromptCacheTtl;
         runtimeServices.Approvals = approvals;
-        // The Antigravity delegation exists exactly while the official CLI is installed: installing it later takes a restart,
-        // the same installation-level fact the extension host's presence is. Its tool is offered to every session the moment a
-        // host is built; the conversation's process starts on the first delegation.
-        var antigravity = AntigravityServices.Create(ReadInformationalVersion(), preferences);
-        runtimeServices.Antigravity = antigravity;
         runtimeServices.ClientVersion = ReadInformationalVersion();
         // The ACP continuation table lives in the same forge.db the session store owns (forge-core-storage R5).
         runtimeServices.ProviderSessions = sessions;
@@ -927,7 +916,6 @@ internal sealed class AppComposition : IAsyncDisposable
         composition.Updates = updates;
         composition.webServices = webServices;
         composition.PromptTemplates = promptTemplates;
-        composition.Antigravity = antigravity;
         composition.ToolInventory = runtimeServices.Inventory;
         composition.AgentDefaults = runtimeServices.AgentDefaults;
         composition.AgentDefaultsStore = agentDefaults;

@@ -22,7 +22,9 @@ public sealed class AcpProviderLoopTests : IDisposable
         SqliteSessionStore store,
         string sessionId,
         FakeAcpAgent agent,
-        IApprovalHandler? approvals = null)
+        IApprovalHandler? approvals = null,
+        IWorkingTreeChanges? workingTree = null,
+        ITurnLedgerStore? ledger = null)
     {
         var channel = new AcpChannel(
             new AcpSessionOptions
@@ -44,6 +46,8 @@ public sealed class AcpProviderLoopTests : IDisposable
             Layers = new PromptLayers("sys", null, null),
             Store = store,
             ApprovalHandler = approvals,
+            WorkingTree = workingTree,
+            TurnLedger = ledger,
         });
         var root = host.CreateRoot(
             sessionId,
@@ -185,6 +189,49 @@ public sealed class AcpProviderLoopTests : IDisposable
         channel.EndPrompt();
     }
 
+    // forge-core-loop/R15: a provider-owned call is judged by its source, so the tree around it is the turn's evidence
+    [Fact]
+    public async Task A_provider_owned_call_pins_what_the_agent_changed_as_the_turns_evidence()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "acp", TestContext.Current.CancellationToken);
+        await using var ledger = TempDirectories.Own(directory, new SqliteTurnLedgerStore(directory));
+        var target = Path.Combine(directory, "a.txt");
+        await using var agent = new FakeAcpAgent();
+        agent.PromptHandler = async prompt =>
+        {
+            await prompt.ToolCallAsync("c1", "edit a.txt", "edit", "pending", locations: new[] { new { path = target } }, args: new { path = target });
+            await prompt.AskAsync("c1", "edit a.txt", "edit", locations: new[] { new { path = target } });
+            await agent.SendUpdateAsync(
+                prompt.SessionId,
+                new
+                {
+                    sessionUpdate = "tool_call_update",
+                    toolCallId = "c1",
+                    status = "completed",
+                    content = new[] { new { type = "content", content = new { type = "text", text = "wrote 3 bytes" } } },
+                });
+            await prompt.FinishAsync();
+        };
+        var tree = new SnapshotsInOrder(
+            new() { ["a.txt"] = new FileVersion(1, 1) },
+            new() { ["a.txt"] = new FileVersion(2, 2), ["gen/b.txt"] = new FileVersion(5, 5) });
+
+        var (_, messages) = await RunTurnAsync(
+            store,
+            row.Id,
+            agent,
+            new RecordingApproval(ApprovalDecision.Allow),
+            workingTree: tree,
+            ledger: ledger);
+
+        var settled = Assert.Single(await ledger.ListRangeAsync(row.Id, 1, null, int.MaxValue, TestContext.Current.CancellationToken));
+        Assert.Equal(["a.txt", "gen/b.txt"], settled.ChangedFiles);
+        var result = Assert.Single(messages[2].Message.Content.OfType<ToolResultBlock>());
+        Assert.Equal("wrote 3 bytes\n\n[--- changed 2 files ---]\n- a.txt\n- gen/b.txt", result.Content);
+    }
+
     private sealed class RecordingApproval(ApprovalDecision decision) : IApprovalHandler
     {
         public List<ApprovalRequest> Requests { get; } = [];
@@ -194,5 +241,14 @@ public sealed class AcpProviderLoopTests : IDisposable
             Requests.Add(request);
             return ValueTask.FromResult(decision);
         }
+    }
+
+    /// <summary>Answers the snapshots the loop asks for in order: the tree before the agent's call, then after it.</summary>
+    private sealed class SnapshotsInOrder(params Dictionary<string, FileVersion>[] snapshots) : IWorkingTreeChanges
+    {
+        private int next;
+
+        public Task<IReadOnlyDictionary<string, FileVersion>?> SnapshotAsync(string workingDirectory, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyDictionary<string, FileVersion>?>(snapshots[Interlocked.Increment(ref next) - 1]);
     }
 }
