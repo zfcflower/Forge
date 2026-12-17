@@ -187,7 +187,6 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // a queued child's wait for the slot never lands inside any turn's elapsed.
         var turnStartedAt = DateTimeOffset.UtcNow;
         var meterStartedAt = services.Options.CacheTtlClock.GetUtcNow();
-        var elisions = 0;
         var elidedItems = 0;
         var settledReplyChars = false;
         instance.LastReplyChars = 0;
@@ -279,7 +278,6 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     : await FoldIfNeededAsync(instance, tools, sink, urgent: turn > 0, ct).ConfigureAwait(false);
                 if (foldedElided)
                 {
-                    elisions++;
                     elidedItems += foldedElidedItems;
                     instance.LastTurnElidedCount = elidedItems;
                 }
@@ -301,7 +299,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
                     var request = providerOwned
                         ? BuildProviderOwnedRequest(instance)
-                        : BuildRequest(instance, registry.Definitions, tools, step: turn + 1, meterStartedAt, elisions, measuredContext);
+                        : BuildRequest(instance, registry.Definitions, tools, step: turn + 1, meterStartedAt, elidedItems, measuredContext);
                     if (turn == 0)
                     {
                         instance.LastTurnHasFolded = instance.HasFoldedBlock;
@@ -371,7 +369,6 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                         var (resend, elided, overflowElidedItems, afterOverflow) = await FoldAfterOverflowAsync(instance, tools, sink, exception, ct).ConfigureAwait(false);
                         if (elided)
                         {
-                            elisions++;
                             elidedItems += overflowElidedItems;
                             instance.LastTurnElidedCount = elidedItems;
                         }
@@ -859,7 +856,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         ToolSelection tools,
         int step,
         DateTimeOffset meterStartedAt,
-        int elisions,
+        int elided,
         int? measuredContext)
     {
         // The legend, the context carrier and the turn note are added on top of the history: one message, then two pairs,
@@ -889,7 +886,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             ? instance.ManagedCount - 1 + lead
             : null;
         var cacheTtl = ResolveCacheTtl(instance);
-        var dynamicText = DynamicText(instance, tools, step, meterStartedAt, elisions, measuredContext);
+        var dynamicText = DynamicText(instance, tools, step, meterStartedAt, elided, measuredContext);
         if (dynamicText.Length > 0)
         {
             messages.Add(new ChatMessage(MessageRole.Assistant, [new TextBlock(ContextCarrier)]));
@@ -1130,11 +1127,11 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         ToolSelection tools,
         int step,
         DateTimeOffset meterStartedAt,
-        int elisions,
+        int elided,
         int? measuredContext)
     {
         var hostText = services.DynamicContext?.Invoke(instance.Id);
-        var meterText = TurnMeter(instance, tools, step, meterStartedAt, elisions, measuredContext);
+        var meterText = TurnMeter(instance, tools, step, meterStartedAt, elided, measuredContext);
 
         var hasHost = !string.IsNullOrEmpty(hostText);
         var hasMeter = !string.IsNullOrEmpty(meterText);
@@ -1162,18 +1159,18 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         ToolSelection tools,
         int step,
         DateTimeOffset meterStartedAt,
-        int elisions,
+        int elided,
         int? measuredContext)
     {
         var policy = CurrentCompaction;
         var budget = BudgetOf(instance, policy);
-        if (step < MeterMinStep && elisions == 0 && budget is null)
+        if (step < MeterMinStep && elided == 0 && budget is null)
         {
             return null;
         }
 
         var context = measuredContext ?? ContextTokens(instance, tools.DefinitionTokens(instance.Compaction, services.TokenCounter));
-        if (step < MeterMinStep && elisions == 0 && budget is { } low && (long)context * 100 < (long)low.Usable * MeterMinPercent)
+        if (step < MeterMinStep && elided == 0 && budget is { } low && (long)context * 100 < (long)low.Usable * MeterMinPercent)
         {
             return null;
         }
@@ -1210,10 +1207,10 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         builder.Append(HarnessMarkers.FactSeparator).Append("step ")
             .Append(step.ToString(System.Globalization.CultureInfo.InvariantCulture))
             .Append(HarnessMarkers.FactSeparator).Append("elapsed ").Append(FormatMeterElapsed(elapsed));
-        if (elisions > 0)
+        if (elided > 0)
         {
             builder.Append(HarnessMarkers.FactSeparator).Append("elisions ")
-                .Append(elisions.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                .Append(elided.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
         return HarnessMarkers.Fact(builder.ToString());
