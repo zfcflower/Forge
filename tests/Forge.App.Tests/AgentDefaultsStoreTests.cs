@@ -114,4 +114,122 @@ public sealed class AgentDefaultsStoreTests : IDisposable
         Assert.Equal(2, announced);
         Assert.Null(readable);
     }
+
+    // forge-app-settings/R11
+    [Fact]
+    public void A_sub_agent_model_missing_from_the_providers_list_falls_back_to_the_default_above_the_floor()
+    {
+        var store = Store("""{"agents":{"scout":{"providerId":"opencode","model":"ghost-1","thinking":"low"}}}""");
+        var catalog = fixture.Create("opencode", new FixtureProvider("opencode", "OPENCODE", ["claude-sonnet-4-5"]));
+
+        var resolved = store.ResolveSubAgent("scout", catalog);
+
+        // claude-sonnet-4-5 accepts Off..High: the configured low is listed as a step, the fallback raises it to medium.
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Medium, null, "opencode"), resolved);
+    }
+
+    // forge-app-settings/R11
+    [Fact]
+    public void A_listed_sub_agent_model_keeps_the_kinds_own_step()
+    {
+        var store = Store("""{"agents":{"scout":{"providerId":"opencode","model":"claude-sonnet-4-5","thinking":"low"}}}""");
+        var catalog = fixture.Create("opencode", new FixtureProvider("opencode", "OPENCODE", ["claude-sonnet-4-5"]));
+
+        var resolved = store.ResolveSubAgent("scout", catalog);
+
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Low, null, "opencode"), resolved);
+    }
+
+    // forge-app-settings/R11
+    [Fact]
+    public void An_inherited_sub_agent_is_raised_to_its_kinds_floor_and_the_reviewer_to_high()
+    {
+        var store = Store("""{"agents":{"worker":{"providerId":"opencode","model":"claude-sonnet-4-5","thinking":"low"}}}""");
+        var catalog = fixture.Create("opencode", new FixtureProvider("opencode", "OPENCODE", ["claude-sonnet-4-5"]));
+
+        var scout = store.ResolveSubAgent("scout", catalog);
+        var reviewer = store.ResolveSubAgent("reviewer", catalog);
+
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Medium, null, "opencode"), scout);
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.High, null, "opencode"), reviewer);
+    }
+
+    // forge-app-settings/R11
+    [Fact]
+    public void The_request_time_fallback_takes_the_kinds_floor_from_the_failing_providers_default()
+    {
+        var store = Store("{}");
+        var catalog = fixture.Create(
+            "opencode",
+            new FixtureProvider("opencode", "OPENCODE", ["claude-sonnet-4-5", "kimi-k2"]));
+        var failing = new ModelSettings("ghost-1", ThinkingEffort.Low, ProviderId: "opencode");
+
+        var worker = store.FallbackFor(reviewer: false, failing, catalog);
+        var reviewer = store.FallbackFor(reviewer: true, failing, catalog);
+
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Medium, null, "opencode"), worker);
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.High, null, "opencode"), reviewer);
+    }
+
+    // forge-app-settings/R11
+    [Fact]
+    public void The_request_time_fallback_never_returns_the_identity_that_just_failed()
+    {
+        var store = Store("{}");
+        var catalog = fixture.Create("opencode", new FixtureProvider("opencode", "OPENCODE", ["glm-5.3"]));
+        var failing = new ModelSettings("glm-5.3", ThinkingEffort.Low, ProviderId: "opencode");
+
+        // The provider's default model and its first listed model are the failing one: no replacement exists.
+        Assert.Null(store.FallbackFor(reviewer: false, failing, catalog));
+    }
+
+    // forge-app-settings/R11
+    [Fact]
+    public void A_provider_with_no_model_list_keeps_the_configured_sub_agent_model_and_step()
+    {
+        var store = Store("""{"agents":{"scout":{"providerId":"opencode","model":"claude-sonnet-4-5","thinking":"low"}}}""");
+        var catalog = fixture.Create(
+            "opencode",
+            new FixtureProvider("backup", "BACKUP", ["claude-sonnet-4-5"]),
+            new FixtureProvider("opencode", "OPENCODE", []));
+
+        var resolved = store.ResolveSubAgent("scout", catalog);
+
+        // No probed list is 查不清: the configured model and the kind's own step stay, and no other provider is tried.
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Low, null, "opencode"), resolved);
+    }
+
+    // forge-app-settings/R11
+    [Fact]
+    public void The_cross_provider_fallback_takes_the_first_non_acp_providers_first_model()
+    {
+        var store = Store("{}");
+        var catalog = fixture.Create(
+            "opencode",
+            new FixtureProvider("acp-1", "ACP", ["acp-model"], Protocol: ProviderProtocol.Acp),
+            new FixtureProvider("backup", "BACKUP", ["claude-sonnet-4-5"]),
+            new FixtureProvider("opencode", "OPENCODE", ["glm-5.3"]));
+        var failing = new ModelSettings("glm-5.3", ThinkingEffort.Low, ProviderId: "opencode");
+
+        var worker = store.FallbackFor(reviewer: false, failing, catalog);
+        var reviewer = store.FallbackFor(reviewer: true, failing, catalog);
+
+        // opencode's default is the model that just failed: the pick moves to the first eligible provider, skipping the ACP one.
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Medium, null, "backup"), worker);
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.High, null, "backup"), reviewer);
+    }
+
+    // forge-app-settings/R11
+    [Fact]
+    public void A_failing_provider_that_is_gone_does_not_mask_the_same_model_on_another_provider()
+    {
+        var store = Store("{}");
+        var catalog = fixture.Create("opencode", new FixtureProvider("opencode", "OPENCODE", ["claude-sonnet-4-5"]));
+        var failing = new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Low, ProviderId: "removed");
+
+        var worker = store.FallbackFor(reviewer: false, failing, catalog);
+
+        // The failed identity was "removed" + the model: the same model id on a connected provider is a different ModelKey.
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Medium, null, "opencode"), worker);
+    }
 }

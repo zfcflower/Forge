@@ -132,6 +132,7 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
             {
                 var turn = completion.TurnSequence ?? await NextNumberAsync(connection, transaction, completion.SessionId, ct)
                     .ConfigureAwait(false);
+                var opened = completion.Opened;
                 var reads = string.Join('\n', completion.Evidence.ReadFiles);
                 var changes = string.Join('\n', completion.Evidence.ChangedFiles);
                 var specs = string.Join('\n', completion.Evidence.Specs);
@@ -142,7 +143,10 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
                     """
                     UPDATE turn_ledger SET status = $status, conclusion_text = $conclusion,
                         read_files_text = $reads, changed_files_text = $changes, specs_text = $specs, messages_text = $messages, to_seq = $to,
-                        answer_seq = $answerSeq, failed_calls = $failedCalls, ctx_pct = $ctxPct, updated_at = $at
+                        answer_seq = $answerSeq, failed_calls = $failedCalls, ctx_pct = $ctxPct,
+                        provider = CASE WHEN $opened = 1 THEN $provider ELSE provider END,
+                        model = CASE WHEN $opened = 1 THEN $model ELSE model END,
+                        updated_at = $at
                     WHERE session_id = $session AND turn_sequence = $turn
                     """,
                     ct,
@@ -156,6 +160,12 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
                     ("$answerSeq", completion.AnswerSeq),
                     ("$failedCalls", completion.Evidence.FailedCalls),
                     ("$ctxPct", completion.ContextPercent is { } pct ? pct : DBNull.Value),
+                    // The begin record the loop kept travels on every settle: a row the turn opened is settled under the
+                    // model the turn actually ran on (a mid-turn fallback moved it), and a completion without one leaves
+                    // those two columns as the begin wrote them.
+                    ("$opened", opened is null ? 0 : 1),
+                    ("$provider", opened?.ProviderId ?? (object)DBNull.Value),
+                    ("$model", opened?.Model ?? (object)DBNull.Value),
                     ("$at", StorageDb.FormatTimestamp(completion.EndedAt)),
                     ("$session", completion.SessionId),
                     ("$turn", turn)).ConfigureAwait(false);
@@ -164,7 +174,6 @@ public sealed class SqliteTurnLedgerStore : ITurnLedgerStore, IAsyncDisposable, 
                     // No pending row: the turn still gets exactly one, born settled. Its identity is the begin record
                     // the completion carries - the task text, owner and from-seq only the opener ever knew; without one,
                     // the task stays empty and the evidence's own opening message is the from-seq.
-                    var opened = completion.Opened;
                     await ExecuteAsync(
                         connection,
                         transaction,

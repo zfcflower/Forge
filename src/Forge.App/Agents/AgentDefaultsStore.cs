@@ -29,6 +29,9 @@ internal static class AgentIds
     /// but are never loaded.
     /// </summary>
     public static bool IsKnown(string? id) => PromptTemplateIds.IsValid(id);
+
+    /// <summary>Whether <paramref name="id"/> is the built-in Reviewer kind's template id (the one the review pipeline spawns).</summary>
+    public static bool IsReviewer(string? id) => string.Equals(id, Reviewer, StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>What one agent runs on: which connected provider (or the default one), which model and how hard it thinks.</summary>
@@ -266,6 +269,176 @@ internal sealed class AgentDefaultsStore
             target.WireMaxOutput(model),
             target.Id);
     }
+
+    /// <summary>
+    /// The model settings a model-spawned sub-agent or a review runs with (forge-app-settings R11): the chain of
+    /// <see cref="Resolve"/> plus two rules only those kinds take. A configured model the target provider no longer lists
+    /// falls back to that provider's default model, then to the first connected non-ACP provider's first model, and stays
+    /// as configured when neither exists (the loop's request-time fallback is the second chance). The thinking step is
+    /// raised to the kind's floor - Reviewer high, everything else medium - only when the kind has no entry of its own (it
+    /// inherits) or the model fell back, and never above what the model accepts. The root (<c>main</c>), user-opened agent
+    /// sessions and the UI kind list keep <see cref="Resolve"/>.
+    /// </summary>
+    public ModelSettings? ResolveSubAgent(
+        string agentId,
+        ProviderCatalog catalog,
+        Func<string?, string?, IReadOnlyList<ThinkingEffort>>? levels = null)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        if (!AgentIds.IsKnown(agentId))
+        {
+            return null;
+        }
+
+        var own = Get(agentId);
+        var entry = own ?? (string.Equals(agentId, AgentIds.Worker, StringComparison.Ordinal) ? null : Get(AgentIds.Worker));
+
+        // Every kind this resolves is a sub-agent or a review: an ACP provider serves the root session alone
+        // (forge-app-settings R8), so none is a candidate here.
+        ConnectedProvider? Eligible(ConnectedProvider? candidate) =>
+            candidate is not null && catalog.SelectableOutsideRoot(candidate.Id) ? candidate : null;
+        ConnectedProvider? FirstEligible() =>
+            catalog.Providers.FirstOrDefault(provider => catalog.SelectableOutsideRoot(provider.Id));
+        var target = entry is null
+            ? FirstEligible()
+            : Eligible(catalog.Find(entry.ProviderId)) ?? Eligible(catalog.Default) ?? FirstEligible();
+        if (target is null)
+        {
+            return null;
+        }
+
+        var model = entry?.Model ?? (target.Models.Count > 0 ? target.Models[0] : target.DefaultModel);
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            return null;
+        }
+
+        // A provider that never probed its list cannot say the model is gone: no list = 查不清, no fallback (the loop's
+        // request-time fallback is the chance left). A list without the configured model picks the replacement.
+        var fellBack = false;
+        if (target.Models.Count > 0
+            && !target.Models.Contains(model, StringComparer.Ordinal)
+            && FallbackChoice(catalog, target, target.Id, model) is { } pick)
+        {
+            target = pick.Provider;
+            model = pick.Model;
+            fellBack = true;
+        }
+
+        var accepted = (levels ?? ((modelId, providerId) => catalog.ThinkingStepsFor(modelId, providerId)))(model, target.Id);
+        var thinking = ThinkingEfforts.Clamp(entry?.Thinking ?? ThinkingEffort.Off, accepted);
+        if (own is null || fellBack)
+        {
+            thinking = RaiseToFloor(thinking, FloorFor(AgentIds.IsReviewer(agentId)), accepted);
+        }
+
+        return new ModelSettings(model, thinking, target.WireMaxOutput(model), target.Id);
+    }
+
+    /// <summary>
+    /// The request-time fallback for a model-spawned sub-agent or a review whose request was refused because its model is
+    /// unavailable (forge-core-loop「轮内模型回退」): the provider the failing settings name picks the candidates (one that
+    /// is gone or ACP falls to the default provider, then the first connected one), the model follows the same rule the
+    /// spawn-time check uses (<see cref="FallbackChoice"/>), and the thinking step is taken at the kind's floor whatever the
+    /// failing settings carried. Null = no replacement, the provider error stands.
+    /// </summary>
+    public ModelSettings? FallbackFor(
+        bool reviewer,
+        ModelSettings failing,
+        ProviderCatalog catalog,
+        Func<string?, string?, IReadOnlyList<ThinkingEffort>>? levels = null)
+    {
+        ArgumentNullException.ThrowIfNull(failing);
+        ArgumentNullException.ThrowIfNull(catalog);
+
+        ConnectedProvider? Eligible(ConnectedProvider? candidate) =>
+            candidate is not null && catalog.SelectableOutsideRoot(candidate.Id) ? candidate : null;
+        var failingProvider = catalog.Find(failing.ProviderId);
+        // The identity that actually failed: a blank ProviderId means the default provider, a named one keeps its name even
+        // when it is no longer connected, so only that exact provider + model pair is excluded from the candidates.
+        var failingIdentity = string.IsNullOrWhiteSpace(failing.ProviderId) ? catalog.Default?.Id : failing.ProviderId;
+        var target = Eligible(failingProvider)
+                     ?? Eligible(catalog.Default)
+                     ?? catalog.Providers.FirstOrDefault(provider => catalog.SelectableOutsideRoot(provider.Id));
+        if (target is null || FallbackChoice(catalog, target, failingIdentity, failing.Model) is not { } pick)
+        {
+            return null;
+        }
+
+        var accepted = (levels ?? ((modelId, providerId) => catalog.ThinkingStepsFor(modelId, providerId)))(pick.Model, pick.Provider.Id);
+        var thinking = RaiseToFloor(ThinkingEffort.Off, reviewer ? ThinkingEffort.High : ThinkingEffort.Medium, accepted);
+        return new ModelSettings(pick.Model, thinking, pick.Provider.WireMaxOutput(pick.Model), pick.Provider.Id);
+    }
+
+    /// <summary>
+    /// The replacement for a model a provider cannot serve (spawn-time <see cref="ResolveSubAgent"/> and request-time
+    /// <see cref="FallbackFor"/> share the rule): the provider's own default model when it lists it, else the first
+    /// connected (non-ACP) provider's first model. A candidate is never the failing model identity (provider + model =
+    /// the loop's ModelKey), so a failed model is not resent to the same provider; a different provider that serves the
+    /// same model id is a different identity and does count. Null when no candidate exists.
+    /// </summary>
+    private static (ConnectedProvider Provider, string Model)? FallbackChoice(
+        ProviderCatalog catalog,
+        ConnectedProvider target,
+        string? failingProviderId,
+        string failing)
+    {
+        var defaultModel = target.DefaultModel;
+        if (!string.IsNullOrWhiteSpace(defaultModel)
+            && target.Models.Contains(defaultModel, StringComparer.Ordinal)
+            && !SameIdentity(target.Id, defaultModel, failingProviderId, failing))
+        {
+            return (target, defaultModel);
+        }
+
+        var first = catalog.Providers.FirstOrDefault(provider => catalog.SelectableOutsideRoot(provider.Id));
+        if (first is null)
+        {
+            return null;
+        }
+
+        var model = first.Models.Count > 0 ? first.Models[0] : first.DefaultModel;
+        return !string.IsNullOrWhiteSpace(model) && !SameIdentity(first.Id, model, failingProviderId, failing)
+            ? (first, model)
+            : null;
+    }
+
+    /// <summary>Whether this candidate is the model identity (provider + model) that just failed.</summary>
+    private static bool SameIdentity(string providerId, string model, string? failingProviderId, string failing) =>
+        string.Equals(model, failing, StringComparison.Ordinal)
+        && (failingProviderId is null || string.Equals(providerId, failingProviderId, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Raises <paramref name="current"/> to the kind's floor: the lowest accepted step at or above it, or the highest
+    /// accepted step when the model accepts none that high. A step already at or above the floor is kept as it is.
+    /// </summary>
+    private static ThinkingEffort RaiseToFloor(ThinkingEffort current, ThinkingEffort floor, IReadOnlyList<ThinkingEffort> accepted)
+    {
+        if (current >= floor)
+        {
+            return current;
+        }
+
+        ThinkingEffort? above = null;
+        var highest = accepted.Count > 0 ? accepted[0] : current;
+        foreach (var step in accepted)
+        {
+            if (step > highest)
+            {
+                highest = step;
+            }
+
+            if (step >= floor && (above is null || step < above.Value))
+            {
+                above = step;
+            }
+        }
+
+        return above ?? highest;
+    }
+
+    private static ThinkingEffort FloorFor(bool reviewer) =>
+        reviewer ? ThinkingEffort.High : ThinkingEffort.Medium;
 
     private static AgentDefault? Parse(JsonNode? node)
     {
