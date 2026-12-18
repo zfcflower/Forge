@@ -187,13 +187,13 @@
                  Text="{Binding Defaults.DefaultContextWindowHint}" />
     </StackPanel>
 
-    <!-- Automatic compaction: a trigger line in percent of each model's usable window (the window above caps it), the
-         mid-turn line, and how many of the newest turns a fold leaves alone. -->
+    <!-- Automatic compaction: trigger and target in percent of each model's usable window (the window above caps it),
+         the raw tail kept verbatim, and the mid-turn line. -->
     <StackPanel Spacing="3"
                 Margin="0,9,0,0"
                 DataContext="{Binding Defaults.Compaction}"
                 x:DataType="set:CompactionSettingsViewModel">
-      <Grid ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="10">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10">
         <CheckBox Grid.Column="0"
                   IsChecked="{Binding Enabled, Mode=TwoWay}"
                   Content="{Binding EnabledLabel}"
@@ -203,18 +203,73 @@
                    Classes="label"
                    Text="{Binding TriggerLabel}"
                    VerticalAlignment="Center" />
-        <NumericUpDown Grid.Column="2"
-                       Value="{Binding Trigger, Mode=TwoWay}"
-                       Minimum="{x:Static set:CompactionSettingsViewModel.MinTriggerBound}"
-                       Maximum="{x:Static set:CompactionSettingsViewModel.MaxTriggerBound}"
-                       IsEnabled="{Binding Enabled}"
-                       Classes.invalid="{Binding HasTriggerError}"
-                       ToolTip.Tip="{Binding TriggerError}"
-                       LostFocus="OnCompactionCommit"
-                       KeyDown="OnCompactionKeyDown"
-                       AutomationProperties.AutomationId="agents-compaction-trigger"
-                       AutomationProperties.Name="{Binding TriggerLabel}" />
+        <TextBox Grid.Column="2"
+                 Width="64"
+                 Text="{Binding TriggerText, Mode=TwoWay}"
+                 IsEnabled="{Binding Enabled}"
+                 LostFocus="OnCompactionCommit"
+                 KeyDown="OnCompactionKeyDown"
+                 AutomationProperties.AutomationId="agents-compaction-trigger"
+                 AutomationProperties.Name="{Binding TriggerLabel}" />
+        <TextBlock Grid.Column="3"
+                   Classes="label"
+                   Text="{Binding TargetLabel}"
+                   VerticalAlignment="Center" />
+        <TextBox Grid.Column="4"
+                 Width="64"
+                 Text="{Binding TargetText, Mode=TwoWay}"
+                 IsEnabled="{Binding Enabled}"
+                 LostFocus="OnCompactionCommit"
+                 KeyDown="OnCompactionKeyDown"
+                 AutomationProperties.AutomationId="agents-compaction-target"
+                 AutomationProperties.Name="{Binding TargetLabel}" />
       </Grid>
+      <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="10">
+        <TextBlock Grid.Column="0"
+                   Classes="label"
+                   Text="{Binding KeepRecentLabel}"
+                   VerticalAlignment="Center" />
+        <TextBox Grid.Column="1"
+                 Width="120"
+                 Text="{Binding KeepRecentText, Mode=TwoWay}"
+                 IsEnabled="{Binding Enabled}"
+                 Classes.invalid="{Binding HasKeepRecentError}"
+                 ToolTip.Tip="{Binding KeepRecentError}"
+                 LostFocus="OnCompactionCommit"
+                 KeyDown="OnCompactionKeyDown"
+                 AutomationProperties.AutomationId="agents-compaction-keep-recent"
+                 AutomationProperties.Name="{Binding KeepRecentLabel}" />
+      </Grid>
+      <TextBlock Classes="caption"
+                 TextWrapping="Wrap"
+                 Foreground="{DynamicResource StatusErrorBrush}"
+                 IsVisible="{Binding HasKeepRecentError}"
+                 Text="{Binding KeepRecentError}" />
+      <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding KeepRecentHint}" />
+      <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="10">
+        <TextBlock Grid.Column="0"
+                   Classes="label"
+                   Text="{Binding EmergencyLabel}"
+                   VerticalAlignment="Center" />
+        <TextBox Grid.Column="1"
+                 Width="64"
+                 Text="{Binding EmergencyText, Mode=TwoWay}"
+                 IsEnabled="{Binding Enabled}"
+                 Classes.invalid="{Binding HasEmergencyError}"
+                 ToolTip.Tip="{Binding EmergencyError}"
+                 LostFocus="OnCompactionCommit"
+                 KeyDown="OnCompactionKeyDown"
+                 AutomationProperties.AutomationId="agents-compaction-emergency"
+                 AutomationProperties.Name="{Binding EmergencyLabel}" />
+      </Grid>
+      <TextBlock Classes="caption"
+                 TextWrapping="Wrap"
+                 Foreground="{DynamicResource StatusErrorBrush}"
+                 IsVisible="{Binding HasEmergencyError}"
+                 Text="{Binding EmergencyError}" />
+      <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding EmergencyHint}" />
+      <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding TriggerHint}" />
+      <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding TargetHint}" />
       <TextBlock Classes="caption"
                  TextWrapping="Wrap"
                  Foreground="{DynamicResource StatusErrorBrush}"
@@ -222,62 +277,20 @@
                  Text="{Binding TriggerError}" />
       <TextBlock Classes="caption"
                  TextWrapping="Wrap"
-                 Text="{Binding TriggerHint}" />
-      <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="10">
-        <TextBlock Grid.Column="0"
-                   Classes="label"
-                   Text="{Binding KeepRecentTurnsLabel}"
-                   VerticalAlignment="Center" />
-        <NumericUpDown Grid.Column="1"
-                       Value="{Binding KeepRecentTurns, Mode=TwoWay}"
-                       Minimum="{x:Static set:CompactionSettingsViewModel.MinKeepRecentTurnsBound}"
-                       Maximum="{x:Static set:CompactionSettingsViewModel.MaxKeepRecentTurnsBound}"
-                       IsEnabled="{Binding Enabled}"
-                       Classes.invalid="{Binding HasKeepRecentTurnsError}"
-                       ToolTip.Tip="{Binding KeepRecentTurnsError}"
-                       LostFocus="OnCompactionCommit"
-                       KeyDown="OnCompactionKeyDown"
-                       AutomationProperties.AutomationId="agents-compaction-keep-turns"
-                       AutomationProperties.Name="{Binding KeepRecentTurnsLabel}" />
-      </Grid>
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
                  Foreground="{DynamicResource StatusErrorBrush}"
-                 IsVisible="{Binding HasKeepRecentTurnsError}"
-                 Text="{Binding KeepRecentTurnsError}" />
-      <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="10">
-        <TextBlock Grid.Column="0"
-                   Classes="label"
-                   Text="{Binding EmergencyLabel}"
-                   VerticalAlignment="Center" />
-        <NumericUpDown Grid.Column="1"
-                       Value="{Binding Emergency, Mode=TwoWay}"
-                       Minimum="{x:Static set:CompactionSettingsViewModel.MinEmergencyBound}"
-                       Maximum="{x:Static set:CompactionSettingsViewModel.MaxEmergencyBound}"
-                       IsEnabled="{Binding Enabled}"
-                       Classes.invalid="{Binding HasEmergencyError}"
-                       ToolTip.Tip="{Binding EmergencyError}"
-                       LostFocus="OnCompactionCommit"
-                       KeyDown="OnCompactionKeyDown"
-                       AutomationProperties.AutomationId="agents-compaction-emergency"
-                       AutomationProperties.Name="{Binding EmergencyLabel}" />
-      </Grid>
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Foreground="{DynamicResource StatusErrorBrush}"
-                 IsVisible="{Binding HasEmergencyError}"
-                 Text="{Binding EmergencyError}" />
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Text="{Binding EmergencyHint}" />
+                 IsVisible="{Binding HasTargetError}"
+                 Text="{Binding TargetError}" />
       <TextBlock Classes="caption"
                  TextWrapping="Wrap"
                  Foreground="{DynamicResource StatusErrorBrush}"
                  IsVisible="{Binding HasSaveError}"
                  Text="{Binding SaveError}" />
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Text="{Binding Hint}" />
+      <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Hint}" />
+      <CheckBox IsChecked="{Binding ShowBudgetToModel, Mode=TwoWay}"
+                Content="{Binding BudgetLabel}"
+                VerticalAlignment="Center"
+                AutomationProperties.AutomationId="agents-compaction-budget" />
+      <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding BudgetHint}" />
     </StackPanel>
 
 

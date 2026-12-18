@@ -13,9 +13,9 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
 
     /// <summary>
     /// What Gemini accepts in place of a thought signature it never issued. The harness synthesises tool calls itself (a
-    /// <c>run_code</c> inner call, a managed-context receipt) and a call read back from a session stored before signatures
-    /// were kept has none either; without this the strict validator rejects the whole request with 400. It costs the
-    /// reasoning of that one step, which a synthesised call never had.
+    /// <c>run_code</c> inner call) and a call read back from a session stored before signatures were kept has none either;
+    /// without this the strict validator rejects the whole request with 400. It costs the reasoning of that one step, which a
+    /// synthesised call never had.
     /// </summary>
     private const string MissingSignature = "skip_thought_signature_validator";
 

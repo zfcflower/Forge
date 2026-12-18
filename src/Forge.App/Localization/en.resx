@@ -1149,44 +1149,62 @@
   <data name="compaction.settings.trigger" feature="compaction" xml:space="preserve">
     <value>Trigger (% of the usable window)</value>
   </data>
+  <data name="compaction.settings.target" feature="compaction" xml:space="preserve">
+    <value>Target (% of the usable window)</value>
+  </data>
   <data name="compaction.settings.hint" feature="compaction" xml:space="preserve">
-    <value>Reaching trigger × usable input folds every finished turn except the newest N into one pointer line. A fold costs no model call, so it goes as deep as it can: the freed context lasts longer and folds happen less often. Nothing is lost — a folded turn is still in the store (read_session: scope turns for the entry, messages for the raw exchange). Usable input = window − output reserve.</value>
+    <value>Reaching trigger × usable input compacts down to target × usable input; the newest messages stay raw, older ones become a summary (still retrievable with read_session). Usable input = window − output reserve.</value>
   </data>
   <data name="compaction.settings.triggerHint" feature="compaction" xml:space="preserve">
     <value>Compaction starts once the context reaches this share of the usable input. Lower = earlier, less raw text kept; higher = fewer compactions but a likelier overflow retry. 80–90 is a good range, 75 for CJK-heavy sessions.</value>
   </data>
+  <data name="compaction.settings.targetHint" feature="compaction" xml:space="preserve">
+    <value>The size of the context after compaction (summary + the raw tail kept), not “how much raw text survives”. It decides how far off the next compaction is: 85→50 leaves about 0.35 × usable input, roughly 5–6 ordinary reads. About 60% of the trigger is a good target.</value>
+  </data>
   <data name="compaction.settings.triggerInvalid" feature="compaction" xml:space="preserve">
     <value>The trigger must be between {0} and {1}.</value>
   </data>
-  <data name="compaction.settings.keepRecentTurns" feature="compaction" xml:space="preserve">
-    <value>Keep newest turns</value>
+  <data name="compaction.settings.targetInvalid" feature="compaction" xml:space="preserve">
+    <value>The target must be at least 1 and below the trigger.</value>
   </data>
-  <data name="compaction.settings.keepRecentTurnsHint" feature="compaction" xml:space="preserve">
-    <value>How many of the newest finished turns a fold always leaves alone ({0}–{1}). A turn is folded whole or not at all, so this counts turns rather than tokens; the default is {2}. Higher keeps more of the recent past intact and leaves less room for a fold to free.</value>
+  <data name="compaction.settings.keepRecent" feature="compaction" xml:space="preserve">
+    <value>Keep recent (tokens)</value>
   </data>
-  <data name="compaction.settings.keepRecentTurnsInvalid" feature="compaction" xml:space="preserve">
-    <value>Keep newest turns must be between {0} and {1}</value>
+  <data name="compaction.settings.keepRecentHint" feature="compaction" xml:space="preserve">
+    <value>How much of the newest conversation stays verbatim across a compaction. Empty = derived (min(20 000, 0.2 × usable input)); 100 000 suits a 1M-window model. It is still capped at half the target so a compaction can reach the target.</value>
+  </data>
+  <data name="compaction.settings.keepRecentInvalid" feature="compaction" xml:space="preserve">
+    <value>Keep recent must be between {0} and {1}, or empty</value>
   </data>
   <data name="compaction.settings.emergency" feature="compaction" xml:space="preserve">
     <value>Mid-turn line (% of the usable window)</value>
   </data>
   <data name="compaction.settings.emergencyHint" feature="compaction" xml:space="preserve">
-    <value>While a turn is still running, this line shrinks it: first its old long tool results and inputs move out, then, if needed, its oldest steps as a whole (all readable again with read_session). A turn has no request cap, so this is what keeps a long one inside the window. Default 85, the same as the trigger. Higher = the turn keeps more raw evidence but a refused request becomes likelier.</value>
+    <value>While a turn is still running and collecting tool results, only this line starts a compaction mid-turn. Default 95: the turn keeps its raw evidence and compaction waits until the window is nearly full. Higher = fewer mid-turn compactions but a likelier rejected request.</value>
   </data>
   <data name="compaction.settings.emergencyInvalid" feature="compaction" xml:space="preserve">
-    <value>The mid-turn line must be at most 99 and not below the trigger</value>
+    <value>The mid-turn line must be between 90 and 99 and above the trigger</value>
   </data>
   <data name="compaction.settings.saveFailed" feature="compaction" xml:space="preserve">
     <value>Could not save the compaction settings: {0}</value>
   </data>
+  <data name="compaction.settings.budget" feature="compaction" xml:space="preserve">
+    <value>Tell the model its context usage</value>
+  </data>
+  <data name="compaction.settings.budgetHint" feature="compaction" xml:space="preserve">
+    <value>Appends one line per request — used/usable (percent) and the automatic-compaction line — about 25 tokens. Off, the model can only infer its remaining room from truncated tool output.</value>
+  </data>
   <data name="compaction.command.description" feature="compaction" xml:space="preserve">
-    <value>Fold the context (keeps the newest turns; add text to set a focus)</value>
+    <value>Compact the context (keeps the recent messages; add text to set a focus)</value>
+  </data>
+  <data name="compaction.stalled" feature="compaction" xml:space="preserve">
+    <value>The context is still above the trigger line ({0} tokens, trigger {1}); automatic summarization is off. Old tool output is still reclaimed as receipts; /compact or another model restarts it.</value>
   </data>
   <data name="compaction.blocked" feature="compaction" xml:space="preserve">
-    <value>Nothing left to fold ({0} tokens, trigger {1}): the stable prefix, the tool definitions and the newest turns already exceed the line, so folding older turns cannot help; a model with a larger window, or fewer tools, is the way forward.</value>
+    <value>Too much of the window is beyond compaction ({0} tokens, trigger {1}): the inherited prefix, the system prefix and the tool definitions already exceed the line, so no summary could help and none was requested; a model with a larger window, or fewer tools, is the way forward.</value>
   </data>
   <data name="compaction.manual.nothing" feature="compaction" xml:space="preserve">
-    <value>Nothing to fold.</value>
+    <value>Nothing to compact.</value>
   </data>
   <data name="compaction.manual.busy" feature="compaction" xml:space="preserve">
     <value>Cannot compact while a turn is running.</value>
@@ -7274,48 +7292,6 @@ Try again once it is idle.</value>
   <data name="turn.noText" feature="session" xml:space="preserve">
     <value>(the model returned no text)</value>
   </data>
-  <data name="session.ledger" feature="session" xml:space="preserve">
-    <value>Session ledger</value>
-  </data>
-  <data name="session.ledger.footer" feature="session" xml:space="preserve">
-    <value>Turns: {0}</value>
-  </data>
-  <data name="session.ledger.empty" feature="session" xml:space="preserve">
-    <value>No turn has been recorded yet</value>
-  </data>
-  <data name="session.ledger.loading" feature="session" xml:space="preserve">
-    <value>Loading older turns…</value>
-  </data>
-  <data name="session.ledger.loadFailed" feature="session" xml:space="preserve">
-    <value>Could not read the older turns - click to retry</value>
-  </data>
-  <data name="session.ledger.conclusion" feature="session" xml:space="preserve">
-    <value>Conclusion</value>
-  </data>
-  <data name="session.ledger.evidence" feature="session" xml:space="preserve">
-    <value>Evidence</value>
-  </data>
-  <data name="session.ledger.read" feature="session" xml:space="preserve">
-    <value>Read</value>
-  </data>
-  <data name="session.ledger.wrote" feature="session" xml:space="preserve">
-    <value>Changed</value>
-  </data>
-  <data name="session.ledger.specs" feature="session" xml:space="preserve">
-    <value>Specs</value>
-  </data>
-  <data name="session.ledger.messages" feature="session" xml:space="preserve">
-    <value>Messages</value>
-  </data>
-  <data name="session.ledger.noConclusion" feature="session" xml:space="preserve">
-    <value>(no conclusion yet)</value>
-  </data>
-  <data name="session.ledger.heading" feature="session" xml:space="preserve">
-    <value>**{0}**:</value>
-  </data>
-  <data name="session.ledger.separator" feature="session" xml:space="preserve">
-    <value>, </value>
-  </data>
   <data name="turn.noToolResult" feature="session" xml:space="preserve">
     <value>No result: the turn ended</value>
   </data>
@@ -8282,6 +8258,21 @@ This folder is not a git repository. Run git init here?</value>
   </data>
   <data name="usage.summary.turns.value" feature="usage" xml:space="preserve">
     <value>{0} recorded · {1} this window</value>
+  </data>
+  <data name="usage.summary.reduction" feature="usage" xml:space="preserve">
+    <value>Reclaimed by receipts</value>
+  </data>
+  <data name="usage.summary.reduction.image" feature="usage" xml:space="preserve">
+    <value>images {0}</value>
+  </data>
+  <data name="usage.summary.reduction.others" feature="usage" xml:space="preserve">
+    <value>other {0}</value>
+  </data>
+  <data name="usage.summary.reduction.count" feature="usage" xml:space="preserve">
+    <value>{0} ({1}) · {2} dropped</value>
+  </data>
+  <data name="usage.summary.reduction.ratio" feature="usage" xml:space="preserve">
+    <value>Receipts enough / summarizer needed</value>
   </data>
   <data name="viewer.previous" feature="viewer" xml:space="preserve">
     <value>Previous</value>

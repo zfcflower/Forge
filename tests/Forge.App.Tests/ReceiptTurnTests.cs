@@ -60,54 +60,16 @@ public sealed class ReceiptTurnTests : IDisposable
         }
     }
 
-    /// <summary>Keeps the begin rows, so the turn's task text can be read exactly as the projection will render it.</summary>
-    private sealed class BeginOnlyLedger : ITurnLedgerStore
-    {
-        private long next;
-
-        public List<TurnLedgerBegin> Begins { get; } = [];
-
-        public Task<long> BeginAsync(TurnLedgerBegin begin, CancellationToken ct)
-        {
-            Begins.Add(begin);
-            return Task.FromResult(Interlocked.Increment(ref next));
-        }
-
-        public Task CompleteAsync(TurnLedgerCompletion completion, CancellationToken ct) => Task.CompletedTask;
-
-        public Task<IReadOnlyList<TurnLedgerEntry>> ListLiveAsync(string sessionId, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<TurnLedgerEntry>>([]);
-
-        public Task<IReadOnlyList<TurnLedgerEntry>> ListRangeAsync(string sessionId, long fromTurn, long? toTurn, int maxTurns, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<TurnLedgerEntry>>([]);
-
-        public Task<TurnLedgerEntry?> GetAsync(string sessionId, long turnSequence, CancellationToken ct) =>
-            Task.FromResult<TurnLedgerEntry?>(null);
-
-        public Task<TurnLedgerPage> ListPageAsync(string sessionId, long beforeTurnSequence, int maxTurns, CancellationToken ct) =>
-            Task.FromResult(new TurnLedgerPage([], false, 0));
-
-        public Task MarkFoldedAsync(string sessionId, long throughTurn, CancellationToken ct) => Task.CompletedTask;
-
-        public Task<IReadOnlyList<TurnLedgerHit>> SearchAsync(string sessionId, string query, int limit, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<TurnLedgerHit>>([]);
-
-        public Task<IReadOnlyList<TurnRange>> ListRangesAsync(string sessionId, long fromSeq, long toSeq, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<TurnRange>>([]);
-    }
-
     [Fact]
     public async Task A_receipt_is_the_turns_task_verbatim_and_that_turn_cannot_deliver()
     {
         var provider = new RecordingProvider();
-        var ledger = new BeginOnlyLedger();
         var host = new AgentHost(new AgentHostOptions
         {
             Providers = _ => provider,
             Tools = [new NamedTool(SessionReplies.ToolName), new NamedTool("read")],
             Layers = new PromptLayers("sys", null, null),
             Store = null,
-            TurnLedger = ledger,
         });
         var root = host.CreateRoot("session-receipt-turn", workspace);
         var receipt = Receipt();
@@ -117,9 +79,10 @@ public sealed class ReceiptTurnTests : IDisposable
         {
         }
 
-        // The receipt is the task, whole: the projection renders a task verbatim and never cuts it.
-        var begin = Assert.Single(ledger.Begins);
-        Assert.Equal(receipt, begin.TaskText);
+        // The receipt is the task, whole: the turn's request carries it verbatim and never cuts it.
+        Assert.Contains(
+            provider.Requests[0].Messages,
+            message => message.Content.OfType<TextBlock>().Any(block => block.Text == receipt));
 
         // …and that turn still declares the delivery tool - dropping it would rewrite the tools block, and with it the whole
         // cached prefix, twice per exchange. The refusal is the tool's own (see A_receipt_turn_declares_the_tool_and_refuses_its_call

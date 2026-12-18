@@ -12,7 +12,7 @@ namespace Forge.Core.Storage;
 internal static class StorageSchema
 {
     /// <summary>Schema version this build writes and reads.</summary>
-    public const int Version = 24;
+    public const int Version = 25;
 
     public const string StatusActive = "Active";
     public const string StatusArchived = "Archived";
@@ -29,17 +29,6 @@ internal static class StorageSchema
     public const string TodoDone = "Done";
     public const string TodoOriginAgent = "agent";
     public const string TodoOriginUser = "user";
-
-    /// <summary>The states a <c>turn_ledger</c> row passes through: pending is what the loop opens a turn with, the others
-    /// are its terminal states, one per way a turn ends (forge-core "Turn Ledger"). The column is plain text, so a state added
-    /// later needs no schema step.</summary>
-    public const string LedgerPending = "pending";
-    public const string LedgerSettled = "settled";
-    public const string LedgerAwaitingInput = "awaiting_input";
-    public const string LedgerCancelled = "cancelled";
-    public const string LedgerFailed = "failed";
-    public const string LedgerLimit = "limit";
-    public const string LedgerStalled = "stalled";
 
     /// <summary>
     /// The only text <c>sessions.child_driver</c> stores: a session the user opened under a root session. Every other
@@ -240,7 +229,6 @@ internal static class StorageSchema
         ("ui_state", ["key"], ["updated_at"]),
         ("turn_checkpoints", ["session_id", "turn"], ["started_at", "ended_at"]),
         ("turn_metrics", ["session_id", "turn"], ["started_at", "ended_at"]),
-        ("turn_ledger", ["session_id", "turn_sequence"], ["created_at", "updated_at"]),
         ("plan_summaries", ["session_id"], ["updated_at", "approved_at"]),
         ("plan_summary_revisions", ["id"], ["replaced_at"]),
         ("todo_groups", ["id"], ["updated_at"]),
@@ -286,24 +274,13 @@ internal static class StorageSchema
     private const string FtsSchemaSql =
         "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(session_id UNINDEXED, seq UNINDEXED, text, tokenize='unicode61 remove_diacritics 2')";
 
-    /// <summary>
-    /// The ledger's search surface, the exact mirror of the messages one: one text column over the row's searchable prose
-    /// - here the task and the parsed conclusion - created, filled and queried by the same mechanism. The duplication is
-    /// deliberate: the messages half is stable and every behavioural difference here would be a divergence from it.
-    /// </summary>
-    private const string LedgerFtsSchemaSql =
-        "CREATE VIRTUAL TABLE IF NOT EXISTS turn_ledger_fts USING fts5(session_id UNINDEXED, turn_sequence UNINDEXED, text, tokenize='unicode61 remove_diacritics 2')";
-
-    private const string AllLedgerRowsSql =
-        "SELECT session_id, turn_sequence, task_text, conclusion_text FROM turn_ledger";
-
     private const string AllMessagesSql = "SELECT session_id, seq, content_json FROM messages";
 
     /// <summary>
     /// The search tables of the removed no-FTS5 fallback. Nothing reads or writes them any more, and a row of
     /// <c>messages_text</c> would outlive the purge that removed its session, so every open drops them.
     /// </summary>
-    private const string DropFallbackTablesSql = "DROP TABLE IF EXISTS messages_text; DROP TABLE IF EXISTS turn_ledger_text;";
+    private const string DropFallbackTablesSql = "DROP TABLE IF EXISTS messages_text;";
 
     /// <summary>
     /// The session write journal's side table: which paths each session's own tool calls changed in a worktree, so a
@@ -337,7 +314,6 @@ internal static class StorageSchema
 
         await DropFallbackTablesAsync(connection, ct).ConfigureAwait(false);
         await EnsureSearchTableAsync(connection, ct).ConfigureAwait(false);
-        await EnsureLedgerSearchAsync(connection, ct).ConfigureAwait(false);
         await EnsureSessionWrittenPathsAsync(connection, ct).ConfigureAwait(false);
     }
 
@@ -503,22 +479,18 @@ internal static class StorageSchema
                 await MigrateToV15Async(connection, transaction, ct).ConfigureAwait(false);
                 break;
             case 15:
-                await MigrateToV16Async(connection, transaction, ct).ConfigureAwait(false);
-                break;
             case 16:
             case 17:
             case 18:
             case 19:
-                // No structural step: the ledger's later shape (folded flag, split file lists, no answer column) went straight
-                // into the V16 create script, and no deployed database needs upgrading (the product is not in production). A
-                // database from before it must be rebuilt - delete forge.db - nothing is altered or carried over.
+            case 21:
+                // No structural step: the removed turn-ledger tables and columns went straight into the scripts, and no
+                // deployed database needs upgrading (the product is not in production). Any leftover ledger tables an
+                // older database carries are dropped at the v25 step.
                 break;
             case 20:
                 // No structural step of its own: v21's steps_json went straight into the V1 create script, so a fresh
                 // database is born with it. A database from before it gains the column at step 23 instead of being rebuilt.
-                break;
-            case 21:
-                await MigrateToV22Async(connection, transaction, ct).ConfigureAwait(false);
                 break;
             case 22:
                 await MigrateToV23Async(connection, transaction, ct).ConfigureAwait(false);
@@ -526,6 +498,9 @@ internal static class StorageSchema
             case 23:
                 await ExecuteAsync(connection, transaction, ProviderSessionsSql, ct).ConfigureAwait(false);
                 await InstallTimestampGuardsAsync(connection, transaction, ct).ConfigureAwait(false);
+                break;
+            case 24:
+                await MigrateToV25Async(connection, transaction, ct).ConfigureAwait(false);
                 break;
             default:
                 throw new InvalidOperationException($"No migration from schema {current.ToString(CultureInfo.InvariantCulture)}.");
@@ -863,66 +838,18 @@ internal static class StorageSchema
     }
 
     /// <summary>
-    /// The v16 step, the turn ledger: one row per task turn (<c>(session_id, turn_sequence)</c>), opened pending at the
-    /// turn's start and settled in place at its end - no backfill, a new table, so nothing has to be carried over. Its
-    /// full-text surface is built outside the transaction by the open-time logic the messages pair uses, not by a
-    /// schema step: an index is derived data, rebuilt from its own table whenever it is missing.
+    /// The v25 step: the turn-ledger projection is gone, so its tables, full-text index and triggers are dropped.
     /// </summary>
-    private const string V16SchemaSql = """
-        CREATE TABLE IF NOT EXISTS turn_ledger (
-            session_id        TEXT NOT NULL,
-            turn_sequence     INTEGER NOT NULL,
-            status            TEXT NOT NULL,
-            task_text         TEXT NOT NULL,
-            conclusion_text   TEXT NOT NULL,
-            read_files_text   TEXT NOT NULL,
-            changed_files_text TEXT NOT NULL,
-            specs_text        TEXT NOT NULL,
-            messages_text     TEXT NOT NULL,
-            from_seq          INTEGER NOT NULL,
-            to_seq            INTEGER NOT NULL,
-            answer_seq        INTEGER NOT NULL,
-            provider          TEXT NULL,
-            model             TEXT NULL,
-            agent_kind        TEXT NULL,
-            agent_depth       INTEGER NOT NULL,
-            folded            INTEGER NOT NULL DEFAULT 0,
-            failed_calls      INTEGER NOT NULL DEFAULT 0,
-            ctx_pct           INTEGER NULL,
-            created_at        TEXT NOT NULL,
-            updated_at        TEXT NOT NULL,
-            PRIMARY KEY (session_id, turn_sequence)
-        ) WITHOUT ROWID;
-        """;
-
-    private static async Task MigrateToV16Async(
+    private static async Task MigrateToV25Async(
         SqliteConnection connection,
         SqliteTransaction transaction,
         CancellationToken ct)
     {
-        await ExecuteAsync(connection, transaction, V16SchemaSql, ct).ConfigureAwait(false);
-        // The new timestamp columns are registered in TimestampColumns, so the guards go on with the step that creates
-        // the table - the same re-install the v4 step performs for todo_groups.
-        await InstallTimestampGuardsAsync(connection, transaction, ct).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// The v22 step: adds <c>failed_calls</c> and <c>ctx_pct</c> to <c>turn_ledger</c> when the table already exists
-    /// (databases created from v16–v21), keeping existing rows at 0 / NULL.
-    /// </summary>
-    private static async Task MigrateToV22Async(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        CancellationToken ct)
-    {
-        var tables = await ExistingColumnsAsync(connection, transaction, ct).ConfigureAwait(false);
-        if (tables.ContainsKey("turn_ledger"))
-        {
-            await AddColumnIfMissingAsync(connection, transaction, "turn_ledger", "failed_calls", "INTEGER NOT NULL DEFAULT 0", ct)
-                .ConfigureAwait(false);
-            await AddColumnIfMissingAsync(connection, transaction, "turn_ledger", "ctx_pct", "INTEGER NULL", ct)
-                .ConfigureAwait(false);
-        }
+        await ExecuteAsync(
+            connection,
+            transaction,
+            "DROP TABLE IF EXISTS turn_ledger_fts; DROP TABLE IF EXISTS turn_ledger; DROP TABLE IF EXISTS turn_ledger_text;",
+            ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -1381,69 +1308,6 @@ internal static class StorageSchema
             insert.Parameters.AddWithValue("$t", text);
             await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
-    }
-
-    /// <summary>
-    /// The ledger's copy of <see cref="EnsureSearchTableAsync"/>: the same create-and-fill transaction over its own table.
-    /// </summary>
-    private static async Task EnsureLedgerSearchAsync(SqliteConnection connection, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(connection);
-        if (await SearchTableExistsAsync(connection, "turn_ledger_fts", null, ct).ConfigureAwait(false))
-        {
-            return;
-        }
-
-        using var transaction = connection.BeginTransaction(deferred: false);
-        if (await SearchTableExistsAsync(connection, "turn_ledger_fts", transaction, ct).ConfigureAwait(false))
-        {
-            transaction.Rollback();
-            return;
-        }
-
-        await ExecuteAsync(connection, transaction, LedgerFtsSchemaSql, ct).ConfigureAwait(false);
-        await BackfillLedgerSearchAsync(connection, transaction, ct).ConfigureAwait(false);
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
-    }
-
-    /// <summary>The ledger's <see cref="BackfillSearchAsync"/>: the row's searchable prose is its task then its conclusion,
-    /// joined so one match context reads like one document.</summary>
-    private static async Task BackfillLedgerSearchAsync(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        CancellationToken ct)
-    {
-        await using var select = connection.CreateCommand();
-        select.Transaction = transaction;
-        select.CommandText = AllLedgerRowsSql;
-        await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            var text = LedgerSearchText(reader.GetString(2), reader.GetString(3));
-            if (text.Length == 0)
-            {
-                continue;
-            }
-
-            await using var insert = connection.CreateCommand();
-            insert.Transaction = transaction;
-            insert.CommandText = "INSERT INTO turn_ledger_fts (session_id, turn_sequence, text) VALUES ($s, $t, $x)";
-            insert.Parameters.AddWithValue("$s", reader.GetString(0));
-            insert.Parameters.AddWithValue("$t", reader.GetInt64(1));
-            insert.Parameters.AddWithValue("$x", text);
-            await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        }
-    }
-
-    /// <summary>The searchable prose of one ledger row; the fixed order is the row's own reading order.</summary>
-    internal static string LedgerSearchText(string taskText, string conclusionText)
-    {
-        if (taskText.Length == 0)
-        {
-            return conclusionText;
-        }
-
-        return conclusionText.Length == 0 ? taskText : string.Concat(taskText, "\n", conclusionText);
     }
 
     private static async Task ExecuteAsync(

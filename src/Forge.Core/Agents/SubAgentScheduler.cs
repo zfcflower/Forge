@@ -81,14 +81,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
     private AgentCatalog catalog;
     private readonly PromptLayers layers;
     private readonly IPromptComposer composer;
-
-    /// <summary>
-    /// The turn completion section every child of this tree carries in its prefix; null when the host runs without a
-    /// turn ledger, which keeps those children's prefix bytes unchanged.
-    /// </summary>
-
-    /// <summary>The session ledger the resumed agents rebuild their managed history from; null = no ledger.</summary>
-    private readonly ITurnLedgerStore? turnLedger;
     private readonly ISessionStore? store;
     private readonly ISessionCatalog? sessions;
     private readonly AgentOptions options;
@@ -178,8 +170,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         PromptLayers layers,
         IPromptComposer composer,
         ISessionStore? store,
-        AgentOptions options,
-        ITurnLedgerStore? turnLedger = null)
+        AgentOptions options)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(layers);
@@ -188,7 +179,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
         this.catalog = catalog;
         this.layers = layers;
         this.composer = composer;
-        this.turnLedger = turnLedger;
         this.store = store;
         stateStore = store as ISubAgentStateStore;
         sessions = SessionCatalogs.From(store);
@@ -1320,7 +1310,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
         if (store is { } sessionStore)
         {
-            instance.ReplaceHistory(await SessionHistory.LoadAsync(sessionStore, sessionId, ct, turnLedger).ConfigureAwait(false));
+            instance.ReplaceHistory(await SessionHistory.LoadAsync(sessionStore, sessionId, ct).ConfigureAwait(false));
         }
 
         return instance;
@@ -1933,7 +1923,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 {
                     OwningSession = candidate.OwningSession,
                 };
-                var history = await SessionHistory.LoadAsync(sessionStore, state.SessionId, ct, turnLedger).ConfigureAwait(false);
+                var history = await SessionHistory.LoadAsync(sessionStore, state.SessionId, ct).ConfigureAwait(false);
                 if (!HasReusableContext(history))
                 {
                     continue;

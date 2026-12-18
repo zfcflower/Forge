@@ -98,7 +98,5 @@ public sealed class ResourceChipDotTests
         public TurnMetricsRecorder? TurnMetricsRecorder => empty.TurnMetricsRecorder;
 
         public ITurnMetricsStore? TurnMetrics => empty.TurnMetrics;
-
-        public ITurnLedgerStore? TurnLedger => empty.TurnLedger;
     }
 }

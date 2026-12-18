@@ -227,7 +227,5 @@ public sealed class SubAgentTurnHeaderTests
         public TurnMetricsRecorder? TurnMetricsRecorder => recorder;
 
         public ITurnMetricsStore? TurnMetrics => metrics;
-
-        public ITurnLedgerStore? TurnLedger => null;
     }
 }

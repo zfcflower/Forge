@@ -109,9 +109,6 @@ internal static partial class SessionStrings
     public static LocText TurnFailedRetried(string message, int retries, TimeSpan wait) =>
         TurnFailedRetriedText(message, retries, (int)Math.Round(wait.TotalSeconds));
 
-    /// <summary>The dialog's footer: how many turns the session holds, read once with the first page.</summary>
-    public static LocText SessionLedgerFooter(long total) => SessionLedgerFooterText(TextFormat.Number(total));
-
     /// <summary>The notice shown after the context was compacted.</summary>
     public static LocText Compacted(int before, int after) => TurnCompactedText(TextFormat.Number(before), TextFormat.Number(after));
 

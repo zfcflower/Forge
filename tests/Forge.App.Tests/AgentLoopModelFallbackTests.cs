@@ -101,8 +101,7 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
     private static AgentHost Host(
         Func<ModelSettings, IChatProvider> providers,
         Func<AgentDefinition, ModelSettings?>? fallback,
-        out List<AgentDefinition> asked,
-        ITurnLedgerStore? ledger = null)
+        out List<AgentDefinition> asked)
     {
         var questions = new List<AgentDefinition>();
         asked = questions;
@@ -112,7 +111,6 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
             Tools = [],
             Agents = [new AgentDefinition("Worker", "d", "p", Retired, ["read"])],
             Layers = new PromptLayers("sys", null, null),
-            TurnLedger = ledger,
             ModelFallback = fallback is null
                 ? null
                 : definition =>
@@ -369,23 +367,4 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
             Assert.Single(sink.Events.OfType<AgentFailed>()).Error);
     }
 
-    // forge-core-loop「轮内模型回退」
-    [Fact]
-    public async Task A_fallback_turn_settles_its_ledger_row_under_the_model_it_actually_ran_on()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var provider = new ModelRefusingProvider(ModelGone());
-        await using var ledger = new SqliteTurnLedgerStore(Path.Combine(workspace, "ledger"));
-        using var host = Host(_ => provider, _ => Fallback, out _, ledger);
-        var root = host.CreateRoot("session-fallback-ledger", workspace);
-        var sink = new Sink();
-
-        var outcome = await host.SpawnChildAsync(root, "Worker", "do the task", sink, ct);
-
-        Assert.False(outcome.IsError, outcome.Text);
-        var started = Assert.Single(sink.Events.OfType<AgentSubAgentStarted>());
-        var row = Assert.Single(await ledger.ListRangeAsync(started.ChildSessionId, 1, null, 10, ct));
-        Assert.Equal("live-model", row.Model);
-        Assert.Equal("p", row.ProviderId);
-    }
 }

@@ -488,9 +488,6 @@ internal sealed partial class SessionWorkspaceViewModel
                 BeginAgentCounters();
                 turnNo = await BeginAgentTurnAsync(agentChildSessionId, card.Round).ConfigureAwait(true);
                 turnNumber = turnNo.Value;
-                // The child's own turn number, the one its checkpoint and metrics row are keyed by; the ledger row keys by
-                // the same one, set here before the run so the loop never has to guess.
-                child.TurnSequence = turnNo;
                 EnterSharedWorktree(child.SessionId);
                 await live.RunUserChildTurnAsync(child, text, prompt.Attachments, OnAgentSessionEvent, token, mentionDelivery?.Note, prompt.Receipt).ConfigureAwait(true);
             }

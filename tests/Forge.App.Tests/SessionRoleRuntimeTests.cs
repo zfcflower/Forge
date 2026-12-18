@@ -128,9 +128,9 @@ public sealed class SessionRoleRuntimeTests : IDisposable
     [Fact]
     public void An_allow_list_keeps_every_retrieval_tool_and_a_user_session_can_ask_and_plan()
     {
-        // A spilled result ends in "next: read_artifact {...}", a moved-out one in read_session, a folded turn in read_context:
-        // a kind whose list leaves them out (every built-in kind did) was handed a next step it could not call. The two
-        // searches ride along because a resumable kind works across turns and must find a range it was never handed.
+        // A spilled result ends in "next: read_artifact {...}", a moved-out one in read_session: a kind whose list leaves
+        // them out (every built-in kind did) was handed a next step it could not call. The two searches ride along because
+        // a resumable kind works across turns and must find a range it was never handed.
         var registry = new ToolRegistry(
         [
             new ProbeTool("read"),

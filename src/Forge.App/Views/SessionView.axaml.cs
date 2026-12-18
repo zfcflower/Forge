@@ -50,26 +50,20 @@ public partial class SessionView : UserControl
         }
     }
 
-    /// <summary>
-    /// The strip's resource chip: a menu, because the place that answers "what is this session made of" now carries both
-    /// the resource window and the session's ledger timeline. Its items are built on every open from the strip's own state.
-    /// </summary>
+    /// <summary>The strip's resource chip opens a one-entry menu over the resource window.</summary>
     private void OnResourcesClick(object? sender, RoutedEventArgs e)
     {
         if (sender is Button button && DataContext is SessionWorkspaceViewModel model)
         {
-            ResourceMenu(model.Instruments, read => _ = ShowSessionLedgerAsync(read)).ShowAt(button);
+            ResourceMenu(model.Instruments).ShowAt(button);
         }
     }
 
     /// <summary>
-    /// The resource chip's menu for one strip: the window's entry always, then the session's ledger timeline only when the
-    /// host wired a ledger source - no source, no entry (not a disabled one). Built per open rather than declared in the
-    /// XAML, the same rule the project tree follows: a menu belongs to the state it opens on.
+    /// The resource chip's menu for one strip: the window's entry always. Built per open rather than declared in the XAML,
+    /// the same rule the project tree follows: a menu belongs to the state it opens on.
     /// </summary>
-    internal static MenuFlyout ResourceMenu(
-        SessionInstrumentsViewModel instruments,
-        Action<TurnLedgerPageReader> showLedger)
+    internal static MenuFlyout ResourceMenu(SessionInstrumentsViewModel instruments)
     {
         // Upward, left edge on the chip: the strip sits at the top of the composer card, which sits on the window's bottom
         // edge, so a menu that opened downward would be cut by it. The model and orchestration chips just below open the
@@ -86,15 +80,6 @@ public partial class SessionView : UserControl
         };
         AutomationProperties.SetAutomationId(resources, "strip-resources-current");
         flyout.Items.Add(resources);
-
-        if (instruments.SessionLedger is { } read)
-        {
-            var ledger = new MenuItem { Header = SessionStrings.SessionLedgerText().Resolve() };
-            AutomationProperties.SetAutomationId(ledger, "strip-resources-ledger");
-            ledger.Click += (_, _) => showLedger(read);
-            flyout.Items.Add(ledger);
-        }
-
         return flyout;
     }
 
@@ -114,18 +99,6 @@ public partial class SessionView : UserControl
         header.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
         header.Children.Add(dot);
         return header;
-    }
-
-    /// <summary>
-    /// Shows the session's timeline over this view's window. The window reads the store itself, a page at a time, so nothing
-    /// here has to wait for a read: a page that fails costs that page, not the dialog.
-    /// </summary>
-    private async Task ShowSessionLedgerAsync(TurnLedgerPageReader read)
-    {
-        if (TopLevel.GetTopLevel(this) is Window owner)
-        {
-            await TurnLedgerWindow.ShowAsync(owner, read).ConfigureAwait(true);
-        }
     }
 
     /// <summary>The red strip's click: the same read the prefetch asks for, retried by the reader after a failure.</summary>

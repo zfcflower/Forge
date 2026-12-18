@@ -8,8 +8,8 @@ public enum ToolSideEffect { ReadOnly, Write, Execute }
 /// Who owns the execution of a tool call. <see cref="Agent"/> is a call Forge's own loop runs: it looks the tool up in the
 /// registry, evaluates the approval policy and invokes it. <see cref="ProviderOwned"/> is a call a loop-owning provider
 /// (ACP) reported from its own agent: the registry and the policy are not consulted by the loop, the external tool bridge
-/// waits for the result the agent reports, and the four source-keyed rules (directory grants, tree snapshot, ledger evidence,
-/// approval) read this marker rather than the tool's name - an ACP agent's tool names are its own.
+/// waits for the result the agent reports, and the source-keyed rules (directory grants, approval, tree snapshot) read
+/// this marker rather than the tool's name - an ACP agent's tool names are its own.
 /// </summary>
 public enum ToolCallSource { Agent, ProviderOwned }
 

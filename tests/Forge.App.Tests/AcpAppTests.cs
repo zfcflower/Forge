@@ -104,7 +104,7 @@ public sealed class AcpAppTests : IDisposable
         Assert.Null(await store.GetAsync(created.Id, ct));
     }
 
-    // a database last written at v23 gains provider_sessions at step 24 and round-trips through it
+    // a database last written at v23 gains provider_sessions at step 24 and climbs to the current schema version
     [Fact]
     public async Task A_v23_database_gains_the_provider_sessions_table_and_round_trips()
     {
@@ -154,7 +154,7 @@ public sealed class AcpAppTests : IDisposable
             await connection.OpenAsync(ct);
             await using var version = connection.CreateCommand();
             version.CommandText = "PRAGMA user_version";
-            Assert.Equal(24L, await version.ExecuteScalarAsync(ct));
+            Assert.Equal((long)StorageSchema.Version, await version.ExecuteScalarAsync(ct));
         }
     }
 

@@ -23,8 +23,7 @@ public sealed class AcpProviderLoopTests : IDisposable
         string sessionId,
         FakeAcpAgent agent,
         IApprovalHandler? approvals = null,
-        IWorkingTreeChanges? workingTree = null,
-        ITurnLedgerStore? ledger = null)
+        IWorkingTreeChanges? workingTree = null)
     {
         var channel = new AcpChannel(
             new AcpSessionOptions
@@ -47,7 +46,6 @@ public sealed class AcpProviderLoopTests : IDisposable
             Store = store,
             ApprovalHandler = approvals,
             WorkingTree = workingTree,
-            TurnLedger = ledger,
         });
         var root = host.CreateRoot(
             sessionId,
@@ -187,14 +185,12 @@ public sealed class AcpProviderLoopTests : IDisposable
         channel.EndPrompt();
     }
 
-    // a provider-owned call is judged by its source, so the tree around it is the turn's evidence
     [Fact]
     public async Task A_provider_owned_call_pins_what_the_agent_changed_as_the_turns_evidence()
     {
         Directory.CreateDirectory(directory);
         await using var store = new SqliteSessionStore(directory);
         var row = await store.CreateSessionAsync(directory, "acp", TestContext.Current.CancellationToken);
-        await using var ledger = TempDirectories.Own(directory, new SqliteTurnLedgerStore(directory));
         var target = Path.Combine(directory, "a.txt");
         await using var agent = new FakeAcpAgent();
         agent.PromptHandler = async prompt =>
@@ -221,11 +217,8 @@ public sealed class AcpProviderLoopTests : IDisposable
             row.Id,
             agent,
             new RecordingApproval(ApprovalDecision.Allow),
-            workingTree: tree,
-            ledger: ledger);
+            workingTree: tree);
 
-        var settled = Assert.Single(await ledger.ListRangeAsync(row.Id, 1, null, int.MaxValue, TestContext.Current.CancellationToken));
-        Assert.Equal(["a.txt", "gen/b.txt"], settled.ChangedFiles);
         var result = Assert.Single(messages[2].Message.Content.OfType<ToolResultBlock>());
         Assert.Equal("wrote 3 bytes\n\n[--- changed 2 files ---]\n- a.txt\n- gen/b.txt", result.Content);
     }

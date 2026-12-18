@@ -750,9 +750,6 @@ public sealed class SessionMessenger : IDisposable
             ForgeLog.Warn("message-session", $"message_session: checkpoint of '{child.SessionId}' not opened: {exception.Message}");
         }
 
-        // The delivery's turn number is the one the app allocated (its checkpoint and metrics row are keyed by it); the
-        // ledger row keys by the same one. No number (the checkpoint never opened) leaves the store to pick its own.
-        child.TurnSequence = turn > 0 ? turn : null;
         child.BeginRunText();
 
         AgentSubAgentFinished? finished = null;

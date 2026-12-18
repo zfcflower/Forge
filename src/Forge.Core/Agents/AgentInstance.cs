@@ -28,9 +28,6 @@ public sealed class AgentInstance
     private TaskCompletionSource? idle;
     private DateTimeOffset? lastRequestAt;
     private string? cacheTtlInUse;
-    private int lastReplyChars;
-    private bool lastTurnHasFolded;
-    private int lastTurnElidedCount;
 
     /// <summary>
     /// The two cumulative counters as one immutable value: the run driving this instance moves them on its own thread while
@@ -205,14 +202,6 @@ public sealed class AgentInstance
     internal SubAgentRun? Control { get; set; }
 
     /// <summary>
-    /// This turn's number in the session's turn ledger, set by the caller that allocated it (the App's root turn, a
-    /// delivered user-session turn) before the run starts; null when the caller has no number of its own, and the loop
-    /// then takes the store's own next one. The ledger's <c>(session_id, turn_sequence)</c> is the one row one turn
-    /// guarantee, so two turns of one session must never share a number - whoever provides it owns its correctness.
-    /// </summary>
-    public long? TurnSequence { get; set; }
-
-    /// <summary>
     /// A run is driving this instance right now. Roots have no <see cref="Control"/> and a finished sub-agent has none either,
     /// so this answers for the instances that carry a run. It is attached a moment after the run takes the instance, so a caller
     /// that has to wait for a run uses the gate itself (<see cref="IsAcquired"/>) - <see cref="SessionMessenger"/> does.
@@ -235,45 +224,6 @@ public sealed class AgentInstance
     /// A settle of a turn the harness ended answers it, and a normal end never does - the reply the run ended on is its answer.
     /// </summary>
     internal string RunText => CombineWithFollowUp(runText.ToString());
-
-    /// <summary>
-    /// How many leading messages of <see cref="Messages"/> are the managed history - the fold block and the finished turns'
-    /// entries - rebuilt from the ledger. Everything after them is the turn in flight. The request puts a cache breakpoint on
-    /// this boundary, so the part that never changes is the part that is always re-read.
-    /// </summary>
-    internal int ManagedCount { get; set; }
-
-    /// <summary>The last seq the managed history covers (the newest settled turn's end), 0 before any turn settled: the next
-    /// turn's range starts right after it, so what was delivered in between belongs to that turn.</summary>
-    internal long SettledSeq { get; set; }
-
-    /// <summary>What the in-turn collapse moved out of the open tail so far (see <see cref="TurnResultElision.Collapse"/>), so a reload
-    /// moves it out again under the same note instead of carrying it back; null once the tail it belonged to has closed.</summary>
-    internal CollapsedRange? Collapsed { get; set; }
-
-    /// <summary>True when the managed view currently carries a <c>compacted</c> folded block.</summary>
-    internal bool HasFoldedBlock { get; set; }
-
-    /// <summary>Character length of this instance's latest settled reply (<c>conclusion_text</c>).</summary>
-    public int LastReplyChars
-    {
-        get => Volatile.Read(ref lastReplyChars);
-        internal set => Volatile.Write(ref lastReplyChars, value);
-    }
-
-    /// <summary>True when the first request of this instance's latest turn carried a <c>compacted</c> folded block.</summary>
-    public bool LastTurnHasFolded
-    {
-        get => Volatile.Read(ref lastTurnHasFolded);
-        internal set => Volatile.Write(ref lastTurnHasFolded, value);
-    }
-
-    /// <summary>Number of in-turn elision/collapse items moved out during this instance's latest turn.</summary>
-    public int LastTurnElidedCount
-    {
-        get => Volatile.Read(ref lastTurnElidedCount);
-        internal set => Volatile.Write(ref lastTurnElidedCount, value);
-    }
 
     /// <summary>Snapshot of the persisted context, for diagnostics and retrieval; the loop reads <see cref="Messages"/>.</summary>
     public IReadOnlyList<ChatMessage> History => [.. history.Select(static entry => entry.Message)];
@@ -588,6 +538,23 @@ internal sealed class CompactionState
     /// <summary><see cref="AgentInstance.HistoryVersion"/> at that request.</summary>
     public int HistoryVersionAtRequest { get; set; }
 
+    /// <summary>Own-content estimate after the last fruitless attempt; automatic attempts wait for growth past it.</summary>
+    public int? FruitlessBaseline { get; set; }
+
+    public int FruitlessAttempts { get; set; }
+
+    /// <summary>True once automatic compaction gave up, until a manual compaction, another model, or a context reduction that brings the instance back under the line.</summary>
+    public bool Stalled { get; set; }
+
+    /// <summary>Why <see cref="Stalled"/> is set. Only <see cref="CompactionStallReason.Irreducible"/> can lift by itself (a higher line or a smaller tool set).</summary>
+    public CompactionStallReason StallReason { get; set; }
+
+    /// <summary>The line <see cref="CompactionStallReason.Irreducible"/> was declared against.</summary>
+    public int IrreducibleLine { get; set; }
+
+    /// <summary>The tool-definition tokens at that moment; a smaller set is a reason to look again.</summary>
+    public int IrreducibleToolTokens { get; set; }
+
     /// <summary>Published tool-set version <see cref="ToolTokens"/> was counted for; -1 before the first count.</summary>
     public int ToolTokensVersion { get; set; } = -1;
 
@@ -599,6 +566,16 @@ internal sealed class CompactionState
     /// context in; null until a refusal says. It only ever narrows the catalog's window, never widens it.
     /// </summary>
     public (string Model, int Tokens)? RefusedWindow { get; set; }
+
+    public void ResetHysteresis()
+    {
+        FruitlessBaseline = null;
+        FruitlessAttempts = 0;
+        Stalled = false;
+        StallReason = CompactionStallReason.Ineffective;
+        IrreducibleLine = 0;
+        IrreducibleToolTokens = 0;
+    }
 
     public void ForgetUsage()
     {
