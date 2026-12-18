@@ -1,13 +1,11 @@
-using System.Text;
 using Forge.Abstractions;
 using Forge.Core.Storage;
 
 namespace Forge.Core.Agents;
 
 /// <summary>
-/// Rebuilds an instance's context from the session store exactly as the compactor leaves it: the summary view
-/// of the compacted past plus the raw messages after the last summarized sequence, never starting with a tool
-/// result whose call was summarized away.
+/// Loads a session's active model context the way OpenCode does: the latest completed compaction checkpoint (with its
+/// recent context rebuilt from the messages it references) followed by every message stored after that compaction.
 /// </summary>
 internal static class SessionHistory
 {
@@ -18,76 +16,105 @@ internal static class SessionHistory
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        var entries = await LoadEntriesAsync(store, sessionId, ct).ConfigureAwait(false);
+        var result = ToHistory(entries);
+
+        // A crash can leave a leading orphaned tool result or a trailing unanswered tool call. Remove only that broken
+        // frame; settled messages stay exactly as stored.
+        while (result.Count > 0 && result[0].Message.Role == MessageRole.Tool)
+        {
+            result.RemoveAt(0);
+        }
+
+        while (result.Count > 0 && IsUnansweredToolTurn(result[^1].Message))
+        {
+            result.RemoveAt(result.Count - 1);
+        }
+
+        return result;
+    }
+
+    internal static List<AgentMessage> ToHistory(IEnumerable<CompactionEntry> entries)
+    {
         var result = new List<AgentMessage>();
-        await AppendLevelAsync(store, sessionId, result, ct).ConfigureAwait(false);
+        foreach (var entry in entries)
+        {
+            if (entry.IsCompaction)
+            {
+                result.Add(new AgentMessage(
+                    ChatMessage.User(SessionRecentText.Checkpoint(entry.Compaction!, entry.RecentText)),
+                    entry.Seq));
+            }
+            else if (entry.Message is { } message)
+            {
+                result.Add(new AgentMessage(message, entry.Seq));
+            }
+        }
+
         return result;
     }
 
     /// <summary>
-    /// One session's own context: the rendered summary view followed by the raw tail, without a leading orphaned tool
-    /// result or a trailing unanswered tool call.
+    /// The session's active context as stored entries: the latest completed compaction row, followed by messages with a
+    /// greater sequence. The compaction entry's <see cref="CompactionEntry.RecentText"/> is reconstructed on demand from the
+    /// messages between its <see cref="CompactionRecord.KeepSeq"/> and its own sequence.
     /// </summary>
-    private static async Task AppendLevelAsync(
+    internal static async Task<IReadOnlyList<CompactionEntry>> LoadEntriesAsync(
         ISessionStore store,
         string sessionId,
-        List<AgentMessage> result,
         CancellationToken ct)
     {
-        var lastSeq = await store.LastSeqAsync(sessionId, ct).ConfigureAwait(false);
-        if (lastSeq <= 0)
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        var compactions = await store.GetCompactionsAsync(sessionId, ct).ConfigureAwait(false);
+        CompactionRecord? latest = null;
+        for (var index = compactions.Count - 1; index >= 0; index--)
         {
-            return;
+            if (compactions[index].Status == CompactionStatus.Completed)
+            {
+                latest = compactions[index];
+                break;
+            }
         }
 
-        var summaries = await store.GetSummariesAsync(sessionId, ct).ConfigureAwait(false);
-        var view = SummaryLayers.Build(summaries, lastSeq);
-        var recent = new List<AgentMessage>();
-        await foreach (var message in store.ReadAsync(sessionId, view.RawFromSeq, lastSeq, ct).ConfigureAwait(false))
+        var entries = new List<CompactionEntry>();
+        if (latest is { } compaction)
         {
-            recent.Add(new AgentMessage(message.Message, message.Seq));
+            var recent = await RebuildRecentTextAsync(store, sessionId, compaction, ct).ConfigureAwait(false);
+            entries.Add(new CompactionEntry(compaction.Seq, null, compaction.Usage, compaction.At, compaction, recent));
         }
 
-        while (recent.Count > 0 && recent[0].Message.Role == MessageRole.Tool)
+        var from = latest is { } last ? last.Seq + 1 : 1;
+        await foreach (var stored in store.ReadAsync(sessionId, from, null, ct).ConfigureAwait(false))
         {
-            recent.RemoveAt(0);
+            entries.Add(new CompactionEntry(stored.Seq, stored.Message, stored.Usage, stored.At, ModelKey: stored.ModelKey));
         }
 
-        while (recent.Count > 0 && IsUnansweredToolTurn(recent[^1].Message))
-        {
-            recent.RemoveAt(recent.Count - 1);
-        }
-
-        var summaryText = RenderSummaries(view);
-        if (summaryText.Length > 0)
-        {
-            result.Add(new AgentMessage(ChatMessage.User(summaryText), 0));
-        }
-
-        result.AddRange(recent);
+        return entries;
     }
 
-    /// <summary>The compacted past as one user message, worded like the messages the compactor leaves in context.</summary>
-    internal static string RenderSummaries(ContextView view)
+    private static async Task<string> RebuildRecentTextAsync(
+        ISessionStore store,
+        string sessionId,
+        CompactionRecord compaction,
+        CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(view);
-        var builder = new StringBuilder(2048);
-        if (view.SessionSummary is { } session)
-        {
-            AppendSection(builder, $"Session summary (messages #{session.FromSeq}-#{session.ToSeq})", session.Text);
-        }
-
-        foreach (var stage in view.StageSummaries)
-        {
-            AppendSection(builder, $"Earlier conversation (messages #{stage.FromSeq}-#{stage.ToSeq})", stage.Text);
-        }
-
-        if (builder.Length == 0)
+        if (compaction.KeepSeq is not { } keepSeq || keepSeq >= compaction.Seq)
         {
             return string.Empty;
         }
 
-        builder.Append("\n\nEarlier messages are still in the session store: use search_session, read_session or read_artifact to retrieve them.");
-        return builder.ToString();
+        var lines = new List<string>();
+        await foreach (var stored in store.ReadAsync(sessionId, keepSeq, compaction.Seq - 1, ct).ConfigureAwait(false))
+        {
+            var text = SessionRecentText.MessageToText(stored.Message);
+            if (text.Length > 0)
+            {
+                lines.Add(text);
+            }
+        }
+
+        return string.Join("\n\n", lines);
     }
 
     /// <summary>An assistant turn whose tool results were never persisted, left behind by a crash mid-turn.</summary>
@@ -107,15 +134,5 @@ internal static class SessionHistory
         }
 
         return false;
-    }
-
-    private static void AppendSection(StringBuilder builder, string heading, string text)
-    {
-        if (builder.Length > 0)
-        {
-            builder.Append("\n\n");
-        }
-
-        builder.Append("## ").Append(heading).Append("\n\n").Append(text);
     }
 }

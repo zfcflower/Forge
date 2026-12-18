@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using Forge.Abstractions;
+using Forge.App.Providers;
 using Forge.Core.Providers;
 using Xunit;
 
@@ -27,11 +28,14 @@ public sealed class ModelCatalogReadTests
                 "name": "Full", "reasoning_options": [{"type":"budget","min":1024},{"type":"effort","values":["none","high","low","bogus","low"]}],
                 "reasoning": true, "modalities": {"output":["text"], "input": ["text", "image", "pdf", "hologram"]},
                 "cost": {"input": 3, "output": 15, "cache_read": 0.3, "cache_write": 3.75, "context_over_200k": {"input": 6}},
-                "limit": {"context": 200000, "output": 64000}
+                "limit": {"context": 200000, "input": 180000, "output": 64000}
               },
               "acme/flat": { "reasoning": false, "cost": {"input": 1, "output": 2}, "limit": {"context": 0, "output": -5} },
               "acme/half-priced": { "cost": {"input": 1}, "limit": {"output": 4096} },
               "acme/budget-only": { "reasoning": true, "reasoning_options": [{"type":"budget","min":1}] },
+              "acme/context-only": { "limit": {"context": 100000} },
+              "acme/input-only": { "limit": {"input": 5000} },
+              "acme/smaller-context": { "limit": {"context": 100000, "input": 180000} },
               "acme/says-nothing": { "name": "Nothing", "release_date": "2025-01-01", "limit": {"context": "big"} },
               "acme/not-an-object": 7
             }
@@ -42,10 +46,13 @@ public sealed class ModelCatalogReadTests
         """;
 
     private const string Expected = """
-        acme/acme/budget-only: context=- output=- price=- inputs=- reasoning=True steps=-
-        acme/acme/flat: context=- output=- price=1/2/0/0 inputs=- reasoning=False steps=Off
-        acme/acme/full: context=200000 output=64000 price=3/15/0.3/3.75 inputs=Text, Image, Pdf reasoning=True steps=Off,Low,High
-        acme/acme/half-priced: context=- output=4096 price=- inputs=- reasoning=- steps=-
+        acme/acme/budget-only: context=- input=- output=- price=- inputs=- reasoning=True steps=-
+        acme/acme/context-only: context=100000 input=- output=- price=- inputs=- reasoning=- steps=-
+        acme/acme/flat: context=- input=- output=- price=1/2/0/0 inputs=- reasoning=False steps=Off
+        acme/acme/full: context=200000 input=180000 output=64000 price=3/15/0.3/3.75 inputs=Text, Image, Pdf reasoning=True steps=Off,Low,High
+        acme/acme/half-priced: context=- input=- output=4096 price=- inputs=- reasoning=- steps=-
+        acme/acme/input-only: context=- input=5000 output=- price=- inputs=- reasoning=- steps=-
+        acme/acme/smaller-context: context=100000 input=180000 output=- price=- inputs=- reasoning=- steps=-
         """;
 
     [Fact]
@@ -81,6 +88,32 @@ public sealed class ModelCatalogReadTests
         Assert.Contains(reason, error, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Compaction_window_is_min_of_input_and_context_without_the_global_default_window()
+    {
+        var snapshot = await FetchAsync(Upstream);
+        using var fixture = new ProviderCatalogFixture();
+        var catalog = fixture.Create(
+            "acme",
+            snapshot,
+            ContextWindowDefault.FromTokens(900_000),
+            new FixtureProvider(
+                "acme",
+                "Acme",
+                ["acme/full", "acme/context-only", "acme/input-only", "acme/smaller-context", "acme/half-priced"]));
+
+        // The display/resolution chain still applies the global default window; compaction reads the raw catalog limits.
+        Assert.Equal(900_000, catalog.MetadataFor("acme/full", "acme").ContextWindow);
+        Assert.Equal(180_000, catalog.CompactionWindow("acme/full", "acme"));
+        Assert.Equal(100_000, catalog.CompactionWindow("acme/context-only", "acme"));
+        Assert.Equal(5_000, catalog.CompactionWindow("acme/input-only", "acme"));
+        Assert.Equal(100_000, catalog.CompactionWindow("acme/smaller-context", "acme"));
+        Assert.Null(catalog.CompactionWindow("acme/half-priced", "acme"));
+        Assert.Equal(200_000, catalog.ContextLimit("acme/full", "acme"));
+        Assert.Equal(100_000, catalog.ContextLimit("acme/smaller-context", "acme"));
+        Assert.Null(catalog.ContextLimit("acme/input-only", "acme"));
+        Assert.Null(catalog.ContextLimit("acme/half-priced", "acme"));
+    }
     private static async Task<ModelCatalogSnapshot> FetchAsync(string payload)
     {
         using var http = new HttpClient(new Serving(payload));
@@ -103,7 +136,7 @@ public sealed class ModelCatalogReadTests
                     ? string.Join('/', new[] { p.Input, p.Output, p.CacheRead, p.CacheWrite }.Select(v => v.ToString(System.Globalization.CultureInfo.InvariantCulture)))
                     : "-";
                 var steps = m.ReasoningSteps is { } list ? string.Join(',', list) : "-";
-                return $"{entry.Key}: context={Value(m.ContextWindow)} output={Value(m.MaxOutputTokens)} price={price} inputs={Value(m.Inputs)} reasoning={Value(m.Reasoning)} steps={steps}";
+                return $"{entry.Key}: context={Value(m.ContextWindow)} input={Value(m.InputLimit)} output={Value(m.MaxOutputTokens)} price={price} inputs={Value(m.Inputs)} reasoning={Value(m.Reasoning)} steps={steps}";
             });
         return string.Join('\n', lines);
     }

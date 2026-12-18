@@ -206,18 +206,18 @@ public sealed class ResourceUsageTests
             new FakeTool("grep"),
             new FakeTool("edit"),
             new FakeTool("shell"),
-            new FakeTool(ExtensionToolNames.Stage));
+            new FakeTool(ExtensionToolNames.Extension));
         var descriptors = new[]
         {
             new ToolDescriptor("read", ToolOrigin.BuiltIn, ToolGroups.Files),
             new ToolDescriptor("grep", ToolOrigin.BuiltIn, ToolGroups.Retrieval),
             new ToolDescriptor("edit", ToolOrigin.BuiltIn, ToolGroups.Files),
             new ToolDescriptor("shell", ToolOrigin.BuiltIn, ToolGroups.Files),
-            new ToolDescriptor(ExtensionToolNames.Stage, ToolOrigin.BuiltIn, ToolGroups.Extensions),
+            new ToolDescriptor(ExtensionToolNames.Extension, ToolOrigin.BuiltIn, ToolGroups.Extensions),
         };
 
         // The root holds every tool its depth allows; a Scout agent session holds what its kind's allow-list names.
-        Assert.Equal(["edit", ExtensionToolNames.Stage, "grep", "read", "shell"], Names(host, AgentUsageScope.Root(null), descriptors));
+        Assert.Equal(["edit", ExtensionToolNames.Extension, "grep", "read", "shell"], Names(host, AgentUsageScope.Root(null), descriptors));
         Assert.Equal(["grep", "read"], Names(host, AgentUsageScope.UserSession(BuiltInAgents.Scout), descriptors));
     }
 

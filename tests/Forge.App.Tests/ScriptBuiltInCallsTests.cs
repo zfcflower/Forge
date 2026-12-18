@@ -600,7 +600,7 @@ public sealed class ScriptBuiltInCallsTests
             string described;
             try
             {
-                Tools.Describe("read_session");
+                Tools.Describe("session_read");
                 described = "no refusal";
             }
             catch (ToolCallException refusal)
@@ -618,7 +618,7 @@ public sealed class ScriptBuiltInCallsTests
             "[--- result ---]\n"
             + "Unknown tool 'git_diff'. Scripts cannot call harness tools (session, agent tree, `run_code`, `mcp_tool_search`, `git_diff`, git write, review comments, extension authoring) — call them directly instead. Available here: echo.\n"
             + "---\n"
-            + "Unknown tool 'read_session'. Scripts cannot call harness tools (session, agent tree, `run_code`, `mcp_tool_search`, `git_diff`, git write, review comments, extension authoring) — call them directly instead. Available here: echo.",
+            + "Unknown tool 'session_read'. Scripts cannot call harness tools (session, agent tree, `run_code`, `mcp_tool_search`, `git_diff`, git write, review comments, extension authoring) — call them directly instead. Available here: echo.",
             result.Content);
     }
 

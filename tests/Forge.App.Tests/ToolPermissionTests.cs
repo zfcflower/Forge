@@ -272,19 +272,20 @@ public sealed class ToolPermissionTests : IDisposable
     {
         var workspaceMode = SessionRuntime.CreatePolicy(() => ToolPermissionMode.Workspace);
         var allMode = SessionRuntime.CreatePolicy(() => ToolPermissionMode.All);
-        // The confirmation is no longer a name-keyed rule (the same tool also disables): the tool answers per call, and the
-        // policy allows both modes. What this pins is that the policy alone never puts a card in front of extension_manage.
+        // The confirmation is no longer a name-keyed rule (the same tool also lists and disables): the tool answers per call, and
+        // the policy allows both modes. What this pins is that the policy alone never puts a card in front of the extension tool.
         var deletion = new ApprovalRequest(
-            ExtensionToolNames.Manage,
-            """{"operation":"delete","extensionId":"x","version":"1"}""",
+            ExtensionToolNames.Extension,
+            """{"action":"delete","extensionId":"x","version":"1"}""",
             ToolSideEffect.Write,
             workspace,
             ToolCallScope.InsideWorkspace);
 
         Assert.Equal(ApprovalMode.Allow, workspaceMode.Evaluate(deletion));
         Assert.Equal(ApprovalMode.Allow, allMode.Evaluate(deletion));
-        Assert.True(IToolCallConfirmation.Of(new ExtensionManageTool(new SilentAuthoring()), new ToolCall("c", ExtensionToolNames.Manage, """{"operation":"delete","extensionId":"x","version":"1"}""")));
-        Assert.False(IToolCallConfirmation.Of(new ExtensionManageTool(new SilentAuthoring()), new ToolCall("c", ExtensionToolNames.Manage, """{"operation":"disable","extensionId":"x","version":"1"}""")));
+        Assert.True(IToolCallConfirmation.Of(new ExtensionTool(new SilentAuthoring()), new ToolCall("c", ExtensionToolNames.Extension, """{"action":"delete","extensionId":"x","version":"1"}""")));
+        Assert.False(IToolCallConfirmation.Of(new ExtensionTool(new SilentAuthoring()), new ToolCall("c", ExtensionToolNames.Extension, """{"action":"disable","extensionId":"x","version":"1"}""")));
+        Assert.False(IToolCallConfirmation.Of(new ExtensionTool(new SilentAuthoring()), new ToolCall("c", ExtensionToolNames.Extension, """{"action":"list"}""")));
         Assert.Equal(
             ApprovalMode.Allow,
             workspaceMode.Evaluate(new ApprovalRequest("todo", "{}", ToolSideEffect.Write, workspace, ToolCallScope.OutsideWorkspace)));
@@ -892,12 +893,12 @@ public sealed class ToolPermissionTests : IDisposable
     public async Task Extension_stage_formats_outcomes_without_duplicating_standard_confirmation_text()
     {
         const string StageArgs =
-            """{"extensionId":"smoke","version":"0.0.1","kind":"workflow","files":{"workflow.json":"{\"version\":1,\"steps\":[]}"},"tool":{"name":"forge_smoke_ping","description":"ping","inputSchema":{"type":"object"}}}""";
+            """{"action":"stage","extensionId":"smoke","version":"0.0.1","kind":"workflow","files":{"workflow.json":"{\"version\":1,\"steps\":[]}"},"tool":{"name":"forge_smoke_ping","description":"ping","inputSchema":{"type":"object"}}}""";
 
-        var approvedTool = new ExtensionSubmitTool(
+        var approvedTool = new ExtensionTool(
             new SilentAuthoring(_ => new ExtensionSubmitResult(ExtensionSubmitOutcome.Approved, string.Empty, ["forge_smoke_ping"])));
         var approved = await approvedTool.InvokeAsync(
-            new ToolCall("approve", ExtensionToolNames.Stage, StageArgs),
+            new ToolCall("approve", ExtensionToolNames.Extension, StageArgs),
             new ToolContext("root", workspace),
             TestContext.Current.CancellationToken);
 
@@ -906,10 +907,10 @@ public sealed class ToolPermissionTests : IDisposable
             "Approved: extension 'smoke' version '0.0.1' is live and registered 'forge_smoke_ping'. Its tools can be called from your next model request.",
             approved.Content);
 
-        var rejectedTool = new ExtensionSubmitTool(
+        var rejectedTool = new ExtensionTool(
             new SilentAuthoring(_ => new ExtensionSubmitResult(ExtensionSubmitOutcome.Rejected, string.Empty, [])));
         var rejected = await rejectedTool.InvokeAsync(
-            new ToolCall("reject", ExtensionToolNames.Stage, StageArgs),
+            new ToolCall("reject", ExtensionToolNames.Extension, StageArgs),
             new ToolContext("root", workspace),
             TestContext.Current.CancellationToken);
 
@@ -918,15 +919,89 @@ public sealed class ToolPermissionTests : IDisposable
             "The user rejected extension 'smoke' version '0.0.1'. The draft was discarded and any live version is unchanged. Do not resend the same draft: ask the user what to change first.",
             rejected.Content);
 
-        var detailTool = new ExtensionSubmitTool(
+        var detailTool = new ExtensionTool(
             new SilentAuthoring(_ => new ExtensionSubmitResult(ExtensionSubmitOutcome.Rejected, "discard warning", [])));
         var withDetail = await detailTool.InvokeAsync(
-            new ToolCall("reject-detail", ExtensionToolNames.Stage, StageArgs),
+            new ToolCall("reject-detail", ExtensionToolNames.Extension, StageArgs),
             new ToolContext("root", workspace),
             TestContext.Current.CancellationToken);
 
         Assert.False(withDetail.IsError, withDetail.Content);
         Assert.EndsWith("\ndiscard warning", withDetail.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Extension_tool_dispatches_list_disable_delete_and_rejects_unknown_actions()
+    {
+        var tool = new ExtensionTool(new SilentAuthoring());
+        var context = new ToolContext("root", workspace);
+        var ct = TestContext.Current.CancellationToken;
+
+        var list = await tool.InvokeAsync(
+            new ToolCall("list", ExtensionToolNames.Extension, """{"action":"list"}"""),
+            context,
+            ct);
+        Assert.False(list.IsError, list.Content);
+        Assert.Equal("No extensions are installed and no draft is waiting for approval.", list.Content);
+
+        var disable = await tool.InvokeAsync(
+            new ToolCall("disable", ExtensionToolNames.Extension, """{"action":"disable","extensionId":"x","version":"1"}"""),
+            context,
+            ct);
+        Assert.False(disable.IsError, disable.Content);
+        Assert.Equal("disabled", disable.Content);
+
+        var delete = await tool.InvokeAsync(
+            new ToolCall("delete", ExtensionToolNames.Extension, """{"action":"delete","extensionId":"x","version":"1"}"""),
+            context,
+            ct);
+        Assert.False(delete.IsError, delete.Content);
+        Assert.Equal("deleted", delete.Content);
+
+        Assert.Equal(
+            ToolSideEffect.ReadOnly,
+            IToolSideEffectResolver.Of(tool, new ToolCall("list", ExtensionToolNames.Extension, """{"action":"list"}""")));
+        Assert.Equal(
+            ToolSideEffect.Write,
+            IToolSideEffectResolver.Of(tool, new ToolCall("delete", ExtensionToolNames.Extension, """{"action":"delete","extensionId":"x","version":"1"}""")));
+
+        var unknown = await tool.InvokeAsync(
+            new ToolCall("unknown", ExtensionToolNames.Extension, """{"action":"install","extensionId":"x","version":"1"}"""),
+            context,
+            ct);
+        Assert.True(unknown.IsError);
+        Assert.Contains("'action' must be", unknown.Content);
+
+        var nested = await tool.InvokeAsync(
+            new ToolCall("nested", ExtensionToolNames.Extension, """{"action":"list"}"""),
+            new ToolContext("root", workspace, AgentDepth: 1),
+            ct);
+        Assert.True(nested.IsError);
+        Assert.Contains("only the root agent may manage extensions", nested.Content);
+
+        // Action parsing trims and lowercases, so case/whitespace variants keep the same side effect and confirmation.
+        Assert.Equal(
+            ToolSideEffect.ReadOnly,
+            IToolSideEffectResolver.Of(tool, new ToolCall("list-upper", ExtensionToolNames.Extension, """{"action":" List "}""")));
+        Assert.True(IToolCallConfirmation.Of(
+            tool,
+            new ToolCall("delete-upper", ExtensionToolNames.Extension, """{"action":" DELETE ","extensionId":"x","version":"1"}""")));
+    }
+
+    [Fact]
+    public void Extension_approval_card_recognises_delete_action_case_insensitively()
+    {
+        using var card = new ToolApprovalCardViewModel(
+            new ToolApprovalCardRequest(
+                "root",
+                "Title",
+                ExtensionToolNames.Extension,
+                ToolSideEffect.Write,
+                workspace,
+                """{"action":" DELETE ","extensionId":"x","version":"1"}"""),
+            new InlineDispatcher());
+
+        Assert.True(card.IsDelete);
     }
 
     /// <summary>An authoring seam that does nothing by default; tests needing outcomes inject a handler.</summary>

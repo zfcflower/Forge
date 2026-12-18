@@ -7,7 +7,7 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// The transcript's per-turn statistics are the provider's numbers, so nothing the harness adds around a request may reach
-/// them. The budget line rides along as a trailing user message, marked with the <c>forge-context</c> pair that tells it —
+/// them. The trailing context line rides along as a trailing user message, marked with the <c>forge-context</c> pair that tells it —
 /// to the model and to a log analysis alike — apart from anything the user typed: it must go out with every request, must
 /// never be persisted (a replay would otherwise show a message no user typed), and must not change the usage a turn card
 /// reports.
@@ -24,7 +24,7 @@ public sealed class TurnStatisticsTests
 
         public string Id => "scripted";
 
-        /// <summary>The budget line the request ended with, or null when its last message is ordinary history.</summary>
+        /// <summary>The trailing context line the request ended with, or null when its last message is ordinary history.</summary>
         public List<string?> TrailingLines { get; } = [];
 
         /// <summary>The message right before the last one: the carrier, or whatever history happened to be there.</summary>
@@ -42,7 +42,7 @@ public sealed class TurnStatisticsTests
             var last = request.Messages[^1];
             var text = last.Content.OfType<TextBlock>().LastOrDefault()?.Text ?? string.Empty;
             TrailingLines.Add(
-                last.Role == MessageRole.User && text.Contains("auto-compaction at", StringComparison.Ordinal) ? text : null);
+                last.Role == MessageRole.User && text.Contains("naming reminder", StringComparison.Ordinal) ? text : null);
             var previous = request.Messages.Count >= 2 ? request.Messages[^2] : null;
             SecondToLast.Add(
                 previous is null
@@ -65,9 +65,9 @@ public sealed class TurnStatisticsTests
         }
     }
 
-    private const string BudgetLine = "Context 1k/2k (50%); auto-compaction at 1.7k.";
+    private const string TrailingLine = "naming reminder: name this session before it ends.";
 
-    /// <summary>The text the request's last message carries for a budget line: the line itself between the context markers.</summary>
+    /// <summary>The text the request's last message carries for a trailing context line: the line itself between the markers.</summary>
     private static string Marked(string line) => $"<forge-context>\n{line}\n</forge-context>";
 
     /// <summary>Both requests report these; a turn card shows their sum, whatever else the harness appends.</summary>
@@ -101,15 +101,15 @@ public sealed class TurnStatisticsTests
     }
 
     [Fact]
-    public async Task The_budget_line_rides_with_every_request_without_touching_the_history_or_a_turns_usage()
+    public async Task The_trailing_line_rides_with_every_request_without_touching_the_history_or_a_turns_usage()
     {
-        var (host, provider) = Subject(_ => BudgetLine);
+        var (host, provider) = Subject(_ => TrailingLine);
         var root = host.CreateRoot("session-stats", Directory.GetCurrentDirectory());
 
         var completed = await RunTurnAsync(host, root);
 
         // The line went out with both requests of the turn, appended after the persisted history, marked as harness text.
-        Assert.Equal([Marked(BudgetLine), Marked(BudgetLine)], provider.TrailingLines);
+        Assert.Equal([Marked(TrailingLine), Marked(TrailingLine)], provider.TrailingLines);
 
         // And it is its own block: a fixed carrier line sits between the request's own last message and the tail, so the two
         // never merge into one wire message. Without it the tail welded onto the opening question, and the next request -
@@ -121,7 +121,7 @@ public sealed class TurnStatisticsTests
         // It is not history: neither the replay nor the next request's cached prefix can hold it.
         Assert.DoesNotContain(
             root.History.SelectMany(static message => message.Content).OfType<TextBlock>(),
-            static block => block.Text.Contains("auto-compaction at", StringComparison.Ordinal));
+            static block => block.Text.Contains("naming reminder", StringComparison.Ordinal));
 
         // The turn card's numbers are exactly the provider's, summed: the trailing line adds no tokens of its own.
         Assert.Equal(TurnUsage, completed.Usage);

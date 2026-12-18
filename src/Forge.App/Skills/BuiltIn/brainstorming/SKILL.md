@@ -34,7 +34,7 @@ Never ask the user facts you can verify in code, specs, or AGENTS.md. Ask only u
 
 ## Phase 2: Design
 
-- **Owning spec/module**: inspect with `spec_get`/`spec_graph` (or `grep`/`read` if unavailable).
+- **Owning spec/module**: inspect with `spec_get` directly and `spec_graph` via one `run_code` script when script-only (or `grep`/`read` if unavailable).
 - **Minimal design**: prefer extending existing code over parallel implementations; name what you reuse.
 - **Rejected alternatives**: note what was rejected and why in one line each.
 - **Verification**: exact build/test commands and test scope ("it builds" is not verification for a behavior change).

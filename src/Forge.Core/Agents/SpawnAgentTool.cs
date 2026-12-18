@@ -369,7 +369,7 @@ public sealed class SpawnAgentTool : ITool
                 .Append("session-reply message in this conversation - at your next tool boundary, or in one more round if it lands ")
                 .Append("just as your turn would end - and you can keep working on non-overlapping tasks meanwhile. ")
                 .Append("If you spawned multiple sub-agents, each reports separately as it finishes — wait for all of them before integrating. ")
-                .Append("While it runs you can redirect it with subagent_steer, queue more with subagent_followup, or end it with subagent_stop, ")
+                .Append("While it runs you can control it with `subagent` (`action: \"steer\"`, `\"follow_up\"`, or `\"stop\"`), ")
                 .Append("using id '").Append(started.AgentId).Append("'.")
                 .ToString(),
             IsError: false)
@@ -551,7 +551,7 @@ public sealed class SpawnAgentTool : ITool
     {
         var builder = new StringBuilder(256);
         builder.Append("Delegate one self-contained task to an async background sub-agent (no prior conversation unless reused/resumed; no `ask_user`/`todo`).\n")
-            .Append("- Returns immediately; each child reports separately via session-reply (root/user-driven sessions wake when idle). Wait for every spawned id before integrating; steer running children with `subagent_steer`/`subagent_followup`/`subagent_stop`.\n")
+            .Append("- Returns immediately; each child reports separately via session-reply (root/user-driven sessions wake when idle). Wait for every spawned id before integrating; steer, follow up on or stop running children with `subagent` (`action: \"steer\"|\"follow_up\"|\"stop\"`).\n")
             .Append("- Reuse: a receipt names the child's agentId in its opening (`子 Agent <agentId> (<kind>)`); a receipt ending `· 可复用` means that idle finished child was still reusable when it was written - pass its agentId as `resumeId` to continue that live child (delta only); without `resumeId`, identical model/thinking auto-reuses within 1h; `fresh: true` forces a new child.\n\nKinds:\n");
         foreach (var kind in kinds)
         {

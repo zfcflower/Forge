@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using Forge.Abstractions;
 using Forge.Core.Agents;
 using Forge.HostClient;
@@ -474,7 +476,180 @@ public sealed class RunCodeEndToEndTests : IDisposable
         }
     }
 
-    private ExtensionHostClient CreateRealHostClient(string label)
+    [Fact]
+    public async Task Real_extension_host_memory_relief_stops_the_prewarmed_executor_and_then_runs_scripts()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var echo = new RecordingTool("echo", ToolSideEffect.ReadOnly, arguments => "echo:" + arguments);
+        var tools = new Registry(echo);
+        var client = CreateRealHostClient("relieve", out var dataDir);
+        var logs = Path.Combine(dataDir, "logs");
+        Directory.CreateDirectory(logs);
+        var executorStarted = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var watcher = new FileSystemWatcher(logs, "forge-executor-*.log");
+        watcher.Created += (_, eventArgs) =>
+        {
+            // forge-executor-<date>_<pid>_<sequence>.log
+            var name = Path.GetFileNameWithoutExtension(eventArgs.Name);
+            var parts = name?.Split('_');
+            if (parts is { Length: >= 3 } && int.TryParse(parts[^2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var pid))
+            {
+                executorStarted.TrySetResult(pid);
+            }
+        };
+        watcher.EnableRaisingEvents = true;
+
+        await client.StartAsync(ct);
+        try
+        {
+            // The host pre-warms one blank executor at startup; its own log file names the process. The relief request must
+            // stop that process whether it is already in the ready pool or still connecting as an in-flight pre-warm.
+            var pid = await executorStarted.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+            await client.RelieveMemoryAsync(ct);
+            Assert.False(ProcessRunning(pid), $"the pre-warmed script executor (pid {pid}) is still running after memory relief");
+
+            // A script run afterwards still works: the next call starts a fresh executor on demand.
+            var result = await RunAsync(client, tools, tools);
+            Assert.False(result.IsError, result.Content);
+            Assert.Equal("[--- result ---]\n1", result.Content);
+
+            await client.StopAsync(ct);
+            Assert.Equal(0, client.HostExitCode);
+        }
+        finally
+        {
+            watcher.EnableRaisingEvents = false;
+            await client.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Real_extension_host_memory_relief_keeps_a_running_worker_and_stops_it_once_idle()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new GateTool(entered, release);
+        var client = CreateRealHostClient(
+            "relieve-worker",
+            out _,
+            toolName => string.Equals(toolName, gate.Definition.Name, StringComparison.Ordinal) ? gate : null);
+        var toolsReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ToolsChanged += () =>
+        {
+            if (client.Tools.Any(static tool => tool.Definition.Name == "forge_relief_probe"))
+            {
+                toolsReady.TrySetResult();
+            }
+        };
+
+        await client.StartAsync(ct);
+        try
+        {
+            var staged = await client.StageExtensionAsync(
+                new Sdk.ExtensionStageRequest(
+                    "forge-relief-probe",
+                    "0.0.1",
+                    Sdk.ExtensionKinds.Plugin,
+                    new Dictionary<string, string>(StringComparer.Ordinal) { ["plugin.cs"] = ReliefPluginSource },
+                    [],
+                    []),
+                ct);
+            Assert.Empty(staged.Diagnostics);
+            await client.CommitExtensionAsync(
+                new Sdk.ExtensionCommitRequest(staged.PluginId, staged.SourceHash, staged.DependencyHash, staged.SdkVersion),
+                ct);
+            await toolsReady.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+            var tool = Assert.Single(client.Tools, static candidate => candidate.Definition.Name == "forge_relief_probe");
+            var context = new ToolContext("session-relief", workspace);
+
+            // Hold one plugin execution open inside a host callback: memory relief must skip this plugin's worker.
+            var blocked = tool.InvokeAsync(
+                new ToolCall("probe-1", "forge_relief_probe", """{"block":true}"""),
+                context,
+                ct).AsTask();
+            await entered.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+            await client.RelieveMemoryAsync(ct);
+            release.SetResult();
+            var first = await blocked;
+            Assert.False(first.IsError, first.Content);
+            const string blockedPrefix = "blocked:released:";
+            Assert.StartsWith(blockedPrefix, first.Content, StringComparison.Ordinal);
+            var firstToken = first.Content[blockedPrefix.Length..];
+
+            // Now the worker is idle: the next relief stops it, and the following call loads a fresh worker process.
+            await client.RelieveMemoryAsync(ct);
+            var second = await tool.InvokeAsync(
+                new ToolCall("probe-2", "forge_relief_probe", "{}"),
+                context,
+                ct);
+            Assert.False(second.IsError, second.Content);
+            const string tokenPrefix = "token:";
+            Assert.StartsWith(tokenPrefix, second.Content, StringComparison.Ordinal);
+            var secondToken = second.Content[tokenPrefix.Length..];
+            Assert.NotEqual(firstToken, secondToken);
+
+            await client.StopAsync(ct);
+            Assert.Equal(0, client.HostExitCode);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await client.DisposeAsync();
+        }
+    }
+
+    private const string ReliefPluginSource = """
+        using System;
+        using System.Text.Json;
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Forge.Plugin.Sdk;
+
+        public sealed class ProbePlugin : IPlugin
+        {
+            public PluginInfo Info => new("forge-relief-probe", "0.0.1", "memory relief probe");
+
+            public void Register(IRegistrationContext context) => context.AddTool(new ProbeTool());
+        }
+
+        public sealed class ProbeTool : IPluginTool
+        {
+            private static readonly string WorkerToken = Guid.NewGuid().ToString("N");
+
+            public ToolDeclaration Declaration { get; } = new("forge_relief_probe", "relief probe", "{}", ToolSideEffect.ReadOnly);
+
+            public async Task<ToolResult> InvokeAsync(ToolInvocation invocation, CancellationToken ct)
+            {
+                if (invocation.Arguments.TryGetProperty("block", out var block) && block.GetBoolean())
+                {
+                    using var document = JsonDocument.Parse("{}");
+                    var answer = await invocation.Host.CallToolAsync("relief_gate", document.RootElement, ct);
+                    return new ToolResult("blocked:" + answer.Content + ":" + WorkerToken);
+                }
+
+                return new ToolResult("token:" + WorkerToken);
+            }
+        }
+        """;
+
+    private static bool ProcessRunning(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private ExtensionHostClient CreateRealHostClient(string label) => CreateRealHostClient(label, out _);
+
+    private ExtensionHostClient CreateRealHostClient(string label, out string dataDir, Func<string, ITool?>? toolResolver = null)
     {
         var repository = FindRepositoryRoot();
         var config = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name ?? "Debug";
@@ -482,7 +657,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
         var hostDll = Path.Combine(repository, "src", "Forge.ExtensionHost", "bin", config, tfm, "Forge.ExtensionHost.dll");
         Assert.True(File.Exists(hostDll), $"Expected built ExtensionHost at '{hostDll}'.");
 
-        var dataDir = Path.Combine(workspace, "host-data-" + label + "-" + Guid.NewGuid().ToString("N")[..8]);
+        dataDir = Path.Combine(workspace, "host-data-" + label + "-" + Guid.NewGuid().ToString("N")[..8]);
         var pluginsDir = Path.Combine(dataDir, "plugins");
         Directory.CreateDirectory(pluginsDir);
 
@@ -493,7 +668,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
                 HostExecutablePath = hostDll,
                 RuntimePath = "dotnet",
             },
-            toolResolver: null,
+            toolResolver,
             AllowAll,
             new ExtensionHostClientOptions
             {
@@ -512,6 +687,21 @@ public sealed class RunCodeEndToEndTests : IDisposable
         }
 
         return current;
+    }
+
+    /// <summary>A read-only host tool a plugin calls to hold its worker busy until the test releases it.</summary>
+    private sealed class GateTool(TaskCompletionSource entered, TaskCompletionSource release) : ITool
+    {
+        public ToolDefinition Definition { get; } = new("relief_gate", "relief gate", "{}");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+
+        public async ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
+        {
+            entered.TrySetResult();
+            await release.Task.WaitAsync(ct);
+            return new ToolResult("released");
+        }
     }
 
     /// <summary>A tool that declares Execute and answers per call, the way shell does.</summary>

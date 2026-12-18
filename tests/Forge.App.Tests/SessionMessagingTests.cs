@@ -537,7 +537,7 @@ public sealed class SessionMessagingTests
         await ownTurn.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
 
         var answered = await receipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
-        Assert.Equal("<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}</system-reminder>", Header(answered));
+        Assert.Equal("<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: session_read {\"messageID\":\"m7\",\"full\":true}</system-reminder>", Header(answered));
         // The user's turn and the delivery's: two model calls, in that order.
         Assert.Equal(2, harness.Provider.Calls);
     }
@@ -570,8 +570,8 @@ public sealed class SessionMessagingTests
         var stoppedHeader = $"状态:已停止({RootStopReason})";
         var first = Assert.Single(receipts, receipt => receipt.StartsWith("<system-reminder>会话回复 #1 ·", StringComparison.Ordinal));
         var second = Assert.Single(receipts, receipt => receipt.StartsWith("<system-reminder>会话回复 #2 ·", StringComparison.Ordinal));
-        Assert.Equal($"<system-reminder>会话回复 #1 · 来自 Worker · {stoppedHeader} · 回你投递的: read_session {{\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}}</system-reminder>\n报告: ", first);
-        Assert.Equal($"<system-reminder>会话回复 #2 · 来自 Worker · {stoppedHeader} · 回你投递的: read_session {{\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}}</system-reminder>\n报告: ", second);
+        Assert.Equal($"<system-reminder>会话回复 #1 · 来自 Worker · {stoppedHeader} · 回你投递的: session_read {{\"messageID\":\"m7\",\"full\":true}}</system-reminder>\n报告: ", first);
+        Assert.Equal($"<system-reminder>会话回复 #2 · 来自 Worker · {stoppedHeader} · 回你投递的: session_read {{\"messageID\":\"m7\",\"full\":true}}</system-reminder>\n报告: ", second);
 
         // The mailbox is not wedged: the stopped turn unwinds, and a third delivery runs its own turn and reports it.
         var third = NextReceiptOf(harness, "#3");
@@ -579,7 +579,7 @@ public sealed class SessionMessagingTests
         await harness.Endpoint.TurnEnded.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
         Assert.False((await SendAsync(harness, RootContext(harness), "Worker", "third message")).IsError);
         var thirdReceipt = await third.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
-        Assert.Equal("<system-reminder>会话回复 #3 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}</system-reminder>\n报告: model turn completed", thirdReceipt);
+        Assert.Equal("<system-reminder>会话回复 #3 · 来自 Worker · 状态:完成 · 回你投递的: session_read {\"messageID\":\"m7\",\"full\":true}</system-reminder>\n报告: model turn completed", thirdReceipt);
         Assert.Equal(2, harness.Provider.Calls);
         // ... and the stopped delivery is not answered again once its turn unwinds: three deliveries, three receipts.
         Assert.Equal(3, harness.Endpoint.Receipts.Count);
@@ -609,7 +609,7 @@ public sealed class SessionMessagingTests
         harness.Provider.ReleaseBlockedTurn();
 
         var answered = await first.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
-        Assert.Equal("<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}</system-reminder>", Header(answered));
+        Assert.Equal("<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: session_read {\"messageID\":\"m7\",\"full\":true}</system-reminder>", Header(answered));
         Assert.Contains("报告: model turn completed", answered);
 
         // The disposal owns the messenger, not the sessions: a delivery that starts afterwards runs on the fresh
@@ -617,7 +617,7 @@ public sealed class SessionMessagingTests
         var second = NextReceiptOf(harness, "#2");
         Assert.False((await SendAsync(harness, RootContext(harness), "Worker", "second message")).IsError);
         var secondReceipt = await second.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
-        Assert.Equal("<system-reminder>会话回复 #2 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}</system-reminder>", Header(secondReceipt));
+        Assert.Equal("<system-reminder>会话回复 #2 · 来自 Worker · 状态:完成 · 回你投递的: session_read {\"messageID\":\"m7\",\"full\":true}</system-reminder>", Header(secondReceipt));
     }
 
     [Fact]
@@ -646,9 +646,9 @@ public sealed class SessionMessagingTests
         var first = Assert.Single(
             harness.Endpoint.Receipts,
             receipt => receipt.StartsWith("<system-reminder>会话回复 #1 ·", StringComparison.Ordinal));
-        Assert.Equal("<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}</system-reminder>", Header(first));
+        Assert.Equal("<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: session_read {\"messageID\":\"m7\",\"full\":true}</system-reminder>", Header(first));
         Assert.Equal(
-            "<system-reminder>会话回复 #2 · 来自 Worker · 状态:失败(会话已归档或不存在（目标会话）) · 回你投递的: read_session {\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}</system-reminder>\n报告: ",
+            "<system-reminder>会话回复 #2 · 来自 Worker · 状态:失败(会话已归档或不存在（目标会话）) · 回你投递的: session_read {\"messageID\":\"m7\",\"full\":true}</system-reminder>\n报告: ",
             refused);
 
         // Refused by the recheck, not by the send: no checkpoint was opened for #2 and the model was never called for it.
@@ -681,7 +681,7 @@ public sealed class SessionMessagingTests
 
         // #1 had already started, so it finishes and answers.
         var first = await harness.Endpoint.FirstReceipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
-        Assert.Equal("<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}</system-reminder>", Header(first));
+        Assert.Equal("<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: session_read {\"messageID\":\"m7\",\"full\":true}</system-reminder>", Header(first));
 
         // Anchor on the drop itself instead of assuming it already happened: the drop logs one line, and waiting for it is
         // what makes the negative assertions below mean something (archiving the root kills the tree's grants, so no other
@@ -727,10 +727,10 @@ public sealed class SessionMessagingTests
         };
         harness.Provider.ReleaseBlockedTurn();
         var first = await harness.Endpoint.FirstReceipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
-        Assert.Equal("<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}</system-reminder>", Header(first));
+        Assert.Equal("<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: session_read {\"messageID\":\"m7\",\"full\":true}</system-reminder>", Header(first));
 
         var second = await secondReceipt.Task.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
-        Assert.Equal("<system-reminder>会话回复 #2 · 来自 Worker · 状态:失败(发起会话无法读取) · 回你投递的: read_session {\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}</system-reminder>", Header(second));
+        Assert.Equal("<system-reminder>会话回复 #2 · 来自 Worker · 状态:失败(发起会话无法读取) · 回你投递的: session_read {\"messageID\":\"m7\",\"full\":true}</system-reminder>", Header(second));
         Assert.True(reads.Failures > 0);
         Assert.DoesNotContain(harness.Endpoint.Requests, request => request.Message == "second message");
         Assert.Equal(1, harness.Provider.Calls);
@@ -787,7 +787,7 @@ public sealed class SessionMessagingTests
 
         var receipt = await harness.Endpoint.FirstReceipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
         Assert.Equal(
-            "<system-reminder>会话回复 #1 · 来自 Root · 状态:失败(the root session has no open view) · 回你投递的: read_session {\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}</system-reminder>",
+            "<system-reminder>会话回复 #1 · 来自 Root · 状态:失败(the root session has no open view) · 回你投递的: session_read {\"messageID\":\"m7\",\"full\":true}</system-reminder>",
             Header(receipt));
     }
 
@@ -817,7 +817,7 @@ public sealed class SessionMessagingTests
 
         var receipt = await harness.Endpoint.FirstReceipt.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
         Assert.Equal(
-            "<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}</system-reminder>\n报告: finished",
+            "<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: session_read {\"messageID\":\"m7\",\"full\":true}</system-reminder>\n报告: finished",
             receipt);
         Assert.Single(harness.Endpoint.Receipts);
     }
@@ -860,7 +860,7 @@ public sealed class SessionMessagingTests
 
         var kept = Assert.Single(stored, message => ReceiptText(message).StartsWith("<system-reminder>会话回复 #1 ·", StringComparison.Ordinal));
         var expected =
-            "<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}</system-reminder>\n报告: finished report";
+            "<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: session_read {\"messageID\":\"m7\",\"full\":true}</system-reminder>\n报告: finished report";
         Assert.Equal(expected, ReceiptText(kept));
         // The live instance got it too: the very next turn of the root reads it as an ordinary user message.
         Assert.Contains(harness.Root.History, message => message.Content.OfType<TextBlock>().Any(block => block.Text == expected));
@@ -925,7 +925,7 @@ public sealed class SessionMessagingTests
         await inTurn.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
 
         const string Receipt =
-            "<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}</system-reminder>\n报告: done";
+            "<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: session_read {\"messageID\":\"m7\",\"full\":true}</system-reminder>\n报告: done";
         await harness.Host.AppendSessionMessageAsync(
             harness.Root.SessionId,
             Receipt,
@@ -988,7 +988,7 @@ public sealed class SessionMessagingTests
     {
         var messageTool = new NamedTool(SessionReplies.ToolName);
         var registry = new ToolRegistry([messageTool]);
-        var subAgentTools = new[] { "spawn_agent", "subagent_stop" };
+        var subAgentTools = new[] { "spawn_agent", "subagent" };
 
         var root = registry.Select(null, canSpawn: true, subAgentTools, isRoot: true, canMessage: true);
         var userSession = registry.Select([], canSpawn: true, subAgentTools, isRoot: false, canMessage: true);
@@ -1004,16 +1004,16 @@ public sealed class SessionMessagingTests
     {
         var complete = SessionReplies.Build("7", "Worker", SessionReplyStatus.Completed, null, 41, "done");
         Assert.Equal(
-            "<system-reminder>会话回复 #7 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"scope\":\"messages\",\"fromSeq\":41,\"toSeq\":41}</system-reminder>\n报告: done",
+            "<system-reminder>会话回复 #7 · 来自 Worker · 状态:完成 · 回你投递的: session_read {\"messageID\":\"m41\",\"full\":true}</system-reminder>\n报告: done",
             complete);
         Assert.Equal(2, complete.Split('\n').Length);
 
         var failed = SessionReplies.Build("8", "Worker", SessionReplyStatus.Failed, "disk\nwrite failed", 7, "partial");
-        Assert.Equal("<system-reminder>会话回复 #8 · 来自 Worker · 状态:失败(disk write failed) · 回你投递的: read_session {\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}</system-reminder>", failed.Split('\n')[0]);
+        Assert.Equal("<system-reminder>会话回复 #8 · 来自 Worker · 状态:失败(disk write failed) · 回你投递的: session_read {\"messageID\":\"m7\",\"full\":true}</system-reminder>", failed.Split('\n')[0]);
         Assert.Equal(2, failed.Split('\n').Length);
 
         var stopped = SessionReplies.Build("9", "Worker", SessionReplyStatus.Stopped, "user stopped", 7, "partial");
-        Assert.Equal("<system-reminder>会话回复 #9 · 来自 Worker · 状态:已停止(user stopped) · 回你投递的: read_session {\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}</system-reminder>", stopped.Split('\n')[0]);
+        Assert.Equal("<system-reminder>会话回复 #9 · 来自 Worker · 状态:已停止(user stopped) · 回你投递的: session_read {\"messageID\":\"m7\",\"full\":true}</system-reminder>", stopped.Split('\n')[0]);
         Assert.Equal(2, stopped.Split('\n').Length);
 
         // A delivery with no dispatch message of its own (a host or a seam started it): nothing to point at, so the field is
@@ -1024,13 +1024,13 @@ public sealed class SessionMessagingTests
 
         // A background child's receipt names the parent's own dispatch call the same way, under the field it calls the task.
         Assert.Equal(
-            "<system-reminder>会话回复 · 子 Agent Worker-3 (Worker) · 状态:完成 · 任务: read_session {\"scope\":\"messages\",\"fromSeq\":52,\"toSeq\":52}</system-reminder>",
+            "<system-reminder>会话回复 · 子 Agent Worker-3 (Worker) · 状态:完成 · 任务: session_read {\"messageID\":\"m52\",\"full\":true}</system-reminder>",
             SessionReplies.BuildChildReport("Worker", "Worker-3", SessionReplyStatus.Completed, null, 52, "done").Split('\n')[0]);
 
         // A reusable model-owned child's receipt ends with the marker: its opening already names the agentId the parent
         // passes back as resumeId, so the id is not repeated.
         Assert.Equal(
-            "<system-reminder>会话回复 · 子 Agent Worker-3 (Worker) · 状态:完成 · 任务: read_session {\"scope\":\"messages\",\"fromSeq\":52,\"toSeq\":52} · 可复用</system-reminder>",
+            "<system-reminder>会话回复 · 子 Agent Worker-3 (Worker) · 状态:完成 · 任务: session_read {\"messageID\":\"m52\",\"full\":true} · 可复用</system-reminder>",
             SessionReplies.BuildChildReport("Worker", "Worker-3", SessionReplyStatus.Completed, null, 52, "done", reusable: true).Split('\n')[0]);
 
         // The opening carries the agentId untruncated so copy-pasted resumeId always resolves, and the trailing marker only
@@ -1147,21 +1147,22 @@ public sealed class SessionMessagingTests
         public Task<IReadOnlyList<SessionInfo>> ListSessionsAsync(string? workspacePath, CancellationToken ct) =>
             Inner.ListSessionsAsync(workspacePath, ct);
 
-        public Task<long> AppendAsync(string sessionId, ChatMessage message, TokenUsage? usage, CancellationToken ct) =>
-            Inner.AppendAsync(sessionId, message, usage, ct);
+        public Task<long> AppendAsync(string sessionId, ChatMessage message, TokenUsage? usage, CancellationToken ct, string? modelKey = null) =>
+            Inner.AppendAsync(sessionId, message, usage, ct, modelKey);
 
         public IAsyncEnumerable<StoredMessage> ReadAsync(string sessionId, long fromSeq, long? toSeq, CancellationToken ct) =>
             Inner.ReadAsync(sessionId, fromSeq, toSeq, ct);
 
         public Task<long> LastSeqAsync(string sessionId, CancellationToken ct) => Inner.LastSeqAsync(sessionId, ct);
 
-        public Task PutSummaryAsync(SummaryRecord summary, CancellationToken ct) => Inner.PutSummaryAsync(summary, ct);
+        public Task<long> AppendCompactionAsync(string sessionId, CompactionRecord record, CancellationToken ct) =>
+            Inner.AppendCompactionAsync(sessionId, record, ct);
 
-        public Task<IReadOnlyList<SummaryRecord>> GetSummariesAsync(string sessionId, CancellationToken ct) =>
-            Inner.GetSummariesAsync(sessionId, ct);
+        public Task UpdateCompactionAsync(CompactionRecord record, CancellationToken ct) => Inner.UpdateCompactionAsync(record, ct);
 
-        public Task<IReadOnlyList<SearchHit>> SearchAsync(string sessionId, string query, int limit, CancellationToken ct) =>
-            Inner.SearchAsync(sessionId, query, limit, ct);
+        public Task<IReadOnlyList<CompactionRecord>> GetCompactionsAsync(string sessionId, CancellationToken ct) =>
+            Inner.GetCompactionsAsync(sessionId, ct);
+
     }
 
     /// <summary>
@@ -1209,7 +1210,7 @@ public sealed class SessionMessagingTests
     public void Blank_artifactIds_are_omitted_or_rejected_and_newline_ids_are_flattened()
     {
         var blank = SessionReplies.Build("1", "Worker", SessionReplyStatus.Completed, null, 7, "short report", " \t\n ");
-        Assert.Equal("<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: read_session {\"scope\":\"messages\",\"fromSeq\":7,\"toSeq\":7}</system-reminder>\n报告: short report", blank);
+        Assert.Equal("<system-reminder>会话回复 #1 · 来自 Worker · 状态:完成 · 回你投递的: session_read {\"messageID\":\"m7\",\"full\":true}</system-reminder>\n报告: short report", blank);
         Assert.Throws<ArgumentException>(() => SessionReplies.Build(
             "2", "Worker", SessionReplyStatus.Completed, null, 7,
             new string('x', SessionReplies.ReportCharLimit + 1), "  \n\t"));

@@ -33,6 +33,9 @@ public static partial class ProviderErrors
     /// <summary>Key of the flag a caller may set on <see cref="ProviderException.Data"/> to mark a context-overflow rejection.</summary>
     public const string ContextOverflowKey = "Forge.ContextOverflow";
 
+    /// <summary>Key of the flag a provider sets on <see cref="ProviderException.Data"/> when its safety filter blocked the answer.</summary>
+    public const string ContentFilterKey = "Forge.ContentFilter";
+
     /// <summary>
     /// Phrases the built-in wire formats use when the prompt does not fit the model's window (Anthropic
     /// <c>prompt is too long</c>, OpenAI <c>context_length_exceeded</c>/<c>maximum context length</c>, and the variants
@@ -73,6 +76,62 @@ public static partial class ProviderErrors
 
     public static bool IsRetryableStatus(int statusCode) =>
         statusCode is 408 or 429 || statusCode is >= 500 and <= 599;
+
+    private static readonly string[] MediaLimitPhrases =
+    [
+        "image exceeds",
+        "image is too large",
+        "media exceeds",
+        "media too large",
+        "attachment too large",
+        "unsupported media",
+        "invalid image",
+        "image too large",
+    ];
+
+    /// <summary>True when the provider's own safety filter stopped the request or the answer.</summary>
+    public static bool IsContentFilter(Exception? exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is ProviderException provider && provider.Data[ContentFilterKey] is true)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>True when the provider refused a media attachment (an image or file) rather than the text context.</summary>
+    public static bool IsMediaLimit(Exception? exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is not ProviderException provider)
+            {
+                continue;
+            }
+
+            if (provider.MediaLimit)
+            {
+                return true;
+            }
+
+            var text = MatchText(provider);
+            foreach (var phrase in MediaLimitPhrases)
+            {
+                if (text.Contains(phrase, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// True when <paramref name="exception"/> is a provider rejecting the request because the prompt exceeds the model's

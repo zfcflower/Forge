@@ -177,18 +177,6 @@ public sealed record AgentHostOptions
     /// </summary>
     public IStepReviewStore? StepReviewStore { get; init; }
 
-    /// <summary>
-    /// The prompt templates this host was built from (<see cref="Prompts.Templates.PromptTemplateStore.Resolve"/>). The
-    /// default compactor takes its summarizer prompt from the <c>compaction.summarizer</c> slot. Null = compiled-in texts.
-    /// The system slot is not read from here: it is <see cref="Layers"/>' <see cref="PromptLayers.System"/>.
-    /// </summary>
-    public Prompts.Templates.PromptTemplateSet? Templates { get; init; }
-
-    /// <summary>Overrides the default <see cref="SummaryCompactor"/> (used when a store is configured).</summary>
-    public IContextCompactor? Compactor { get; init; }
-
-    public ITokenCounter TokenCounter { get; init; } = new ApproximateTokenCounter();
-
     public AgentOptions Options { get; init; } = new();
 
     /// <summary>
@@ -200,8 +188,8 @@ public sealed record AgentHostOptions
     public Func<string, string?>? DynamicContext { get; init; }
 
     /// <summary>
-    /// Registers the three retrieval tools whose backing store is available: <c>search_session</c> and <c>read_session</c>
-    /// need <see cref="Store"/>, and <c>read_artifact</c> an <see cref="Artifacts"/> store.
+    /// Registers the retrieval tools whose backing store is available: <c>session_search</c> and <c>session_read</c> need a
+    /// store implementing <see cref="ISessionSearchStore"/>, and <c>read_artifact</c> an <see cref="Artifacts"/> store.
     /// </summary>
     public bool IncludeRetrievalTools { get; init; } = true;
 
@@ -307,13 +295,10 @@ public sealed class AgentHost : IDisposable
         var builtIns = new List<ITool>();
         if (options.IncludeRetrievalTools)
         {
-            // Both read tools page by entry to the same budget the loop spills at, so their page stays in the context instead
-            // of coming back as a receipt for a second read. With spilling off, the absolute cap is the budget.
-            var readBudget = this.options.Budget.Spills ? this.options.Budget.InlineChars : ReadSessionTool.MaxOutputChars;
-            if (options.Store is { } retrievalStore)
+            if (options.Store is ISessionSearchStore searchStore)
             {
-                builtIns.Add(new SearchSessionTool(retrievalStore));
-                builtIns.Add(new ReadSessionTool(retrievalStore, readBudget));
+                builtIns.Add(new SessionSearchTool(options.Store, searchStore));
+                builtIns.Add(new SessionReadTool(searchStore));
             }
 
             if (options.Artifacts is { } artifacts)
@@ -381,9 +366,7 @@ public sealed class AgentHost : IDisposable
         // review arguments (step reviews, the gate) are a second, independent capability: with them off the Reviewer still
         // reviews the branch, and the tool definition keeps the bytes of a host that never had them.
         builtIns.Add(new SpawnAgentTool(scheduler, catalog.All, options.SpawnModels, runner, reviewArguments: agentReview));
-        builtIns.Add(new SubAgentSteerTool(scheduler.ModelControl));
-        builtIns.Add(new SubAgentFollowUpTool(scheduler.ModelControl));
-        builtIns.Add(new SubAgentStopTool(scheduler.ModelControl));
+        builtIns.Add(new SubAgentControlTool(scheduler.ModelControl));
 
         // The one channel between a root and the sessions the user drove under it: its dispatch queues and its
         // receipts. The tool is part of every host's fixed segment (a constant cost in the cached prefix) and answers by
@@ -404,16 +387,6 @@ public sealed class AgentHost : IDisposable
         scheduler.BackgroundReports = DeliverBackgroundReportAsync;
         // A user-driven session's leftovers belong to its tab, but only when a tab exists at all.
         scheduler.ExternalHandBack = () => messenger.HasEndpoint;
-
-        var compactor = options.Compactor
-                        ?? (options.Store is { } summaryStore
-                            ? new SummaryCompactor(
-                                summaryStore,
-                                options.Providers,
-                                options.TokenCounter,
-                                summarizerPrompt: options.Templates?.FindSlot(Prompts.Templates.PromptSlotIds.CompactionSummarizer),
-                                policy: options.Options.Compaction)
-                            : NoopCompactor.Instance);
 
         toolSurface = new ToolSurface(builtIns);
         if (options.ToolSegments is { } segments)
@@ -437,8 +410,6 @@ public sealed class AgentHost : IDisposable
             options.Store,
             SessionCatalogs.From(options.Store),
             options.Artifacts,
-            compactor,
-            options.TokenCounter,
             this.options,
             SubAgentTools.Names,
             options.DynamicContext,
@@ -447,6 +418,12 @@ public sealed class AgentHost : IDisposable
             options.SessionWrites,
             options.ModelFallback));
         scheduler.Runner = loop.RunAsync;
+        loop.HasOutstandingBackground = scheduler.HasOutstandingBackground;
+        loop.CompactionMetadata = async (sessionId, ct) =>
+        {
+            var metadata = await scheduler.CompactionMetadataAsync(sessionId, ct).ConfigureAwait(false);
+            return metadata.Length > 0 ? metadata : null;
+        };
     }
 
     /// <summary>
@@ -478,10 +455,15 @@ public sealed class AgentHost : IDisposable
     /// <summary>The compaction policy in force for the root and every sub-agent of this host.</summary>
     public CompactionPolicy CompactionPolicy => loop.CurrentCompaction;
 
+    internal Task? BackgroundSummaryTask(string sessionId) => loop.BackgroundSummaryTask(sessionId);
+
+    /// <summary>The scheduled idle timer task for a session, or null; lets tests await its decision deterministically.</summary>
+    internal Task? IdleTimerTask(string sessionId) => loop.IdleTimerTask(sessionId);
+
     /// <summary>
-    /// Replaces the compaction policy (switch, trigger and target ratios, and the window/max-output resolvers). Validated
+    /// Replaces the compaction policy (auto/background, keep tokens and buffer, and the window/output resolvers). Validated
     /// first: an invalid policy throws and the current one stays. Thread-safe; running loops read it before their next model
-    /// request. It changes no request and resets no state (hysteresis, last prompt size), so the prompt cache is untouched.
+    /// request. It changes no request, so the prompt cache is untouched.
     /// </summary>
     public void SetCompactionPolicy(CompactionPolicy policy)
     {
@@ -522,6 +504,16 @@ public sealed class AgentHost : IDisposable
 
     /// <summary>Control surface over the live sub-agents of this host; the UI stop button uses the same path as the tools.</summary>
     public ISubAgentControl SubAgentControl => scheduler;
+
+    /// <summary>
+    /// Releases the idle sub-agents kept only for reuse when the process is under memory pressure. A user-driven session
+    /// and a running child stay; the next <c>spawn_agent</c> simply starts a fresh child instead of continuing one.
+    /// Returns how many idle instances were dropped.
+    /// </summary>
+    public int TrimIdleSubAgents() => scheduler.TrimIdleModelSubAgents();
+
+    /// <summary>Whether the scheduler still holds this idle model-owned child for reuse within its window.</summary>
+    public bool IsSubAgentResumable(string agentId) => scheduler.IsSubAgentResumable(agentId);
 
     /// <summary>
     /// Some run of this session's agent tree is still executing, waiting for a run slot, or has not reported back yet. A host
@@ -1103,17 +1095,16 @@ public sealed class AgentHost : IDisposable
     }
 
     /// <summary>
-    /// Manual compaction of <paramref name="instance"/> (the <c>/compact [focus]</c> command): ignores the threshold and
-    /// whether automatic compaction is enabled, summarizes everything but the newest keepRecent tokens, then re-enables
-    /// automatic compaction for the instance. <paramref name="instructions"/> is the user's focus text, appended to the
-    /// summarizer prompts as "Additional focus". The caller must not run a turn of the same instance concurrently. Null
-    /// when there was nothing to compact; <see cref="AgentCompacted"/> is reported through <paramref name="sink"/> when it
-    /// did; throws <see cref="CompactionFailedException"/> when the summary could not be produced (nothing changed then).
+    /// Manual compaction of <paramref name="instance"/> (the <c>/compact</c> command): ignores the automatic-compaction
+    /// switch and summarizes everything but the newest kept tail into a checkpoint. The caller must not run a turn of the
+    /// same instance concurrently. Null when nothing could be compacted; <see cref="AgentCompactionStarted"/>,
+    /// <see cref="AgentCompactionDelta"/> and <see cref="AgentCompactionEnded"/> are reported through <paramref name="sink"/>,
+    /// and <see cref="CompactionFailedException"/> is thrown when no usable summary came back.
     /// </summary>
-    public Task<CompactionResult?> CompactAsync(AgentInstance instance, IAgentEventSink? sink, string? instructions, CancellationToken ct)
+    public Task<CompactionResult?> CompactAsync(AgentInstance instance, IAgentEventSink? sink, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(instance);
-        return loop.CompactNowAsync(instance, sink, instructions, ct);
+        return loop.CompactNowAsync(instance, sink, ct);
     }
 
     /// <summary>

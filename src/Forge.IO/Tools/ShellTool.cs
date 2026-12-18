@@ -66,7 +66,7 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
             "shell",
             "Run a command; returns exit code, duration, stdout, stderr (exit 0 + empty stdout = no output; only startup/policy failures are errors). " +
             Dialect() +
-            "Use for builds, tests, package managers and CLIs; prefer built-in tools when held (`read`/`write`/`edit`/`ls`/`find`/`grep`/`copy`/`move`/`delete`/`git_*`/`web_fetch`). " +
+            "Use for builds, tests, package managers and CLIs; prefer built-in tools when held (`read`/`write`/`edit`/`ls`/`find`/`grep`/`git_*`/`web_fetch`; `copy`/`move`/`delete` are script-only when `run_code` is active). " +
             "Git: reads are open; writes: branch/checkout/switch → `git_branch`, pull/push/rebase/merge → `git_sync`, add/commit → `git_commit` when held, other writes need `git_branch`/`git_sync` held; aliases and `gh`/`glab` PR/CI writes are refused. " +
             $"Approval: read-only `|` pipelines (no redirection/`~`/`find` globs) never prompt; others prompt only for out-of-workspace paths (network open); OS temp targets (`/tmp`, `/var/tmp`, `AppData/Local/Temp`) are refused — use `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/<session-id>/`. " +
             "Non-trivial commands serialize per workspace (queue wait excluded from `timeoutSeconds`).",

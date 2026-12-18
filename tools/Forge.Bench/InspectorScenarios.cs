@@ -124,9 +124,9 @@ internal static class InspectorScenarios
         "read", "grep", "find", "ls", "edit", "write", "copy", "move", "delete", "shell",
         "git_log", "git_status", "git_diff", "git_commit", "git_push", "review_comments",
         "web_search", "web_fetch", "spec_search", "spec_get", "spec_validate", "skill", "todo", "ask_user", "set_title",
-        "read_artifact", "read_session", "search_session", "run_code",
-        "spawn_agent", "subagent_steer", "subagent_follow_up", "subagent_stop", "message_session",
-        "extension_list", "extension_stage", "extension_manage",
+        "read_artifact", "session_read", "session_search", "run_code",
+        "spawn_agent", "subagent", "message_session",
+        "extension",
         "gh__pr", "gh__ci", "files__read", "db__query",
     ];
 
@@ -138,8 +138,8 @@ internal static class InspectorScenarios
     private static readonly HashSet<string> DirectOnes = new(StringComparer.Ordinal)
     {
         "read", "run_code", "todo", "ask_user", "set_title", "skill",
-        "read_artifact", "read_session", "search_session",
-        "spawn_agent", "subagent_steer", "subagent_follow_up", "subagent_stop", "message_session",
+        "read_artifact", "session_read", "session_search",
+        "spawn_agent", "subagent", "message_session",
     };
 
     /// <summary>Definitions of a realistic shape: a Latin description, a long schema and a few CJK names in the mix.</summary>

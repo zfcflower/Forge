@@ -1,4 +1,4 @@
-﻿using System.Runtime.CompilerServices;
+using System.Runtime.CompilerServices;
 using Forge.Abstractions;
 using Forge.App.ViewModels;
 using Xunit;
@@ -16,7 +16,17 @@ public sealed class NoProgressNudgeTests
     [Fact]
     public Task The_live_card_shows_the_nudge_on_the_result_that_carries_it() => SharedUi.RunAsync(async () =>
     {
-        using var session = await OverloadSession.StartAsync(new SameReadProvider());
+        var provider = new SameReadProvider();
+        using var session = await OverloadSession.StartAsync(provider);
+        var fixedDirectory = Path.Combine(session.Tab.WorkDir, "fixed-read-source");
+        Directory.CreateDirectory(fixedDirectory);
+        var fixedSession = await session.Store.CreateSessionAsync(
+            fixedDirectory, "fixed read source", TestContext.Current.CancellationToken);
+        await session.Store.AppendAsync(
+            fixedSession.Id, ChatMessage.User("stable question"), null, TestContext.Current.CancellationToken);
+        await session.Store.AppendAsync(
+            fixedSession.Id, ChatMessage.Assistant("stable answer"), null, TestContext.Current.CancellationToken);
+        provider.SessionId = fixedSession.Id;
 
         await session.RunTurnAsync("find it", expectRuns: 1);
 
@@ -73,6 +83,8 @@ public sealed class NoProgressNudgeTests
     {
         private int calls;
 
+        public string? SessionId { get; set; }
+
         public string Id => "scripted";
 
         public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
@@ -84,7 +96,12 @@ public sealed class NoProgressNudgeTests
             if (call <= 20)
             {
                 yield return new MessageCompleted(
-                    new ChatMessage(MessageRole.Assistant, [new ToolCallBlock($"c{call}", "read_session", """{"fromSeq":1,"toSeq":1}""")]),
+                    new ChatMessage(
+                        MessageRole.Assistant,
+                        [new ToolCallBlock(
+                            $"c{call}",
+                            "session_read",
+                            "{\"sessionID\":\"" + SessionId + "\",\"messageID\":\"m1\",\"direction\":\"after\",\"limit\":1}")]),
                     TokenUsage.Empty,
                     StopReason.ToolUse);
                 yield break;

@@ -1,84 +1,92 @@
-using System.Text;
 using System.Text.Json.Nodes;
 using Forge.Abstractions.Logging;
-using Forge.App.Composition;
-using Forge.App.Providers;
 using Forge.Core.Agents;
-using Forge.IO;
 
 namespace Forge.App.Agents;
 
 /// <summary>
-/// The automatic-compaction settings: off/on, the trigger line and the target, both in percent of each model's usable
-/// input budget (its effective window minus the output reserve). Valid when 50 ≤ trigger ≤ 95 and 1 ≤ target &lt; trigger.
+/// The OpenCode-shaped compaction settings: <c>auto</c> (default true), <c>background</c> (default true),
+/// <c>keep.tokens</c> (default 15 000), <c>buffer</c> (a percentage from <c>"1%"</c> to <c>"99%"</c> or a token count;
+/// unset keeps 15% of the window free, at least 16 000 tokens when the window allows it), plus the
+/// <c>idle_compaction</c> and <c>compaction_jobs</c> feature flags (<c>experimental.&lt;key&gt;</c>, <c>all_flags</c>, or
+/// <c>FORGE_FLAGS</c>). <c>idle_compaction</c> is opt-in on every build; <c>compaction_jobs</c> defaults on in Debug builds
+/// and off in Release ones.
 /// </summary>
-internal sealed record CompactionSettings(bool Enabled = true, int TriggerPercent = CompactionSettings.DefaultTriggerPercent, int TargetPercent = CompactionSettings.DefaultTargetPercent, int? KeepRecentTokens = null, int EmergencyPercent = CompactionSettings.DefaultEmergencyPercent)
+internal sealed record CompactionSettings(
+    bool Auto = true,
+    bool Background = true,
+    int KeepTokens = CompactionSettings.DefaultKeepTokens,
+    CompactionBuffer? Buffer = null,
+    bool IdleCompaction = false,
+    bool CompactionJobs = CompactionSettings.DefaultCompactionJobs)
 {
-    public const int DefaultTriggerPercent = 85;
-    public const int DefaultTargetPercent = 50;
-    public const int DefaultEmergencyPercent = 95;
-    public const int MinTriggerPercent = 50;
-    public const int MaxTriggerPercent = 95;
-    public const int MinEmergencyPercent = 90;
-    public const int MaxEmergencyPercent = 99;
-    public const int MinTargetPercent = 1;
-    public const int MinKeepRecentTokens = 1_000;
-    public const int MaxKeepRecentTokens = 1_000_000;
+    public const int DefaultKeepTokens = 15_000;
+
+#if DEBUG
+    public const bool DefaultCompactionJobs = true;
+#else
+    public const bool DefaultCompactionJobs = false;
+#endif
 
     public static CompactionSettings Default { get; } = new();
 
-    public static bool IsValidTrigger(int percent) => percent is >= MinTriggerPercent and <= MaxTriggerPercent;
-
-    public static bool IsValidTarget(int target, int trigger) => target >= MinTargetPercent && target < trigger;
-
-    /// <summary>Null means "derive it per model" (min(20 000, 0.2·U)); a number has to be inside the allowed range.</summary>
-    public static bool IsValidKeepRecent(int? tokens) =>
-        tokens is null || tokens is >= MinKeepRecentTokens and <= MaxKeepRecentTokens;
-
-    /// <summary>The emergency line sits above the trigger, so a running turn compacts only when it must.</summary>
-    public static bool IsValidEmergency(int percent, int trigger) =>
-        percent is >= MinEmergencyPercent and <= MaxEmergencyPercent && percent > trigger;
-
     public bool IsValid =>
-        IsValidTrigger(TriggerPercent)
-        && IsValidTarget(TargetPercent, TriggerPercent)
-        && IsValidKeepRecent(KeepRecentTokens)
-        && IsValidEmergency(EmergencyPercent, TriggerPercent);
+        KeepTokens >= 0 && (Buffer is not { } buffer || buffer.IsValid);
 
-    /// <summary>The Core policy for these settings; the resolvers come from the provider catalog.</summary>
+    /// <summary>
+    /// The Core policy for these settings; the window and output-limit resolvers come from the provider catalog, and the
+    /// summary-model resolver reads the explicit <c>agents.compaction</c> entry (null keeps the session model).
+    /// </summary>
     public CompactionPolicy ToPolicy(
         Func<Forge.Abstractions.ModelSettings, int?>? contextWindow,
-        Func<Forge.Abstractions.ModelSettings, int?>? maxOutput,
-        Func<Forge.Abstractions.ModelSettings, int?>? wireMaxOutput = null)
+        Func<Forge.Abstractions.ModelSettings, int?>? outputLimit,
+        Func<Forge.Abstractions.ModelSettings, string?>? cacheTtl = null,
+        Func<Forge.Abstractions.ModelSettings, Forge.Abstractions.ModelSettings?>? summaryModel = null,
+        Func<Forge.Abstractions.ModelSettings, int?>? contextLimit = null)
     {
-        var valid = IsValid ? this : Default with { Enabled = Enabled };
+        var valid = IsValid
+            ? this
+            : Default with
+            {
+                Auto = Auto,
+                Background = Background,
+                IdleCompaction = IdleCompaction,
+                CompactionJobs = CompactionJobs,
+            };
         return new CompactionPolicy
         {
-            Enabled = valid.Enabled,
-            TriggerRatio = valid.TriggerPercent / 100d,
-            TargetRatio = valid.TargetPercent / 100d,
-            KeepRecentTokens = valid.KeepRecentTokens,
-            EmergencyRatio = valid.EmergencyPercent / 100d,
+            Auto = valid.Auto,
+            Background = valid.Background,
+            KeepTokens = valid.KeepTokens,
+            Buffer = valid.Buffer,
+            IdleCompaction = valid.IdleCompaction,
+            CompactionJobs = valid.CompactionJobs,
             ContextWindow = contextWindow,
-            MaxOutputTokens = maxOutput,
-            WireMaxOutputTokens = wireMaxOutput,
+            ContextLimit = contextLimit,
+            OutputLimit = outputLimit,
+            CacheTtl = cacheTtl,
+            SummaryModel = summaryModel,
         };
     }
 }
 
 /// <summary>
-/// The <c>compaction</c> section of <c>settings.json</c> (<c>{"enabled":true,"triggerPercent":85,"targetPercent":50}</c>),
-/// following the same file rules as <see cref="AgentDefaultsStore"/>: only this node is replaced on save, writes take
-/// <see cref="SettingsFileMutex"/> and go through <see cref="AtomicFile"/>, a file that is not a JSON object is refused
-/// rather than overwritten, and loading never throws: a missing, damaged or out-of-range section reads as the defaults
-/// (an invalid pair of percentages falls back to both defaults; <c>enabled</c> is kept when it parses).
+/// The <c>compaction</c> section plus the <c>experimental</c> flag block of <c>settings.json</c>:
+/// <c>{"compaction":{"auto":true,"background":true,"keep":{"tokens":15000},"buffer":"15%"},"experimental":{"idle_compaction":false,"compaction_jobs":true}}</c>.
+/// Edits are read from the file when the session next resolves its host (see <see cref="Refresh"/>); missing or invalid
+/// fields fall back individually, so one bad value never discards the valid settings beside it.
 /// </summary>
 internal sealed class CompactionSettingsStore
 {
     private const string SectionName = "compaction";
+    private const string ExperimentalSectionName = "experimental";
+    private const string FlagsEnvironment = "FORGE_FLAGS";
 
+    private readonly Lock gate = new();
     private readonly string settingsPath;
     private CompactionSettings current = CompactionSettings.Default;
+    private DateTime lastWriteUtc;
+    private long lastLength = -1;
 
     public CompactionSettingsStore(string settingsPath)
     {
@@ -89,85 +97,220 @@ internal sealed class CompactionSettingsStore
 
     public CompactionSettings Current => Volatile.Read(ref current);
 
-    /// <summary>Raised after a successful <see cref="Save"/>.</summary>
-    public event EventHandler? Changed;
-
-    public void Reload()
+    /// <summary>Re-reads the file when its timestamp or length changed; cheap enough to call before resolving a host.</summary>
+    public void Refresh()
     {
-        var loaded = CompactionSettings.Default;
-        if (File.Exists(settingsPath))
+        lock (gate)
         {
             try
             {
-                if (JsonNode.Parse(File.ReadAllText(settingsPath)) is JsonObject root && root[SectionName] is JsonObject section)
+                if (!File.Exists(settingsPath))
                 {
-                    loaded = Parse(section);
+                    if (lastLength != -1)
+                    {
+                        lastLength = -1;
+                        lastWriteUtc = default;
+                        Volatile.Write(ref current, FlagDefaults());
+                    }
+
+                    return;
+                }
+
+                var info = new FileInfo(settingsPath);
+                if (info.LastWriteTimeUtc == lastWriteUtc && info.Length == lastLength)
+                {
+                    return;
                 }
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                ForgeLog.Warn("compaction", $"compaction settings could not be read; defaults apply: {exception.Message}");
+                ForgeLog.Warn("compaction", $"compaction settings could not be inspected; defaults apply: {exception.Message}");
+                lastLength = -1;
+                lastWriteUtc = default;
+                Volatile.Write(ref current, FlagDefaults());
+                return;
             }
+
+            ReloadLocked();
+        }
+    }
+
+    public void Reload()
+    {
+        lock (gate)
+        {
+            ReloadLocked();
+        }
+    }
+
+    private void ReloadLocked()
+    {
+        var flags = Environment.GetEnvironmentVariable(FlagsEnvironment);
+        var loaded = Parse(new JsonObject(), flags);
+        try
+        {
+            if (!File.Exists(settingsPath))
+            {
+                lastWriteUtc = default;
+                lastLength = -1;
+            }
+            else
+            {
+                var text = File.ReadAllText(settingsPath);
+                var info = new FileInfo(settingsPath);
+                var writeUtc = info.LastWriteTimeUtc;
+                var length = info.Length;
+                if (JsonNode.Parse(text) is JsonObject root)
+                {
+                    loaded = Parse(root, flags);
+                }
+                else
+                {
+                    ForgeLog.Warn("compaction", "compaction settings root is not an object; defaults apply");
+                }
+
+                lastWriteUtc = writeUtc;
+                lastLength = length;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            ForgeLog.Warn("compaction", $"compaction settings could not be read; defaults apply: {exception.Message}");
+            loaded = Parse(new JsonObject(), flags);
+            lastLength = -1;
+            lastWriteUtc = default;
         }
 
         Volatile.Write(ref current, loaded);
     }
 
+    private static CompactionSettings FlagDefaults() =>
+        Parse(new JsonObject(), Environment.GetEnvironmentVariable(FlagsEnvironment));
+
     /// <summary>
-    /// Writes the section. Throws <see cref="ArgumentException"/> for out-of-range values and
-    /// <see cref="InvalidOperationException"/> when the file is not valid JSON or its root is not an object.
+    /// Parses a settings root (or an empty object for defaults). <paramref name="flagsEnvironment"/> is the
+    /// <c>FORGE_FLAGS</c> value; tests pass it explicitly.
     /// </summary>
-    public void Save(CompactionSettings value)
+    internal static CompactionSettings Parse(JsonObject root, string? flagsEnvironment = null)
     {
-        ArgumentNullException.ThrowIfNull(value);
-        if (!value.IsValid)
+        ArgumentNullException.ThrowIfNull(root);
+        var section = root[SectionName] as JsonObject;
+        var auto = ReadBool(section?["auto"]) ?? CompactionSettings.Default.Auto;
+        var background = ReadBool(section?["background"]) ?? CompactionSettings.Default.Background;
+
+        if (section is not null)
         {
-            throw new ArgumentException("Compaction percentages are out of range.", nameof(value));
+            if (section.ContainsKey("tail_turns"))
+            {
+                ForgeLog.Warn("compaction", "compaction.tail_turns is no longer supported and was ignored");
+            }
+
+            if (section.ContainsKey("prune"))
+            {
+                ForgeLog.Warn("compaction", "compaction.prune is no longer supported and was ignored");
+            }
         }
 
-        using (SettingsFileMutex.Acquire(settingsPath))
+        var nativeKeep = section?["keep"] is JsonObject keep && keep["tokens"] is { } tokensNode
+            ? ReadInt(tokensNode)
+            : null;
+        if (nativeKeep is < 0)
         {
-            var root = ProviderStore.ReadRootForEdit(settingsPath);
-            // Edit the existing object so fields this build does not model survive.
-            var section = root[SectionName] as JsonObject ?? new JsonObject();
-            section["enabled"] = value.Enabled;
-            section["triggerPercent"] = value.TriggerPercent;
-            section["targetPercent"] = value.TargetPercent;
-            section["emergencyPercent"] = value.EmergencyPercent;
-            if (value.KeepRecentTokens is { } keepRecent)
+            nativeKeep = null;
+        }
+
+        var legacyKeep = section?["preserve_recent_tokens"] is { } legacyTokens
+            ? ReadInt(legacyTokens)
+            : null;
+        if (legacyKeep is < 0)
+        {
+            legacyKeep = null;
+        }
+
+        var keepTokens = nativeKeep ?? legacyKeep ?? CompactionSettings.DefaultKeepTokens;
+        var nativeBuffer = ParseBuffer(section?["buffer"]);
+        var legacyBuffer = ParseBuffer(section?["reserved"]);
+        var buffer = nativeBuffer ?? legacyBuffer;
+
+        var experimental = root[ExperimentalSectionName] as JsonObject;
+        var allFlags = ReadBool(experimental?["all_flags"]) == true;
+        var env = ParseFlagsEnvironment(flagsEnvironment);
+        bool Resolve(string key, bool optInOnly, bool channelDefault)
+        {
+            if (env.TryGetValue(key, out var overridden))
             {
-                section["keepRecentTokens"] = keepRecent;
+                return overridden;
+            }
+
+            if (!optInOnly && env.GetValueOrDefault("all"))
+            {
+                return true;
+            }
+
+            if (ReadBool(experimental?[key]) is { } configured)
+            {
+                return configured;
+            }
+
+            if (!optInOnly && allFlags)
+            {
+                return true;
+            }
+
+            return !optInOnly && channelDefault;
+        }
+
+        var idleCompaction = Resolve("idle_compaction", optInOnly: true, channelDefault: false);
+        var compactionJobs = Resolve(
+            "compaction_jobs",
+            optInOnly: false,
+            channelDefault: CompactionSettings.DefaultCompactionJobs);
+        return new CompactionSettings(auto, background, keepTokens, buffer, idleCompaction, compactionJobs);
+    }
+
+    private static CompactionBuffer? ParseBuffer(JsonNode? node)
+    {
+        if (node is null)
+        {
+            return null;
+        }
+
+        if (node is JsonValue value && value.TryGetValue<string>(out var text))
+        {
+            return CompactionBuffer.TryParse(text, out var parsed) ? parsed : null;
+        }
+
+        return ReadInt(node) is { } tokens && tokens >= 0
+            ? new CompactionBuffer { Tokens = tokens }
+            : null;
+    }
+
+    private static Dictionary<string, bool> ParseFlagsEnvironment(string? raw)
+    {
+        var values = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (var item in (raw ?? string.Empty).Split(','))
+        {
+            var token = item.Trim();
+            if (token.Length == 0)
+            {
+                continue;
+            }
+
+            if (token[0] == '-')
+            {
+                var key = token[1..].Trim();
+                if (key.Length > 0)
+                {
+                    values[key] = false;
+                }
             }
             else
             {
-                // "absent" is the documented way to say "derive it per model"; writing null would read back the same but
-                // leave a field the user never set.
-                section.Remove("keepRecentTokens");
+                values[token] = true;
             }
-
-            root[SectionName] = section;
-            var json = root.ToJsonString(SettingsJson.Indented);
-            AtomicFile.WriteAllBytes(settingsPath, Encoding.UTF8.GetBytes(json));
         }
 
-        Volatile.Write(ref current, value);
-        Changed?.Invoke(this, EventArgs.Empty);
-    }
-
-    internal static CompactionSettings Parse(JsonObject section)
-    {
-        var enabled = ReadBool(section["enabled"]) ?? true;
-        var trigger = ReadInt(section["triggerPercent"]) ?? CompactionSettings.DefaultTriggerPercent;
-        var target = ReadInt(section["targetPercent"]) ?? CompactionSettings.DefaultTargetPercent;
-        var keepRecent = ReadInt(section["keepRecentTokens"]);
-        var emergency = ReadInt(section["emergencyPercent"]) ?? CompactionSettings.DefaultEmergencyPercent;
-        var parsed = new CompactionSettings(
-            enabled,
-            trigger,
-            target,
-            CompactionSettings.IsValidKeepRecent(keepRecent) && keepRecent is > 0 ? keepRecent : null,
-            emergency);
-        return parsed.IsValid ? parsed : CompactionSettings.Default with { Enabled = enabled };
+        return values;
     }
 
     private static bool? ReadBool(JsonNode? node) =>

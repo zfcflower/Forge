@@ -1,226 +1,255 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
 using Forge.Abstractions;
+using Forge.Abstractions.Logging;
 
 namespace Forge.Core.Agents;
 
 /// <summary>
-/// When automatic compaction runs, expressed against each model's own window. Core only does the arithmetic and the
-/// scheduling: the host supplies <see cref="ContextWindow"/> (and optionally <see cref="MaxOutputTokens"/>) from its
-/// catalog and settings. A model whose window is unknown is never compacted automatically; only the context-overflow
-/// fallback and manual compaction apply to it.
+/// Room kept free below a model's input limit before automatic compaction starts: a share of the window from
+/// <c>"1%"</c> to <c>"99%"</c> (decimals allowed) or an absolute token count.
+/// </summary>
+public readonly partial record struct CompactionBuffer
+{
+    public double? Percent { get; init; }
+
+    public int? Tokens { get; init; }
+
+    public bool IsValid =>
+        Percent is not { } percent
+            ? Tokens is not { } tokens || tokens >= 0
+            : percent >= 1 && percent < 100 && double.IsFinite(percent);
+
+    public int? Resolve(int window) =>
+        Tokens ?? (Percent is { } percent
+            ? (int)Math.Round(window * percent / 100d, MidpointRounding.AwayFromZero)
+            : null);
+
+    public static bool TryParse(string text, out CompactionBuffer buffer)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (PercentPattern().IsMatch(text)
+            && double.TryParse(text[..^1], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var percent))
+        {
+            buffer = new CompactionBuffer { Percent = percent };
+            return buffer.IsValid;
+        }
+
+        buffer = default;
+        return false;
+    }
+
+    public string Format()
+    {
+        if (Tokens is { } tokens)
+        {
+            return tokens.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (Percent is { } percent)
+        {
+            return string.Concat(percent.ToString("0.##", CultureInfo.InvariantCulture), "%");
+        }
+
+        return string.Empty;
+    }
+
+    [GeneratedRegex(@"^[1-9]\d?(?:\.\d+)?%$", RegexOptions.CultureInvariant)]
+    private static partial Regex PercentPattern();
+}
+
+/// <summary>
+/// Context-compaction policy, matched to OpenCode's latest compaction settings and arithmetic: automatic compaction on by
+/// default, background summary precomputation on by default, 15 000 recent tokens kept verbatim, and a 15% reserve of the
+/// model's input window (at least 16 000 tokens when the window is large enough). The ceiling is the line the conversation
+/// has to reach before automatic compaction starts; an unknown window never triggers automatic compaction.
 /// </summary>
 public sealed record CompactionPolicy
 {
-    /// <summary>Smallest output reserve kept out of the usable input budget, when the window allows it.</summary>
-    public const int MinReserveTokens = 4096;
+    public const bool DefaultAuto = true;
+    public const bool DefaultBackground = true;
+    public const int DefaultKeepTokens = 15_000;
+    public const double ReserveShare = 0.15;
+    public const int ReserveMin = 16_000;
+    public const int UnknownWindow = 200_000;
+    public const int DefaultOutputLimit = 32_000;
+    public const int MaxOutputLimit = 256_000;
+    public const int MinOutputLimit = 1_024;
+    public const int SummaryOutputFloor = 32_000;
+    public const double EstimateError = 0.15;
 
-    /// <summary>Largest share of the window reserved for output.</summary>
-    public const double MaxReserveShare = 0.2;
+    public bool Auto { get; init; } = DefaultAuto;
 
-    /// <summary>Share of the usable budget this instance's own content must grow by before a fruitless compaction is retried.</summary>
-    public const double RegrowthShare = 0.1;
+    public bool Background { get; init; } = DefaultBackground;
 
-    /// <summary>Consecutive fruitless automatic attempts after which automatic compaction stops for the instance.</summary>
-    public const int MaxFruitlessAttempts = 2;
+    public int KeepTokens { get; init; } = DefaultKeepTokens;
 
-    /// <summary>Most raw history a compaction keeps verbatim at least (also the figure used when the window is unknown).</summary>
-    public const int MaxKeepRecentTokens = 20_000;
+    public CompactionBuffer? Buffer { get; init; }
 
-    /// <summary>Share of the usable budget kept verbatim at least, when that is below <see cref="MaxKeepRecentTokens"/>.</summary>
-    public const double KeepRecentShare = 0.2;
-
-    /// <summary>Smallest raw tail a configured keep-recent figure may ask for.</summary>
-    public const int MinKeepRecentTokens = 1_000;
-
-    public bool Enabled { get; init; } = true;
-
-    /// <summary>Share of the usable budget at which compaction starts (0 &lt; target &lt; trigger ≤ 1).</summary>
-    public double TriggerRatio { get; init; } = 0.85;
-
-    /// <summary>Share of the usable budget a compaction aims to leave in context.</summary>
-    public double TargetRatio { get; init; } = 0.5;
-
-    /// <summary>Share of the usable budget at which a turn that is already running compacts (0 &lt; trigger &lt; urgent ≤ 1).</summary>
-    public double EmergencyRatio { get; init; } = 0.95;
-
-    /// <summary>Effective context window of a model in tokens; null (or a null result) means unknown.</summary>
+    /// <summary>The model's input window in tokens; null or non-positive when unknown.</summary>
     public Func<ModelSettings, int?>? ContextWindow { get; init; }
 
-    /// <summary>Largest output of a model in tokens when <see cref="ModelSettings.MaxOutputTokens"/> is not set; null means unknown.</summary>
-    public Func<ModelSettings, int?>? MaxOutputTokens { get; init; }
-
     /// <summary>
-    /// The output cap the request will actually be sent with, when the host can resolve it — the catalogue's limit plus the
-    /// lift an adapter applies for itself (Anthropic sends <c>max_tokens = thinkingBudget + headroom</c> whenever the budget
-    /// reaches the cap). Consulted first: the model's own pin is only one of its inputs. Null (the usual case for protocols
-    /// that send no cap at all) leaves <see cref="MaxOutputTokens"/> in charge.
+    /// The model's raw context window (<c>limit.context</c>) used to fit a summary request's output limit; null falls back to
+    /// <see cref="InputWindow"/>. OpenCode's output fitting reads <c>limit.context</c> while its ceiling reads <c>inputWindow</c>.
     /// </summary>
-    public Func<ModelSettings, int?>? WireMaxOutputTokens { get; init; }
+    public Func<ModelSettings, int?>? ContextLimit { get; init; }
 
-    /// <summary>
-    /// How much of the newest conversation stays verbatim across a compaction, in tokens. Null (the default) derives it per
-    /// model as min(20 000, 0.2·U); a value is clamped to [1 000, U/2] and still cut to half the target by the caller, so a
-    /// large-window model can keep far more raw text than the derived figure allows without breaking the target.
-    /// </summary>
-    public int? KeepRecentTokens { get; init; }
+    /// <summary>The model's catalogue output limit in tokens; null uses the 32k fallback.</summary>
+    public Func<ModelSettings, int?>? OutputLimit { get; init; }
 
-    /// <summary>Throws when the ratios are out of range.</summary>
+    /// <summary>The model that writes summaries (the <c>compaction</c> agent's model); null uses the session's model.</summary>
+    public Func<ModelSettings, ModelSettings?>? SummaryModel { get; init; }
+
+    /// <summary>The model's prompt-cache lifetime, such as <c>"5m"</c> or <c>"1h"</c>; null uses the five-minute default.</summary>
+    public Func<ModelSettings, string?>? CacheTtl { get; init; }
+
+    /// <summary>The <c>idle_compaction</c> flag: prepare a summary for an idle large session before its prompt cache expires.</summary>
+    public bool IdleCompaction { get; init; }
+
+    /// <summary>The <c>compaction_jobs</c> flag: list direct subagents and background jobs in the checkpoint itself.</summary>
+    public bool CompactionJobs { get; init; }
+
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
     public void Validate()
     {
-        if (!(TargetRatio > 0 && TargetRatio < TriggerRatio && TriggerRatio <= 1))
+        if (KeepTokens < 0)
         {
-            throw new ArgumentOutOfRangeException(
-                nameof(TriggerRatio),
-                $"Compaction ratios must satisfy 0 < target ({TargetRatio}) < trigger ({TriggerRatio}) <= 1.");
+            throw new ArgumentOutOfRangeException(nameof(KeepTokens), KeepTokens, "keep.tokens must be a non-negative integer.");
         }
 
-        if (!(EmergencyRatio > TriggerRatio && EmergencyRatio <= 1))
+        if (Buffer is { } buffer && !buffer.IsValid)
         {
-            throw new ArgumentOutOfRangeException(
-                nameof(EmergencyRatio),
-                $"The emergency line must sit above the trigger ({TriggerRatio}) and at most at 1, not {EmergencyRatio}.");
+            throw new ArgumentOutOfRangeException(nameof(Buffer), "buffer must be from 1% to below 100%, or a non-negative token count.");
         }
     }
 
-    /// <summary>
-    /// The budget for one model, or null when its window is unknown. <paramref name="refusedWindow"/> is a window the provider
-    /// itself stated when it refused a request: the smaller of it and the catalog's wins, and it stands in for an unknown one.
-    /// </summary>
-    public CompactionBudget? BudgetFor(ModelSettings model, int? refusedWindow = null)
+    public int? InputWindow(ModelSettings model)
     {
         ArgumentNullException.ThrowIfNull(model);
-        int? window;
-        int? maxOutput;
-        int? wire;
         try
         {
-            window = ContextWindow?.Invoke(model);
-            maxOutput = model.MaxOutputTokens ?? MaxOutputTokens?.Invoke(model);
-            wire = WireMaxOutputTokens?.Invoke(model);
+            var window = ContextWindow?.Invoke(model);
+            return window is > 0 ? window : null;
         }
-        catch (Exception)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            ForgeLog.Warn("compaction", $"context window resolver failed: {exception.Message}");
             return null;
         }
-
-        if (refusedWindow is { } refused && (window is not { } catalog || refused < catalog))
-        {
-            window = refused;
-        }
-
-        return Budget(window, maxOutput, KeepRecentTokens, wire);
     }
 
-    /// <summary>
-    /// R = the figure the request is sent with — <paramref name="wireMaxOutput"/> when known, else min(maxOutput, 0.2·W) and
-    /// 0.2·W when that is unknown too — raised to at least 4096 but kept below half the window for tiny windows; U = W − R.
-    /// Null when <paramref name="window"/> is unknown or not positive, and when the reserve leaves no input room at all (a
-    /// request whose own output cap does not fit its window is not something a compaction can fix).
-    /// </summary>
-    /// <param name="keepRecentTokens">A configured raw tail, clamped to [1 000, U/2]; null derives it from U.</param>
-    /// <param name="wireMaxOutput">The cap the request carries; taken as is, because capping it is what lets a trigger line
-    /// sit above the real prompt limit.</param>
-    public static CompactionBudget? Budget(int? window, int? maxOutput, int? keepRecentTokens = null, int? wireMaxOutput = null)
+    public int? ContextLimitFor(ModelSettings model)
     {
-        if (window is not { } w || w <= 1)
+        ArgumentNullException.ThrowIfNull(model);
+        try
         {
+            var window = ContextLimit is null ? InputWindow(model) : ContextLimit.Invoke(model);
+            return window is > 0 ? window : null;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("compaction", $"context limit resolver failed: {exception.Message}");
             return null;
         }
+    }
 
-        var share = (int)(w * MaxReserveShare);
-        var reserve = wireMaxOutput is { } wire && wire > 0
-            ? wire
-            : maxOutput is { } output && output > 0 ? Math.Min(output, share) : share;
-        reserve = Math.Max(reserve, Math.Min(MinReserveTokens, w / 2));
-        if (reserve >= w)
+    public int? OutputLimitFor(ModelSettings model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        try
         {
+            var output = OutputLimit?.Invoke(model);
+            return output is > 0 ? output : null;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("compaction", $"output limit resolver failed: {exception.Message}");
             return null;
         }
+    }
 
-        var usable = w - reserve;
-        var derived = Math.Max(1, Math.Min(MaxKeepRecentTokens, (int)(usable * KeepRecentShare)));
-        var keepRecent = keepRecentTokens is > 0
-            ? Math.Clamp(keepRecentTokens.Value, Math.Min(MinKeepRecentTokens, usable), Math.Max(1, usable / 2))
-            : derived;
-        return new CompactionBudget(w, reserve, usable, keepRecent);
+    public string? CacheTtlFor(ModelSettings model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        try
+        {
+            return CacheTtl?.Invoke(model);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("compaction", $"cache ttl resolver failed: {exception.Message}");
+            return null;
+        }
+    }
+
+
+    public ModelSettings? SummaryModelFor(ModelSettings model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        try
+        {
+            return SummaryModel?.Invoke(model);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("compaction", $"summary model resolver failed: {exception.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The largest request the model takes while leaving room for its reply: the configured buffer, or <c>ReserveShare</c>
+    /// of the window with <see cref="ReserveMin"/> free when the window can spare it. Positive infinity for an unknown window.
+    /// </summary>
+    public static double Ceiling(int? window, CompactionBuffer? buffer)
+    {
+        if (window is not { } w || w <= 0)
+        {
+            return double.PositiveInfinity;
+        }
+
+        var tokens = buffer?.Resolve(w);
+        if (tokens is { } configured && configured < w)
+        {
+            return w - configured;
+        }
+
+        return w - Math.Max(Math.Floor(w * ReserveShare), w >= 2 * ReserveMin ? ReserveMin : 0);
+    }
+
+    public double Ceiling(ModelSettings model) => Ceiling(InputWindow(model), Buffer);
+
+    /// <summary>The largest summary request that leaves <see cref="ReserveMin"/> of the window for the summary, or less.</summary>
+    public static double SummaryRoom(int? window, int output = ReserveMin) =>
+        window is > 0 ? Math.Max(0, window.Value - Math.Min(ReserveMin, output)) : 0;
+
+    /// <summary>The default output limit fitted to the room the prompt leaves in the model's window.</summary>
+    public static int FitOutputLimit(int? window, int? modelOutput, int measured, int estimated, double headroom = 0)
+    {
+        var requested = Math.Min(modelOutput is > 0 ? modelOutput.Value : DefaultOutputLimit, MaxOutputLimit);
+        if (window is not > 0)
+        {
+            return requested;
+        }
+
+        var room = (int)Math.Floor(window.Value * (1 - headroom))
+                   - measured
+                   - (int)Math.Ceiling(estimated * (1 + EstimateError));
+        return Math.Min(requested, Math.Max(MinOutputLimit, room));
     }
 }
 
-/// <summary>A model's window <see cref="Window"/>, its output reserve, the usable input budget U = W − R and the raw tail kept.</summary>
-public readonly record struct CompactionBudget(int Window, int Reserve, int Usable, int KeepRecent)
-{
-    public int TriggerTokens(double ratio) => (int)(Usable * ratio);
-
-    /// <summary>The line a running turn compacts at: well above the trigger, so a turn usually finishes before it.</summary>
-    public int EmergencyTokens(double ratio) => (int)(Usable * ratio);
-
-    public int TargetTokens(double ratio) => Math.Max(1, (int)(Usable * ratio));
-
-    public int RegrowthTokens => Math.Max(1, (int)(Usable * CompactionPolicy.RegrowthShare));
-
-    /// <summary>The newest tokens kept verbatim: the configured figure or min(20 000, ⌊0.2·U⌋), at least 1.</summary>
-    public int KeepRecentTokens => Math.Max(1, KeepRecent);
-}
-
 /// <summary>
-/// The reduction rung reclaimed context: old tool results were replaced by receipts. Emitted once per pass that
-/// actually replaced something, with the release split by the tool that produced it.
-/// </summary>
-public sealed record AgentContextReduced(
-    string AgentId,
-    int TokensBefore,
-    int TokensAfter,
-    int DroppedResults,
-    int ReadTokens,
-    int BashTokens,
-    int ImageTokens,
-    int OtherTokens) : AgentEvent(AgentId);
-
-/// <summary>Why automatic summarization stopped on an instance.</summary>
-public enum CompactionStallReason
-{
-    /// <summary>Two consecutive summaries left the context above the line they compacted against.</summary>
-    Ineffective = 0,
-
-    /// <summary>
-    /// What no summary can drop — the inherited prefix, the stable prefix, the tool definitions and the newest messages the
-    /// summarizer must keep — already exceeds the line.
-    /// </summary>
-    Irreducible = 1,
-}
-
-/// <summary>
-/// Automatic summarization gave up on an instance: either <see cref="CompactionStallReason.Ineffective"/> (two attempts left the
-/// context above the trigger line) or <see cref="CompactionStallReason.Irreducible"/> (a floor no summary can get below already
-/// exceeds it, detected before any summarizer request). It stays off until a manual compaction, another model, or a context
-/// reduction that brings the instance back under the line.
-/// </summary>
-public sealed record AgentCompactionStalled(string AgentId, int ContextTokens, int TriggerTokens) : AgentEvent(AgentId)
-{
-    /// <summary>Which of the two dead ends was hit; the shell says a different thing for each.</summary>
-    public CompactionStallReason Reason { get; init; }
-}
-
-/// <summary>
-/// The context size C of an instance as automatic compaction sees it (the last real prompt size plus an estimate of what was
-/// appended since), reported after every model request and after every compaction. <see cref="UsableTokens"/> is the
-/// usable input budget U of the instance's model and <see cref="TriggerTokens"/> the line the measurement was judged
-/// against — the trigger line before a turn's first request, the emergency line inside a running turn; both are null
-/// when the model's window is unknown.
+/// The context size of an instance as automatic compaction sees it (the last measured request plus an estimate of what
+/// was appended since), reported after model requests and compactions. <see cref="UsableTokens"/> is the model's input
+/// window and <see cref="TriggerTokens"/> is its automatic-compaction ceiling; both null when the window is unknown.
 /// </summary>
 public sealed record AgentContextMeasured(string AgentId, int ContextTokens, int? UsableTokens, int? TriggerTokens)
     : AgentEvent(AgentId)
 {
-    /// <summary>
-    /// The prompt-cache lifetime the request being reported asked for (<c>"5m"</c>/<c>"1h"</c>), so the shell can say which one is
-    /// in force instead of leaving the user to infer it from the bill.
-    /// </summary>
     public string? CacheTtl { get; init; }
 
-    /// <summary>
-    /// The instance's cumulative usage at this measurement — the same counter <see cref="AgentTurnCompleted"/> carries, observed
-    /// after every request instead of once per turn, so the shell's readings move as the turn spends rather than at its end. A
-    /// measurement that spends nothing (a reduction, a compaction) reports the counter as it stands, so a reader that
-    /// differences sees nothing new.
-    /// </summary>
     public TokenUsage Usage { get; init; } = TokenUsage.Empty;
 }

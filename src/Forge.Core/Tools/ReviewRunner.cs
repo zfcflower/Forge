@@ -285,8 +285,8 @@ public sealed class ReviewRunner
         }
 
         builder.Append(". It runs in the background, so there is no verdict yet: its verdict, findings and guide arrive later as a ")
-            .Append("session-reply message in this conversation, and you can keep working meanwhile (subagent_stop '")
-            .Append(started.AgentId).Append("' ends it).");
+            .Append("session-reply message in this conversation, and you can keep working meanwhile (subagent {\"action\":\"stop\",\"agentId\":\"")
+            .Append(started.AgentId).Append("\"} ends it).");
         if (step is not null)
         {
             builder.Append("\nStep #").Append(step.Id)

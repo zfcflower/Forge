@@ -519,7 +519,7 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
             return Invalid("the user approved, but the extension could not be committed: " + Describe(exception));
         }
 
-        // ExtensionSubmitTool.Report formats the standard Approved line from draft + ToolNames; leave Message empty
+        // ExtensionTool.Report formats the standard Approved line from draft + ToolNames; leave Message empty
         // so the confirmation is not repeated twice.
         return new ExtensionSubmitResult(
             ExtensionSubmitOutcome.Approved,

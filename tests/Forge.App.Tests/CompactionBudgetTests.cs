@@ -1,104 +1,368 @@
+using System.Text.Json.Nodes;
+using Forge.Abstractions;
 using Forge.Core.Agents;
 using Xunit;
 
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The raw tail a compaction keeps is the one number a large-window model gets wrong for free: derived it is min(20 000,
-/// 0.2·U), which on a 1M window is under three percent of the budget the model has. A configured figure replaces it, and
-/// still has to leave the target reachable.
+/// OpenCode's compaction settings arithmetic: the buffer keeps a share or token count of the window free below the
+/// ceiling, an unknown window never triggers automatic compaction, and summary output limits fit the room the prompt
+/// leaves.
 /// </summary>
 public class CompactionBudgetTests
 {
     [Fact]
-    public void A_configured_raw_tail_replaces_the_derived_one_and_stays_inside_the_budget()
+    public void The_ceiling_leaves_a_fifteen_percent_reserve_or_sixteen_thousand_free()
     {
-        // 170k window, unknown output cap: R = 34k, U = 136k, so the derived tail is min(20 000, 27 200) = 20 000.
-        Assert.Equal(20_000, CompactionPolicy.Budget(170_000, null)!.Value.KeepRecentTokens);
-
-        // A 1M-window model keeps the figure the settings text suggests for it instead of the derived 20 000.
-        Assert.Equal(100_000, CompactionPolicy.Budget(1_000_000, null, 100_000)!.Value.KeepRecentTokens);
-
-        // The configured figure is capped at half of U: 500 000 would otherwise make the target unreachable.
-        Assert.Equal(68_000, CompactionPolicy.Budget(170_000, null, 500_000)!.Value.KeepRecentTokens);
-
-        // With no known window there is no budget at all, configured tail or not.
-        Assert.Null(CompactionPolicy.Budget(null, null, 50_000));
+        Assert.Equal(170_000, CompactionPolicy.Ceiling(200_000, buffer: null));
+        Assert.Equal(84_000, CompactionPolicy.Ceiling(100_000, buffer: null));
+        Assert.Equal(16_000, CompactionPolicy.Ceiling(32_000, buffer: null));
+        Assert.True(double.IsPositiveInfinity(CompactionPolicy.Ceiling(null, buffer: null)));
     }
 
     [Fact]
-    public void A_known_reply_cap_shrinks_the_output_reserve_to_what_the_request_actually_allows()
+    public void A_buffer_is_a_share_of_the_window_or_a_token_count_and_an_oversized_one_falls_back()
     {
-        // 200k window, reply cap unknown: the reserve is the 20% guess, so 40k of usable input is held back.
-        var guessed = CompactionPolicy.Budget(200_000, null)!.Value;
-        Assert.Equal(40_000, guessed.Reserve);
-        Assert.Equal(160_000, guessed.Usable);
+        Assert.Equal(75_000, CompactionPolicy.Ceiling(100_000, new CompactionBuffer { Percent = 25 }));
+        Assert.Equal(75_000, CompactionPolicy.Ceiling(100_000, new CompactionBuffer { Tokens = 25_000 }));
+        Assert.Equal(84_000, CompactionPolicy.Ceiling(100_000, new CompactionBuffer { Tokens = 100_000 }));
+        Assert.Equal(100_000, CompactionPolicy.Ceiling(100_000, new CompactionBuffer { Tokens = 0 }));
+    }
 
-        // The same window with Claude's real 8192-token reply cap: the reserve is that cap, and the 32k it no longer holds
-        // back belongs to the context (the trigger line moves out with it).
-        var known = CompactionPolicy.Budget(200_000, 8_192)!.Value;
-        Assert.Equal(8_192, known.Reserve);
-        Assert.Equal(191_808, known.Usable);
-        Assert.Equal(163_036, known.TriggerTokens(0.85));
+    [Theory]
+    [InlineData("1%", 1)]
+    [InlineData("20%", 20)]
+    [InlineData("12.5%", 12.5)]
+    [InlineData("99%", 99)]
+    public void Percentage_buffers_parse_from_one_to_ninety_nine_percent(string text, double percent)
+    {
+        Assert.True(CompactionBuffer.TryParse(text, out var buffer));
+        Assert.True(buffer.IsValid);
+        Assert.Equal(percent, buffer.Percent);
+        Assert.Equal((int)Math.Round(10_000_000 * percent / 100d, MidpointRounding.AwayFromZero), buffer.Resolve(10_000_000));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("0%")]
+    [InlineData("0.5%")]
+    [InlineData("0.01%")]
+    [InlineData("100%")]
+    [InlineData("200%")]
+    [InlineData("20")]
+    [InlineData("-5%")]
+    [InlineData("%")]
+    public void Bad_percentage_buffers_are_rejected(string text) =>
+        Assert.False(CompactionBuffer.TryParse(text, out _));
+
+    [Fact]
+    public void The_summary_room_is_the_window_minus_sixteen_thousand_or_its_output_limit()
+    {
+        Assert.Equal(184_000, CompactionPolicy.SummaryRoom(200_000, 30_000));
+        Assert.Equal(184_000, CompactionPolicy.SummaryRoom(200_000, 16_000));
+        Assert.Equal(184_000, CompactionPolicy.SummaryRoom(200_000, 50_000));
+        Assert.Equal(90_000, CompactionPolicy.SummaryRoom(100_000, 10_000));
+        Assert.Equal(0, CompactionPolicy.SummaryRoom(null, 32_000));
     }
 
     [Fact]
-    public void The_mid_turn_line_has_to_sit_above_the_trigger()
+    public void The_output_limit_fits_the_room_left_in_the_window_and_keeps_a_minimum()
     {
-        // A mid-turn line at or below the trigger would turn every trigger hit into a mid-turn compaction.
-        Assert.Throws<ArgumentOutOfRangeException>(() =>
-            new CompactionPolicy { TriggerRatio = 0.85, EmergencyRatio = 0.8 }.Validate());
-        Assert.Throws<ArgumentOutOfRangeException>(() =>
-            new CompactionPolicy { TriggerRatio = 0.85, EmergencyRatio = 0.85 }.Validate());
-
-        new CompactionPolicy { TriggerRatio = 0.85, EmergencyRatio = 0.86 }.Validate();
-
-        // The emergency line is the same share of the same usable budget.
-        var budget = CompactionPolicy.Budget(170_000, null)!.Value;
-        Assert.Equal(129_200, budget.EmergencyTokens(0.95));
+        Assert.Equal(30_000, CompactionPolicy.FitOutputLimit(200_000, 32_000, 170_000, 0));
+        Assert.Equal(32_000, CompactionPolicy.FitOutputLimit(null, 32_000, 170_000, 0));
+        Assert.Equal(1_024, CompactionPolicy.FitOutputLimit(100_000, 32_000, 200_000, 0));
+        Assert.Equal(1_024, CompactionPolicy.FitOutputLimit(100_000, null, 200_000, 0));
+        Assert.Equal(256_000, CompactionPolicy.FitOutputLimit(null, 1_000_000, 0, 0));
+        // Estimated input carries the 15% error margin.
+        Assert.Equal(29_999, CompactionPolicy.FitOutputLimit(200_000, 32_000, 100_000, 60_870));
     }
 
     [Fact]
-    public void The_reserve_is_the_cap_the_request_carries_not_the_catalogue_ceiling()
+    public void Settings_round_trip_the_opencode_shape_and_ignore_retired_percentage_knobs()
     {
-        // 200k window, catalogue says 64 000, but the request is sent with 8 192 (the protocol default): that is the reserve.
-        Assert.Equal(8_192, CompactionPolicy.Budget(200_000, 64_000, wireMaxOutput: 8_192)!.Value.Reserve);
+        var directory = TempDirectories.Create("forge-compaction-settings-");
+        try
+        {
+            var path = Path.Combine(directory, "settings.json");
+            File.WriteAllText(
+                path,
+                """
+                {
+                  "compaction": {
+                    "enabled": true,
+                    "triggerPercent": 85,
+                    "targetPercent": 50,
+                    "keepRecentTokens": 20000,
+                    "emergencyPercent": 95,
+                    "auto": false,
+                    "background": false,
+                    "idle_compaction": true,
+                    "compaction_jobs": true,
+                    "keep": { "tokens": 1234 },
+                    "buffer": "20%"
+                  },
+                  "experimental": {
+                    "idle_compaction": true,
+                    "compaction_jobs": false
+                  }
+                }
+                """);
+            var store = new Forge.App.Agents.CompactionSettingsStore(path);
+            Assert.Equal(
+                new Forge.App.Agents.CompactionSettings(
+                    false,
+                    false,
+                    1234,
+                    new CompactionBuffer { Percent = 20 },
+                    IdleCompaction: true,
+                    CompactionJobs: false),
+                store.Current);
+            var policy = store.Current.ToPolicy(null, null);
+            Assert.True(policy.IdleCompaction);
+            Assert.False(policy.CompactionJobs);
 
-        // A thinking budget lifts it to 53 248. Capping that at a fifth of the window (40 000) is the bug: with the real cap
-        // as the reserve the trigger line is 0.85·(W − R), which is structurally below the prompt limit W − R.
-        var wire = CompactionPolicy.Budget(200_000, 64_000, wireMaxOutput: 53_248)!.Value;
-        Assert.Equal(53_248, wire.Reserve);
-        Assert.Equal(146_752, wire.Usable);
-        Assert.True(wire.TriggerTokens(0.85) < 200_000 - 53_248);
-        Assert.True(wire.EmergencyTokens(0.95) < 200_000 - 53_248);
+            var saved = new Forge.App.Agents.CompactionSettings(true, true, 15_000, new CompactionBuffer { Tokens = 24_000 });
+            File.WriteAllText(
+                path,
+                """{"compaction":{"auto":true,"background":true,"keep":{"tokens":15000},"buffer":24000}}""");
+            store.Refresh();
+            Assert.Equal(saved, store.Current);
+            Assert.Equal(saved, new Forge.App.Agents.CompactionSettingsStore(path).Current);
+        }
+        finally
+        {
+            TempDirectories.Delete(directory);
+        }
     }
 
     [Fact]
-    public void A_pinned_cap_on_a_protocol_that_only_sends_what_it_is_given_is_the_reserve()
+    public void Invalid_fields_fall_back_individually_and_file_edits_refresh()
     {
-        // The compatible and Responses protocols write max_completion_tokens/max_output_tokens exactly when the model pins
-        // one, so that pin is the wire figure and must not be clamped to a fifth of the window: a pinned 100k on a 200k
-        // window would otherwise reserve 40k and let the 136k trigger line sit above the 100k prompt limit.
-        var pinned = CompactionPolicy.Budget(200_000, 100_000, wireMaxOutput: 100_000)!.Value;
-        Assert.Equal(100_000, pinned.Reserve);
-        Assert.Equal(100_000, pinned.Usable);
-        Assert.True(pinned.TriggerTokens(0.85) < 200_000 - 100_000);
+        var directory = TempDirectories.Create("forge-compaction-settings-bad-");
+        try
+        {
+            var path = Path.Combine(directory, "settings.json");
+            File.WriteAllText(
+                path,
+                """{"compaction":{"auto":false,"idle_compaction":"yes","compaction_jobs":1,"keep":{"tokens":-1},"buffer":"100%"}}""");
+            var store = new Forge.App.Agents.CompactionSettingsStore(path);
+            Assert.Equal(
+                new Forge.App.Agents.CompactionSettings(false, true, Forge.App.Agents.CompactionSettings.DefaultKeepTokens, null),
+                store.Current);
 
-        // Without a wire figure the reserve stays a capability guess: the catalogue's 100k clamped to 20% of the window.
-        Assert.Equal(40_000, CompactionPolicy.Budget(200_000, 100_000)!.Value.Reserve);
+            File.WriteAllText(
+                path,
+                """{"compaction":{"background":false,"idle_compaction":true,"keep":{"tokens":4096},"buffer":"2.5%"},"experimental":{"idle_compaction":true}}""");
+            store.Refresh();
+            Assert.Equal(
+                new Forge.App.Agents.CompactionSettings(
+                    true,
+                    false,
+                    4096,
+                    new CompactionBuffer { Percent = 2.5 },
+                    IdleCompaction: true),
+                store.Current);
+
+            File.WriteAllText(path, """{"compaction":{"buffer":"0.5%"}}""");
+            store.Refresh();
+            Assert.Null(store.Current.Buffer);
+        }
+        finally
+        {
+            TempDirectories.Delete(directory);
+        }
     }
 
     [Fact]
-    public void An_output_cap_that_leaves_no_input_room_is_not_a_budget()
+    public void Experimental_flags_env_and_all_flags_follow_opencode_precedence()
     {
-        // A request whose own output cap fills the window has nothing left to compact toward; the overflow fallback still
-        // applies, but automatic compaction must not pretend there is a usable budget.
-        Assert.Null(CompactionPolicy.Budget(32_000, null, wireMaxOutput: 32_000));
-        Assert.Null(CompactionPolicy.Budget(32_000, null, wireMaxOutput: 36_864));
-        Assert.Null(CompactionPolicy.Budget(null, null));
+        static Forge.App.Agents.CompactionSettings Parse(string json, string flags = "") =>
+            Forge.App.Agents.CompactionSettingsStore.Parse((JsonObject)JsonNode.Parse(json)!, flags);
 
-        // One token of input room is still a budget; whether anything can be compacted into it is the floor's decision.
-        var narrow = CompactionPolicy.Budget(32_000, null, wireMaxOutput: 31_999)!.Value;
-        Assert.Equal(1, narrow.Usable);
+        Assert.Equal(Forge.App.Agents.CompactionSettings.Default, Parse("{}"));
+        var configured = Parse("""{"experimental":{"idle_compaction":true,"compaction_jobs":true}}""");
+        Assert.True(configured.IdleCompaction);
+        Assert.True(configured.CompactionJobs);
+
+        // all_flags turns on regular flags only: idle_compaction is opt-in on every build.
+        Assert.True(Parse("""{"experimental":{"all_flags":true}}""").CompactionJobs);
+        Assert.False(Parse("""{"experimental":{"all_flags":true}}""").IdleCompaction);
+
+        // Per-flag config wins over all_flags; false leaves the build default rather than disabling.
+        var explicitFlags = Parse("""{"experimental":{"all_flags":true,"compaction_jobs":false,"idle_compaction":true}}""");
+        Assert.False(explicitFlags.CompactionJobs);
+        Assert.True(explicitFlags.IdleCompaction);
+        Assert.Equal(
+            Forge.App.Agents.CompactionSettings.DefaultCompactionJobs,
+            Parse("""{"experimental":{"all_flags":false}}""").CompactionJobs);
+
+        // FORGE_FLAGS outranks config and all_flags, and its own -key turns a configured flag off.
+        Assert.False(Parse("""{"experimental":{"compaction_jobs":true}}""", "-compaction_jobs").CompactionJobs);
+        Assert.True(Parse("""{"experimental":{"compaction_jobs":false}}""", "compaction_jobs").CompactionJobs);
+        Assert.False(Parse("""{"experimental":{"all_flags":true}}""", "-compaction_jobs").CompactionJobs);
+        Assert.False(Parse("""{"experimental":{"idle_compaction":true}}""", "-idle_compaction").IdleCompaction);
+        Assert.True(Parse("""{}""", "idle_compaction").IdleCompaction);
+        Assert.True(Parse("""{}""", "all").CompactionJobs);
+        Assert.False(Parse("""{}""", "all,-compaction_jobs").CompactionJobs);
+        Assert.False(Parse("""{}""", "all").IdleCompaction);
+    }
+
+    [Fact]
+    public void Legacy_compaction_keys_alias_to_their_new_fields_with_native_values_winning()
+    {
+        static Forge.App.Agents.CompactionSettings Parse(string json) =>
+            Forge.App.Agents.CompactionSettingsStore.Parse((JsonObject)JsonNode.Parse(json)!, string.Empty);
+
+        var legacy = Parse("""{"compaction":{"preserve_recent_tokens":20000,"reserved":1234}}""");
+        Assert.Equal(20_000, legacy.KeepTokens);
+        Assert.Equal(new CompactionBuffer { Tokens = 1234 }, legacy.Buffer);
+
+        var nativeWins = Parse("""{"compaction":{"preserve_recent_tokens":20000,"reserved":1234,"keep":{"tokens":100},"buffer":"20%"}}""");
+        Assert.Equal(100, nativeWins.KeepTokens);
+        Assert.Equal(new CompactionBuffer { Percent = 20 }, nativeWins.Buffer);
+
+        // Malformed native values fall back to the valid legacy value, as OpenCode's decoder does.
+        var fallback = Parse("""{"compaction":{"preserve_recent_tokens":20000,"reserved":1234,"keep":{"tokens":-1},"buffer":"0.5%"}}""");
+        Assert.Equal(20_000, fallback.KeepTokens);
+        Assert.Equal(new CompactionBuffer { Tokens = 1234 }, fallback.Buffer);
+
+        // tail_turns and prune are unsupported and omitted, not mapped onto another setting.
+        var retired = Parse("""{"compaction":{"tail_turns":3,"prune":true,"buffer":"20%"}}""");
+        Assert.Equal(Forge.App.Agents.CompactionSettings.DefaultKeepTokens, retired.KeepTokens);
+        Assert.Equal(new CompactionBuffer { Percent = 20 }, retired.Buffer);
+    }
+    [Fact]
+    public void Malformed_settings_fall_back_and_reload_after_the_file_recovers()
+    {
+        var directory = TempDirectories.Create("forge-compaction-settings-retry-");
+        try
+        {
+            var path = Path.Combine(directory, "settings.json");
+            const string valid = """{"compaction":{"auto":false}}""";
+            var earlier = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            File.WriteAllText(path, valid);
+            File.SetLastWriteTimeUtc(path, earlier);
+            var store = new Forge.App.Agents.CompactionSettingsStore(path);
+            Assert.False(store.Current.Auto);
+
+            // Same length and timestamp as the valid content it is restored to below: a failed read must not record
+            // them as the last-seen snapshot, or the recovery would be skipped as unchanged.
+            var broken = "{" + new string(' ', valid.Length - 1);
+            var brokenAt = earlier.AddMinutes(5);
+            File.WriteAllText(path, broken);
+            File.SetLastWriteTimeUtc(path, brokenAt);
+            store.Refresh();
+            Assert.Equal(Forge.App.Agents.CompactionSettings.Default, store.Current);
+
+            File.WriteAllText(path, valid);
+            File.SetLastWriteTimeUtc(path, brokenAt);
+            store.Refresh();
+            Assert.False(store.Current.Auto);
+        }
+        finally
+        {
+            TempDirectories.Delete(directory);
+        }
+    }
+
+    [Fact]
+    public void Context_limit_is_separate_from_the_input_window_used_by_the_ceiling()
+    {
+        var model = new ModelSettings("model");
+        var policy = new CompactionPolicy
+        {
+            ContextWindow = _ => 180_000,
+            ContextLimit = _ => 200_000,
+        };
+        Assert.Equal(180_000, policy.InputWindow(model));
+        Assert.Equal(200_000, policy.ContextLimitFor(model));
+        Assert.Equal(30_000, CompactionPolicy.FitOutputLimit(policy.ContextLimitFor(model), 32_000, 170_000, 0));
+        Assert.Equal(10_000, CompactionPolicy.FitOutputLimit(policy.InputWindow(model), 32_000, 170_000, 0));
+
+        // Without a separate raw context resolver the input window remains the fallback.
+        var fallback = new CompactionPolicy { ContextWindow = _ => 180_000 };
+        Assert.Equal(180_000, fallback.ContextLimitFor(model));
+    }
+
+    [Fact]
+    public void To_policy_carries_the_summary_model_resolver()
+    {
+        Func<ModelSettings, ModelSettings?> resolver = static _ => new ModelSettings("summary");
+        var policy = Forge.App.Agents.CompactionSettings.Default.ToPolicy(null, null, summaryModel: resolver);
+
+        Assert.Same(resolver, policy.SummaryModel);
+        Assert.Equal(new ModelSettings("summary"), policy.SummaryModelFor(new ModelSettings("session")));
+    }
+
+    [Fact]
+    public void Cached_input_is_not_counted_twice_in_prompt_estimates()
+    {
+        var usage = new TokenUsage(60_000, 1_000, CacheReadTokens: 50_000, CacheWriteTokens: 2_000);
+
+        Assert.Equal(60_000, CompactionTokens.PromptTokens(usage));
+        Assert.Equal(61_000, CompactionTokens.MeasuredTokens(usage));
+    }
+
+    [Fact]
+    public void Character_token_and_media_estimates_match_opencode()
+    {
+        Assert.Equal(0, CompactionTokens.Count(""));
+        Assert.Equal(1, CompactionTokens.Count("1234"));
+        Assert.Equal(1, CompactionTokens.Count("12345"));
+        Assert.Equal(2, CompactionTokens.Count("123456"));
+        Assert.Equal(1, CompactionTokens.Count("中文文本"));
+        Assert.Equal(1_500, CompactionTokens.EstimateBlock(new ImageBlock("image/png", "AAAA")));
+        Assert.Equal(2_000, CompactionTokens.EstimateBlock(new FileBlock("application/pdf", new string('a', 100_000))));
+        Assert.Equal(1_500, CompactionTokens.EstimateBlock(new FileBlock("video/mp4", new string('a', 100_000))));
+        Assert.Equal(6_000, CompactionTokens.EstimateBlock(new FileBlock("video/mp4", new string('a', 3_000_000))));
+        Assert.Equal(1_000, CompactionTokens.EstimateBlock(new FileBlock("audio/mpeg", new string('a', 650_000))));
+        Assert.Equal(0, CompactionTokens.EstimateBlock(new FileBlock("application/octet-stream", "AAAA")));
+    }
+
+    [Fact]
+    public void Recent_text_matches_opencode_and_keeps_tool_outputs_compact()
+    {
+        var image = new ChatMessage(
+            MessageRole.User,
+            [new TextBlock("Look"), new ImageBlock("image/png", "AAAA"), new FileBlock("application/pdf", "AAAA", "spec.pdf")]);
+        Assert.Equal(
+            "[User]: Look\n[Attached image/png: inline attachment]\n[Attached application/pdf: spec.pdf]",
+            SessionRecentText.MessageToText(image));
+
+        var call = new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "read", "{\"path\":\"a\"}")]);
+        Assert.Equal("[Assistant tool call]: read({\"path\":\"a\"})", SessionRecentText.MessageToText(call));
+
+        var result = new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", "ok")]);
+        Assert.Equal("[Tool result]: ok", SessionRecentText.MessageToText(result));
+
+        var longText = new string('x', 1_250);
+        Assert.Equal(
+            $"[Tool result]: {longText}\n[truncated]",
+            SessionRecentText.MessageToText(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", longText + "end")])));
+        Assert.Equal(
+            "[Tool error]: " + new string('e', 2_000),
+            SessionRecentText.MessageToText(new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", new string('e', 2_000), IsError: true)])));
+    }
+
+    [Fact]
+    public void Flattening_shortens_old_tool_outputs_and_keeps_user_text_clipped()
+    {
+        var call = new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "read", "{\"path\":\"a\"}")]);
+        Assert.Equal("[Assistant tool call]: read({\"path\":\"a\"})", CompactionTokens.FlattenMessage(call, CompactionTokens.Transcript.Whole));
+        Assert.Equal(
+            "[Assistant tool call]: read({\"path\":\"a\"})",
+            CompactionTokens.FlattenMessage(call, CompactionTokens.Transcript.OutputsRemoved));
+
+        var output = new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", new string('x', 2_500))]);
+        Assert.StartsWith("[Tool result]: x", CompactionTokens.FlattenMessage(output, CompactionTokens.Transcript.OutputsClipped), StringComparison.Ordinal);
+        Assert.Contains("characters omitted", CompactionTokens.FlattenMessage(output, CompactionTokens.Transcript.OutputsClipped), StringComparison.Ordinal);
+        Assert.Equal("[Tool result omitted]", CompactionTokens.FlattenMessage(output, CompactionTokens.Transcript.OutputsRemoved));
+        Assert.Equal(string.Empty, CompactionTokens.FlattenMessage(output, CompactionTokens.Transcript.UserOnly));
+
+        var user = new ChatMessage(MessageRole.User, [new TextBlock(new string('u', 2_500))]);
+        Assert.Equal(string.Empty, CompactionTokens.FlattenMessage(user, CompactionTokens.Transcript.Omitted));
+        Assert.Contains("characters omitted", CompactionTokens.FlattenMessage(user, CompactionTokens.Transcript.UserOnly), StringComparison.Ordinal);
+        Assert.Contains("500 characters omitted", CompactionTokens.FlattenMessage(user, CompactionTokens.Transcript.UserOnly), StringComparison.Ordinal);
     }
 }

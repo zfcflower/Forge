@@ -203,6 +203,18 @@ internal sealed class PluginState
         await Task.WhenAny(pending, Task.Delay(bound, ct)).ConfigureAwait(false);
     }
 
+    /// <summary>Whether any execution of this plugin is in flight (caller holds the plugin gate for a stable answer).</summary>
+    public bool HasActiveExecutions
+    {
+        get
+        {
+            lock (sync)
+            {
+                return inFlight > 0;
+            }
+        }
+    }
+
     private async Task EnterQueuedAsync(CancellationToken ct)
     {
         var waiter = new Waiter(this);

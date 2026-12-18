@@ -122,7 +122,7 @@ internal readonly record struct AgentUsageScope(AgentDefinition? Definition, int
     public static AgentUsageScope Root(AgentDefinition? definition) => new(definition, 0, false);
 
     /// <summary>A session the user drives: its kind's definition, one level down (<see cref="SubAgentScheduler.UserSessionDepth"/>),
-    /// and no extension authoring tools.</summary>
+    /// and no extension authoring tool.</summary>
     public static AgentUsageScope UserSession(AgentDefinition? definition) =>
         new(definition, SubAgentScheduler.UserSessionDepth, true);
 }

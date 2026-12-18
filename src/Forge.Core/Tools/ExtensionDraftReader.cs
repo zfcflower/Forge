@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Forge.Core.Tools;
 
 /// <summary>
-/// Reads and validates the model arguments of <c>extension_stage</c>. Everything a draft can get wrong locally is rejected
+/// Reads and validates the model arguments of <c>extension</c> action <c>stage</c>. Everything a draft can get wrong locally is rejected
 /// here, before <see cref="IExtensionAuthoring"/> is touched, so a malformed draft never reaches the staging area or the
 /// approval card. Parsing uses <see cref="JsonDocument"/> only: no reflection, no serializer.
 /// </summary>
@@ -98,7 +98,7 @@ internal static class ExtensionDraftReader
         }
     }
 
-    /// <summary>Reads the <c>extensionId</c> and <c>version</c> of <c>extension_manage</c>.</summary>
+    /// <summary>Reads the <c>extensionId</c> and <c>version</c> of <c>extension</c> actions <c>disable</c>/<c>delete</c>.</summary>
     public static bool TryReadIdAndVersion(string argumentsJson, out string id, out string version, out string error)
     {
         id = string.Empty;

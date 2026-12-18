@@ -131,12 +131,9 @@ public sealed class ProviderOutputCapTests : IDisposable
         var model = new ModelSettings("m", thinking, pin);
         await DrainAsync(Anthropic(handler), new ChatRequest("sys", [], [ChatMessage.User("hi")], model));
 
-        // The body says `expected`; the reserve compaction subtracts from the window is that same number, so a trigger line
-        // can never sit above the request's real prompt limit.
+        // The body says `expected`; the catalogue output limit compaction reads is this same capability figure.
         Assert.Contains($"\"max_tokens\":{expected}", handler.Body, StringComparison.Ordinal);
         Assert.Equal(expected, OutputCeiling.Wire(model));
-        Assert.Equal(
-            expected,
-            CompactionPolicy.Budget(200_000, null, wireMaxOutput: OutputCeiling.Wire(model))!.Value.Reserve);
+        Assert.Equal(expected, CompactionPolicy.FitOutputLimit(200_000, expected, 0, 0));
     }
 }

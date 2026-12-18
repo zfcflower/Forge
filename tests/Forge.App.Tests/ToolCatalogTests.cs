@@ -162,17 +162,17 @@ public sealed class ToolCatalogTests : IDisposable
         // the children it already spawned, and skill is how the orchestration's index is made good on: switching any of
         // them off leaves a feature with no entry point, so the page offers no switch.
         Assert.False(byName["read_artifact"].CanDisable);
-        Assert.False(byName["subagent_stop"].CanDisable);
+        Assert.False(byName["subagent"].CanDisable);
         Assert.False(byName["skill"].CanDisable);
 
         // The five names are pinned here independently: deriving the expectation from HarnessRetrievalTools itself would let
         // a tool drop out of both lists without this test noticing.
         Assert.Equal(
-            ["read_artifact", "read_session", "search_session"],
+            ["read_artifact", "session_read", "session_search"],
             ToolRegistry.HarnessRetrievalTools);
 
-        // The five retrieval tools are a session's own past, and the loop writes three of them into the context as the
-        // model's next step: none of them may be switched off, whether or not the harness itself points at it.
+        // Retrieval is a session's own past; the loop writes read_artifact into a spill note and session_read into a receipt
+        // pointer, so none of the three may be switched off.
         foreach (var name in ToolRegistry.HarnessRetrievalTools)
         {
             Assert.False(byName[name].CanDisable, $"{name} must have no switch: it is how the session's own past is read back.");

@@ -1120,7 +1120,7 @@
     <value>Script tools (run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>A script reaches the tools its agent holds: the file and shell tools (read, ls, find, grep, write, edit, copy, move, delete, shell), the web tools, the read-only git tools except git_diff, the MCP tools and every tool a plugin declares. Each call is approved exactly like a direct one. While the extension host runs, an agent that holds run_code still gets the ten file and shell tools directly, plus the three reads that end the step in one call (web_fetch, git_status, git_log); web_search, git_fetch, the MCP tools and plugin tools are reached only through scripts. git_diff and the git write tools are never in a script.</value>
+    <value>A script reaches the tools its agent holds: the file and shell tools (read, ls, find, grep, write, edit, copy, move, delete, shell), the web tools, the read-only git tools except git_diff, the MCP tools and every tool a plugin declares. Each call is approved exactly like a direct one. While the extension host runs, an agent that holds run_code gets the ordinary file and shell tools (read, write, edit, ls, find, grep, shell), plus repo_map, code-intelligence tools, spec_get, spec_edit and the reads that end the step in one call (web_fetch, git_status, git_log) directly; copy, move, delete, spec_graph, spec_search, spec_validate, web_search, git_fetch, the MCP tools and plugin tools are reached only through scripts. git_diff and the git write tools are never in a script.</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>Concurrent calls</value>
@@ -1140,74 +1140,17 @@
   <data name="codeMode.settings.toolsHint" feature="codeMode" xml:space="preserve">
     <value>Tool names separated by commas, semicolons or newlines; a trailing * is a wildcard (for example web_*). Blank means every candidate. A candidate the list leaves out is offered as a direct tool instead of through scripts.</value>
   </data>
-  <data name="compaction.settings.title" feature="compaction" xml:space="preserve">
-    <value>Context compaction</value>
-  </data>
-  <data name="compaction.settings.enabled" feature="compaction" xml:space="preserve">
-    <value>Compact automatically</value>
-  </data>
-  <data name="compaction.settings.trigger" feature="compaction" xml:space="preserve">
-    <value>Trigger (% of the usable window)</value>
-  </data>
-  <data name="compaction.settings.target" feature="compaction" xml:space="preserve">
-    <value>Target (% of the usable window)</value>
-  </data>
-  <data name="compaction.settings.hint" feature="compaction" xml:space="preserve">
-    <value>Reaching trigger × usable input compacts down to target × usable input; the newest messages stay raw, older ones become a summary (still retrievable with read_session). Usable input = window − output reserve.</value>
-  </data>
-  <data name="compaction.settings.triggerHint" feature="compaction" xml:space="preserve">
-    <value>Compaction starts once the context reaches this share of the usable input. Lower = earlier, less raw text kept; higher = fewer compactions but a likelier overflow retry. 80–90 is a good range, 75 for CJK-heavy sessions.</value>
-  </data>
-  <data name="compaction.settings.targetHint" feature="compaction" xml:space="preserve">
-    <value>The size of the context after compaction (summary + the raw tail kept), not “how much raw text survives”. It decides how far off the next compaction is: 85→50 leaves about 0.35 × usable input, roughly 5–6 ordinary reads. About 60% of the trigger is a good target.</value>
-  </data>
-  <data name="compaction.settings.triggerInvalid" feature="compaction" xml:space="preserve">
-    <value>The trigger must be between {0} and {1}.</value>
-  </data>
-  <data name="compaction.settings.targetInvalid" feature="compaction" xml:space="preserve">
-    <value>The target must be at least 1 and below the trigger.</value>
-  </data>
-  <data name="compaction.settings.keepRecent" feature="compaction" xml:space="preserve">
-    <value>Keep recent (tokens)</value>
-  </data>
-  <data name="compaction.settings.keepRecentHint" feature="compaction" xml:space="preserve">
-    <value>How much of the newest conversation stays verbatim across a compaction. Empty = derived (min(20 000, 0.2 × usable input)); 100 000 suits a 1M-window model. It is still capped at half the target so a compaction can reach the target.</value>
-  </data>
-  <data name="compaction.settings.keepRecentInvalid" feature="compaction" xml:space="preserve">
-    <value>Keep recent must be between {0} and {1}, or empty</value>
-  </data>
-  <data name="compaction.settings.emergency" feature="compaction" xml:space="preserve">
-    <value>Mid-turn line (% of the usable window)</value>
-  </data>
-  <data name="compaction.settings.emergencyHint" feature="compaction" xml:space="preserve">
-    <value>While a turn is still running and collecting tool results, only this line starts a compaction mid-turn. Default 95: the turn keeps its raw evidence and compaction waits until the window is nearly full. Higher = fewer mid-turn compactions but a likelier rejected request.</value>
-  </data>
-  <data name="compaction.settings.emergencyInvalid" feature="compaction" xml:space="preserve">
-    <value>The mid-turn line must be between 90 and 99 and above the trigger</value>
-  </data>
-  <data name="compaction.settings.saveFailed" feature="compaction" xml:space="preserve">
-    <value>Could not save the compaction settings: {0}</value>
-  </data>
-  <data name="compaction.settings.budget" feature="compaction" xml:space="preserve">
-    <value>Tell the model its context usage</value>
-  </data>
-  <data name="compaction.settings.budgetHint" feature="compaction" xml:space="preserve">
-    <value>Appends one line per request — used/usable (percent) and the automatic-compaction line — about 25 tokens. Off, the model can only infer its remaining room from truncated tool output.</value>
-  </data>
   <data name="compaction.command.description" feature="compaction" xml:space="preserve">
-    <value>Compact the context (keeps the recent messages; add text to set a focus)</value>
-  </data>
-  <data name="compaction.stalled" feature="compaction" xml:space="preserve">
-    <value>The context is still above the trigger line ({0} tokens, trigger {1}); automatic summarization is off. Old tool output is still reclaimed as receipts; /compact or another model restarts it.</value>
-  </data>
-  <data name="compaction.blocked" feature="compaction" xml:space="preserve">
-    <value>Too much of the window is beyond compaction ({0} tokens, trigger {1}): the inherited prefix, the system prefix and the tool definitions already exceed the line, so no summary could help and none was requested; a model with a larger window, or fewer tools, is the way forward.</value>
+    <value>Compact the context</value>
   </data>
   <data name="compaction.manual.nothing" feature="compaction" xml:space="preserve">
     <value>Nothing to compact.</value>
   </data>
   <data name="compaction.manual.busy" feature="compaction" xml:space="preserve">
-    <value>Cannot compact while a turn is running.</value>
+    <value>Cannot compact while this session is handing over.</value>
+  </data>
+  <data name="compaction.manual.queued" feature="compaction" xml:space="preserve">
+    <value>Compaction queued; it will run when the current turn ends.</value>
   </data>
   <data name="compaction.manual.failed" feature="compaction" xml:space="preserve">
     <value>Compaction failed: {0}</value>
@@ -3492,7 +3435,7 @@ Try again once it is idle.</value>
     <value>{0}</value>
   </data>
   <data name="session.strip.context.tooltip" feature="instruments" xml:space="preserve">
-    <value>Context {0} of {1} usable ({2}%); compacts automatically at {3} ({4}%)</value>
+    <value>Context {0} of {1} window ({2}%); compacts automatically at {3} ({4}%)</value>
   </data>
   <data name="session.strip.context.tooltip.unknown" feature="instruments" xml:space="preserve">
     <value>Context {0}; the model's window is unknown, so there is no percentage</value>
@@ -6289,7 +6232,7 @@ Try again once it is idle.</value>
     <value>Max output (tokens)</value>
   </data>
   <data name="providers.editor.maxOutputHint" feature="provider" xml:space="preserve">
-    <value>The largest single reply this provider's models accept — also each request's max_tokens. Empty = unknown, and compaction then reserves 20% of the window for output (larger than needed). Claude models are usually 8192, some take 32000–64000; each model can override it.</value>
+    <value>The largest single reply this provider's models accept — also each request's max_tokens. Empty = unknown; compaction then assumes a 32k output limit. Claude models are usually 8192, some take 32000–64000; each model can override it.</value>
   </data>
   <data name="providers.editor.test" feature="provider" xml:space="preserve">
     <value>Test connection</value>
@@ -7335,10 +7278,10 @@ Try again once it is idle.</value>
     <value>Role changed - the prompt cache is written once more</value>
   </data>
   <data name="session.roleChanged.root" feature="session" xml:space="preserve">
-    <value>"{0}" is a root session now, with the root's tool surface (the extension tools included). Its next turn rewrites the whole cache prefix once - system prompt and tool definitions - and the turns after it hit the cache again; the conversation itself is untouched, and the other agent tabs of the branch keep theirs</value>
+    <value>"{0}" is a root session now, with the root's tool surface (the extension tool included). Its next turn rewrites the whole cache prefix once - system prompt and tool definitions - and the turns after it hit the cache again; the conversation itself is untouched, and the other agent tabs of the branch keep theirs</value>
   </data>
   <data name="session.roleChanged.agent" feature="session" xml:space="preserve">
-    <value>"{0}" is an agent session now, with its agent kind's tool surface (the extension tools are gone). Its next turn rewrites the whole cache prefix once - system prompt and tool definitions - and the turns after it hit the cache again; the conversation itself is untouched</value>
+    <value>"{0}" is an agent session now, with its agent kind's tool surface (the extension tool is gone). Its next turn rewrites the whole cache prefix once - system prompt and tool definitions - and the turns after it hit the cache again; the conversation itself is untouched</value>
   </data>
   <data name="turn.checkpointFailed" feature="session" xml:space="preserve">
     <value>Turn checkpoint failed: {0}</value>
@@ -8258,21 +8201,6 @@ This folder is not a git repository. Run git init here?</value>
   </data>
   <data name="usage.summary.turns.value" feature="usage" xml:space="preserve">
     <value>{0} recorded · {1} this window</value>
-  </data>
-  <data name="usage.summary.reduction" feature="usage" xml:space="preserve">
-    <value>Reclaimed by receipts</value>
-  </data>
-  <data name="usage.summary.reduction.image" feature="usage" xml:space="preserve">
-    <value>images {0}</value>
-  </data>
-  <data name="usage.summary.reduction.others" feature="usage" xml:space="preserve">
-    <value>other {0}</value>
-  </data>
-  <data name="usage.summary.reduction.count" feature="usage" xml:space="preserve">
-    <value>{0} ({1}) · {2} dropped</value>
-  </data>
-  <data name="usage.summary.reduction.ratio" feature="usage" xml:space="preserve">
-    <value>Receipts enough / summarizer needed</value>
   </data>
   <data name="viewer.previous" feature="viewer" xml:space="preserve">
     <value>Previous</value>

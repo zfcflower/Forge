@@ -136,7 +136,7 @@ public sealed class BackgroundSpawnTests : IDisposable
                 // back exactly the message, and the task the child was given is in it.
                 var spawn = await SpawnCallAsync(store, root.Id);
                 Assert.Contains(
-                    "任务: read_session {\"scope\":\"messages\",\"fromSeq\":" + spawn.Seq + ",\"toSeq\":" + spawn.Seq + "}",
+                    "任务: session_read {\"messageID\":\"m" + spawn.Seq + "\",\"full\":true}",
                     receipt.Text,
                     StringComparison.Ordinal);
                 Assert.Contains(
@@ -160,9 +160,97 @@ public sealed class BackgroundSpawnTests : IDisposable
                     var toolMessage = Assert.Single(provider.ParentRequests[1], static message => message.Role == MessageRole.Tool);
                     var toolResult = Assert.IsType<ToolResultBlock>(Assert.Single(toolMessage.Content));
                     Assert.Contains("still running, so there is no report yet", toolResult.Text, StringComparison.Ordinal);
-                    Assert.Contains("subagent_steer", toolResult.Text, StringComparison.Ordinal);
+                    Assert.Contains("`subagent`", toolResult.Text, StringComparison.Ordinal);
                     Assert.False(toolResult.IsError);
                 }
+            }
+            finally
+            {
+                provider.ReleaseChild();
+                tab.Dispose();
+                store.Dispose();
+            }
+        });
+
+    /// <summary>
+    /// Closing a finished child's read-only history tab while the scheduler still holds the child for reuse must keep its
+    /// transcript: a resumed run continues that transcript and its round counter, so clearing it would restart the rounds
+    /// against the stored turn metrics. Once memory pressure drops the idle child from the scheduler, closing releases it.
+    /// </summary>
+    [Fact]
+    public Task Closing_a_resumable_finished_subagent_tab_keeps_its_transcript_until_pressure_drops_it() =>
+        SharedUi.RunAsync(async () =>
+        {
+            var store = TempDirectories.Sessions(directory);
+            var root = await ((ISessionCatalog)store).CreateAsync(
+                new SessionCreate(directory, "resumable close"),
+                CancellationToken.None);
+            var provider = new ScriptedProvider();
+            var receipts = new Receipts();
+            var runtime = new SessionRuntime(
+                new AgentRuntimeServices(
+                    ProviderFactory: _ => provider,
+                    HostClient: null,
+                    Store: store,
+                    Catalog: store,
+                    Todos: TempDirectories.Todos(directory),
+                    Model: new ModelSettings("test-model"))
+                {
+                    SessionMessages = () => receipts,
+                },
+                root);
+            using var http = new HttpClient();
+            var tab = new SessionWorkspaceViewModel(
+                root,
+                runtime,
+                checkpoints: null,
+                store,
+                new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+            {
+                AutoResumeDelay = TimeSpan.FromMinutes(5),
+            };
+            var parentDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.TurnCompleted += _ => parentDone.TrySetResult();
+
+            try
+            {
+                tab.Draft = "delegate the analysis and keep going";
+                tab.SendCommand.Execute(null);
+                await WaitForTurnEndAsync(tab, parentDone);
+                provider.ReleaseChild();
+                await Receipts.WaitAsync(receipts, TimeSpan.FromMinutes(1));
+
+                var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                tab.SubAgentsChanged += () =>
+                {
+                    if (tab.SubAgents.Count > 0 && tab.SubAgents[0].Status == SubAgentStatus.Completed)
+                    {
+                        finished.TrySetResult();
+                    }
+                };
+                var child = Assert.Single(tab.SubAgents);
+                if (child.Status != SubAgentStatus.Completed)
+                {
+                    await finished.Task.WaitAsync(TimeSpan.FromMinutes(1));
+                }
+
+                // The user closed the child's tab and reopened it from the finished menu as a read-only history tab.
+                tab.RetireSubAgent(child);
+                var moved = Assert.Single(tab.Finished);
+                tab.OpenFinished(moved);
+                Assert.True(moved.IsReadOnly);
+                Assert.True(runtime.IsSubAgentResumable(moved.AgentId));
+                var rounds = moved.Transcript.Rounds.Count;
+                Assert.True(rounds > 0);
+
+                tab.OnReadOnlySubAgentTabClosed(moved);
+                Assert.Equal(rounds, moved.Transcript.Rounds.Count);
+
+                // Pressure drops the idle child from the scheduler; from here the row is history only.
+                Assert.Equal(1, runtime.TrimIdleSubAgents());
+                Assert.False(runtime.IsSubAgentResumable(moved.AgentId));
+                tab.OnReadOnlySubAgentTabClosed(moved);
+                Assert.True(moved.Transcript.IsEmpty);
             }
             finally
             {

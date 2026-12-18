@@ -8,8 +8,10 @@ namespace Forge.IO.Tools;
 /// preference change applies to the next call.
 /// <para>The set is the one the built-in agents name — <c>read</c>, <c>write</c>, <c>edit</c>, <c>ls</c>, <c>find</c>,
 /// <c>grep</c>, <c>copy</c>, <c>move</c>, <c>delete</c>, <c>shell</c> — and nothing more: fewer, sharper tools are cheaper to
-/// route and to cache than a family of synonyms. Copy, move and delete are tools of their own because a process start costs
-/// far more than the file operation, and because the workspace bound and the path gate cannot see inside a shell command.</para>
+/// route and to cache than a family of synonyms. Copy, move and delete remain tools of their own because a process start
+/// costs far more than the file operation, and because the workspace bound and the path gate cannot see inside a shell
+/// command; while <c>run_code</c> is active they are script-only by default (see <c>CodeModeTools</c>), so they cost no
+/// direct definition and keep their boundary and version ledger.</para>
 /// </summary>
 public sealed class FileTools
 {

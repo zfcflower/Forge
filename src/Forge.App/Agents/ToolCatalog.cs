@@ -30,25 +30,21 @@ internal static class ToolCatalog
     /// </summary>
     private static readonly (string Name, string Group)[] CoreTools =
     [
-        (SearchSessionTool.Name, ToolGroups.Retrieval),
-        (ReadSessionTool.Name, ToolGroups.Retrieval),
+        (SessionSearchTool.Name, ToolGroups.Retrieval),
+        (SessionReadTool.Name, ToolGroups.Retrieval),
         (ReadArtifactTool.Name, ToolGroups.Retrieval),
         (TodoTool.Name, ToolGroups.Session),
         (AskUser, ToolGroups.Session),
         (SetTitleTool.Name, ToolGroups.Session),
         (SpawnAgentTool.Name, ToolGroups.Agents),
-        (SubAgentSteerTool.Name, ToolGroups.Agents),
-        (SubAgentFollowUpTool.Name, ToolGroups.Agents),
-        (SubAgentStopTool.Name, ToolGroups.Agents),
+        (SubAgentControlTool.Name, ToolGroups.Agents),
         (Forge.Abstractions.SessionReplies.ToolName, ToolGroups.Session),
     ];
 
     /// <summary>
     /// Tools another feature cannot run without. The three retrieval tools are a session's own past, and the loop itself writes
-    /// two of them into the context as the model's next step - <c>read_artifact</c> for a spilled result, <c>read_session</c>
-    /// for a folded block's <c>originals:</c>/<c>retrieve:</c> lines and the in-turn notes that move a result or an input out -
-    /// so a switch that removed one of them would leave the model pointing at a tool that answers "unknown tool". The search has
-    /// no such pointer, but it is how a child finds a turn or a seq range nobody handed it, so it carries the same rule. The sub-agent control tools are how a parent reaches the children it
+    /// two of them into the context as the model's next step: <c>read_artifact</c> for a spilled result and <c>session_read</c>
+    /// for a receipt pointer; the search is how an agent finds a message or a range nobody handed it. The sub-agent control tools are how a parent reaches the children it
     /// already spawned (switching off <c>spawn_agent</c> here is the way to stop spawning), <c>skill</c> is how the
     /// orchestration's skill index is made good on - the root prompt tells the model to load a skill by name - and
     /// <c>message_session</c> is the one channel between a root and the sessions the user drove under it. A stored switch for
@@ -57,8 +53,8 @@ internal static class ToolCatalog
     private static readonly FrozenSet<string> Required = FrozenSet.Create(
         StringComparer.Ordinal,
         [
-            ReadArtifactTool.Name, ReadSessionTool.Name, SearchSessionTool.Name,
-            SubAgentSteerTool.Name, SubAgentFollowUpTool.Name, SubAgentStopTool.Name, SkillTool.Name,
+            ReadArtifactTool.Name, SessionReadTool.Name, SessionSearchTool.Name,
+            SubAgentControlTool.Name, SkillTool.Name,
             // The one channel between a root and the sessions the user drove under it (forge-core "session messaging"): switching it
             // off would leave "the user @-mentioned the session" with no way to act on it.
             Forge.Abstractions.SessionReplies.ToolName,
@@ -66,7 +62,7 @@ internal static class ToolCatalog
 
     private static readonly string[] ExtensionTools =
     [
-        ExtensionToolNames.List, ExtensionToolNames.Stage, ExtensionToolNames.Manage,
+        ExtensionToolNames.Extension,
     ];
 
     /// <summary>The names Core's own built-in tools use, plus <c>run_code</c>: a plugin tool may not take one of them on the

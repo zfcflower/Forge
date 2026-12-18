@@ -101,6 +101,6 @@ public sealed record AgentOptions
     /// <summary>How long a gap makes <c>"auto"</c> move to the hour; the short lifetime's own expiry, with a little slack.</summary>
     public TimeSpan CacheTtlPromotionGap { get; init; } = TimeSpan.FromMinutes(5);
 
-    /// <summary>Clock for the turn meter, the elapsed-time reminder and the cache-lifetime decision.</summary>
+    /// <summary>Clock for the elapsed-time reminder and the cache-lifetime decision.</summary>
     public TimeProvider CacheTtlClock { get; init; } = TimeProvider.System;
 }

@@ -201,12 +201,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// recoverable or just lost.</summary>
     private int turnArtifactReads;
 
-    /// <summary>This turn's <c>read_session</c> calls by the root agent, failed ones included: the retrieval counter beside the
+    /// <summary>This turn's <c>session_read</c> calls by the root agent, failed ones included: the retrieval counter beside the
     /// spill numbers, telling how often the model had to go back to older stored messages.</summary>
     private int turnHistoryReads;
 
-    /// <summary>This turn's <c>search_session</c> calls by the root agent: one count, because search is the step before
-    /// reading a range back.</summary>
+    /// <summary>This turn's <c>session_search</c> calls by the root agent: one count, because search is the step before
+    /// reading a message back.</summary>
     private int turnSearchReads;
 
     /// <summary>
@@ -216,18 +216,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// </summary>
     private readonly ConcurrentDictionary<string, int> toolCallsByName = new(StringComparer.Ordinal);
 
-    /// <summary>How many read ranges the turn line names, and how many slots there are for them: a model that hunts through ten
-    /// ranges is described by the first three and by <see cref="turnHistoryReads"/>, not by ten strings.</summary>
-    private const int TurnReadRangeSlots = 3;
-
-    /// <summary>
-    /// The message ranges this turn's root agent asked <c>read_session</c> for, in arrival order, one string per request
-    /// (<c>s:41-41</c>, <c>s:7-*</c>) and at most <see cref="TurnReadRangeSlots"/> of them: each request takes the next free
-    /// slot on the event thread and a later one finds none, so what the line names is what the turn first asked for. Slots are
-    /// written once and read once, hence the <c>Volatile</c> access rather than a lock.
-    /// </summary>
-    private readonly string?[] turnReadRanges = new string?[TurnReadRangeSlots];
-    private int turnReadRangeRequests;
 
     /// <summary>Requests of the naming turn that carried the naming line: incremented from the agent loop's thread, so the cap
     /// holds without a lock. The window never reopens, so the counter never has to be reset.</summary>
@@ -329,10 +317,17 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private bool isReadOnlyView;
     private Task? historyLoad;
     private bool historyLoaded;
+    private bool historySeeded;
+    private bool subAgentsRestored;
+    private LocText providerMissingNotice;
     private bool isHistoryLoading;
     private long historyBeforeSeq = long.MaxValue;
     /// <summary>Turns the store holds above the oldest loaded round: the count the next page is numbered from.</summary>
     private long historyTurnsBefore;
+    /// <summary>Pages currently replayed into the transcript (the initial newest page counts as one).</summary>
+    private int historyPagesLoaded;
+    /// <summary>Bumped when the replayed history is dropped; an older-page read that started before it must not prepend.</summary>
+    private int historyGeneration;
     /// <summary>The metrics rows read when the tab opened; older pages reuse them instead of re-reading the table.</summary>
     private IReadOnlyList<TurnMetric> historyMetrics = [];
     private bool hasOlderHistory;
@@ -484,6 +479,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         if (!providers.IsConfigured)
         {
             var missing = SessionStrings.SessionProviderMissingText(providers.StatusText.Resolve());
+            providerMissingNotice = missing;
             Transcript.AddNotice(missing, isError: true);
             notifications.Notify(
                 NotificationLevel.Error,
@@ -611,8 +607,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     public RelayCommand RedirectCommand { get; }
 
     /// <summary>
-    /// The context gauge's click: the same manual compaction as <c>/compact</c>, offered only while
-    /// <see cref="CanCompactNow"/> holds (re-evaluated with every send-state change).
+    /// The context gauge's click: the same manual compaction as <c>/compact</c>. It is offered while
+    /// <see cref="CanCompactNow"/> holds (re-evaluated with every send-state change); a click during a running turn or
+    /// turn-start gate is queued and merged with any pending request until the tab reaches its next safe point.
     /// </summary>
     public AsyncRelayCommand CompactCommand => compactCommand ??= new AsyncRelayCommand(_ => CompactNowAsync(), () => CanCompactNow);
 
@@ -637,15 +634,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     public SessionInstrumentsViewModel Instruments { get; }
 
     /// <summary>
-    /// The trailing line a given agent reads about its own budget (the same measurement its gauge shows), or null when the
-    /// preference turned it off or that agent has no instruments yet. Called on every request, from the agent loop's thread:
-    /// the line is an immutable string, and the agent id selects the instance's own numbers.
-    /// </summary>
-    private string? BudgetLine(string agentId) =>
-        appPreferences?.ChatContextBudget == false ? null : InstrumentsOf(agentId)?.ContextBudgetLine;
-
-    /// <summary>
-    /// The trailing line one request carries: the instance's own budget, the naming nudge while the session that request
+    /// The trailing line one request carries: the naming nudge while the session that request
     /// belongs to still has its naming window open, plus a line when another session is running in the same worktree. A
     /// view answers for its own instance only - the root tab for the root, an agent-session tab for its own child; a
     /// model-spawned child's naming line comes from the runtime itself (it has no tab), and no view adds the shared-worktree
@@ -653,7 +642,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// </summary>
     private string? DynamicContext(string agentId)
     {
-        var budget = BudgetLine(agentId);
         var naming = NamingNudge(agentId);
 
         // Only this view's own turn answers the shared-worktree line: a model-spawned child shares the worktree through its
@@ -663,7 +651,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             : string.Equals(agentId, Volatile.Read(ref agentAgentId), StringComparison.Ordinal);
         if (!own)
         {
-            return budget is null ? naming : naming is null ? budget : string.Concat(budget, "\n", naming);
+            return naming;
         }
 
         // Shared-worktree visibility: the model never sees the other tab, so the request says another session is running in
@@ -679,7 +667,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             naming = naming is null ? notice : string.Concat(naming, "\n", notice);
         }
 
-        return budget is null ? naming : naming is null ? budget : string.Concat(budget, "\n", naming);
+        return naming;
     }
 
     /// <summary>
@@ -1174,6 +1162,37 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     public Task EnsureHistoryAsync(CancellationToken ct) =>
         disposed || historyLoaded ? Task.CompletedTask : historyLoad ??= ReplayHistoryAsync(ct);
 
+    /// <summary>
+    /// Drops the replayed transcript of an inactive read-only tab under memory pressure. Nothing is lost: the messages stay
+    /// in the store, the next activation calls <see cref="EnsureHistoryAsync"/> and replays the newest page again (the
+    /// sub-agent roster and the seeded usage are kept, so they are not restored or counted twice). A live or writable tab
+    /// never unloads: a turn in flight appends to the transcript it draws.
+    /// </summary>
+    internal bool UnloadHistoryForReuse()
+    {
+        if (!isReadOnlyView || disposed || !historyLoaded || isHistoryLoading || loadingOlderHistory || isRunning || Transcript.IsEmpty)
+        {
+            return false;
+        }
+
+        historyGeneration++;
+        Transcript.Clear();
+        if (!providerMissingNotice.IsEmpty)
+        {
+            Transcript.AddNotice(providerMissingNotice, isError: true);
+        }
+
+        historyLoad = null;
+        historyLoaded = false;
+        historyMetrics = [];
+        historyPagesLoaded = 0;
+        historyBeforeSeq = long.MaxValue;
+        historyTurnsBefore = 0;
+        HasOlderHistory = false;
+        OlderLoadFailed = false;
+        return true;
+    }
+
     /// <summary>True while the deferred replay of a restored tab is running; the transcript shows its waiting state.</summary>
     public bool IsHistoryLoading
     {
@@ -1238,7 +1257,19 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return OlderPageLoad.NotReady;
         }
 
+        if (historyPagesLoaded >= HistoryPageLimit)
+        {
+            // The active transcript keeps a bounded window: releasing older pages needs forward paging this list does not
+            // have, so the transcript stops growing here and the store keeps the rest for search/reopen.
+            HasOlderHistory = false;
+            historyMetrics = [];
+            AppLogs.Session.ZLogInformation(
+                $"older history capped at {HistoryPageLimit} pages for session {SessionId}");
+            return OlderPageLoad.Exhausted;
+        }
+
         loadingOlderHistory = true;
+        var generation = historyGeneration;
         try
         {
             var load = await TranscriptReplay
@@ -1252,6 +1283,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     historyMetrics,
                     historyTurnsBefore)
                 .ConfigureAwait(true);
+            if (disposed || !historyLoaded || generation != historyGeneration)
+            {
+                // The tab unloaded or closed while the read ran: its transcript no longer belongs to this page.
+                return OlderPageLoad.NotReady;
+            }
+
             OlderLoadFailed = false;
             if (load.Page.Messages.Count == 0)
             {
@@ -1263,9 +1300,17 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             // merged transcript could also stamp a run in progress.
             var (older, _) = TranscriptReplay.ReplayPage(load, messageSource: Transcript.MessageSource);
             Transcript.PrependRounds(older);
+            historyPagesLoaded++;
             historyBeforeSeq = load.Page.Messages[0].Seq;
             historyTurnsBefore = load.Page.TurnsBefore;
-            HasOlderHistory = load.Page.HasMore;
+            HasOlderHistory = load.Page.HasMore && historyPagesLoaded < HistoryPageLimit;
+            if (load.Page.HasMore && historyPagesLoaded >= HistoryPageLimit)
+            {
+                historyMetrics = [];
+                AppLogs.Session.ZLogInformation(
+                    $"older history capped at {HistoryPageLimit} pages for session {SessionId}");
+            }
+
             return OlderPageLoad.Loaded;
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or ArgumentException)
@@ -1282,6 +1327,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     /// <summary>Messages per history page: a page is the unit the transcript loads, reads and prepends.</summary>
     internal const int HistoryPageMessages = 100;
+
+    /// <summary>
+    /// Most pages one active transcript keeps replayed at once (the newest page plus seven older ones, 800 messages). A
+    /// session longer than this keeps the rest in the store; the transcript stops prefetching older pages instead of growing
+    /// without bound.
+    /// </summary>
+    internal const int HistoryPageLimit = 8;
 
     private async Task ReplayHistoryAsync(CancellationToken ct)
     {
@@ -1321,6 +1373,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         // Set before the reads: one attempt per tab, whether it succeeds or fails.
         historyLoaded = true;
+        var initial = !subAgentsRestored;
         try
         {
             var load = await TranscriptReplay
@@ -1335,34 +1388,51 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             Transcript.SeedRoundCounter(load.Page.TurnsBefore);
             // The tool counts are the session's, not the page's: one query over the stored transcript, run with the history so
             // the resources window never shows a reopened session as unused.
-            await LoadToolCallCountsAsync(ct).ConfigureAwait(true);
-            Instruments.SeedHistory(TranscriptReplay.Apply(Transcript, load.Page.Messages, load.Metrics));
+            if (initial)
+            {
+                await LoadToolCallCountsAsync(ct).ConfigureAwait(true);
+            }
+
+            var total = TranscriptReplay.Apply(Transcript, load.Page.Messages, load.Metrics);
+            historyPagesLoaded = 1;
+            if (!historySeeded)
+            {
+                Instruments.SeedHistory(total);
+                historySeeded = true;
+            }
+
             // The clock, the stream time, the tool count, the outcome and the model are not in the stored messages: the
             // replay pairs each round with its own metrics row by the row's recorded seq, inside the one funnel every
             // loading path shares. The same rows also restore the composer's last model below.
-            await RestoreComposerSelectionAsync(load.Metrics, ct).ConfigureAwait(true);
+            if (initial)
+            {
+                await RestoreComposerSelectionAsync(load.Metrics, ct).ConfigureAwait(true);
+            }
+
             historyBeforeSeq = load.Page.Messages.Count > 0 ? load.Page.Messages[0].Seq : 1;
             historyTurnsBefore = load.Page.TurnsBefore;
             historyMetrics = load.Metrics;
-            HasOlderHistory = load.Page.HasMore;
+            HasOlderHistory = load.Page.HasMore && historyPagesLoaded < HistoryPageLimit;
 
-            // The divider tooltips price with the composer's current choice when a replayed row names no model;
-            // live turns resolve the same way, so a model switch re-prices what the next hover shows.
+            // The divider tooltips price with the composer's current choice when a replayed row names no model; live turns
+            // resolve the same way, so a model switch re-prices what the next hover shows.
             Transcript.ResolveCost = ResolveTurnCost;
 
-            await RestoreSubAgentsAsync(SessionId, "root", ct).ConfigureAwait(true);
+            if (initial)
+            {
+                await RestoreSubAgentsAsync(SessionId, "root", ct).ConfigureAwait(true);
+                subAgentsRestored = true;
+                SyncFinishedMenu();
 
-            SyncFinishedMenu();
+                OnPropertyChanged(nameof(HasSubAgents));
+                OnPropertyChanged(nameof(ShowsSubAgentToggle));
+                RaiseSubAgentCounters();
 
-            OnPropertyChanged(nameof(HasSubAgents));
-            OnPropertyChanged(nameof(ShowsSubAgentToggle));
-            RaiseSubAgentCounters();
-
-            // The replayed roster is what the project tree draws its agent rows (and the session's chevron) from, so the
-            // owners have to hear about it: without this a restored session kept no agent rows until something else
-            // refreshed the whole tree.
-            SubAgentsChanged?.Invoke();
-
+                // The replayed roster is what the project tree draws its agent rows (and the session's chevron) from, so the
+                // owners have to hear about it: without this a restored session kept no agent rows until something else
+                // refreshed the whole tree.
+                SubAgentsChanged?.Invoke();
+            }
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or ArgumentException)
         {
@@ -1847,6 +1917,43 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     }
 
     /// <summary>
+    /// Under memory pressure, drops the root runtime's idle reusable sub-agent histories and retires the finished children
+    /// from the live roster into the finished menu with their transcripts unloaded. Their sessions stay in the store; a
+    /// later spawn simply starts a fresh child. Running children and user-driven sessions stay.
+    /// </summary>
+    internal void TrimIdleSubAgents()
+    {
+        if (runtime?.TrimIdleSubAgents() is not > 0)
+        {
+            return;
+        }
+
+        var retired = false;
+        for (var index = subAgents.Count - 1; index >= 0; index--)
+        {
+            var agent = subAgents[index];
+            if (!agent.IsFinished)
+            {
+                continue;
+            }
+
+            if (!finished.Contains(agent) && subAgents.Remove(agent))
+            {
+                subAgentById.TryRemove(agent.AgentId, out _);
+                finished.Add(agent);
+                retired = true;
+            }
+
+            agent.UnloadTranscript();
+        }
+
+        if (retired)
+        {
+            RaiseSubAgentRosterChanged();
+        }
+    }
+
+    /// <summary>
     /// Opens a finished sub-agent as a read-only tab. Its transcript is replayed from the child session store when the
     /// in-memory one is empty, so it survives a restart.
     /// </summary>
@@ -1859,6 +1966,20 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         if (agent.Transcript.IsEmpty)
         {
             _ = ReplayFinishedAsync(agent);
+        }
+    }
+
+    /// <summary>
+    /// A read-only finished sub-agent's tab closed: drops its replayed transcript only when the scheduler can no longer hand
+    /// this child another task. A child still in its reuse pool keeps the transcript so a resumed run continues its rounds
+    /// instead of starting over against the same stored turn metrics; once the pool drops it, opening the row replays from
+    /// the child session store again.
+    /// </summary>
+    public void OnReadOnlySubAgentTabClosed(SubAgentViewModel agent)
+    {
+        if (agent.IsReadOnly && runtime?.IsSubAgentResumable(agent.AgentId) != true)
+        {
+            agent.UnloadTranscript();
         }
     }
 
@@ -1896,7 +2017,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// attachments the current model or provider cannot take blocks sending until they are removed (the composer shows why).
     /// </summary>
     private bool EvaluateCanSend() =>
-        !isReadOnlyView && !isHandingOver && !isRunning && !gating && !compacting &&
+        !isReadOnlyView && !isHandingOver && !isRunning && !gating && !compacting && !pendingCompaction &&
         (HasDraft() ? !Composer.AttachmentsBlocked : HasSendableQueue());
 
     /// <summary>Something typed or attached: either is enough to send.</summary>
@@ -1972,7 +2093,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     internal IReadOnlyList<string> BusyReasons()
     {
         var reasons = new List<string>(5);
-        if (isRunning || compacting)
+        if (isRunning || compacting || pendingCompaction)
         {
             reasons.Add(HandoverStrings.LifecycleHandoverBusyTurn);
         }
@@ -2032,11 +2153,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // turn is the one they asked for and not two turns racing for the same session.
         CancelAutoResume();
         var typed = draft.Trim();
-        if (TryParseCompactCommand(typed, out var focus) && !Composer.HasAttachments)
+        if (IsCompactCommand(typed) && !Composer.HasAttachments)
         {
             Draft = string.Empty;
             queuePaused = false;
-            await CompactNowAsync(focus).ConfigureAwait(true);
+            await CompactNowAsync().ConfigureAwait(true);
             return;
         }
 
@@ -2060,82 +2181,81 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         await RunTurnAsync(prompt, CancellationToken.None).ConfigureAwait(true);
     }
 
-    // --- compaction (feature B) ---
+    // --- compaction ---
     /// <summary>The composer command that compacts the root context now instead of sending a message.</summary>
     public const string CompactCommandText = "/compact";
 
     private bool compacting;
+    private bool pendingCompaction;
 
-    internal static bool IsCompactCommand(string text) => TryParseCompactCommand(text, out _);
+    /// <summary><c>/compact</c> in any case, alone on the line; <c>/compactfoo</c> or focus text is an ordinary message.</summary>
+    internal static bool IsCompactCommand(string text) =>
+        text.AsSpan().Trim().Equals(CompactCommandText.AsSpan(), StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// <c>/compact</c> (command word in any case) alone or followed by whitespace and focus text; <paramref name="focus"/> is
-    /// that text trimmed, null when there is none. <c>/compactfoo</c> is not the command.
-    /// </summary>
-    internal static bool TryParseCompactCommand(string text, out string? focus)
-    {
-        focus = null;
-        var trimmed = text.AsSpan().Trim();
-        if (!trimmed.StartsWith(CompactCommandText, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        var rest = trimmed[CompactCommandText.Length..];
-        if (rest.IsEmpty)
-        {
-            return true;
-        }
-
-        if (!char.IsWhiteSpace(rest[0]))
-        {
-            return false;
-        }
-
-        var remainder = rest.Trim();
-        focus = remainder.IsEmpty ? null : remainder.ToString();
-        return true;
-    }
-
-    /// <summary>Whether a manual compaction can start: a live, idle session (no turn, no compaction under way).</summary>
-    public bool CanCompactNow => !disposed && !isReadOnlyView && runtime is not null && !isRunning && !gating && !isHandingOver && !compacting;
+    /// <summary>Whether this live tab can take a manual compaction request (running and gating requests are queued).</summary>
+    public bool CanCompactNow => !disposed && !isReadOnlyView && runtime is not null && !isHandingOver;
 
     /// <summary>
-    /// Manual compaction (<c>/compact [focus]</c>, the context gauge): summarizes everything but the newest keepRecent tokens
-    /// regardless of the threshold, with <paramref name="focus"/> as additional summarizer focus, and re-enables automatic
-    /// compaction. Sending stays blocked while it runs; the outcome is a notice.
+    /// Manual compaction (<c>/compact</c>, the context gauge): summarizes the stored context into a checkpoint regardless
+    /// of the ceiling and the automatic-compaction switch. A request during a running turn, gate or compaction is queued
+    /// (duplicates merge) and runs before queued messages once the current work ends; the outcome is a notice.
     /// </summary>
-    public async Task CompactNowAsync(string? focus = null)
+    public async Task CompactNowAsync()
     {
         if (disposed || isReadOnlyView || runtime is not { } live)
         {
             return;
         }
 
-        if (!CanCompactNow)
+        if (isHandingOver)
         {
             Transcript.AddNotice(CompactionStrings.Busy(), isError: true);
             return;
         }
 
+        if (agentSession is not null && agentChildSessionId is not { Length: > 0 })
+        {
+            Transcript.AddNotice(CompactionStrings.Nothing());
+            return;
+        }
+
+        if (isRunning || gating || compacting || pendingCompaction)
+        {
+            RequestPendingCompaction();
+            return;
+        }
+
+        pendingCompaction = false;
         compacting = true;
         RefreshCanSend();
         // A compaction is one of this tab's busy sources: a delivery waiting for it looks again when it starts or ends.
         PulseIdle();
+        var compactsChild = agentSession is not null;
         AgentContextMeasured? measured = null;
         try
         {
             // The measurement arrives on a worker thread; it is only read after the await, back on the UI thread.
-            var result = await live.CompactNowAsync(
-                value =>
-                {
-                    if (value is AgentContextMeasured context && string.Equals(context.AgentId, "root", StringComparison.Ordinal))
+            var result = compactsChild
+                ? await CompactAgentSessionContextAsync(
+                    live,
+                    value =>
                     {
-                        Volatile.Write(ref measured, context);
-                    }
-                },
-                focus,
-                CancellationToken.None).ConfigureAwait(true);
+                        if (value is AgentContextMeasured context)
+                        {
+                            Volatile.Write(ref measured, context);
+                        }
+                    },
+                    CancellationToken.None).ConfigureAwait(true)
+                : await live.CompactNowAsync(
+                    value =>
+                    {
+                        if (value is AgentContextMeasured context
+                            && string.Equals(context.AgentId, "root", StringComparison.Ordinal))
+                        {
+                            Volatile.Write(ref measured, context);
+                        }
+                    },
+                    CancellationToken.None).ConfigureAwait(true);
             if (result is null)
             {
                 Transcript.AddNotice(CompactionStrings.Nothing());
@@ -2145,7 +2265,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 Transcript.AddNotice(SessionStrings.Compacted(result.TokensBefore, result.TokensAfter));
                 if (Volatile.Read(ref measured) is { } context)
                 {
-                    Instruments.NoteContext(context.AgentId, context.ContextTokens, context.UsableTokens, context.TriggerTokens);
+                    Instruments.NoteContext(
+                        compactsChild ? "root" : context.AgentId,
+                        context.ContextTokens,
+                        context.UsableTokens,
+                        context.TriggerTokens);
                 }
                 else
                 {
@@ -2153,11 +2277,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 }
             }
         }
-        catch (InvalidOperationException)
-        {
-            Transcript.AddNotice(CompactionStrings.Busy(), isError: true);
-        }
-        catch (Exception exception) when (exception is CompactionFailedException or ProviderException or IOException or DbException or ObjectDisposedException)
+        catch (Exception exception) when (exception is CompactionFailedException or ProviderException or IOException or DbException or InvalidOperationException)
         {
             Transcript.AddNotice(CompactionStrings.Failed(exception.Message), isError: true);
         }
@@ -2169,10 +2289,65 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             ScheduleNext();
         }
     }
+    private void RequestPendingCompaction()
+    {
+        if (pendingCompaction)
+        {
+            return;
+        }
+
+        pendingCompaction = true;
+        Transcript.AddNotice(CompactionStrings.Queued());
+        RefreshCanSend();
+        PulseIdle();
+    }
+
+    /// <summary>Compacts this agent-session tab's own child context, resolving the child instance the same way a turn does.</summary>
+    private async Task<CompactionResult?> CompactAgentSessionContextAsync(
+        SessionRuntime live,
+        Action<AgentEvent> sink,
+        CancellationToken ct)
+    {
+        if (agentChildSessionId is not { Length: > 0 } childId)
+        {
+            return null;
+        }
+
+        var child = AgentSessionDefinition() is { } definition
+            ? await ResolveAgentChildAsync(live, definition, ct).ConfigureAwait(true)
+            : live.FindUserChild(childId);
+        if (child is null)
+        {
+            return null;
+        }
+
+        agentInstance = child;
+        return await live.CompactUserChildAsync(child, sink, ct).ConfigureAwait(true);
+    }
+
+    /// <summary>Consumes <c>/compact</c> typed while a turn runs or a queue control is chosen, queuing it without attachments.</summary>
+    private bool TryTakeCompactCommand()
+    {
+        if (!IsCompactCommand(draft) || Composer.HasAttachments)
+        {
+            return false;
+        }
+
+        Draft = string.Empty;
+        queuePaused = false;
+        RequestPendingCompaction();
+        return true;
+    }
+
     // --- end compaction ---
 
     private void Queue()
     {
+        if (TryTakeCompactCommand())
+        {
+            return;
+        }
+
         if (TakeDraft() is not { } prompt)
         {
             return;
@@ -2393,6 +2568,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     private void Interject()
     {
+        if (TryTakeCompactCommand())
+        {
+            return;
+        }
+
         if (TakeDraft() is not { } prompt)
         {
             return;
@@ -2428,6 +2608,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     private void Redirect()
     {
+        if (TryTakeCompactCommand())
+        {
+            return;
+        }
+
         if (TakeDraft() is not { } prompt)
         {
             return;
@@ -2601,14 +2786,18 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             OnQueueChanged();
         }
 
-        if (disposed || isRunning || isReadOnlyView || compacting)
+        if (disposed || isRunning || isReadOnlyView || gating || compacting)
         {
             return;
         }
 
-        var redirect = redirectText;
-        redirectText = null;
-        if (redirect is null && (queuePaused || !HasSendableQueue()))
+        var redirect = pendingCompaction ? null : redirectText;
+        if (!pendingCompaction)
+        {
+            redirectText = null;
+        }
+
+        if (!pendingCompaction && redirect is null && (queuePaused || !HasSendableQueue()))
         {
             return;
         }
@@ -2623,7 +2812,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return;
         }
 
-        if (isRunning)
+        if (isRunning || gating || compacting)
         {
             // Something else started in between: the redirect waits in the queue like any other message.
             if (redirect is not null)
@@ -2631,6 +2820,18 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 AddQueued(new QueuedMessageViewModel(redirect, isInterjection: false, WithdrawQueued, workspace: WorkDir), 0);
             }
 
+            return;
+        }
+
+        if (pendingCompaction)
+        {
+            if (redirect is not null)
+            {
+                AddQueued(new QueuedMessageViewModel(redirect, isInterjection: false, WithdrawQueued, workspace: WorkDir), 0);
+            }
+
+            pendingCompaction = false;
+            await CompactNowAsync().ConfigureAwait(true);
             return;
         }
 
@@ -2693,6 +2894,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         var text = prompt.Text;
         if (!await PassesTurnGateAsync(prompt).ConfigureAwait(true))
         {
+            ScheduleNext();
             return;
         }
 
@@ -2723,9 +2925,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         Interlocked.Exchange(ref turnArtifactReads, 0);
         Interlocked.Exchange(ref turnHistoryReads, 0);
         Interlocked.Exchange(ref turnSearchReads, 0);
-        // The count is also the number of slots in use: a range this turn never asks for is never read, so the slots a
-        // previous turn filled do not have to be cleared.
-        Interlocked.Exchange(ref turnReadRangeRequests, 0);
         turnRetryReason = null;
         Interlocked.Exchange(ref turnRetries, 0);
         Interlocked.Exchange(ref turnRetryWaitMs, 0);
@@ -3013,7 +3212,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// attached — a <c>builtin.quota-resume</c> waiting for the reset already is the retry, and two would fight over the turn.
     /// </summary>
     private bool IsRetryableTurn() =>
-        !disposed && !isReadOnlyView && !isRunning && !gating && !compacting && !isHandingOver && !HasAutomationBanner;
+        !disposed && !isReadOnlyView && !isRunning && !gating && !compacting && !pendingCompaction && !isHandingOver && !HasAutomationBanner;
 
     /// <summary>
     /// Sends <paramref name="text"/> under <paramref name="orchestration"/> as a turn of its own, past the composer: the home
@@ -3122,35 +3321,55 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     private async Task RunAutoResumeAsync(CancellationTokenSource pending)
     {
+        var token = pending.Token;
         try
         {
-            await Task.Delay(AutoResumeDelay, pending.Token).ConfigureAwait(false);
+            await Task.Delay(AutoResumeDelay, token).ConfigureAwait(false);
+            while (true)
+            {
+                // The turn itself has to start on the UI thread like any other: through the ordinary turn path, so the gate,
+                // the queue and every failure path stay the ones a user's own continue would go through. A compaction or
+                // gate still busy at the deadline holds the retry on the tab's own idle signal instead of dropping it.
+                var wait = await Dispatcher.UIThread.InvokeAsync<Task?>(() =>
+                {
+                    if (!ReferenceEquals(autoResumePending, pending))
+                    {
+                        return null;
+                    }
+
+                    if (disposed || isReadOnlyView || isRunning)
+                    {
+                        autoResumePending = null;
+                        SetAutomationBanner(null, null);
+                        return null;
+                    }
+
+                    if (compacting || pendingCompaction || gating || isHandingOver)
+                    {
+                        return IdleSignal;
+                    }
+
+                    autoResumePending = null;
+                    SetAutomationBanner(null, null);
+                    _ = ContinueTurnAsync();
+                    return null;
+                });
+                if (wait is null)
+                {
+                    break;
+                }
+
+                await wait.WaitAsync(token).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException)
         {
             return;
         }
-
-        // The turn itself has to start on the UI thread like any other: through the ordinary turn path, so the gate, the queue
-        // and every failure path stay the ones a user's own "继续" would go through.
-        await Dispatcher.UIThread.InvokeAsync(() =>
+        finally
         {
-            if (disposed || !ReferenceEquals(autoResumePending, pending))
-            {
-                return;
-            }
-
-            autoResumePending = null;
-            SetAutomationBanner(null, null);
-            if (isReadOnlyView || isRunning)
-            {
-                return;
-            }
-
-            _ = ContinueTurnAsync();
-        });
-
-        pending.Dispose();
+            pending.Dispose();
+        }
     }
 
     /// <summary>Stops the automatic continue and clears its banner; a no-op when none is pending (an automation's banner stays).</summary>
@@ -3164,7 +3383,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         autoResumePending = null;
         pending.Cancel();
-        pending.Dispose();
         SetAutomationBanner(null, null);
     }
 
@@ -3229,7 +3447,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 }
 
                 // Retrieval is what the shaping is judged against: the reads say whether the model found its way back through
-                // the context it was given, and the ranges say how wide it had to ask.
+                // the context it was given.
                 NoteRetrievalCall(finished.Call);
             }
 
@@ -3561,8 +3779,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 FinishTool(denied.AgentId, denied.Call.Id);
                 Card(denied.AgentId)?.DenyTool(denied.Call, SessionStrings.ToolDeniedText(denied.Call.Name), at);
                 break;
-            case AgentCompacted compacted:
-                Card(compacted.AgentId)?.AddNotice(SessionStrings.Compacted(compacted.TokensBefore, compacted.TokensAfter));
+            case AgentCompactionEnded compaction:
+                Card(compaction.AgentId)?.AddNotice(
+                    SessionStrings.Compacted(compaction.TokensBefore, compaction.TokensAfter));
+                break;
+            case AgentCompactionFailed failure:
+                Card(failure.AgentId)?.AddNotice(
+                    CompactionStrings.Failed(failure.Error), isError: true);
                 break;
             case AgentContextMeasured context:
                 // A sub-agent has its own window and its own budget: its tab reads the same event Core sent it, through
@@ -3573,25 +3796,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 // The same event carries the spend of the request it measured, so the readings move once per request rather
                 // than once per turn.
                 NoteLiveUsage(context.AgentId, context.Usage);
-                break;
-            case AgentContextReduced reduced:
-                // The measurement that follows settles which side of the receipts/summary split this pass counts on.
-                InstrumentsOf(reduced.AgentId)?.NoteReduction(
-                    reduced.AgentId,
-                    reduced.TokensBefore,
-                    reduced.TokensAfter,
-                    reduced.DroppedResults,
-                    reduced.ReadTokens,
-                    reduced.BashTokens,
-                    reduced.ImageTokens,
-                    reduced.OtherTokens);
-                break;
-            case AgentCompactionStalled stalled:
-                Card(stalled.AgentId)?.AddNotice(
-                    stalled.Reason == CompactionStallReason.Irreducible
-                        ? CompactionStrings.Blocked(stalled.ContextTokens, stalled.TriggerTokens)
-                        : CompactionStrings.Stalled(stalled.ContextTokens, stalled.TriggerTokens),
-                    isError: true);
                 break;
             case StampedInterjection stamped:
                 // An interjection whose owning turn card was stamped on the event's own thread (see OnAgentEvent).
@@ -4023,9 +4227,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// tool calls, how many of them were scripts, and how many characters of result text they put into the conversation. It
     /// is a log line rather than a <c>turn_metrics</c> column on purpose: the columns need a schema migration and the
     /// contract around them, and the number is useful today without either. <c>scripts</c> is also the adoption signal the
-    /// CodeMode question was missing — a ratio, not a total. The retrieval tail (<c>history_reads</c>/<c>search_reads</c> and
-    /// the three <c>read_ranges</c>) is the other half of the spill numbers: <c>artifact_reads</c> says how often a cut result
-    /// was fetched back, these say how often the model had to go find context at all.
+    /// CodeMode question was missing — a ratio, not a total. The retrieval tail (<c>history_reads</c>/<c>search_reads</c>) is
+    /// the other half of the spill numbers: <c>artifact_reads</c> says how often a cut result was fetched back, these say how
+    /// often the model had to go find context at all.
     /// </summary>
     private void LogTurnToolUsage(int turn) =>
         AppLogs.Usage.ZLogInformation(
@@ -4033,22 +4237,19 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             + $"scripts={Volatile.Read(ref turnScriptCalls)} inner_calls={Volatile.Read(ref turnInnerCalls)} result_chars={Interlocked.Read(ref turnResultChars)} "
             + $"spills={Volatile.Read(ref turnSpillCalls)} spilled_chars={Interlocked.Read(ref turnSpilledChars)} "
             + $"artifact_reads={Volatile.Read(ref turnArtifactReads)} "
-            + $"history_reads={Volatile.Read(ref turnHistoryReads)} search_reads={Volatile.Read(ref turnSearchReads)} "
-            + $"read_ranges={FormatReadRanges()}");
+            + $"history_reads={Volatile.Read(ref turnHistoryReads)} search_reads={Volatile.Read(ref turnSearchReads)}");
 
     /// <summary>
-    /// Counts one retrieval call of the root agent and keeps the message range <c>read_session</c> asked for. Counted on the
-    /// event thread, from the finished event's call: a call the tool refused reached a finished event too, and no other counter
-    /// in this line asks whether the answer was good.
+    /// Counts one retrieval call of the root agent. Counted on the event thread, from the finished event's call: a call the
+    /// tool refused reached a finished event too, and no other counter in this line asks whether the answer was good.
     /// </summary>
     private void NoteRetrievalCall(ToolCall call)
     {
-        if (string.Equals(call.Name, Core.Agents.ReadSessionTool.Name, StringComparison.Ordinal))
+        if (string.Equals(call.Name, Core.Agents.SessionReadTool.Name, StringComparison.Ordinal))
         {
             Interlocked.Increment(ref turnHistoryReads);
-            NoteReadRange(call.ArgumentsJson);
         }
-        else if (string.Equals(call.Name, Core.Agents.SearchSessionTool.Name, StringComparison.Ordinal))
+        else if (string.Equals(call.Name, Core.Agents.SessionSearchTool.Name, StringComparison.Ordinal))
         {
             Interlocked.Increment(ref turnSearchReads);
         }
@@ -4086,78 +4287,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         {
             AppLogs.Session.ZLogWarning($"tool call counts skipped: {exception.GetType().Name}: {exception.Message}");
         }
-    }
-
-    /// <summary>
-    /// Writes one requested range into the next free slot; a request beyond <see cref="TurnReadRangeSlots"/> is still counted by
-    /// <see cref="NoteRetrievalCall"/> but not named. In arrival order, so the line says what the turn asked for first: a first
-    /// wide read and three narrow ones after it tell a different story than the reverse.
-    /// </summary>
-    private void NoteReadRange(string argumentsJson)
-    {
-        // The slot index comes from the same counter the line reads, so a slot and the count that vouches for it cannot
-        // disagree in the direction that matters: a count without its range reads as fewer ranges, never as a stale one.
-        var slot = Interlocked.Increment(ref turnReadRangeRequests) - 1;
-        if (slot < TurnReadRangeSlots)
-        {
-            Volatile.Write(ref turnReadRanges[slot], FormatReadRange(argumentsJson));
-        }
-    }
-
-    /// <summary>
-    /// One message range as the turn line spells it: <c>s:41-41</c> for <c>read_session</c>'s <c>fromSeq</c>-<c>toSeq</c>,
-    /// with a missing upper bound written <c>*</c> (the tool then reads to the newest message). Arguments that do not parse,
-    /// or that name no lower bound, become <c>s:?</c>: the call happened either way, and a broken range must never make the
-    /// turn's log line throw.
-    /// </summary>
-    private static string FormatReadRange(string argumentsJson)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(argumentsJson);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object
-                || !root.TryGetProperty("fromSeq", out var from)
-                || !from.TryGetInt64(out var start))
-            {
-                return "s:?";
-            }
-
-            return root.TryGetProperty("toSeq", out var to) && to.TryGetInt64(out var end)
-                ? string.Create(CultureInfo.InvariantCulture, $"s:{start}-{end}")
-                : string.Create(CultureInfo.InvariantCulture, $"s:{start}-*");
-        }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
-        {
-            // Swallowed on purpose, and it is not an error path: a turn's log line must never cost the turn, and "the
-            // arguments did not parse" is exactly what the unknown range says.
-            return "s:?";
-        }
-    }
-
-    /// <summary>The ranges the turn asked for, comma separated and <c>-</c> when it asked for none.</summary>
-    private string FormatReadRanges()
-    {
-        var requested = Volatile.Read(ref turnReadRangeRequests);
-        var builder = new StringBuilder();
-        for (var index = 0; index < (requested < TurnReadRangeSlots ? requested : TurnReadRangeSlots); index++)
-        {
-            // A slot is written after the count that vouches for it, so the last request of a turn can still be in flight
-            // here; it reads as one range fewer rather than as a wrong string.
-            if (Volatile.Read(ref turnReadRanges[index]) is not { } range)
-            {
-                continue;
-            }
-
-            if (builder.Length > 0)
-            {
-                builder.Append(',');
-            }
-
-            builder.Append(range);
-        }
-
-        return builder.Length == 0 ? "-" : builder.ToString();
     }
 
     /// <summary>The characters of text a tool result carried into the conversation, without flattening images into
@@ -4473,6 +4602,21 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         subAgentById.TryRemove(agent.AgentId, out _);
         finished.Add(agent);
+        var expired = agent.FinishedAt is { } finishedAt
+            && Clock.GetUtcNow() - finishedAt >= AgentOptions.DefaultSubAgentReuseWindow;
+        RaiseSubAgentRosterChanged();
+        if (expired)
+        {
+            // Past the reuse window the scheduler has dropped the idle instance too: the row only stays as history, so
+            // its replayed transcript (and its readings) can go; opening it replays from the store again. Done after the
+            // shell closed its tab above so no view draws a cleared transcript.
+            agent.UnloadTranscript();
+        }
+    }
+
+    /// <summary>Announces one roster membership change to the menu, the tree and the counters.</summary>
+    private void RaiseSubAgentRosterChanged()
+    {
         SyncFinishedMenu();
         OnPropertyChanged(nameof(HasSubAgents));
         OnPropertyChanged(nameof(ShowsSubAgentToggle));
@@ -4918,6 +5062,18 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
     {
         instruments?.Dispose();
         Transcript.ReleaseImages();
+    }
+
+    /// <summary>
+    /// Drops the replayed transcript and readings of a finished child that has left the reuse window. The row stays in the
+    /// finished menu; opening it replays its stored messages again (<see cref="SessionWorkspaceViewModel.OpenFinished"/>).
+    /// Never called for a child the scheduler can still resume, so no live run appends to a cleared transcript.
+    /// </summary>
+    internal void UnloadTranscript()
+    {
+        Transcript.Clear();
+        instruments?.Dispose();
+        instruments = null;
     }
 
     private SessionInstrumentsViewModel? instruments;

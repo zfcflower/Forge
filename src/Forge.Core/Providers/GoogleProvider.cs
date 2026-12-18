@@ -579,9 +579,7 @@ public sealed class GoogleProvider : HttpChatProvider
                     && feedback.ValueKind == JsonValueKind.Object
                     && ProviderJson.Str(feedback, "blockReason"u8) is { Length: > 0 } blockReason)
                 {
-                    throw new ProviderException(
-                        $"{Id}: the prompt was blocked ({blockReason}) before the model answered.",
-                        retryable: false);
+                    throw ContentFiltered($"{Id}: the prompt was blocked ({blockReason}) before the model answered.");
                 }
 
                 if (root.TryGetProperty("usageMetadata"u8, out var usageElement) && usageElement.ValueKind == JsonValueKind.Object)
@@ -695,9 +693,7 @@ public sealed class GoogleProvider : HttpChatProvider
         // only thing the server said, so it is what the user is told.
         if (blocks.Count == 0 && IsBlocked(finishReason))
         {
-            throw new ProviderException(
-                $"{Id}: the model's answer was stopped before it produced anything ({finishReason}).",
-                retryable: false);
+            throw ContentFiltered($"{Id}: the model's answer was stopped before it produced anything ({finishReason}).");
         }
 
         yield return new MessageCompleted(new ChatMessage(MessageRole.Assistant, blocks), usage, MapStopReason(finishReason, blocks))
@@ -758,6 +754,7 @@ public sealed class GoogleProvider : HttpChatProvider
     {
         "STOP" => HasToolCalls(blocks) ? StopReason.ToolUse : StopReason.EndTurn,
         "MAX_TOKENS" => StopReason.MaxTokens,
+        not null when IsBlocked(finishReason) => StopReason.ContentFilter,
         _ => StopReason.Other,
     };
 
@@ -772,6 +769,13 @@ public sealed class GoogleProvider : HttpChatProvider
         }
 
         return false;
+    }
+
+    private static ProviderException ContentFiltered(string message)
+    {
+        var failure = new ProviderException(message, retryable: false);
+        failure.Data[ProviderErrors.ContentFilterKey] = true;
+        return failure;
     }
 
     private ProviderException StreamError(JsonElement error)

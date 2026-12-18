@@ -54,7 +54,7 @@ public sealed record ChatRequest(
     public bool IncludeToolImages { get; init; } = true;
 }
 
-public enum StopReason { EndTurn, ToolUse, MaxTokens, Other }
+public enum StopReason { EndTurn, ToolUse, MaxTokens, ContentFilter, Other }
 
 public abstract record ChatStreamEvent;
 public sealed record TextDelta(string Text) : ChatStreamEvent;
@@ -210,6 +210,12 @@ public sealed class ProviderException(string message, bool retryable, int? statu
     /// failure answered something, so it keeps its normal ladder.
     /// </summary>
     public bool HeaderTimeout { get; init; }
+
+    /// <summary>
+    /// The provider refused a request because an attached image/media item exceeded its own limit; unlike a context overflow,
+    /// a text-only retry can succeed immediately.
+    /// </summary>
+    public bool MediaLimit { get; init; }
 
     /// <summary>
     /// The usage windows the failed response reported, when it reported any. An exhausted quota is usually a 429 whose only

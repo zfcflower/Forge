@@ -142,7 +142,7 @@ internal sealed partial class MermaidRenderService
     /// <summary>Sources longer than this are not rendered: they are a wall of text, not a diagram, and the timeout would be spent parsing it.</summary>
     internal const int MaxSourceLength = 64 * 1024;
 
-    internal const int MaxCacheEntries = 24;
+    internal const int MaxCacheEntries = 12;
 
     internal const int MaxConcurrentRenders = 2;
 

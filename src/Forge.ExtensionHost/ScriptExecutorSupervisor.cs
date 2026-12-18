@@ -530,7 +530,7 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
             }
 
             started = true;
-            using var prewarmStop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, stop.Token);
+            using var prewarmStop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, stop.Token, slot.Token);
             execution = await StartWorkerAsync(
                 p =>
                 {
@@ -549,7 +549,7 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
             {
                 spawning.Remove(execution.Process.Process);
                 inflightPrewarms.Remove(slot);
-                if (Volatile.Read(ref disposed) == 0 && !stop.IsStopping && execution.Process.IsAlive)
+                if (!slot.Cancelled && Volatile.Read(ref disposed) == 0 && !stop.IsStopping && execution.Process.IsAlive)
                 {
                     if (slot.Claimed)
                     {
@@ -601,6 +601,9 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
             {
                 EndStart(process);
             }
+
+            slot.Dispose();
+            slot.Finished.TrySetResult();
         }
     }
 
@@ -1054,6 +1057,54 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
         _ = DrainIdlePrewarmedAsync(toDrain);
     }
 
+    /// <summary>
+    /// Stops the idle pre-warmed blank executors under memory pressure, including pre-warm starts still in flight so a
+    /// pre-warm that was already connecting cannot refill the pool right after the sweep. A run that needs an executor
+    /// starts one on demand; the next execution or prewarm refill recreates the pool.
+    /// </summary>
+    internal Task RelieveMemoryAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        ScriptExecution[] toDrain;
+        PrewarmSlot[] pendingPrewarms;
+        lock (sync)
+        {
+            if (Volatile.Read(ref disposed) != 0 || stop.IsStopping)
+            {
+                return Task.CompletedTask;
+            }
+
+            toDrain = [.. ready];
+            ready.Clear();
+            live.AddRange(toDrain);
+            // A pre-warm claimed by a waiting script call is no longer idle: that call is about to use it. Only the
+            // unclaimed pool is cancelled, so an in-flight run is never disturbed by the sweep.
+            pendingPrewarms = [.. inflightPrewarms.Where(static slot => !slot.Claimed)];
+            inflightPrewarms.RemoveAll(static slot => !slot.Claimed);
+            foreach (var slot in pendingPrewarms)
+            {
+                slot.Cancelled = true;
+            }
+
+            lastActivityTicks = Stopwatch.GetTimestamp();
+        }
+
+        foreach (var slot in pendingPrewarms)
+        {
+            slot.Cancel();
+        }
+
+        var drains = new List<Task>(pendingPrewarms.Length + 1) { DrainIdlePrewarmedAsync(toDrain) };
+        foreach (var slot in pendingPrewarms)
+        {
+            drains.Add(slot.Finished.Task);
+        }
+
+        return drains.Count == 1
+            ? drains[0].WaitAsync(ct)
+            : Task.WhenAll(drains).WaitAsync(ct);
+    }
+
     private async Task DrainIdlePrewarmedAsync(ScriptExecution[] executions)
     {
         foreach (var execution in executions)
@@ -1165,12 +1216,64 @@ internal sealed class ScriptExecutorSupervisor : IAsyncDisposable
     /// <see cref="WorkerProcess.StartAsync"/> but not yet adopted into <see cref="live"/> or <see cref="ready"/>.</summary>
     private readonly HashSet<Process> spawning = [];
 
-    private sealed class PrewarmSlot
+    private sealed class PrewarmSlot : IDisposable
     {
+        private readonly Lock gate = new();
+        private CancellationTokenSource? cancellation = new();
+
+        public PrewarmSlot()
+        {
+            Token = cancellation!.Token;
+        }
+
+        public CancellationToken Token { get; }
+
         public TaskCompletionSource<ScriptExecution?> Completion { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        /// <summary>Completes after the pre-warm attempt has fully unwound and disposed any process it started.</summary>
+        public TaskCompletionSource Finished { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public bool Claimed;
+
+        /// <summary>Set under <see cref="ScriptExecutorSupervisor.sync"/> when memory relief drops this start.</summary>
+        public bool Cancelled;
+
+        public void Cancel()
+        {
+            CancellationTokenSource? source;
+            lock (gate)
+            {
+                source = cancellation;
+            }
+
+            if (source is null)
+            {
+                return;
+            }
+
+            try
+            {
+                source.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The pre-warm finished and closed its token source concurrently; there is nothing left to cancel.
+            }
+        }
+
+        public void Dispose()
+        {
+            CancellationTokenSource? source;
+            lock (gate)
+            {
+                source = cancellation;
+                cancellation = null;
+            }
+
+            source?.Dispose();
+        }
     }
 
     /// <summary>One executor process and the runs it holds (at most one). Disposal kills the whole tree, waits for it and

@@ -139,6 +139,15 @@ public partial class SessionView : UserControl
         }
     }
 
+    /// <summary>Drops the built history copy after the flyout closes; the next open rebuilds it from the transcript.</summary>
+    private void OnHistoryClosed(object? sender, EventArgs e)
+    {
+        if (DataContext is SessionWorkspaceViewModel model)
+        {
+            model.ComposerHistory.Clear();
+        }
+    }
+
     /// <summary>Clicking a user message writes it back into the composer, after whatever is already typed there.</summary>
     private void OnHistoryFillClick(object? sender, RoutedEventArgs e)
     {

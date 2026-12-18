@@ -130,7 +130,117 @@ public sealed class TurnOverloadWiringTests
         Assert.Equal(5, provider.Calls);
     });
 
+    [Fact]
+    public Task A_pending_compaction_holds_the_automatic_round_until_it_ends() => SharedUi.RunAsync(async () =>
+    {
+        var provider = new CompactionAwareRefusingProvider();
+        using var session = await OverloadSession.StartAsync(provider);
+        var turns = 0;
+        var resumed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.Tab.TurnCompleted += _ =>
+        {
+            if (Interlocked.Increment(ref turns) == 2)
+            {
+                resumed.TrySetResult();
+            }
+        };
+        session.Tab.AutoResumeDelay = TimeSpan.Zero;
+
+        try
+        {
+            session.Tab.Draft = "ship it";
+            session.Tab.SendCommand.Execute(null);
+            await provider.FirstMainStarted.Task.WaitAsync(TimeSpan.FromMinutes(1));
+            session.Tab.Draft = "/compact";
+            Assert.True(session.Tab.QueueCommand.CanExecute(null));
+            session.Tab.QueueCommand.Execute(null);
+            Assert.Equal(string.Empty, session.Tab.Draft);
+
+            provider.ReleaseFirstMain.TrySetResult();
+            await provider.CompactionStarted.Task.WaitAsync(TimeSpan.FromMinutes(1));
+
+            Assert.True(session.Tab.HasAutomationBanner);
+            provider.ReleaseCompaction.TrySetResult();
+            await resumed.Task.WaitAsync(TimeSpan.FromMinutes(1));
+
+            Assert.Equal(2, session.Turns);
+            var card = Assert.IsType<TurnCardViewModel>(session.Tab.Transcript.Current);
+            Assert.Equal(TurnEndStatus.Completed, card.EndStatus);
+            Assert.Contains(AppPromptTexts.OverloadContinue, provider.LastMainUserMessage, StringComparison.Ordinal);
+        }
+        finally
+        {
+            provider.ReleaseFirstMain.TrySetResult();
+            provider.ReleaseCompaction.TrySetResult();
+        }
+    });
+
     private const string Overloaded = "The inference service is overloaded. Please try again later.";
+
+    /// <summary>Refuses the first five main attempts with an overload, blocks a compaction request, and answers the automatic round.</summary>
+    private sealed class CompactionAwareRefusingProvider : IChatProvider
+    {
+        private int mainCalls;
+
+        public TaskCompletionSource FirstMainStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource ReleaseFirstMain { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource CompactionStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource ReleaseCompaction { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public string LastMainUserMessage { get; private set; } = string.Empty;
+
+        public string Id => "scripted";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            if (request.Messages.Any(static message => message.Role == MessageRole.User
+                    && string.Concat(message.Content.OfType<TextBlock>().Select(static block => block.Text))
+                        .Contains("Summarize only what the user and the assistant said", StringComparison.Ordinal)))
+            {
+                CompactionStarted.TrySetResult();
+                await ReleaseCompaction.Task.WaitAsync(ct);
+                const string summary = "## Objective\n- summary";
+                yield return new TextDelta(summary);
+                yield return new MessageCompleted(
+                    new ChatMessage(MessageRole.Assistant, [new TextBlock(summary)]),
+                    TokenUsage.Empty,
+                    StopReason.EndTurn);
+                yield break;
+            }
+
+            LastMainUserMessage = request.Messages.LastOrDefault(static message => message.Role == MessageRole.User)
+                is { } last
+                ? string.Concat(last.Content.OfType<TextBlock>().Select(static block => block.Text))
+                : string.Empty;
+            var call = Interlocked.Increment(ref mainCalls);
+            if (call == 1)
+            {
+                FirstMainStarted.TrySetResult();
+                await ReleaseFirstMain.Task.WaitAsync(ct);
+            }
+
+            if (call <= 5)
+            {
+                yield return Refuse();
+                yield break;
+            }
+
+            yield return new TextDelta("resumed");
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock("resumed")]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
+        }
+
+        private static ChatStreamEvent Refuse() =>
+            throw new ProviderException("scripted returned 429: The inference service is overloaded. Please try again later.", retryable: true, statusCode: 429);
+    }
 
     /// <summary>An endpoint that refuses every attempt, optionally answering once the ladder has been spent.</summary>
     private sealed class RefusingProvider(int statusCode, string body, string? answerAfterLadder = null) : IChatProvider

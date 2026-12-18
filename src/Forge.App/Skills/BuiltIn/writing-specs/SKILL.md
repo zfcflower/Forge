@@ -92,7 +92,7 @@ A repository that already states its own spec policy keeps it: these lines are t
 ## One fact, one place
 
 - Define each rule, limit, or default once in its owning spec. Elsewhere, cite it by `<spec-id>` and section title — never copy values or duplicate rules.
-- Search existing specs before adding a rule (`spec_search`); move or link instead of restating.
+- Search existing specs before adding a rule (`spec_search` directly, or via one `run_code` script when script-only); move or link instead of restating.
 - If two specs conflict, do not let code break the tie: fix the non-owning spec.
 
 ## Anchors, frontmatter, and size
@@ -103,6 +103,8 @@ A repository that already states its own spec policy keeps it: these lines are t
 
 ## Tools
 
+When `run_code` is active, `spec_graph`, `spec_search` and `spec_validate` are script-only: call them through one `run_code` script. `spec_get` and `spec_edit` stay direct.
+
 - `spec_get` — one spec by `id`, or the owning specs of a code `path`; pass `section` for one section in full. Works on any status by `id`.
 - `spec_graph` — walk `subtree`, `ancestors`, or `neighbors` of one edge kind from an active spec.
 - `spec_search` — `query` (words, or an array of phrasings that are ranked and fused) ranks sections; `pattern` greps bodies (`regex`, `ignoreCase`); narrow either with `type`/`tag`/`parent`/`dependsOn`. Active specs only.
@@ -111,6 +113,6 @@ A repository that already states its own spec policy keeps it: these lines are t
 
 ## Before finishing
 
-1. Run `spec_validate` and fix every issue it reports.
+1. Run `spec_validate` (through `run_code` when script-only) and fix every issue it reports.
 2. Check what `spec_validate` cannot see: each rule line's identifier matches its spec id, is not reused from a deleted rule, and is protected by a test citation or `(manual)` with its criteria in the body; file line limits.
 3. Re-read your diff: every added line must be a checkable standard or boundary — zero evidence, zero background narrative, zero history, zero duplication.

@@ -95,6 +95,40 @@ public sealed class AgentDefaultsStoreTests : IDisposable
     /// it must never read the previous entry. Clearing a row is a change too (the kind falls back to the inherited default).
     /// </summary>
     [Fact]
+    public void The_compaction_agent_uses_only_its_explicit_entry_without_worker_inheritance()
+    {
+        var catalog = fixture.Create(
+            "opencode",
+            new FixtureProvider("opencode", "OPENCODE", ["worker-model", "claude-sonnet-4-5"]));
+        var explicitStore = Store(
+            """
+            {"agents":{
+              "worker":{"providerId":"opencode","model":"worker-model","thinking":"low"},
+              "compaction":{"providerId":"opencode","model":"claude-sonnet-4-5","thinking":"high"}
+            }}
+            """);
+        Assert.Equal(
+            new ModelSettings("claude-sonnet-4-5", ThinkingEffort.High, null, "opencode"),
+            explicitStore.ResolveCompaction(catalog));
+
+        var workerOnly = Store("""{"agents":{"worker":{"providerId":"opencode","model":"worker-model","thinking":"low"}}}""");
+        Assert.Null(workerOnly.ResolveCompaction(catalog));
+    }
+
+    [Fact]
+    public void An_unavailable_compaction_model_or_provider_falls_back_by_answering_null()
+    {
+        var catalog = fixture.Create(
+            "opencode",
+            new FixtureProvider("opencode", "OPENCODE", ["claude-sonnet-4-5"]));
+
+        var missingProvider = Store("""{"agents":{"compaction":{"providerId":"gone","model":"claude-sonnet-4-5"}}}""");
+        Assert.Null(missingProvider.ResolveCompaction(catalog));
+
+        var unlistedModel = Store("""{"agents":{"compaction":{"providerId":"opencode","model":"ghost-model"}}}""");
+        Assert.Null(unlistedModel.ResolveCompaction(catalog));
+    }
+    [Fact]
     public void A_saved_default_is_announced_after_it_is_readable()
     {
         var store = Store("{}");

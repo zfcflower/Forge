@@ -69,7 +69,7 @@ public static class ModelCatalogJson
             {
                 // An entry that knows nothing is not written at all: it would cost bytes and read back as nothing.
                 if (model.ContextWindow is null && model.MaxOutputTokens is null && model.Pricing is null
-                    && model.Inputs is null && model.Reasoning is null && model.ReasoningSteps is null)
+                    && model.Inputs is null && model.Reasoning is null && model.ReasoningSteps is null && model.InputLimit is null)
                 {
                     continue;
                 }
@@ -78,6 +78,11 @@ public static class ModelCatalogJson
                 if (model.ContextWindow is { } context)
                 {
                     writer.WriteNumber("context", context);
+                }
+
+                if (model.InputLimit is { } inputLimit)
+                {
+                    writer.WriteNumber("inputLimit", inputLimit);
                 }
 
                 if (model.MaxOutputTokens is { } maxOutput)
@@ -367,8 +372,9 @@ public static class ModelCatalogJson
         var recognised = false;
         while (CatalogReader.NextProperty(ref reader))
         {
-            if (reader.ValueTextEquals("context") || reader.ValueTextEquals("maxOutput") || reader.ValueTextEquals("cost")
-                || reader.ValueTextEquals("inputs") || reader.ValueTextEquals("reasoning") || reader.ValueTextEquals("efforts"))
+            if (reader.ValueTextEquals("context") || reader.ValueTextEquals("inputLimit") || reader.ValueTextEquals("maxOutput")
+                || reader.ValueTextEquals("cost") || reader.ValueTextEquals("inputs") || reader.ValueTextEquals("reasoning")
+                || reader.ValueTextEquals("efforts"))
             {
                 recognised = true;
             }
@@ -428,6 +434,7 @@ public static class ModelCatalogJson
     private static ModelCatalogModel? ReadModel(ref Utf8JsonReader reader)
     {
         int? context = null;
+        int? inputLimit = null;
         int? maxOutput = null;
         ModelPricing? pricing = null;
         ModelInputs? inputs = null;
@@ -436,11 +443,12 @@ public static class ModelCatalogJson
         while (CatalogReader.NextProperty(ref reader))
         {
             var name = reader.ValueTextEquals("context") ? 1
-                : reader.ValueTextEquals("maxOutput") ? 2
-                : reader.ValueTextEquals("cost") ? 3
-                : reader.ValueTextEquals("inputs") ? 4
-                : reader.ValueTextEquals("reasoning") ? 5
-                : reader.ValueTextEquals("efforts") ? 6
+                : reader.ValueTextEquals("inputLimit") ? 2
+                : reader.ValueTextEquals("maxOutput") ? 3
+                : reader.ValueTextEquals("cost") ? 4
+                : reader.ValueTextEquals("inputs") ? 5
+                : reader.ValueTextEquals("reasoning") ? 6
+                : reader.ValueTextEquals("efforts") ? 7
                 : 0;
             CatalogReader.Value(ref reader);
             switch (name)
@@ -449,18 +457,21 @@ public static class ModelCatalogJson
                     context = CatalogReader.Positive(ref reader);
                     break;
                 case 2:
-                    maxOutput = CatalogReader.Positive(ref reader);
+                    inputLimit = CatalogReader.Positive(ref reader);
                     break;
                 case 3:
-                    pricing = ReadCost(ref reader);
+                    maxOutput = CatalogReader.Positive(ref reader);
                     break;
                 case 4:
-                    inputs = CatalogReader.Inputs(ref reader);
+                    pricing = ReadCost(ref reader);
                     break;
                 case 5:
-                    reasoning = CatalogReader.Flag(ref reader);
+                    inputs = CatalogReader.Inputs(ref reader);
                     break;
                 case 6:
+                    reasoning = CatalogReader.Flag(ref reader);
+                    break;
+                case 7:
                     var named = CatalogReader.Efforts(ref reader);
                     steps = named == 0 ? null : CatalogReader.Steps(named);
                     break;
@@ -470,9 +481,10 @@ public static class ModelCatalogJson
             }
         }
 
-        return context is null && maxOutput is null && pricing is null && inputs is null && steps is null && reasoning is null
+        return context is null && inputLimit is null && maxOutput is null && pricing is null && inputs is null
+               && steps is null && reasoning is null
             ? null
-            : new ModelCatalogModel(context, maxOutput, pricing, inputs, steps) { Reasoning = reasoning };
+            : new ModelCatalogModel(context, maxOutput, pricing, inputs, steps, inputLimit) { Reasoning = reasoning };
     }
 
     /// <summary>The four prices in their written order; anything but an array of four reads as no price.</summary>

@@ -272,6 +272,247 @@ public sealed class SubAgentScheduler : ISubAgentControl
         }
     }
 
+    /// <summary>Whether a background run of <paramref name="sessionId"/> or of a descendant it owns has not finished and reported yet.</summary>
+    internal bool HasOutstandingBackground(string sessionId)
+    {
+        lock (gate)
+        {
+            // The root owns every tree under it, including background work spawned from its user-driven agent sessions.
+            if (RootSessionId.Length > 0
+                && string.Equals(sessionId, RootSessionId, StringComparison.Ordinal)
+                && (backgroundRuns.Count > 0 || liveBackgroundRuns.Count > 0))
+            {
+                return true;
+            }
+
+            foreach (var (agentId, run) in backgroundRuns)
+            {
+                if (string.Equals(run.SessionId, sessionId, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+
+                if (instances.TryGetValue(agentId, out var instance)
+                    && string.Equals(instance.OwningSession, sessionId, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The OpenCode <c>compaction_jobs</c> metadata for a checkpoint: this session's direct active child sessions, with
+    /// running children listed first, freshly cleaned titles cut to 120 characters, and idle children limited to the 10 most
+    /// recently active within 20 entries overall. Automation sessions are left out unless they are currently delegated as a
+    /// background subagent; Forge has no shell/Code Mode/video job tracker, so <c>background</c> is never emitted.
+    /// </summary>
+    internal async Task<string> CompactionMetadataAsync(string sessionId, CancellationToken ct)
+    {
+        if (sessions is null || store is not { } sessionStore)
+        {
+            return string.Empty;
+        }
+
+        var activeSessions = new HashSet<string>(StringComparer.Ordinal);
+        var delegated = new HashSet<string>(StringComparer.Ordinal);
+        lock (gate)
+        {
+            foreach (var (id, instance) in instances)
+            {
+                if (runs.ContainsKey(id) || instance.IsRunning || instance.IsAcquired || backgroundRuns.ContainsKey(id))
+                {
+                    activeSessions.Add(instance.SessionId);
+                }
+            }
+
+            foreach (var (agentId, run) in backgroundRuns)
+            {
+                activeSessions.Add(run.SessionId);
+                if (!instances.TryGetValue(agentId, out var instance))
+                {
+                    continue;
+                }
+
+                activeSessions.Add(instance.SessionId);
+                if (string.Equals(run.SessionId, sessionId, StringComparison.Ordinal))
+                {
+                    delegated.Add(instance.SessionId);
+                }
+            }
+        }
+
+        var children = await sessions
+            .QueryAsync(new SessionQuery { ParentSessionId = sessionId, Status = SessionStatus.Active }, ct)
+            .ConfigureAwait(false);
+        if (children.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var directChildren = children.Select(static child => child.Id).ToHashSet(StringComparer.Ordinal);
+        var working = new HashSet<string>(StringComparer.Ordinal);
+        if (activeSessions.Count > 0)
+        {
+            var parents = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var source in activeSessions)
+            {
+                if (await DirectChildAsync(source, sessionId, directChildren, sessionStore, parents, ct).ConfigureAwait(false) is { } direct)
+                {
+                    working.Add(direct);
+                }
+            }
+        }
+
+        var running = new List<Entry>();
+        var idle = new List<Entry>();
+        foreach (var child in children)
+        {
+            var isDelegated = delegated.Contains(child.Id);
+            if ((!string.IsNullOrEmpty(child.AutomationId) || !string.IsNullOrEmpty(child.AutomationRunId)) && !isDelegated)
+            {
+                continue;
+            }
+
+            var isRunning = working.Contains(child.Id);
+            var entry = new Entry(
+                child.Id,
+                child.AgentKind,
+                TruncateTitle(CleanTitle(child.Title), JobTitleChars),
+                isRunning ? RunningStatus : IdleStatus);
+            if (isRunning)
+            {
+                running.Add(entry);
+            }
+            else if (idle.Count < JobMaxIdle)
+            {
+                idle.Add(entry);
+            }
+        }
+
+        var listed = running.Concat(idle).Take(JobMax).ToList();
+        if (listed.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        using var buffer = new MemoryStream();
+        using (var writer = new System.Text.Json.Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteStartArray("subagents");
+            foreach (var entry in listed)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("id", entry.Id);
+                if (!string.IsNullOrEmpty(entry.Agent))
+                {
+                    writer.WriteString("agent", entry.Agent);
+                }
+
+                if (entry.Title.Length > 0)
+                {
+                    writer.WriteString("title", entry.Title);
+                }
+
+                writer.WriteString("status", entry.Status);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.ToArray());
+    }
+
+    /// <summary>The direct child of <paramref name="root"/> that <paramref name="from"/> is or descends from; null for the root itself or outside its tree.</summary>
+    private static async Task<string?> DirectChildAsync(
+        string from,
+        string root,
+        HashSet<string> directChildren,
+        ISessionStore store,
+        Dictionary<string, string?> parents,
+        CancellationToken ct)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var current = from;
+        while (!string.Equals(current, root, StringComparison.Ordinal) && seen.Add(current))
+        {
+            if (directChildren.Contains(current))
+            {
+                return current;
+            }
+
+            if (!parents.TryGetValue(current, out var parent))
+            {
+                parent = (await store.GetSessionAsync(current, ct).ConfigureAwait(false))?.ParentSessionId;
+                parents[current] = parent;
+            }
+
+            if (string.Equals(parent, root, StringComparison.Ordinal))
+            {
+                return current;
+            }
+
+            if (parent is null)
+            {
+                return null;
+            }
+
+            current = parent;
+        }
+
+        return null;
+    }
+    private const int JobMaxIdle = 10;
+    private const int JobMax = 20;
+    private const int JobTitleChars = 120;
+    private const string RunningStatus = "running";
+    private const string IdleStatus = "idle";
+
+    private sealed record Entry(string Id, string? Agent, string Title, string Status);
+
+    private static string CleanTitle(string? title) =>
+        string.Join(' ', (title ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    private static string TruncateTitle(string title, int maxChars)
+    {
+        if (title.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var count = 0;
+        foreach (var _ in title.EnumerateRunes())
+        {
+            count++;
+        }
+
+        if (count <= maxChars)
+        {
+            return title;
+        }
+
+        var builder = new StringBuilder((maxChars * 2) + 1);
+        var index = 0;
+        var kept = 0;
+        foreach (var rune in title.EnumerateRunes())
+        {
+            if (kept >= maxChars - 1)
+            {
+                break;
+            }
+
+            builder.Append(title.AsSpan(index, rune.Utf16SequenceLength));
+            index += rune.Utf16SequenceLength;
+            kept++;
+        }
+
+        return builder.Append('…').ToString();
+    }
     public bool TryGetInstance(string id, out AgentInstance instance)
     {
         lock (gate)
@@ -1536,8 +1777,13 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 bool reusable;
                 lock (gate)
                 {
-                    lastFinishedAt[instance.Id] = finishedAt;
-                    reusable = !notReusable.Contains(instance.Id) && hasContext;
+                    var registered = instances.TryGetValue(instance.Id, out var current) && ReferenceEquals(current, instance);
+                    if (registered)
+                    {
+                        lastFinishedAt[instance.Id] = finishedAt;
+                    }
+
+                    reusable = registered && !notReusable.Contains(instance.Id) && hasContext;
                     PruneExpiredModelSubAgentsLocked(finishedAt);
                 }
 
@@ -1586,6 +1832,75 @@ public sealed class SubAgentScheduler : ISubAgentControl
             lastFinishedAt.Remove(id);
             notReusable.Remove(id);
         }
+    }
+
+    /// <summary>
+    /// Whether the scheduler still holds this idle model-owned child for reuse inside its window, so a later spawn may
+    /// continue it (explicitly by id or automatically). The UI reads this before dropping a finished child's transcript:
+    /// a resumed run continues its rounds and must not start over against the stored metrics of the earlier ones.
+    /// </summary>
+    public bool IsSubAgentResumable(string agentId)
+    {
+        var now = options.SubAgentReuseClock.GetUtcNow();
+        lock (gate)
+        {
+            PruneExpiredModelSubAgentsLocked(now);
+            return instances.TryGetValue(agentId, out var instance)
+                && !instance.IsAcquired
+                && owners.TryGetValue(agentId, out var owner)
+                && owner == AgentOwner.Model
+                && lastFinishedAt.TryGetValue(agentId, out var finishedAt)
+                && now - finishedAt <= options.SubAgentReuseWindow;
+        }
+    }
+
+    /// <summary>
+    /// Drops every idle model-owned child kept for reuse (memory pressure): its conversation history is the bulk of what
+    /// the scheduler holds for a finished child. The ids stay in <see cref="finished"/> so control calls still answer
+    /// <see cref="SubAgentControlResult.AlreadyFinished"/> and ids are never handed out again; the persisted state is
+    /// marked not reusable so a restart does not restore the same histories. Running children and user-driven sessions
+    /// are untouched.
+    /// </summary>
+    public int TrimIdleModelSubAgents()
+    {
+        List<(AgentInstance Instance, DateTimeOffset FinishedAt)>? dropped = null;
+        lock (gate)
+        {
+            foreach (var (id, instance) in instances)
+            {
+                if (instance.IsAcquired
+                    || !owners.TryGetValue(id, out var owner)
+                    || owner != AgentOwner.Model
+                    || !lastFinishedAt.TryGetValue(id, out var finishedAt))
+                {
+                    continue;
+                }
+
+                (dropped ??= []).Add((instance, finishedAt));
+            }
+
+            if (dropped is null)
+            {
+                return 0;
+            }
+
+            foreach (var (instance, _) in dropped)
+            {
+                var id = instance.Id;
+                instances.Remove(id);
+                owners.Remove(id);
+                lastFinishedAt.Remove(id);
+                notReusable.Remove(id);
+                finished.Add(id);
+            }
+        }
+
+        foreach (var (instance, finishedAt) in dropped)
+        {
+            _ = SaveStateAsync(instance, reusable: false, finishedAt, CancellationToken.None);
+        }
+
+        return dropped.Count;
     }
 
     private static (SubAgentStatus Status, string? Error) FinishState(

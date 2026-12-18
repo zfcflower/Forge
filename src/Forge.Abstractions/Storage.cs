@@ -231,7 +231,7 @@ public interface ISessionCatalog
     Task AcknowledgeNoticesAsync(IReadOnlyList<long> noticeIds, CancellationToken ct) => Task.CompletedTask;
 }
 
-public sealed record StoredMessage(long Seq, ChatMessage Message, TokenUsage? Usage, DateTimeOffset At);
+public sealed record StoredMessage(long Seq, ChatMessage Message, TokenUsage? Usage, DateTimeOffset At, string? ModelKey = null);
 
 /// <summary>
 /// One page of a session's messages read from the end: the messages in order, and how many user messages precede the page -
@@ -240,10 +240,90 @@ public sealed record StoredMessage(long Seq, ChatMessage Message, TokenUsage? Us
 /// <param name="HasMore">The session has messages before this page.</param>
 public sealed record SessionPage(IReadOnlyList<StoredMessage> Messages, long TurnsBefore, bool HasMore);
 
-/// <summary>Summary layers: 1 = stage summaries, 2 = session-level summary. Layer 0 (recent raw) is not stored as a summary.</summary>
-public sealed record SummaryRecord(string SessionId, int Layer, long FromSeq, long ToSeq, string Text, DateTimeOffset At);
+public enum CompactionStatus { Running, Completed, Failed }
 
-public sealed record SearchHit(long Seq, string Snippet, double Score);
+public enum CompactionReason { Auto, Manual }
+
+/// <summary>
+/// One session compaction row, ordered with the session's messages by <see cref="Seq"/>. A completed row is the model-visible
+/// checkpoint from that point on; <see cref="KeepSeq"/> names the first stored message serialized into its recent context.
+/// </summary>
+public sealed record CompactionRecord(
+    string SessionId,
+    long Seq,
+    CompactionStatus Status,
+    CompactionReason Reason,
+    string Summary,
+    string? ProviderId = null,
+    string? Model = null,
+    long? KeepSeq = null,
+    string? Error = null,
+    TokenUsage? Usage = null,
+    string? MetadataJson = null,
+    DateTimeOffset At = default);
+
+/// <summary>One search over session titles, user/assistant text and completed compaction summaries.</summary>
+public sealed record SessionSearchQuery(
+    string? Query,
+    string? SessionId = null,
+    string? ProjectId = null,
+    string? Directory = null,
+    bool? Subagents = null,
+    int? Limit = null,
+    int? Offset = null);
+
+/// <summary>One indexed source of a matched session. <see cref="MessageId"/> is null for a title hit.</summary>
+public sealed record SessionSearchMatch(string? MessageId, string Type, DateTimeOffset At, string Text);
+
+/// <summary>A session matched by a search, with up to three source matches.</summary>
+public sealed record SessionSearchHitSession(SessionInfo Session, IReadOnlyList<SessionSearchMatch> Matches);
+
+/// <summary>Either a list of sessions or search results; <see cref="Next"/> is the offset of the next listed page.</summary>
+public sealed record SessionSearchResult(
+    IReadOnlyList<SessionSearchHitSession>? Results = null,
+    IReadOnlyList<SessionInfo>? Sessions = null,
+    int? Next = null);
+
+public sealed record SessionReadQuery(
+    string SessionId,
+    string? MessageId = null,
+    string Direction = "around",
+    int Limit = 7,
+    bool Full = false);
+
+/// <summary>One visible transcript row returned by a session read: a stored message or a compaction row.</summary>
+public sealed record SessionReadRow(
+    string MessageId,
+    string Type,
+    DateTimeOffset At,
+    ChatMessage? Message = null,
+    CompactionRecord? Compaction = null,
+    long Seq = 0);
+
+public sealed record SessionReadResult(
+    SessionInfo Session,
+    IReadOnlyList<SessionReadRow> Messages,
+    string? Older = null,
+    string? Newer = null);
+
+/// <summary>Cross-session full-text search and transcript paging (OpenCode's <c>opencode.session.search/read</c> backing service).</summary>
+public interface ISessionSearchStore
+{
+    Task<SessionSearchResult> SearchSessionsAsync(SessionSearchQuery query, CancellationToken ct);
+
+    /// <summary>Reads a page of visible rows; null when the session does not exist. Throws <see cref="SessionMessageNotFoundException"/> for a missing anchor.</summary>
+    Task<SessionReadResult?> ReadSessionPageAsync(SessionReadQuery query, CancellationToken ct);
+}
+
+public sealed class SessionMessageNotFoundException(string sessionId, string messageId)
+    : Exception($"Message {messageId} not found in session {sessionId}")
+{
+    public string SessionId { get; } = sessionId;
+
+    public string MessageId { get; } = messageId;
+}
+
+public sealed class SessionSearchUnavailableException(string message) : Exception(message);
 
 /// <summary>One tool and how many top-level calls the session made with it (see <c>ISessionStore.ToolCallsAsync</c>).</summary>
 public sealed record ToolCallCount(string Name, int Calls);
@@ -257,7 +337,8 @@ public interface ISessionStore
     Task<IReadOnlyList<SessionInfo>> ListSessionsAsync(string? workspacePath, CancellationToken ct);
 
     /// <summary>Appends one message and returns its sequence number (monotonic per session, starting at 1).</summary>
-    Task<long> AppendAsync(string sessionId, ChatMessage message, TokenUsage? usage, CancellationToken ct);
+    /// <param name="modelKey">The model that produced an assistant message, when it carries token usage; null otherwise.</param>
+    Task<long> AppendAsync(string sessionId, ChatMessage message, TokenUsage? usage, CancellationToken ct, string? modelKey = null);
     /// <summary>Reads messages with fromSeq &lt;= Seq &lt;= toSeq (toSeq null = to the end), in order.</summary>
     IAsyncEnumerable<StoredMessage> ReadAsync(string sessionId, long fromSeq, long? toSeq, CancellationToken ct);
     Task<long> LastSeqAsync(string sessionId, CancellationToken ct);
@@ -332,11 +413,14 @@ public interface ISessionStore
         return page with { TurnsBefore = above - inside };
     }
 
-    Task PutSummaryAsync(SummaryRecord summary, CancellationToken ct);
-    Task<IReadOnlyList<SummaryRecord>> GetSummariesAsync(string sessionId, CancellationToken ct);
+    /// <summary>Appends a running compaction row and returns its sequence number (shares the message sequence stream).</summary>
+    Task<long> AppendCompactionAsync(string sessionId, CompactionRecord record, CancellationToken ct);
 
-    /// <summary>Full-text search over the session's messages, including ones already compacted away.</summary>
-    Task<IReadOnlyList<SearchHit>> SearchAsync(string sessionId, string query, int limit, CancellationToken ct);
+    /// <summary>Updates the summary, status and usage of the compaction row at <see cref="CompactionRecord.Seq"/>.</summary>
+    Task UpdateCompactionAsync(CompactionRecord record, CancellationToken ct);
+
+    /// <summary>All compaction rows of the session, oldest first.</summary>
+    Task<IReadOnlyList<CompactionRecord>> GetCompactionsAsync(string sessionId, CancellationToken ct);
 
     /// <summary>
     /// Top-level tool calls this session made, by name: the <c>tool_call</c> blocks of its assistant messages, which is what the

@@ -869,7 +869,7 @@ public sealed partial class SqliteSessionStore
                 var at = DateTimeOffset.UtcNow;
                 for (var index = 0; index < messages.Count; index++)
                 {
-                    await SqliteSessionStore.InsertMessageAsync(connection, transaction, created.Id, index + 1, messages[index], null, at).ConfigureAwait(false);
+                    await SqliteSessionStore.InsertMessageAsync(connection, transaction, created.Id, index + 1, messages[index], null, null, at).ConfigureAwait(false);
                 }
 
                 if (create.CopyTodosAndPlans)
@@ -1164,13 +1164,7 @@ public sealed partial class SqliteSessionStore
             var json = JsonArray(ids);
             await DeleteSessionRowsAsync(connection, transaction, "messages", json).ConfigureAwait(false);
 
-            // The index is purged with the messages it mirrors, so a removed session's text stops being findable.
-            if (await TableExistsAsync(connection, transaction, "messages_fts").ConfigureAwait(false))
-            {
-                await DeleteSessionRowsAsync(connection, transaction, "messages_fts", json).ConfigureAwait(false);
-            }
-
-            foreach (var table in new[] { "summaries", "todos", "todo_groups", "plan_summaries", "plan_summary_revisions", "turn_checkpoints" })
+            foreach (var table in new[] { "session_compactions", "todos", "todo_groups", "plan_summaries", "plan_summary_revisions", "turn_checkpoints" })
             {
                 await DeleteSessionRowsAsync(connection, transaction, table, json).ConfigureAwait(false);
             }

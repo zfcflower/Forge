@@ -199,7 +199,6 @@ public sealed class AgentDefaultsCardsTests : IDisposable
             providers,
             store,
             new PromptTemplateService(Path.Combine(directory, "user")),
-            compaction: new CompactionSettingsStore(SettingsPath),
             preferences: preferences,
             composerPreferences: new ComposerPreferences(Path.Combine(directory, "composer.json")));
         section = new AgentsSettingsSectionViewModel(preferences, defaults);
