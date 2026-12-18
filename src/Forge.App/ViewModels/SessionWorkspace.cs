@@ -201,18 +201,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// recoverable or just lost.</summary>
     private int turnArtifactReads;
 
-    /// <summary>This turn's <c>read_session</c> calls in the <c>turns</c> scope by the root agent. The field counts calls, not
-    /// answers, so a request the tool refused is in it too: whether the model could name the turn it wanted is the question, not
-    /// whether the range was valid.</summary>
-    private int turnContextReads;
-
-    /// <summary>This turn's <c>read_session</c> calls in the <c>messages</c> scope by the root agent, failed ones included, on
-    /// the same reading as <see cref="turnContextReads"/>: the two apart say whether the model went back to a turn it worked on
-    /// or down to the raw messages of one.</summary>
+    /// <summary>This turn's <c>read_session</c> calls by the root agent, failed ones included: the retrieval counter beside the
+    /// spill numbers, telling how often the model had to go back to older stored messages.</summary>
     private int turnHistoryReads;
 
-    /// <summary>This turn's <c>search_session</c> calls, either scope: one count, because both are the same step - not knowing
-    /// which turn or message to read yet - and what they answer with is a range for one of the two readers above.</summary>
+    /// <summary>This turn's <c>search_session</c> calls by the root agent: one count, because search is the step before
+    /// reading a range back.</summary>
     private int turnSearchReads;
 
     /// <summary>
@@ -223,14 +217,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private readonly ConcurrentDictionary<string, int> toolCallsByName = new(StringComparer.Ordinal);
 
     /// <summary>How many read ranges the turn line names, and how many slots there are for them: a model that hunts through ten
-    /// ranges is described by the first three and by <see cref="turnContextReads"/>, not by ten strings.</summary>
+    /// ranges is described by the first three and by <see cref="turnHistoryReads"/>, not by ten strings.</summary>
     private const int TurnReadRangeSlots = 3;
 
     /// <summary>
-    /// The ranges this turn's root agent asked its two range readers for, in arrival order, one string per request
-    /// (<c>t:1-6</c>, <c>s:41-41</c>, <c>t:7-*</c>) and at most <see cref="TurnReadRangeSlots"/> of them: each request takes the
-    /// next free slot on the event thread and a later one finds none, so what the line names is what the turn first asked for.
-    /// Slots are written once and read once, hence the <c>Volatile</c> access rather than a lock.
+    /// The message ranges this turn's root agent asked <c>read_session</c> for, in arrival order, one string per request
+    /// (<c>s:41-41</c>, <c>s:7-*</c>) and at most <see cref="TurnReadRangeSlots"/> of them: each request takes the next free
+    /// slot on the event thread and a later one finds none, so what the line names is what the turn first asked for. Slots are
+    /// written once and read once, hence the <c>Volatile</c> access rather than a lock.
     /// </summary>
     private readonly string?[] turnReadRanges = new string?[TurnReadRangeSlots];
     private int turnReadRangeRequests;
@@ -481,17 +475,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 SubAgentsCollapsed = true;
             }
         });
-        // The strip's resource menu carries the session's ledger window; the id follows the tab's own session, so an agent
-        // session's timeline lists that child's turns, not the root's.
         Instruments = new SessionInstrumentsViewModel(
             session,
             instrumentSourcesResolved,
             () => Composer.Model,
             () => Composer.ProviderId,
-            openInspector,
-            instrumentSourcesResolved.TurnLedger is { } sessionLedger
-                ? (before, max, ct) => sessionLedger.ListPageAsync(agentChildSessionId ?? SessionId, before, max, ct)
-                : null);
+            openInspector);
         if (!providers.IsConfigured)
         {
             var missing = SessionStrings.SessionProviderMissingText(providers.StatusText.Resolve());
@@ -648,14 +637,23 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     public SessionInstrumentsViewModel Instruments { get; }
 
     /// <summary>
-    /// The trailing line one request carries: the naming nudge while the session that request belongs to still has its
-    /// naming window open, plus a line when another session is running in the same worktree. A view answers for its own
-    /// instance only - the root tab for the root, an agent-session tab for its own child; a model-spawned child's naming
-    /// line comes from the runtime itself (it has no tab), and no view adds the shared-worktree line to a child's request.
-    /// The naming cap keeps an ignoring model from being asked on every request of that turn.
+    /// The trailing line a given agent reads about its own budget (the same measurement its gauge shows), or null when the
+    /// preference turned it off or that agent has no instruments yet. Called on every request, from the agent loop's thread:
+    /// the line is an immutable string, and the agent id selects the instance's own numbers.
+    /// </summary>
+    private string? BudgetLine(string agentId) =>
+        appPreferences?.ChatContextBudget == false ? null : InstrumentsOf(agentId)?.ContextBudgetLine;
+
+    /// <summary>
+    /// The trailing line one request carries: the instance's own budget, the naming nudge while the session that request
+    /// belongs to still has its naming window open, plus a line when another session is running in the same worktree. A
+    /// view answers for its own instance only - the root tab for the root, an agent-session tab for its own child; a
+    /// model-spawned child's naming line comes from the runtime itself (it has no tab), and no view adds the shared-worktree
+    /// line to a child's request. The naming cap keeps an ignoring model from being asked on every request of that turn.
     /// </summary>
     private string? DynamicContext(string agentId)
     {
+        var budget = BudgetLine(agentId);
         var naming = NamingNudge(agentId);
 
         // Only this view's own turn answers the shared-worktree line: a model-spawned child shares the worktree through its
@@ -665,7 +663,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             : string.Equals(agentId, Volatile.Read(ref agentAgentId), StringComparison.Ordinal);
         if (!own)
         {
-            return naming;
+            return budget is null ? naming : naming is null ? budget : string.Concat(budget, "\n", naming);
         }
 
         // Shared-worktree visibility: the model never sees the other tab, so the request says another session is running in
@@ -676,12 +674,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         var notice = sessionId is { Length: > 0 } id
             ? WorktreeActivity.Notice(WorktreeKey(), id)
             : null;
-        if (notice is null)
+        if (notice is not null)
         {
-            return naming;
+            naming = naming is null ? notice : string.Concat(naming, "\n", notice);
         }
 
-        return naming is null ? notice : string.Concat(naming, "\n", notice);
+        return budget is null ? naming : naming is null ? budget : string.Concat(budget, "\n", naming);
     }
 
     /// <summary>
@@ -2034,11 +2032,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // turn is the one they asked for and not two turns racing for the same session.
         CancelAutoResume();
         var typed = draft.Trim();
-        if (IsCompactCommand(typed) && !Composer.HasAttachments)
+        if (TryParseCompactCommand(typed, out var focus) && !Composer.HasAttachments)
         {
             Draft = string.Empty;
             queuePaused = false;
-            await CompactNowAsync().ConfigureAwait(true);
+            await CompactNowAsync(focus).ConfigureAwait(true);
             return;
         }
 
@@ -2068,22 +2066,46 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     private bool compacting;
 
+    internal static bool IsCompactCommand(string text) => TryParseCompactCommand(text, out _);
+
     /// <summary>
-    /// Whether <paramref name="text"/> is the <c>/compact</c> command: the command word alone, in any case, with nothing
-    /// after it. Folding is deterministic, so the command takes no focus text - anything typed after it (or inside a word
-    /// like <c>/compactfoo</c>) makes the text an ordinary message the model reads.
+    /// <c>/compact</c> (command word in any case) alone or followed by whitespace and focus text; <paramref name="focus"/> is
+    /// that text trimmed, null when there is none. <c>/compactfoo</c> is not the command.
     /// </summary>
-    internal static bool IsCompactCommand(string text) =>
-        text.AsSpan().Trim().Equals(CompactCommandText, StringComparison.OrdinalIgnoreCase);
+    internal static bool TryParseCompactCommand(string text, out string? focus)
+    {
+        focus = null;
+        var trimmed = text.AsSpan().Trim();
+        if (!trimmed.StartsWith(CompactCommandText, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var rest = trimmed[CompactCommandText.Length..];
+        if (rest.IsEmpty)
+        {
+            return true;
+        }
+
+        if (!char.IsWhiteSpace(rest[0]))
+        {
+            return false;
+        }
+
+        var remainder = rest.Trim();
+        focus = remainder.IsEmpty ? null : remainder.ToString();
+        return true;
+    }
 
     /// <summary>Whether a manual compaction can start: a live, idle session (no turn, no compaction under way).</summary>
     public bool CanCompactNow => !disposed && !isReadOnlyView && runtime is not null && !isRunning && !gating && !isHandingOver && !compacting;
 
     /// <summary>
-    /// Manual folding (<c>/compact</c>, the context gauge): folds every settled turn but the newest few regardless of the
-    /// threshold, and ignores the automatic-folding switch. Sending stays blocked while it runs; the outcome is a notice.
+    /// Manual compaction (<c>/compact [focus]</c>, the context gauge): summarizes everything but the newest keepRecent tokens
+    /// regardless of the threshold, with <paramref name="focus"/> as additional summarizer focus, and re-enables automatic
+    /// compaction. Sending stays blocked while it runs; the outcome is a notice.
     /// </summary>
-    public async Task CompactNowAsync()
+    public async Task CompactNowAsync(string? focus = null)
     {
         if (disposed || isReadOnlyView || runtime is not { } live)
         {
@@ -2092,7 +2114,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         if (!CanCompactNow)
         {
-            Transcript.AddNotice(CompactionStrings.CompactionManualBusyText(), isError: true);
+            Transcript.AddNotice(CompactionStrings.Busy(), isError: true);
             return;
         }
 
@@ -2112,10 +2134,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                         Volatile.Write(ref measured, context);
                     }
                 },
+                focus,
                 CancellationToken.None).ConfigureAwait(true);
             if (result is null)
             {
-                Transcript.AddNotice(CompactionStrings.CompactionManualNothingText());
+                Transcript.AddNotice(CompactionStrings.Nothing());
             }
             else
             {
@@ -2132,11 +2155,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
         catch (InvalidOperationException)
         {
-            Transcript.AddNotice(CompactionStrings.CompactionManualBusyText(), isError: true);
+            Transcript.AddNotice(CompactionStrings.Busy(), isError: true);
         }
-        catch (Exception exception) when (exception is ProviderException or IOException or DbException or ObjectDisposedException)
+        catch (Exception exception) when (exception is CompactionFailedException or ProviderException or IOException or DbException or ObjectDisposedException)
         {
-            Transcript.AddNotice(CompactionStrings.CompactionManualFailedText(exception.Message), isError: true);
+            Transcript.AddNotice(CompactionStrings.Failed(exception.Message), isError: true);
         }
         finally
         {
@@ -2698,7 +2721,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         Interlocked.Exchange(ref turnSpillCalls, 0);
         Interlocked.Exchange(ref turnSpilledChars, 0);
         Interlocked.Exchange(ref turnArtifactReads, 0);
-        Interlocked.Exchange(ref turnContextReads, 0);
         Interlocked.Exchange(ref turnHistoryReads, 0);
         Interlocked.Exchange(ref turnSearchReads, 0);
         // The count is also the number of slots in use: a range this turn never asks for is never read, so the slots a
@@ -2760,9 +2782,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     token,
                     // A receipt never names the session: its first line is the other session's answer, not this one's task.
                     deriveTitle: !automationTurn && !prompt.Receipt,
-                    // The number this turn already owns - its checkpoint and metrics row are keyed by it, and the ledger
-                    // row keys by the same one.
-                    turnSequence: turnNo,
                     // The mention directive, this turn only: the model delivers the user's words to the sessions they
                     // pointed at and then stops, instead of answering for them.
                     turnNote: mentionDelivery?.Note,
@@ -3260,15 +3279,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
                 break;
             case AgentTextDelta delta:
-                RouteDelta(delta.AgentId, delta.Text, earlyDeltas, static (transcript, text) => transcript.QueueDelta(text));
+                RouteDelta(value, delta.AgentId, delta.Text, earlyDeltas, at);
                 break;
             case AgentThinkingDelta thinking:
-                // Reasoning is content of the agent's own turn (wave W17a), routed and parked exactly like its reply text.
-                RouteDelta(
-                    thinking.AgentId,
-                    thinking.Text,
-                    earlyThinking,
-                    static (transcript, text) => transcript.QueueThinkingDelta(text));
+                RouteDelta(value, thinking.AgentId, thinking.Text, earlyThinking, at);
                 break;
             case AgentInterjected interjected when string.Equals(interjected.AgentId, "root", StringComparison.Ordinal):
                 // A user's interjection belongs to the turn that took it, and this sink runs on that turn's thread: the card is
@@ -3302,18 +3316,19 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>
     /// One delta of an agent whose tab may not exist yet: it is parked in <paramref name="early"/> when the tab is missing,
     /// because a child's first deltas can overtake the <c>AgentSubAgentStarted</c> that is still queued for the dispatcher,
-    /// and dropping them loses the start of the answer or of the reasoning.
+    /// and dropping them loses the start of the answer or of the reasoning. A delta whose tab exists joins the coalescer's
+    /// FIFO so the text is drawn in the order it was produced, ahead of or behind the tool events it shares a turn with.
     /// </summary>
     private void RouteDelta(
+        AgentEvent value,
         string agentId,
         string text,
         ConcurrentDictionary<string, StringBuilder> early,
-        Action<TranscriptViewModel, string> merge)
+        DateTimeOffset at)
     {
-        if (Target(agentId) is { } target)
+        if (Target(agentId) is not null)
         {
-            merge(target, text);
-            coalescer.RequestFlush();
+            coalescer.Enqueue(new StampedEvent(value, at));
             return;
         }
 
@@ -3396,11 +3411,21 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             at = carrier.At;
         }
 
-        // Text that is still coalesced belongs above the row this event is about to add.
-        FlushAllPendingText();
+        // Text that is still coalesced belongs above the row this event is about to add. Consecutive deltas stay buffered
+        // so the whole burst becomes one append.
+        if (value is not AgentTextDelta and not AgentThinkingDelta)
+        {
+            FlushAllPendingText();
+        }
 
         switch (value)
         {
+            case AgentTextDelta delta:
+                Target(delta.AgentId)?.QueueDelta(delta.Text);
+                break;
+            case AgentThinkingDelta thinking:
+                Target(thinking.AgentId)?.QueueThinkingDelta(thinking.Text);
+                break;
             case AgentSubAgentStarted started:
                 StartSubAgent(started);
                 break;
@@ -3549,9 +3574,23 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 // than once per turn.
                 NoteLiveUsage(context.AgentId, context.Usage);
                 break;
+            case AgentContextReduced reduced:
+                // The measurement that follows settles which side of the receipts/summary split this pass counts on.
+                InstrumentsOf(reduced.AgentId)?.NoteReduction(
+                    reduced.AgentId,
+                    reduced.TokensBefore,
+                    reduced.TokensAfter,
+                    reduced.DroppedResults,
+                    reduced.ReadTokens,
+                    reduced.BashTokens,
+                    reduced.ImageTokens,
+                    reduced.OtherTokens);
+                break;
             case AgentCompactionStalled stalled:
                 Card(stalled.AgentId)?.AddNotice(
-                    CompactionStrings.Blocked(stalled.ContextTokens, stalled.TriggerTokens),
+                    stalled.Reason == CompactionStallReason.Irreducible
+                        ? CompactionStrings.Blocked(stalled.ContextTokens, stalled.TriggerTokens)
+                        : CompactionStrings.Stalled(stalled.ContextTokens, stalled.TriggerTokens),
                     isError: true);
                 break;
             case StampedInterjection stamped:
@@ -3970,11 +4009,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 turnModel.Thinking,
                 TurnMetricsRowFactory.TurnLastSeq(end.LastSeq, start.LastSeq, same),
                 Transcript.Current?.StepsJson));
-            LogTurnToolUsage(
-                turn,
-                same ? end.ReplyChars : 0,
-                same && end.HasFolded,
-                same ? end.ElidedCount : 0);
+            LogTurnToolUsage(turn);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -3988,73 +4023,34 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// tool calls, how many of them were scripts, and how many characters of result text they put into the conversation. It
     /// is a log line rather than a <c>turn_metrics</c> column on purpose: the columns need a schema migration and the
     /// contract around them, and the number is useful today without either. <c>scripts</c> is also the adoption signal the
-    /// CodeMode question was missing — a ratio, not a total. The retrieval tail (<c>context_reads</c>/<c>history_reads</c>/
-    /// <c>search_reads</c> and the three <c>read_ranges</c>) is the other half of the spill numbers: <c>artifact_reads</c> says
-    /// how often a cut result was fetched back, these say how often the model had to go find context at all.
+    /// CodeMode question was missing — a ratio, not a total. The retrieval tail (<c>history_reads</c>/<c>search_reads</c> and
+    /// the three <c>read_ranges</c>) is the other half of the spill numbers: <c>artifact_reads</c> says how often a cut result
+    /// was fetched back, these say how often the model had to go find context at all.
     /// </summary>
-    private void LogTurnToolUsage(int turn, int replyChars, bool hasFolded, int elidedCount) =>
+    private void LogTurnToolUsage(int turn) =>
         AppLogs.Usage.ZLogInformation(
             $"turn tools session={SessionId} turn={turn} calls={turnToolCalls} "
             + $"scripts={Volatile.Read(ref turnScriptCalls)} inner_calls={Volatile.Read(ref turnInnerCalls)} result_chars={Interlocked.Read(ref turnResultChars)} "
             + $"spills={Volatile.Read(ref turnSpillCalls)} spilled_chars={Interlocked.Read(ref turnSpilledChars)} "
-            + $"artifact_reads={Volatile.Read(ref turnArtifactReads)} context_reads={Volatile.Read(ref turnContextReads)} "
+            + $"artifact_reads={Volatile.Read(ref turnArtifactReads)} "
             + $"history_reads={Volatile.Read(ref turnHistoryReads)} search_reads={Volatile.Read(ref turnSearchReads)} "
-            + $"read_ranges={FormatReadRanges()} "
-            + $"reply_chars={replyChars} has_folded={(hasFolded ? "true" : "false")} elided_count={elidedCount}");
+            + $"read_ranges={FormatReadRanges()}");
 
     /// <summary>
-    /// Counts one retrieval call of the root agent and keeps the range the two range readers asked for. Counted on the event
-    /// thread, from the finished event's call: a call the tool refused reached a finished event too, and no other counter in
-    /// this line asks whether the answer was good.
+    /// Counts one retrieval call of the root agent and keeps the message range <c>read_session</c> asked for. Counted on the
+    /// event thread, from the finished event's call: a call the tool refused reached a finished event too, and no other counter
+    /// in this line asks whether the answer was good.
     /// </summary>
     private void NoteRetrievalCall(ToolCall call)
     {
         if (string.Equals(call.Name, Core.Agents.ReadSessionTool.Name, StringComparison.Ordinal))
         {
-            // The two counters stay apart by scope: read_session is one tool, but "went back to a turn" and "went down to the
-            // raw messages of one" are still the two answers this pair of numbers gives.
-            if (Scope(call.ArgumentsJson) == "turns")
-            {
-                Interlocked.Increment(ref turnContextReads);
-                NoteReadRange("t", call.ArgumentsJson, "fromTurn", "toTurn");
-            }
-            else
-            {
-                Interlocked.Increment(ref turnHistoryReads);
-                NoteReadRange("s", call.ArgumentsJson, "fromSeq", "toSeq");
-            }
+            Interlocked.Increment(ref turnHistoryReads);
+            NoteReadRange(call.ArgumentsJson);
         }
         else if (string.Equals(call.Name, Core.Agents.SearchSessionTool.Name, StringComparison.Ordinal))
         {
             Interlocked.Increment(ref turnSearchReads);
-        }
-    }
-
-    /// <summary>
-    /// The scope a <c>read_session</c> call named, for the two counters above: absent, blank or unreadable counts as
-    /// <c>messages</c>, which is the tool's own default. The catch is not a hiding place - a turn's log line must never cost
-    /// the turn, and "the arguments did not parse" is exactly the default the tool ran with.
-    /// </summary>
-    private static string Scope(string argumentsJson)
-    {
-        if (string.IsNullOrWhiteSpace(argumentsJson))
-        {
-            return "messages";
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(argumentsJson);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("scope", out var scope)
-                && scope.ValueKind == JsonValueKind.String
-                && string.Equals(scope.GetString()?.Trim(), "turns", StringComparison.OrdinalIgnoreCase)
-                    ? "turns"
-                    : "messages";
-        }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
-        {
-            return "messages";
         }
     }
 
@@ -4097,45 +4093,45 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <see cref="NoteRetrievalCall"/> but not named. In arrival order, so the line says what the turn asked for first: a first
     /// wide read and three narrow ones after it tell a different story than the reverse.
     /// </summary>
-    private void NoteReadRange(string prefix, string argumentsJson, string fromProperty, string toProperty)
+    private void NoteReadRange(string argumentsJson)
     {
         // The slot index comes from the same counter the line reads, so a slot and the count that vouches for it cannot
         // disagree in the direction that matters: a count without its range reads as fewer ranges, never as a stale one.
         var slot = Interlocked.Increment(ref turnReadRangeRequests) - 1;
         if (slot < TurnReadRangeSlots)
         {
-            Volatile.Write(ref turnReadRanges[slot], FormatReadRange(prefix, argumentsJson, fromProperty, toProperty));
+            Volatile.Write(ref turnReadRanges[slot], FormatReadRange(argumentsJson));
         }
     }
 
     /// <summary>
-    /// One range as the turn line spells it: <c>t:1-6</c> for <c>read_session</c>'s <c>turns</c> scope
-    /// (<c>fromTurn</c>-<c>toTurn</c>) and <c>s:41-41</c> for its <c>messages</c> scope (<c>fromSeq</c>-<c>toSeq</c>), with a missing upper bound written <c>*</c>
-    /// (the tool then reads to the newest turn or message). Arguments that do not parse, or that name no lower bound, become
-    /// <c>t:?</c>/<c>s:?</c>: the call happened either way, and a broken range must never make the turn's log line throw.
+    /// One message range as the turn line spells it: <c>s:41-41</c> for <c>read_session</c>'s <c>fromSeq</c>-<c>toSeq</c>,
+    /// with a missing upper bound written <c>*</c> (the tool then reads to the newest message). Arguments that do not parse,
+    /// or that name no lower bound, become <c>s:?</c>: the call happened either way, and a broken range must never make the
+    /// turn's log line throw.
     /// </summary>
-    private static string FormatReadRange(string prefix, string argumentsJson, string fromProperty, string toProperty)
+    private static string FormatReadRange(string argumentsJson)
     {
         try
         {
             using var document = JsonDocument.Parse(argumentsJson);
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object
-                || !root.TryGetProperty(fromProperty, out var from)
+                || !root.TryGetProperty("fromSeq", out var from)
                 || !from.TryGetInt64(out var start))
             {
-                return prefix + ":?";
+                return "s:?";
             }
 
-            return root.TryGetProperty(toProperty, out var to) && to.TryGetInt64(out var end)
-                ? string.Create(CultureInfo.InvariantCulture, $"{prefix}:{start}-{end}")
-                : string.Create(CultureInfo.InvariantCulture, $"{prefix}:{start}-*");
+            return root.TryGetProperty("toSeq", out var to) && to.TryGetInt64(out var end)
+                ? string.Create(CultureInfo.InvariantCulture, $"s:{start}-{end}")
+                : string.Create(CultureInfo.InvariantCulture, $"s:{start}-*");
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
             // Swallowed on purpose, and it is not an error path: a turn's log line must never cost the turn, and "the
             // arguments did not parse" is exactly what the unknown range says.
-            return prefix + ":?";
+            return "s:?";
         }
     }
 

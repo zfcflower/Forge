@@ -6,10 +6,8 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// Where the Anthropic request puts its cache breakpoints once the history is the managed context: the system block (which
-/// covers the tools), the stable boundary at the end of the managed history, and the tail of the turn in flight. The middle
-/// one is the point of this file - it is the only breakpoint whose bytes never move between turns, so without it a new turn
-/// has nothing stable to read back.
+/// Where the Anthropic request puts its message cache breakpoint: on the newest message of the request's own history, so
+/// the next request reads that prefix back instead of paying for it twice.
 /// </summary>
 [Collection(ProviderDegradationsCollection.Name)]
 public sealed class AnthropicCacheBreakpointTests : IDisposable
@@ -38,21 +36,21 @@ public sealed class AnthropicCacheBreakpointTests : IDisposable
         }
     }
 
-    /// <summary>Managed history of two entries plus the turn in flight, the shape a real request carries: each finished turn is
-    /// one user message (its task) followed by one assistant message (its report).</summary>
-    private static ChatRequest Request(int? stableBoundary) => new(
+    /// <summary>Two finished exchanges plus the turn in flight, the shape a real request carries: each message the model
+    /// sees is a user message or an assistant message, and adjacent same-role messages merge on the wire.</summary>
+    private static ChatRequest Request() => new(
         "sys",
         [],
         [
             ChatMessage.User("one"),
-            ChatMessage.Assistant("**结论**:\n\ndone one"),
+            ChatMessage.Assistant("done one"),
             ChatMessage.User("two"),
-            ChatMessage.Assistant("**结论**:\n\ndone two"),
+            ChatMessage.Assistant("done two"),
             ChatMessage.User("the turn in flight"),
             ChatMessage.User("and its latest result"),
         ],
         new ModelSettings("claude-sonnet-5"),
-        new CacheHint(CacheSystemAndTools: true, CacheThroughMessageIndex: 4, Ttl: "1h") { StableBoundaryIndex = stableBoundary });
+        new CacheHint(CacheSystemAndTools: true, CacheThroughMessageIndex: 4, Ttl: "1h"));
 
     /// <summary>The texts of the content blocks that carry a breakpoint; adjacent same-role messages merge into one wire message, so the wire index says nothing about which history message it was.</summary>
     private static List<string> BreakpointTexts(string body)
@@ -75,31 +73,16 @@ public sealed class AnthropicCacheBreakpointTests : IDisposable
     }
 
     [Fact]
-    public async Task The_managed_boundary_and_the_tail_each_carry_a_breakpoint()
+    public async Task Only_the_turn_tail_carries_a_message_breakpoint()
     {
         var handler = new CapturingHandler();
         var provider = new AnthropicProvider(new ProviderConfig(id, "anthropic", BaseUrl, "k"), new HttpClient(handler));
 
-        await DrainAsync(provider, Request(stableBoundary: 3));
+        await DrainAsync(provider, Request());
 
-        // The end of the managed history is stable across turns; the tail covers this turn's own exchange. Two message
-        // breakpoints plus the system one stay inside Anthropic's limit of four.
-        var texts = BreakpointTexts(handler.Body);
-        Assert.Equal(2, texts.Count);
-        Assert.Contains(texts, text => text.StartsWith("**结论**:\n\ndone two", StringComparison.Ordinal));
-        Assert.Contains("the turn in flight", texts);
-        Assert.Contains("\"ttl\":\"1h\"", handler.Body, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Without_a_managed_history_only_the_tail_breakpoint_is_written()
-    {
-        var handler = new CapturingHandler();
-        var provider = new AnthropicProvider(new ProviderConfig(id, "anthropic", BaseUrl, "k"), new HttpClient(handler));
-
-        await DrainAsync(provider, Request(stableBoundary: null));
-
+        // The tail is the one message breakpoint; the system block carries the one that covers the tools and instructions.
         Assert.Equal(["the turn in flight"], BreakpointTexts(handler.Body));
+        Assert.Contains("\"ttl\":\"1h\"", handler.Body, StringComparison.Ordinal);
     }
 
     private static async Task DrainAsync(IChatProvider provider, ChatRequest request)

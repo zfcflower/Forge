@@ -64,15 +64,6 @@ public sealed record AgentHostOptions
     public ITodoStore? Todos { get; init; }
 
     /// <summary>
-    /// The per-turn state-facts ledger (forge-core "终结模板与 Turn Ledger", stage one): one row per task turn, opened when
-    /// the turn's user message lands and settled when it ends, and the model's history is rebuilt from it. Setting it also
-    /// registers the dispatch-only <c>evidence_receipt</c> tool and lets the retrieval tools' <c>turns</c> scope answer
-    /// without a <see cref="Store"/>. Null leaves the host without ledger rows. The ledger adds no section to the prompt
-    /// prefix, so a host's prefix bytes do not depend on it.
-    /// </summary>
-    public ITurnLedgerStore? TurnLedger { get; init; }
-
-    /// <summary>
     /// Commits a checklist step when the <c>todo</c> tool marks it done (only used together with <see cref="Todos"/>).
     /// Null leaves step commits to the host application, such as the TODO panel.
     /// </summary>
@@ -186,6 +177,16 @@ public sealed record AgentHostOptions
     /// </summary>
     public IStepReviewStore? StepReviewStore { get; init; }
 
+    /// <summary>
+    /// The prompt templates this host was built from (<see cref="Prompts.Templates.PromptTemplateStore.Resolve"/>). The
+    /// default compactor takes its summarizer prompt from the <c>compaction.summarizer</c> slot. Null = compiled-in texts.
+    /// The system slot is not read from here: it is <see cref="Layers"/>' <see cref="PromptLayers.System"/>.
+    /// </summary>
+    public Prompts.Templates.PromptTemplateSet? Templates { get; init; }
+
+    /// <summary>Overrides the default <see cref="SummaryCompactor"/> (used when a store is configured).</summary>
+    public IContextCompactor? Compactor { get; init; }
+
     public ITokenCounter TokenCounter { get; init; } = new ApproximateTokenCounter();
 
     public AgentOptions Options { get; init; } = new();
@@ -200,9 +201,7 @@ public sealed record AgentHostOptions
 
     /// <summary>
     /// Registers the three retrieval tools whose backing store is available: <c>search_session</c> and <c>read_session</c>
-    /// need <see cref="Store"/> for their <c>messages</c> scope and a <see cref="TurnLedger"/> for <c>turns</c> (either one
-    /// registers them; a scope whose store is missing answers that it is unavailable), and <c>read_artifact</c> an
-    /// <see cref="Artifacts"/> store.
+    /// need <see cref="Store"/>, and <c>read_artifact</c> an <see cref="Artifacts"/> store.
     /// </summary>
     public bool IncludeRetrievalTools { get; init; } = true;
 
@@ -273,9 +272,6 @@ public sealed class AgentHost : IDisposable
     private readonly ITodoStore? stepTodos;
     private readonly IReviewConclusionStore? reviewConclusions;
 
-    /// <summary>The session ledger this host writes its turns into and rebuilds the managed history from; null = no ledger.</summary>
-    private readonly ITurnLedgerStore? turnLedger;
-
     /// <summary>
     /// The root session this host belongs to, recorded when the root agent is created or resumed: user-driven sessions
     /// start under it, and their start events name it as the parent. One host carries one main session.
@@ -307,9 +303,6 @@ public sealed class AgentHost : IDisposable
         layers = options.Layers;
         composer = options.Composer;
         store = options.Store;
-        // The completion contract is resolved once, when the host is built: the section is bytes of the cached prefix,
-        // so it must not move under a running turn. Only a host with a ledger gets one.
-        turnLedger = options.TurnLedger;
 
         var builtIns = new List<ITool>();
         if (options.IncludeRetrievalTools)
@@ -317,12 +310,10 @@ public sealed class AgentHost : IDisposable
             // Both read tools page by entry to the same budget the loop spills at, so their page stays in the context instead
             // of coming back as a receipt for a second read. With spilling off, the absolute cap is the budget.
             var readBudget = this.options.Budget.Spills ? this.options.Budget.InlineChars : ReadSessionTool.MaxOutputChars;
-            // One reader and one search over both units: a stored message's seq range and a finished turn's number are the
-            // same question asked of either, and the pointer the loop writes into the context names the scope.
-            if (options.Store is not null || turnLedger is not null)
+            if (options.Store is { } retrievalStore)
             {
-                builtIns.Add(new SearchSessionTool(options.Store, turnLedger));
-                builtIns.Add(new ReadSessionTool(options.Store, turnLedger, readBudget));
+                builtIns.Add(new SearchSessionTool(retrievalStore));
+                builtIns.Add(new ReadSessionTool(retrievalStore, readBudget));
             }
 
             if (options.Artifacts is { } artifacts)
@@ -363,7 +354,7 @@ public sealed class AgentHost : IDisposable
             builtIns.Add(new SetTitleTool(renameSession));
         }
 
-        scheduler = new SubAgentScheduler(catalog, layers, composer, options.Store, this.options, turnLedger);
+        scheduler = new SubAgentScheduler(catalog, layers, composer, options.Store, this.options);
         // A background child outlives the turn that started it, so its events go to the session that shows it - the same seam
         // every other session event takes - instead of a turn channel that may already be gone.
         scheduler.SessionEvents = options.SessionEvents;
@@ -414,11 +405,17 @@ public sealed class AgentHost : IDisposable
         // A user-driven session's leftovers belong to its tab, but only when a tab exists at all.
         scheduler.ExternalHandBack = () => messenger.HasEndpoint;
 
-        // Dispatch-only: a turn's receipt exchange is in the model's history, so a call it copies must resolve. The tool is
-        // never offered, and its definition therefore never reaches the prompt.
-        toolSurface = new ToolSurface(
-            builtIns,
-            turnLedger is { } receiptLedger ? [new EvidenceReceiptTool(receiptLedger)] : []);
+        var compactor = options.Compactor
+                        ?? (options.Store is { } summaryStore
+                            ? new SummaryCompactor(
+                                summaryStore,
+                                options.Providers,
+                                options.TokenCounter,
+                                summarizerPrompt: options.Templates?.FindSlot(Prompts.Templates.PromptSlotIds.CompactionSummarizer),
+                                policy: options.Options.Compaction)
+                            : NoopCompactor.Instance);
+
+        toolSurface = new ToolSurface(builtIns);
         if (options.ToolSegments is { } segments)
         {
             toolSurface.ReplaceExternal(segments);
@@ -440,12 +437,12 @@ public sealed class AgentHost : IDisposable
             options.Store,
             SessionCatalogs.From(options.Store),
             options.Artifacts,
+            compactor,
             options.TokenCounter,
             this.options,
             SubAgentTools.Names,
             options.DynamicContext,
             options.CacheDiagnostics,
-            options.TurnLedger,
             options.WorkingTree,
             options.SessionWrites,
             options.ModelFallback));
@@ -1101,20 +1098,22 @@ public sealed class AgentHost : IDisposable
             return root;
         }
 
-        root.ReplaceHistory(await SessionHistory.LoadAsync(sessionStore, sessionId, ct, turnLedger).ConfigureAwait(false));
+        root.ReplaceHistory(await SessionHistory.LoadAsync(sessionStore, sessionId, ct).ConfigureAwait(false));
         return root;
     }
 
     /// <summary>
-    /// Manual compaction of <paramref name="instance"/> (the <c>/compact</c> command): ignores the threshold and whether
-    /// automatic compaction is enabled, and folds every settled turn but the newest few into the managed view. The caller
-    /// must not run a turn of the same instance concurrently. Null when there was nothing to compact;
-    /// <see cref="AgentCompacted"/> is reported through <paramref name="sink"/> when it did.
+    /// Manual compaction of <paramref name="instance"/> (the <c>/compact [focus]</c> command): ignores the threshold and
+    /// whether automatic compaction is enabled, summarizes everything but the newest keepRecent tokens, then re-enables
+    /// automatic compaction for the instance. <paramref name="instructions"/> is the user's focus text, appended to the
+    /// summarizer prompts as "Additional focus". The caller must not run a turn of the same instance concurrently. Null
+    /// when there was nothing to compact; <see cref="AgentCompacted"/> is reported through <paramref name="sink"/> when it
+    /// did; throws <see cref="CompactionFailedException"/> when the summary could not be produced (nothing changed then).
     /// </summary>
-    public Task<CompactionResult?> CompactAsync(AgentInstance instance, IAgentEventSink? sink, CancellationToken ct)
+    public Task<CompactionResult?> CompactAsync(AgentInstance instance, IAgentEventSink? sink, string? instructions, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(instance);
-        return loop.CompactNowAsync(instance, sink, ct);
+        return loop.CompactNowAsync(instance, sink, instructions, ct);
     }
 
     /// <summary>

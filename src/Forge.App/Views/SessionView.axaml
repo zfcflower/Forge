@@ -123,11 +123,10 @@
                 <!-- No status dot, no path and no branch: the project tree already carries the session, its state and
                      the branch it runs on, so a chip for any of them repeated a value the user already sees twice. The
                      ahead/behind pair moved to the right group, next to the readings it belongs with. -->
-                <!-- The resource chip: it opens a menu, not the window directly - the same place now carries both the
-                     window ("当前会话资源") and the session's ledger timeline ("托管会话记录"). One dot, by pressure: red
-                     when an MCP server failed, else green with the number of running automation agents, else amber when the
-                     prompt files (templates, AGENTS.md, skills) changed after the snapshot the session runs on - the cue
-                     that the resource window's reload button is worth opening; the chevron says the chip is a menu. -->
+                <!-- The resource chip: it opens a menu with the resource window. One dot, by pressure: red when an MCP
+                     server failed, else green with the number of running automation agents, else amber when the prompt
+                     files (templates, AGENTS.md, skills) changed after the snapshot the session runs on - the cue that the
+                     resource window's reload button is worth opening; the chevron says the chip is a menu. -->
                 <Button x:Name="StripResources"
                         Classes="instrument-chip"
                         Click="OnResourcesClick"

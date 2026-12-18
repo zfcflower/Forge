@@ -46,8 +46,6 @@ public class InstrumentsReadingTests
         public TurnMetricsRecorder? TurnMetricsRecorder => empty.TurnMetricsRecorder;
 
         public ITurnMetricsStore? TurnMetrics => empty.TurnMetrics;
-
-        public ITurnLedgerStore? TurnLedger => null;
     }
 
     private static SessionInstrumentsViewModel Strip(string? ttl) => new(

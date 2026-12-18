@@ -135,6 +135,7 @@ internal sealed class AppPreferences : ObservableObject
     public const int MaxPalettePerSourceLimit = 500;
     public const int DefaultPalettePerSourceLimit = 50;
     public const bool DefaultChatToolImagesToModel = true;
+    public const bool DefaultChatContextBudget = true;
 
     /// <summary>Directory names a search skips below the path it was given; the default covers the common build layouts.</summary>
     public static string DefaultToolsIgnoredDirectories => ToolOptions.DefaultIgnoredDirectoryText;
@@ -268,6 +269,7 @@ internal sealed class AppPreferences : ObservableObject
     private bool notificationPermissionReprompt = DefaultNotificationPermissionReprompt;
     private int palettePerSourceLimit = DefaultPalettePerSourceLimit;
     private bool chatToolImagesToModel = DefaultChatToolImagesToModel;
+    private bool chatContextBudget = DefaultChatContextBudget;
     private string toolsIgnoredDirectories = DefaultToolsIgnoredDirectories;
     private int chatArtifactSpillChars = DefaultChatArtifactSpillChars;
     private int chatArtifactPreviewChars = DefaultChatArtifactPreviewChars;
@@ -657,6 +659,7 @@ internal sealed class AppPreferences : ObservableObject
     /// Whether every request carries one trailing line telling the model its own context usage and trigger line. On by
     /// default: the model then knows how much room is left instead of inferring it from truncated tool output.
     /// </summary>
+    public bool ChatContextBudget { get => chatContextBudget; set => Set(ref chatContextBudget, value); }
 
     /// <summary>Directory names a search skips below the path it was given (comma separated); the default covers the common build layouts.</summary>
     public string ToolsIgnoredDirectories
@@ -941,6 +944,7 @@ internal sealed class AppPreferences : ObservableObject
             ? Math.Clamp(palettePerSourceLimitLoaded, MinPalettePerSourceLimit, MaxPalettePerSourceLimit)
             : DefaultPalettePerSourceLimit;
         chatToolImagesToModel = section.ChatToolImagesToModel ?? DefaultChatToolImagesToModel;
+        chatContextBudget = section.ChatContextBudget ?? DefaultChatContextBudget;
         toolsIgnoredDirectories = section.ToolsIgnoredDirectories ?? DefaultToolsIgnoredDirectories;
         chatArtifactSpillChars = section.ChatArtifactSpillChars is { } spillLoaded
             ? Math.Clamp(spillLoaded, MinChatArtifactSpillChars, MaxChatArtifactSpillChars)
@@ -1064,6 +1068,7 @@ internal sealed class AppPreferences : ObservableObject
             NotificationPermissionReprompt = notificationPermissionReprompt,
             PalettePerSourceLimit = palettePerSourceLimit,
             ChatToolImagesToModel = chatToolImagesToModel,
+            ChatContextBudget = chatContextBudget,
             ToolsIgnoredDirectories = toolsIgnoredDirectories,
             ChatArtifactSpillChars = chatArtifactSpillChars,
             ChatArtifactPreviewChars = chatArtifactPreviewChars,
@@ -1435,7 +1440,8 @@ internal sealed class PreferencesSection
     [JsonPropertyName("chatToolImagesToModel")]
     public bool? ChatToolImagesToModel { get; set; }
 
-
+    [JsonPropertyName("chatContextBudget")]
+    public bool? ChatContextBudget { get; set; }
 
     [JsonPropertyName("toolsIgnoredDirectories")]
     public string? ToolsIgnoredDirectories { get; set; }

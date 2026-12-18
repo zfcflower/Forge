@@ -103,8 +103,8 @@ public sealed class ToolRegistry : IToolRegistry
     /// <para><c>message_session</c> is the other way round: only the root and the sessions the user drives
     /// (<paramref name="canMessage"/>) may see it, and a model-spawned child drops it even when its allow-list names it - the
     /// model's only channel to a user session is the user's own <c>@</c> mention.</para>
-    /// <para>An allow-list never strips <see cref="HarnessRetrievalTools"/>: the loop itself writes calls to two of them into the
-    /// context (a spilled result's <c>read_artifact</c>, a moved-out result's or a folded turn's <c>read_session</c>), and a next
+    /// <para>An allow-list never strips <see cref="HarnessRetrievalTools"/>: the loop itself writes calls to them into the
+    /// context (a spilled result's <c>read_artifact</c>, a moved-out result's <c>read_session</c> note at its seq), and a next
     /// step the agent cannot call is a cut with no way back; the search rides along because a sub-agent's kind is resumable and it
     /// has to find ranges it was not handed. <c>ask_user</c> follows the same set as
     /// <c>message_session</c>: the root and the sessions the user drives hold it (someone is there to answer), and a model-spawned
@@ -230,12 +230,11 @@ public sealed class ToolRegistry : IToolRegistry
     }
 
     /// <summary>
-    /// The tools a session's own past is reached with; every allow-list keeps them. Three of them are where the loop's own notes
-    /// point (a spilled result's <c>read_artifact</c>, a moved-out result's <c>read_session</c> note at its seq, a folded turn's
-    /// <c>read_session</c> note at its turn range) - a next step the agent cannot call is a cut with no way back. The search is
-    /// here for the other half of the same need: a sub-agent is not a one-shot answer. Its kind can be resumed by id and it works
-    /// across turns, so it also has to find a turn or message whose range it does not yet know. Stripping it would leave discovery
-    /// to the root and force the child to guess numbers.
+    /// The tools a session's own past is reached with; every allow-list keeps them. Two of them are where the loop's own notes
+    /// point (a spilled result's <c>read_artifact</c>, a moved-out result's <c>read_session</c> note at its seq) - a next step
+    /// the agent cannot call is a cut with no way back. The search is here for the other half of the same need: a sub-agent is
+    /// not a one-shot answer. Its kind can be resumed by id and it works across turns, so it also has to find a message whose
+    /// range it does not yet know. Stripping it would leave discovery to the root and force the child to guess numbers.
     /// </summary>
     public static IReadOnlyList<string> HarnessRetrievalTools { get; } =
         [ReadArtifactTool.Name, ReadSessionTool.Name, SearchSessionTool.Name];

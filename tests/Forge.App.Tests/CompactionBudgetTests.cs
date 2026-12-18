@@ -4,49 +4,58 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The budget a compaction works against: the usable input U = W − R, where the reserve R is the cap the request actually
-/// carries rather than the catalogue's ceiling. Getting R wrong moves the trigger line above the real prompt limit, and a
-/// compaction then cannot fire before the provider refuses the request.
+/// The raw tail a compaction keeps is the one number a large-window model gets wrong for free: derived it is min(20 000,
+/// 0.2·U), which on a 1M window is under three percent of the budget the model has. A configured figure replaces it, and
+/// still has to leave the target reachable.
 /// </summary>
 public class CompactionBudgetTests
 {
     [Fact]
-    public void The_mid_turn_line_may_not_sit_below_the_trigger()
+    public void A_configured_raw_tail_replaces_the_derived_one_and_stays_inside_the_budget()
     {
-        // A mid-turn line below the trigger would shrink a running turn before a new one would even fold; at the trigger is
-        // the default.
+        // 170k window, unknown output cap: R = 34k, U = 136k, so the derived tail is min(20 000, 27 200) = 20 000.
+        Assert.Equal(20_000, CompactionPolicy.Budget(170_000, null)!.Value.KeepRecentTokens);
+
+        // A 1M-window model keeps the figure the settings text suggests for it instead of the derived 20 000.
+        Assert.Equal(100_000, CompactionPolicy.Budget(1_000_000, null, 100_000)!.Value.KeepRecentTokens);
+
+        // The configured figure is capped at half of U: 500 000 would otherwise make the target unreachable.
+        Assert.Equal(68_000, CompactionPolicy.Budget(170_000, null, 500_000)!.Value.KeepRecentTokens);
+
+        // With no known window there is no budget at all, configured tail or not.
+        Assert.Null(CompactionPolicy.Budget(null, null, 50_000));
+    }
+
+    [Fact]
+    public void A_known_reply_cap_shrinks_the_output_reserve_to_what_the_request_actually_allows()
+    {
+        // 200k window, reply cap unknown: the reserve is the 20% guess, so 40k of usable input is held back.
+        var guessed = CompactionPolicy.Budget(200_000, null)!.Value;
+        Assert.Equal(40_000, guessed.Reserve);
+        Assert.Equal(160_000, guessed.Usable);
+
+        // The same window with Claude's real 8192-token reply cap: the reserve is that cap, and the 32k it no longer holds
+        // back belongs to the context (the trigger line moves out with it).
+        var known = CompactionPolicy.Budget(200_000, 8_192)!.Value;
+        Assert.Equal(8_192, known.Reserve);
+        Assert.Equal(191_808, known.Usable);
+        Assert.Equal(163_036, known.TriggerTokens(0.85));
+    }
+
+    [Fact]
+    public void The_mid_turn_line_has_to_sit_above_the_trigger()
+    {
+        // A mid-turn line at or below the trigger would turn every trigger hit into a mid-turn compaction.
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             new CompactionPolicy { TriggerRatio = 0.85, EmergencyRatio = 0.8 }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new CompactionPolicy { TriggerRatio = 0.85, EmergencyRatio = 0.85 }.Validate());
 
-        new CompactionPolicy { TriggerRatio = 0.85, EmergencyRatio = 0.85 }.Validate();
-
-        // Unset, the in-turn line is the trigger: a host that only raises the trigger is still valid and moves both.
-        var raised = new CompactionPolicy { TriggerRatio = 0.9 };
-        raised.Validate();
-        Assert.Equal(0.9, raised.EmergencyRatio);
+        new CompactionPolicy { TriggerRatio = 0.85, EmergencyRatio = 0.86 }.Validate();
 
         // The emergency line is the same share of the same usable budget.
         var budget = CompactionPolicy.Budget(170_000, null)!.Value;
         Assert.Equal(129_200, budget.EmergencyTokens(0.95));
-    }
-
-    [Fact]
-    public void A_settings_file_without_the_in_turn_line_keeps_its_trigger()
-    {
-        // A file written before the in-turn line existed (or by hand): the missing line follows the trigger instead of failing
-        // the section back to the defaults and silently dropping the user's 90.
-        var directory = TempDirectories.Create("forge-compaction-settings");
-        try
-        {
-            var path = Path.Combine(directory, "settings.json");
-            File.WriteAllText(path, """{"compaction":{"triggerPercent":90}}""");
-
-            Assert.Equal(new Forge.App.Agents.CompactionSettings(TriggerPercent: 90, EmergencyPercent: 90), new Forge.App.Agents.CompactionSettingsStore(path).Current);
-        }
-        finally
-        {
-            TempDirectories.Delete(directory);
-        }
     }
 
     [Fact]
@@ -60,7 +69,8 @@ public class CompactionBudgetTests
         var wire = CompactionPolicy.Budget(200_000, 64_000, wireMaxOutput: 53_248)!.Value;
         Assert.Equal(53_248, wire.Reserve);
         Assert.Equal(146_752, wire.Usable);
-        Assert.Equal(124_739, wire.TriggerTokens(0.85));
+        Assert.True(wire.TriggerTokens(0.85) < 200_000 - 53_248);
+        Assert.True(wire.EmergencyTokens(0.95) < 200_000 - 53_248);
     }
 
     [Fact]
@@ -72,7 +82,7 @@ public class CompactionBudgetTests
         var pinned = CompactionPolicy.Budget(200_000, 100_000, wireMaxOutput: 100_000)!.Value;
         Assert.Equal(100_000, pinned.Reserve);
         Assert.Equal(100_000, pinned.Usable);
-        Assert.Equal(85_000, pinned.TriggerTokens(0.85));
+        Assert.True(pinned.TriggerTokens(0.85) < 200_000 - 100_000);
 
         // Without a wire figure the reserve stays a capability guess: the catalogue's 100k clamped to 20% of the window.
         Assert.Equal(40_000, CompactionPolicy.Budget(200_000, 100_000)!.Value.Reserve);

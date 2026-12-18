@@ -1,4 +1,6 @@
+using System.Collections.Frozen;
 using System.Text;
+using System.Text.Json;
 using Forge.Abstractions;
 using Forge.Abstractions.Logging;
 using Forge.Core.Prompts;
@@ -18,12 +20,12 @@ public sealed record AgentLoopServices(
     ISessionStore? Store,
     ISessionCatalog? Sessions,
     IArtifactStore? Artifacts,
+    IContextCompactor Compactor,
     ITokenCounter TokenCounter,
     AgentOptions Options,
     IReadOnlyList<string> SubAgentToolNames,
     Func<string, string?>? DynamicContext,
     Action<FirstRequestCacheReport>? CacheDiagnostics = null,
-    ITurnLedgerStore? TurnLedger = null,
     IWorkingTreeChanges? WorkingTree = null,
     ISessionWriteJournal? SessionWrites = null,
     Func<AgentDefinition, ModelSettings?>? ModelFallback = null);
@@ -163,9 +165,9 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         finally
         {
             // The turn's own marks are turn-scoped, and the caller set them before this call. The clearing has to cover the
-            // steps in front of the run's own protected block as well (the slot, the cache state, the ledger row): a throw
-            // there would leave a mark standing, and a session whose ReceiptTurn never clears silently loses the delivery
-            // tool for every later turn.
+            // steps in front of the run's own protected block as well (the slot, the cache state): a throw there would leave
+            // a mark standing, and a session whose ReceiptTurn never clears silently loses the delivery tool for every later
+            // turn.
             instance.TurnNote = null;
             instance.ReceiptTurn = false;
             instance.ClearAnsweredSessions();
@@ -187,11 +189,6 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // a queued child's wait for the slot never lands inside any turn's elapsed.
         var turnStartedAt = DateTimeOffset.UtcNow;
         var meterStartedAt = services.Options.CacheTtlClock.GetUtcNow();
-        var elidedItems = 0;
-        var settledReplyChars = false;
-        instance.LastReplyChars = 0;
-        instance.LastTurnHasFolded = false;
-        instance.LastTurnElidedCount = 0;
         var control = instance.Control;
         if (control is not null && control.Admit() is { Length: > 0 } queued)
         {
@@ -225,21 +222,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             });
 
         await ResolveCacheStateAsync(instance, ct).ConfigureAwait(false);
-        // The managed history is rebuilt from the session's ledger before the turn's own message joins it: the model reads
-        // the fold block plus one entry per finished turn, never the raw exchange of turns that already closed. A session
-        // with no ledger rows (or a host without a ledger) keeps whatever history it already carried. A provider-owned turn
-        // (ACP) is not Forge's history to rewrite: the agent owns its context, so the managed reload is closed for it
-        if (!providerOwned)
-        {
-            await ReloadManagedAsync(instance, hasInFlightTurn: false, ct).ConfigureAwait(false);
-        }
-        var openingSeq = await PersistAsync(instance, input, null, ct).ConfigureAwait(false);
+        await PersistAsync(instance, input, null, ct).ConfigureAwait(false);
 
-        // The turn's ledger row opens right after the opening user message is persisted: that message's seq is the row's
-        // from-seq and its text is the row's task, and the row exists before the first model request, so every exit path -
-        // normal end, no-evidence stop, a cancellation, a provider failure - has a row to settle. Best effort:
-        // the shadow ledger observes the turn, it must never fail it (see SettleLedgerAsync for the settle half).
-        var ledger = await BeginLedgerAsync(instance, input, openingSeq, ct).ConfigureAwait(false);
         // The run's own text memory, cleared here at the turn's start and fed on every delta: the display buffers are
         // wiped between the run's requests, so a run that said something in one request and died in a later one - before
         // that request's first delta - still has everything it said here. Every harness-terminated settle reads this; a
@@ -258,446 +242,323 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // reminder comes at ten minutes, later ones at least ten minutes apart, for every agent kind.
         var nextElapsedReminder = TimeSpan.FromMinutes(ElapsedReminderMinutes);
         var recentBatches = new Queue<BatchCall[]>(RecentBatchCount + 1);
-        var askUserDiscussionAwaiting = false;
-        var askUserDeclinedAwaiting = false;
-        var planApprovalRequiredSeen = false;
-        var planApprovalAwaiting = false;
 
-        try
+        // No request cap: a turn runs until the model answers, the user stops it, or the loop sees it going nowhere.
+        for (var turn = 0; ; turn++)
         {
-            // No request cap: a turn runs until the model answers, the user stops it, or the loop sees it going nowhere (see
-            // forge-core "无进展收尾") - its own growth is what the in-turn shrink is for.
-            for (var turn = 0; ; turn++)
+            ct.ThrowIfCancellationRequested();
+            // The first request of a turn checks the trigger line, later ones the emergency line (or the provider refusing the
+            // request as too long). A provider-owned turn never compacts: the agent owns its context.
+            if (!providerOwned)
             {
-                ct.ThrowIfCancellationRequested();
-                // The first request of a turn checks the trigger line, later ones the in-turn line (or the provider refusing the
-                // request as too long); see FoldIfNeededAsync for what each one shrinks. A provider-owned turn never compacts:
-                // the agent owns its context and Forge's folding would cut a turn that is still running on its side.
-                var (foldedElided, foldedElidedItems, measuredContext) = providerOwned
-                    ? (false, 0, (int?)null)
-                    : await FoldIfNeededAsync(instance, tools, sink, urgent: turn > 0, ct).ConfigureAwait(false);
-                if (foldedElided)
+                await CompactIfNeededAsync(instance, tools, sink, urgent: turn > 0, ct).ConfigureAwait(false);
+            }
+
+            ChatMessage? assistant = null;
+            var usage = TokenUsage.Empty;
+            var streamElapsed = TimeSpan.Zero;
+            var stop = StopReason.Other;
+            var messagesAtRequest = 0;
+            var versionAtRequest = 0;
+            var overflowRetried = false;
+            while (true)
+            {
+                var registry = tools.Current();
+                if (!providerOwned)
                 {
-                    elidedItems += foldedElidedItems;
-                    instance.LastTurnElidedCount = elidedItems;
+                    await RecordFingerprintAsync(instance, registry, ct).ConfigureAwait(false);
                 }
 
-                ChatMessage? assistant = null;
-                var usage = TokenUsage.Empty;
-                var streamElapsed = TimeSpan.Zero;
-                var stop = StopReason.Other;
-                var messagesAtRequest = 0;
-                var versionAtRequest = 0;
-                var overflowRetried = false;
-                while (true)
+                var request = providerOwned
+                    ? BuildProviderOwnedRequest(instance)
+                    : BuildRequest(instance, registry.Definitions, tools, step: turn + 1, meterStartedAt);
+                messagesAtRequest = instance.Messages.Count;
+                versionAtRequest = instance.HistoryVersion;
+                instance.BeginText();
+                instance.BeginRunRequest();
+                var received = false;
+                try
                 {
-                    var registry = tools.Current();
-                    if (!providerOwned)
+                    await foreach (var chunk in provider.StreamAsync(request, ct).ConfigureAwait(false))
                     {
-                        await RecordFingerprintAsync(instance, registry, ct).ConfigureAwait(false);
+                        // A wait on the provider's local budget, and the pause before a retried attempt, are not content:
+                        // `received` guards the overflow retry (one compact-and-resend only while nothing has been observed),
+                        // and neither wait is anything that resending would duplicate. Both are forwarded as quiet status
+                        // lines for the turn they are holding up.
+                        received |= chunk is not BudgetWait and not RetryWait;
+                        switch (chunk)
+                        {
+                            case BudgetWait wait:
+                                sink.Emit(new AgentBudgetWait(instance.Id, provider.Id, wait.Wait));
+                                break;
+                            case RetryWait retry:
+                                sink.Emit(new AgentRetryWait(
+                                    instance.Id, provider.Id, retry.Delay, retry.Attempt, retry.Total, retry.Reason));
+                                break;
+                            case TextDelta text:
+                                instance.AppendText(text.Text);
+                                instance.AppendRunText(text.Text);
+                                sink.Emit(new AgentTextDelta(instance.Id, text.Text));
+                                break;
+                            case ThinkingDelta thinking:
+                                sink.Emit(new AgentThinkingDelta(instance.Id, thinking.Text));
+                                break;
+                            case MessageCompleted completed:
+                                assistant = completed.Message;
+                                usage = completed.Usage;
+                                stop = completed.Stop;
+                                streamElapsed += completed.StreamElapsed;
+                                if (completed.RateLimit is { } limit)
+                                {
+                                    sink.Emit(new AgentRateLimitUpdated(instance.Id, limit));
+                                }
+
+                                if (!string.IsNullOrEmpty(completed.Notice))
+                                {
+                                    sink.Emit(new AgentNotice(instance.Id, completed.Notice));
+                                }
+
+                                break;
+                        }
+                    }
+                }
+                catch (Exception exception) when (!providerOwned
+                                                  && !overflowRetried
+                                                  && !received
+                                                  && !ct.IsCancellationRequested
+                                                  && Providers.ProviderErrors.IsContextOverflow(exception))
+                {
+                    // Overflow fallback: the window was misjudged (or unknown). Compact once and resend the same turn once;
+                    // when nothing could be compacted, or the resend overflows again, the provider error stands. The resend
+                    // cannot double-count streaming time: it only happens while nothing has been observed, so the abandoned
+                    // attempt yielded no MessageCompleted and its measurement never landed anywhere - the resent attempt
+                    // measures its own stream from its own first increment.
+                    overflowRetried = true;
+                    if (!await CompactAfterOverflowAsync(instance, tools, sink, exception, ct).ConfigureAwait(false))
+                    {
+                        throw;
                     }
 
-                    var request = providerOwned
-                        ? BuildProviderOwnedRequest(instance)
-                        : BuildRequest(instance, registry.Definitions, tools, step: turn + 1, meterStartedAt, elidedItems, measuredContext);
-                    if (turn == 0)
-                    {
-                        instance.LastTurnHasFolded = instance.HasFoldedBlock;
-                    }
-                    messagesAtRequest = instance.Messages.Count;
-                    versionAtRequest = instance.HistoryVersion;
-                    instance.BeginText();
-                    instance.BeginRunRequest();
-                    var received = false;
+                    continue;
+                }
+                catch (Exception exception) when (!providerOwned
+                                                  && !modelFallbackRetried
+                                                  && !received
+                                                  && !ct.IsCancellationRequested
+                                                  && instance.Depth > 0
+                                                  && !instance.IsUserSession
+                                                  && services.ModelFallback is not null
+                                                  && Providers.ProviderErrors.IsModelUnavailable(exception))
+                {
+                    // Model fallback: the configured model is gone or refused before anything was streamed. Ask the host
+                    // once for the replacement (Core has no model catalogue, the app picks the model and its thinking
+                    // floor) and resend the same request on it. The instance keeps the replacement from here on, and a
+                    // fallback that cannot be given - or a resend that fails too - leaves the provider error standing.
+                    modelFallbackRetried = true;
+                    ModelSettings? fallback = null;
+                    IChatProvider? replacement = null;
                     try
                     {
-                        await foreach (var chunk in provider.StreamAsync(request, ct).ConfigureAwait(false))
+                        fallback = services.ModelFallback(instance.Definition);
+                        // The same model identity (provider and model, what ModelKey counts) is no fallback: a
+                        // replacement that only raises the thinking level would resend the retired model once and fail
+                        // with the second error instead of this one.
+                        if (fallback is not null && ModelKey(fallback) != ModelKey(instance.Definition.Model))
                         {
-                            // A wait on the provider's local budget, and the pause before a retried attempt, are not content:
-                            // `received` guards the overflow retry (one compact-and-resend only while nothing has been observed),
-                            // and neither wait is anything that resending would duplicate. Both are forwarded as quiet status
-                            // lines for the turn they are holding up.
-                            received |= chunk is not BudgetWait and not RetryWait;
-                            switch (chunk)
-                            {
-                                case BudgetWait wait:
-                                    sink.Emit(new AgentBudgetWait(instance.Id, provider.Id, wait.Wait));
-                                    break;
-                                case RetryWait retry:
-                                    sink.Emit(new AgentRetryWait(
-                                        instance.Id, provider.Id, retry.Delay, retry.Attempt, retry.Total, retry.Reason));
-                                    break;
-                                case TextDelta text:
-                                    instance.AppendText(text.Text);
-                                    instance.AppendRunText(text.Text);
-                                    sink.Emit(new AgentTextDelta(instance.Id, text.Text));
-                                    break;
-                                case ThinkingDelta thinking:
-                                    sink.Emit(new AgentThinkingDelta(instance.Id, thinking.Text));
-                                    break;
-                                case MessageCompleted completed:
-                                    assistant = completed.Message;
-                                    usage = completed.Usage;
-                                    stop = completed.Stop;
-                                    streamElapsed += completed.StreamElapsed;
-                                    if (completed.RateLimit is { } limit)
-                                    {
-                                        sink.Emit(new AgentRateLimitUpdated(instance.Id, limit));
-                                    }
-
-                                    if (!string.IsNullOrEmpty(completed.Notice))
-                                    {
-                                        sink.Emit(new AgentNotice(instance.Id, completed.Notice));
-                                    }
-
-                                    break;
-                            }
+                            replacement = services.Providers(fallback);
                         }
                     }
-                    catch (Exception exception) when (!providerOwned
-                                                      && !overflowRetried
-                                                      && !received
-                                                      && !ct.IsCancellationRequested
-                                                      && Providers.ProviderErrors.IsContextOverflow(exception))
+                    catch (Exception failure) when (failure is not OutOfMemoryException)
                     {
-                        // Overflow fallback: the window was misjudged (or unknown). Compact once and resend the same turn once;
-                        // when nothing could be compacted, or the resend overflows again, the provider error stands. The resend
-                        // cannot double-count streaming time: it only happens while nothing has been observed, so the abandoned
-                        // attempt yielded no MessageCompleted and its measurement never landed anywhere - the resent attempt
-                        // measures its own stream from its own first increment.
-                        overflowRetried = true;
-                        var (resend, elided, overflowElidedItems, afterOverflow) = await FoldAfterOverflowAsync(instance, tools, sink, exception, ct).ConfigureAwait(false);
-                        if (elided)
-                        {
-                            elidedItems += overflowElidedItems;
-                            instance.LastTurnElidedCount = elidedItems;
-                        }
+                        // The host's answer or the provider it names failed: the provider's own error is the one that
+                        // says why the turn cannot go on, and nothing was switched, so it still stands.
+                        ForgeLog.Error("agent.fallback", $"session={instance.SessionId}", failure);
+                    }
 
-                        measuredContext = afterOverflow;
-                        if (!resend)
+                    if (fallback is null || replacement is null)
+                    {
+                        throw;
+                    }
+
+                    instance.SwitchModel(fallback);
+                    provider = replacement;
+                    continue;
+                }
+
+                break;
+            }
+
+            if (assistant is null)
+            {
+                throw new ProviderException($"Provider '{provider.Id}' ended the stream without a completed message.", retryable: false);
+            }
+
+            RecordPromptUsage(instance, usage, messagesAtRequest, versionAtRequest);
+            instance.Usage += usage;
+            // The turn's model-streaming time lands on the same instance-cumulative counter as the usage line above:
+            // a turn's own share is the difference against the turn-start snapshot, so the event below carries the
+            // cumulative value just like it carries the cumulative usage.
+            instance.StreamElapsed += streamElapsed;
+            ReportFirstRequest(instance, provider, usage);
+            var answerText = Text(assistant);
+            var calls = ToolCalls(assistant);
+            instance.CommitText(answerText);
+            var lastSeq = await PersistAsync(instance, assistant, usage, ct).ConfigureAwait(false);
+            if (lastSeq > 0)
+            {
+                sink.Emit(new AgentAssistantPersisted(instance.Id, lastSeq, CountThinkingBlocks(assistant)));
+            }
+
+            ReportContext(instance, sink, ContextTokens(instance, tools.DefinitionTokens(instance.Compaction, services.TokenCounter)));
+            await TouchAsync(instance, ct).ConfigureAwait(false);
+
+            if (calls.Length == 0)
+            {
+                // A provider-owned turn has no control continuation and delivers no interjections in the turn: the agent's
+                // prompt is still its conversation, and a user interjection becomes the next prompt instead.
+                if (!providerOwned)
+                {
+                    var continuation = await ContinueWithControlAsync(instance, control, sink, ct).ConfigureAwait(false);
+                    if (continuation != ControlContinuation.None)
+                    {
+                        if (continuation == ControlContinuation.FollowedUp && !string.IsNullOrWhiteSpace(answerText))
                         {
-                            throw;
+                            instance.RecordFollowUpSegment(answerText);
                         }
 
                         continue;
                     }
-                    catch (Exception exception) when (!providerOwned
-                                                      && !modelFallbackRetried
-                                                      && !received
-                                                      && !ct.IsCancellationRequested
-                                                      && instance.Depth > 0
-                                                      && !instance.IsUserSession
-                                                      && services.ModelFallback is not null
-                                                      && Providers.ProviderErrors.IsModelUnavailable(exception))
+
+                    // The model is ready to hand the turn back, but the fallback says the inbox is read once more before it
+                    // does (forge-core-loop "投递时机"): a report or a receipt that landed while this reply streamed would
+                    // otherwise leave the turn with an answer that already says "still running". Anything in there keeps
+                    // the turn going for one more round; only an empty inbox settles it.
+                    if (await DeliverInterjectionsAsync(instance, sink).ConfigureAwait(false))
                     {
-                        // Model fallback: the configured model is gone or refused before anything was streamed. Ask the host
-                        // once for the replacement (Core has no model catalogue, the app picks the model and its thinking
-                        // floor) and resend the same request on it. The instance keeps the replacement from here on, and a
-                        // fallback that cannot be given - or a resend that fails too - leaves the provider error standing.
-                        modelFallbackRetried = true;
-                        ModelSettings? fallback = null;
-                        IChatProvider? replacement = null;
-                        try
-                        {
-                            fallback = services.ModelFallback(instance.Definition);
-                            // The same model identity (provider and model, what ModelKey counts) is no fallback: a
-                            // replacement that only raises the thinking level would resend the retired model once and fail
-                            // with the second error instead of this one.
-                            if (fallback is not null && ModelKey(fallback) != ModelKey(instance.Definition.Model))
-                            {
-                                replacement = services.Providers(fallback);
-                            }
-                        }
-                        catch (Exception failure) when (failure is not OutOfMemoryException)
-                        {
-                            // The host's answer or the provider it names failed: the provider's own error is the one that
-                            // says why the turn cannot go on, and nothing was switched, so it still stands.
-                            ForgeLog.Error("agent.fallback", $"session={instance.SessionId}", failure);
-                        }
-
-                        if (fallback is null || replacement is null)
-                        {
-                            throw;
-                        }
-
-                        instance.SwitchModel(fallback);
-                        ledger?.SwitchModel(fallback);
-                        provider = replacement;
                         continue;
                     }
-
-                    break;
                 }
 
-                if (assistant is null)
+                // A completion that says nothing and calls nothing is the provider failing, not the model finishing: the run
+                // would report "completed" with an empty answer, which reads to the caller exactly like a finished turn (one
+                // real run spent 18,905 output tokens on an assistant message whose content array was empty). Retryable like
+                // Truncated() - the same layer defect - so it fails loudly here instead of being resent over output the
+                // caller already saw. Checked at the point the turn really ends: an empty reply that still had an inbox to
+                // read is the model being asked again, which is not an empty answer.
+                if (string.IsNullOrWhiteSpace(answerText))
                 {
-                    throw new ProviderException($"Provider '{provider.Id}' ended the stream without a completed message.", retryable: false);
+                    throw new ProviderException(
+                        $"Provider '{provider.Id}' completed the turn with no text and no tool call, so nothing was produced.",
+                        retryable: true);
                 }
 
-                RecordPromptUsage(instance, usage, messagesAtRequest, versionAtRequest);
-                instance.Usage += usage;
-                // The turn's model-streaming time lands on the same instance-cumulative counter as the usage line above:
-                // a turn's own share is the difference against the turn-start snapshot, so the event below carries the
-                // cumulative value just like it carries the cumulative usage.
-                instance.StreamElapsed += streamElapsed;
-                ReportFirstRequest(instance, provider, usage);
-                // The reply's flat text is computed once and reused everywhere it is needed - the committed instance text,
-                // the ledger's settle and the run's own result - so a host with a ledger never pays for it twice.
-                var answerText = Text(assistant);
-                var calls = ToolCalls(assistant);
-                instance.CommitText(answerText);
-                var lastSeq = await PersistAsync(instance, assistant, usage, ct).ConfigureAwait(false);
-                if (lastSeq > 0)
+                var finalText = instance.FinalizeFollowUpText(answerText);
+                sink.Emit(new AgentTurnCompleted(instance.Id, instance.Usage, stop, instance.StreamElapsed, turnStartedAt, DateTimeOffset.UtcNow, lastSeq));
+                return new AgentRunResult(finalText, instance.Usage, stop);
+            }
+
+            var execution = await ExecuteToolsAsync(instance, tools, calls, control, bridge, repeats, sink, lastSeq, ct).ConfigureAwait(false);
+
+            // What this batch's own calls changed goes to the app's write journal as it happens: the app takes another
+            // session's recorded paths out of this session's commit scope when two sessions share a worktree. Best
+            // effort - a journal that cannot be written costs attribution, never the turn.
+            if (services.SessionWrites is { } sessionWrites)
+            {
+                var written = BatchWrittenPaths(calls, execution.Results, execution.Log);
+                if (written.Count > 0)
                 {
-                    sink.Emit(new AgentAssistantPersisted(instance.Id, lastSeq, CountThinkingBlocks(assistant)));
-                }
-                ReportContext(instance, sink, ContextTokens(instance, tools.DefinitionTokens(instance.Compaction, services.TokenCounter)));
-                await TouchAsync(instance, ct).ConfigureAwait(false);
-
-                if (calls.Length == 0)
-                {
-                    // A provider-owned turn has no control continuation and delivers no interjections in the turn: the agent's
-                    // prompt is still its conversation, and a user interjection becomes the next prompt instead.
-                    if (!providerOwned)
+                    try
                     {
-                        var continuation = await ContinueWithControlAsync(instance, control, sink, ct).ConfigureAwait(false);
-                        if (continuation != ControlContinuation.None)
-                        {
-                            if (continuation == ControlContinuation.FollowedUp && !string.IsNullOrWhiteSpace(answerText))
-                            {
-                                instance.RecordFollowUpSegment(answerText);
-                            }
-
-                            askUserDiscussionAwaiting = false;
-                            askUserDeclinedAwaiting = false;
-                            planApprovalAwaiting = false;
-                            continue;
-                        }
-
-                        // The model is ready to hand the turn back, but the fallback says the inbox is read once more before it
-                        // does (forge-core-loop "投递时机"): a report or a receipt that landed while this reply streamed would
-                        // otherwise leave the turn with an answer that already says "still running". Anything in there keeps
-                        // the turn going for one more round; only an empty inbox settles it.
-                        if (await DeliverInterjectionsAsync(instance, sink).ConfigureAwait(false))
-                        {
-                            askUserDiscussionAwaiting = false;
-                            askUserDeclinedAwaiting = false;
-                            planApprovalAwaiting = false;
-                            continue;
-                        }
-                    }
-
-                    // A completion that says nothing and calls nothing is the provider failing, not the model finishing: the run
-                    // would report "completed" with an empty answer, which reads to the caller exactly like a finished turn (one
-                    // real run spent 18,905 output tokens on an assistant message whose content array was empty). Retryable like
-                    // Truncated() - the same layer defect - so it fails loudly here instead of being resent over output the
-                    // caller already saw. Checked at the point the turn really ends: an empty reply that still had an inbox to
-                    // read is the model being asked again, which is not an empty answer.
-                    if (string.IsNullOrWhiteSpace(answerText))
-                    {
-                        throw new ProviderException(
-                            $"Provider '{provider.Id}' completed the turn with no text and no tool call, so nothing was produced.",
-                            retryable: true);
-                    }
-
-                    var finalText = instance.FinalizeFollowUpText(answerText);
-
-                    // The reply the model ended on is what the ledger keeps, exactly as the user saw it.
-                    instance.LastReplyChars = finalText.Trim().Length;
-                    settledReplyChars = true;
-                    var settleStatus =
-                        askUserDiscussionAwaiting || askUserDeclinedAwaiting || planApprovalAwaiting || EndsWithQuestion(answerText)
-                            ? TurnLedgerStatus.AwaitingInput
-                            : TurnLedgerStatus.Settled;
-                    if (ledger is not null)
-                    {
-                        await SettleLedgerAsync(ledger, instance, tools, finalText, lastSeq, settleStatus, CancellationToken.None)
+                        await sessionWrites.RecordAsync(instance.SessionId, instance.WorkingDirectory, written, CancellationToken.None)
                             .ConfigureAwait(false);
                     }
-
-                    sink.Emit(new AgentTurnCompleted(instance.Id, instance.Usage, stop, instance.StreamElapsed, turnStartedAt, DateTimeOffset.UtcNow, lastSeq));
-                    return new AgentRunResult(finalText, instance.Usage, stop);
-                }
-
-                var execution = await ExecuteToolsAsync(instance, tools, calls, control, bridge, repeats, sink, lastSeq, ct).ConfigureAwait(false);
-                UpdateAwaitingSignals(
-                    calls,
-                    execution.Results,
-                    tools.Current(),
-                    ref askUserDiscussionAwaiting,
-                    ref askUserDeclinedAwaiting,
-                    ref planApprovalRequiredSeen,
-                    ref planApprovalAwaiting);
-                // The turn's evidence grows with every batch the model ran, and it reads the batch's own results: the
-                // spec ids come out of the result text already in memory, so no file is ever opened for them. A batch
-                // that never returned (the turn was cancelled mid-run) pins nothing - its calls never happened.
-                if (ledger is not null)
-                {
-                    var evidence = ledger.Evidence ??= new TurnLedgerEvidence();
-                    evidence.Collect(calls, execution.Results);
-
-                    // A script's reads and edits are the turn's own: the paths it touched are pinned like direct calls (see
-                    // EvidenceOf for what a script's calls contribute), and what a command changed on disk is pinned too.
-                    var (innerBlocks, innerResults) = InnerBlocks(EvidenceOf(execution.Log.Inner));
-                    evidence.Collect(innerBlocks, innerResults);
-                    evidence.AddChangedFiles(execution.Log.Changed);
-                }
-
-                // What this batch's own calls changed goes to the app's write journal as it happens: the app takes another
-                // session's recorded paths out of this session's commit scope when two sessions share a worktree. Best
-                // effort - a journal that cannot be written costs attribution, never the turn.
-                if (services.SessionWrites is { } sessionWrites)
-                {
-                    var written = BatchWrittenPaths(calls, execution.Results, execution.Log);
-                    if (written.Count > 0)
+                    catch (Exception exception) when (exception is not OutOfMemoryException)
                     {
-                        try
-                        {
-                            await sessionWrites.RecordAsync(instance.SessionId, instance.WorkingDirectory, written, CancellationToken.None)
-                                .ConfigureAwait(false);
-                        }
-                        catch (Exception exception) when (exception is not OutOfMemoryException)
-                        {
-                            ForgeLog.Warn("writes", $"write journal of '{instance.SessionId}' not recorded: {exception.Message}");
-                        }
+                        ForgeLog.Warn("writes", $"write journal of '{instance.SessionId}' not recorded: {exception.Message}");
                     }
                 }
+            }
 
-                // A run that keeps asking the same question makes no progress: every search of the batch matched nothing, or
-                // every call repeats one of the last few batches with the same result (a cycle of up to RecentBatchCount
-                // steps). At the limit the model is told so once, inside the batch's last result; one more such batch ends
-                // the turn with what it produced (see forge-core "无进展收尾"). A steer is the user speaking, so it clears the count.
-                var keys = BatchCall.Of(calls, execution.Results);
-                if (execution.Steering is not null)
+            // A run that keeps asking the same question makes no progress: every search of the batch matched nothing, or
+            // every call repeats one of the last few batches with the same result (a cycle of up to RecentBatchCount
+            // steps). At the limit the model is told so once, inside the batch's last result; one more such batch ends
+            // the turn with what it produced (see forge-core "无进展收尾"). A steer is the user speaking, so it clears the count.
+            var keys = BatchCall.Of(calls, execution.Results);
+            if (execution.Steering is not null)
+            {
+                noEvidenceTurns = 0;
+            }
+            else if (IsNoEvidence(Repeats(keys, recentBatches), calls, execution.Results, execution.Log.Inner))
+            {
+                noEvidenceTurns++;
+                if (noEvidenceLimit > 0 && noEvidenceTurns == noEvidenceLimit)
+                {
+                    if (WithNote(execution.Results, NoEvidenceNudge(noEvidenceTurns)) is { } amended
+                        && Array.Find(calls, call => call.Id == amended.CallId) is { } noted)
+                    {
+                        sink.Emit(new AgentToolResultAmended(
+                            instance.Id,
+                            new ToolCall(noted.Id, noted.Name, noted.ArgumentsJson),
+                            new ToolResult(amended.Blocks, amended.IsError)));
+                    }
+                }
+            }
+            else
+            {
+                noEvidenceTurns = 0;
+            }
+
+            recentBatches.Enqueue(keys);
+            if (recentBatches.Count > RecentBatchCount)
+            {
+                recentBatches.Dequeue();
+            }
+
+            var elapsed = services.Options.CacheTtlClock.GetUtcNow() - meterStartedAt;
+            if (elapsed < TimeSpan.Zero)
+            {
+                elapsed = TimeSpan.Zero;
+            }
+
+            if (!providerOwned
+                && elapsed >= nextElapsedReminder
+                && WithNote(execution.Results, ElapsedReminder((int)elapsed.TotalMinutes)) is { } reminder
+                && Array.Find(calls, call => call.Id == reminder.CallId) is { } reminded)
+            {
+                sink.Emit(new AgentToolResultAmended(
+                    instance.Id,
+                    new ToolCall(reminded.Id, reminded.Name, reminded.ArgumentsJson),
+                    new ToolResult(reminder.Blocks, reminder.IsError)));
+                nextElapsedReminder = elapsed + TimeSpan.FromMinutes(ElapsedReminderMinutes);
+            }
+
+            var toolSeq = await PersistAsync(instance, new ChatMessage(MessageRole.Tool, execution.Results), null, CancellationToken.None)
+                .ConfigureAwait(false);
+            EmitToolPersisted(sink, instance.Id, execution.Results, toolSeq);
+            if (execution.Steering is { } steering)
+            {
+                await PersistAsync(instance, ChatMessage.User(steering), null, ct).ConfigureAwait(false);
+            }
+
+            if (!providerOwned)
+            {
+                await DeliverInterjectionsAsync(instance, sink).ConfigureAwait(false);
+            }
+
+            if (noEvidenceLimit > 0 && noEvidenceTurns > noEvidenceLimit)
+            {
+                // A queued instruction is the user asking for something else: deliver it and keep going rather than
+                // stopping on top of it. Stopping is what is left when nobody has anything to add.
+                if (await ContinueWithControlAsync(instance, control, sink, ct).ConfigureAwait(false) != ControlContinuation.None)
                 {
                     noEvidenceTurns = 0;
-                }
-                else if (IsNoEvidence(Repeats(keys, recentBatches), calls, execution.Results, execution.Log.Inner))
-                {
-                    noEvidenceTurns++;
-                    if (noEvidenceLimit > 0 && noEvidenceTurns == noEvidenceLimit)
-                    {
-                        if (WithNote(execution.Results, NoEvidenceNudge(noEvidenceTurns)) is { } amended
-                            && Array.Find(calls, call => call.Id == amended.CallId) is { } noted)
-                        {
-                            sink.Emit(new AgentToolResultAmended(
-                                instance.Id,
-                                new ToolCall(noted.Id, noted.Name, noted.ArgumentsJson),
-                                new ToolResult(amended.Blocks, amended.IsError)));
-                        }
-                    }
                 }
                 else
                 {
-                    noEvidenceTurns = 0;
+                    return await StopByHarnessAsync(
+                            instance, NoEvidenceText(instance, noEvidenceTurns), stop, turnStartedAt, sink, ct)
+                        .ConfigureAwait(false);
                 }
-
-                recentBatches.Enqueue(keys);
-                if (recentBatches.Count > RecentBatchCount)
-                {
-                    recentBatches.Dequeue();
-                }
-
-                var elapsed = services.Options.CacheTtlClock.GetUtcNow() - meterStartedAt;
-                if (elapsed < TimeSpan.Zero)
-                {
-                    elapsed = TimeSpan.Zero;
-                }
-
-                if (!providerOwned
-                    && elapsed >= nextElapsedReminder
-                    && WithNote(execution.Results, ElapsedReminder((int)elapsed.TotalMinutes)) is { } reminder
-                    && Array.Find(calls, call => call.Id == reminder.CallId) is { } reminded)
-                {
-                    sink.Emit(new AgentToolResultAmended(
-                        instance.Id,
-                        new ToolCall(reminded.Id, reminded.Name, reminded.ArgumentsJson),
-                        new ToolResult(reminder.Blocks, reminder.IsError)));
-                    nextElapsedReminder = elapsed + TimeSpan.FromMinutes(ElapsedReminderMinutes);
-                }
-
-                var toolSeq = await PersistAsync(instance, new ChatMessage(MessageRole.Tool, execution.Results), null, CancellationToken.None)
-                    .ConfigureAwait(false);
-                EmitToolPersisted(sink, instance.Id, execution.Results, toolSeq);
-                if (execution.Steering is { } steering)
-                {
-                    await PersistAsync(instance, ChatMessage.User(steering), null, ct).ConfigureAwait(false);
-                }
-
-                var interjected = !providerOwned && await DeliverInterjectionsAsync(instance, sink).ConfigureAwait(false);
-                if (execution.Steering is not null || interjected)
-                {
-                    askUserDiscussionAwaiting = false;
-                    askUserDeclinedAwaiting = false;
-                    planApprovalAwaiting = false;
-                }
-
-                if (noEvidenceLimit > 0 && noEvidenceTurns > noEvidenceLimit)
-                {
-                    // A queued instruction is the user asking for something else: deliver it and keep going rather than
-                    // stopping on top of it. Stopping is what is left when nobody has anything to add.
-                    if (await ContinueWithControlAsync(instance, control, sink, ct).ConfigureAwait(false) != ControlContinuation.None)
-                    {
-                        noEvidenceTurns = 0;
-                        askUserDiscussionAwaiting = false;
-                        askUserDeclinedAwaiting = false;
-                        planApprovalAwaiting = false;
-                    }
-                    else
-                    {
-                        settledReplyChars = true;
-                        return await StopByHarnessAsync(
-                                instance, tools, NoEvidenceText(instance, noEvidenceTurns), TurnLedgerStatus.Stalled, stop, turnStartedAt, sink, ledger, ct)
-                            .ConfigureAwait(false);
-                    }
-                }
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            // The finally settles the row with the cancellation as its reason.
-            throw;
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            // A provider failure or any other throw: the row the turn opened is settled, never left pending, with the text
-            // the run last streamed - a run that died in a later request before its first delta keeps what the earlier one said.
-            if (!settledReplyChars)
-            {
-                instance.LastReplyChars = instance.RunText.Trim().Length;
-                settledReplyChars = true;
-            }
-
-            if (ledger is { Settled: false })
-            {
-                await SettleLedgerAsync(ledger, instance, tools, instance.RunText, instance.LastPersistedSeq, TurnLedgerStatus.Failed, CancellationToken.None)
-                    .ConfigureAwait(false);
-            }
-
-            throw;
-        }
-        finally
-        {
-            // The belt under every path above, the one that makes a pending row impossible: whatever way out the turn
-            // found - including paths that rethrow - the row it opened is settled exactly once. The text is the run's
-            // own accumulation: a turn cancelled before its first delta produced nothing, and the previous turn's
-            // committed answer (what PartialText would fall back to) must never be recorded as this turn's.
-            if (!settledReplyChars)
-            {
-                instance.LastReplyChars = instance.RunText.Trim().Length;
-            }
-
-            if (ledger is { Settled: false })
-            {
-                await SettleLedgerAsync(
-                        ledger,
-                        instance,
-                        tools,
-                        instance.RunText,
-                        instance.LastPersistedSeq,
-                        ct.IsCancellationRequested ? TurnLedgerStatus.Cancelled : TurnLedgerStatus.Failed,
-                        CancellationToken.None)
-                    .ConfigureAwait(false);
             }
         }
     }
@@ -855,21 +716,11 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         IReadOnlyList<ToolDefinition> definitions,
         ToolSelection tools,
         int step,
-        DateTimeOffset meterStartedAt,
-        int elided,
-        int? measuredContext)
+        DateTimeOffset meterStartedAt)
     {
-        // The legend, the context carrier and the turn note are added on top of the history: one message, then two pairs,
-        // so the capacity covers every shape a request can take and no request grows the list behind its back.
-        var messages = new List<ChatMessage>(instance.Messages.Count + 5);
-        // The legend leads every request a ledger host sends - including a session's very first one, where the view has no
-        // entry to put it in front of. See ManagedContext.Legend for why it cannot live inside the view.
-        var lead = services.TurnLedger is null ? 0 : 1;
-        if (lead == 1)
-        {
-            messages.Add(ChatMessage.User(ManagedContext.Legend));
-        }
-
+        // The context carrier and the turn note are added on top of the history as two pairs, so the capacity covers every
+        // shape a request can take and no request grows the list behind its back.
+        var messages = new List<ChatMessage>(instance.Messages.Count + 4);
         foreach (var entry in instance.Messages)
         {
             messages.Add(entry.Message);
@@ -880,13 +731,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // (usually the tool result just returned) is the biggest thing a request adds, and a breakpoint one short bills it at the
         // full price now and again as a cache write in the next request.
         var cacheThrough = messages.Count >= 1 ? messages.Count - 1 : (int?)null;
-        // The managed boundary: the last message that is identical in every request of this session. Null when the history
-        // was not built from the ledger (a fresh instance, or a host without one).
-        int? stable = instance.ManagedCount > 0 && instance.ManagedCount + lead <= messages.Count - 1
-            ? instance.ManagedCount - 1 + lead
-            : null;
         var cacheTtl = ResolveCacheTtl(instance);
-        var dynamicText = DynamicText(instance, tools, step, meterStartedAt, elided, measuredContext);
+        var dynamicText = DynamicText(instance, tools, step, meterStartedAt);
         if (dynamicText.Length > 0)
         {
             messages.Add(new ChatMessage(MessageRole.Assistant, [new TextBlock(ContextCarrier)]));
@@ -912,7 +758,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             definitions,
             messages,
             instance.Definition.Model,
-            new CacheHint(CacheSystemAndTools: true, cacheThrough, cacheTtl) { StableBoundaryIndex = stable })
+            new CacheHint(CacheSystemAndTools: true, cacheThrough, cacheTtl))
         {
             CacheRoutingKey = instance.CacheState.RoutingKey ?? instance.SessionId,
             SessionId = instance.SessionId,
@@ -1126,12 +972,10 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         AgentInstance instance,
         ToolSelection tools,
         int step,
-        DateTimeOffset meterStartedAt,
-        int elided,
-        int? measuredContext)
+        DateTimeOffset meterStartedAt)
     {
         var hostText = services.DynamicContext?.Invoke(instance.Id);
-        var meterText = TurnMeter(instance, tools, step, meterStartedAt, elided, measuredContext);
+        var meterText = TurnMeter(instance, tools, step, meterStartedAt);
 
         var hasHost = !string.IsNullOrEmpty(hostText);
         var hasMeter = !string.IsNullOrEmpty(meterText);
@@ -1158,19 +1002,17 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         AgentInstance instance,
         ToolSelection tools,
         int step,
-        DateTimeOffset meterStartedAt,
-        int elided,
-        int? measuredContext)
+        DateTimeOffset meterStartedAt)
     {
         var policy = CurrentCompaction;
         var budget = BudgetOf(instance, policy);
-        if (step < MeterMinStep && elided == 0 && budget is null)
+        if (step < MeterMinStep && budget is null)
         {
             return null;
         }
 
-        var context = measuredContext ?? ContextTokens(instance, tools.DefinitionTokens(instance.Compaction, services.TokenCounter));
-        if (step < MeterMinStep && elided == 0 && budget is { } low && (long)context * 100 < (long)low.Usable * MeterMinPercent)
+        var context = ContextTokens(instance, tools.DefinitionTokens(instance.Compaction, services.TokenCounter));
+        if (step < MeterMinStep && budget is { } low && (long)context * 100 < (long)low.Usable * MeterMinPercent)
         {
             return null;
         }
@@ -1207,11 +1049,6 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         builder.Append(HarnessMarkers.FactSeparator).Append("step ")
             .Append(step.ToString(System.Globalization.CultureInfo.InvariantCulture))
             .Append(HarnessMarkers.FactSeparator).Append("elapsed ").Append(FormatMeterElapsed(elapsed));
-        if (elided > 0)
-        {
-            builder.Append(HarnessMarkers.FactSeparator).Append("elisions ")
-                .Append(elided.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        }
 
         return HarnessMarkers.Fact(builder.ToString());
     }
@@ -1241,496 +1078,9 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{hours}h{minutes:D2}m");
     }
 
-    /// <summary>The turn's ledger row while it is open: the store, the begin record it was opened with, and the evidence
-    /// collected so far. The turn number is null until the begin lands - the settle's own retry or the store's own
-    /// allocation fills it in, so a handle exists for every turn no matter what the begin did.</summary>
-    private sealed class LedgerTurn(ITurnLedgerStore store, long openingSeq, TurnLedgerBegin begin)
-    {
-        public ITurnLedgerStore Store { get; } = store;
-
-        /// <summary>The seq of the turn's own opening message; the range starts at or before it.</summary>
-        public long OpeningSeq { get; } = openingSeq;
-
-        /// <summary>The begin record, kept for the once-only retry the settle makes when the first write never landed.</summary>
-        public TurnLedgerBegin Begin { get; private set; } = begin;
-
-        /// <summary>
-        /// The instance runs on a different model than the turn began on (mid-turn model fallback, forge-core-loop「轮内模型回退」):
-        /// the begin record names the model the turn is actually running on, so the settled entry and the row it files
-        /// agree with the instance and its metrics.
-        /// </summary>
-        public void SwitchModel(ModelSettings model) =>
-            Begin = Begin with { ProviderId = model.ProviderId, Model = model.Model };
-
-        /// <summary>The number the row was filed under; null while the begin has not landed (or lost it) - the settle
-        /// retrieves it, and a settle that still has none files the row under the store's own number.</summary>
-        public long? Turn { get; set; }
-
-        /// <summary>Created by the first tool batch of the turn: a turn that never ran a tool collects no evidence.</summary>
-        public TurnLedgerEvidence? Evidence { get; set; }
-
-        /// <summary>Set by the settle, so every path below the begin settles exactly once - the finally is the last taker.</summary>
-        public bool Settled { get; set; }
-
-        public long FromSeq => Begin.FromSeq;
-    }
-
     /// <summary>
-    /// Opens the turn's row. The number a caller already owns (the App's root turn, a delivered user-session turn) is
-    /// handed over inside the begin record, and a caller without one has the store allocate it in the same insert - the
-    /// reservation is the insert, not a read beside it. The handle exists before the one await that can fail: a begin
-    /// that fails leaves the turn holding a handle with no number, and the settle still lands (retried once there, then
-    /// filed under the store's own number). The write is deliberately not tied to the turn's token - a cancellation that
-    /// arrives while the row is opening must not lose the row the turn is about to settle. Best effort either way: a
-    /// store failure costs the row, never the turn.
-    /// </summary>
-    private async ValueTask<LedgerTurn?> BeginLedgerAsync(AgentInstance instance, ChatMessage input, long openingSeq, CancellationToken ct)
-    {
-        if (services.TurnLedger is not { } store)
-        {
-            return null;
-        }
-
-        // The turn's range starts right after the last settled one, not at its opening message: what was delivered while the
-        // session was idle (a child's report, an interjection) sits between the two and belongs to this turn.
-        var fromSeq = instance.SettledSeq > 0 && instance.SettledSeq < openingSeq ? instance.SettledSeq + 1 : openingSeq;
-        var ledger = new LedgerTurn(
-            store,
-            openingSeq,
-            new TurnLedgerBegin(
-                instance.SessionId,
-                instance.TurnSequence,
-                Text(input),
-                instance.Definition.Model.ProviderId,
-                instance.Definition.Model.Model,
-                instance.Definition.Name,
-                instance.Depth,
-                fromSeq,
-                DateTimeOffset.UtcNow));
-        try
-        {
-            ledger.Turn = await store.BeginAsync(ledger.Begin, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            // Every kind of begin failure - including one that arrived mid-write - leaves the handle in place with no
-            // number: the settle retries the begin once and, failing that, files the row itself.
-            ForgeLog.Warn("ledger", $"turn ledger of '{instance.SessionId}' not opened: {exception.Message}");
-        }
-
-        return ledger;
-    }
-
-    /// <summary>
-    /// Settles the turn's row with what the turn produced: the reply as the entry will render it, trimmed and otherwise
-    /// untouched. A reply is free-form - the
-    /// harness asks for no format and therefore has nothing to judge - so the only thing the row says about the end is
-    /// <paramref name="status"/>: <see cref="TurnLedgerStatus.Settled"/> when the model ended the turn itself, the way it was
-    /// cut off otherwise, in which case the reply is the text of the run's last request that said anything. When the begin never
-    /// landed, it is retried once here - best effort - so the row carries the task text and its owner; a retry that fails too
-    /// settles under a null number with <see cref="LedgerTurn.Begin"/> riding <see cref="TurnLedgerCompletion.Opened"/>, and the
-    /// store files the row under its own number without losing the turn's identity. Best effort throughout, and idempotent
-    /// through <see cref="LedgerTurn.Settled"/>: a store failure costs the row, never the turn.
-    /// </summary>
-    private async ValueTask SettleLedgerAsync(
-        LedgerTurn ledger,
-        AgentInstance instance,
-        ToolSelection tools,
-        string answerText,
-        long answerSeq,
-        TurnLedgerStatus status,
-        CancellationToken ct)
-    {
-        if (ledger.Settled)
-        {
-            return;
-        }
-
-        ledger.Settled = true;
-        var conclusion = answerText.Trim();
-        try
-        {
-            var turn = ledger.Turn;
-            if (turn is null)
-            {
-                // The begin never landed: file it now, once, so the settled row carries the task text and its owner -
-                // and a retry that fails too still settles, under a number the store picks itself.
-                try
-                {
-                    turn = ledger.Turn = await ledger.Store.BeginAsync(ledger.Begin, CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (Exception exception)
-                {
-                    ForgeLog.Warn("ledger", $"turn ledger of '{instance.SessionId}' not opened on the settle's retry: {exception.Message}");
-                }
-            }
-
-            // A turn that ran no tools carries the empty evidence - the seq range is the only pin it has.
-            var messages = TurnLedgerEvidence.UserMessages(instance.Messages, ledger.FromSeq, ledger.OpeningSeq);
-            var evidence = ledger.Evidence is { } collected
-                ? new TurnEvidence(collected.ReadFiles, collected.ChangedFiles, collected.Specs, messages, ledger.FromSeq, instance.LastPersistedSeq, collected.FailedCalls)
-                : new TurnEvidence([], [], [], messages, ledger.FromSeq, instance.LastPersistedSeq);
-            var contextPercent = SettledContextPercent(instance, tools, ledger.Begin, turn, conclusion, evidence, status);
-            await ledger.Store.CompleteAsync(
-                new TurnLedgerCompletion(
-                    instance.SessionId,
-                    turn,
-                    status,
-                    conclusion,
-                    evidence,
-                    answerSeq,
-                    DateTimeOffset.UtcNow,
-                    // The begin record travels with every settle: a store that has to create the row itself - no begin
-                    // landed under any number - writes its task text, owner and from-seq from this instead of filing
-                    // an anonymous row.
-                    ledger.Begin,
-                    contextPercent),
-                ct).ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            // Everything is a ledger failure here. The token this settle runs on is CancellationToken.None, so even an
-            // OperationCanceledException can only be the store cancelling itself - swallowing everything is what keeps
-            // a store failure from taking the turn's own event down with it.
-            ForgeLog.Warn("ledger", $"turn ledger of '{instance.SessionId}' not settled: {exception.Message}");
-        }
-    }
-
-    private static void UpdateAwaitingSignals(
-        ToolCallBlock[] calls,
-        ContentBlock[] results,
-        ToolRegistry registry,
-        ref bool askUserDiscussionAwaiting,
-        ref bool askUserDeclinedAwaiting,
-        ref bool planApprovalRequiredSeen,
-        ref bool planApprovalAwaiting)
-    {
-        for (var index = 0; index < calls.Length; index++)
-        {
-            var call = calls[index];
-            var result = index < results.Length ? results[index] as ToolResultBlock : null;
-            if (string.Equals(call.Name, AskUserTool.Name, StringComparison.Ordinal))
-            {
-                if (result is { IsError: false })
-                {
-                    var text = result.Text;
-                    if (text.Contains(AskUserTool.DiscussionInstruction, StringComparison.Ordinal))
-                    {
-                        askUserDiscussionAwaiting = true;
-                        askUserDeclinedAwaiting = false;
-                    }
-                    else if (string.Equals(text, AskUserTool.DeclinedText, StringComparison.Ordinal))
-                    {
-                        askUserDiscussionAwaiting = false;
-                        askUserDeclinedAwaiting = true;
-                    }
-                    else if (!string.Equals(text, "cancelled", StringComparison.Ordinal))
-                    {
-                        askUserDiscussionAwaiting = false;
-                        askUserDeclinedAwaiting = false;
-                    }
-                }
-
-                continue;
-            }
-
-            if (string.Equals(call.Name, TodoTool.Name, StringComparison.Ordinal))
-            {
-                if (result is not null)
-                {
-                    var text = result.Text;
-                    if (result.IsError)
-                    {
-                        if (string.Equals(text, PlanApproval.Refusal(PlanApprovalState.Pending), StringComparison.Ordinal)
-                            || string.Equals(text, PlanApproval.Refusal(PlanApprovalState.NoSummary), StringComparison.Ordinal))
-                        {
-                            planApprovalRequiredSeen = true;
-                            planApprovalAwaiting = true;
-                        }
-                    }
-                    else if (text.StartsWith(PlanApproval.Status(PlanApprovalState.Approved), StringComparison.Ordinal))
-                    {
-                        planApprovalRequiredSeen = true;
-                        planApprovalAwaiting = false;
-                    }
-                    else if (text.StartsWith("Updated #", StringComparison.Ordinal)
-                             && (text.Contains(" · in_progress", StringComparison.Ordinal)
-                                 || text.Contains(" · done", StringComparison.Ordinal)))
-                    {
-                        planApprovalAwaiting = false;
-                    }
-                    else if (text.StartsWith(PlanApproval.Status(PlanApprovalState.Pending), StringComparison.Ordinal))
-                    {
-                        planApprovalRequiredSeen = true;
-                        planApprovalAwaiting = true;
-                    }
-                    else if (text.StartsWith(PlanApproval.Status(PlanApprovalState.NoSummary), StringComparison.Ordinal))
-                    {
-                        planApprovalRequiredSeen = true;
-                    }
-                    else if (planApprovalRequiredSeen && text.Contains("Plan summary saved (", StringComparison.Ordinal))
-                    {
-                        planApprovalAwaiting = true;
-                    }
-                }
-
-                continue;
-            }
-
-            if ((askUserDiscussionAwaiting || askUserDeclinedAwaiting || planApprovalAwaiting) && !IsReadOnly(registry, call))
-            {
-                askUserDiscussionAwaiting = false;
-                askUserDeclinedAwaiting = false;
-                planApprovalAwaiting = false;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Heuristic check for plain-text questions: inspects the final non-empty prose line (ignoring Markdown fenced code blocks)
-    /// and returns true when it ends with <c>?</c> or <c>？</c> (allowing trailing closing quotes, brackets, or emphasis).
-    /// </summary>
-    internal static bool EndsWithQuestion(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return false;
-        }
-
-        var span = text.AsSpan();
-        var pos = 0;
-        var inFence = false;
-        var fenceChar = '\0';
-        var fenceLen = 0;
-        var lastNonEmptyWasCode = false;
-        ReadOnlySpan<char> lastProseLine = default;
-
-        while (pos < span.Length)
-        {
-            var nl = span[pos..].IndexOf('\n');
-            var raw = nl < 0 ? span[pos..] : span[pos..(pos + nl)];
-            pos = nl < 0 ? span.Length : pos + nl + 1;
-
-            var trimmed = raw.Trim();
-            if (trimmed.Length == 0)
-            {
-                continue;
-            }
-
-            if (!inFence)
-            {
-                if (StartsFence(trimmed, out var ch, out var len))
-                {
-                    inFence = true;
-                    fenceChar = ch;
-                    fenceLen = len;
-                    lastNonEmptyWasCode = true;
-                    continue;
-                }
-
-                lastNonEmptyWasCode = false;
-                lastProseLine = trimmed;
-            }
-            else
-            {
-                lastNonEmptyWasCode = true;
-                if (ClosesFence(trimmed, fenceChar, fenceLen))
-                {
-                    inFence = false;
-                }
-            }
-        }
-
-        if (lastNonEmptyWasCode || lastProseLine.Length == 0)
-        {
-            return false;
-        }
-
-        var stripped = lastProseLine.TrimEnd("*_~\"'”’)]）】」』> ");
-        return stripped.Length > 0 && (stripped[^1] == '?' || stripped[^1] == '？');
-
-        static bool StartsFence(ReadOnlySpan<char> trimmed, out char ch, out int len)
-        {
-            ch = '\0';
-            len = 0;
-            if (trimmed.Length < 3 || (trimmed[0] != '`' && trimmed[0] != '~'))
-            {
-                return false;
-            }
-
-            var candidate = trimmed[0];
-            var count = 0;
-            while (count < trimmed.Length && trimmed[count] == candidate)
-            {
-                count++;
-            }
-
-            if (count < 3)
-            {
-                return false;
-            }
-
-            // CommonMark backtick info strings cannot contain backticks.
-            if (candidate == '`' && trimmed[count..].IndexOf('`') >= 0)
-            {
-                return false;
-            }
-
-            ch = candidate;
-            len = count;
-            return true;
-        }
-
-        static bool ClosesFence(ReadOnlySpan<char> trimmed, char ch, int minLen)
-        {
-            var count = 0;
-            while (count < trimmed.Length && trimmed[count] == ch)
-            {
-                count++;
-            }
-
-            return count >= minLen && trimmed[count..].IsWhiteSpace();
-        }
-    }
-
-    private int? SettledContextPercent(
-        AgentInstance instance,
-        ToolSelection tools,
-        TurnLedgerBegin begin,
-        long? turn,
-        string conclusion,
-        TurnEvidence evidence,
-        TurnLedgerStatus status)
-    {
-        if (BudgetOf(instance, CurrentCompaction) is not { } budget || budget.Usable <= 0)
-        {
-            return null;
-        }
-
-        var toolTokens = tools.DefinitionTokens(instance.Compaction, services.TokenCounter);
-        long usedTokens;
-        if (status is TurnLedgerStatus.Settled or TurnLedgerStatus.Stalled)
-        {
-            var managedCount = Math.Clamp(instance.ManagedCount, 0, instance.Messages.Count);
-            var managedTokens = EstimateRange(instance.Messages, 0, managedCount);
-            var turnSeq = turn ?? 0;
-            var entry = new TurnLedgerEntry(
-                begin.SessionId,
-                turnSeq,
-                status,
-                begin.TaskText,
-                conclusion,
-                evidence.ReadFiles,
-                evidence.ChangedFiles,
-                evidence.Specs,
-                evidence.Messages,
-                evidence.FromSeq,
-                evidence.ToSeq,
-                0,
-                begin.ProviderId,
-                begin.Model,
-                begin.AgentKind,
-                begin.AgentDepth,
-                Folded: false,
-                begin.StartedAt,
-                begin.StartedAt,
-                evidence.FailedCalls,
-                ContextPercent: null);
-            var entryMessages = new ChatMessage[]
-            {
-                ChatMessage.User(ManagedContext.RenderTask(entry)),
-                ChatMessage.Assistant(ManagedContext.RenderReply(entry)),
-                new ChatMessage(
-                    MessageRole.Assistant,
-                    [new ToolCallBlock(ManagedContext.ReceiptCallId(turnSeq), ManagedContext.ReceiptToolName, "{\"turn\":" + turnSeq.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}")]),
-                new ChatMessage(
-                    MessageRole.Tool,
-                    [new ToolResultBlock(ManagedContext.ReceiptCallId(turnSeq), ManagedContext.RenderReceipt(entry))]),
-            };
-            var entryTokens = services.TokenCounter.Count(entryMessages);
-            usedTokens = (long)managedTokens + entryTokens + services.TokenCounter.Count(instance.Prompt.StablePrefix) + Math.Max(0, toolTokens);
-        }
-        else
-        {
-            usedTokens = ContextTokens(instance, toolTokens);
-        }
-
-        return Math.Clamp((int)Math.Round(usedTokens * 100.0 / budget.Usable), 0, 100);
-    }
-
-    /// <summary>The one-line shape of a failure for a validation detail: the message's first sentence, bounded.</summary>
-    private static string ShortReason(Exception exception)
-    {
-        var text = (exception.Message ?? string.Empty).AsSpan();
-        var cut = text.IndexOfAny(['.', '\n', '\r']);
-        if (cut >= 0)
-        {
-            text = text[..cut];
-        }
-
-        return text.Length <= 200 ? text.ToString() : string.Concat(text[..200].ToString(), "…");
-    }
-
-
-    /// <summary>
-    /// Automatic folding before a request (forge-core "托管上下文"): when the managed history is over the line, the oldest
-    /// entries are absorbed into the fold block - one UPDATE of the fold range, then one re-render. No model call, no
-    /// summary, no loss of any stored fact: the folded turns stay readable through <c>read_session</c>'s turns scope and their raw
-    /// messages through its messages scope. The turn in flight is untouched: its raw exchange is what the model is working
-    /// with, and folding only ever removes finished turns from the view.
-    /// </summary>
-    private async ValueTask<(bool Elided, int ElidedItems, int? ContextTokens)> FoldIfNeededAsync(
-        AgentInstance instance,
-        ToolSelection tools,
-        IAgentEventSink sink,
-        bool urgent,
-        CancellationToken ct)
-    {
-        var policy = CurrentCompaction;
-        if (!policy.Enabled || services.TurnLedger is null || BudgetOf(instance, policy) is not { } budget)
-        {
-            return (false, 0, null);
-        }
-
-        var toolTokens = tools.DefinitionTokens(instance.Compaction, services.TokenCounter);
-        var line = urgent ? budget.EmergencyTokens(policy.EmergencyRatio) : budget.TriggerTokens(policy.TriggerRatio);
-        var current = ContextTokens(instance, toolTokens);
-        if (current < line)
-        {
-            return (false, 0, current);
-        }
-
-        // When the finished turns are folded as far as they go and the request is still over the line, what is left to shrink
-        // is the turn in flight (or the cut-off one the open tail carries). However many steps that takes, the card gets one
-        // notice per request: the size before and after.
-        var after = await FoldAsync(instance, current, policy.KeepRecentTurns, hasInFlightTurn: true, ct).ConfigureAwait(false);
-        int? shrunk = null;
-        var elidedItems = 0;
-        if (after >= line)
-        {
-            (shrunk, elidedItems) = ShrinkTurnUnder(instance, toolTokens, after, line);
-        }
-
-        var size = shrunk ?? after;
-        if (size < current)
-        {
-            sink.Emit(new AgentCompacted(instance.Id, current, size));
-            ReportContext(instance, sink, size);
-        }
-
-        if (size >= line)
-        {
-            // Nothing left to shrink (the newest batch plus the stable prefix already exceed the line): the instance is as small
-            // as the managed context can be, and no further request can change that until something outside the history moves.
-            sink.Emit(new AgentCompactionStalled(instance.Id, size, budget.TriggerTokens(policy.TriggerRatio)));
-        }
-
-        return (shrunk is not null, elidedItems, size);
-    }
-
-    /// <summary>
-    /// The budget the instance's requests are judged against: its model's, narrowed to the window a refusal of this model stated
-    /// (see <see cref="FoldAfterOverflowAsync"/>).
+    /// The budget the instance's requests are judged against: its model's, narrowed to the window a refusal of this model
+    /// stated (see <see cref="CompactAfterOverflowAsync"/>).
     /// </summary>
     private static CompactionBudget? BudgetOf(AgentInstance instance, CompactionPolicy policy)
     {
@@ -1740,388 +1090,162 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             instance.Compaction.RefusedWindow is { } refused && refused.Model == ModelKey(model) ? refused.Tokens : null);
     }
 
-    private enum ElisionStep { Stale, All, Collapse }
-
-    private static readonly ElisionStep[] ElisionSteps = [ElisionStep.Stale, ElisionStep.All, ElisionStep.Collapse];
-
     /// <summary>
-    /// Shrinks the turn in flight down <see cref="TurnResultElision.Ladder"/> until the context is under <paramref name="line"/>
-    /// (with no line, as far as it goes): at each step deterministically superseded results move out first, then remaining old
-    /// big results and inputs, then its oldest exchange as a whole. Answers the new size, or null when nothing moved.
+    /// Automatic compaction before a request. The zero-cost reduction rung runs first: when the context is over the
+    /// line it replaces old tool results (never the inherited prefix, never the keepRecent window) with receipts, and
+    /// the summarizer is only asked when the receipts were not enough. A reduction that brings the context back under
+    /// the line also revives a stalled instance; one that does not leaves the fruitless bookkeeping untouched. Next comes
+    /// the irreducible floor: when the inherited prefix, the stable prefix, the tool definitions and the messages the
+    /// summarizer must keep already exceed the line, no summary can help, so the instance stalls with
+    /// <see cref="CompactionStallReason.Irreducible"/> instead of spending a request. On the first request of a turn
+    /// C ≥ trigger·U starts either; a request later in the same turn only acts at the emergency line, so a turn that is
+    /// still collecting evidence keeps its raw tool results. An attempt that leaves C at or above the line it used is
+    /// fruitless: the next attempt waits until the instance's own content grew by 0.1·U, and after two consecutive
+    /// fruitless attempts automatic summarization stops until a manual compaction, another model, or a reduction that
+    /// succeeds.
     /// </summary>
-    private (int? Size, int ElidedItems) ShrinkTurnUnder(
+    private async Task CompactIfNeededAsync(
         AgentInstance instance,
-        int toolTokens,
-        int size,
-        int? line,
-        bool protectAskUser = true)
-    {
-        int? moved = null;
-        var elidedItems = 0;
-        foreach (var keep in TurnResultElision.Ladder)
-        {
-            foreach (var step in ElisionSteps)
-            {
-                if (ShrinkTurn(instance, toolTokens, keep, step, protectAskUser, out var stepItems) is { } shrunk)
-                {
-                    moved = shrunk;
-                    elidedItems += stepItems;
-                    if (shrunk < line)
-                    {
-                        return (moved, elidedItems);
-                    }
-                }
-            }
-        }
-
-        return (moved, elidedItems);
-    }
-
-    /// <summary>
-    /// Folds every settled turn but the newest <paramref name="keepRecentTurns"/>, and answers the resulting size - a fold costs
-    /// nothing but the entry text it stops carrying, so there is no reason to stop early: every turn kept back is one more turn
-    /// that has to be read back with <c>read_session</c> (scope turns), and every fold event rewrites the request prefix. The fold range only
-    /// grows (the store's UPDATE is monotonic), so a later turn never unfolds what an earlier one folded.
-    /// </summary>
-    private async ValueTask<int> FoldAsync(
-        AgentInstance instance,
-        int current,
-        int keepRecentTurns,
-        bool hasInFlightTurn,
+        ToolSelection tools,
+        IAgentEventSink sink,
+        bool urgent,
         CancellationToken ct)
     {
-        if (services.TurnLedger is not { } store)
-        {
-            return current;
-        }
-
-        var rows = await store.ListLiveAsync(instance.SessionId, ct).ConfigureAwait(false);
-        if (rows.Count == 0)
-        {
-            return current;
-        }
-
-        if (!hasInFlightTurn)
-        {
-            rows = await ReconcileOrphanPendingAsync(store, instance, rows, hasInFlightTurn: false, ct).ConfigureAwait(false);
-        }
-
-        if (rows.Count <= keepRecentTurns)
-        {
-            return current;
-        }
-
-        // Only closed turns fold: the open tail (the turn in flight, a cut-off turn before it) is carried raw, not as an entry.
-        var closed = ManagedContext.ClosedCount(rows);
-        var candidates = new List<TurnLedgerEntry>(closed);
-        for (var index = 0; index < closed; index++)
-        {
-            var row = rows[index];
-            if (!row.Folded && row.Status != TurnLedgerStatus.Pending && !ManagedContext.IsEmptyCutOff(row))
-            {
-                candidates.Add(row);
-            }
-        }
-
-        var foldable = Math.Max(0, candidates.Count - keepRecentTurns);
-        if (foldable == 0)
-        {
-            return current;
-        }
-
-        await store.MarkFoldedAsync(instance.SessionId, candidates[foldable - 1].TurnSequence, CancellationToken.None)
-            .ConfigureAwait(false);
-        // The rebuild keeps everything past the last settled turn verbatim (see ReloadManagedAsync), which is exactly the turn
-        // in flight: a fold can shrink the finished turns but can never rewrite what this turn has produced.
-        await ReloadManagedAsync(instance, hasInFlightTurn, ct).ConfigureAwait(false);
-        return ContextTokens(instance, instance.Compaction.ToolTokens);
-    }
-
-    /// <summary>
-    /// Resets the instance's history to the managed view: the fold block plus one entry per settled turn, and then everything
-    /// the session holds past that view verbatim - the turn in flight (its opening message, tool calls, results, steering) when
-    /// a fold runs mid-turn, and the messages delivered while it was idle (a child's report, an interjection) when a turn
-    /// starts. The rule that separates the two is the one that matters: a message whose stored seq is above the last closed
-    /// turn belongs to no entry yet, so it is carried over; the exchange of a *closed* turn is already represented by its
-    /// entry and is dropped. A turn the harness cut off right before this one is not closed yet (see
-    /// <see cref="ManagedContext.ClosedCount"/>), so a turn that continues it reads its tool results, not just its file list.
-    /// </summary>
-    private async ValueTask ReloadManagedAsync(AgentInstance instance, bool hasInFlightTurn, CancellationToken ct)
-    {
-        if (services.TurnLedger is not { } store)
+        var policy = CurrentCompaction;
+        if (!policy.Enabled || services.Compactor is NoopCompactor)
         {
             return;
         }
 
-        var rows = await store.ListLiveAsync(instance.SessionId, ct).ConfigureAwait(false);
-        if (rows.Count == 0)
+        var state = SyncModel(instance);
+        if (BudgetOf(instance, policy) is not { } budget)
         {
-            instance.HasFoldedBlock = false;
             return;
         }
 
-        rows = await ReconcileOrphanPendingAsync(store, instance, rows, hasInFlightTurn, ct).ConfigureAwait(false);
-
-        var lastSeq = ManagedContext.LastSeq(rows);
-        var managed = ManagedContext.Build(rows);
-        instance.HasFoldedBlock = ManagedContext.HasFolded(rows);
-        // Everything past the closed entries, by seq: the open tail (the turn in flight, and a cut-off turn before it, every
-        // tool call and result included - see ManagedContext.ClosedCount) and a delivery that arrived while the instance was
-        // idle. The instance's own copy wins over the store's (it may already have old results elided); the store adds what
-        // this process never held (a session resumed here).
-        var carried = new SortedDictionary<long, AgentMessage>();
-        foreach (var held in instance.Messages)
+        var trigger = budget.TriggerTokens(policy.TriggerRatio);
+        var line = urgent ? budget.EmergencyTokens(policy.EmergencyRatio) : trigger;
+        var toolTokens = tools.DefinitionTokens(instance.Compaction, services.TokenCounter);
+        var current = ContextTokens(instance, toolTokens);
+        if (current < line)
         {
-            if (held.Seq > lastSeq && !ManagedContext.IsExcludedEmptyCutOffSeq(rows, held.Seq))
+            return;
+        }
+
+        // The reduction rung: no model call, so it runs even for a stalled instance (it is also the one thing that can
+        // bring one back under the line) and without the fruitless wait. It aims at the midpoint between the trigger
+        // line and the summarizer's target, derived rather than configured.
+        var midpoint = budget.TargetTokens((policy.TriggerRatio + policy.TargetRatio) / 2);
+        var reduction = ToolResultReduction.Apply(
+            instance.Messages,
+            budget.KeepRecentTokens,
+            current - midpoint,
+            services.TokenCounter);
+        if (reduction is { Messages: { } reduced })
+        {
+            instance.ReplaceHistory(reduced);
+            var reducedAfter = ContextTokens(instance, toolTokens);
+            sink.Emit(new AgentContextReduced(
+                instance.Id, current, reducedAfter, reduction.DroppedResults,
+                reduction.ReadTokens, reduction.BashTokens, reduction.ImageTokens, reduction.OtherTokens));
+            sink.Emit(new AgentContextMeasured(instance.Id, reducedAfter, budget.Usable, line) { Usage = instance.Usage });
+            if (reducedAfter < line)
             {
-                carried.TryAdd(held.Seq, held);
+                state.ResetHysteresis();
+                return;
+            }
+
+            // A partial reduction does not clear the fruitless bookkeeping: an inherited prefix that alone exceeds the
+            // line must not earn a summarizer request every turn just because the receipts moved a little.
+            current = reducedAfter;
+        }
+
+        if (state.Stalled)
+        {
+            // An irreducible block can lift by itself: a higher line (another trigger setting) or a smaller tool set. New
+            // numbers are the only way a floor that exceeded the line stops exceeding it; anything else would just spend
+            // another summarizer request to learn the same thing. An ineffective summary stays off until a manual
+            // compaction or another model resets it.
+            if (state.StallReason != CompactionStallReason.Irreducible
+                || (line <= state.IrreducibleLine && toolTokens >= state.IrreducibleToolTokens))
+            {
+                return;
+            }
+
+            state.ResetHysteresis();
+        }
+
+        var target = budget.TargetTokens(policy.TargetRatio);
+        var keepRecent = KeepRecent(budget.KeepRecentTokens, target);
+
+        // The floor no summary can get below. When it already exceeds the line the summarizer cannot help, and asking it
+        // would spend a request (and its batches) to prove that; a lower floor than the line means the attempt is still
+        // worth making even when the target is out of reach.
+        var floor = IrreducibleTokens(instance, toolTokens, keepRecent);
+        if (floor >= line)
+        {
+            state.Stalled = true;
+            state.StallReason = CompactionStallReason.Irreducible;
+            state.IrreducibleLine = line;
+            state.IrreducibleToolTokens = toolTokens;
+            sink.Emit(new AgentCompactionStalled(instance.Id, current, trigger) { Reason = CompactionStallReason.Irreducible });
+            return;
+        }
+
+        if (state.FruitlessBaseline is { } baseline && OwnTokens(instance) < (long)baseline + budget.RegrowthTokens)
+        {
+            return;
+        }
+
+        var result = await TryCompactAsync(
+            instance,
+            new CompactionRequest(target, keepRecent, CompactionReason.Auto),
+            ct).ConfigureAwait(false);
+        var after = current;
+        if (result is not null)
+        {
+            sink.Emit(new AgentCompacted(instance.Id, result.TokensBefore, result.TokensAfter));
+            after = ContextTokens(instance, tools.DefinitionTokens(instance.Compaction, services.TokenCounter));
+            sink.Emit(new AgentContextMeasured(instance.Id, after, budget.Usable, trigger) { Usage = instance.Usage });
+            if (after < line)
+            {
+                state.ResetHysteresis();
+                return;
             }
         }
 
-        if (services.Store is { } history)
+        state.FruitlessAttempts++;
+        state.FruitlessBaseline = OwnTokens(instance);
+        if (state.FruitlessAttempts >= CompactionPolicy.MaxFruitlessAttempts)
         {
-            await foreach (var stored in history.ReadAsync(instance.SessionId, lastSeq + 1, null, ct).ConfigureAwait(false))
-            {
-                if (!ManagedContext.IsExcludedEmptyCutOffSeq(rows, stored.Seq))
-                {
-                    carried.TryAdd(stored.Seq, new AgentMessage(stored.Message, stored.Seq));
-                }
-            }
+            state.Stalled = true;
+            state.StallReason = CompactionStallReason.Ineffective;
+            sink.Emit(new AgentCompactionStalled(instance.Id, after, trigger));
         }
-
-        // A turn interrupted between persisting a call and its results left the call alone; no request may carry that.
-        var tail = ManagedContext.Paired([.. carried.Values]);
-        // What the in-turn collapse already moved stays moved: the store still holds it, the request must not. Once the tail it
-        // belonged to has closed into an entry, the record goes with it.
-        if (instance.Collapsed is { } collapsed)
-        {
-            if (collapsed.To <= lastSeq)
-            {
-                instance.Collapsed = null;
-            }
-            else
-            {
-                tail = TurnResultElision.Restore(tail, collapsed, out var reconciled);
-                instance.Collapsed = reconciled;
-            }
-        }
-
-        var view = new List<AgentMessage>(managed.Count + tail.Count);
-        foreach (var message in managed)
-        {
-            view.Add(new AgentMessage(message, 0));
-        }
-
-        view.AddRange(tail);
-        instance.ManagedCount = managed.Count;
-        // The ledger's own boundary, not the view's: a cut-off turn the view still carries raw has nonetheless ended, so the
-        // next turn's range starts after it rather than overlapping it.
-        instance.SettledSeq = EndedSeq(rows);
-        instance.ReplaceHistory(view);
     }
 
     /// <summary>
-    /// Closes any orphan <see cref="TurnLedgerStatus.Pending"/> row left behind by an unclean shutdown (including any
-    /// non-trailing ones, and the trailing one when no turn is in flight), reconstructing evidence from stored messages.
+    /// Forced compaction after the provider rejected the request as too long; false when nothing changed. A refusal that
+    /// states the window says what the catalog could not, and every later request of this model is judged against it - scaled
+    /// into this instance's own units when the refusal also says what it counted. Without a stated window the compaction
+    /// still goes as far as the budget allows, so the resend is at least a different request.
     /// </summary>
-    private async ValueTask<IReadOnlyList<TurnLedgerEntry>> ReconcileOrphanPendingAsync(
-        ITurnLedgerStore store,
-        AgentInstance instance,
-        IReadOnlyList<TurnLedgerEntry> rows,
-        bool hasInFlightTurn,
-        CancellationToken ct)
-    {
-        var checkLimit = hasInFlightTurn ? rows.Count - 1 : rows.Count;
-        var hasOrphan = false;
-        for (var i = 0; i < checkLimit; i++)
-        {
-            if (rows[i].Status == TurnLedgerStatus.Pending)
-            {
-                hasOrphan = true;
-                break;
-            }
-        }
-
-        if (!hasOrphan)
-        {
-            return rows;
-        }
-
-        var reconciled = new List<TurnLedgerEntry>(rows);
-        var now = DateTimeOffset.UtcNow;
-        for (var index = 0; index < checkLimit; index++)
-        {
-            if (reconciled[index].Status != TurnLedgerStatus.Pending)
-            {
-                continue;
-            }
-
-            var row = reconciled[index];
-            var maxSeq = row.FromSeq;
-            long lastAssistantSeq = 0;
-            var lastAssistantText = string.Empty;
-            var openingSeq = row.FromSeq;
-            var rowMessages = new List<AgentMessage>();
-            long? ceilingSeq = index + 1 < reconciled.Count && reconciled[index + 1].FromSeq > 0
-                ? reconciled[index + 1].FromSeq - 1
-                : null;
-
-            if (services.Store is { } history && row.FromSeq > 0)
-            {
-                await foreach (var stored in history.ReadAsync(instance.SessionId, row.FromSeq, ceilingSeq, ct).ConfigureAwait(false))
-                {
-                    rowMessages.Add(new AgentMessage(stored.Message, stored.Seq));
-                }
-            }
-            else if (row.FromSeq > 0)
-            {
-                foreach (var held in instance.Messages)
-                {
-                    if (held.Seq >= row.FromSeq && (ceilingSeq is not { } max || held.Seq <= max))
-                    {
-                        rowMessages.Add(held);
-                    }
-                }
-            }
-
-            foreach (var entry in rowMessages)
-            {
-                if (entry.Seq > maxSeq)
-                {
-                    maxSeq = entry.Seq;
-                }
-
-                if (entry.Message.Role == MessageRole.User && string.Equals(Text(entry.Message), row.TaskText, StringComparison.Ordinal))
-                {
-                    openingSeq = entry.Seq;
-                }
-
-                if (entry.Message.Role == MessageRole.Assistant)
-                {
-                    lastAssistantSeq = entry.Seq;
-                    lastAssistantText = Text(entry.Message).Trim();
-                }
-            }
-
-            var collector = new TurnLedgerEvidence();
-            for (var i = 0; i < rowMessages.Count; i++)
-            {
-                if (rowMessages[i].Message.Role != MessageRole.Assistant)
-                {
-                    continue;
-                }
-
-                var calls = rowMessages[i].Message.Content.OfType<ToolCallBlock>().ToArray();
-                if (calls.Length == 0)
-                {
-                    continue;
-                }
-
-                var results = new List<ContentBlock>();
-                for (var j = i + 1; j < rowMessages.Count && rowMessages[j].Message.Role == MessageRole.Tool; j++)
-                {
-                    results.AddRange(rowMessages[j].Message.Content.OfType<ToolResultBlock>());
-                }
-
-                if (results.Count > 0)
-                {
-                    collector.Collect(calls, [.. results]);
-                }
-            }
-
-            var userMessages = TurnLedgerEvidence.UserMessages(rowMessages, row.FromSeq, openingSeq);
-            var evidence = new TurnEvidence(
-                collector.ReadFiles,
-                collector.ChangedFiles,
-                collector.Specs,
-                userMessages,
-                row.FromSeq,
-                maxSeq,
-                collector.FailedCalls);
-            var completion = new TurnLedgerCompletion(
-                instance.SessionId,
-                row.TurnSequence,
-                TurnLedgerStatus.Failed,
-                lastAssistantText,
-                evidence,
-                lastAssistantSeq,
-                now,
-                Opened: new TurnLedgerBegin(
-                    instance.SessionId,
-                    row.TurnSequence,
-                    row.TaskText,
-                    row.ProviderId,
-                    row.Model,
-                    row.AgentKind,
-                    row.AgentDepth,
-                    row.FromSeq,
-                    row.CreatedAt));
-            try
-            {
-                await store.CompleteAsync(completion, CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception exception)
-            {
-                ForgeLog.Warn("ledger", $"orphan pending turn {row.TurnSequence} of '{instance.SessionId}' not settled: {exception.Message}");
-            }
-
-            reconciled[index] = row with
-            {
-                Status = TurnLedgerStatus.Failed,
-                ConclusionText = lastAssistantText,
-                ReadFiles = evidence.ReadFiles,
-                ChangedFiles = evidence.ChangedFiles,
-                Specs = evidence.Specs,
-                Messages = evidence.Messages,
-                ToSeq = maxSeq,
-                AnswerSeq = lastAssistantSeq,
-                FailedCalls = evidence.FailedCalls,
-                UpdatedAt = now,
-            };
-        }
-
-        return reconciled;
-    }
-
-    /// <summary>The highest <c>toSeq</c> of a turn that ended, however it ended; zero when none has.</summary>
-    private static long EndedSeq(IReadOnlyList<TurnLedgerEntry> rows)
-    {
-        long ended = 0;
-        foreach (var row in rows)
-        {
-            if (row.Status != TurnLedgerStatus.Pending && row.ToSeq > ended)
-            {
-                ended = row.ToSeq;
-            }
-        }
-
-        return ended;
-    }
-
-    /// <summary>
-    /// The fold an overflow forces: every settled turn but the newest one, then the turn in flight's shrink, then the caller
-    /// resends once. One turn, not the configured count: this is the one fold that has to free as much as it can (the dropped
-    /// turns stay readable through <c>read_session</c>'s turns scope), and the alternative to freeing it is a refused request. False when
-    /// nothing moved - the request itself is what does not fit.
-    /// </summary>
-    private async Task<(bool Resend, bool Elided, int ElidedItems, int ContextTokens)> FoldAfterOverflowAsync(
+    private async Task<bool> CompactAfterOverflowAsync(
         AgentInstance instance, ToolSelection tools, IAgentEventSink sink, Exception refusal, CancellationToken ct)
     {
         var policy = CurrentCompaction;
-        var toolTokens = tools.DefinitionTokens(instance.Compaction, services.TokenCounter);
-        var before = ContextTokens(instance, toolTokens);
-        // A refusal that states the window says what the catalog could not, and every later request of this model is judged
-        // against it. When it also says what it counted the refused prompt at, the window is scaled into this instance's own
-        // units (by how far its estimate of that prompt was off) and the shrink below stops once the resend fits under the
-        // in-turn line; without that count the estimate is exactly what cannot be trusted, so the shrink goes as far as it goes.
-        // A window smaller than the output reserve leaves no budget at all: recording it would switch automatic folding and the
-        // gauge off for the instance, so the catalog's window stands and the shrink goes as far as it goes.
-        int? line = null;
+        if (!policy.Enabled || services.Compactor is NoopCompactor)
+        {
+            return false;
+        }
+
+        SyncModel(instance);
+        var current = ContextTokens(instance, tools.DefinitionTokens(instance.Compaction, services.TokenCounter));
         var model = instance.Definition.Model;
         if (Providers.ProviderErrors.TryReadContextLimit(refusal, out var limit, out var counted))
         {
-            var scaled = counted > 0 && before > 0;
-            var window = scaled ? (int)Math.Min(int.MaxValue, (long)limit * before / counted) : limit;
+            var scaled = counted > 0 && current > 0;
+            var window = scaled ? (int)Math.Min(int.MaxValue, (long)limit * current / counted) : limit;
             if (policy.BudgetFor(model, window) is not null)
             {
                 var key = ModelKey(model);
@@ -2129,116 +1253,80 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 {
                     instance.Compaction.RefusedWindow = (key, window);
                 }
-
-                line = scaled ? BudgetOf(instance, policy)?.EmergencyTokens(policy.EmergencyRatio) : null;
             }
         }
 
-        // The fold alone may already fit the stated window; otherwise the turn shrinks. Every move makes the request smaller, so
-        // a smaller size is what says the resend is a different request.
-        var after = await FoldAsync(instance, before, keepRecentTurns: 1, hasInFlightTurn: true, ct).ConfigureAwait(false);
-        int? shrunk = null;
-        var elidedItems = 0;
-        if (line is null || after >= line)
+        var target = Math.Max(1, (int)(current * policy.TargetRatio));
+        var keepRecent = CompactionPolicy.MaxKeepRecentTokens;
+        if (BudgetOf(instance, policy) is { } budget)
         {
-            (shrunk, elidedItems) = ShrinkTurnUnder(instance, toolTokens, after, line);
+            target = Math.Min(target, budget.TargetTokens(policy.TargetRatio));
+            keepRecent = budget.KeepRecentTokens;
         }
 
-        var size = shrunk ?? after;
-        // Hard overflow fallback: when the refusal stated no window (line is null, so we must shrink as far as possible) or
-        // honoring protected ask_user exchanges still did not fit the stated line (or moved nothing), drop protection so
-        // nothing can lock the session into an unrecoverable 413.
-        if (TurnResultElision.HasProtectedExchange(instance.Messages, instance.ManagedCount)
-            && (line is null || size >= before || size >= line))
+        var result = await TryCompactAsync(
+            instance,
+            new CompactionRequest(target, KeepRecent(keepRecent, target), CompactionReason.Overflow),
+            ct).ConfigureAwait(false);
+        if (result is null)
         {
-            var (forced, forcedItems) = ShrinkTurnUnder(instance, toolTokens, size, line, protectAskUser: false);
-            if (forced is { } forcedSize)
-            {
-                shrunk = forcedSize;
-                size = forcedSize;
-                elidedItems += forcedItems;
-            }
+            return false;
         }
 
-        if (size >= before)
-        {
-            return (false, shrunk is not null, elidedItems, size);
-        }
-
-        sink.Emit(new AgentCompacted(instance.Id, before, size));
-        ReportContext(instance, sink, size);
-        return (true, shrunk is not null, elidedItems, size);
+        sink.Emit(new AgentCompacted(instance.Id, result.TokensBefore, result.TokensAfter));
+        ReportContext(instance, sink, ContextTokens(instance, tools.DefinitionTokens(instance.Compaction, services.TokenCounter)));
+        return true;
     }
 
     /// <summary>
-    /// Moves the turn in flight's old big results and inputs out of the request - stale ones first, then the rest, or its
-    /// oldest exchange as a whole (see <see cref="TurnResultElision"/>) - keeping its newest <paramref name="keep"/> batches,
-    /// and answers the new size, or null when there was nothing to move. The stored messages are not touched.
+    /// The automatic and overflow paths keep at most half their target verbatim, so a low target is still reachable; a
+    /// summary that could not be produced counts as no compaction (fruitless for the automatic path).
     /// </summary>
-    private int? ShrinkTurn(
-        AgentInstance instance,
-        int toolTokens,
-        int keep,
-        ElisionStep step,
-        bool protectAskUser,
-        out int elidedCount)
-    {
-        List<AgentMessage>? replaced;
-        if (step == ElisionStep.Collapse)
-        {
-            replaced = TurnResultElision.Collapse(instance.Messages, instance.ManagedCount, keep, instance.Collapsed, out var range, out elidedCount, protectAskUser);
-            if (replaced is not null)
-            {
-                instance.Collapsed = range;
-            }
-        }
-        else if (step == ElisionStep.Stale)
-        {
-            replaced = TurnResultElision.ApplyStale(instance.Messages, instance.ManagedCount, keep, out elidedCount);
-        }
-        else
-        {
-            replaced = TurnResultElision.Apply(instance.Messages, instance.ManagedCount, keep, out elidedCount, protectAskUser);
-        }
+    private static int KeepRecent(int keepRecent, int target) => Math.Max(1, Math.Min(keepRecent, target / 2));
 
-        if (replaced is null)
+    private async Task<CompactionResult?> TryCompactAsync(AgentInstance instance, CompactionRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return await services.Compactor.CompactAsync(instance, request, ct).ConfigureAwait(false);
+        }
+        catch (CompactionFailedException)
         {
             return null;
         }
-
-        instance.ReplaceHistory(replaced);
-        return ContextTokens(instance, toolTokens);
     }
 
     /// <summary>
-    /// Manual compaction (<c>/compact</c>): fold every settled turn but the newest few, regardless of the line and of
-    /// <see cref="CompactionPolicy.Enabled"/>, and answer what it changed. Deterministic like the automatic path - the same
-    /// stored rows always fold the same way - which is why the command takes no focus text. Must not run while a turn of
-    /// the same instance does.
+    /// Manual compaction: no threshold and regardless of <see cref="CompactionPolicy.Enabled"/>; everything but the newest
+    /// keepRecent = min(20 000, 0.2·U) tokens (20 000 when the window is unknown) is summarized, with
+    /// <paramref name="instructions"/> as additional focus, and automatic compaction is re-enabled for the instance. A
+    /// summary that could not be produced throws <see cref="CompactionFailedException"/>. Must not run while a turn of the
+    /// same instance does.
     /// </summary>
-    internal async Task<CompactionResult?> CompactNowAsync(AgentInstance instance, IAgentEventSink? sink, CancellationToken ct)
+    internal async Task<CompactionResult?> CompactNowAsync(AgentInstance instance, IAgentEventSink? sink, string? instructions, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(instance);
-        if (services.TurnLedger is null)
+        var state = SyncModel(instance);
+        state.ResetHysteresis();
+        if (services.Compactor is NoopCompactor)
         {
             return null;
         }
 
-        var before = ContextTokens(instance, instance.Compaction.ToolTokens);
-        var after = await FoldAsync(instance, before, CurrentCompaction.KeepRecentTurns, hasInFlightTurn: false, ct).ConfigureAwait(false);
-        if (after >= before)
+        var keepRecent = BudgetOf(instance, CurrentCompaction)?.KeepRecentTokens
+                         ?? CompactionPolicy.MaxKeepRecentTokens;
+        var result = await services.Compactor.CompactAsync(
+            instance,
+            new CompactionRequest(1, keepRecent, CompactionReason.Manual, string.IsNullOrWhiteSpace(instructions) ? null : instructions.Trim()),
+            ct).ConfigureAwait(false);
+        if (result is not null && sink is not null)
         {
-            return null;
-        }
-
-        if (sink is not null)
-        {
-            sink.Emit(new AgentCompacted(instance.Id, before, after));
+            sink.Emit(new AgentCompacted(instance.Id, result.TokensBefore, result.TokensAfter));
             // Outside a turn there is no tool selection: the count the last run cached stands in (0 before any run).
             ReportContext(instance, sink, ContextTokens(instance, instance.Compaction.ToolTokens));
         }
 
-        return new CompactionResult(before, after);
+        return result;
     }
 
     /// <summary>
@@ -2303,18 +1391,31 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         return (int)Math.Min(int.MaxValue, total);
     }
 
-    private int Estimate(List<AgentMessage> messages, int from) => EstimateRange(messages, from, messages.Count);
+    private int OwnTokens(AgentInstance instance) => Estimate(instance.Messages, 0);
 
-    private int EstimateRange(List<AgentMessage> messages, int from, int to)
+    /// <summary>
+    /// Tokens automatic summarization can never drop: the inherited prefix (untouchable — it is what makes a fork's prompt
+    /// cache reusable), the stable prefix and tool definitions every request carries, and the newest messages the summarizer
+    /// must keep (<paramref name="keepRecent"/> is what it is asked for, cut to what the instance actually has). The current
+    /// summary counts as zero: a pass can always rewrite it smaller, so charging its size here would abandon an instance
+    /// that a summary could still help. This is a lower bound, and it is only computed once the context is over the line.
+    /// </summary>
+    private int IrreducibleTokens(AgentInstance instance, int toolTokens, int keepRecent) =>
+        (int)Math.Min(
+            int.MaxValue,
+            (long)services.TokenCounter.Count(instance.Prompt.StablePrefix)
+            + Math.Max(0, toolTokens)
+            + Math.Min(keepRecent, OwnTokens(instance)));
+
+    private int Estimate(List<AgentMessage> messages, int from)
     {
-        if (from >= to || from >= messages.Count)
+        if (from >= messages.Count)
         {
             return 0;
         }
 
-        var end = Math.Min(to, messages.Count);
-        var slice = new List<ChatMessage>(end - from);
-        for (var index = from; index < end; index++)
+        var slice = new List<ChatMessage>(messages.Count - from);
+        for (var index = from; index < messages.Count; index++)
         {
             slice.Add(messages[index].Message);
         }
@@ -2322,7 +1423,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         return services.TokenCounter.Count(slice);
     }
 
-    /// <summary>Usage recorded for another model no longer applies.</summary>
+    /// <summary>Usage recorded for another model no longer applies, and neither does that model's hysteresis.</summary>
     private static CompactionState SyncModel(AgentInstance instance)
     {
         var state = instance.Compaction;
@@ -2331,6 +1432,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         {
             state.ModelKey = key;
             state.ForgetUsage();
+            state.ResetHysteresis();
         }
 
         return state;
@@ -2366,25 +1468,15 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// </summary>
     private async ValueTask<AgentRunResult> StopByHarnessAsync(
         AgentInstance instance,
-        ToolSelection tools,
         string text,
-        TurnLedgerStatus status,
         StopReason stop,
         DateTimeOffset turnStartedAt,
         IAgentEventSink sink,
-        LedgerTurn? ledger,
         CancellationToken ct)
     {
         instance.AppendText(text);
         instance.CommitText(text);
-        instance.LastReplyChars = text.Trim().Length;
         var lastSeq = await PersistAsync(instance, new ChatMessage(MessageRole.Assistant, [new TextBlock(text)]), null, ct).ConfigureAwait(false);
-        if (ledger is not null)
-        {
-            // The harness closed this turn: the row keeps the note, which already carries what the run last said.
-            await SettleLedgerAsync(ledger, instance, tools, text, lastSeq, status, CancellationToken.None).ConfigureAwait(false);
-        }
-
         sink.Emit(new AgentTextDelta(instance.Id, text));
         sink.Emit(new AgentTurnCompleted(instance.Id, instance.Usage, stop, instance.StreamElapsed, turnStartedAt, DateTimeOffset.UtcNow, lastSeq));
         return new AgentRunResult(text, instance.Usage, stop);
@@ -2392,12 +1484,10 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
     /// <summary>
     /// How many of the turn's previous batches a repeat is looked for in: a cycle of up to this many steps (A, B, A, B...) is
-    /// caught, not only the same batch twice in a row. The most the in-turn shrink keeps verbatim; a shrink that keeps fewer
-    /// does not shorten it. One read of a result that was moved out is how the model gets it back and never reaches the limit
-    /// alone, while a run that re-reads what was just moved out, step after step, is one whose work no longer fits its window -
-    /// with no request cap, the nudge and then the stop are what end that.
+    /// caught, not only the same batch twice in a row. With no request cap, the nudge and then the stop are what end a run
+    /// whose work no longer fits its window.
     /// </summary>
-    private const int RecentBatchCount = TurnResultElision.KeepNewestBatches;
+    private const int RecentBatchCount = 4;
 
     /// <summary>
     /// Whether one batch produced no new evidence. Two shapes qualify: every call (with its result) repeats one of the last
@@ -2591,7 +1681,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 continue;
             }
 
-            foreach (var path in TurnLedgerEvidence.WrittenPaths(calls[index].Name, calls[index].ArgumentsJson))
+            foreach (var path in WrittenPaths(calls[index].Name, calls[index].ArgumentsJson))
             {
                 written.Add(path);
             }
@@ -2604,18 +1694,108 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 continue;
             }
 
-            foreach (var path in TurnLedgerEvidence.WrittenPaths(call.Name, call.ArgumentsJson))
+            foreach (var path in WrittenPaths(call.Name, call.ArgumentsJson))
             {
                 written.Add(path);
             }
         }
 
-        foreach (var path in TurnLedgerEvidence.NormalizeChangedPaths(log.Changed))
+        foreach (var path in NormalizeChangedPaths(log.Changed))
         {
             written.Add(path);
         }
 
         return [.. written];
+    }
+
+    /// <summary>
+    /// The file tools that change a file and the argument naming it. <c>copy</c> and <c>move</c> name their target (a
+    /// <c>move</c>'s source counts too).
+    /// </summary>
+    private static readonly FrozenDictionary<string, string> PathArguments =
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["edit"] = "path",
+            ["write"] = "path",
+            ["delete"] = "path",
+            ["copy"] = "to",
+            ["move"] = "to",
+        }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The paths one file-tool call writes: <c>edit</c>/<c>write</c>/<c>delete</c> name one path (several for a delete
+    /// array), <c>copy</c> and <c>move</c> name their target and a move names the path it leaves too.
+    /// </summary>
+    private static List<string> WrittenPaths(string toolName, string argumentsJson)
+    {
+        var paths = new List<string>();
+        if (!PathArguments.TryGetValue(toolName, out var argument))
+        {
+            return paths;
+        }
+
+        paths.AddRange(StringArguments(argumentsJson, argument));
+        if (string.Equals(toolName, "move", StringComparison.Ordinal))
+        {
+            paths.AddRange(StringArguments(argumentsJson, "from"));
+        }
+
+        return paths;
+    }
+
+    /// <summary>The paths a command changed, written the way the file tools' paths are: trimmed, '/' separators, no leading './'.</summary>
+    private static List<string> NormalizeChangedPaths(IReadOnlyList<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        var normalized = new List<string>(paths.Count);
+        foreach (var path in paths)
+        {
+            if (path.Trim() is { Length: > 0 } trimmed)
+            {
+                var slashed = trimmed.Replace('\\', '/');
+                normalized.Add(slashed.StartsWith("./", StringComparison.Ordinal) ? slashed[2..] : slashed);
+            }
+        }
+
+        return normalized;
+    }
+
+    /// <summary>One string argument of a call: a single string, or the strings of an array (delete and copy take arrays).</summary>
+    private static List<string> StringArguments(string argumentsJson, string name)
+    {
+        var values = new List<string>();
+        if (string.IsNullOrWhiteSpace(argumentsJson))
+        {
+            return values;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(argumentsJson);
+            if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                !document.RootElement.TryGetProperty(name, out var value))
+            {
+                return values;
+            }
+
+            var items = value.ValueKind == JsonValueKind.Array ? value.EnumerateArray().ToArray() : [value];
+            foreach (var item in items)
+            {
+                // Trimmed, with one separator and no leading "./": `src\a.cs` and `./src/a.cs` are one file, not two.
+                if (item.ValueKind == JsonValueKind.String && item.GetString()?.Trim() is { Length: > 0 } trimmed)
+                {
+                    var normalized = trimmed.Replace('\\', '/');
+                    values.Add(normalized.StartsWith("./", StringComparison.Ordinal) ? normalized[2..] : normalized);
+                }
+            }
+        }
+        catch (JsonException exception)
+        {
+            // A malformed argument is the tool's own failure to report; the write journal simply records no path for it.
+            ForgeLog.Warn("writes", $"tool arguments for '{name}' not parsed: {exception.Message}");
+        }
+
+        return values;
     }
 
     /// <summary>Paths one <c>[changed]</c> block lists; the rest are counted.</summary>
@@ -2673,33 +1853,6 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         {
             return null;
         }
-    }
-
-    /// <summary>How many files one script may read before its reads count as a scan rather than as files the turn read.</summary>
-    internal const int ScanReadLimit = 10;
-
-    /// <summary>
-    /// The inner calls that are the turn's evidence. A call the main program denied or refused never ran, so it touched
-    /// nothing. A script that read more than <see cref="ScanReadLimit"/> files was scanning: its reads are left out, because
-    /// the model saw only what the script returned, and a turn keeps at most <see cref="TurnLedgerEvidence.MaxFiles"/> read
-    /// paths - a scan would fill them and push out the files the turn actually worked from. Its writes always count; the
-    /// paths it scanned stay in its own <c>[calls]</c> ledger in the history.
-    /// </summary>
-    private static InnerToolCall[] EvidenceOf((string Parent, InnerToolCall Call)[] inner)
-    {
-        var kept = new List<InnerToolCall>(inner.Length);
-        foreach (var script in inner.GroupBy(static entry => entry.Parent, StringComparer.Ordinal))
-        {
-            var ran = script.Select(static entry => entry.Call)
-                .Where(static call => call.Outcome is InnerCallOutcome.Ok or InnerCallOutcome.Failed)
-                .ToList();
-            var scanned = ran
-                .Where(static call => string.Equals(call.Name, "read", StringComparison.Ordinal))
-                .Sum(static call => TurnLedgerEvidence.ReadPaths(call.ArgumentsJson).Count) > ScanReadLimit;
-            kept.AddRange(scanned ? ran.Where(static call => !string.Equals(call.Name, "read", StringComparison.Ordinal)) : ran);
-        }
-
-        return [.. kept];
     }
 
     /// <summary>

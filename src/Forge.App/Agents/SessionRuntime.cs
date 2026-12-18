@@ -200,13 +200,6 @@ internal sealed record AgentRuntimeServices(
     public IStepReviewStore? StepReviewStore { get; set; }
 
     /// <summary>
-    /// The per-turn state-facts ledger (handed to <c>AgentHostOptions.TurnLedger</c>): one row per task turn and the
-    /// <c>evidence_receipt</c> tool, and the model's history is rebuilt from it. Null without the composition root: the
-    /// session's turns then leave no ledger rows. Either way the prompt prefix carries no ledger section.
-    /// </summary>
-    public ITurnLedgerStore? TurnLedger { get; set; }
-
-    /// <summary>
     /// Where oversized tool output is stored (handed to <c>AgentHostOptions.Artifacts</c>, which also adds the tool that
     /// reads it back). Null when the runtime was assembled without the composition root: output then stays inline.
     /// </summary>
@@ -836,8 +829,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// </summary>
     /// <param name="deriveTitle">Whether this turn's text may write the placeholder title. A user's message may; an automation
     /// turn may not - its session carries the automation's own name and was not created by a person typing a request.</param>
-    /// <param name="turnSequence">The number this turn already owns - the one its checkpoint and metrics row are keyed by.
-    /// Null when the caller allocated none, and the loop then takes the store's own next number.</param>
     /// <param name="turnNote">
     /// One instruction for this turn only - the mention directive of a message that pointed at another session. It rides the
     /// turn's requests as the last user message (out of the provider's cached prefix) and is never stored; the loop clears it
@@ -849,7 +840,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         Action<AgentEvent> sink,
         CancellationToken ct,
         bool deriveTitle = true,
-        long? turnSequence = null,
         string? turnNote = null,
         bool receiptTurn = false)
     {
@@ -923,9 +913,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         await WaitForScriptHostAsync(ct).ConfigureAwait(false);
         var (agentHost, agent) = await Task.Run(() => ResolveAsync(), ct).ConfigureAwait(false);
         var (baselineUsage, baselineStream) = agent.ReadCounters();
-        // Set fresh on every turn, null included: an instance lives across turns, and a turn the caller did not number must
-        // not inherit the previous turn's number (it would settle on that turn's ledger row).
-        agent.TurnSequence = turnSequence;
         agent.TurnNote = turnNote;
         agent.ReceiptTurn = receiptTurn;
         lock (gate)
@@ -1819,12 +1806,13 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
     // --- compaction (feature B) ---
     /// <summary>
-    /// Manual folding of the root context (<c>/compact</c>, the context gauge): ignores the threshold and the
-    /// automatic-folding switch and keeps the newest few turns verbatim. Returns null when nothing could be folded.
+    /// Manual compaction of the root context (<c>/compact [focus]</c>, the context gauge): ignores the threshold and the
+    /// automatic-compaction switch, keeps the newest keepRecent tokens verbatim, passes <paramref name="instructions"/> to
+    /// the summarizer as additional focus and re-enables automatic compaction. Returns null when nothing was compacted.
     /// Throws <see cref="InvalidOperationException"/> while a turn runs (the caller offers it only when the session is
-    /// idle).
+    /// idle) and <see cref="CompactionFailedException"/> when no usable summary came back.
     /// </summary>
-    public async Task<CompactionResult?> CompactNowAsync(Action<AgentEvent> sink, CancellationToken ct)
+    public async Task<CompactionResult?> CompactNowAsync(Action<AgentEvent> sink, string? instructions, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(sink);
         var (agentHost, agent) = await Task.Run(() => ResolveAsync(), ct).ConfigureAwait(false);
@@ -1840,7 +1828,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
         try
         {
-            return await Task.Run(() => agentHost.CompactAsync(agent, new ForwardingSink(sink), ct), CancellationToken.None)
+            return await Task.Run(() => agentHost.CompactAsync(agent, new ForwardingSink(sink), instructions, ct), CancellationToken.None)
                 .ConfigureAwait(false);
         }
         finally
@@ -1978,14 +1966,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
 
         var (usage, stream) = current.ReadCounters();
-        return new RootCounters(
-            usage,
-            stream,
-            current,
-            current.LastPersistedSeq,
-            current.LastReplyChars,
-            current.LastTurnHasFolded,
-            current.LastTurnElidedCount);
+        return new RootCounters(usage, stream, current, current.LastPersistedSeq);
     }
 
     /// <summary>
@@ -2652,13 +2633,13 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 ReviewFindingWriter = gitToolsOn ? services.ReviewFindingWriter : null,
                 ReviewGuideWriter = gitToolsOn ? services.ReviewGuideWriter : null,
                 StepReviewStore = services.StepReviewStore,
-                TurnLedger = services.TurnLedger,
                 Artifacts = services.Artifacts,
                 SessionMessages = services.SessionMessages,
                 // A background child outlives the turn that started it, so its events go to the session's own funnel rather than to
                 // this turn's channel (which is completed as soon as the turn ends). The funnel registers the tree and delivers each
                 // event once to the tab that owns it.
                 SessionEvents = OnSessionOwnedEvent,
+                Templates = templates,
                 Agents = agentDefinitions,
                 SpawnModels = services.SpawnModels,
                 ModelFallback = services.ModelFallback,
@@ -3760,10 +3741,7 @@ internal readonly record struct RootCounters(
     TokenUsage Usage,
     TimeSpan Stream,
     object? Instance,
-    long LastSeq = 0,
-    int ReplyChars = 0,
-    bool HasFolded = false,
-    int ElidedCount = 0)
+    long LastSeq = 0)
 {
     public static RootCounters None { get; } = new(TokenUsage.Empty, TimeSpan.Zero, null);
 }

@@ -41,20 +41,6 @@ internal sealed class FrameCoalescer<T>
         Schedule();
     }
 
-    /// <summary>
-    /// Schedules a flush without enqueuing an item, for producers whose payload lives outside the queue (the pending text
-    /// buffer in this module). The flush still runs the per-flush hook, so that payload is drained.
-    /// </summary>
-    public void RequestFlush()
-    {
-        if (Volatile.Read(ref disposed) != 0)
-        {
-            return;
-        }
-
-        Schedule();
-    }
-
     /// <summary>Stops scheduling and drops every queued item; a flush already in flight becomes a no-op.</summary>
     public void Dispose()
     {
@@ -91,10 +77,15 @@ internal sealed class FrameCoalescer<T>
             processed++;
         }
 
-        // Items that arrived while this pass ran, or the remainder above the cap, wait for the next pass.
-        if (Volatile.Read(ref disposed) == 0 && !queue.IsEmpty)
+        // Items that arrived while this pass ran, or the remainder above the cap, wait for the next pass. Text buffered
+        // after the last item is drawn now, never before the items that preceded it in this pass.
+        if (Volatile.Read(ref disposed) == 0)
         {
-            Schedule();
+            flushOnce?.Invoke();
+            if (!queue.IsEmpty)
+            {
+                Schedule();
+            }
         }
     }
 }

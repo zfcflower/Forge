@@ -24,8 +24,8 @@ public sealed class GoogleProvider : HttpChatProvider
 
     /// <summary>
     /// What the endpoint accepts in place of a thought signature it never issued. The harness synthesises tool calls itself
-    /// (a <c>run_code</c> inner call, a managed-context receipt) and a call read back from a session stored before this
-    /// protocol existed has none either; without this the validator rejects the whole request with 400.
+    /// (a <c>run_code</c> inner call) and a call read back from a session stored before this protocol existed has none
+    /// either; without this the validator rejects the whole request with 400.
     /// </summary>
     private const string MissingSignature = "skip_thought_signature_validator";
 

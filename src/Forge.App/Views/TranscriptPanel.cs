@@ -1342,7 +1342,7 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
             return;
         }
 
-        // Zero-allocation walk for UserMessage template, TurnLedger template, or test controls with inner ScrollViewer / SelectableTextBlock
+        // Zero-allocation walk for UserMessage template or test controls with inner ScrollViewer / SelectableTextBlock
         resetWalk.Clear();
         resetWalk.Push(control);
         try
@@ -1459,9 +1459,6 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
             case NoticeViewModel:
                 return 34;
 
-            case TurnLedgerRowViewModel ledger:
-                return 90 + Math.Min(12, ledger.Markdown.Length / 80) * 20;
-
             default:
                 hasGenericItems = true;
                 return genericStats.TryGetValue(item.GetType(), out var stats) && stats.Count > 0
@@ -1473,7 +1470,7 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
     private static bool IsKnownTranscriptItem(object item) =>
         item is UserMessageViewModel or TurnMetaViewModel or TurnBarViewModel or TurnTextViewModel
             or TurnDividerViewModel or TurnFootnoteViewModel or TurnWorkingViewModel
-            or TurnNoticeViewModel or NoticeViewModel or TurnLedgerRowViewModel;
+            or TurnNoticeViewModel or NoticeViewModel;
 
     private static double EstimateTextHeight(string text, double width, double lineHeight)
     {

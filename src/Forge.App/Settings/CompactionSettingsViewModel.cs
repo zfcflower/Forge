@@ -1,3 +1,4 @@
+using System.Globalization;
 using Forge.App.Agents;
 using Forge.App.Localization;
 using Forge.App.Preferences;
@@ -6,9 +7,10 @@ using Forge.App.ViewModels;
 namespace Forge.App.Settings;
 
 /// <summary>
-/// The compaction block of the provider page, under the default context window: on/off plus the trigger and target
-/// percentages. The toggle saves at once; the two numbers are validated as they are typed (inline errors) and saved on
-/// commit (focus loss or Enter) only when both are valid, so a half-typed value never reaches <c>settings.json</c>.
+/// The compaction block of the agent settings page, under the default context window: on/off plus the trigger and target
+/// percentages, the raw tail kept verbatim and the mid-turn line. The toggle saves at once; numbers are validated as they
+/// are typed (inline errors) and saved on commit (focus loss or Enter) only when all are valid, so a half-typed value
+/// never reaches <c>settings.json</c>.
 /// </summary>
 internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
 {
@@ -16,29 +18,16 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
     private readonly AppPreferences? preferences;
     private readonly int uiThread = Environment.CurrentManagedThreadId;
     private bool enabled;
-    private decimal? trigger;
-    private decimal? keepRecentTurns;
-    private decimal? emergency;
+    private string triggerText = string.Empty;
+    private string targetText = string.Empty;
+    private string keepRecentText = string.Empty;
+    private string emergencyText = string.Empty;
     private string? triggerError;
-    private string? keepRecentTurnsError;
+    private string? targetError;
+    private string? keepRecentError;
     private string? emergencyError;
     private string? saveError;
     private bool loading;
-
-    /// <summary>The three fields' bounds, as the number field takes them (<c>Minimum</c>/<c>Maximum</c> are <c>decimal</c>).
-    /// Declared here rather than handed to the view as the domain's <c>int</c>: <c>x:Static</c> would otherwise leave the
-    /// widening to the XAML layer. The domain record stays the one owner of the numbers.</summary>
-    public const decimal MinTriggerBound = CompactionSettings.MinTriggerPercent;
-
-    public const decimal MaxTriggerBound = CompactionSettings.MaxTriggerPercent;
-
-    public const decimal MinKeepRecentTurnsBound = CompactionSettings.MinKeepRecentTurns;
-
-    public const decimal MaxKeepRecentTurnsBound = CompactionSettings.MaxKeepRecentTurns;
-
-    public const decimal MinEmergencyBound = CompactionSettings.MinEmergencyPercent;
-
-    public const decimal MaxEmergencyBound = CompactionSettings.MaxEmergencyPercent;
 
     public CompactionSettingsViewModel(CompactionSettingsStore store, AppPreferences? preferences = null)
     {
@@ -49,32 +38,40 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
         Loc.Instance.LanguageChanged += OnLanguageChanged;
     }
 
-    public string Title => CompactionStrings.CompactionSettingsTitle;
+    public string Title => CompactionStrings.SettingsTitle;
 
-    public string EnabledLabel => CompactionStrings.CompactionSettingsEnabled;
+    public string EnabledLabel => CompactionStrings.SettingsEnabled;
 
-    public string TriggerLabel => CompactionStrings.CompactionSettingsTrigger;
+    public string TriggerLabel => CompactionStrings.SettingsTrigger;
 
-    public string TriggerHint => CompactionStrings.CompactionSettingsTriggerHint;
+    public string TriggerHint => CompactionStrings.SettingsTriggerHint;
 
-    public string Hint => CompactionStrings.CompactionSettingsHint;
+    public string TargetHint => CompactionStrings.SettingsTargetHint;
 
-    public string KeepRecentTurnsLabel => CompactionStrings.CompactionSettingsKeepRecentTurns;
+    public string TargetLabel => CompactionStrings.SettingsTarget;
 
-    public string KeepRecentTurnsHint => CompactionStrings.SettingsKeepRecentTurnsHint;
+    public string Hint => CompactionStrings.SettingsHint;
 
-    public string EmergencyLabel => CompactionStrings.CompactionSettingsEmergency;
+    /// <summary>The context-budget line's switch, which lives in <c>preferences</c> rather than the compaction section.</summary>
+    public string BudgetLabel => CompactionStrings.SettingsBudget;
 
-    public string EmergencyHint => CompactionStrings.CompactionSettingsEmergencyHint;
+    public string BudgetHint => CompactionStrings.SettingsBudgetHint;
 
-    /// <summary>The line a running turn compacts at, in percent of the usable input; empty is never valid. A number field: the
-    /// box's range is the domain's, and the one rule a range cannot express - it may not sit below the trigger - is checked here.</summary>
-    public decimal? Emergency
+    public string KeepRecentLabel => CompactionStrings.SettingsKeepRecent;
+
+    public string KeepRecentHint => CompactionStrings.SettingsKeepRecentHint;
+
+    public string EmergencyLabel => CompactionStrings.SettingsEmergency;
+
+    public string EmergencyHint => CompactionStrings.SettingsEmergencyHint;
+
+    /// <summary>The line a running turn compacts at, in percent of the usable input; empty is never valid.</summary>
+    public string EmergencyText
     {
-        get => emergency;
+        get => emergencyText;
         set
         {
-            if (Set(ref emergency, IntegerField.Of(value)))
+            if (Set(ref emergencyText, value ?? string.Empty))
             {
                 Validate();
             }
@@ -89,26 +86,45 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
 
     public bool HasEmergencyError => emergencyError is not null;
 
-    /// <summary>How many of the newest finished turns a fold leaves alone; turns, not tokens, because a turn folds whole.</summary>
-    public decimal? KeepRecentTurns
+    /// <summary>The raw tail kept verbatim, in tokens; empty means "derive it per model" (min(20 000, 0.2·U)).</summary>
+    public string KeepRecentText
     {
-        get => keepRecentTurns;
+        get => keepRecentText;
         set
         {
-            if (Set(ref keepRecentTurns, IntegerField.Of(value)))
+            if (Set(ref keepRecentText, value ?? string.Empty))
             {
                 Validate();
             }
         }
     }
 
-    public string? KeepRecentTurnsError
+    public string? KeepRecentError
     {
-        get => keepRecentTurnsError;
-        private set => SetAndNotify(ref keepRecentTurnsError, value, nameof(HasKeepRecentTurnsError));
+        get => keepRecentError;
+        private set => SetAndNotify(ref keepRecentError, value, nameof(HasKeepRecentError));
     }
 
-    public bool HasKeepRecentTurnsError => keepRecentTurnsError is not null;
+    public bool HasKeepRecentError => keepRecentError is not null;
+
+    /// <summary>
+    /// Whether every request tells the model its own context usage: on by default, saved the moment it is toggled. Reads
+    /// the live preference so a change made elsewhere shows up on the next reload.
+    /// </summary>
+    public bool ShowBudgetToModel
+    {
+        get => preferences?.ChatContextBudget ?? AppPreferences.DefaultChatContextBudget;
+        set
+        {
+            if (preferences is not { } live || live.ChatContextBudget == value)
+            {
+                return;
+            }
+
+            live.ChatContextBudget = value;
+            OnPropertyChanged(nameof(ShowBudgetToModel));
+        }
+    }
 
     public bool Enabled
     {
@@ -122,13 +138,24 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
         }
     }
 
-    /// <summary>The line a finished request compacts at, in percent of each model's usable window; empty is never valid.</summary>
-    public decimal? Trigger
+    public string TriggerText
     {
-        get => trigger;
+        get => triggerText;
         set
         {
-            if (Set(ref trigger, IntegerField.Of(value)))
+            if (Set(ref triggerText, value ?? string.Empty))
+            {
+                Validate();
+            }
+        }
+    }
+
+    public string TargetText
+    {
+        get => targetText;
+        set
+        {
+            if (Set(ref targetText, value ?? string.Empty))
             {
                 Validate();
             }
@@ -143,6 +170,14 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
 
     public bool HasTriggerError => triggerError is not null;
 
+    public string? TargetError
+    {
+        get => targetError;
+        private set => SetAndNotify(ref targetError, value, nameof(HasTargetError));
+    }
+
+    public bool HasTargetError => targetError is not null;
+
     public string? SaveError
     {
         get => saveError;
@@ -151,27 +186,21 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
 
     public bool HasSaveError => saveError is not null;
 
-    /// <summary>Saves the percentages and the kept-turn count when all are valid; false when a value is invalid or the write failed.</summary>
+    /// <summary>Saves the percentages and the raw tail when all are valid; false when a value is invalid or the write failed.</summary>
     public bool Commit()
     {
-        if (!Validate(out var triggerPercent, out var keepTurns, out var emergencyPercent))
+        if (!Validate(out var trigger, out var target, out var keepRecent, out var emergency))
         {
             return false;
         }
 
         var current = store.Current;
-        if (current.TriggerPercent == triggerPercent && current.KeepRecentTurns == keepTurns
-            && current.EmergencyPercent == emergencyPercent)
+        if (current.TriggerPercent == trigger && current.TargetPercent == target && current.KeepRecentTokens == keepRecent && current.EmergencyPercent == emergency)
         {
             return true;
         }
 
-        return Save(current with
-        {
-            TriggerPercent = triggerPercent,
-            KeepRecentTurns = keepTurns,
-            EmergencyPercent = emergencyPercent,
-        });
+        return Save(current with { TriggerPercent = trigger, TargetPercent = target, KeepRecentTokens = keepRecent, EmergencyPercent = emergency });
     }
 
     /// <summary>Re-reads the settings file (the page's refresh) and shows what it holds.</summary>
@@ -189,10 +218,12 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
         try
         {
             Enabled = current.Enabled;
-            Trigger = current.TriggerPercent;
-            KeepRecentTurns = current.KeepRecentTurns;
-            Emergency = current.EmergencyPercent;
-            }
+            TriggerText = current.TriggerPercent.ToString(CultureInfo.InvariantCulture);
+            TargetText = current.TargetPercent.ToString(CultureInfo.InvariantCulture);
+            KeepRecentText = current.KeepRecentTokens?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+            EmergencyText = current.EmergencyPercent.ToString(CultureInfo.InvariantCulture);
+            OnPropertyChanged(nameof(ShowBudgetToModel));
+        }
         finally
         {
             loading = false;
@@ -213,40 +244,36 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
-            SaveError = CompactionStrings.CompactionSettingsSaveFailed(exception.Message);
+            SaveError = CompactionStrings.SettingsSaveFailed(exception.Message);
             return false;
         }
     }
 
-    private void Validate() => Validate(out _, out _, out _);
+    private void Validate() => Validate(out _, out _, out _, out _);
 
-    private bool Validate(out int triggerPercent, out int keepTurns, out int emergencyPercent)
+    private bool Validate(out int trigger, out int target, out int? keepRecent, out int emergency)
     {
-        var triggerOk = InDomain(trigger, CompactionSettings.IsValidTrigger, out triggerPercent);
+        var triggerOk = int.TryParse(triggerText.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out trigger)
+                        && CompactionSettings.IsValidTrigger(trigger);
         TriggerError = triggerOk ? null : CompactionStrings.SettingsTriggerInvalid;
-        // The emergency line is checked against the typed trigger when that is valid, else against the saved one.
-        var against = triggerOk ? triggerPercent : store.Current.TriggerPercent;
-        var keepTurnsOk = InDomain(keepRecentTurns, CompactionSettings.IsValidKeepRecentTurns, out keepTurns);
-        KeepRecentTurnsError = keepTurnsOk ? null : CompactionStrings.SettingsKeepRecentTurnsInvalid;
-        // The in-turn line may not sit below the trigger: the one rule the field's own bounds cannot express.
-        var emergencyOk = InDomain(emergency, percent => CompactionSettings.IsValidEmergency(percent, against), out emergencyPercent);
-        EmergencyError = emergencyOk ? null : CompactionStrings.CompactionSettingsEmergencyInvalid;
-        return triggerOk && keepTurnsOk && emergencyOk;
-    }
-
-    /// <summary>A number field's value as the domain's integer. The box already refuses a value outside its
-    /// <c>Minimum</c>/<c>Maximum</c>; this is the half that keeps the settings file honest when the box is empty or when a page
-    /// was built without those two bounds.</summary>
-    private static bool InDomain(decimal? box, Func<int, bool> isValid, out int value)
-    {
-        value = 0;
-        if (box is not { } number)
-        {
-            return false;
-        }
-
-        value = (int)number;
-        return isValid(value);
+        var targetParsed = int.TryParse(targetText.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out target);
+        // The target is checked against the typed trigger when that is valid, else against the saved one.
+        var against = triggerOk ? trigger : store.Current.TriggerPercent;
+        var targetOk = targetParsed && CompactionSettings.IsValidTarget(target, against);
+        TargetError = targetOk ? null : CompactionStrings.SettingsTargetInvalid;
+        // Empty means "derive it per model"; anything else has to be a number in range.
+        var keepRecentText = this.keepRecentText.Trim();
+        keepRecent = null;
+        var keepRecentOk = keepRecentText.Length == 0
+                           || (int.TryParse(keepRecentText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                               && CompactionSettings.IsValidKeepRecent(parsed));
+        keepRecent = keepRecentOk && keepRecentText.Length > 0 ? int.Parse(keepRecentText, CultureInfo.InvariantCulture) : null;
+        KeepRecentError = keepRecentOk ? null : CompactionStrings.SettingsKeepRecentInvalid;
+        // The emergency line has to sit above the typed trigger (or the saved one when the trigger is invalid).
+        var emergencyOk = int.TryParse(emergencyText.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out emergency)
+                          && CompactionSettings.IsValidEmergency(emergency, against);
+        EmergencyError = emergencyOk ? null : CompactionStrings.SettingsEmergencyInvalid;
+        return triggerOk && targetOk && keepRecentOk && emergencyOk;
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e)
@@ -262,9 +289,13 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
         OnPropertyChanged(nameof(EnabledLabel));
         OnPropertyChanged(nameof(TriggerLabel));
         OnPropertyChanged(nameof(TriggerHint));
+        OnPropertyChanged(nameof(TargetLabel));
+        OnPropertyChanged(nameof(TargetHint));
         OnPropertyChanged(nameof(Hint));
-        OnPropertyChanged(nameof(KeepRecentTurnsLabel));
-        OnPropertyChanged(nameof(KeepRecentTurnsHint));
+        OnPropertyChanged(nameof(BudgetLabel));
+        OnPropertyChanged(nameof(BudgetHint));
+        OnPropertyChanged(nameof(KeepRecentLabel));
+        OnPropertyChanged(nameof(KeepRecentHint));
         OnPropertyChanged(nameof(EmergencyLabel));
         OnPropertyChanged(nameof(EmergencyHint));
         Validate();
@@ -273,14 +304,9 @@ internal sealed class CompactionSettingsViewModel : NotifyingObject, IDisposable
             OnPropertyChanged(nameof(TriggerError));
         }
 
-        if (KeepRecentTurnsError is not null)
+        if (TargetError is not null)
         {
-            OnPropertyChanged(nameof(KeepRecentTurnsError));
-        }
-
-        if (EmergencyError is not null)
-        {
-            OnPropertyChanged(nameof(EmergencyError));
+            OnPropertyChanged(nameof(TargetError));
         }
     }
 }

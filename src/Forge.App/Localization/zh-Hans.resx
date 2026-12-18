@@ -1135,44 +1135,62 @@
   <data name="compaction.settings.trigger" feature="compaction" xml:space="preserve">
     <value>触发线（可用窗口的 %）</value>
   </data>
+  <data name="compaction.settings.target" feature="compaction" xml:space="preserve">
+    <value>压缩目标（可用窗口的 %）</value>
+  </data>
   <data name="compaction.settings.hint" feature="compaction" xml:space="preserve">
-    <value>用量达到「触发线 × 可用输入」时，把除最新 N 轮以外的所有已结算轮折成一行指针。折叠不花模型调用，所以一次折到底：省下的上下文能撑更久，折叠次数更少。折叠只是不再带进请求，原文仍在库里（read_session 取回：turns 看轮、messages 看原文）。可用输入 = 模型窗口 − 输出预留。</value>
+    <value>用量达到「触发线 × 可用输入」就压 → 压到「目标 × 可用输入」；最新的原文不动，更早的只留摘要（原文仍可用 read_session 取回）。可用输入 = 模型窗口 − 输出预留。</value>
   </data>
   <data name="compaction.settings.triggerHint" feature="compaction" xml:space="preserve">
     <value>上下文用到可用输入的这么多时开始压缩。调低=更早压、原文更少；调高=压缩次数更少，但更容易撞上溢出重试。建议 80–90；中文或长文档会话建议 75。</value>
   </data>
+  <data name="compaction.settings.targetHint" feature="compaction" xml:space="preserve">
+    <value>压缩后上下文的大小（摘要 + 保留的原文尾部），不是“保留多少原文”。它决定下一次压缩还有多远：85→50 大约留出 0.35×可用输入，约 5–6 次普通读取。建议取触发线的大约六成。</value>
+  </data>
   <data name="compaction.settings.triggerInvalid" feature="compaction" xml:space="preserve">
     <value>触发线须在 {0}–{1} 之间</value>
   </data>
-  <data name="compaction.settings.keepRecentTurns" feature="compaction" xml:space="preserve">
-    <value>保留最新轮数</value>
+  <data name="compaction.settings.targetInvalid" feature="compaction" xml:space="preserve">
+    <value>目标须至少为 1，且小于触发线</value>
   </data>
-  <data name="compaction.settings.keepRecentTurnsHint" feature="compaction" xml:space="preserve">
-    <value>折叠时永远原样保留的最新轮数（{0}–{1}）。轮是整体折或不折，所以这里按轮计数而不是按 token；默认 {2}。调大 = 最近的上下文更完整，但折叠能腾出的空间更少。</value>
+  <data name="compaction.settings.keepRecent" feature="compaction" xml:space="preserve">
+    <value>保留最近（token）</value>
   </data>
-  <data name="compaction.settings.keepRecentTurnsInvalid" feature="compaction" xml:space="preserve">
-    <value>保留最新轮数须在 {0}–{1} 之间</value>
+  <data name="compaction.settings.keepRecentHint" feature="compaction" xml:space="preserve">
+    <value>压缩时原样保留的最新对话量。留空 = 自动（min(20 000, 0.2×可用输入)）；1M 窗口的模型建议 100 000。实际值还会被夹到压缩目标的一半以内，保证仍能压到目标。</value>
+  </data>
+  <data name="compaction.settings.keepRecentInvalid" feature="compaction" xml:space="preserve">
+    <value>保留最近须在 {0}–{1} 之间，或留空</value>
   </data>
   <data name="compaction.settings.emergency" feature="compaction" xml:space="preserve">
     <value>回合内触发线（可用窗口的 %）</value>
   </data>
   <data name="compaction.settings.emergencyHint" feature="compaction" xml:space="preserve">
-    <value>一轮还在进行时，上下文超过这个线就收缩本轮：先把旧的长工具结果和长调用参数移出，仍不够再把最早的若干步整体移出（都能用 read_session 取回）。一轮没有请求数上限，长任务靠它留在窗口里。默认 85，与触发线相同。调高=本轮原文保留更多，但更可能撞上被拒的请求。</value>
+    <value>一轮还没结束、工具调用仍在进行时，只有上下文超过这个线才中途压缩。默认 95：让当前回合把原文收齐，只在快撞窗口时才动。调高=中途压缩更少、更可能靠一次被拒的请求兜底。</value>
   </data>
   <data name="compaction.settings.emergencyInvalid" feature="compaction" xml:space="preserve">
-    <value>回合内触发线不得高于 99，且不得低于触发线</value>
+    <value>回合内触发线须在 90–99 之间，且高于触发线</value>
   </data>
   <data name="compaction.settings.saveFailed" feature="compaction" xml:space="preserve">
     <value>保存压缩设置失败：{0}</value>
   </data>
+  <data name="compaction.settings.budget" feature="compaction" xml:space="preserve">
+    <value>把上下文用量告诉模型</value>
+  </data>
+  <data name="compaction.settings.budgetHint" feature="compaction" xml:space="preserve">
+    <value>每轮在末尾追加一行「已用/可用（百分比）· 自动压缩触发线」，约 25 token。关掉后模型只能从工具输出的截断自己推断还剩多少空间。</value>
+  </data>
   <data name="compaction.command.description" feature="compaction" xml:space="preserve">
-    <value>折叠上下文（只留最新几轮；可在后面写关注点）</value>
+    <value>压缩上下文（保留最近的原文；可在后面写关注点）</value>
+  </data>
+  <data name="compaction.stalled" feature="compaction" xml:space="preserve">
+    <value>上下文仍高于触发线（{0} tokens，触发线 {1}），已停止自动摘要；旧的工具输出仍会被自动裁剪回收，也可用 /compact 手动压缩或换模型</value>
   </data>
   <data name="compaction.blocked" feature="compaction" xml:space="preserve">
-    <value>无可折叠的部分（{0} tokens，触发线 {1}）：系统前缀、工具定义与最新几轮本身已经占满窗口，折叠旧轮也降不到线下；换一个窗口更大的模型或减少工具才能继续</value>
+    <value>不可压缩的部分太多（{0} tokens，触发线 {1}）：继承前缀、系统前缀与工具定义已经占满窗口，摘要无法让上下文降到线下，所以这次没有调用摘要器；换一个窗口更大的模型或减少工具才能继续</value>
   </data>
   <data name="compaction.manual.nothing" feature="compaction" xml:space="preserve">
-    <value>没有可折叠的内容</value>
+    <value>没有可压缩的内容</value>
   </data>
   <data name="compaction.manual.busy" feature="compaction" xml:space="preserve">
     <value>当前轮次运行中，无法压缩</value>
@@ -7258,48 +7276,6 @@
   <data name="turn.noText" feature="session" xml:space="preserve">
     <value>（模型没有返回文本）</value>
   </data>
-  <data name="session.ledger" feature="session" xml:space="preserve">
-    <value>托管会话记录</value>
-  </data>
-  <data name="session.ledger.footer" feature="session" xml:space="preserve">
-    <value>共 {0} 轮</value>
-  </data>
-  <data name="session.ledger.empty" feature="session" xml:space="preserve">
-    <value>还没有任何一轮的记录</value>
-  </data>
-  <data name="session.ledger.loading" feature="session" xml:space="preserve">
-    <value>正在加载更早的轮次…</value>
-  </data>
-  <data name="session.ledger.loadFailed" feature="session" xml:space="preserve">
-    <value>读不出更早的轮次，点这里重试</value>
-  </data>
-  <data name="session.ledger.conclusion" feature="session" xml:space="preserve">
-    <value>结论</value>
-  </data>
-  <data name="session.ledger.evidence" feature="session" xml:space="preserve">
-    <value>证据</value>
-  </data>
-  <data name="session.ledger.read" feature="session" xml:space="preserve">
-    <value>读取</value>
-  </data>
-  <data name="session.ledger.wrote" feature="session" xml:space="preserve">
-    <value>修改</value>
-  </data>
-  <data name="session.ledger.specs" feature="session" xml:space="preserve">
-    <value>规格</value>
-  </data>
-  <data name="session.ledger.messages" feature="session" xml:space="preserve">
-    <value>消息</value>
-  </data>
-  <data name="session.ledger.noConclusion" feature="session" xml:space="preserve">
-    <value>（本轮还没有结论）</value>
-  </data>
-  <data name="session.ledger.heading" feature="session" xml:space="preserve">
-    <value>**{0}**：</value>
-  </data>
-  <data name="session.ledger.separator" feature="session" xml:space="preserve">
-    <value>、</value>
-  </data>
   <data name="turn.noToolResult" feature="session" xml:space="preserve">
     <value>没有结果：本轮已结束</value>
   </data>
@@ -8275,6 +8251,21 @@
   </data>
   <data name="usage.summary.turns.value" feature="usage" xml:space="preserve">
     <value>{0} 已记录 · {1} 本次</value>
+  </data>
+  <data name="usage.summary.reduction" feature="usage" xml:space="preserve">
+    <value>裁剪释放</value>
+  </data>
+  <data name="usage.summary.reduction.image" feature="usage" xml:space="preserve">
+    <value>图片 {0}</value>
+  </data>
+  <data name="usage.summary.reduction.others" feature="usage" xml:space="preserve">
+    <value>其它 {0}</value>
+  </data>
+  <data name="usage.summary.reduction.count" feature="usage" xml:space="preserve">
+    <value>{0}（{1}）· {2} 条</value>
+  </data>
+  <data name="usage.summary.reduction.ratio" feature="usage" xml:space="preserve">
+    <value>裁剪即够 / 仍需摘要</value>
   </data>
   <data name="viewer.previous" feature="viewer" xml:space="preserve">
     <value>上一张</value>
