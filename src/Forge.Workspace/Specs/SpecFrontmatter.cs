@@ -42,13 +42,12 @@ public sealed class SpecFrontmatter
     public const string DependsOnField = "depends-on";
     public const string ReferencesField = "references";
     public const string ImplementsField = "implements";
-    public const string CoversField = "covers";
     public const string TagsField = "tags";
     public const string PathsField = "paths";
 
     private static readonly HashSet<string> ListFields = new(StringComparer.Ordinal)
     {
-        DependsOnField, ReferencesField, ImplementsField, CoversField, TagsField, PathsField,
+        DependsOnField, ReferencesField, ImplementsField, TagsField, PathsField,
     };
 
     private readonly Dictionary<string, int> indexByName;
@@ -96,8 +95,6 @@ public sealed class SpecFrontmatter
     public IReadOnlyList<string> References => List(ReferencesField);
 
     public IReadOnlyList<string> Implements => List(ImplementsField);
-
-    public IReadOnlyList<string> Covers => List(CoversField);
 
     public IReadOnlyList<string> Tags => List(TagsField);
 

@@ -51,4 +51,16 @@ public sealed class SpecGraphToolTests : IDisposable
             + "set `status: active` in its frontmatter to include it.",
             result.Content);
     }
+
+    [Fact]
+    public async Task An_edge_outside_the_supported_set_is_rejected()
+    {
+        var result = await tool.InvokeAsync(
+            new ToolCall("call", "spec_graph", """{"id":"absent","edge":"covers"}"""),
+            new ToolContext("session", root),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError);
+        Assert.Equal("spec_graph failed: Unknown edge 'covers'.", result.Content);
+    }
 }

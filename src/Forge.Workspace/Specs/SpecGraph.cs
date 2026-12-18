@@ -248,8 +248,7 @@ public sealed class SpecGraph
 
             foreach (var target in ForwardTargets(entry, SpecEdgeKind.DependsOn)
                          .Concat(ForwardTargets(entry, SpecEdgeKind.References))
-                         .Concat(ForwardTargets(entry, SpecEdgeKind.Implements))
-                         .Concat(ForwardTargets(entry, SpecEdgeKind.Covers)))
+                         .Concat(ForwardTargets(entry, SpecEdgeKind.Implements)))
             {
                 if (FindActiveById(snapshot, target) is null)
                 {
@@ -518,7 +517,7 @@ public sealed class SpecGraph
 
     private static IEnumerable<(SpecEdgeKind Kind, string Target)> DeclaredLinks(SpecEntry entry)
     {
-        foreach (var kind in new[] { SpecEdgeKind.Parent, SpecEdgeKind.DependsOn, SpecEdgeKind.References, SpecEdgeKind.Implements, SpecEdgeKind.Covers })
+        foreach (var kind in new[] { SpecEdgeKind.Parent, SpecEdgeKind.DependsOn, SpecEdgeKind.References, SpecEdgeKind.Implements })
         {
             foreach (var target in ForwardTargets(entry, kind))
             {
@@ -554,13 +553,6 @@ public sealed class SpecGraph
                 break;
             case SpecEdgeKind.Implements:
                 foreach (var target in entry.Frontmatter.Implements)
-                {
-                    yield return target;
-                }
-
-                break;
-            case SpecEdgeKind.Covers:
-                foreach (var target in entry.Frontmatter.Covers)
                 {
                     yield return target;
                 }

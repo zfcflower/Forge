@@ -972,9 +972,9 @@ public readonly record struct SpecGraphRequest(
             return "'direction' must be subtree, ancestors or neighbors.";
         }
 
-        if (edge is not null && edge is not ("parent" or "depends-on" or "references" or "implements" or "covers"))
+        if (edge is not null && edge is not ("parent" or "depends-on" or "references" or "implements"))
         {
-            return "'edge' must be parent, depends-on, references, implements or covers.";
+            return "'edge' must be parent, depends-on, references or implements.";
         }
 
         return RequestValidation.PositiveInt(depth, "depth");
@@ -1121,7 +1121,6 @@ public readonly record struct SpecEditRequest(
     IReadOnlyList<string>? dependsOn = null,
     IReadOnlyList<string>? references = null,
     IReadOnlyList<string>? implements = null,
-    IReadOnlyList<string>? covers = null,
     IReadOnlyList<string>? tags = null,
     IReadOnlyDictionary<string, string>? set = null,
     IReadOnlyList<string>? remove = null,
@@ -1186,7 +1185,6 @@ public readonly record struct SpecEditRequest(
         WriteStrings(writer, "dependsOn"u8, dependsOn);
         WriteStrings(writer, "references"u8, references);
         WriteStrings(writer, "implements"u8, implements);
-        WriteStrings(writer, "covers"u8, covers);
         WriteStrings(writer, "tags"u8, tags);
         WriteMap(writer, "set"u8, set);
         WriteStrings(writer, "remove"u8, remove);

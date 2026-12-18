@@ -249,7 +249,7 @@ public sealed class SpecTools
         "spec_graph",
         "Walk the spec tree from `id`: descendants (`subtree`), `ancestors`, or bidirectional `neighbors` of one `edge` kind.",
         """
-        {"type":"object","properties":{"id":{"type":"string","description":"Starting spec id."},"direction":{"type":"string","enum":["subtree","ancestors","neighbors"],"description":"Traversal direction (default subtree)."},"edge":{"type":"string","enum":["parent","depends-on","references","implements","covers"],"description":"Edge kind for neighbors (default depends-on)."},"depth":{"type":"integer","description":"Hops to expand (default 1, max 10).","minimum":1}},"required":["id"],"additionalProperties":false}
+        {"type":"object","properties":{"id":{"type":"string","description":"Starting spec id."},"direction":{"type":"string","enum":["subtree","ancestors","neighbors"],"description":"Traversal direction (default subtree)."},"edge":{"type":"string","enum":["parent","depends-on","references","implements"],"description":"Edge kind for neighbors (default depends-on)."},"depth":{"type":"integer","description":"Hops to expand (default 1, max 10).","minimum":1}},"required":["id"],"additionalProperties":false}
         """,
         ToolSideEffect.ReadOnly)
     {
@@ -491,7 +491,7 @@ public sealed class SpecTools
         + "every `<old-id>-<n>` citation (spec bodies, tests, sources) and link to the new id. `delete` removes the file and "
         + "reports its rule ids still cited elsewhere. Write prose with `write`/`edit`.",
         """
-        {"type":"object","properties":{"action":{"type":"string","enum":["create","update","delete"],"description":"What to do."},"id":{"type":"string","description":"Spec id: the spec to update or delete, or the id of the new spec for `create`."},"path":{"type":"string","description":"`create`: workspace-relative path of the new spec file, ending in .md (e.g. src/Foo/SPEC.md)."},"type":{"type":"string","description":"`create`: spec type (goal-and-requirements, architecture-design, module-design, submodule-design, task-spec)."},"title":{"type":"string","description":"`create`: human-readable title."},"status":{"type":"string","enum":["draft","active","deprecated"],"description":"`create`: lifecycle status (default draft)."},"parent":{"type":"string","description":"`create`: parent spec id."},"dependsOn":{"type":"array","items":{"type":"string"},"description":"`create`: depends-on link ids."},"references":{"type":"array","items":{"type":"string"},"description":"`create`: references link ids."},"implements":{"type":"array","items":{"type":"string"},"description":"`create`: implements link ids."},"covers":{"type":"array","items":{"type":"string"},"description":"`create`: covers link ids."},"tags":{"type":"array","items":{"type":"string"},"description":"`create`: tags."},"set":{"type":"object","additionalProperties":{"type":"string"},"description":"`update`: scalar frontmatter fields to set or overwrite (title, status, parent, id); list fields go through addList/removeList."},"remove":{"type":"array","items":{"type":"string"},"description":"`update`: frontmatter field names to remove."},"addList":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}},"description":"`update`: entries to add to list fields (depends-on, references, implements, covers, tags, paths)."},"removeList":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}},"description":"`update`: entries to drop from list fields."}},"required":["action"],"additionalProperties":false}
+        {"type":"object","properties":{"action":{"type":"string","enum":["create","update","delete"],"description":"What to do."},"id":{"type":"string","description":"Spec id: the spec to update or delete, or the id of the new spec for `create`."},"path":{"type":"string","description":"`create`: workspace-relative path of the new spec file, ending in .md (e.g. src/Foo/SPEC.md)."},"type":{"type":"string","description":"`create`: spec type (goal-and-requirements, architecture-design, module-design, submodule-design, task-spec)."},"title":{"type":"string","description":"`create`: human-readable title."},"status":{"type":"string","enum":["draft","active","deprecated"],"description":"`create`: lifecycle status (default draft)."},"parent":{"type":"string","description":"`create`: parent spec id."},"dependsOn":{"type":"array","items":{"type":"string"},"description":"`create`: depends-on link ids."},"references":{"type":"array","items":{"type":"string"},"description":"`create`: references link ids."},"implements":{"type":"array","items":{"type":"string"},"description":"`create`: implements link ids."},"tags":{"type":"array","items":{"type":"string"},"description":"`create`: tags."},"set":{"type":"object","additionalProperties":{"type":"string"},"description":"`update`: scalar frontmatter fields to set or overwrite (title, status, parent, id); list fields go through addList/removeList."},"remove":{"type":"array","items":{"type":"string"},"description":"`update`: frontmatter field names to remove."},"addList":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}},"description":"`update`: entries to add to list fields (depends-on, references, implements, tags, paths)."},"removeList":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}},"description":"`update`: entries to drop from list fields."}},"required":["action"],"additionalProperties":false}
         """,
         ToolSideEffect.Write)
     {
@@ -557,7 +557,6 @@ public sealed class SpecTools
             AddListField(fields, arguments, "dependsOn", SpecFrontmatter.DependsOnField);
             AddListField(fields, arguments, "references", SpecFrontmatter.ReferencesField);
             AddListField(fields, arguments, "implements", SpecFrontmatter.ImplementsField);
-            AddListField(fields, arguments, "covers", SpecFrontmatter.CoversField);
             AddListField(fields, arguments, "tags", SpecFrontmatter.TagsField);
 
             var text = SpecFrontmatter.Serialize(fields) + "\n" + Scaffold(type);
@@ -839,7 +838,6 @@ public sealed class SpecTools
             yield return (SpecFrontmatter.DependsOnField, frontmatter.DependsOn);
             yield return (SpecFrontmatter.ReferencesField, frontmatter.References);
             yield return (SpecFrontmatter.ImplementsField, frontmatter.Implements);
-            yield return (SpecFrontmatter.CoversField, frontmatter.Covers);
         }
 
         /// <summary>
@@ -1112,7 +1110,6 @@ internal static class SpecToolJson
         "depends-on" or "depends_on" => SpecEdgeKind.DependsOn,
         "references" => SpecEdgeKind.References,
         "implements" => SpecEdgeKind.Implements,
-        "covers" => SpecEdgeKind.Covers,
         _ => throw new ArgumentException($"Unknown edge '{name}'."),
     };
 
@@ -1122,7 +1119,7 @@ internal static class SpecToolJson
         SpecEdgeKind.DependsOn => "depends-on",
         SpecEdgeKind.References => "references",
         SpecEdgeKind.Implements => "implements",
-        _ => "covers",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown edge kind."),
     };
 
     public static string IssueCode(SpecIssueCode code) => code switch
