@@ -1,7 +1,7 @@
 using Forge.IO;
 namespace Forge.Workspace;
 
-public enum SpecEdgeKind { Parent, DependsOn, References, Implements, Covers }
+public enum SpecEdgeKind { Parent, DependsOn, References, Implements }
 
 /// <summary>
 /// A spec's lifecycle: only <see cref="Active"/> is in force. A missing <c>status</c> field counts as

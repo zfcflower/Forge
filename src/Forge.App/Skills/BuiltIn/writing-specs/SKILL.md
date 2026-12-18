@@ -50,7 +50,7 @@ There is no dedicated rules section: a rule is a **single-line list item in the 
 - Every rule is protected by either:
   - an automated test citing `<spec-id>-<n>` in a comment (e.g., `billing-core-3`), or
   - the literal suffix `(manual)` on the rule line when no automated test can check it, with the manual check criteria stated in the body.
-- `spec_validate` checks only the identifier shape (it must start with `<spec-id>-` and end in a canonical number) and uniqueness within the spec — it does not scan the workspace for test citations.
+- For rule ids, `spec_validate` checks only the identifier shape (it must start with `<spec-id>-` and end in a canonical number) and uniqueness within the spec — it does not scan the workspace for test citations.
 
 ## What goes in
 
@@ -79,13 +79,13 @@ Delete anything that falls into these categories — never write them into a spe
 
 ## AGENTS.md: project spec rule and sub-module conventions
 
-Spec discipline is a project rule, not a global one: the system prompt does not tell an agent to read specs, so a project that keeps none is not bound to them. When the first spec in a project is created, write these into the workspace's `AGENTS.md` (create the file when absent; add only what is missing — never rewrite what the user put there):
+Spec discipline is a project rule, not a global one: the system prompt carries no spec rule (only the sub-agent prompts point at `spec_get`), so a project that keeps none is not bound to them. When the first spec in a project is created, write these into the workspace's `AGENTS.md` (create the file when absent; add only what is missing — never rewrite what the user put there):
 
 - Specs are ground truth: read the owning spec before changing code (`spec_get {"path": "<file>"}` names it).
 - When a documented contract, boundary, or invariant changes, update the spec's normative rules in the same change.
 - Never put evidence, logs, background stories, or plans in a spec.
 
-`AGENTS.md` is also where a **sub-module's own development conventions and constraints** go when they are narrower than the project-wide rules but do not warrant a spec of their own (build flags, naming rules, review requirements for one directory). This supplement is optional and unvalidated: nothing checks it, so keep it short and checkable. Prefer a rule line in the module's spec when the constraint is a real contract.
+`AGENTS.md` is also where a **sub-module's own development conventions and constraints** go when they are narrower than the project-wide rules but do not warrant a spec of their own (build flags, naming rules, review requirements for one directory). This supplement is optional and unvalidated: nothing checks it, so keep it short and checkable. Prefer a rule line in the module's spec when the constraint is a real contract. A constraint has one home — the module's spec when it is a contract, `AGENTS.md` when it is a convention — never both (see One fact, one place).
 
 A repository that already states its own spec policy keeps it: these lines are the default for a project that has none.
 
@@ -98,7 +98,7 @@ A repository that already states its own spec policy keeps it: these lines are t
 ## Anchors, frontmatter, and size
 
 - **Anchors**: reference code by path and symbol (`src/Billing/Invoice.cs`, `InvoiceBuilder.Close`), never line numbers.
-- **Frontmatter**: flat YAML-like syntax only (`key: value`, `[a, b]`, or `- a` block lists — no `|`/`>` block scalars, `{...}` flow maps, multi-line quotes, or nested objects). Required: `id` (unique kebab-case), `type` (`goal-and-requirements`, `architecture-design`, `module-design`, `submodule-design`, or `task-spec`). Standard: `title`, `status`. Optional edges/metadata: `parent`, `depends-on`, `references`, `implements`, `covers`, `tags`, `paths`.
+- **Frontmatter**: flat YAML-like syntax only (`key: value`, `[a, b]`, or `- a` block lists — no `|`/`>` block scalars, `{...}` flow maps, multi-line quotes, or nested objects). Required: `id` (unique kebab-case), `type` (`goal-and-requirements`, `architecture-design`, `module-design`, `submodule-design`, or `task-spec`). Standard: `title`, `status`. Optional edges — `parent` (ownership hierarchy: this spec sits under that one; drives `subtree`/`ancestors` and the ownership tie-break), `depends-on` (runtime or contract dependency: a change in the target invalidates this spec; the default `neighbors` edge and what `dependsOn` filters on), `implements` (realizes a higher-level requirement or architecture spec), `references` (non-blocking cross-link carrying no obligation) — plus the metadata fields `tags`, `paths`.
 - **Size**: keep each non-task spec under ~400 lines (or the repository's configured limit). When larger, split sections into `submodule-design` specs with `parent` pointing to the module spec, leaving a one-line pointer in the parent.
 
 ## Tools
