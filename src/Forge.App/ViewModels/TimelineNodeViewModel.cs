@@ -116,7 +116,7 @@ internal static class TimelineNodeMap
             // File and repository reads.
             ["read"] = TimelineNodeKind.ReadFile,
             [ReadArtifactTool.Name] = TimelineNodeKind.ReadFile,
-            [ReadSessionTool.Name] = TimelineNodeKind.ReadFile,
+            [SessionReadTool.Name] = TimelineNodeKind.ReadFile,
             [GitTools.StatusName] = TimelineNodeKind.ReadFile,
             [GitTools.LogName] = TimelineNodeKind.ReadFile,
             [GitTools.DiffName] = TimelineNodeKind.ReadFile,
@@ -131,7 +131,7 @@ internal static class TimelineNodeMap
             ["find"] = TimelineNodeKind.Search,
             ["grep"] = TimelineNodeKind.Search,
             ["spec_search"] = TimelineNodeKind.Search,
-            [SearchSessionTool.Name] = TimelineNodeKind.Search,
+            [SessionSearchTool.Name] = TimelineNodeKind.Search,
 
             // Writes and edits.
             ["edit"] = TimelineNodeKind.EditFile,
@@ -162,9 +162,7 @@ internal static class TimelineNodeMap
 
             // Sub-agents (the Reviewer included: a review is a spawn of the Reviewer kind).
             [SpawnAgentTool.Name] = TimelineNodeKind.SubAgent,
-            [SubAgentSteerTool.Name] = TimelineNodeKind.SubAgent,
-            [SubAgentFollowUpTool.Name] = TimelineNodeKind.SubAgent,
-            [SubAgentStopTool.Name] = TimelineNodeKind.SubAgent,
+            [SubAgentControlTool.Name] = TimelineNodeKind.SubAgent,
 
             // The plan.
             [TodoTool.Name] = TimelineNodeKind.Plan,

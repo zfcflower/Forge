@@ -797,6 +797,7 @@ public sealed class AnthropicProvider : HttpChatProvider
     {
         "tool_use" => StopReason.ToolUse,
         "max_tokens" => StopReason.MaxTokens,
+        "refusal" => StopReason.ContentFilter,
         "end_turn" or "stop_sequence" => HasToolCalls(content) ? StopReason.ToolUse : StopReason.EndTurn,
         null => HasToolCalls(content) ? StopReason.ToolUse : StopReason.Other,
         _ => StopReason.Other,

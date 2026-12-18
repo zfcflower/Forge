@@ -394,7 +394,7 @@ internal sealed class AppComposition : IAsyncDisposable
     /// <summary>The <c>agents</c> store behind <see cref="AgentDefaults"/>: the settings block and the agent rows read and write it.</summary>
     public AgentDefaultsStore? AgentDefaultsStore { get; private set; }
 
-    /// <summary>The <c>compaction</c> store: the settings block edits it, each session host reads it when it is built.</summary>
+    /// <summary>The <c>compaction</c> store: its settings live in <c>settings.json</c> and each session host refreshes them when it resolves.</summary>
     public CompactionSettingsStore? CompactionSettings { get; private set; }
 
     public static AppComposition Create()
@@ -624,7 +624,7 @@ internal sealed class AppComposition : IAsyncDisposable
         // The per-agent defaults live in the same settings.json; one instance is shared by the settings page (writes) and
         // the session runtimes (reads), so a saved default reaches the next session without a reload.
         var agentDefaults = new AgentDefaultsStore(paths.SettingsPath);
-        // The `compaction` section: edited next to the default context window, read by each session host when it is built.
+        // The `compaction` section: file edits are picked up when a session next resolves its host.
         var compactionSettings = new CompactionSettingsStore(paths.SettingsPath);
         // One template service: the settings pages edit it, the runtimes, PR tool and automations resolve it per use.
         var promptTemplates = new PromptTemplateService(AgentRuntimeServices.UserDirectory());
@@ -732,28 +732,22 @@ internal sealed class AppComposition : IAsyncDisposable
         runtimeServices.Projects = projects;
         runtimeServices.SubAgentCheckpoint = checkpoints;
         runtimeServices.SessionWrites = checkpoints;
-        // Compaction thresholds follow each model's effective window: the same resolution chain the context gauge shows
-        // (catalog snapshot → provider report → default context window → per-model override).
-        runtimeServices.ContextWindow = model => providers.Catalog.MetadataFor(model.Model, model.ProviderId).ContextWindow;
+        // Compaction thresholds follow each model's original metadata: min(limit.input, limit.context), with no global
+        // defaultContextWindow applied (OpenCode's inputWindow reads the model's own limit only).
+        runtimeServices.ContextWindow = model => providers.Catalog.CompactionWindow(model.Model, model.ProviderId);
+        runtimeServices.ContextLimit = model => providers.Catalog.ContextLimit(model.Model, model.ProviderId);
         runtimeServices.MaxOutputTokens = model =>
             providers.Catalog.MetadataFor(model.Model, model.ProviderId).MaxOutputTokens
             ?? providers.Catalog.Find(model.ProviderId)?.Definition.MaxOutputTokens;
-        // What the request is really sent with, which is the only figure worth reserving:
-        // - Anthropic always carries max_tokens (its own 8192 default, or the thinking budget's room) — OutputCeiling.Wire
-        //   is that same call, so the reserve cannot drift from the request.
-        // - The compatible and Responses protocols write the field only when the model pins one, so the pin is the wire
-        //   figure there. It must not go through the 0.2·W clamp: a pinned 100k on a 200k window would otherwise reserve
-        //   40k and let the trigger line sit above the real prompt limit.
-        // - With no pin those two send nothing, and the catalogue chain above stays the capability input for the 20% proxy.
-        runtimeServices.WireMaxOutputTokens = model =>
-            IsAnthropic(providers.Catalog, model) ? OutputCeiling.Wire(model) : model.MaxOutputTokens;
         // A model the catalog knows to take no image input gets a tool result's text, not its pictures; unknown stays
         // "may take images", the same rule the composer applies to a user attachment.
         runtimeServices.ModelInputs = model =>
             providers.Catalog.MetadataFor(model.Model, model.ProviderId).Capabilities?.Inputs;
         runtimeServices.SendToolImages = () => preferences.Current.ChatToolImagesToModel;
-        // Read before every turn and re-applied to every live session on each save, so a change reaches a running turn at
-        // its next model request.
+        // The hidden compaction agent's model is an explicit agents.compaction entry; absent or unavailable uses the session
+        // model. Resolved on each compaction so a saved entry applies without rebuilding the host.
+        runtimeServices.SummaryModel = _ => agentDefaults.ResolveCompaction(providers.Catalog);
+        // Refreshed whenever a session resolves its host, so a settings.json edit reaches that session's next turn.
         runtimeServices.CompactionChanges = compactionSettings;
         // The workspace file and shell tools. Built once and shared: they take the session's worktree from each call. The
         // options are read through a factory, so a preference change (ripgrep path, shell path, shell timeout) applies to the
@@ -1111,13 +1105,6 @@ internal sealed class AppComposition : IAsyncDisposable
     /// </summary>
     private static string ReadInformationalVersion() =>
         Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0";
-
-    /// <summary>
-    /// Whether this model is served over the Anthropic protocol — the one whose requests always carry <c>max_tokens</c>, so
-    /// the only one with an output cap to reserve. Resolution is the provider factory's: the named provider, else the default.
-    /// </summary>
-    private static bool IsAnthropic(ProviderCatalog catalog, ModelSettings model) =>
-        (catalog.Find(model.ProviderId) ?? catalog.Default)?.Definition.Protocol == ProviderProtocol.Anthropic;
 
     /// <summary>
     /// Writes the product's own skills where the skill catalog and the <c>skill</c> tool can reach them. A failure is not

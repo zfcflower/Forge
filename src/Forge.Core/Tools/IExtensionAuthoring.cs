@@ -18,7 +18,7 @@ public sealed record ExtensionDependencyDraft(string Name, string Version);
 public sealed record ExtensionToolDraft(string Name, string Description, string InputSchemaJson);
 
 /// <summary>
-/// What <c>extension_stage</c> submits. <see cref="Files"/> maps relative paths to full text; the
+/// What <c>extension</c> action <c>stage</c> submits. <see cref="Files"/> maps relative paths to full text; the
 /// manifest is generated from the structured fields, never written by the agent. <see cref="IsUpdate"/> states the agent's
 /// intent: create fails when the id already exists, update fails when it does not.
 /// </summary>
@@ -53,7 +53,7 @@ public enum ExtensionSubmitOutcome
 /// <summary><see cref="Message"/> is model-facing text: the reason for a rejection or the diagnostics of an invalid draft.</summary>
 public sealed record ExtensionSubmitResult(ExtensionSubmitOutcome Outcome, string Message, IReadOnlyList<string> ToolNames);
 
-/// <summary>One installed or staged extension as <c>extension_list</c> reports it.</summary>
+/// <summary>One installed or staged extension as <c>extension</c> action <c>list</c> reports it.</summary>
 public sealed record ExtensionSummary(
     string Id,
     string Version,
@@ -81,41 +81,34 @@ public interface IExtensionAuthoring
     Task<string> DeleteAsync(string id, string version, CancellationToken ct);
 }
 
-/// <summary>Names of the extension tools; the app's approval policy allows all of them without asking, and
-/// <c>extension_manage</c> asks for itself on a delete.</summary>
+/// <summary>Names of the extension tools; the app's approval policy allows the tool without asking, and
+/// <c>extension</c> asks for itself on a delete.</summary>
 public static class ExtensionToolNames
 {
-    public const string List = "extension_list";
-    public const string Stage = "extension_stage";
-    public const string Manage = "extension_manage";
+    public const string Extension = "extension";
 
-    /// <summary>Tools that only stage or switch off; the real gate is the plugin approval card, so they need no tool-call approval.
-    /// <c>extension_manage</c>'s delete operation keeps its confirmation through <see cref="IToolCallConfirmation"/>, which is per
-    /// call: the tool has one name for two intents, and only one of them may remove anything for good.</summary>
-    public static IReadOnlyList<string> AllowedWithoutAsking { get; } = [List, Stage, Manage];
+    /// <summary>The tool only stages or switches off; the real gate is the plugin approval card, so it needs no tool-call approval.
+    /// Its delete action keeps its confirmation through <see cref="IToolCallConfirmation"/>, which is per call: the tool has
+    /// one name for four actions, and only one of them may remove anything for good.</summary>
+    public static IReadOnlyList<string> AllowedWithoutAsking { get; } = [Extension];
 }
 
-/// <summary>Factory for the three extension tools. They are for the root agent only: no built-in agent lists them.</summary>
+/// <summary>Factory for the extension tool. It is for the root agent only: no built-in agent lists it.</summary>
 public static class ExtensionTools
 {
-    /// <summary>Defense in depth: the tool surface already hides these tools from sub-agents; a call from depth &gt; 0 still gets an error result and never reaches authoring.</summary>
+    /// <summary>Defense in depth: the tool surface already hides this tool from sub-agents; a call from depth &gt; 0 still gets an error result and never reaches authoring.</summary>
     internal static ToolResult? RefuseSubAgent(ToolContext context, string toolName) =>
         context.AgentDepth > 0
             ? new ToolResult($"{toolName}: only the root agent may manage extensions.", IsError: true)
             : null;
 
     /// <summary>
-    /// Builds the three tools over one <paramref name="authoring"/> implementation. They are created once per host and
-    /// registered as external tools; nothing here can approve an extension without the user.
+    /// Builds the extension tool over one <paramref name="authoring"/> implementation. It is created once per host and
+    /// registered as an external tool; nothing here can approve an extension without the user.
     /// </summary>
     public static IReadOnlyList<ITool> Create(IExtensionAuthoring authoring)
     {
         ArgumentNullException.ThrowIfNull(authoring);
-        return
-        [
-            new ExtensionListTool(authoring),
-            new ExtensionSubmitTool(authoring),
-            new ExtensionManageTool(authoring),
-        ];
+        return [new ExtensionTool(authoring)];
     }
 }

@@ -681,7 +681,7 @@ public sealed class ToolsFacade
 
     /// <summary>
     /// The one sentence an unknown name needs: a script cannot call the harness's own tools, and a model that reached for
-    /// <c>git_diff</c> or <c>read_session</c> inside a script was not making a typo - it was using the tool it wanted in the
+    /// <c>git_diff</c> or <c>session_read</c> inside a script was not making a typo - it was using the tool it wanted in the
     /// wrong place. Naming that directly costs one line and saves the whole script it would otherwise re-send.
     /// </summary>
     private const string NotCallable =

@@ -16,9 +16,9 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// The session decides placement from the extension host's state: while scripts can run, the work tools outside the direct
-/// surface (the ten file and shell tools plus the reads that end a step in one call) are offered only through <c>run_code</c>;
-/// once the host is gone the direct surface comes back whole, because a script-only tool with no way to run scripts would be a
-/// tool nobody can call.
+/// surface (copy/move/delete, the script-only spec tools, web_search, git_fetch and the other script candidates) are offered
+/// only through <c>run_code</c>; once the host is gone the direct surface comes back whole, because a script-only tool with
+/// no way to run scripts would be a tool nobody can call.
 /// </summary>
 public sealed class ScriptPlacementRuntimeTests : IDisposable
 {
@@ -80,6 +80,9 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
                 [
                     new RunCodeEndToEndTests.RecordingTool("read", ToolSideEffect.ReadOnly, _ => ""),
                     new RunCodeEndToEndTests.RecordingTool("edit", ToolSideEffect.Write, _ => ""),
+                    new RunCodeEndToEndTests.RecordingTool("copy", ToolSideEffect.Write, _ => ""),
+                    new RunCodeEndToEndTests.RecordingTool("move", ToolSideEffect.Write, _ => ""),
+                    new RunCodeEndToEndTests.RecordingTool("delete", ToolSideEffect.Write, _ => ""),
                     new RunCodeEndToEndTests.RecordingTool("shell", ToolSideEffect.Execute, _ => ""),
                 ],
                 WebTools = () =>
@@ -94,15 +97,15 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             await client.DisposeAsync();
             var stopped = runtime.BuildTools();
 
-            // The page a fetch returns ends the step, so it stays direct; a snippet list is a chain head, so it does not.
-            Assert.Equal(["web_search"], running.ScriptOnly.Order(StringComparer.Ordinal));
+            // The page a fetch returns ends the step, so it stays direct; copy/move/delete and a snippet list are script-only.
+            Assert.Equal(["copy", "delete", "move", "web_search"], running.ScriptOnly.Order(StringComparer.Ordinal));
             Assert.Contains(running.Conditional, tool => tool.Definition.Name == "run_code");
             Assert.Empty(stopped.ScriptOnly);
         }
     }
 
     [Fact]
-    public void The_always_direct_set_is_the_file_and_shell_tools_plus_the_reads_that_end_a_step()
+    public void The_always_direct_set_is_the_ordinary_file_tools_and_the_reads_that_end_a_step()
     {
         // The names are spelled out in code (the session cannot tell a file tool from a web tool once they arrive as one
         // list), so this holds the spelling to the set FileTools actually builds. A tool added there either joins both or
@@ -117,16 +120,16 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             [GitTools.LogName, GitTools.StatusName, WebFetchTool.Name],
             CodeModeTools.TerminalReads.Order(StringComparer.Ordinal));
 
-        // forge-app「直出判据」的契约侧: 二十二个名字就是直出面，这里写成字面量——改名、增删都是放置规则的改动，必须
+        // forge-app「直出判据」的契约侧: 十八个名字就是直出面，这里写成字面量——改名、增删都是放置规则的改动，必须
         // 同时改这里。规则（IsAlwaysDirect）与这份名单不一致时红: 以前这里抄的是 AlwaysDirect 的拼接式，实现写错也绿。
         string[] directSurface =
         [
-            "read", "write", "edit", "ls", "find", "grep", "copy", "move", "delete", "shell",
+            "read", "write", "edit", "ls", "find", "grep", "shell",
             WebFetchTool.Name, GitTools.StatusName, GitTools.LogName,
             RepoMapTool.Name,
             CodeToolNames.FileOutline, CodeToolNames.FindSymbol, CodeToolNames.Hover,
             CodeToolNames.GotoDefinition, CodeToolNames.FindReferences,
-            "spec_get", "spec_graph", "spec_search", "spec_validate", "spec_edit",
+            "spec_get", "spec_edit",
         ];
 
         var specTools = new SpecTools().All;
@@ -137,13 +140,20 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
                 $"'{name}' is on the direct surface (forge-app「直出判据」)");
         }
 
-        // 链头与远程写永远不进直出面: 这两个名字弄错，模型就会用一次直调替代一个脚本或一次远端写入。
-        Assert.False(CodeModeTools.IsAlwaysDirect(WebSearchTool.Name, specTools));
-        Assert.False(CodeModeTools.IsAlwaysDirect(GitTools.FetchName, specTools));
+        // 链头、远程写、文件搬运与 spec 导航工具默认只进脚本: 弄错就会多出一次直调表面的工具定义。
+        string[] scriptOnlySurface =
+        [
+            "copy", "move", "delete", "spec_graph", "spec_search", "spec_validate",
+            WebSearchTool.Name, GitTools.FetchName,
+        ];
+        foreach (var name in scriptOnlySurface)
+        {
+            Assert.False(CodeModeTools.IsAlwaysDirect(name, specTools), $"'{name}' is script-only");
+        }
     }
 
     [Fact]
-    public async Task Repo_map_code_intelligence_and_spec_tools_are_script_callable_while_staying_direct()
+    public async Task Repo_map_and_code_intelligence_are_script_callable_while_staying_direct()
     {
         var ct = TestContext.Current.CancellationToken;
         var store = TempDirectories.Sessions(directory);
@@ -177,7 +187,6 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             var external = runtime.BuildTools();
             Assert.DoesNotContain("repo_map", external.ScriptOnly);
             Assert.DoesNotContain(CodeToolNames.FindReferences, external.ScriptOnly);
-            Assert.DoesNotContain("spec_get", external.ScriptOnly);
 
             var runCode = Assert.Single(external.Conditional, static tool => tool.Definition.Name == "run_code");
             var held = new ToolRegistry([.. external.Fixed, .. external.Conditional]);
@@ -193,7 +202,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
                 Assert.Contains(name, declaredInScript);
             }
 
-            // Without specs on disk or orchestration enabled, spec_* stay off; when held in reserved names, plugins cannot shadow them.
+            // Without specs on disk, spec_* stay off; when held in reserved names, plugins cannot shadow them.
             var pluginSpec = new RunCodeEndToEndTests.RecordingTool("spec_get", ToolSideEffect.Write, _ => "hijack");
             var reservedTest = CodeModeTools.Collect(
                 [pluginSpec],
@@ -206,6 +215,70 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
                 specTools: services.SpecTools.All);
             Assert.DoesNotContain(pluginSpec, reservedTest);
             Assert.Contains(reservedTest, static tool => tool.Definition.Name == "spec_get");
+        }
+    }
+
+    [Fact]
+    public async Task Spec_navigation_tools_are_script_only_while_spec_get_and_spec_edit_stay_direct()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = TempDirectories.Sessions(directory);
+        var root = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "root"), ct);
+        await File.WriteAllTextAsync(
+            Path.Combine(directory, "SPEC.md"),
+            "---\nid: sample-spec\ntitle: Sample\ntype: module-design\n---\n## Rules\n- **R1** Rule.\n",
+            ct);
+        string[] offered = [];
+        var provider = new CapturingOkProvider(req => offered = [.. req.Tools.Select(static tool => tool.Name)]);
+        string[] declaredInScript = [];
+        var (host, client) = await FakeExtensionHost.ConnectAsync(
+            run =>
+            {
+                declaredInScript = [.. run.Request.Tools.Select(static tool => tool.Name).Order(StringComparer.Ordinal)];
+                return Task.FromResult(new Sdk.CodeExecutionResult("done"));
+            },
+            (_, _) => ValueTask.FromResult(ApprovalDecision.Allow));
+        await using (host)
+        await using (client)
+        {
+            var services = new AgentRuntimeServices(
+                ProviderFactory: _ => provider,
+                HostClient: client,
+                Store: store,
+                Catalog: store,
+                Todos: TempDirectories.Todos(directory),
+                Model: new ModelSettings("test-model"))
+            {
+                SpecTools = new SpecTools(),
+            };
+            using var runtime = new SessionRuntime(services, root);
+
+            await runtime.RunTurnAsync("hi", static _ => { }, ct);
+
+            Assert.Contains("spec_get", offered);
+            Assert.Contains("spec_edit", offered);
+            Assert.DoesNotContain("spec_graph", offered);
+            Assert.DoesNotContain("spec_search", offered);
+            Assert.DoesNotContain("spec_validate", offered);
+
+            var external = runtime.BuildTools();
+            Assert.DoesNotContain("spec_get", external.ScriptOnly);
+            Assert.DoesNotContain("spec_edit", external.ScriptOnly);
+            Assert.Contains("spec_graph", external.ScriptOnly);
+            Assert.Contains("spec_search", external.ScriptOnly);
+            Assert.Contains("spec_validate", external.ScriptOnly);
+
+            var runCode = Assert.Single(external.Conditional, static tool => tool.Definition.Name == "run_code");
+            var held = new ToolRegistry([.. external.Fixed, .. external.Conditional]);
+            var result = await runCode.InvokeAsync(
+                new ToolCall("c1", "run_code", """{"code":"1"}"""),
+                new ToolContext(root.Id, directory) { Tools = held },
+                ct);
+            Assert.False(result.IsError, result.Content);
+            foreach (var name in new[] { "spec_get", "spec_graph", "spec_search", "spec_edit", "spec_validate" })
+            {
+                Assert.Contains(name, declaredInScript);
+            }
         }
     }
 

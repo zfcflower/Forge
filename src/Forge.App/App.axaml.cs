@@ -107,8 +107,9 @@ public partial class App : Application
     /// The user switched away: the one moment a stop-the-world pause costs nothing. The row is what tells a real session
     /// whether this is where the heap should be settled (a compaction's threshold is read off these rows).
     /// </summary>
-    private static void OnMainWindowDeactivated(object? sender, EventArgs e)
+    private void OnMainWindowDeactivated(object? sender, EventArgs e)
     {
+        viewModel?.RelieveMemoryOnDeactivation();
         HeapReadout.Row("window-deactivated");
         HeapSettle.OnQuietMoment("window-deactivated");
     }

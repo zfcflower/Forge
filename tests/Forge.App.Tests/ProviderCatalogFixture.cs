@@ -37,7 +37,22 @@ internal sealed class ProviderCatalogFixture : IDisposable
 
     /// <summary>The same catalogue over a snapshot of the fetched catalog, so metadata resolution sees what the daily
     /// refresh would have delivered - without the network.</summary>
-    public ProviderCatalog Create(string? defaultId, ModelCatalogSnapshot? snapshot, params FixtureProvider[] providers)
+    public ProviderCatalog Create(string? defaultId, ModelCatalogSnapshot? snapshot, params FixtureProvider[] providers) =>
+        CreateCore(defaultId, snapshot, ContextWindowDefault.Empty, providers);
+
+    /// <summary>The same catalogue plus a global default window, to prove compaction ignores that display convenience.</summary>
+    public ProviderCatalog Create(
+        string? defaultId,
+        ModelCatalogSnapshot snapshot,
+        ContextWindowDefault defaultContextWindow,
+        params FixtureProvider[] providers) =>
+        CreateCore(defaultId, snapshot, defaultContextWindow, providers);
+
+    private ProviderCatalog CreateCore(
+        string? defaultId,
+        ModelCatalogSnapshot? snapshot,
+        ContextWindowDefault defaultContextWindow,
+        FixtureProvider[] providers)
     {
         ModelCatalogStore? store = null;
         if (snapshot is not null)
@@ -87,7 +102,11 @@ internal sealed class ProviderCatalogFixture : IDisposable
             defaultId,
             secrets,
             credentials,
-            options: store is null ? null : new ProviderCatalogOptions { ModelCatalog = store });
+            options: new ProviderCatalogOptions
+            {
+                DefaultContextWindow = defaultContextWindow,
+                ModelCatalog = store,
+            });
     }
 
     /// <summary>A snapshot with one window-1M model per entry, the shape the leak regression needs: two providers

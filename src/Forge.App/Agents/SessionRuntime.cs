@@ -144,6 +144,12 @@ internal sealed record AgentRuntimeServices(
     public Func<bool>? PlanApprovalRequired { get; set; }
 
     /// <summary>
+    /// Resolves the hidden compaction agent's model from its explicit <c>agents.compaction</c> entry; null keeps the
+    /// session's own model.
+    /// </summary>
+    public Func<ModelSettings, ModelSettings?>? SummaryModel { get; set; }
+
+    /// <summary>
     /// Whether the agent is offered the review arguments of <c>spawn_agent</c> (<c>preferences.reviewToolEnabled</c>). Read when
     /// a host is built, like the other tool-set decisions: the tool definition is bytes of the cached prefix. Without them the
     /// step gate goes too (a gate would ask for a verdict nothing could earn), but the review pipeline stays: the Reviewer kind
@@ -243,9 +249,9 @@ internal sealed record AgentRuntimeServices(
     /// answer. Offered to every session that has file tools and — unlike the five language-server tools — needs no server to
     /// answer, because it reads the filesystem through the same walker and ignore rule as <c>ls</c>/<c>find</c>. Null when the
     /// runtime was assembled without the composition root, which then has no map to offer.
-    /// <para>Kept apart from <see cref="FileTools"/> because that list is the ten-tool contract the prompt whitelist,
-    /// <c>run_code</c>'s always-direct set and the published tool array all name exactly; a map that ends the step adds a
-    /// tenth-and-a-half name there without being a file operation.</para>
+    /// <para>Kept apart from <see cref="FileTools"/> because that list is the ten-tool contract the prompt whitelist and
+    /// <c>run_code</c>'s script surface name exactly; a map that ends the step adds a tenth-and-a-half name there without
+    /// being a file operation. It is offered directly like the other reads that end a step.</para>
     /// </summary>
     public ITool? RepoMap { get; set; }
 
@@ -338,19 +344,18 @@ internal sealed record AgentRuntimeServices(
     /// </summary>
     public Func<string?, string?>? PromptCacheTtl { get; set; }
 
-    // --- compaction (feature B) ---
-    /// <summary>Effective context window of a model (the catalog's resolution chain); null = unknown, no automatic compaction.</summary>
+    // --- compaction ---
+    /// <summary>Effective input window of a model (the catalog's resolution chain); null = unknown, no automatic compaction.</summary>
     public Func<ModelSettings, int?>? ContextWindow { get; set; }
 
-    /// <summary>Largest output of a model when its settings do not pin one; null = unknown (the reserve is then 20% of the window).</summary>
-    public Func<ModelSettings, int?>? MaxOutputTokens { get; set; }
-
     /// <summary>
-    /// The output cap a request for the model is really sent with, when the protocol always carries one — the catalogue's
-    /// limit with the adapter's own thinking lift applied. Compaction's output reserve has to be this figure, otherwise a
-    /// trigger line can sit above the request's real prompt limit. Null = the protocol sends no cap unless the model pins one.
+    /// The model's raw context window (<c>limit.context</c>, without the global default window), used to fit a summary
+    /// request's output limit; null = unknown, fall back to <see cref="ContextWindow"/>.
     /// </summary>
-    public Func<ModelSettings, int?>? WireMaxOutputTokens { get; set; }
+    public Func<ModelSettings, int?>? ContextLimit { get; set; }
+
+    /// <summary>Largest output of a model when its settings do not pin one; null = unknown (compaction assumes 32k).</summary>
+    public Func<ModelSettings, int?>? MaxOutputTokens { get; set; }
 
     /// <summary>
     /// What a model accepts from the catalog, handed to <see cref="AgentOptions.ModelInputs"/>: a model known to take no
@@ -374,14 +379,17 @@ internal sealed record AgentRuntimeServices(
     public Func<CompactionSettings>? Compaction { get; set; }
 
     /// <summary>
-    /// The settings store whose <see cref="CompactionSettingsStore.Changed"/> makes every live session re-apply the settings
-    /// to its host at once, so a running turn uses them from its next model request. Null without the composition root that does not care.
+    /// The settings store read again when a session resolves its host, so a file edit applies from the next turn without a
+    /// restart. Null without the composition root.
     /// </summary>
     public CompactionSettingsStore? CompactionChanges { get; set; }
 
-    /// <summary>The settings in force: <see cref="Compaction"/>, else the store's current value, else the defaults.</summary>
-    internal CompactionSettings CurrentCompaction() =>
-        Compaction?.Invoke() ?? CompactionChanges?.Current ?? CompactionSettings.Default;
+    /// <summary>The settings in force: <see cref="Compaction"/>, else the store's refreshed value, else the defaults.</summary>
+    internal CompactionSettings CurrentCompaction()
+    {
+        CompactionChanges?.Refresh();
+        return Compaction?.Invoke() ?? CompactionChanges?.Current ?? CompactionSettings.Default;
+    }
     // --- end compaction ---
 
     public static string? UserDirectory()
@@ -404,6 +412,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     private AgentHost? host;
     private AgentInstance? root;
     private AgentInstance? activeRoot;
+    private TaskCompletionSource? rootReleased;
     private RootCounters turnBaseline = RootCounters.None;
 
     /// <summary>
@@ -591,11 +600,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         Session = session;
         titleSource = session.TitleSource;
         rootModel = services.Model;
-        if (services.CompactionChanges is { } changes)
-        {
-            changes.Changed += OnCompactionChanged;
-        }
-
     }
 
     public SessionInfo Session { get; }
@@ -824,6 +828,48 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     }
 
     /// <summary>
+    /// Claims the root slot for one turn or one compaction, waiting for whichever operation currently holds it. Interjections
+    /// target the active turn through the same field, so a user-driven turn and a manual compaction never overlap.
+    /// </summary>
+    private async Task AcquireActiveRootAsync(AgentInstance agent, CancellationToken ct)
+    {
+        while (true)
+        {
+            Task? wait = null;
+            lock (gate)
+            {
+                ObjectDisposedException.ThrowIf(disposed, this);
+                if (activeRoot is null)
+                {
+                    activeRoot = agent;
+                    return;
+                }
+
+                rootReleased ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                wait = rootReleased.Task;
+            }
+
+            await wait.WaitAsync(ct).ConfigureAwait(false);
+        }
+    }
+
+    private void ReleaseActiveRoot(AgentInstance agent)
+    {
+        TaskCompletionSource? released = null;
+        lock (gate)
+        {
+            if (ReferenceEquals(activeRoot, agent))
+            {
+                activeRoot = null;
+                released = rootReleased;
+                rootReleased = null;
+            }
+        }
+
+        released?.TrySetResult();
+    }
+
+    /// <summary>
     /// Runs one user turn whose message is <paramref name="userText"/> followed by <paramref name="attachments"/> (images,
     /// files, inlined text files). The text may be empty only when at least one attachment is present.
     /// </summary>
@@ -912,12 +958,12 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // request is sent with the surface it will keep instead of switching (and breaking the prompt cache) mid-turn.
         await WaitForScriptHostAsync(ct).ConfigureAwait(false);
         var (agentHost, agent) = await Task.Run(() => ResolveAsync(), ct).ConfigureAwait(false);
+        await AcquireActiveRootAsync(agent, ct).ConfigureAwait(false);
         var (baselineUsage, baselineStream) = agent.ReadCounters();
         agent.TurnNote = turnNote;
         agent.ReceiptTurn = receiptTurn;
         lock (gate)
         {
-            activeRoot = agent;
             turnBaseline = new RootCounters(baselineUsage, baselineStream, agent, agent.LastPersistedSeq);
         }
 
@@ -945,15 +991,24 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             // The window belongs to the turn that is ending, whatever became of it: the next turn asks the store again.
             CloseNamingWindow(SessionId);
             // Interject and this hand-back share the lock, so a message is either delivered by the loop or handed back.
+            TaskCompletionSource? released = null;
             lock (gate)
             {
-                activeRoot = null;
                 var left = agent.TakeInterjections();
                 if (left.Count > 0)
                 {
                     (undelivered ??= []).AddRange(left);
                 }
+
+                if (ReferenceEquals(activeRoot, agent))
+                {
+                    activeRoot = null;
+                    released = rootReleased;
+                    rootReleased = null;
+                }
             }
+
+            released?.TrySetResult();
         }
     }
 
@@ -1490,6 +1545,33 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         return built?.CloseBackgroundChildren(reason) ?? 0;
     }
 
+    /// <summary>
+    /// Drops idle model-owned sub-agents kept for reuse when the process is under memory pressure. A running child and a
+    /// user-driven session stay; the next spawn simply starts a fresh child. Returns how many were dropped.
+    /// </summary>
+    internal int TrimIdleSubAgents()
+    {
+        AgentHost? current;
+        lock (gate)
+        {
+            current = disposed ? null : host;
+        }
+
+        return current?.TrimIdleSubAgents() ?? 0;
+    }
+
+    /// <summary>Whether this runtime's scheduler can still hand the sub-agent another task (it holds it for reuse).</summary>
+    internal bool IsSubAgentResumable(string agentId)
+    {
+        AgentHost? current;
+        lock (gate)
+        {
+            current = disposed ? null : host;
+        }
+
+        return current?.IsSubAgentResumable(agentId) ?? false;
+    }
+
     /// <summary>Stops one user session's current run by its agent id - the stop button of its own tab; false when it is not running.</summary>
     internal bool StopUserChild(string agentId, string reason)
     {
@@ -1804,44 +1886,57 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         return !string.IsNullOrEmpty(sessionId) && FindUserChild(sessionId)?.Withdraw(interjection) == true;
     }
 
-    // --- compaction (feature B) ---
+    // --- compaction ---
     /// <summary>
-    /// Manual compaction of the root context (<c>/compact [focus]</c>, the context gauge): ignores the threshold and the
-    /// automatic-compaction switch, keeps the newest keepRecent tokens verbatim, passes <paramref name="instructions"/> to
-    /// the summarizer as additional focus and re-enables automatic compaction. Returns null when nothing was compacted.
-    /// Throws <see cref="InvalidOperationException"/> while a turn runs (the caller offers it only when the session is
-    /// idle) and <see cref="CompactionFailedException"/> when no usable summary came back.
+    /// Manual compaction of the root context (<c>/compact</c>, the context gauge): ignores the ceiling and the
+    /// automatic-compaction switch and summarizes the stored context into a checkpoint. Returns null when nothing was
+    /// compacted. Waits while a turn or another compaction holds the root; throws <see cref="ObjectDisposedException"/>
+    /// when the runtime is disposed and <see cref="CompactionFailedException"/> when no usable summary came back.
     /// </summary>
-    public async Task<CompactionResult?> CompactNowAsync(Action<AgentEvent> sink, string? instructions, CancellationToken ct)
+    public async Task<CompactionResult?> CompactNowAsync(Action<AgentEvent> sink, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(sink);
         var (agentHost, agent) = await Task.Run(() => ResolveAsync(), ct).ConfigureAwait(false);
-        lock (gate)
-        {
-            if (activeRoot is not null)
-            {
-                throw new InvalidOperationException("A turn is running.");
-            }
-
-            activeRoot = agent;
-        }
+        await AcquireActiveRootAsync(agent, ct).ConfigureAwait(false);
 
         try
         {
-            return await Task.Run(() => agentHost.CompactAsync(agent, new ForwardingSink(sink), instructions, ct), CancellationToken.None)
+            return await Task.Run(() => agentHost.CompactAsync(agent, new ForwardingSink(sink), ct), CancellationToken.None)
                 .ConfigureAwait(false);
         }
         finally
         {
-            lock (gate)
-            {
-                if (ReferenceEquals(activeRoot, agent))
-                {
-                    activeRoot = null;
-                }
-            }
+            ReleaseActiveRoot(agent);
         }
     }
+    /// <summary>
+    /// Manual compaction of a user-driven child session: summarizes that child's stored context instead of the root's.
+    /// The caller serializes it with the child's turns; throws <see cref="ObjectDisposedException"/> when the runtime is
+    /// disposed and <see cref="CompactionFailedException"/> when no usable summary came back.
+    /// </summary>
+    internal async Task<CompactionResult?> CompactUserChildAsync(
+        AgentInstance child,
+        Action<AgentEvent> sink,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        ArgumentNullException.ThrowIfNull(sink);
+        // Counted before the host is resolved, like every operation outside a root turn, so a prompt reload cannot swap
+        // the host under a compaction in flight.
+        Interlocked.Increment(ref outsideChildren);
+        try
+        {
+            using var scope = ForgeLog.Scope(child.SessionId);
+            var agentHost = await ResolveHostAsync(ct).ConfigureAwait(false);
+            return await Task.Run(() => agentHost.CompactAsync(child, new ForwardingSink(sink), ct), CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref outsideChildren);
+        }
+    }
+
     // --- end compaction ---
 
     /// <summary>Whether interjections wait to be taken (a busy reason of the handover check); does not take them.</summary>
@@ -2461,6 +2556,13 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         return null;
     }
 
+    /// <summary>The provider's explicit cache lifetime, or null when it is unknown/auto (OpenCode's absent cache.ttl).</summary>
+    private string? CompactionCacheTtl(ModelSettings model)
+    {
+        var ttl = services.PromptCacheTtl?.Invoke(model.ProviderId);
+        return ttl is "5m" or "1h" ? ttl : null;
+    }
+
     /// <summary>
     /// Hands the current <c>compaction</c> settings to the host when they differ from what it last got; the window and
     /// max-output resolvers stay the catalog's. Caller holds <see cref="gate"/>.
@@ -2473,20 +2575,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             return;
         }
 
-        target.SetCompactionPolicy(settings.ToPolicy(services.ContextWindow, services.MaxOutputTokens, services.WireMaxOutputTokens));
+        target.SetCompactionPolicy(
+            settings.ToPolicy(services.ContextWindow, services.MaxOutputTokens, CompactionCacheTtl, services.SummaryModel, services.ContextLimit));
         appliedCompaction = settings;
-    }
-
-    /// <summary>A settings save reaches a built host at once, so even a running turn uses it from its next request.</summary>
-    private void OnCompactionChanged(object? sender, EventArgs e)
-    {
-        lock (gate)
-        {
-            if (!disposed && host is { } current)
-            {
-                ApplyCompaction(current);
-            }
-        }
     }
 
     /// <summary>Whether this session belongs to the General project. Decided once per host build; a lookup failure keeps the git tools.</summary>
@@ -2540,7 +2631,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         questionHandler?.Dispose();
         questionHandler = services.Approvals?.CreateQuestionHandler(Session, this, IsUnattendedTurn);
 
-        // One snapshot per build: the system slot, the agent kinds and the compaction prompt stay fixed for this host.
+        // One snapshot per build: the system slot and the agent kinds stay fixed for this host.
         var templates = services.PromptTemplates?.Resolve(Session.WorkspacePath)
             ?? PromptTemplateSet.BuiltIn(Prompts.AppPromptTexts.Registry);
         // No template text from the user means the built-in one; there is one built-in text now (it names Forge).
@@ -2639,7 +2730,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 // this turn's channel (which is completed as soon as the turn ends). The funnel registers the tree and delivers each
                 // event once to the tab that owns it.
                 SessionEvents = OnSessionOwnedEvent,
-                Templates = templates,
                 Agents = agentDefinitions,
                 SpawnModels = services.SpawnModels,
                 ModelFallback = services.ModelFallback,
@@ -2653,9 +2743,14 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                     MaxParallelSubAgents = subAgents.MaxParallel,
                     // The policy belongs to the provider this session is pointed at; "auto" is resolved per request afterwards.
                     CacheTtl = services.PromptCacheTtl?.Invoke(mainModel.ProviderId),
-                    // compaction (feature B): thresholds relative to each model's effective window. Later saves reach
-                    // this host through ApplyCompaction.
-                    Compaction = compaction.ToPolicy(services.ContextWindow, services.MaxOutputTokens, services.WireMaxOutputTokens),
+                    // Compaction follows OpenCode's settings: auto/background, keep.tokens and buffer relative to each
+                    // model's window. A settings.json edit refreshes into this host's policy at the next turn.
+                    Compaction = compaction.ToPolicy(
+                        services.ContextWindow,
+                        services.MaxOutputTokens,
+                        CompactionCacheTtl,
+                        services.SummaryModel,
+                        services.ContextLimit),
                     Budget = OutputBudget.Create(artifactLimits.Item1, artifactLimits.Item2),
                     SendToolImagesToModel = services.SendToolImages ?? (static () => true),
                     ModelInputs = services.ModelInputs,
@@ -3016,7 +3111,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
     /// <summary>
     /// The tools that come from outside Core: the extension host's plugin tools, the <c>run_code</c> proxy and, once the
-    /// approval wiring exists, the three extension tools, then the git tools. Recomputed on every registration change so a hot reload reaches
+    /// approval wiring exists, the extension tool, then the git tools. Recomputed on every registration change so a hot reload reaches
     /// the loop before its next model request.
     /// <para>
     /// The <c>run_code</c> proxy gets its own registry, collected in the same pass (wave W14): the extension host's plugin
@@ -3173,10 +3268,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
     /// <summary>
     /// The tools an agent holding <c>run_code</c> reaches only through scripts: every script candidate the visible-tool list
-    /// admits, except the direct surface (<see cref="CodeModeTools.IsAlwaysDirect"/>: the file and shell tools, the reads
-    /// that end the step in one call, <c>repo_map</c>, the code-intelligence tools and this session's spec tools) - a step of
-    /// its own is a direct call. Empty while scripts cannot run - the host starting, failed or absent, or run_code switched off - so the surface is
-    /// then exactly the direct one.
+    /// admits, except the direct surface (<see cref="CodeModeTools.IsAlwaysDirect"/>: the ordinary file and shell tools,
+    /// the reads that end the step in one call, <c>repo_map</c>, the code-intelligence tools and the direct spec tools
+    /// <c>spec_get</c>/<c>spec_edit</c>) - a step of its own is a direct call. Empty while scripts cannot run - the host
+    /// starting, failed or absent, or run_code switched off - so the surface is then exactly the direct one.
     /// </summary>
     private IReadOnlySet<string> ScriptOnlyNames(IReadOnlyList<ITool> candidates)
     {
@@ -3272,7 +3367,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     {
         var reserved = new HashSet<string>(SessionRules.Keys, StringComparer.Ordinal);
         reserved.UnionWith(ToolCatalog.CoreNames);
-        reserved.UnionWith([ExtensionToolNames.List, ExtensionToolNames.Stage, ExtensionToolNames.Manage]);
+        reserved.Add(ExtensionToolNames.Extension);
         AddNames(reserved, services.FileTools);
         reserved.Add(SkillTool.Name);
         reserved.Add(ModelsTool.Name);
@@ -3567,6 +3662,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         AgentHost? hostToRelease;
         AgentHost? builtToRelease;
         AcpChannel? acpToRelease;
+        TaskCompletionSource? released;
         // A spawned child outlives the turn that started it, so dropping the host is not enough to end it: it is asked to
         // stop here, before the store and the tool router this runtime shares are released under it.
         if (CloseBackgroundChildren("the session is closing") > 0)
@@ -3584,6 +3680,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             hostToRelease = host;
             host = null;
             root = null;
+            activeRoot = null;
+            released = rootReleased;
+            rootReleased = null;
             promptWatcher?.Dispose();
             promptWatcher = null;
             handler = approvalHandler;
@@ -3597,11 +3696,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             acpProviderId = null;
         }
 
-        if (services.CompactionChanges is { } changes)
-        {
-            changes.Changed -= OnCompactionChanged;
-        }
-
+        released?.TrySetResult();
         services.ToolRouter?.Unregister(SessionId, this);
         foreach (var alias in aliases)
         {
@@ -3640,7 +3735,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// <summary>
     /// Tool rules that need no approval card: the session checklist (the app's own state, not a workspace file) and the
     /// extension tools that only stage a draft or switch a plugin off - their real gate is the plugin approval card the
-    /// authoring service puts in front of the user. <c>extension_manage</c>'s delete operation keeps asking, through the tool's
+    /// authoring service puts in front of the user. <c>extension</c>'s delete action keeps asking, through the tool's
     /// own IToolCallConfirmation: that card is the deletion
     /// confirmation. Every other call goes through <see cref="DefaultApprovalPolicy"/>, which allows a read-only call and any
     /// write or execution that stays inside the workspace.
@@ -3721,8 +3816,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             // "session messaging": the delivery itself raises no approval card).
             [SessionReplies.ToolName] = ApprovalMode.Allow,
 
-            // No rule for extension_manage: the app allows it, and the tool raises the confirmation for its own delete operation
-            // through IToolCallConfirmation. A name-keyed Ask here would also put a card in front of `disable`.
+            // No separate rule for delete: the app allows the extension tool, and it raises the confirmation for its own delete
+            // action through IToolCallConfirmation. A name-keyed Ask here would also put a card in front of `disable` and `list`.
 
         };
         foreach (var name in ExtensionToolNames.AllowedWithoutAsking)

@@ -77,7 +77,17 @@ public sealed record AgentToolProgress(string AgentId, ToolCall Call, string Tai
 /// </summary>
 public sealed record AgentInnerToolFinished(string AgentId, ToolCall Call, InnerToolCall Inner) : AgentEvent(AgentId);
 public sealed record AgentApprovalDenied(string AgentId, ToolCall Call) : AgentEvent(AgentId);
-public sealed record AgentCompacted(string AgentId, int TokensBefore, int TokensAfter) : AgentEvent(AgentId);
+public sealed record AgentCompactionStarted(string AgentId, CompactionReason Reason) : AgentEvent(AgentId);
+public sealed record AgentCompactionDelta(string AgentId, string Text) : AgentEvent(AgentId);
+public sealed record AgentCompactionEnded(
+    string AgentId,
+    CompactionReason Reason,
+    string Text,
+    string? Model = null,
+    TokenUsage? Usage = null,
+    int TokensBefore = 0,
+    int TokensAfter = 0) : AgentEvent(AgentId);
+public sealed record AgentCompactionFailed(string AgentId, CompactionReason Reason, string Error) : AgentEvent(AgentId);
 /// <summary>Emitted by the parent when it spawns or resumes a child, before the child waits for a run slot.</summary>
 /// <param name="ProviderId">Which connected provider serves the child's model; null means the default one, the same
 /// resolution <c>ModelSettings.ProviderId</c> carries. The App's per-child readings price and match against it.</param>

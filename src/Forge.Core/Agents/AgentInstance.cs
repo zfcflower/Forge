@@ -150,10 +150,34 @@ public sealed class AgentInstance
         get => counters.Usage;
         internal set
         {
-            // One read of the pair, republished with the new half: a run moves these on its own thread, so a setter never reads
-            // the pair twice and never loses what the other half says.
+            while (true)
+            {
+                var read = counters;
+                if (ReferenceEquals(Interlocked.CompareExchange(ref counters, new Counters(value, read.Stream), read), read))
+                {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// <summary>Adds usage from the run thread or a background compaction task without losing a concurrent update.</summary>
+    internal void AddUsage(TokenUsage delta)
+    {
+        if (delta == TokenUsage.Empty)
+        {
+            return;
+        }
+
+        while (true)
+        {
             var read = counters;
-            counters = new Counters(value, read.Stream);
+            if (ReferenceEquals(
+                    Interlocked.CompareExchange(ref counters, new Counters(read.Usage + delta, read.Stream), read),
+                    read))
+            {
+                return;
+            }
         }
     }
 
@@ -176,8 +200,14 @@ public sealed class AgentInstance
         get => counters.Stream;
         internal set
         {
-            var read = counters;
-            counters = new Counters(read.Usage, value);
+            while (true)
+            {
+                var read = counters;
+                if (ReferenceEquals(Interlocked.CompareExchange(ref counters, new Counters(read.Usage, value), read), read))
+                {
+                    return;
+                }
+            }
         }
     }
 
@@ -194,9 +224,6 @@ public sealed class AgentInstance
 
     /// <summary>Prompt-cache bookkeeping of this instance (routing key, last fingerprint, first-request report); loop-owned.</summary>
     internal PromptCacheState CacheState { get; } = new();
-
-    /// <summary>Usage and hysteresis bookkeeping for automatic compaction; loop-owned.</summary>
-    internal CompactionState Compaction { get; } = new();
 
     /// <summary>Control state of the run driving this instance right now; null for a root agent or a finished sub-agent.</summary>
     internal SubAgentRun? Control { get; set; }
@@ -384,13 +411,14 @@ public sealed class AgentInstance
     /// </summary>
     internal bool IsAcquired => Volatile.Read(ref running) != 0;
 
-    internal void Add(ChatMessage message, long seq)
+    internal void Add(ChatMessage message, long seq, TokenUsage? usage = null, string? modelKey = null)
     {
         // Guarded: a delivery can append to an idle instance while a spawn reads its history to judge reuse, and the two
         // must not see each other's half-written list.
         lock (historyGate)
         {
             history.Add(new AgentMessage(message, seq));
+            CompactionState?.Add(seq, message, usage, DateTimeOffset.UtcNow, modelKey);
         }
     }
 
@@ -415,6 +443,12 @@ public sealed class AgentInstance
 
     /// <summary>Bumped whenever the history is replaced rather than appended to, so recorded positions stop matching.</summary>
     internal int HistoryVersion { get; private set; }
+
+    /// <summary>The loaded active transcript entries when this instance is driven by a compaction-aware loop; null until loaded.</summary>
+    internal SessionCompactionState? CompactionState { get; set; }
+
+    /// <summary>Whether this instance already settled any compaction row a previous process left running.</summary>
+    internal bool CompactionsSettled { get; set; }
 
     private const int TrimBufferThreshold = 16 * 1024;
 
@@ -506,82 +540,19 @@ public sealed class AgentInstance
         }
     }
 
-    internal void ReplaceHistory(IEnumerable<AgentMessage> messages)
+    internal void ReplaceHistory(IEnumerable<AgentMessage> messages, SessionCompactionState? compaction = null)
     {
         lock (historyGate)
         {
             history.Clear();
             history.AddRange(messages);
+            CompactionState = compaction;
             HistoryVersion++;
         }
     }
 
     /// <summary>One instance's cumulative counters, replaced as a whole: an instance's usage and streaming time never mix two requests.</summary>
     private sealed record Counters(TokenUsage Usage, TimeSpan Stream);
-}
-
-/// <summary>
-/// Per-instance compaction bookkeeping, touched only by the run that holds the instance (or a manual compaction, which
-/// the host runs only while no turn does).
-/// </summary>
-internal sealed class CompactionState
-{
-    /// <summary>Model the recorded usage belongs to (provider and model id); null when nothing was recorded.</summary>
-    public string? ModelKey { get; set; }
-
-    /// <summary>Real prompt size of the last request (input tokens, which include cached ones), 0 when unknown.</summary>
-    public int LastPromptTokens { get; set; }
-
-    /// <summary>How many messages the history held when that request was built.</summary>
-    public int MessagesAtRequest { get; set; }
-
-    /// <summary><see cref="AgentInstance.HistoryVersion"/> at that request.</summary>
-    public int HistoryVersionAtRequest { get; set; }
-
-    /// <summary>Own-content estimate after the last fruitless attempt; automatic attempts wait for growth past it.</summary>
-    public int? FruitlessBaseline { get; set; }
-
-    public int FruitlessAttempts { get; set; }
-
-    /// <summary>True once automatic compaction gave up, until a manual compaction, another model, or a context reduction that brings the instance back under the line.</summary>
-    public bool Stalled { get; set; }
-
-    /// <summary>Why <see cref="Stalled"/> is set. Only <see cref="CompactionStallReason.Irreducible"/> can lift by itself (a higher line or a smaller tool set).</summary>
-    public CompactionStallReason StallReason { get; set; }
-
-    /// <summary>The line <see cref="CompactionStallReason.Irreducible"/> was declared against.</summary>
-    public int IrreducibleLine { get; set; }
-
-    /// <summary>The tool-definition tokens at that moment; a smaller set is a reason to look again.</summary>
-    public int IrreducibleToolTokens { get; set; }
-
-    /// <summary>Published tool-set version <see cref="ToolTokens"/> was counted for; -1 before the first count.</summary>
-    public int ToolTokensVersion { get; set; } = -1;
-
-    /// <summary>Estimated tokens of the tool definitions this instance is offered at <see cref="ToolTokensVersion"/>.</summary>
-    public int ToolTokens { get; set; }
-
-    /// <summary>
-    /// The window a provider's refusal stated for one model (provider and model id), in the units this instance measures its
-    /// context in; null until a refusal says. It only ever narrows the catalog's window, never widens it.
-    /// </summary>
-    public (string Model, int Tokens)? RefusedWindow { get; set; }
-
-    public void ResetHysteresis()
-    {
-        FruitlessBaseline = null;
-        FruitlessAttempts = 0;
-        Stalled = false;
-        StallReason = CompactionStallReason.Ineffective;
-        IrreducibleLine = 0;
-        IrreducibleToolTokens = 0;
-    }
-
-    public void ForgetUsage()
-    {
-        LastPromptTokens = 0;
-        MessagesAtRequest = 0;
-    }
 }
 
 /// <summary>Per-instance prompt-cache state, touched only by the run that holds the instance.</summary>

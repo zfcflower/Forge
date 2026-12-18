@@ -185,6 +185,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     private readonly SessionInstrumentSources instruments;
     private readonly DispatcherTimer clock;
     private readonly DispatcherTimer layoutSaveTimer;
+    private int memoryCheckTick;
     private readonly TerminalWorkbench terminals;
     private readonly QuestionWorkbench? questionPanels;
 
@@ -557,6 +558,10 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
                 SyncProblemsWorkspace();
                 terminals.OnActiveSessionChanged(activeSession?.SessionId, activeSession?.WorkDir);
                 questionPanels?.OnActiveSessionChanged(activeSession?.SessionId);
+                if (MemoryGovernor.LevelFor(GC.GetGCMemoryInfo().TotalCommittedBytes) != MemoryPressureLevel.Normal)
+                {
+                    RelieveMemoryPressure();
+                }
             }
         }
     }
@@ -588,6 +593,56 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
                 yield return floated;
             }
         }
+    }
+
+    /// <summary>
+    /// Called when the window loses focus, before the heap settle's compaction is scheduled: drops the idle caches and
+    /// histories first so the compacting collection runs on the smaller live set.
+    /// </summary>
+    internal void RelieveMemoryOnDeactivation()
+    {
+        if (MemoryGovernor.LevelFor(GC.GetGCMemoryInfo().TotalCommittedBytes) != MemoryPressureLevel.Normal)
+        {
+            RelieveMemoryPressure();
+        }
+    }
+
+    /// <summary>
+    /// Under memory pressure, drops the replayed history of read-only session tabs that are not on screen and the idle
+    /// reusable sub-agent histories of every open session runtime. Session messages stay in the store; the next activation
+    /// or spawn rebuilds from it (SessionWorkspaceViewModel.UnloadHistoryForReuse, AgentHost.TrimIdleSubAgents). Live tabs
+    /// are never cleared: they append to the transcript and own the conversation in memory.
+    /// </summary>
+    private void RelieveMemoryPressure()
+    {
+        var onScreen = SessionsOnScreen().ToHashSet();
+        foreach (var session in sessions.Values)
+        {
+            if (!onScreen.Contains(session) && session.IsReadOnlyView)
+            {
+                session.UnloadHistoryForReuse();
+            }
+        }
+
+        // Core keeps finished sub-agent histories for reuse; under pressure they are the first large idle retention to go.
+        // The dictionaries overlap (an agent session's view is in both), so trim each view once.
+        var views = new HashSet<SessionWorkspaceViewModel>(sessions.Values);
+        foreach (var view in agentViews.Keys)
+        {
+            views.Add(view);
+        }
+
+        foreach (var view in agentViewsClosing)
+        {
+            views.Add(view);
+        }
+
+        foreach (var session in views)
+        {
+            session.TrimIdleSubAgents();
+        }
+
+        composition.Host?.RequestMemoryRelief();
     }
 
     public string ActiveSessionTitle => activeSession?.Title ?? ShellStrings.ShellNoOpenSession;
@@ -2508,6 +2563,11 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         GitSync.NotifyTurnCompleted(session.SessionId);
         Todos.NotifyTurnCompleted(session.SessionId);
         HeapReadout.Row("turn-completed");
+        if (MemoryGovernor.LevelFor(GC.GetGCMemoryInfo().TotalCommittedBytes) != MemoryPressureLevel.Normal)
+        {
+            RelieveMemoryPressure();
+        }
+
         HeapSettle.OnQuietMoment("turn-completed");
         _ = RefreshAfterTurnAsync(session);
     }
@@ -3241,9 +3301,23 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             // window closes, and its report moves to the finished menu. Core still holds the instance, so the scheduler may
             // hand it the next task of the same kind - that pulls it back out of the menu and re-docks the tab.
             // Remove() consumes the marker of a bookkeeping close; a read-only tab is already retired.
-            if (!prunedSubAgentTabs.Remove(agent) && !agent.IsReadOnly && sessions.TryGetValue(agent.SessionId, out var owner))
+            var pruned = prunedSubAgentTabs.Remove(agent);
+            if (!pruned && !agent.IsReadOnly && sessions.TryGetValue(agent.SessionId, out var owner))
             {
                 owner.RetireSubAgent(agent);
+            }
+            else if (agent.IsReadOnly)
+            {
+                // A history tab that was opened from the finished menu is closed: its replayed transcript goes unless the
+                // scheduler may still resume this child (a resumed run must continue the same transcript and round counter).
+                if (sessions.TryGetValue(agent.SessionId, out var historyOwner))
+                {
+                    historyOwner.OnReadOnlySubAgentTabClosed(agent);
+                }
+                else
+                {
+                    agent.UnloadTranscript();
+                }
             }
         }
 
@@ -4010,6 +4084,18 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
         }
 
         TickAutomationBanners();
+
+        // A long turn can raise the heap before any quiet moment arrives (turn end, window deactivation); checking the
+        // pressure every five seconds lets rebuildable caches and inactive read-only histories go while it runs.
+        if (++memoryCheckTick % 5 == 0)
+        {
+            var level = MemoryGovernor.LevelFor(GC.GetGCMemoryInfo().TotalCommittedBytes);
+            MemoryGovernor.ReclaimRebuildableCaches(level);
+            if (level != MemoryPressureLevel.Normal)
+            {
+                RelieveMemoryPressure();
+            }
+        }
     }
 
     private void OnHostStatusChanged(HostStatus status, LocText? detail) =>

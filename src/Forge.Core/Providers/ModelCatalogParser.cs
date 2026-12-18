@@ -151,6 +151,7 @@ public static class ModelCatalogParser
     {
         int? context = null;
         int? maxOutput = null;
+        int? input = null;
         ModelPricing? pricing = null;
         ModelInputs? inputs = null;
         bool? reasoning = null;
@@ -167,7 +168,7 @@ public static class ModelCatalogParser
             switch (name)
             {
                 case 1:
-                    (context, maxOutput) = ReadLimit(ref reader);
+                    (context, maxOutput, input) = ReadLimit(ref reader);
                     break;
                 case 2:
                     pricing = ReadPricing(ref reader);
@@ -187,7 +188,7 @@ public static class ModelCatalogParser
             }
         }
 
-        if (context is null && maxOutput is null && pricing is null && inputs is null && reasoning is null)
+        if (context is null && maxOutput is null && input is null && pricing is null && inputs is null && reasoning is null)
         {
             return null;
         }
@@ -198,39 +199,45 @@ public static class ModelCatalogParser
             true => effortSteps,
             null => null,
         };
-        return new ModelCatalogModel(context, maxOutput, pricing, inputs, steps) { Reasoning = reasoning };
+        return new ModelCatalogModel(context, maxOutput, pricing, inputs, steps, input) { Reasoning = reasoning };
     }
 
-    private static (int? Context, int? Output) ReadLimit(ref Utf8JsonReader reader)
+    private static (int? Context, int? Output, int? Input) ReadLimit(ref Utf8JsonReader reader)
     {
         if (reader.TokenType != JsonTokenType.StartObject)
         {
             reader.Skip();
-            return (null, null);
+            return (null, null, null);
         }
 
         int? context = null;
         int? output = null;
+        int? input = null;
         while (CatalogReader.NextProperty(ref reader))
         {
-            var isContext = reader.ValueTextEquals("context");
-            var isOutput = reader.ValueTextEquals("output");
+            var name = reader.ValueTextEquals("context") ? 1
+                : reader.ValueTextEquals("output") ? 2
+                : reader.ValueTextEquals("input") ? 3
+                : 0;
             CatalogReader.Value(ref reader);
-            if (isContext)
+            switch (name)
             {
-                context = CatalogReader.Positive(ref reader);
-            }
-            else if (isOutput)
-            {
-                output = CatalogReader.Positive(ref reader);
-            }
-            else
-            {
-                reader.Skip();
+                case 1:
+                    context = CatalogReader.Positive(ref reader);
+                    break;
+                case 2:
+                    output = CatalogReader.Positive(ref reader);
+                    break;
+                case 3:
+                    input = CatalogReader.Positive(ref reader);
+                    break;
+                default:
+                    reader.Skip();
+                    break;
             }
         }
 
-        return (context, output);
+        return (context, output, input);
     }
 
     /// <summary>

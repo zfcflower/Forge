@@ -449,6 +449,14 @@ public sealed partial class ExtensionHostClient : IExtensionContributionClient, 
             .ConfigureAwait(false);
     }
 
+    /// <summary>Asks the host to release idle pre-warmed script executors under memory pressure.</summary>
+    public async Task RelieveMemoryAsync(CancellationToken ct)
+    {
+        var active = RequireRunning();
+        await SendAsync(active, Sdk.ExtensionProtocol.HostRelieveMemory, IpcEmpty.Instance, RequestBudget, ct)
+            .ConfigureAwait(false);
+    }
+
     public async Task ApprovePluginAsync(
         string pluginId, string version, string sourceHash, string dependencyHash, string sdkVersion, CancellationToken ct)
     {

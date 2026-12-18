@@ -800,6 +800,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
 
     private static StopReason MapStopReason(string? status, string? incompleteReason, List<ContentBlock> blocks) => status switch
     {
+        "incomplete" when incompleteReason == "content_filter" => StopReason.ContentFilter,
         "incomplete" => incompleteReason == "max_output_tokens" ? StopReason.MaxTokens : StopReason.Other,
         "failed" or "cancelled" => StopReason.Other,
         null => HasToolCalls(blocks) ? StopReason.ToolUse : StopReason.Other,

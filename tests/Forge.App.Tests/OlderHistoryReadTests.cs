@@ -220,8 +220,8 @@ public sealed class OlderHistoryReadTests : IDisposable
         public Task<IReadOnlyList<SessionInfo>> ListSessionsAsync(string? workspacePath, CancellationToken ct) =>
             inner.ListSessionsAsync(workspacePath, ct);
 
-        public Task<long> AppendAsync(string sessionId, ChatMessage message, TokenUsage? usage, CancellationToken ct) =>
-            inner.AppendAsync(sessionId, message, usage, ct);
+        public Task<long> AppendAsync(string sessionId, ChatMessage message, TokenUsage? usage, CancellationToken ct, string? modelKey = null) =>
+            inner.AppendAsync(sessionId, message, usage, ct, modelKey);
 
         public IAsyncEnumerable<StoredMessage> ReadAsync(string sessionId, long fromSeq, long? toSeq, CancellationToken ct) =>
             inner.ReadAsync(sessionId, fromSeq, toSeq, ct);
@@ -237,12 +237,13 @@ public sealed class OlderHistoryReadTests : IDisposable
                 ? throw new IOException("the session store is wedged")
                 : inner.ReadTailAsync(sessionId, beforeSeq, maxMessages, turnsAboveBeforeSeq, ct);
 
-        public Task PutSummaryAsync(SummaryRecord summary, CancellationToken ct) => inner.PutSummaryAsync(summary, ct);
+        public Task<long> AppendCompactionAsync(string sessionId, CompactionRecord record, CancellationToken ct) =>
+            inner.AppendCompactionAsync(sessionId, record, ct);
 
-        public Task<IReadOnlyList<SummaryRecord>> GetSummariesAsync(string sessionId, CancellationToken ct) =>
-            inner.GetSummariesAsync(sessionId, ct);
+        public Task UpdateCompactionAsync(CompactionRecord record, CancellationToken ct) => inner.UpdateCompactionAsync(record, ct);
 
-        public Task<IReadOnlyList<SearchHit>> SearchAsync(string sessionId, string query, int limit, CancellationToken ct) =>
-            inner.SearchAsync(sessionId, query, limit, ct);
+        public Task<IReadOnlyList<CompactionRecord>> GetCompactionsAsync(string sessionId, CancellationToken ct) =>
+            inner.GetCompactionsAsync(sessionId, ct);
+
     }
 }

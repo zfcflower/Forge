@@ -248,7 +248,7 @@
                         BorderThickness="1"
                         BorderBrush="{DynamicResource BorderBrush}"
                         Background="{DynamicResource SurfaceSubtleBrush}">
-                  <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                  <views:ThumbnailImageView Stretch="UniformToFill" />
                 </Border>
               </Button>
             </DataTemplate>

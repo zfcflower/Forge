@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.Services;
@@ -78,26 +78,6 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     private int retrievedArtifacts;
     private long spilledCharacters;
 
-    /// <summary>Cumulative context reclaimed by receipts, and where it came from — the per-tool split the usage row shows.</summary>
-    private int reductionReleased;
-    private int reductionRead;
-    private int reductionBash;
-    private int reductionImage;
-    private int reductionOther;
-    private int reductionDropped;
-
-    /// <summary>How many reduction passes ended under the trigger line on their own, and how many needed the summarizer.</summary>
-    private int reductionsStopped;
-    private int reductionsFellShort;
-
-    /// <summary>True between a reduction and the measurement that follows it: that measurement decides which side it counts on.</summary>
-    private bool reductionPending;
-
-    /// <summary>
-    /// The line the model reads about its own budget, rebuilt whenever the measurement changes and read from the agent
-    /// loop's thread, so it is an immutable string swapped as a whole rather than three fields read one by one.
-    /// </summary>
-    private volatile string? budgetLine;
     private ContextLevel contextLevel;
     private bool disposed;
 
@@ -173,7 +153,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     /// <summary>True once the root agent reported its context size (<see cref="NoteContext"/>) since the strip was created.</summary>
     public bool HasContextMeasure => contextTokens is not null;
 
-    /// <summary>True when the context size <em>and</em> the model's usable budget U are both known: the gauge then shows a percentage.</summary>
+    /// <summary>True when the context size <em>and</em> the model's input window W are both known: the gauge then shows a percentage.</summary>
     public bool HasContextWindow => contextTokens is not null && usableTokens is > 0;
 
     /// <summary>C / U in percent (0-100, rounded); 0 while either is unknown.</summary>
@@ -468,8 +448,8 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         }
     }
 
-    /// <summary>The gauge's own hover line: the numbers behind it and the trigger line. What a click does belongs to
-    /// the host (see InstrumentsStrings' compact/auto hints), not to the reading.</summary>
+    /// <summary>The gauge's own hover line: the numbers behind it and the automatic-compaction ceiling. What a click does
+    /// belongs to the host (see InstrumentsStrings' compact/auto hints), not to the reading.</summary>
     public string ContextTooltip
     {
         get
@@ -581,9 +561,9 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>
-    /// The root agent's context after a model request or a compaction (Core's <c>AgentContextMeasured</c>): C, the usable
-    /// budget U of its model and the trigger line, the last two null when the window is unknown. A sub-agent's report is
-    /// ignored — it has its own model and its own window.
+    /// The root agent's context after a model request or a compaction (Core's <c>AgentContextMeasured</c>): C, its
+    /// model's input window and the compaction ceiling, the last two null when the window is unknown. A sub-agent's report
+    /// is ignored: it has its own model and its own window.
     /// </summary>
     public void NoteContext(string agentId, int contextTokens, int? usableTokens, int? triggerTokens)
     {
@@ -594,47 +574,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
 
         this.usableTokens = usableTokens is > 0 ? usableTokens : null;
         this.triggerTokens = this.usableTokens is null ? null : triggerTokens;
-        if (reductionPending)
-        {
-            // The measurement right after a reduction settles which side it counts on, against the very line the loop
-            // judged it by — the trigger line at a turn's first request, the emergency line inside a running turn —
-            // not against whatever line the previous measurement carried.
-            reductionPending = false;
-            if (triggerTokens is { } line && contextTokens < line)
-            {
-                reductionsStopped++;
-            }
-            else
-            {
-                reductionsFellShort++;
-            }
-
-            RaiseUsageSummary();
-        }
-
         SetContext(contextTokens);
-    }
-
-    /// <summary>
-    /// The zero-cost rung reclaimed context: old tool results became receipts. The tokens come from the loop's own
-    /// before/after measurement; the per-tool split is the loop's estimate of what the dropped text was worth. The pass
-    /// is counted as enough or not when the measurement that follows it arrives (<see cref="NoteContext"/>).
-    /// </summary>
-    public void NoteReduction(string agentId, int tokensBefore, int tokensAfter, int dropped, int read, int bash, int image, int other)
-    {
-        if (!OwnsAgent(agentId))
-        {
-            return;
-        }
-
-        reductionReleased += Math.Max(0, tokensBefore - tokensAfter);
-        reductionRead += read;
-        reductionBash += bash;
-        reductionImage += image;
-        reductionOther += other;
-        reductionDropped += dropped;
-        reductionPending = true;
-        RaiseUsageSummary();
     }
 
     /// <summary>
@@ -643,40 +583,11 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     /// </summary>
     public void NoteCompacted(int contextTokens) => SetContext(contextTokens);
 
-    /// <summary>
-    /// The root agent's budget as one line for the model: C against U and the trigger line, or C alone when the window is
-    /// unknown. Null before the first request of the session. Deliberately English and fixed in shape: it is model input,
-    /// not UI text, and it is appended to every request as a trailing dynamic suffix.
-    /// </summary>
-    public string? ContextBudgetLine => budgetLine;
-
-    private string? BuildBudgetLine()
-    {
-        if (contextTokens is not > 0)
-        {
-            return null;
-        }
-
-        return usableTokens is > 0 && triggerTokens is > 0
-            ? string.Concat(
-                "Context ",
-                Scale(contextTokens.Value),
-                "/",
-                Scale(usableTokens.Value),
-                " (",
-                PercentText(),
-                "%); auto-compaction at ",
-                Scale(triggerTokens.Value),
-                ".")
-            : string.Concat("Context ", Scale(contextTokens.Value), " tokens; window unknown.");
-    }
-
     private void SetContext(int value)
     {
         contextTokens = Math.Max(0, value);
         contextLevel = LevelOf(contextTokens.Value, usableTokens, triggerTokens);
         ContextSegments = BuildSegments(ContextRatio ?? 0);
-        budgetLine = BuildBudgetLine();
         OnPropertyChanged(nameof(HasContextMeasure));
         OnPropertyChanged(nameof(HasContextWindow));
         OnPropertyChanged(nameof(ContextPercent));
@@ -689,8 +600,8 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>
-    /// Over at or past the trigger line; warning from 10 percentage points of U below it; normal otherwise, and always normal
-    /// when the budget or the line is unknown (nothing to measure against).
+    /// Over at or past the compaction ceiling; warning from <see cref="WarningMarginPercent"/> percentage points of the
+    /// window below it; normal otherwise, and always normal when the window or the ceiling is unknown.
     /// </summary>
     internal static ContextLevel LevelOf(int contextTokens, int? usableTokens, int? triggerTokens)
     {
@@ -709,7 +620,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
             : ContextLevel.Normal;
     }
 
-    /// <summary>How far below the trigger line, in percentage points of U, the gauge starts to warn.</summary>
+    /// <summary>How far below the ceiling, in percentage points of the window, the gauge starts to warn.</summary>
     internal const int WarningMarginPercent = 10;
 
     private bool OwnsAgent(string id) => string.Equals(id, agentId, StringComparison.Ordinal);
@@ -768,8 +679,6 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         // What the context paid for tool output: the spill count is the only figure that says whether a per-turn output budget
         // is a real problem or a hypothetical one, and the read-back count says whether the model can recover what was moved.
         new(UsageStrings.UsageSummaryToolOutput, ToolOutputText),
-        new(UsageStrings.ReductionLabel, UsageReductionText),
-        new(UsageStrings.ReductionRatioLabel, UsageReductionRatioText),
     ];
 
     public string UsageSummaryTitle => UsageStrings.UsageSummaryTitle;
@@ -804,50 +713,6 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     /// <summary>The session's spend at the selected model's prices; "—" while the model has no price.</summary>
     public string UsageCostText =>
         SessionUsageMath.Cost(usage, Metadata.Pricing) is { } cost ? Price(cost) : UsageStrings.UsageSummaryUnknown;
-
-    /// <summary>
-    /// "12.4k（read 9.6k · bash 1.2k · 图片 1.6k）· 7 条": everything the receipts reclaimed this session, split by the
-    /// tool that produced it — only the non-zero kinds appear; "—" before the first reduction.
-    /// </summary>
-    public string UsageReductionText
-    {
-        get
-        {
-            if (reductionReleased <= 0)
-            {
-                return UsageStrings.UsageSummaryUnknown;
-            }
-
-            var parts = new List<string>(4);
-            if (reductionRead > 0)
-            {
-                parts.Add(string.Concat("read ", Scale(reductionRead)));
-            }
-
-            if (reductionBash > 0)
-            {
-                parts.Add(string.Concat("bash ", Scale(reductionBash)));
-            }
-
-            if (reductionImage > 0)
-            {
-                parts.Add(UsageStrings.ReductionImageText(Scale(reductionImage)));
-            }
-
-            if (reductionOther > 0)
-            {
-                parts.Add(UsageStrings.ReductionOtherText(Scale(reductionOther)));
-            }
-
-            return UsageStrings.ReductionCountText(Scale(reductionReleased), string.Join(" · ", parts), reductionDropped);
-        }
-    }
-
-    /// <summary>"8 / 2": the reduction passes that ended under the trigger line on their own, and the ones that still needed
-    /// the summarizer; "—" before the first reduction.</summary>
-    public string UsageReductionRatioText => reductionsStopped + reductionsFellShort == 0
-        ? UsageStrings.UsageSummaryUnknown
-        : string.Concat(reductionsStopped.ToString(CultureInfo.InvariantCulture), " / ", reductionsFellShort.ToString(CultureInfo.InvariantCulture));
 
     /// <summary>
     /// "5 已记录 · 2 本次": the turns of the stored history (checkpoints) and the turns this window watched complete, or the

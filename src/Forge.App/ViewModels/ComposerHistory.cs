@@ -130,6 +130,18 @@ internal sealed class ComposerHistoryViewModel : NotifyingObject
         return string.Join("\n\n", reply);
     }
 
+    /// <summary>
+    /// Drops the built list after the flyout closes: every entry carries the user's words and the flattened answer, a
+    /// second copy of the transcript that is rebuilt on the next open in <see cref="Refresh"/> anyway.
+    /// </summary>
+    internal void Clear()
+    {
+        all.Clear();
+        Entries.Clear();
+        OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(HasNoMatch));
+    }
+
     private void Apply()
     {
         Entries.Clear();

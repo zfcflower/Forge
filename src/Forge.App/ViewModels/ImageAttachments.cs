@@ -240,6 +240,8 @@ internal abstract class ImageThumbnailViewModel : ObservableObject
     private Bitmap? thumbnail;
     private bool loading;
     private bool released;
+    private bool suspended;
+    private int attachedViews;
 
     /// <summary>
     /// <paramref name="maxLongEdge"/> bounds the long edge of the lazily decoded preview; 0 keeps the codec's own
@@ -280,6 +282,7 @@ internal abstract class ImageThumbnailViewModel : ObservableObject
             if (thumbnail is null && !loading && !released)
             {
                 loading = true;
+                suspended = false;
                 Decoding = LoadAsync();
             }
 
@@ -289,6 +292,39 @@ internal abstract class ImageThumbnailViewModel : ObservableObject
 
     /// <summary>The decode the getter started, so a caller that must wait for it (a test, a diagnostics probe) can await it.</summary>
     internal Task? Decoding { get; private set; }
+
+    /// <summary>One thumbnail control attached to this row: the decoded bitmap is kept while at least one is showing it.</summary>
+    internal void AttachView()
+    {
+        attachedViews++;
+        suspended = false;
+    }
+
+    /// <summary>
+    /// The last thumbnail control left the visual tree (virtualized row, closed drawer, inactive tab): dispose the decoded
+    /// bitmap so off-screen rows do not keep pixels alive. The block keeps the encoded data, so attaching again decodes it
+    /// lazily. A final <see cref="Release"/> still disposes for good.
+    /// </summary>
+    internal void DetachView()
+    {
+        if (attachedViews > 0)
+        {
+            attachedViews--;
+        }
+
+        if (attachedViews > 0 || released)
+        {
+            return;
+        }
+
+        suspended = true;
+        if (thumbnail is { } decoded)
+        {
+            thumbnail = null;
+            decoded.Dispose();
+            OnPropertyChanged(nameof(Thumbnail));
+        }
+    }
 
     /// <summary>
     /// Forgets the decoded preview and disposes its bitmap: the row is gone (a rebuilt transcript, a closed tab) and nothing
@@ -330,14 +366,15 @@ internal abstract class ImageThumbnailViewModel : ObservableObject
                 return null;
             }
         }).ConfigureAwait(true);
+        loading = false;
         if (decoded is null)
         {
             return;
         }
 
-        if (released)
+        if (released || (suspended && attachedViews == 0))
         {
-            // The row was released while the decode ran: nobody will show this bitmap.
+            // The row or its last view was released while the decode ran: nobody will show this bitmap.
             decoded.Dispose();
             return;
         }

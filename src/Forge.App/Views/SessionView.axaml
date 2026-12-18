@@ -239,7 +239,7 @@
                                         AutomationProperties.AutomationId="composer-queued-attachment-open"
                                         AutomationProperties.Name="{Binding [session.attachments.openImage], Source={x:Static loc:Loc.Instance}}">
                                   <Border Classes="queued-thumb">
-                                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                    <views:ThumbnailImageView Stretch="UniformToFill" />
                                   </Border>
                                 </Button>
                               </DataTemplate>
@@ -319,7 +319,7 @@
                                 AutomationProperties.AutomationId="composer-attachment-open"
                                 AutomationProperties.Name="{Binding [session.attachments.openImage], Source={x:Static loc:Loc.Instance}}">
                           <Border Classes="image-thumb" Width="56" Height="56">
-                            <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                            <views:ThumbnailImageView Stretch="UniformToFill" />
                           </Border>
                         </Button>
                         <Button Classes="icon composer-mini image-remove"
@@ -436,7 +436,7 @@
                           ToolTip.Tip="{Binding [session.history.name], Source={x:Static loc:Loc.Instance}}">
                     <wc:FluentIcon Data="{StaticResource IconChatHistory}" Width="14" Height="14" />
                     <Button.Flyout>
-                      <Flyout Placement="TopEdgeAlignedLeft" Opening="OnHistoryOpening">
+                      <Flyout Placement="TopEdgeAlignedLeft" Opening="OnHistoryOpening" Closed="OnHistoryClosed">
                         <Border Width="420" AutomationProperties.AutomationId="composer-history-panel">
                           <Grid RowDefinitions="Auto,Auto">
                             <TextBox Classes="menu-search"

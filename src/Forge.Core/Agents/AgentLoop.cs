@@ -20,8 +20,6 @@ public sealed record AgentLoopServices(
     ISessionStore? Store,
     ISessionCatalog? Sessions,
     IArtifactStore? Artifacts,
-    IContextCompactor Compactor,
-    ITokenCounter TokenCounter,
     AgentOptions Options,
     IReadOnlyList<string> SubAgentToolNames,
     Func<string, string?>? DynamicContext,
@@ -65,7 +63,7 @@ public sealed record FirstRequestCacheReport(
 /// as skipped and the instruction becomes the next user message; pending follow-ups keep a run alive
 /// where it would otherwise finish.
 /// </summary>
-public sealed class AgentLoop(AgentLoopServices services) : IDisposable
+public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
 {
     private static readonly string SkippedResult = HarnessMarkers.Reminder("skipped: the agent was redirected");
 
@@ -188,7 +186,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // The turn's wall clock starts once the slot is held — the same moment the App's running marker counts from — so
         // a queued child's wait for the slot never lands inside any turn's elapsed.
         var turnStartedAt = DateTimeOffset.UtcNow;
-        var meterStartedAt = services.Options.CacheTtlClock.GetUtcNow();
+        var elapsedStartedAt = services.Options.CacheTtlClock.GetUtcNow();
         var control = instance.Control;
         if (control is not null && control.Admit() is { Length: > 0 } queued)
         {
@@ -222,6 +220,17 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
             });
 
         await ResolveCacheStateAsync(instance, ct).ConfigureAwait(false);
+        if (!providerOwned)
+        {
+            await SettleStaleCompactionsAsync(instance, sink, ct).ConfigureAwait(false);
+            if (services.Store is not null)
+            {
+                await EnsureCompactionStateAsync(instance, ct).ConfigureAwait(false);
+            }
+
+            await TryResumeIdleCompactionAsync(instance, tools, sink, ct).ConfigureAwait(false);
+        }
+
         await PersistAsync(instance, input, null, ct).ConfigureAwait(false);
 
         // The run's own text memory, cleared here at the turn's start and fed on every delta: the display buffers are
@@ -247,19 +256,18 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         for (var turn = 0; ; turn++)
         {
             ct.ThrowIfCancellationRequested();
-            // The first request of a turn checks the trigger line, later ones the emergency line (or the provider refusing the
-            // request as too long). A provider-owned turn never compacts: the agent owns its context.
+            // OpenCode's automatic compaction check runs before each model request; a provider-owned turn never compacts:
+            // the agent owns its context.
             if (!providerOwned)
             {
-                await CompactIfNeededAsync(instance, tools, sink, urgent: turn > 0, ct).ConfigureAwait(false);
+                await PrepareCompactionBeforeRequestAsync(instance, tools, sink, ct).ConfigureAwait(false);
             }
 
             ChatMessage? assistant = null;
             var usage = TokenUsage.Empty;
             var streamElapsed = TimeSpan.Zero;
             var stop = StopReason.Other;
-            var messagesAtRequest = 0;
-            var versionAtRequest = 0;
+            var requestStartedMs = 0L;
             var overflowRetried = false;
             while (true)
             {
@@ -271,9 +279,8 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
                 var request = providerOwned
                     ? BuildProviderOwnedRequest(instance)
-                    : BuildRequest(instance, registry.Definitions, tools, step: turn + 1, meterStartedAt);
-                messagesAtRequest = instance.Messages.Count;
-                versionAtRequest = instance.HistoryVersion;
+                    : BuildRequest(instance, registry.Definitions);
+                requestStartedMs = services.Options.CacheTtlClock.GetUtcNow().ToUnixTimeMilliseconds();
                 instance.BeginText();
                 instance.BeginRunRequest();
                 var received = false;
@@ -393,10 +400,9 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 throw new ProviderException($"Provider '{provider.Id}' ended the stream without a completed message.", retryable: false);
             }
 
-            RecordPromptUsage(instance, usage, messagesAtRequest, versionAtRequest);
-            instance.Usage += usage;
-            // The turn's model-streaming time lands on the same instance-cumulative counter as the usage line above:
-            // a turn's own share is the difference against the turn-start snapshot, so the event below carries the
+            instance.AddUsage(usage);
+            // The turn's model-streaming time lands on the same instance-cumulative counter as the usage line above: a
+            // turn's own share is the difference against the turn-start snapshot, so the event below carries the
             // cumulative value just like it carries the cumulative usage.
             instance.StreamElapsed += streamElapsed;
             ReportFirstRequest(instance, provider, usage);
@@ -409,7 +415,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 sink.Emit(new AgentAssistantPersisted(instance.Id, lastSeq, CountThinkingBlocks(assistant)));
             }
 
-            ReportContext(instance, sink, ContextTokens(instance, tools.DefinitionTokens(instance.Compaction, services.TokenCounter)));
+            ReportContextAsync(instance, tools, sink, ct);
             await TouchAsync(instance, ct).ConfigureAwait(false);
 
             if (calls.Length == 0)
@@ -450,6 +456,15 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                     throw new ProviderException(
                         $"Provider '{provider.Id}' completed the turn with no text and no tool call, so nothing was produced.",
                         retryable: true);
+                }
+
+                if (!providerOwned)
+                {
+                    await PrecomputeAfterTurnAsync(
+                        instance,
+                        tools,
+                        requestStartedMs,
+                        ReportedCacheTtl(usage)).ConfigureAwait(false);
                 }
 
                 var finalText = instance.FinalizeFollowUpText(answerText);
@@ -514,7 +529,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
                 recentBatches.Dequeue();
             }
 
-            var elapsed = services.Options.CacheTtlClock.GetUtcNow() - meterStartedAt;
+            var elapsed = services.Options.CacheTtlClock.GetUtcNow() - elapsedStartedAt;
             if (elapsed < TimeSpan.Zero)
             {
                 elapsed = TimeSpan.Zero;
@@ -711,12 +726,15 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     private async ValueTask<ApprovalDecision> DecideAsync(ApprovalMode mode, ApprovalRequest request, CancellationToken ct) =>
         await IsApprovedAsync(mode, request, ct).ConfigureAwait(false) ? ApprovalDecision.Allow : ApprovalDecision.Deny;
 
+    /// <summary>The cache lifetime the provider reported writing, matching OpenCode's outcome cache signal.</summary>
+    private static string? ReportedCacheTtl(TokenUsage usage) =>
+        usage.CacheWrite1hTokens > 0 ? "1h"
+        : usage.CacheWriteTokens > 0 ? "5m"
+        : null;
+
     private ChatRequest BuildRequest(
         AgentInstance instance,
-        IReadOnlyList<ToolDefinition> definitions,
-        ToolSelection tools,
-        int step,
-        DateTimeOffset meterStartedAt)
+        IReadOnlyList<ToolDefinition> definitions)
     {
         // The context carrier and the turn note are added on top of the history as two pairs, so the capacity covers every
         // shape a request can take and no request grows the list behind its back.
@@ -732,7 +750,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // full price now and again as a cache write in the next request.
         var cacheThrough = messages.Count >= 1 ? messages.Count - 1 : (int?)null;
         var cacheTtl = ResolveCacheTtl(instance);
-        var dynamicText = DynamicText(instance, tools, step, meterStartedAt);
+        var dynamicText = DynamicText(instance);
         if (dynamicText.Length > 0)
         {
             messages.Add(new ChatMessage(MessageRole.Assistant, [new TextBlock(ContextCarrier)]));
@@ -957,496 +975,11 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         }
     }
 
-    /// <summary>Minimum 1-based step inside a turn before the lightweight meter appears on its own.</summary>
-    internal const int MeterMinStep = 10;
-
-    /// <summary>Minimum percentage of usable context budget before the lightweight meter appears on its own.</summary>
-    internal const int MeterMinPercent = 50;
-
     /// <summary>
-    /// The trailing text of one request: whatever the host adds for that agent id, plus the lightweight turn meter (on long
-    /// or high-utilization turns). Nothing here is stored or written to history: the tail rides one request behind
-    /// <see cref="ContextCarrier"/> and is gone.
+    /// The trailing text of one request: whatever the host adds for that agent id. Nothing here is stored or written to
+    /// history: the tail rides one request behind <see cref="ContextCarrier"/> and is gone.
     /// </summary>
-    private string DynamicText(
-        AgentInstance instance,
-        ToolSelection tools,
-        int step,
-        DateTimeOffset meterStartedAt)
-    {
-        var hostText = services.DynamicContext?.Invoke(instance.Id);
-        var meterText = TurnMeter(instance, tools, step, meterStartedAt);
-
-        var hasHost = !string.IsNullOrEmpty(hostText);
-        var hasMeter = !string.IsNullOrEmpty(meterText);
-
-        if (!hasHost && !hasMeter)
-        {
-            return string.Empty;
-        }
-
-        if (hasHost && !hasMeter)
-        {
-            return hostText!;
-        }
-
-        if (!hasHost)
-        {
-            return meterText!;
-        }
-
-        return string.Concat(hostText, "\n", meterText);
-    }
-
-    private string? TurnMeter(
-        AgentInstance instance,
-        ToolSelection tools,
-        int step,
-        DateTimeOffset meterStartedAt)
-    {
-        var policy = CurrentCompaction;
-        var budget = BudgetOf(instance, policy);
-        if (step < MeterMinStep && budget is null)
-        {
-            return null;
-        }
-
-        var context = ContextTokens(instance, tools.DefinitionTokens(instance.Compaction, services.TokenCounter));
-        if (step < MeterMinStep && budget is { } low && (long)context * 100 < (long)low.Usable * MeterMinPercent)
-        {
-            return null;
-        }
-
-        var elapsed = services.Options.CacheTtlClock.GetUtcNow() - meterStartedAt;
-        if (elapsed < TimeSpan.Zero)
-        {
-            elapsed = TimeSpan.Zero;
-        }
-
-        // The content is assembled and then handed to the one renderer: writing the marker's own brackets here would skip the
-        // single-line guard, and a fact that grew a second line is indistinguishable from payload.
-        var builder = new StringBuilder(96);
-        builder.Append("meter: ctx ");
-        if (budget is { } active)
-        {
-            var percent = Math.Clamp((int)Math.Round(100.0 * context / active.Usable), 0, 999);
-            builder.Append(percent.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                .Append("% (").Append(FormatMeterTokens(context)).Append('/').Append(FormatMeterTokens(active.Usable));
-            if (policy.Enabled)
-            {
-                var shrinkPercent = (int)Math.Round(policy.EmergencyRatio * 100);
-                builder.Append(HarnessMarkers.FactSeparator).Append("shrink at ")
-                    .Append(shrinkPercent.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('%');
-            }
-
-            builder.Append(')');
-        }
-        else
-        {
-            builder.Append(FormatMeterTokens(context));
-        }
-
-        builder.Append(HarnessMarkers.FactSeparator).Append("step ")
-            .Append(step.ToString(System.Globalization.CultureInfo.InvariantCulture))
-            .Append(HarnessMarkers.FactSeparator).Append("elapsed ").Append(FormatMeterElapsed(elapsed));
-
-        return HarnessMarkers.Fact(builder.ToString());
-    }
-
-    private static string FormatMeterTokens(int tokens) =>
-        tokens >= 1_000
-            ? string.Concat((tokens / 1_000).ToString(System.Globalization.CultureInfo.InvariantCulture), "k")
-            : tokens.ToString(System.Globalization.CultureInfo.InvariantCulture);
-
-    private static string FormatMeterElapsed(TimeSpan elapsed)
-    {
-        var totalSeconds = (long)elapsed.TotalSeconds;
-        if (totalSeconds < 60)
-        {
-            return string.Concat(totalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture), "s");
-        }
-
-        var totalMinutes = totalSeconds / 60;
-        var seconds = totalSeconds % 60;
-        if (totalMinutes < 60)
-        {
-            return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{totalMinutes}m{seconds:D2}s");
-        }
-
-        var hours = totalMinutes / 60;
-        var minutes = totalMinutes % 60;
-        return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{hours}h{minutes:D2}m");
-    }
-
-    /// <summary>
-    /// The budget the instance's requests are judged against: its model's, narrowed to the window a refusal of this model
-    /// stated (see <see cref="CompactAfterOverflowAsync"/>).
-    /// </summary>
-    private static CompactionBudget? BudgetOf(AgentInstance instance, CompactionPolicy policy)
-    {
-        var model = instance.Definition.Model;
-        return policy.BudgetFor(
-            model,
-            instance.Compaction.RefusedWindow is { } refused && refused.Model == ModelKey(model) ? refused.Tokens : null);
-    }
-
-    /// <summary>
-    /// Automatic compaction before a request. The zero-cost reduction rung runs first: when the context is over the
-    /// line it replaces old tool results (never the inherited prefix, never the keepRecent window) with receipts, and
-    /// the summarizer is only asked when the receipts were not enough. A reduction that brings the context back under
-    /// the line also revives a stalled instance; one that does not leaves the fruitless bookkeeping untouched. Next comes
-    /// the irreducible floor: when the inherited prefix, the stable prefix, the tool definitions and the messages the
-    /// summarizer must keep already exceed the line, no summary can help, so the instance stalls with
-    /// <see cref="CompactionStallReason.Irreducible"/> instead of spending a request. On the first request of a turn
-    /// C ≥ trigger·U starts either; a request later in the same turn only acts at the emergency line, so a turn that is
-    /// still collecting evidence keeps its raw tool results. An attempt that leaves C at or above the line it used is
-    /// fruitless: the next attempt waits until the instance's own content grew by 0.1·U, and after two consecutive
-    /// fruitless attempts automatic summarization stops until a manual compaction, another model, or a reduction that
-    /// succeeds.
-    /// </summary>
-    private async Task CompactIfNeededAsync(
-        AgentInstance instance,
-        ToolSelection tools,
-        IAgentEventSink sink,
-        bool urgent,
-        CancellationToken ct)
-    {
-        var policy = CurrentCompaction;
-        if (!policy.Enabled || services.Compactor is NoopCompactor)
-        {
-            return;
-        }
-
-        var state = SyncModel(instance);
-        if (BudgetOf(instance, policy) is not { } budget)
-        {
-            return;
-        }
-
-        var trigger = budget.TriggerTokens(policy.TriggerRatio);
-        var line = urgent ? budget.EmergencyTokens(policy.EmergencyRatio) : trigger;
-        var toolTokens = tools.DefinitionTokens(instance.Compaction, services.TokenCounter);
-        var current = ContextTokens(instance, toolTokens);
-        if (current < line)
-        {
-            return;
-        }
-
-        // The reduction rung: no model call, so it runs even for a stalled instance (it is also the one thing that can
-        // bring one back under the line) and without the fruitless wait. It aims at the midpoint between the trigger
-        // line and the summarizer's target, derived rather than configured.
-        var midpoint = budget.TargetTokens((policy.TriggerRatio + policy.TargetRatio) / 2);
-        var reduction = ToolResultReduction.Apply(
-            instance.Messages,
-            budget.KeepRecentTokens,
-            current - midpoint,
-            services.TokenCounter);
-        if (reduction is { Messages: { } reduced })
-        {
-            instance.ReplaceHistory(reduced);
-            var reducedAfter = ContextTokens(instance, toolTokens);
-            sink.Emit(new AgentContextReduced(
-                instance.Id, current, reducedAfter, reduction.DroppedResults,
-                reduction.ReadTokens, reduction.BashTokens, reduction.ImageTokens, reduction.OtherTokens));
-            sink.Emit(new AgentContextMeasured(instance.Id, reducedAfter, budget.Usable, line) { Usage = instance.Usage });
-            if (reducedAfter < line)
-            {
-                state.ResetHysteresis();
-                return;
-            }
-
-            // A partial reduction does not clear the fruitless bookkeeping: an inherited prefix that alone exceeds the
-            // line must not earn a summarizer request every turn just because the receipts moved a little.
-            current = reducedAfter;
-        }
-
-        if (state.Stalled)
-        {
-            // An irreducible block can lift by itself: a higher line (another trigger setting) or a smaller tool set. New
-            // numbers are the only way a floor that exceeded the line stops exceeding it; anything else would just spend
-            // another summarizer request to learn the same thing. An ineffective summary stays off until a manual
-            // compaction or another model resets it.
-            if (state.StallReason != CompactionStallReason.Irreducible
-                || (line <= state.IrreducibleLine && toolTokens >= state.IrreducibleToolTokens))
-            {
-                return;
-            }
-
-            state.ResetHysteresis();
-        }
-
-        var target = budget.TargetTokens(policy.TargetRatio);
-        var keepRecent = KeepRecent(budget.KeepRecentTokens, target);
-
-        // The floor no summary can get below. When it already exceeds the line the summarizer cannot help, and asking it
-        // would spend a request (and its batches) to prove that; a lower floor than the line means the attempt is still
-        // worth making even when the target is out of reach.
-        var floor = IrreducibleTokens(instance, toolTokens, keepRecent);
-        if (floor >= line)
-        {
-            state.Stalled = true;
-            state.StallReason = CompactionStallReason.Irreducible;
-            state.IrreducibleLine = line;
-            state.IrreducibleToolTokens = toolTokens;
-            sink.Emit(new AgentCompactionStalled(instance.Id, current, trigger) { Reason = CompactionStallReason.Irreducible });
-            return;
-        }
-
-        if (state.FruitlessBaseline is { } baseline && OwnTokens(instance) < (long)baseline + budget.RegrowthTokens)
-        {
-            return;
-        }
-
-        var result = await TryCompactAsync(
-            instance,
-            new CompactionRequest(target, keepRecent, CompactionReason.Auto),
-            ct).ConfigureAwait(false);
-        var after = current;
-        if (result is not null)
-        {
-            sink.Emit(new AgentCompacted(instance.Id, result.TokensBefore, result.TokensAfter));
-            after = ContextTokens(instance, tools.DefinitionTokens(instance.Compaction, services.TokenCounter));
-            sink.Emit(new AgentContextMeasured(instance.Id, after, budget.Usable, trigger) { Usage = instance.Usage });
-            if (after < line)
-            {
-                state.ResetHysteresis();
-                return;
-            }
-        }
-
-        state.FruitlessAttempts++;
-        state.FruitlessBaseline = OwnTokens(instance);
-        if (state.FruitlessAttempts >= CompactionPolicy.MaxFruitlessAttempts)
-        {
-            state.Stalled = true;
-            state.StallReason = CompactionStallReason.Ineffective;
-            sink.Emit(new AgentCompactionStalled(instance.Id, after, trigger));
-        }
-    }
-
-    /// <summary>
-    /// Forced compaction after the provider rejected the request as too long; false when nothing changed. A refusal that
-    /// states the window says what the catalog could not, and every later request of this model is judged against it - scaled
-    /// into this instance's own units when the refusal also says what it counted. Without a stated window the compaction
-    /// still goes as far as the budget allows, so the resend is at least a different request.
-    /// </summary>
-    private async Task<bool> CompactAfterOverflowAsync(
-        AgentInstance instance, ToolSelection tools, IAgentEventSink sink, Exception refusal, CancellationToken ct)
-    {
-        var policy = CurrentCompaction;
-        if (!policy.Enabled || services.Compactor is NoopCompactor)
-        {
-            return false;
-        }
-
-        SyncModel(instance);
-        var current = ContextTokens(instance, tools.DefinitionTokens(instance.Compaction, services.TokenCounter));
-        var model = instance.Definition.Model;
-        if (Providers.ProviderErrors.TryReadContextLimit(refusal, out var limit, out var counted))
-        {
-            var scaled = counted > 0 && current > 0;
-            var window = scaled ? (int)Math.Min(int.MaxValue, (long)limit * current / counted) : limit;
-            if (policy.BudgetFor(model, window) is not null)
-            {
-                var key = ModelKey(model);
-                if (instance.Compaction.RefusedWindow is not { } known || known.Model != key || window < known.Tokens)
-                {
-                    instance.Compaction.RefusedWindow = (key, window);
-                }
-            }
-        }
-
-        var target = Math.Max(1, (int)(current * policy.TargetRatio));
-        var keepRecent = CompactionPolicy.MaxKeepRecentTokens;
-        if (BudgetOf(instance, policy) is { } budget)
-        {
-            target = Math.Min(target, budget.TargetTokens(policy.TargetRatio));
-            keepRecent = budget.KeepRecentTokens;
-        }
-
-        var result = await TryCompactAsync(
-            instance,
-            new CompactionRequest(target, KeepRecent(keepRecent, target), CompactionReason.Overflow),
-            ct).ConfigureAwait(false);
-        if (result is null)
-        {
-            return false;
-        }
-
-        sink.Emit(new AgentCompacted(instance.Id, result.TokensBefore, result.TokensAfter));
-        ReportContext(instance, sink, ContextTokens(instance, tools.DefinitionTokens(instance.Compaction, services.TokenCounter)));
-        return true;
-    }
-
-    /// <summary>
-    /// The automatic and overflow paths keep at most half their target verbatim, so a low target is still reachable; a
-    /// summary that could not be produced counts as no compaction (fruitless for the automatic path).
-    /// </summary>
-    private static int KeepRecent(int keepRecent, int target) => Math.Max(1, Math.Min(keepRecent, target / 2));
-
-    private async Task<CompactionResult?> TryCompactAsync(AgentInstance instance, CompactionRequest request, CancellationToken ct)
-    {
-        try
-        {
-            return await services.Compactor.CompactAsync(instance, request, ct).ConfigureAwait(false);
-        }
-        catch (CompactionFailedException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// Manual compaction: no threshold and regardless of <see cref="CompactionPolicy.Enabled"/>; everything but the newest
-    /// keepRecent = min(20 000, 0.2·U) tokens (20 000 when the window is unknown) is summarized, with
-    /// <paramref name="instructions"/> as additional focus, and automatic compaction is re-enabled for the instance. A
-    /// summary that could not be produced throws <see cref="CompactionFailedException"/>. Must not run while a turn of the
-    /// same instance does.
-    /// </summary>
-    internal async Task<CompactionResult?> CompactNowAsync(AgentInstance instance, IAgentEventSink? sink, string? instructions, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(instance);
-        var state = SyncModel(instance);
-        state.ResetHysteresis();
-        if (services.Compactor is NoopCompactor)
-        {
-            return null;
-        }
-
-        var keepRecent = BudgetOf(instance, CurrentCompaction)?.KeepRecentTokens
-                         ?? CompactionPolicy.MaxKeepRecentTokens;
-        var result = await services.Compactor.CompactAsync(
-            instance,
-            new CompactionRequest(1, keepRecent, CompactionReason.Manual, string.IsNullOrWhiteSpace(instructions) ? null : instructions.Trim()),
-            ct).ConfigureAwait(false);
-        if (result is not null && sink is not null)
-        {
-            sink.Emit(new AgentCompacted(instance.Id, result.TokensBefore, result.TokensAfter));
-            // Outside a turn there is no tool selection: the count the last run cached stands in (0 before any run).
-            ReportContext(instance, sink, ContextTokens(instance, instance.Compaction.ToolTokens));
-        }
-
-        return result;
-    }
-
-    /// <summary>
-    /// Reports C (<see cref="ContextTokens"/>) against the instance's usable budget U and trigger line under the policy in
-    /// force: after every model request and after every compaction, so a context gauge follows the real prompt size. The
-    /// budget is null when the model's window is unknown.
-    /// </summary>
-    private void ReportContext(AgentInstance instance, IAgentEventSink sink, int contextTokens)
-    {
-        var policy = CurrentCompaction;
-        var budget = BudgetOf(instance, policy);
-        sink.Emit(new AgentContextMeasured(
-            instance.Id,
-            contextTokens,
-            budget?.Usable,
-            budget?.TriggerTokens(policy.TriggerRatio))
-        {
-            CacheTtl = instance.CacheTtlInUse,
-            // The instance's cumulative usage, so a shell reading these can follow a turn request by request instead of
-            // waiting for its end; a compaction changes the context, not the spend, and reports what already stands.
-            Usage = instance.Usage,
-        });
-    }
-
-    /// <summary>
-    /// Current context size C: the last real prompt size of this instance on this model plus an estimate of what was
-    /// appended since that request; the full estimate (messages, stable prefix and the <paramref name="toolTokens"/> of the
-    /// tool definitions the request carries) when no real usage applies. Real usage already includes the definitions.
-    /// </summary>
-    internal int ContextTokens(AgentInstance instance, int toolTokens)
-    {
-        var state = instance.Compaction;
-        var messages = instance.Messages;
-        if (state.LastPromptTokens > 0
-            && state.ModelKey == ModelKey(instance.Definition.Model)
-            && state.HistoryVersionAtRequest == instance.HistoryVersion
-            && state.MessagesAtRequest <= messages.Count)
-        {
-            return (int)Math.Min(int.MaxValue, (long)state.LastPromptTokens + Estimate(messages, state.MessagesAtRequest));
-        }
-
-        return (int)Math.Min(
-            int.MaxValue,
-            (long)Estimate(messages, 0) + services.TokenCounter.Count(instance.Prompt.StablePrefix) + Math.Max(0, toolTokens));
-    }
-
-    /// <summary>Per-definition overhead of the wire wrapper (type, name and parameter keys) beyond the counted text.</summary>
-    internal const int ToolDefinitionOverheadTokens = 8;
-
-    /// <summary>Estimated tokens of <paramref name="definitions"/>: name, description and schema text plus a small wrapper each.</summary>
-    internal static int DefinitionTokens(IReadOnlyList<ToolDefinition> definitions, ITokenCounter counter)
-    {
-        long total = 0;
-        foreach (var definition in definitions)
-        {
-            total += (long)counter.Count(definition.Name)
-                     + counter.Count(definition.Description)
-                     + counter.Count(definition.InputSchemaJson)
-                     + ToolDefinitionOverheadTokens;
-        }
-
-        return (int)Math.Min(int.MaxValue, total);
-    }
-
-    private int OwnTokens(AgentInstance instance) => Estimate(instance.Messages, 0);
-
-    /// <summary>
-    /// Tokens automatic summarization can never drop: the inherited prefix (untouchable — it is what makes a fork's prompt
-    /// cache reusable), the stable prefix and tool definitions every request carries, and the newest messages the summarizer
-    /// must keep (<paramref name="keepRecent"/> is what it is asked for, cut to what the instance actually has). The current
-    /// summary counts as zero: a pass can always rewrite it smaller, so charging its size here would abandon an instance
-    /// that a summary could still help. This is a lower bound, and it is only computed once the context is over the line.
-    /// </summary>
-    private int IrreducibleTokens(AgentInstance instance, int toolTokens, int keepRecent) =>
-        (int)Math.Min(
-            int.MaxValue,
-            (long)services.TokenCounter.Count(instance.Prompt.StablePrefix)
-            + Math.Max(0, toolTokens)
-            + Math.Min(keepRecent, OwnTokens(instance)));
-
-    private int Estimate(List<AgentMessage> messages, int from)
-    {
-        if (from >= messages.Count)
-        {
-            return 0;
-        }
-
-        var slice = new List<ChatMessage>(messages.Count - from);
-        for (var index = from; index < messages.Count; index++)
-        {
-            slice.Add(messages[index].Message);
-        }
-
-        return services.TokenCounter.Count(slice);
-    }
-
-    /// <summary>Usage recorded for another model no longer applies, and neither does that model's hysteresis.</summary>
-    private static CompactionState SyncModel(AgentInstance instance)
-    {
-        var state = instance.Compaction;
-        var key = ModelKey(instance.Definition.Model);
-        if (state.ModelKey != key)
-        {
-            state.ModelKey = key;
-            state.ForgetUsage();
-            state.ResetHysteresis();
-        }
-
-        return state;
-    }
-
-    private static void RecordPromptUsage(AgentInstance instance, TokenUsage usage, int messagesAtRequest, int versionAtRequest)
-    {
-        // InputTokens already counts cache reads and writes in every adapter (Anthropic adds them up, OpenAI's prompt_tokens
-        // includes cached tokens), so it is the whole prompt; adding the cache fields again would count them twice.
-        var state = SyncModel(instance);
-        state.LastPromptTokens = Math.Max(0, usage.InputTokens);
-        state.MessagesAtRequest = messagesAtRequest;
-        state.HistoryVersionAtRequest = versionAtRequest;
-    }
+    private string DynamicText(AgentInstance instance) => services.DynamicContext?.Invoke(instance.Id) ?? string.Empty;
 
     /// <summary>The slot-yield a tool may use while it waits on another command in the same workspace (see <see cref="ToolContext.YieldSlot"/>).</summary>
     /// <param name="ct">The turn's token, not a call's: the slot is taken back with it, so cancelling one waiting call cannot leave the agent without its permit.</param>
@@ -1962,6 +1495,20 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
     private static string ModelKey(ModelSettings model) => string.Concat(model.ProviderId, "\u001f", model.Model);
 
+    /// <summary>
+    /// The full identity an anchored usage measurement is valid for: provider, model, thinking variant and agent.
+    /// Changing any of them changes the request prefix, so the previous estimate no longer describes it.
+    /// </summary>
+    private static string AnchorKey(ModelSettings model, string agentName) =>
+        string.Concat(
+            model.ProviderId,
+            "\u001f",
+            model.Model,
+            "\u001f",
+            ((int)model.Thinking).ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "\u001f",
+            agentName);
+
     private async ValueTask<(ContentBlock[] Results, string? Steering, BatchLog Log)> ExecuteToolsAsync(
         AgentInstance instance,
         ToolSelection tools,
@@ -2435,6 +1982,7 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// </summary>
     public void Dispose()
     {
+        DisposeCompaction();
         SemaphoreSlim? handed = null;
         lock (approvalLock)
         {
@@ -2522,14 +2070,6 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // shortens (OutputBudget.Create already enforces that, and a "cut" that keeps more than the limit would be a cut that
         // grows the text).
         var threshold = budget.InlineChars;
-        // The paged reader returns a single entry/message whole when it alone exceeds its budget, so its own hard cap is also
-        // where the loop spills: a threshold the user raised above it must not leave one oversized answer inline, where nothing
-        // can page it.
-        var readersCapped = toolName is ReadSessionTool.Name;
-        if (readersCapped)
-        {
-            threshold = Math.Min(threshold, ReadSessionTool.MaxOutputChars);
-        }
 
         if (services.Artifacts is not { } artifacts || result.IsError || !budget.Spills)
         {
@@ -2559,11 +2099,6 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         // Never the whole result: the note below describes a real cut, and a preview that covered everything would store a
         // second copy nobody needs while claiming nothing was left out.
         var preview = Math.Clamp(budget.PreviewChars, 0, text.Length - 1);
-        if (readersCapped)
-        {
-            // Half the cap keeps the head and tail (plus the note) strictly under it.
-            preview = Math.Min(preview, threshold / 2);
-        }
 
         // Head and tail: the end of a command's output (an error summary, a result line) is as useful as its start.
         var head = preview - preview / 2;
@@ -2611,10 +2146,13 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
     /// </summary>
     private async Task<long> PersistAsync(AgentInstance instance, ChatMessage message, TokenUsage? usage, CancellationToken ct)
     {
+        var modelKey = usage is not null && message.Role == MessageRole.Assistant
+            ? AnchorKey(instance.Definition.Model, instance.Definition.Name)
+            : null;
         var seq = services.Store is null
             ? 0
-            : await services.Store.AppendAsync(instance.SessionId, message, usage, ct).ConfigureAwait(false);
-        instance.Add(message, seq);
+            : await services.Store.AppendAsync(instance.SessionId, message, usage, ct, modelKey).ConfigureAwait(false);
+        instance.Add(message, seq, usage, modelKey);
         return seq;
     }
 
@@ -2717,22 +2255,6 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
         /// <summary>The registry to use right now: the cached one unless the host published a new tool set.</summary>
         public ToolRegistry Current() => CurrentSelection().Registry;
 
-        /// <summary>
-        /// Estimated tokens of the current registry's definitions, counted once per published version and instance (the
-        /// instance's tool selection is fixed, and only the run holding the instance touches <paramref name="state"/>).
-        /// </summary>
-        public int DefinitionTokens(CompactionState state, ITokenCounter counter)
-        {
-            var current = CurrentSelection();
-            if (state.ToolTokensVersion != current.Version)
-            {
-                state.ToolTokens = AgentLoop.DefinitionTokens(current.Registry.Definitions, counter);
-                state.ToolTokensVersion = current.Version;
-            }
-
-            return state.ToolTokens;
-        }
-
         private Selected CurrentSelection()
         {
             var published = surface.Current;
@@ -2749,6 +2271,22 @@ public sealed class AgentLoop(AgentLoopServices services) : IDisposable
 
         private sealed record Selected(int Version, ToolRegistry Registry);
     }
+
+    /// <summary>Tool selections created for one run; kept separate from the run loop so manual compaction can build one.</summary>
+    private ToolSelection CreateToolSelection(AgentInstance instance) =>
+        new(
+            services.Tools,
+            instance.Definition.ToolNames,
+            AgentHost.CanSpawnSubAgent(instance.Depth, instance.IsUserSession, services.Options.MaxSubAgentDepth),
+            services.SubAgentToolNames,
+            instance.Depth == 0,
+            // Only the root and the sessions the user drives hold the delivery tool; a model-spawned child never does. A receipt
+            // turn keeps it declared and refuses the call instead (see MessageSessionTool): dropping it from the array would
+            // change the tools block - and with it the whole cached prefix - twice per exchange.
+            instance.Depth == 0 || instance.IsUserSession,
+            // A session that declares its own narrow face keeps exactly that face: the user-session tools ride along with every
+            // session the user drives, and a review chat is the one such session that must not hold them.
+            instance.IsUserSession && instance.Definition.HoldsUserSessionTools);
 
     private static ToolCallBlock[] ToolCalls(ChatMessage message)
     {

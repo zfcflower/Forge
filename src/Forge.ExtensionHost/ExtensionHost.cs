@@ -282,6 +282,57 @@ public sealed partial class ExtensionHost : IAsyncDisposable
             host.mainPeer is { } peer ? host.SendAsync(peer, operation, payload, ct) : Task.FromResult(false);
     }
 
+    private async Task<HostReply> RelieveHostMemoryAsync(CancellationToken ct)
+    {
+        await scriptExecutors.RelieveMemoryAsync(ct).ConfigureAwait(false);
+        await RelieveIdleWorkersAsync(ct).ConfigureAwait(false);
+        return HostReply.Of(IpcEmpty.Instance);
+    }
+
+    /// <summary>
+    /// Stops every plugin worker that has no execution in flight under memory pressure. The plugin's published tools stay
+    /// registered; the next call starts a fresh worker and loads the same approved image on demand.
+    /// </summary>
+    private async Task RelieveIdleWorkersAsync(CancellationToken ct)
+    {
+        string[] ids;
+        lock (sync)
+        {
+            ids = [.. workers.Keys];
+        }
+
+        var stops = new List<Task>(ids.Length);
+        foreach (var id in ids)
+        {
+            var state = StateOf(id);
+            await state.EnterAsync(ct).ConfigureAwait(false);
+            Task stop;
+            try
+            {
+                if (state.HasActiveExecutions)
+                {
+                    continue;
+                }
+
+                // Detach the idle slot while the gate is held so no execution can dispatch into the worker that is about
+                // to stop; killing and awaiting the process happen outside the gate, and every plugin stops in parallel so
+                // one slow teardown does not hold the others or the next calls to this plugin.
+                stop = StopWorkerAsync(id);
+            }
+            finally
+            {
+                state.Exit();
+            }
+
+            stops.Add(stop);
+        }
+
+        if (stops.Count > 0)
+        {
+            await Task.WhenAll(stops).WaitAsync(ct).ConfigureAwait(false);
+        }
+    }
+
     private Task<HostReply> DispatchAsync(IpcMessage message, CancellationToken ct)
     {
         // Everything except the stop request itself is refused once shutdown has begun, instead of racing the teardown
@@ -301,6 +352,8 @@ public sealed partial class ExtensionHost : IAsyncDisposable
                 return HostReply.From(RevokeAsync(HostArguments.Read<PluginVersionRequest>(message), ct));
             case ExtensionProtocol.PluginsRefresh:
                 return HostReply.From(RefreshAsync(ct));
+            case ExtensionProtocol.HostRelieveMemory:
+                return RelieveHostMemoryAsync(ct);
             case ExtensionProtocol.PluginsStatus:
                 return HostReply.From(StatusAsync(ct));
             case ExtensionProtocol.CodeExecute:

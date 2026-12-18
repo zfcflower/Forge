@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 
 namespace Forge.Abstractions;
 
@@ -80,7 +80,7 @@ public sealed record ToolContext(string SessionId, string WorkingDirectory, int 
     /// <summary>
     /// The seq the store gave the assistant message that carries this call; 0 when there is none (a host without a store, or a
     /// call a seam drives directly, with no message of its own). A tool that leaves a later reader something to look up - the
-    /// dispatch a receipt answers, say - records this seq and prints the <c>read_session</c> call it feeds, so the reader gets the
+    /// dispatch a receipt answers, say - records this seq and prints the <c>session_read</c> call it feeds, so the reader gets the
     /// whole message back instead of a shortened copy of it.
     /// </summary>
     public long MessageSeq { get; init; }

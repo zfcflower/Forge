@@ -272,7 +272,7 @@
                             BorderThickness="1"
                             BorderBrush="{DynamicResource BorderBrush}"
                             ClipToBounds="True">
-                      <Image Width="84" Height="64" Stretch="UniformToFill" Source="{Binding Thumbnail}" />
+                      <views:ThumbnailImageView Width="84" Height="64" Stretch="UniformToFill" />
                     </Border>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>

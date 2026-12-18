@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.Logging;
 using ZLogger;
@@ -29,11 +30,13 @@ internal static class HeapReadout
             }
         }
 
+        using var process = Process.GetCurrentProcess();
         AppLogs.Memory.ZLogInformation(
             $"heap {moment} committed={Megabytes(info.TotalCommittedBytes)} objects={Megabytes(info.HeapSizeBytes)}"
             + $" gap={Megabytes(info.TotalCommittedBytes - info.HeapSizeBytes)} fragmented={Megabytes(info.FragmentedBytes)}"
             + $" gen2={GC.CollectionCount(2).ToString(CultureInfo.InvariantCulture)}"
-            + $" pauseMs={pause.ToString("F1", CultureInfo.InvariantCulture)}");
+            + $" pauseMs={pause.ToString("F1", CultureInfo.InvariantCulture)}"
+            + $" ws={Megabytes(Environment.WorkingSet)} private={Megabytes(process.PrivateMemorySize64)}");
     }
 
     private static string Megabytes(long bytes) =>

@@ -128,6 +128,7 @@ public sealed class AcpProvider : IChatProvider, IExternalToolBridge
     private static StopReason MapStop(string? stopReason) => stopReason switch
     {
         "max_tokens" or "max_tokens_reached" or "max_output_tokens" => StopReason.MaxTokens,
+        "refusal" => StopReason.ContentFilter,
         "end_turn" or "max_turn_requests" or null or "" => StopReason.EndTurn,
         _ => StopReason.EndTurn,
     };

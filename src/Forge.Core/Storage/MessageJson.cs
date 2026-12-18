@@ -158,34 +158,7 @@ public static class MessageJson
         OptionalInt(root, "cache_write"u8),
         OptionalInt(root, "cache_write_1h"u8));
 
-    /// <summary>Message text indexed for full-text search: visible prose and tool output (omits internal reasoning).</summary>
-    public static string ExtractSearchText(ChatMessage message)
-    {
-        ArgumentNullException.ThrowIfNull(message);
-        var builder = new StringBuilder(256);
-        foreach (var block in message.Content)
-        {
-            switch (block)
-            {
-                case TextBlock text:
-                    Append(builder, text.Text);
-                    break;
-                case ToolResultBlock result:
-                    Append(builder, result.Content);
-                    break;
-                case ImageBlock image:
-                    Append(builder, ContentPlaceholders.ImagePlaceholder(image));
-                    break;
-                case FileBlock file:
-                    Append(builder, ContentPlaceholders.FilePlaceholder(file));
-                    break;
-            }
-        }
-
-        return builder.ToString();
-    }
-
-    /// <summary>User-visible message text excluding internal <see cref="ThinkingBlock"/> reasoning: used by <c>read_session</c> and handover summaries.</summary>
+    /// <summary>User-visible message text excluding internal <see cref="ThinkingBlock"/> reasoning: used by handover summaries.</summary>
     public static string ExtractVisibleText(ChatMessage message) =>
         ExtractText(message, includeThinking: false);
 

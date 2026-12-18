@@ -8,18 +8,18 @@ description: >-
 
 # CodeMode (`run_code`)
 
-`run_code` runs one C# script in a separate process and returns its final value once. Use it for **control flow across dependent tool calls** (loops, branches, filtering, aggregation) and for **script-only tools** (`web_search`, `git_fetch`, MCP, and plugin tools).
+`run_code` runs one C# script in a separate process and returns its final value once. Use it for **control flow across dependent tool calls** (loops, branches, filtering, aggregation) and for **script-only tools** (`copy`, `move`, `delete`, `spec_graph`, `spec_search`, `spec_validate`, `web_search`, `git_fetch`, MCP, and plugin tools).
 
 Placement rule:
-- **Always direct** (and also callable inside `run_code` for chains/batches): the 10 file and shell tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, `copy`, `move`, `delete`, `shell`), `repo_map`, the 5 code-intelligence tools (`file_outline`, `find_symbol`, `hover`, `goto_definition`, `find_references`), the 5 spec tools (`spec_get`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`), `web_fetch`, `git_status`, and `git_log`. Keep a single isolated call direct.
-- **Script-only when `run_code` is active**: `web_search`, `git_fetch`, MCP tools, and plugin tools (unless explicitly exposed direct in settings).
+- **Always direct** (and also callable inside `run_code` for chains/batches): the ordinary file and shell tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, `shell`), `repo_map`, the 5 code-intelligence tools (`file_outline`, `find_symbol`, `hover`, `goto_definition`, `find_references`), the direct spec tools (`spec_get`, `spec_edit`), `web_fetch`, `git_status`, and `git_log`. Keep a single isolated call direct.
+- **Script-only when `run_code` is active**: `copy`, `move`, `delete`, `spec_graph`, `spec_search`, `spec_validate`, `web_search`, `git_fetch`, MCP tools, and plugin tools (unless explicitly exposed direct in settings).
 
 ## Layer choice
 
 | Need | Use |
 |---|---|
-| Single isolated call (file/shell, `repo_map`, code-intelligence, `spec_*`, `web_fetch`, `git_status`, `git_log`) | The direct tool; a one-call script only adds a compile |
-| `web_search` or `git_fetch` | `run_code` (script-only when `run_code` is active) |
+| Single isolated call (ordinary file/shell, `repo_map`, code-intelligence, `spec_get`/`spec_edit`, `web_fetch`, `git_status`, `git_log`) | The direct tool; a one-call script only adds a compile |
+| `copy`, `move`, `delete`, `spec_graph`, `spec_search`, `spec_validate`, `web_search`, or `git_fetch` | `run_code` (script-only when `run_code` is active; settings can expose it direct) |
 | MCP or plugin tool | One-line `run_code` (`(await Tools.CallAsync("name", new { … })).ValueOrThrow()`) — no direct form unless settings expose it |
 | Dependent chain (search → read hits → edit → build) | One `run_code` script returning only what decides the next step |
 | Fact computed across many files | One `run_code` script returning the compact answer with `path:line` |
@@ -32,8 +32,8 @@ Scripts have no direct filesystem, process, or network APIs — every effect goe
 Callable: **only tools your agent holds AND on the script surface** (file/shell tools, `repo_map`, code-intelligence tools `file_outline`/`find_symbol`/`hover`/`goto_definition`/`find_references`, spec tools `spec_get`/`spec_graph`/`spec_search`/`spec_edit`/`spec_validate`, web, read-only git except `git_diff`, MCP, and plugin tools). `Tools.Names` is authoritative — calling anything outside it returns `IsSuccess == false` (`Describe` on it throws).
 
 Never callable inside `run_code` (always call directly if held):
-- Harness tools: `run_code`, `read_artifact`, `read_session`, `search_session`, `ask_user`, `todo`, `set_title`, `skill`, `models`, `spawn_agent`, `subagent_steer`, `subagent_followup`, `subagent_stop`, `message_session`
-- `mcp_tool_search`, `git_diff`, git write tools, the review-comment tools, and extension authoring tools.
+- Harness tools: `run_code`, `read_artifact`, `session_read`, `session_search`, `ask_user`, `todo`, `set_title`, `skill`, `models`, `spawn_agent`, `subagent`, `message_session`
+- `mcp_tool_search`, `git_diff`, git write tools, the review-comment tools, and the `extension` tool.
 
 See `run_code`'s tool description for live limits. Quick notes:
 - **One call verb — `Tools.CallAsync`** (two overloads: a typed request, or `name` + args object). It returns `ValueTask<ToolResult>`; tool failures never throw — they come back as a `ToolResult` with `IsSuccess == false` and `Error` set (only cancellation / budget throws). **A `ToolResult` has exactly four members**: `IsSuccess` (bool), `Value` (the tool's text on success, null on failure), `Error` (the failure reason, non-null on failure), `ValueOrThrow()` (returns `Value`, or throws `ToolCallException` on failure) — read the text through `Value` or `ValueOrThrow()`, write `Value ?? fallback` when a default is wanted, and parse JSON text with `ParseJson<T>`.

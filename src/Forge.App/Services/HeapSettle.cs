@@ -79,6 +79,15 @@ internal static class HeapSettle
     {
         var info = GC.GetGCMemoryInfo();
         var reclaimable = ReclaimableBytes(info);
+        var level = MemoryGovernor.LevelFor(info.TotalCommittedBytes);
+        MemoryGovernor.ReclaimRebuildableCaches(level);
+        if (level != MemoryPressureLevel.Normal)
+        {
+            AppLogs.Memory.ZLogInformation(
+                $"memory pressure {level} at {moment}: committed={Megabytes(info.TotalCommittedBytes)}MB"
+                + $" reclaimable={Megabytes(reclaimable)}MB caches=reclaimed");
+        }
+
         var collections = GC.CollectionCount(2);
         var now = DateTimeOffset.UtcNow;
         lock (Gate)
@@ -86,7 +95,7 @@ internal static class HeapSettle
             var since = lastSettledTicks == 0
                 ? TimeSpan.MaxValue
                 : TimeSpan.FromTicks(now.UtcTicks - lastSettledTicks);
-            if (!ShouldSettle(reclaimable, collections, gen2AtLastLook, since))
+            if (!MemoryGovernor.ShouldCompact(level, reclaimable, collections, gen2AtLastLook, since))
             {
                 return;
             }
@@ -96,7 +105,8 @@ internal static class HeapSettle
         }
 
         AppLogs.Memory.ZLogInformation(
-            $"heap settling at {moment}: reclaimable={Megabytes(reclaimable)}MB gen2={collections.ToString(CultureInfo.InvariantCulture)}");
+            $"heap settling at {moment}: committed={Megabytes(info.TotalCommittedBytes)}MB"
+            + $" reclaimable={Megabytes(reclaimable)}MB gen2={collections.ToString(CultureInfo.InvariantCulture)}");
         _ = Task.Run(() =>
         {
             try

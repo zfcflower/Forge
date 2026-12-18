@@ -271,6 +271,39 @@ internal sealed class AgentDefaultsStore
     }
 
     /// <summary>
+    /// The model the hidden <c>compaction</c> agent uses, from an explicit <c>agents.compaction</c> entry only: unlike
+    /// <see cref="Resolve"/> it never inherits the Worker's entry. Null when there is no usable explicit entry or its
+    /// provider is unavailable, which makes compaction fall back to the session's model.
+    /// </summary>
+    public ModelSettings? ResolveCompaction(ProviderCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        const string agentId = "compaction";
+        var entry = Get(agentId);
+        if (entry is null)
+        {
+            return null;
+        }
+
+        var target = string.IsNullOrWhiteSpace(entry.ProviderId)
+            ? catalog.Default
+            : catalog.Find(entry.ProviderId);
+        if (target is null || !catalog.SelectableOutsideRoot(target.Id))
+        {
+            return null;
+        }
+
+        if (target.Models.Count > 0 && !target.Models.Contains(entry.Model, StringComparer.Ordinal))
+        {
+            return null;
+        }
+
+        var accepted = catalog.ThinkingStepsFor(entry.Model, target.Id);
+        var thinking = ThinkingEfforts.Clamp(entry.Thinking, accepted);
+        return new ModelSettings(entry.Model, thinking, target.WireMaxOutput(entry.Model), target.Id);
+    }
+
+    /// <summary>
     /// The model settings a model-spawned sub-agent or a review runs with: the chain of
     /// <see cref="Resolve"/> plus two rules only those kinds take. A configured model the target provider no longer lists
     /// falls back to that provider's default model, then to the first connected non-ACP provider's first model, and stays

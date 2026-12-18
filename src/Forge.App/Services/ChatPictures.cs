@@ -141,13 +141,15 @@ internal static class ChatPictures
 {
     internal const int MaxEdge = 2048;
     internal const long MaxBytes = 32L * 1024 * 1024;
-    private const int CacheLimit = 48;
-    private const long CacheByteLimit = 96L * 1024 * 1024;
+    private const int CacheLimit = 24;
+    private const long CacheByteLimit = 48L * 1024 * 1024;
     private static readonly TimeSpan RemoteTimeout = TimeSpan.FromSeconds(20);
 
     private static readonly Dictionary<string, (long Stamp, Task<ChatPicture?> Load)> Cache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly KeyOrder Order = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, long> Sizes = new(StringComparer.OrdinalIgnoreCase);
+    private static int entryBudget = CacheLimit;
+    private static long byteBudget = CacheByteLimit;
     private static long cachedBytes;
     private static string? newest;
     private static HttpClient? http;
@@ -246,7 +248,7 @@ internal static class ChatPictures
         Cache[key] = (stamp, load);
         Order.Add(key);
         newest = key;
-        Trim();
+        Trim(entryBudget, byteBudget);
         _ = Settle(key, load);
         return load;
     }
@@ -281,9 +283,9 @@ internal static class ChatPictures
     }
 
     /// <summary>Keeps the cache within its entry count and pixel budget, oldest first (never the newest entry).</summary>
-    private static void Trim()
+    private static void Trim(int maxEntries, long maxByteLimit)
     {
-        while (Cache.Count > CacheLimit || cachedBytes > CacheByteLimit)
+        while (Cache.Count > maxEntries || cachedBytes > maxByteLimit)
         {
             if (!Order.TryTakeOldest(out var key))
             {
@@ -299,6 +301,36 @@ internal static class ChatPictures
 
             Evict(key);
         }
+    }
+
+    /// <summary>
+    /// Shrinks the cache budget under memory pressure (at least one newest entry stays protected while a render waits on
+    /// it; <see cref="ResetBudget"/> restores the normal budget once pressure passes).
+    /// </summary>
+    internal static void TrimCache(int maxEntries, long maxByteLimit)
+    {
+        entryBudget = Math.Max(1, maxEntries);
+        byteBudget = Math.Max(0, maxByteLimit);
+        Trim(entryBudget, byteBudget);
+    }
+
+    /// <summary>Restores the normal cache budget after pressure passes.</summary>
+    internal static void ResetBudget()
+    {
+        entryBudget = CacheLimit;
+        byteBudget = CacheByteLimit;
+        Trim(entryBudget, byteBudget);
+    }
+
+    /// <summary>Drops every cached picture under high memory pressure; visible tiles keep their own references.</summary>
+    internal static void ClearCache()
+    {
+        foreach (var key in Cache.Keys.ToArray())
+        {
+            Evict(key);
+        }
+
+        newest = null;
     }
 
     /// <summary>
@@ -334,7 +366,7 @@ internal static class ChatPictures
         var bytes = result.PixelBytes;
         Sizes[key] = bytes;
         cachedBytes += bytes;
-        Trim();
+        Trim(entryBudget, byteBudget);
     }
 
     private static bool IsNetworkPath(string path) =>

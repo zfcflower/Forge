@@ -307,9 +307,9 @@ internal static class RunCodeDescription
     /// and a test holds this set to the tool catalog and to the codemode skill, so a new harness tool cannot go unclassified.</summary>
     internal static readonly string[] NeverCallable =
     [
-        "run_code", "read_artifact", "read_session", "search_session",
+        "run_code", "read_artifact", "session_read", "session_search",
         "ask_user", "todo", "set_title", "skill", "models", "spawn_agent",
-        "subagent_steer", "subagent_followup", "subagent_stop", "message_session",
+        "subagent", "message_session",
     ];
 
     public static string Build(RunCodeProxyOptions options, CodeExecutionOptions execution)
@@ -317,7 +317,7 @@ internal static class RunCodeDescription
         ArgumentNullException.ThrowIfNull(execution);
         var text = new StringBuilder(1280);
         text.Append("Run a C# 15/.NET 11 top-level script (`await`/`var`/`return`; last expression is the result) in an isolated sandbox: no direct file/network/process/reflection/`Environment`/`Console`/`Thread`/unsafe/`#r`/`#load`; supports LINQ, collections, `System.Text.Json`, `Regex`, `Path`/`Uri` and local types.\n")
-            .Append("Use for multi-call chains (loops, filtering, aggregates, edit-then-build) or script-only tools (`web_search`, `git_fetch`, MCP, plugins); keep single calls direct. Full API, landmines and recipes: skill `codemode`; standalone programs: skill `csharp-file-apps`.\n\n")
+            .Append("Use for multi-call chains (loops, filtering, aggregates, edit-then-build) or script-only tools (`copy`, `move`, `delete`, `spec_graph`, `spec_search`, `spec_validate`, `web_search`, `git_fetch`, MCP, plugins); keep single calls direct. Full API, landmines and recipes: skill `codemode`; standalone programs: skill `csharp-file-apps`.\n\n")
             .Append("Async API (must `await`; only `Tools.CallAsync` and `Tools.WhenAll` need `await`):\n")
             .Append("- `Tools.CallAsync(new <PascalCase>Request(...))`: built-in tools; request type = PascalCase(tool) + `Request`, constructor args = schema names in order (`ReadRequest(\"a.cs\", offset: 1, limit: 50)`; `copy`/`move`/`delete` take `string`, `string[]`, or `List<string>`); callability is checked at call time (`Tools.Names` is authoritative).\n")
             .Append("- `Tools.CallAsync(\"name\", new { arg = 1 })`: dynamic/MCP/plugin calls (omit args for `{}`); argument names from `Tools.Describe(name)` — never assume a casing.\n")

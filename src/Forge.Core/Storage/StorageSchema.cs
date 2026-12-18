@@ -9,10 +9,10 @@ namespace Forge.Core.Storage;
 /// <c>BEGIN IMMEDIATE</c> transaction and the version is bumped inside it, so an interrupted upgrade leaves the
 /// previous version behind. A file whose version is higher than this build knows is refused instead of downgraded.
 /// </summary>
-internal static class StorageSchema
+internal static partial class StorageSchema
 {
     /// <summary>Schema version this build writes and reads.</summary>
-    public const int Version = 25;
+    public const int Version = 26;
 
     public const string StatusActive = "Active";
     public const string StatusArchived = "Archived";
@@ -58,20 +58,27 @@ internal static class StorageSchema
             role TEXT NOT NULL,
             content_json TEXT NOT NULL,
             usage_json TEXT,
+            model_key TEXT NULL,
             at TEXT NOT NULL,
             PRIMARY KEY (session_id, seq)
         ) WITHOUT ROWID;
 
-        CREATE TABLE IF NOT EXISTS summaries (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+        CREATE TABLE IF NOT EXISTS session_compactions (
             session_id TEXT NOT NULL,
-            layer INTEGER NOT NULL,
-            from_seq INTEGER NOT NULL,
-            to_seq INTEGER NOT NULL,
-            text TEXT NOT NULL,
-            at TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS ix_summaries_session ON summaries (session_id, layer, from_seq);
+            seq INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            provider TEXT NULL,
+            model TEXT NULL,
+            keep_seq INTEGER NULL,
+            error TEXT NULL,
+            usage_json TEXT NULL,
+            metadata_json TEXT NULL,
+            at TEXT NOT NULL,
+            PRIMARY KEY (session_id, seq)
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS ix_session_compactions_session ON session_compactions (session_id, status, seq);
         """;
 
     private const string SessionColumnsSql = """
@@ -222,7 +229,7 @@ internal static class StorageSchema
     [
         ("sessions", ["id"], ["created_at", "last_active_at", "deleted_at"]),
         ("messages", ["session_id", "seq"], ["at"]),
-        ("summaries", ["id"], ["at"]),
+        ("session_compactions", ["session_id", "seq"], ["at"]),
         ("projects", ["id"], ["added_at", "closed_at"]),
         ("todos", ["id"], ["updated_at"]),
         ("sub_agent_state", ["session_id"], ["finished_at"]),
@@ -271,15 +278,6 @@ internal static class StorageSchema
         "CREATE UNIQUE INDEX IF NOT EXISTS ux_sessions_occupancy ON sessions (occupancy_key) " +
         "WHERE status = 'Active' AND parent_session_id IS NULL";
 
-    private const string FtsSchemaSql =
-        "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(session_id UNINDEXED, seq UNINDEXED, text, tokenize='unicode61 remove_diacritics 2')";
-
-    private const string AllMessagesSql = "SELECT session_id, seq, content_json FROM messages";
-
-    /// <summary>
-    /// The search tables of the removed no-FTS5 fallback. Nothing reads or writes them any more, and a row of
-    /// <c>messages_text</c> would outlive the purge that removed its session, so every open drops them.
-    /// </summary>
     private const string DropFallbackTablesSql = "DROP TABLE IF EXISTS messages_text;";
 
     /// <summary>
@@ -313,7 +311,7 @@ internal static class StorageSchema
         }
 
         await DropFallbackTablesAsync(connection, ct).ConfigureAwait(false);
-        await EnsureSearchTableAsync(connection, ct).ConfigureAwait(false);
+        await EnsureSessionSearchAsync(connection, ct).ConfigureAwait(false);
         await EnsureSessionWrittenPathsAsync(connection, ct).ConfigureAwait(false);
     }
 
@@ -501,6 +499,9 @@ internal static class StorageSchema
                 break;
             case 24:
                 await MigrateToV25Async(connection, transaction, ct).ConfigureAwait(false);
+                break;
+            case 25:
+                await MigrateToV26Async(connection, transaction, ct).ConfigureAwait(false);
                 break;
             default:
                 throw new InvalidOperationException($"No migration from schema {current.ToString(CultureInfo.InvariantCulture)}.");
@@ -838,7 +839,8 @@ internal static class StorageSchema
     }
 
     /// <summary>
-    /// The v25 step: the turn-ledger projection is gone, so its tables, full-text index and triggers are dropped.
+    /// The v25 step: the turn-ledger tables and the old layered summaries are gone; the OpenCode-shaped compaction table
+    /// takes the summaries' place, with its timestamp guards installed in the same step.
     /// </summary>
     private static async Task MigrateToV25Async(
         SqliteConnection connection,
@@ -848,8 +850,65 @@ internal static class StorageSchema
         await ExecuteAsync(
             connection,
             transaction,
-            "DROP TABLE IF EXISTS turn_ledger_fts; DROP TABLE IF EXISTS turn_ledger; DROP TABLE IF EXISTS turn_ledger_text;",
+            """
+            DROP TABLE IF EXISTS turn_ledger_fts; DROP TABLE IF EXISTS turn_ledger; DROP TABLE IF EXISTS turn_ledger_text;
+            DROP TABLE IF EXISTS summaries;
+            CREATE TABLE IF NOT EXISTS session_compactions (
+                session_id TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                provider TEXT NULL,
+                model TEXT NULL,
+                keep_seq INTEGER NULL,
+                error TEXT NULL,
+                usage_json TEXT NULL,
+                metadata_json TEXT NULL,
+                at TEXT NOT NULL,
+                PRIMARY KEY (session_id, seq)
+            ) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS ix_session_compactions_session ON session_compactions (session_id, status, seq);
+            """,
             ct).ConfigureAwait(false);
+        await InstallTimestampGuardsAsync(connection, transaction, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The v26 step: repairs a database that recorded the pre-compaction v25 shape (no <c>session_compactions</c> table), records
+    /// which model produced each measured assistant message, and removes the old single-session search index.
+    /// </summary>
+    private static async Task MigrateToV26Async(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        CancellationToken ct)
+    {
+        await ExecuteAsync(
+            connection,
+            transaction,
+            """
+            DROP TABLE IF EXISTS summaries;
+            DROP TABLE IF EXISTS messages_fts;
+            CREATE TABLE IF NOT EXISTS session_compactions (
+                session_id TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                provider TEXT NULL,
+                model TEXT NULL,
+                keep_seq INTEGER NULL,
+                error TEXT NULL,
+                usage_json TEXT NULL,
+                metadata_json TEXT NULL,
+                at TEXT NOT NULL,
+                PRIMARY KEY (session_id, seq)
+            ) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS ix_session_compactions_session ON session_compactions (session_id, status, seq);
+            """,
+            ct).ConfigureAwait(false);
+        await AddColumnIfMissingAsync(connection, transaction, "messages", "model_key", "TEXT NULL", ct).ConfigureAwait(false);
+        await InstallTimestampGuardsAsync(connection, transaction, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -1235,79 +1294,6 @@ internal static class StorageSchema
         }
 
         return true;
-    }
-
-    /// <summary>
-    /// Makes sure the message index exists and is populated. The table is created and backfilled in one transaction, so an
-    /// interrupted first run cannot leave an empty index behind: messages stored before this schema existed stay findable.
-    /// </summary>
-    private static async Task EnsureSearchTableAsync(SqliteConnection connection, CancellationToken ct)
-    {
-        if (await SearchTableExistsAsync(connection, "messages_fts", null, ct).ConfigureAwait(false))
-        {
-            return;
-        }
-
-        using var transaction = connection.BeginTransaction(deferred: false);
-        if (await SearchTableExistsAsync(connection, "messages_fts", transaction, ct).ConfigureAwait(false))
-        {
-            transaction.Rollback();
-            return;
-        }
-
-        await ExecuteAsync(connection, transaction, FtsSchemaSql, ct).ConfigureAwait(false);
-        await BackfillSearchAsync(connection, transaction, ct).ConfigureAwait(false);
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
-    }
-
-    private static async Task<bool> SearchTableExistsAsync(
-        SqliteConnection connection,
-        string name,
-        SqliteTransaction? transaction,
-        CancellationToken ct = default)
-    {
-        await using var command = StorageDb.Command(
-            connection, transaction, "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = $name");
-        command.Parameters.AddWithValue("$name", name);
-        var value = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
-        return (value is long count ? count : Convert.ToInt64(value, CultureInfo.InvariantCulture)) > 0;
-    }
-
-    /// <summary>The first fill of the index: every message whose text is readable, in the same transaction as the create.</summary>
-    private static async Task BackfillSearchAsync(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        CancellationToken ct)
-    {
-        await using var select = connection.CreateCommand();
-        select.Transaction = transaction;
-        select.CommandText = AllMessagesSql;
-        await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            string text;
-            try
-            {
-                text = MessageJson.ExtractSearchText(MessageJson.Deserialize(reader.GetString(2)));
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                continue;
-            }
-
-            if (text.Length == 0)
-            {
-                continue;
-            }
-
-            await using var insert = connection.CreateCommand();
-            insert.Transaction = transaction;
-            insert.CommandText = "INSERT INTO messages_fts (session_id, seq, text) VALUES ($s, $q, $t)";
-            insert.Parameters.AddWithValue("$s", reader.GetString(0));
-            insert.Parameters.AddWithValue("$q", reader.GetInt64(1));
-            insert.Parameters.AddWithValue("$t", text);
-            await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        }
     }
 
     private static async Task ExecuteAsync(

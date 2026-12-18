@@ -1,8 +1,12 @@
 using Forge.Abstractions;
 using Forge.Abstractions.Logging;
 using Forge.App.Localization;
+using Forge.App.Logging;
 using Forge.App.Notifications;
 using Forge.HostClient;
+using Forge.Ipc;
+using Microsoft.Extensions.Logging;
+using ZLogger;
 
 namespace Forge.App.Composition;
 
@@ -40,6 +44,44 @@ internal sealed class ExtensionHostSupervisor : IAsyncDisposable
     }
 
     public HostStatus Status => client.Status;
+
+    /// <summary>
+    /// Best-effort request to the host to drop idle pre-warmed script executors under memory pressure. Called from the
+    /// UI-thread pressure check; the round trip runs on the thread pool and a host that is not running is simply skipped.
+    /// </summary>
+    public void RequestMemoryRelief()
+    {
+        if (client.Status != HostStatus.Running)
+        {
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        var last = Interlocked.Read(ref lastMemoryReliefTicks);
+        if (now - last < 2_000 || Interlocked.CompareExchange(ref lastMemoryReliefTicks, now, last) != last)
+        {
+            return;
+        }
+
+        _ = RelieveHostMemoryAsync();
+    }
+
+    private async Task RelieveHostMemoryAsync()
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await client.RelieveMemoryAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or IpcConnectionClosedException
+            or IpcTimeoutException or IpcRemoteException or IpcProtocolException or IOException or ObjectDisposedException
+            or OperationCanceledException)
+        {
+            AppLogs.Memory.ZLogWarning($"relieving host memory failed: {exception.Message}");
+        }
+    }
+
+    private long lastMemoryReliefTicks;
 
     /// <summary>The underlying client, so the agent runtime can reach the tool surface and <c>run_code</c>.</summary>
     public ExtensionHostClient Client => client;

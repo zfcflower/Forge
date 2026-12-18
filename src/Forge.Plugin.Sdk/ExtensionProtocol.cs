@@ -25,6 +25,7 @@ public static class ExtensionProtocol
     public const string PluginApprove = "plugin.approve";     // PluginApproveRequest → IpcEmpty
     public const string PluginRevoke = "plugin.revoke";       // PluginVersionRequest → IpcEmpty
     public const string PluginsRefresh = "plugins.refresh";   // IpcEmpty → IpcEmpty
+    public const string HostRelieveMemory = "host.relieve_memory"; // IpcEmpty → IpcEmpty; drops idle pre-warmed script executors and idle plugin workers
     public const string HostStop = "host.stop";               // IpcEmpty → IpcEmpty
 
     // Main program → Host: agent-authored extensions (ExtensionAuthoring.cs). Staged content lives in <plugins>/.pending/<id>/,

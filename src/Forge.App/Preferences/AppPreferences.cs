@@ -12,6 +12,7 @@ using Forge.App.ViewModels;
 using Forge.IO;
 using Forge.IO.Tools;
 using Forge.App.Logging;
+using Forge.Core.Tools;
 using ZLogger;
 
 namespace Forge.App.Preferences;
@@ -135,7 +136,6 @@ internal sealed class AppPreferences : ObservableObject
     public const int MaxPalettePerSourceLimit = 500;
     public const int DefaultPalettePerSourceLimit = 50;
     public const bool DefaultChatToolImagesToModel = true;
-    public const bool DefaultChatContextBudget = true;
 
     /// <summary>Directory names a search skips below the path it was given; the default covers the common build layouts.</summary>
     public static string DefaultToolsIgnoredDirectories => ToolOptions.DefaultIgnoredDirectoryText;
@@ -269,7 +269,6 @@ internal sealed class AppPreferences : ObservableObject
     private bool notificationPermissionReprompt = DefaultNotificationPermissionReprompt;
     private int palettePerSourceLimit = DefaultPalettePerSourceLimit;
     private bool chatToolImagesToModel = DefaultChatToolImagesToModel;
-    private bool chatContextBudget = DefaultChatContextBudget;
     private string toolsIgnoredDirectories = DefaultToolsIgnoredDirectories;
     private int chatArtifactSpillChars = DefaultChatArtifactSpillChars;
     private int chatArtifactPreviewChars = DefaultChatArtifactPreviewChars;
@@ -439,6 +438,12 @@ internal sealed class AppPreferences : ObservableObject
     /// their definitions cost every request. Used only while no switch was ever saved.
     /// </summary>
     public static readonly string[] DefaultToolsDisabled =
+    [
+        ExtensionToolNames.Extension,
+    ];
+
+    /// <summary>The three per-operation extension-authoring tools merged into <c>extension</c>; a stored switch for any of them migrates to it.</summary>
+    private static readonly string[] LegacyExtensionToolNames =
     [
         "extension_list", "extension_stage", "extension_manage",
     ];
@@ -654,12 +659,6 @@ internal sealed class AppPreferences : ObservableObject
 
     /// <summary>Whether images a tool returned are sent back to the model (wave W4).</summary>
     public bool ChatToolImagesToModel { get => chatToolImagesToModel; set => Set(ref chatToolImagesToModel, value); }
-
-    /// <summary>
-    /// Whether every request carries one trailing line telling the model its own context usage and trigger line. On by
-    /// default: the model then knows how much room is left instead of inferring it from truncated tool output.
-    /// </summary>
-    public bool ChatContextBudget { get => chatContextBudget; set => Set(ref chatContextBudget, value); }
 
     /// <summary>Directory names a search skips below the path it was given (comma separated); the default covers the common build layouts.</summary>
     public string ToolsIgnoredDirectories
@@ -900,8 +899,9 @@ internal sealed class AppPreferences : ObservableObject
         toolsBashTimeoutSeconds = section.ToolsBashTimeoutSeconds is { } bashTimeout
             ? Math.Clamp(bashTimeout, MinToolBashTimeoutSeconds, MaxToolBashTimeoutSeconds)
             : DefaultToolBashTimeoutSeconds;
-        // Absent means the user never touched a switch: the default-off tools apply. A saved list, even an empty one, is theirs.
-        toolsDisabled = NormalizeNames(section.ToolsDisabled ?? DefaultToolsDisabled);
+        // Absent means the user never touched a switch: the default-off tools apply. A saved list, even an empty one, is theirs;
+        // the old three extension tools are mapped onto the one merged `extension` tool so default-off stays off.
+        toolsDisabled = NormalizeNames(section.ToolsDisabled is null ? DefaultToolsDisabled : MigrateDisabledTools(section.ToolsDisabled));
         toolsPermission = Permission(section.ToolsPermission);
         skillImports = SkillSettings.NormalizeImports(section.SkillImports);
         skillsDisabled = NormalizeNames(section.SkillsDisabled);
@@ -944,7 +944,6 @@ internal sealed class AppPreferences : ObservableObject
             ? Math.Clamp(palettePerSourceLimitLoaded, MinPalettePerSourceLimit, MaxPalettePerSourceLimit)
             : DefaultPalettePerSourceLimit;
         chatToolImagesToModel = section.ChatToolImagesToModel ?? DefaultChatToolImagesToModel;
-        chatContextBudget = section.ChatContextBudget ?? DefaultChatContextBudget;
         toolsIgnoredDirectories = section.ToolsIgnoredDirectories ?? DefaultToolsIgnoredDirectories;
         chatArtifactSpillChars = section.ChatArtifactSpillChars is { } spillLoaded
             ? Math.Clamp(spillLoaded, MinChatArtifactSpillChars, MaxChatArtifactSpillChars)
@@ -1068,7 +1067,6 @@ internal sealed class AppPreferences : ObservableObject
             NotificationPermissionReprompt = notificationPermissionReprompt,
             PalettePerSourceLimit = palettePerSourceLimit,
             ChatToolImagesToModel = chatToolImagesToModel,
-            ChatContextBudget = chatContextBudget,
             ToolsIgnoredDirectories = toolsIgnoredDirectories,
             ChatArtifactSpillChars = chatArtifactSpillChars,
             ChatArtifactPreviewChars = chatArtifactPreviewChars,
@@ -1220,6 +1218,33 @@ internal sealed class AppPreferences : ObservableObject
                 .Where(static n => n.Length > 0)
                 .Distinct(StringComparer.Ordinal)
                 .Order(StringComparer.Ordinal)];
+
+    /// <summary>Carries a stored old extension-tool switch onto the merged <c>extension</c> tool and drops the legacy names.</summary>
+    private static IEnumerable<string> MigrateDisabledTools(IEnumerable<string> names)
+    {
+        var extensionDisabled = false;
+        foreach (var raw in names)
+        {
+            var name = raw?.Trim() ?? string.Empty;
+            if (name.Length == 0)
+            {
+                continue;
+            }
+
+            if (LegacyExtensionToolNames.Contains(name, StringComparer.Ordinal))
+            {
+                extensionDisabled = true;
+                continue;
+            }
+
+            yield return name;
+        }
+
+        if (extensionDisabled)
+        {
+            yield return ExtensionToolNames.Extension;
+        }
+    }
 
     private static string Token(string? value, string[] allowed, string fallback)
     {
@@ -1439,9 +1464,6 @@ internal sealed class PreferencesSection
 
     [JsonPropertyName("chatToolImagesToModel")]
     public bool? ChatToolImagesToModel { get; set; }
-
-    [JsonPropertyName("chatContextBudget")]
-    public bool? ChatContextBudget { get; set; }
 
     [JsonPropertyName("toolsIgnoredDirectories")]
     public string? ToolsIgnoredDirectories { get; set; }

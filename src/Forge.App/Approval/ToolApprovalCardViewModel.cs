@@ -152,21 +152,21 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
 
     /// <summary>
     /// True for the extension deletion confirmation, which replaces the generic tool-call heading. The tool also disables, and
-    /// that is undoable, so the heading follows the call's <c>operation</c> rather than the tool's name.
+    /// that is undoable, so the heading follows the call's <c>action</c> rather than the tool's name.
     /// </summary>
-    public bool IsDelete => string.Equals(request.ToolName, ExtensionToolNames.Manage, StringComparison.Ordinal)
-        && OperationIs(ExtensionManageTool.DeleteOperation);
+    public bool IsDelete => string.Equals(request.ToolName, ExtensionToolNames.Extension, StringComparison.Ordinal)
+        && ActionIs(ExtensionTool.DeleteAction);
 
-    /// <summary>Whether this call's <c>operation</c> is the named one; a call that does not parse is not it.</summary>
-    private bool OperationIs(string operation)
+    /// <summary>Whether this call's <c>action</c> is the named one; a call that does not parse is not it.</summary>
+    private bool ActionIs(string action)
     {
         try
         {
             using var document = JsonDocument.Parse(request.ArgumentsJson);
             return document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("operation", out var value)
+                && document.RootElement.TryGetProperty("action", out var value)
                 && value.ValueKind == JsonValueKind.String
-                && string.Equals(value.GetString()?.Trim(), operation, StringComparison.OrdinalIgnoreCase);
+                && string.Equals(value.GetString()?.Trim(), action, StringComparison.OrdinalIgnoreCase);
         }
         catch (JsonException)
         {

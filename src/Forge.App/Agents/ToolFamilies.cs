@@ -1,5 +1,7 @@
 using System.Collections.Frozen;
 using Forge.Abstractions;
+using Forge.Core.Agents;
+using Forge.Core.Tools;
 
 namespace Forge.App.Agents;
 
@@ -58,8 +60,8 @@ internal static class ToolFamilies
         [CodeToolNames.FindReferences] = StepFamily.Files,
 
         // A session's own past, and the specs that answer for it.
-        ["search_session"] = StepFamily.Retrieval,
-        ["read_session"] = StepFamily.Retrieval,
+        ["session_search"] = StepFamily.Retrieval,
+        ["session_read"] = StepFamily.Retrieval,
         ["read_artifact"] = StepFamily.Retrieval,
         ["spec_get"] = StepFamily.Retrieval,
         ["spec_graph"] = StepFamily.Retrieval,
@@ -87,16 +89,12 @@ internal static class ToolFamilies
 
         // Delegation and the tools a parent answers with.
         ["spawn_agent"] = StepFamily.Agents,
-        ["subagent_steer"] = StepFamily.Agents,
-        ["subagent_followup"] = StepFamily.Agents,
-        ["subagent_stop"] = StepFamily.Agents,
+        [SubAgentControlTool.Name] = StepFamily.Agents,
         ["models"] = StepFamily.Agents,
         ["review_comments"] = StepFamily.Agents,
         ["review_comment_resolve"] = StepFamily.Agents,
 
-        ["extension_list"] = StepFamily.Extensions,
-        ["extension_stage"] = StepFamily.Extensions,
-        ["extension_manage"] = StepFamily.Extensions,
+        [ExtensionToolNames.Extension] = StepFamily.Extensions,
 
         [ToolCatalog.RunCode] = StepFamily.Script,
     }.ToFrozenDictionary(StringComparer.Ordinal);

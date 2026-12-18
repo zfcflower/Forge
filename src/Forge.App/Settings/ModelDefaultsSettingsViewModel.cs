@@ -11,11 +11,11 @@ using Forge.Core.Providers;
 namespace Forge.App.Settings;
 
 /// <summary>
-/// The block of the <c>agents</c> page that sets a conversation up before it starts: the global default context window, the
-/// automatic compaction thresholds, and each built-in agent's model and thinking effort.
+/// The block of the <c>agents</c> page that sets a conversation up before it starts: the global default context window
+/// and each built-in agent's model and thinking effort.
 /// <para>
-/// It lives here rather than on the provider page because none of the three describes a provider: the window is a default
-/// for every model the catalogue resolves, compaction is a property of a turn, and the agent rows name a
+/// It lives here rather than on the provider page because neither describes a provider: the window is a default
+/// for every model the catalogue resolves, and the agent rows name a
 /// <c>提供商 · 模型</c> pair that may come from any connected provider. The provider page keeps what is about providers —
 /// the model catalog, the connected list and the built-in vendors.
 /// </para>
@@ -46,7 +46,6 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
         AgentDefaultsStore? agentDefaults = null,
         PromptTemplateService? promptTemplates = null,
         Action<Action>? post = null,
-        CompactionSettingsStore? compaction = null,
         AppPreferences? preferences = null,
         ComposerPreferences? composerPreferences = null)
     {
@@ -58,16 +57,12 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
         // The same pinned-models list the composer's picker writes: a pin toggled on a card is the pin the toolbar sees.
         this.composerPreferences = composerPreferences ?? ComposerPreferences.Shared;
         this.post = post ?? (static action => action());
-        Compaction = new CompactionSettingsViewModel(compaction ?? new CompactionSettingsStore(services.Store.SettingsPath), preferences);
 
         services.Changed += OnProvidersChanged;
         this.promptTemplates.Changed += OnPromptTemplatesChanged;
 
         Loc.Instance.LanguageChanged += OnLanguageChanged;
     }
-
-    /// <summary>The automatic compaction block: thresholds relative to each model's effective window.</summary>
-    public CompactionSettingsViewModel Compaction { get; }
 
     public string DefaultContextWindowLabel => ProviderStrings.ProvidersDefaultsContextWindow;
 
@@ -101,13 +96,12 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
     public string AgentsHint => ProviderStrings.ProvidersAgentsHint;
 
     /// <summary>
-    /// Re-reads what the block shows: the stored window, the agent rows from the live catalogue, and the compaction values.
+    /// Re-reads what the block shows: the stored window and the agent rows from the live catalogue.
     /// The settings page calls this when the section is shown; the catalogue notifications do the same after an edit.
     /// </summary>
     public void Reload()
     {
         DefaultContextWindowText = services.Catalog.DefaultContextWindow.ToString();
-        Compaction.Reload();
         agentDefaults.Reload();
         RebuildAgentRows();
     }
@@ -157,7 +151,6 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
         promptTemplates.Changed -= OnPromptTemplatesChanged;
 
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
-        Compaction.Dispose();
     }
 
     /// <summary>Rebuilds the agent rows from the store and the live catalogue, keeping each stored choice selected.</summary>

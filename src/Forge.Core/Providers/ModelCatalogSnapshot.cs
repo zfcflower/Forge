@@ -14,12 +14,14 @@ namespace Forge.Core.Providers;
 /// The reasoning steps the source says the model accepts, ascending from <see cref="ThinkingEffort.Off"/>; <c>null</c> when
 /// it said nothing usable (a plain on/off toggle is not a set of steps).
 /// </param>
+/// <param name="InputLimit">The largest prompt the source states (<c>limit.input</c>), when it names one separately.</param>
 public sealed record ModelCatalogModel(
     int? ContextWindow,
     int? MaxOutputTokens,
     ModelPricing? Pricing,
     ModelInputs? Inputs,
-    IReadOnlyList<ThinkingEffort>? ReasoningSteps)
+    IReadOnlyList<ThinkingEffort>? ReasoningSteps,
+    int? InputLimit = null)
 {
     /// <summary>
     /// Whether the source says the model reasons, even when it lists no steps (<c>reasoning: true</c> with an on/off
@@ -35,9 +37,9 @@ public sealed record ModelCatalogModel(
 
     /// <summary>
     /// The same facts as <see cref="ModelMetadata"/>, so the catalog layer can be merged into the resolution chain: the
-    /// context window, the largest single reply, the prices and the capabilities.
+    /// context window, the input limit, the largest single reply, the prices and the capabilities.
     /// </summary>
-    public ModelMetadata ToMetadata() => new(ContextWindow, Pricing, MaxOutputTokens) { Capabilities = Capabilities };
+    public ModelMetadata ToMetadata() => new(ContextWindow, Pricing, MaxOutputTokens, InputLimit) { Capabilities = Capabilities };
 }
 
 /// <summary>

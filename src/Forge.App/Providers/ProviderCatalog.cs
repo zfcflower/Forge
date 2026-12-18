@@ -800,6 +800,68 @@ internal sealed class ProviderCatalog
     }
 
     /// <summary>
+    /// The raw context window (<c>limit.context</c>) from the metadata chain without the global
+    /// <c>modelCatalog.defaultContextWindow</c> override, used where OpenCode fits output against <c>limit.context</c>.
+    /// </summary>
+    public int? ContextLimit(string? modelId, string? providerId = null)
+    {
+        var metadata = RawMetadataFor(modelId, providerId);
+        return metadata.ContextWindow is > 0 ? metadata.ContextWindow : null;
+    }
+
+    /// <summary>
+    /// The input window compaction sizes requests against, from the metadata chain without the global
+    /// <c>modelCatalog.defaultContextWindow</c> convenience: the smaller of <see cref="ModelMetadata.InputLimit"/> and
+    /// <see cref="ModelMetadata.ContextWindow"/> when both are stated, otherwise either one that is. Null when unknown.
+    /// </summary>
+    public int? CompactionWindow(string? modelId, string? providerId = null)
+    {
+        var metadata = RawMetadataFor(modelId, providerId);
+        var input = metadata.InputLimit is > 0 ? metadata.InputLimit : null;
+        var context = metadata.ContextWindow is > 0 ? metadata.ContextWindow : null;
+        return input is { } limit && context is { } window
+            ? Math.Min(limit, window)
+            : input ?? context;
+    }
+
+    private ModelMetadata RawMetadataFor(string? modelId, string? providerId)
+    {
+        if (string.IsNullOrEmpty(modelId))
+        {
+            return ModelMetadata.Unknown;
+        }
+
+        if (!string.IsNullOrWhiteSpace(providerId) && Find(providerId) is { } chosen)
+        {
+            return chosen.MetadataFor(modelId);
+        }
+
+        if (Default is { } defaultProvider)
+        {
+            var resolved = defaultProvider.MetadataFor(modelId);
+            if (resolved.IsKnown)
+            {
+                return resolved;
+            }
+        }
+
+        foreach (var provider in Providers)
+        {
+            var resolved = provider.MetadataFor(modelId);
+            if (resolved.IsKnown)
+            {
+                return resolved;
+            }
+        }
+
+        return ModelMetadataResolver.Resolve(
+            modelId,
+            modelCatalog?.Lookup(null, null, null, modelId),
+            providerMetadata: null,
+            userOverride: null);
+    }
+
+    /// <summary>
     /// The reasoning steps for a model, in the context of the provider that serves it (a model id can be served by two
     /// providers with different step maps). Same order as <see cref="MetadataFor"/>: the provider that actually serves the
     /// model first, then the default one, then any provider that knows it, then the compiled table.

@@ -28,8 +28,9 @@ namespace Forge.App.Agents;
 internal static class CodeModeTools
 {
     /// <summary>
-    /// The ten file and shell tools of <see cref="FileTools.All"/>: a single <c>edit</c>, <c>grep</c> or one command is the
-    /// ordinary step of a turn.
+    /// The ten file and shell tools of <see cref="FileTools.All"/>: a script may call every one its agent holds.
+    /// <c>copy</c>, <c>move</c> and <c>delete</c> remain dedicated tools for their path boundary and version ledger, but
+    /// stay script-only by default while <c>run_code</c> is active.
     /// </summary>
     internal static readonly string[] FileAndShellTools =
     [
@@ -44,24 +45,36 @@ internal static class CodeModeTools
     internal static readonly string[] TerminalReads = [WebFetchTool.Name, GitTools.StatusName, GitTools.LogName];
 
     /// <summary>
-    /// The direct surface that needs nothing from the session: <see cref="FileAndShellTools"/>, <see cref="TerminalReads"/>,
-    /// <c>repo_map</c> and <see cref="CodeToolNames.All"/>. One call ends one question; a script earns its place on several
-    /// calls or on a chain, so an index, a fan-out and a remote write are what stays inside a script. They stay callable
-    /// from a script too: placement is about what the model is offered, not about what it may reach.
+    /// The direct surface that needs nothing from the session: the ordinary file and shell tools (<c>copy</c>, <c>move</c>
+    /// and <c>delete</c> stay script-only by default), <see cref="TerminalReads"/>, <c>repo_map</c> and
+    /// <see cref="CodeToolNames.All"/>. One call ends one question; a script earns its place on several calls or on a
+    /// chain, so an index, a fan-out and a remote write are what stays inside a script. They stay callable from a script
+    /// too: placement is about what the model is offered, not about what it may reach.
     /// </summary>
     internal static readonly string[] AlwaysDirectCore =
-        [.. FileAndShellTools, .. TerminalReads, RepoMapTool.Name, .. CodeToolNames.All];
+    [
+        "read", "write", "edit", "ls", "find", "grep", "shell",
+        .. TerminalReads, RepoMapTool.Name, .. CodeToolNames.All,
+    ];
+
+    /// <summary>The spec tools that end a single lookup or write; the graph, search and validation tools stay script-only.</summary>
+    private static readonly string[] AlwaysDirectSpecTools = ["spec_get", "spec_edit"];
 
     /// <summary>
     /// Whether a tool is offered directly even to an agent holding <c>run_code</c>: <see cref="AlwaysDirectCore"/> plus the
-    /// spec tools this session provides. A spec tool is a lookup or a single write that ends in one call like the rest, but
-    /// which ones exist is the session's input (specs come and go), so they come in from the caller instead of a literal here.
+    /// direct spec tools this session provides (<c>spec_get</c>, <c>spec_edit</c>). Spec reads that navigate or validate
+    /// stay script-only like the other chain tools, but exist only while the session has specs, so the caller supplies them.
     /// </summary>
     internal static bool IsAlwaysDirect(string name, IReadOnlyList<ITool> specTools)
     {
         if (Array.IndexOf(AlwaysDirectCore, name) >= 0)
         {
             return true;
+        }
+
+        if (Array.IndexOf(AlwaysDirectSpecTools, name) < 0)
+        {
+            return false;
         }
 
         for (var index = 0; index < specTools.Count; index++)

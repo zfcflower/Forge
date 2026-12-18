@@ -964,6 +964,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
     {
         "tool_calls" or "function_call" => StopReason.ToolUse,
         "length" => StopReason.MaxTokens,
+        "content_filter" => StopReason.ContentFilter,
         "stop" => HasToolCalls(blocks) ? StopReason.ToolUse : StopReason.EndTurn,
         null => HasToolCalls(blocks) ? StopReason.ToolUse : StopReason.Other,
         _ => StopReason.Other,

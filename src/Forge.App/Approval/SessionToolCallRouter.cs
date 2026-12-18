@@ -40,9 +40,7 @@ internal sealed class SessionToolCallRouter : IHostToolCallRouter
 {
     private static readonly HashSet<string> Blocked = new(
         [
-            ExtensionToolNames.List,
-            ExtensionToolNames.Stage,
-            ExtensionToolNames.Manage,
+            ExtensionToolNames.Extension,
         ],
         StringComparer.Ordinal);
 

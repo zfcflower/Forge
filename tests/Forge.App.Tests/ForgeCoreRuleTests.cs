@@ -218,7 +218,7 @@ public sealed class ForgeCoreRuleTests : IDisposable
     /// ever appended, so writing a newer one leaves the older row exactly as it was.
     /// </summary>
     [Fact]
-    public async Task A_returned_seq_is_already_on_disk_and_summaries_are_only_appended()
+    public async Task A_returned_seq_is_already_on_disk_and_compactions_share_the_message_sequence()
     {
         await using var store = new SqliteSessionStore(directory);
         var row = await store.CreateSessionAsync(directory, "Root", Ct);
@@ -241,15 +241,23 @@ public sealed class ForgeCoreRuleTests : IDisposable
         Assert.Equal([seq], stored.Select(static message => message.Seq));
         Assert.Equal("hello", Assert.IsType<TextBlock>(Assert.Single(stored[0].Message.Content)).Text);
 
-        // A newer summary of the same layer is an INSERT: the older row keeps its own text and range.
+        // Compaction rows share the session's sequence stream, so the checkpoint stays ordered with the messages after it.
         var at = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
-        await store.PutSummaryAsync(new SummaryRecord(row.Id, 2, 1, 1, "first", at), Ct);
-        await store.PutSummaryAsync(new SummaryRecord(row.Id, 2, 1, 3, "second", at.AddMinutes(1)), Ct);
+        var firstSeq = await store.AppendCompactionAsync(
+            row.Id,
+            new CompactionRecord(row.Id, 0, CompactionStatus.Completed, CompactionReason.Auto, "first", At: at),
+            Ct);
+        var secondSeq = await store.AppendCompactionAsync(
+            row.Id,
+            new CompactionRecord(row.Id, 0, CompactionStatus.Completed, CompactionReason.Manual, "second", At: at.AddMinutes(1)),
+            Ct);
 
-        var summaries = await store.GetSummariesAsync(row.Id, Ct);
-        Assert.Equal(["first", "second"], summaries.Select(static summary => summary.Text));
-        Assert.Equal([1L, 3L], summaries.Select(static summary => summary.ToSeq));
-        Assert.Equal([at, at.AddMinutes(1)], summaries.Select(static summary => summary.At));
+        Assert.Equal([seq + 1, seq + 2], [firstSeq, secondSeq]);
+        var compactions = await store.GetCompactionsAsync(row.Id, Ct);
+        Assert.Equal(["first", "second"], compactions.Select(static compaction => compaction.Summary));
+        Assert.Equal([firstSeq, secondSeq], compactions.Select(static compaction => compaction.Seq));
+        Assert.Equal([at, at.AddMinutes(1)], compactions.Select(static compaction => compaction.At));
+        Assert.Equal(secondSeq, await store.LastSeqAsync(row.Id, Ct));
     }
 
     /// <summary>

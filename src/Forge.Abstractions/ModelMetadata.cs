@@ -76,7 +76,11 @@ public sealed record ModelCapabilities(ModelInputs? Inputs, IReadOnlyList<Thinki
 /// The largest single reply the model accepts, which is also the output reserve compaction must leave free. <c>null</c> when
 /// no source named one.
 /// </param>
-public sealed record ModelMetadata(int? ContextWindow, ModelPricing? Pricing, int? MaxOutputTokens = null)
+/// <param name="InputLimit">
+/// The largest prompt the model accepts (<c>models.dev</c> <c>limit.input</c>), when it states one separately from the
+/// context window. <c>null</c> when no source named one.
+/// </param>
+public sealed record ModelMetadata(int? ContextWindow, ModelPricing? Pricing, int? MaxOutputTokens = null, int? InputLimit = null)
 {
     /// <summary>Nothing is known: no window, no reply limit, no prices, no capabilities.</summary>
     public static ModelMetadata Unknown { get; } = new(null, null);
@@ -85,7 +89,8 @@ public sealed record ModelMetadata(int? ContextWindow, ModelPricing? Pricing, in
     public ModelCapabilities? Capabilities { get; init; }
 
     /// <summary>At least one half carries a value; a fully unknown metadata is never worth showing.</summary>
-    public bool IsKnown => ContextWindow is > 0 || Pricing is not null || MaxOutputTokens is > 0 || Capabilities is { IsKnown: true };
+    public bool IsKnown =>
+        ContextWindow is > 0 || Pricing is not null || MaxOutputTokens is > 0 || InputLimit is > 0 || Capabilities is { IsKnown: true };
 
     /// <summary>
     /// Field-wise merge: every field <paramref name="other"/> knows replaces the one here, every unknown field of
@@ -108,7 +113,8 @@ public sealed record ModelMetadata(int? ContextWindow, ModelPricing? Pricing, in
         return new ModelMetadata(
             other.ContextWindow is > 0 ? other.ContextWindow : ContextWindow,
             other.Pricing ?? Pricing,
-            other.MaxOutputTokens is > 0 ? other.MaxOutputTokens : MaxOutputTokens)
+            other.MaxOutputTokens is > 0 ? other.MaxOutputTokens : MaxOutputTokens,
+            other.InputLimit is > 0 ? other.InputLimit : InputLimit)
         {
             Capabilities = capabilities?.IsKnown == true ? capabilities : null,
         };
