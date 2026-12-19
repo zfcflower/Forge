@@ -406,7 +406,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
                 Providers = static _ => throw new InvalidOperationException("no model is asked here"),
                 Todos = todos,
                 Tools = [],
-                Agents = [new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ["read"])],
+                Agents = [new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))],
                 Layers = new PromptLayers(string.Empty, null, null),
                 Composer = new PromptComposer(),
                 Reviews = new OneFileChangeSets(),
@@ -455,7 +455,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
                 Providers = static _ => throw new InvalidOperationException("no model is asked here"),
                 Todos = todos,
                 Tools = [],
-                Agents = [new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ["read"])],
+                Agents = [new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))],
                 Layers = new PromptLayers(string.Empty, null, null),
                 Composer = new PromptComposer(),
                 Reviews = new OneFileChangeSets(),
@@ -610,7 +610,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
     private static SubAgentScheduler Scheduler(TaskCompletionSource<string> reply)
     {
         var scheduler = new SubAgentScheduler(
-            new AgentCatalog([new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ["read"])]),
+            new AgentCatalog([new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))]),
             new PromptLayers(string.Empty, null, null),
             new PromptComposer(),
             null,

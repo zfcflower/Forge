@@ -62,7 +62,7 @@ public sealed class CompactionJobsTests : IDisposable
         await store.TouchAsync(automation.Id, baseTime.AddMinutes(40), Ct);
 
         var scheduler = new SubAgentScheduler(
-            new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ["read"])]),
+            new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))]),
             new PromptLayers("sys", null, null),
             new PromptComposer(),
             store,
@@ -352,7 +352,7 @@ public sealed class CompactionJobsTests : IDisposable
 
     private static SubAgentScheduler Scheduler(ISessionStore store, string rootId, TimeProvider? clock = null) =>
         new(
-            new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ["read"])]),
+            new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))]),
             new PromptLayers("sys", null, null),
             new PromptComposer(),
             store,

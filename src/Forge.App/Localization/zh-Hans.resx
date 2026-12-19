@@ -13,9 +13,6 @@
   <data name="agentSession.reason.noKind" feature="agentSession" xml:space="preserve">
     <value>没有可用作会话的 Agent 种类:它们的工具集能改 git 或开 PR</value>
   </data>
-  <data name="agentSession.agent.noTools" feature="agentSession" xml:space="preserve">
-    <value>这个 Agent 没有 tools 白名单,不能作为 Agent 会话运行</value>
-  </data>
   <data name="agentSession.agent.rootOnlyTools" feature="agentSession" xml:space="preserve">
     <value>这个 Agent 的白名单含 git 写或 PR 工具,只能在根会话里用</value>
   </data>
@@ -1106,7 +1103,7 @@
     <value>脚本工具(run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>脚本能调到它所在 Agent 持有的工具:文件与 shell 工具(read、ls、find、grep、write、edit、copy、move、delete、shell)、web 工具、除 git_diff 外的只读 git 工具、MCP 工具,以及插件声明的全部工具;每次调用都与直接调用一样审批。扩展宿主运行时,持有 run_code 的 Agent 仍直接拿到常规文件与 shell 工具(read、write、edit、ls、find、grep、shell),以及 repo_map、代码智能工具、spec_get、spec_edit 和一次调用就能终结的读取(web_fetch、git_status、git_log);copy、move、delete、spec_graph、spec_search、spec_validate、web_search、git_fetch、MCP 与插件工具只经脚本拿到。git_diff 与 git 写工具永不进脚本。</value>
+    <value>脚本可以调用其 Agent 持有的所有工具，但不含 harness 工具（run_code 本身、read_artifact、session_read、session_search、ask_user、todo、set_title、skill、spawn_agent、subagent、message_session、wait、cancel）、mcp_tool_search、git_diff、git_commit 和扩展编写工具。扩展宿主运行时，持有 run_code 的 Agent 直接获得运行时直连工具（read、write、edit、patch、ls、find、grep、shell、web_fetch、web_search）、会话/harness 工具和 Forge 契约工具（extension、git_diff、git_commit、mcp_tool_search）；其余工具（copy、move、delete、repo_map、代码智能、spec、git 的 branch/sync/fetch/status/log、models、MCP 和插件）进入 run_code 的脚本目录。实验性 full_codemode 开关还会把 read/write/edit/patch/shell/web_search 移入脚本并隐藏 find/grep/web_fetch。每次调用与直接调用经过相同的审批。</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>并发调用上限</value>
@@ -1128,9 +1125,6 @@
   </data>
   <data name="compaction.command.description" feature="compaction" xml:space="preserve">
     <value>压缩上下文</value>
-  </data>
-  <data name="compaction.manual.nothing" feature="compaction" xml:space="preserve">
-    <value>没有可压缩的内容</value>
   </data>
   <data name="compaction.manual.failed" feature="compaction" xml:space="preserve">
     <value>压缩失败：{0}</value>
@@ -1193,7 +1187,7 @@
     <value>检查点包含 Agent 与任务（实验性）</value>
   </data>
   <data name="compaction.settings.compactionJobsHint" feature="compaction" xml:space="preserve">
-    <value>实验开关（compaction_jobs；Debug 构建默认开启，Release 构建默认关闭）：在检查点中列出直接子 Agent 和后台任务。</value>
+    <value>实验开关（compaction_jobs；本地/开发构建默认开启，发布构建默认关闭）：在检查点中列出直接子 Agent 和后台任务。</value>
   </data>
   <data name="compaction.settings.saveFailed" feature="compaction" xml:space="preserve">
     <value>无法写入 settings.json：{0}</value>
@@ -2446,6 +2440,9 @@
   </data>
   <data name="lifecycle.handover.busy.turn" feature="handover" xml:space="preserve">
     <value>有回合正在运行</value>
+  </data>
+  <data name="lifecycle.handover.busy.rewind" feature="handover" xml:space="preserve">
+    <value>存在未提交或进行中的撤回</value>
   </data>
   <data name="lifecycle.handover.busy.compacting" feature="handover" xml:space="preserve">
     <value>正在压缩上下文</value>
@@ -7192,7 +7189,7 @@
     <value>停止本轮并立即发送 (Ctrl+Shift+Enter)</value>
   </data>
   <data name="session.composer.stopHint" feature="session" xml:space="preserve">
-    <value>停止本轮，暂停队列</value>
+    <value>停止本轮</value>
   </data>
   <data name="session.composer.queued" feature="session" xml:space="preserve">
     <value>排队</value>
@@ -8754,5 +8751,38 @@
   </data>
   <data name="session.synthetic.sessionReply" feature="session" xml:space="preserve">
     <value>{0} 会话回复 #{1} · 来自 {2}</value>
+  </data>
+  <data name="session.message.copy" feature="session" xml:space="preserve">
+    <value>复制消息</value>
+  </data>
+  <data name="session.message.copied" feature="session" xml:space="preserve">
+    <value>已复制</value>
+  </data>
+  <data name="session.message.fork" feature="session" xml:space="preserve">
+    <value>从此消息创建新会话</value>
+  </data>
+  <data name="session.message.untitled" feature="session" xml:space="preserve">
+    <value>未命名会话</value>
+  </data>
+  <data name="session.message.revert" feature="session" xml:space="preserve">
+    <value>撤销此消息</value>
+  </data>
+  <data name="session.message.undo" feature="session" xml:space="preserve">
+    <value>撤销</value>
+  </data>
+  <data name="session.message.reverted" feature="session" xml:space="preserve">
+    <value>已撤回</value>
+  </data>
+  <data name="session.message.forkFailedTitle" feature="session" xml:space="preserve">
+    <value>创建新会话失败</value>
+  </data>
+  <data name="session.message.revertFailedTitle" feature="session" xml:space="preserve">
+    <value>撤回失败</value>
+  </data>
+  <data name="session.stop.unconfirmedTitle" feature="session" xml:space="preserve">
+    <value>未能确认停止</value>
+  </data>
+  <data name="session.stop.unconfirmedBody" feature="session" xml:space="preserve">
+    <value>回合尚未确认停止，仍在运行。</value>
   </data>
 </root>

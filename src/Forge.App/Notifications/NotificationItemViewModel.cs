@@ -57,7 +57,7 @@ internal sealed class NotificationItemViewModel : ObservableObject
     /// True when this toast has no stay at all and waits for its own × to be closed (an error). Together with
     /// <see cref="HasAction"/> it decides whether the card takes the pointer at all (see <see cref="IsInteractive"/>).
     /// </summary>
-    public bool IsSticky => NotificationCenter.StayOf(Level, HasAction) is null;
+    public bool IsSticky => action is { Persistent: true } || NotificationCenter.StayOf(Level, HasAction) is null;
 
     /// <summary>Whether this toast offers a button (see <see cref="NotificationAction"/>).</summary>
     public bool HasAction => action is not null;

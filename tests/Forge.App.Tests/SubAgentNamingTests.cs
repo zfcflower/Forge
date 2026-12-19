@@ -42,11 +42,11 @@ public sealed class SubAgentNamingTests
             new NamedTool("ask_user"),
         ]);
 
-        var root = registry.Select(toolNames: null, canSpawn: true, subAgentTools: []);
-        var rootListed = registry.Select(toolNames: ["read"], canSpawn: true, subAgentTools: [], isRoot: true);
-        var childAll = registry.Select(toolNames: null, canSpawn: true, subAgentTools: [], isRoot: false);
-        var childExplicit = registry.Select(toolNames: ["read", "set_title"], canSpawn: true, subAgentTools: [], isRoot: false);
-        var childThatCannotSpawn = registry.Select(toolNames: ["read", "set_title"], canSpawn: false, subAgentTools: [], isRoot: false);
+        var root = registry.Select(permissions: null, model: null, canSpawn: true);
+        var rootListed = registry.Select(ToolPermissions.FromAllowList(["read"]), model: null, canSpawn: true, isRoot: true);
+        var childAll = registry.Select(permissions: null, model: null, canSpawn: true, isRoot: false);
+        var childExplicit = registry.Select(ToolPermissions.FromAllowList(["read", "set_title"]), model: null, canSpawn: true, isRoot: false);
+        var childThatCannotSpawn = registry.Select(ToolPermissions.FromAllowList(["read", "set_title"]), model: null, canSpawn: false, isRoot: false);
 
         // A definition's list narrows the work, never the name the agent reports under: set_title is allow-list-proof for
         // every agent, the one that cannot spawn included, while ask_user still needs the root conversation.

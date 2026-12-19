@@ -6,12 +6,9 @@ namespace Forge.IO.Tools;
 /// The file and shell tools an agent runs with, built once and shared by every session: they are stateless, take the
 /// workspace from each call's <see cref="ToolContext"/>, and read their bounds through <see cref="Func{ToolOptions}"/> so a
 /// preference change applies to the next call.
-/// <para>The set is the one the built-in agents name — <c>read</c>, <c>write</c>, <c>edit</c>, <c>ls</c>, <c>find</c>,
-/// <c>grep</c>, <c>copy</c>, <c>move</c>, <c>delete</c>, <c>shell</c> — and nothing more: fewer, sharper tools are cheaper to
-/// route and to cache than a family of synonyms. Copy, move and delete remain tools of their own because a process start
-/// costs far more than the file operation, and because the workspace bound and the path gate cannot see inside a shell
-/// command; while <c>run_code</c> is active they are script-only by default (see <c>CodeModeTools</c>), so they cost no
-/// direct definition and keep their boundary and version ledger.</para>
+/// <para>The set is <c>read</c>, <c>write</c>, <c>edit</c>, <c>patch</c>, <c>ls</c>, <c>find</c>, <c>grep</c>,
+/// <c>copy</c>, <c>move</c>, <c>delete</c> and <c>shell</c>. The non-direct tools move into the <c>run_code</c> catalog
+/// when an agent holds the script tool (see <see cref="ToolExposure"/>), while keeping their boundary and version ledger.</para>
 /// </summary>
 public sealed class FileTools
 {
@@ -35,6 +32,7 @@ public sealed class FileTools
         Read = new ReadTool(options);
         Write = new WriteTool();
         Edit = new EditTool(options);
+        Patch = new PatchTool(options);
         List = new ListTool(options);
         Find = new FindTool(options);
         Grep = new GrepTool(options, processes);
@@ -44,7 +42,7 @@ public sealed class FileTools
         Shell = new ShellTool(processes, options);
         RepoMap = new RepoMapTool(options);
 
-        All = [Read, Write, Edit, List, Find, Grep, Copy, Move, Delete, Shell];
+        All = [Read, Write, Edit, Patch, List, Find, Grep, Copy, Move, Delete, Shell];
     }
 
     public ITool Read { get; }
@@ -52,6 +50,8 @@ public sealed class FileTools
     public ITool Write { get; }
 
     public ITool Edit { get; }
+
+    public ITool Patch { get; }
 
     public ITool List { get; }
 
@@ -69,10 +69,9 @@ public sealed class FileTools
 
     /// <summary>
     /// The repository map (<c>repo_map</c>): the directory skeleton, the build entry points and the file counts, in one
-    /// answer. It is not part of <see cref="All"/>, because that list is the three-way contract the file tools carry (the
-    /// prompt whitelists, <c>run_code</c>'s always-direct set and the published tool array all name exactly its ten
-    /// entries); the map is offered by name like the spec tools, and it is a read that ends the step, so it stays a direct
-    /// call rather than a script primitive.
+    /// answer. It is not part of <see cref="All"/>, because that list is the ordinary file/shell surface published in the
+    /// fixed tool segment; the map is offered by name like the spec tools and moves into the script catalog under the
+    /// same Code Mode placement rule (see <see cref="ToolExposure"/>).
     /// </summary>
     public ITool RepoMap { get; }
 

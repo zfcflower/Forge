@@ -11,20 +11,22 @@ namespace Forge.Bench;
 /// <c>name + description + schema</c> as one string and count that. The implementation counts the three pieces as one text,
 /// which is the same answer without the string - so the row's value is the allocation the refresh path no longer makes.
 /// <c>inspector.selection</c> is the per-agent projection the window runs on every refresh: <c>ToolRegistry.Select</c> with the
-/// agent's allow-list, its depth and the user-session flag (the same call the next model request makes). It has no baseline:
-/// the old window never projected per agent, it read the host's registry.</para>
+/// agent's permissions, model, its depth and the user-session flag (the same call the next model request makes). It has no
+/// baseline: the old window never projected per agent, it read the host's registry.</para>
 /// </summary>
 internal static class InspectorScenarios
 {
     /// <summary>The default cap (<see cref="AgentOptions.MaxSubAgentDepth"/>), which decides whether the agent may still spawn.</summary>
     private static readonly int DepthLimit = new AgentOptions().MaxSubAgentDepth;
 
+    private static readonly ModelSettings SelectionModel = new("bench-model");
+
     public static IEnumerable<BenchScenario> Create(Fixtures fixtures)
     {
         _ = fixtures;
         yield return ToolSize();
-        yield return Selection("root", allowList: null, depth: 0);
-        yield return Selection("agent", BuiltInAgents.Scout.ToolNames, depth: 1);
+        yield return Selection("root", permissions: null, depth: 0);
+        yield return Selection("agent", BuiltInAgents.Scout.Permissions, depth: 1);
     }
 
     /// <summary>Sizing one refresh's worth of tool definitions, with the old join as the baseline.</summary>
@@ -80,8 +82,8 @@ internal static class InspectorScenarios
                 });
             });
 
-    /// <summary>One agent's projection out of the host's registry: allow-list, depth and the root-only tools.</summary>
-    private static BenchScenario Selection(string label, IReadOnlyList<string>? allowList, int depth) =>
+    /// <summary>One agent's projection out of the host's registry: permissions, model, depth and the root-only tools.</summary>
+    private static BenchScenario Selection(string label, ToolPermissions? permissions, int depth) =>
         new(
             $"inspector.selection.{label}",
             "inspector",
@@ -91,7 +93,7 @@ internal static class InspectorScenarios
                 var registry = PublishedRegistry();
                 var canSpawn = depth == 0 && depth < DepthLimit;
                 var isRoot = depth == 0;
-                var selected = registry.Select(allowList, canSpawn, SubAgentTools.Names, isRoot);
+                var selected = registry.Select(permissions, SelectionModel, canSpawn, isRoot);
                 return Task.FromResult(new BenchCase
                 {
                     Warmup = 2_000,
@@ -99,7 +101,7 @@ internal static class InspectorScenarios
                     Note = $"{label}: {selected.Tools.Count} offered + {selected.Scripted.Count} in scripts out of {ToolNames.Length}, per refresh",
                     Run = _ =>
                     {
-                        var answer = registry.Select(allowList, canSpawn, SubAgentTools.Names, isRoot);
+                        var answer = registry.Select(permissions, SelectionModel, canSpawn, isRoot);
                         return Task.FromResult(new OpResult(Items: answer.Tools.Count, Signature: answer.Definitions.Count));
                     },
                 });
@@ -111,7 +113,7 @@ internal static class InspectorScenarios
     /// </summary>
     private static readonly string[] ToolNames =
     [
-        "read", "grep", "find", "ls", "edit", "write", "copy", "move", "delete", "shell",
+        "read", "grep", "find", "ls", "edit", "write", "patch", "copy", "move", "delete", "shell",
         "git_log", "git_status", "git_diff", "git_commit", "git_push", "review_comments",
         "web_search", "web_fetch", "spec_search", "spec_get", "spec_validate", "skill", "todo", "ask_user", "set_title",
         "read_artifact", "session_read", "session_search", "run_code",
@@ -119,18 +121,6 @@ internal static class InspectorScenarios
         "extension",
         "gh__pr", "gh__ci", "files__read", "db__query",
     ];
-
-    /// <summary>
-    /// What the model still sees directly while scripts run: the tool that reads images and PDFs, the script tool itself, the
-    /// checklist and question tools, the retrieval tools the loop writes into its own context, and the session tools. Everything
-    /// else is reached inside <c>run_code</c> - the state a real host publishes (<c>ExternalTools.ScriptOnly</c>).
-    /// </summary>
-    private static readonly HashSet<string> DirectOnes = new(StringComparer.Ordinal)
-    {
-        "read", "run_code", "todo", "ask_user", "set_title", "skill",
-        "read_artifact", "session_read", "session_search",
-        "spawn_agent", "subagent", "message_session",
-    };
 
     /// <summary>Definitions of a realistic shape: a Latin description, a long schema and a few CJK names in the mix.</summary>
     private static ToolDefinition[] Definitions()
@@ -161,20 +151,8 @@ internal static class InspectorScenarios
         return tools;
     }
 
-    /// <summary>The published registry of a session whose scripts can run: every tool except the direct ones is script-only.</summary>
-    private static ToolRegistry PublishedRegistry()
-    {
-        var scriptOnly = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var name in ToolNames)
-        {
-            if (!DirectOnes.Contains(name))
-            {
-                scriptOnly.Add(name);
-            }
-        }
-
-        return new ToolRegistry(Tools(), preserveOrder: true).WithScriptOnly(scriptOnly);
-    }
+    /// <summary>The published registry of a session whose scripts can run; placement is decided per agent by the selector.</summary>
+    private static ToolRegistry PublishedRegistry() => new(Tools(), preserveOrder: true);
 
     private sealed class BenchTool(ToolDefinition definition) : ITool
     {

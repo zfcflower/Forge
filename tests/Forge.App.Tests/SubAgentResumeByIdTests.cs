@@ -295,8 +295,8 @@ public sealed class SubAgentResumeByIdTests : IDisposable
         var scheduler = new SubAgentScheduler(
             new AgentCatalog(
             [
-                new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ["read"]),
-                new AgentDefinition("Scout", "d", "p", new ModelSettings("m"), ["read"]),
+                new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"])),
+                new AgentDefinition("Scout", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"])),
             ]),
             new PromptLayers(string.Empty, null, null),
             new PromptComposer(),

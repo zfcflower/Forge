@@ -122,13 +122,235 @@ public sealed partial class GitCli
 
                     if (present.Count > 0)
                     {
-                        var add = Args("--literal-pathspecs", "add", "-A", "--");
+                        var add = Args("--literal-pathspecs", "add", "-A", "-f", "--");
                         add.AddRange(present);
                         await RunCheckedAsync(root, add, environment, token).ConfigureAwait(false);
                     }
                 },
                 ct)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Restores exactly <paramref name="paths"/> in the worktree to their state in <paramref name="tree"/>: paths present in
+    /// the tree are checked out with their stored bytes and mode, and paths absent from it are removed from disk. The checkout
+    /// runs through a temporary index read from the tree, so the user's index, HEAD, refs, stash and all other files are
+    /// untouched. A path must be repository-relative; a list that cannot escape the repository is rejected before any write.
+    /// </summary>
+    public async Task RestoreTreePathsAsync(
+        string workingDirectory,
+        string tree,
+        IReadOnlyList<string> paths,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+        Reference(tree, nameof(tree));
+        ArgumentNullException.ThrowIfNull(paths);
+        if (paths.Count == 0)
+        {
+            return;
+        }
+
+        var root = await RequireRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false);
+        var normalized = new List<string>(paths.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var path in paths)
+        {
+            var value = NormalizeTreePath(path);
+            if (seen.Add(value))
+            {
+                normalized.Add(value);
+            }
+        }
+
+        var present = await ListTreePathsAsync(root, tree, normalized, ct).ConfigureAwait(false);
+        var presentSet = new HashSet<string>(present, StringComparer.Ordinal);
+        var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var missingSet = normalized
+            .Where(path => !presentSet.Contains(path))
+            .Select(path => FullWorktreePath(root, path))
+            .ToHashSet(pathComparer);
+
+        // Preflight file/directory conflicts before touching anything: a target file may replace a directory only when
+        // everything under that directory is one of the files this restore removes, never an unrelated/ignored file.
+        foreach (var path in present)
+        {
+            var full = FullWorktreePath(root, path);
+            if (!Directory.Exists(full))
+            {
+                continue;
+            }
+
+            var blocked = Directory.EnumerateFiles(full, "*", SearchOption.AllDirectories)
+                .Select(Path.GetFullPath)
+                .FirstOrDefault(file => !missingSet.Contains(file));
+            blocked ??= Directory.EnumerateDirectories(full, "*", SearchOption.AllDirectories)
+                .FirstOrDefault(directory => !Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).Any());
+            if (blocked is not null)
+            {
+                throw new GitException(
+                    $"Cannot restore '{path}': the path is a directory that still holds '{blocked}'.",
+                    Args("checkout-index", "--force", "--", path),
+                    1,
+                    string.Empty);
+            }
+        }
+
+        foreach (var path in normalized)
+        {
+            var full = FullWorktreePath(root, path);
+            if (!presentSet.Contains(path))
+            {
+                DeleteWorktreePath(root, full);
+            }
+            else if (File.Exists(full))
+            {
+                ClearReadOnly(full);
+            }
+        }
+
+        if (present.Count == 0)
+        {
+            return;
+        }
+
+        var temporaryIndex = Path.Combine(
+            Path.GetTempPath(),
+            "forge-restore-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture) + "-" +
+            Guid.NewGuid().ToString("n") + ".index");
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["GIT_INDEX_FILE"] = temporaryIndex,
+
+            // Optional locks are refreshes of the real index (and rlimits); a restore must not take them.
+            ["GIT_OPTIONAL_LOCKS"] = "0",
+        };
+        try
+        {
+            await RunCheckedAsync(root, Args("read-tree", Reference(tree, nameof(tree))), environment, ct).ConfigureAwait(false);
+            var checkout = Args("--literal-pathspecs", "checkout-index", "--force", "--");
+            checkout.AddRange(present);
+            await RunCheckedAsync(root, checkout, environment, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            DeleteQuietly(temporaryIndex);
+            DeleteQuietly(temporaryIndex + ".lock");
+        }
+    }
+
+    private static string NormalizeTreePath(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var normalized = path.Replace('\\', '/');
+        if (Path.IsPathRooted(normalized)
+            || normalized.Split('/').Any(static segment => segment.Length == 0 || segment is "." or ".."))
+        {
+            throw new ArgumentException($"'{path}' is not a repository-relative path.", nameof(path));
+        }
+
+        return normalized;
+    }
+
+    private static string FullWorktreePath(string root, string relative)
+    {
+        var fullRoot = Path.GetFullPath(root);
+        var full = Path.GetFullPath(Path.Combine(fullRoot, relative.Replace('/', Path.DirectorySeparatorChar)));
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var prefix = fullRoot + Path.DirectorySeparatorChar;
+        if (!full.StartsWith(prefix, comparison))
+        {
+            throw new ArgumentException($"'{relative}' leaves the repository root.", nameof(relative));
+        }
+
+        // Lexical containment is not enough under a symlinked/junctioned parent: an existing link on the way must resolve
+        // to a target that also stays inside the repository before any delete or checkout follows it.
+        var realRoot = RealPath(fullRoot);
+        var realPrefix = realRoot + Path.DirectorySeparatorChar;
+        var current = fullRoot;
+        foreach (var segment in relative.Split('/'))
+        {
+            current = Path.Combine(current, segment.Replace('/', Path.DirectorySeparatorChar));
+            var isDirectory = Directory.Exists(current);
+            if (!isDirectory && !File.Exists(current))
+            {
+                break;
+            }
+
+            FileSystemInfo info = isDirectory ? new DirectoryInfo(current) : new FileInfo(current);
+            if (info.LinkTarget is null)
+            {
+                continue;
+            }
+
+            var resolved = info.ResolveLinkTarget(returnFinalTarget: true)?.FullName;
+            if (resolved is null)
+            {
+                throw new ArgumentException($"'{relative}' contains a link that cannot be resolved.", nameof(relative));
+            }
+
+            var target = Path.GetFullPath(resolved);
+            if (!string.Equals(target, realRoot, comparison) && !target.StartsWith(realPrefix, comparison))
+            {
+                throw new ArgumentException($"'{relative}' follows a link outside the repository root.", nameof(relative));
+            }
+        }
+
+        return full;
+    }
+
+    private static string RealPath(string path)
+    {
+        var resolved = new DirectoryInfo(path).ResolveLinkTarget(returnFinalTarget: true)?.FullName;
+        return Path.GetFullPath(resolved ?? path);
+    }
+
+    private static void DeleteWorktreePath(string root, string full)
+    {
+        if (File.Exists(full))
+        {
+            ClearReadOnly(full);
+            File.Delete(full);
+        }
+        else if (Directory.Exists(full))
+        {
+            // A path that is a directory may only hold children of the target tree (a file replaced by a directory in
+            // another version, or an unrelated ignored file): remove it only when empty so nothing untracked is lost.
+            if (Directory.EnumerateFileSystemEntries(full).Any())
+            {
+                return;
+            }
+
+            Directory.Delete(full, recursive: false);
+        }
+        else
+        {
+            return;
+        }
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var fullRoot = Path.GetFullPath(root);
+        var parent = Path.GetDirectoryName(full);
+        while (parent is not null && !string.Equals(parent, fullRoot, comparison))
+        {
+            if (!Directory.Exists(parent) || Directory.EnumerateFileSystemEntries(parent).Any())
+            {
+                break;
+            }
+
+            var next = Path.GetDirectoryName(parent);
+            Directory.Delete(parent, recursive: false);
+            parent = next;
+        }
+    }
+
+    private static void ClearReadOnly(string path)
+    {
+        var attributes = File.GetAttributes(path);
+        if ((attributes & FileAttributes.ReadOnly) != 0 && (attributes & FileAttributes.ReparsePoint) == 0)
+        {
+            File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+        }
     }
 
     /// <summary>

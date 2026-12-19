@@ -33,7 +33,7 @@ public sealed class SubAgentAffinityTests : IDisposable
         var rootLineage = string.IsNullOrEmpty(rootRow.LineageRootId) ? rootRow.Id : rootRow.LineageRootId;
         var provider = new CaptureProvider(rootRow.Id);
         var endpoint = new ReportEndpoint();
-        var worker = new AgentDefinition("Worker", "worker kind", "worker prompt", new ModelSettings("model"), ["read"]);
+        var worker = new AgentDefinition("Worker", "worker kind", "worker prompt", new ModelSettings("model"), ToolPermissions.FromAllowList(["read"]));
         using var host = new AgentHost(new AgentHostOptions
         {
             Providers = _ => provider,

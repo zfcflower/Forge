@@ -447,11 +447,11 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
             using (var writer = new Utf8JsonWriter(buffer))
             {
                 writer.WriteStartArray();
-                if (request.NativeKeepTokens is { } keep)
+                if (request.NativeRetainedMessages is { } retained)
                 {
-                    foreach (var retained in SessionRecentText.RecentTaskInputs(request.Messages, keep))
+                    foreach (var kept in retained)
                     {
-                        WriteRetainedMessage(writer, retained);
+                        WriteRetainedMessage(writer, kept);
                     }
                 }
 
@@ -754,7 +754,17 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
             writer.WriteStartObject();
             writer.WriteString("type"u8, "function_call_output"u8);
             writer.WriteString("call_id"u8, result.CallId);
-            if (includeToolImages && result.HasImages)
+            var hasMedia = false;
+            foreach (var block in result.Blocks)
+            {
+                if (block is ImageBlock or FileBlock)
+                {
+                    hasMedia = true;
+                    break;
+                }
+            }
+
+            if (includeToolImages && hasMedia)
             {
                 writer.WriteStartArray("output"u8);
                 if (result.Text is { Length: > 0 } text)
@@ -767,15 +777,26 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
 
                 foreach (var block in result.Blocks)
                 {
-                    if (block is not ImageBlock image)
+                    if (block is ImageBlock image)
                     {
-                        continue;
+                        writer.WriteStartObject();
+                        writer.WriteString("type"u8, "input_image"u8);
+                        ProviderJson.WriteDataUrl(writer, "image_url"u8, image.MediaType, image.Data);
+                        writer.WriteEndObject();
                     }
+                    else if (block is FileBlock file)
+                    {
+                        if (!ProviderAttachments.IsPdf(file.MediaType))
+                        {
+                            throw ProviderAttachments.Unsupported(ProviderFactory.OpenAiResponsesKind, file);
+                        }
 
-                    writer.WriteStartObject();
-                    writer.WriteString("type"u8, "input_image"u8);
-                    ProviderJson.WriteDataUrl(writer, "image_url"u8, image.MediaType, image.Data);
-                    writer.WriteEndObject();
+                        writer.WriteStartObject();
+                        writer.WriteString("type"u8, "input_file"u8);
+                        writer.WriteString("filename"u8, ProviderAttachments.FileName(file));
+                        ProviderJson.WriteDataUrl(writer, "file_data"u8, file.MediaType, file.Data);
+                        writer.WriteEndObject();
+                    }
                 }
 
                 writer.WriteEndArray();
@@ -1074,6 +1095,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
             // First output increment to stream end; zero when the stream produced no increment. There is no "unknown":
             // a completion without this measurement is an adapter defect, never a wall-clock fallback.
             StreamElapsed = streamStart == 0 ? TimeSpan.Zero : Time.GetElapsedTime(streamStart, streamEnd),
+            CacheTtl = usage.CacheTtl(),
         };
     }
 
@@ -1295,6 +1317,8 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
         private int _output;
         private int _cacheRead;
         private int _cacheWrite;
+        private int _ttl30m;
+        private int _ttl12h;
 
         public void Read(JsonElement usage)
         {
@@ -1305,13 +1329,35 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
 
             _input = ProviderJson.Int(usage, "input_tokens") ?? _input;
             _output = ProviderJson.Int(usage, "output_tokens") ?? _output;
-            if (usage.TryGetProperty("input_tokens_details", out var details) && details.ValueKind == JsonValueKind.Object)
+            JsonElement details = default;
+            var hasDetails = false;
+            if (usage.TryGetProperty("input_tokens_details", out var inputDetails) && inputDetails.ValueKind == JsonValueKind.Object)
             {
-                _cacheRead = ProviderJson.Int(details, "cached_tokens") ?? _cacheRead;
-                _cacheWrite = ProviderJson.Int(details, "cache_write_tokens") ?? _cacheWrite;
+                details = inputDetails;
+                hasDetails = true;
+            }
+            else if (usage.TryGetProperty("prompt_tokens_details", out var promptDetails) && promptDetails.ValueKind == JsonValueKind.Object)
+            {
+                details = promptDetails;
+                hasDetails = true;
+            }
+
+            if (!hasDetails)
+            {
+                return;
+            }
+
+            _cacheRead = ProviderJson.Int(details, "cached_tokens") ?? _cacheRead;
+            _cacheWrite = ProviderJson.Int(details, "cache_write_tokens") ?? _cacheWrite;
+            if (details.TryGetProperty("cache_write_tokens_details", out var writes) && writes.ValueKind == JsonValueKind.Object)
+            {
+                _ttl30m = ProviderJson.Int(writes, "ttl_30m_tokens") ?? _ttl30m;
+                _ttl12h = ProviderJson.Int(writes, "ttl_12h_tokens") ?? _ttl12h;
             }
         }
 
         public TokenUsage ToTokenUsage() => new(_input, _output, _cacheRead, _cacheWrite);
+
+        public string? CacheTtl() => _ttl30m > 0 ? "30m" : _ttl12h > 0 ? "12h" : null;
     }
 }

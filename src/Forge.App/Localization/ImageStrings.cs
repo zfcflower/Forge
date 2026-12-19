@@ -21,6 +21,6 @@ internal static partial class ImageStrings
     private static string ImagesMax() => TextFormat.Number(Forge.App.ViewModels.ImageAttachmentRules.MaxImagesPerMessage);
 
     private static string ImagesMaxMegabytes() =>
-        TextFormat.Number(Forge.App.ViewModels.ImageAttachmentRules.MaxEncodedBytes / (1024 * 1024));
+        TextFormat.Number(Forge.App.ViewModels.ImageAttachmentRules.MaxBase64Bytes / (1024 * 1024));
 
 }

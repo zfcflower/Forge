@@ -111,6 +111,19 @@ public sealed record AgentOptions
     /// <summary>Whether a provider's wire format can carry a media type for <paramref name="model"/>; null assumes it can.</summary>
     public Func<ModelSettings, string, bool>? WireCarriesMedia { get; init; }
 
+    /// <summary>
+    /// The experimental <c>full_codemode</c> flag: when on, read/write/edit/patch/shell/web_search move into the
+    /// <c>run_code</c> catalog and find/grep/web_fetch leave the direct schema (OpenCode's <c>modelTools</c>). Applied live
+    /// through <see cref="AgentHost.SetFullCodeMode"/>.
+    /// </summary>
+    public bool FullCodeMode { get; init; }
+
+    /// <summary>
+    /// Whether a tool may be placed in the <c>run_code</c> catalog for this agent (the user's script visible-tools list).
+    /// A tool the list excludes stays on the direct surface; null admits every scriptable tool.
+    /// </summary>
+    public Func<string, bool>? ScriptToolVisible { get; init; }
+
     /// <summary>Creates a background-job sink for one tool batch (the calling session, its owning main session and agent id).</summary>
     public Func<string, string, string?, IBackgroundJobSink>? BackgroundJobFactory { get; init; }
 

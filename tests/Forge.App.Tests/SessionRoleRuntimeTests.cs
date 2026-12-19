@@ -74,7 +74,7 @@ public sealed class SessionRoleRuntimeTests : IDisposable
         };
         var registry = new ToolRegistry(tools);
 
-        var root = registry.Select(toolNames: null, canSpawn: true, subAgentTools: [], isRoot: true);
+        var root = registry.Select(permissions: null, model: null, canSpawn: true, isRoot: true);
         foreach (var name in ExtensionToolNames.AllowedWithoutAsking)
         {
             Assert.Contains(name, Names(root));
@@ -82,7 +82,7 @@ public sealed class SessionRoleRuntimeTests : IDisposable
 
         Assert.Contains("todo", Names(root));
 
-        var child = registry.Select(toolNames: null, canSpawn: true, subAgentTools: [], isRoot: false);
+        var child = registry.Select(permissions: null, model: null, canSpawn: true, isRoot: false);
         foreach (var name in ExtensionToolNames.AllowedWithoutAsking)
         {
             Assert.DoesNotContain(name, Names(child));
@@ -106,12 +106,12 @@ public sealed class SessionRoleRuntimeTests : IDisposable
 
         foreach (var kind in new[] { BuiltInAgents.Scout, BuiltInAgents.Worker, BuiltInAgents.Plan })
         {
-            var selected = registry.Select(kind.ToolNames, canSpawn: true, subAgentTools: [], isRoot: false);
+            var selected = registry.Select(kind.Permissions, model: null, canSpawn: true, isRoot: false);
             Assert.Contains(WebSearchTool.Name, Names(selected));
             Assert.Contains(WebFetchTool.Name, Names(selected));
         }
 
-        var reviewer = registry.Select(BuiltInAgents.Reviewer.ToolNames, canSpawn: true, subAgentTools: [], isRoot: false);
+        var reviewer = registry.Select(BuiltInAgents.Reviewer.Permissions, model: null, canSpawn: true, isRoot: false);
         Assert.DoesNotContain(WebSearchTool.Name, Names(reviewer));
         Assert.DoesNotContain(WebFetchTool.Name, Names(reviewer));
     }
@@ -130,12 +130,12 @@ public sealed class SessionRoleRuntimeTests : IDisposable
             new ProbeTool(TodoTool.Name),
         ]);
 
-        var child = registry.Select(["read"], canSpawn: false, subAgentTools: [], isRoot: false);
+        var child = registry.Select(ToolPermissions.FromAllowList(["read"]), model: null, canSpawn: false, isRoot: false);
         Assert.Equal(
             ["read", ReadArtifactTool.Name, SessionReadTool.Name, SessionSearchTool.Name],
             Names(child));
 
-        var root = registry.Select(["read"], canSpawn: false, subAgentTools: [], isRoot: true);
+        var root = registry.Select(ToolPermissions.FromAllowList(["read"]), model: null, canSpawn: false, isRoot: true);
         Assert.Equal(
             [AskUserTool.Name, "read", ReadArtifactTool.Name, SessionReadTool.Name, SessionSearchTool.Name, TodoTool.Name],
             Names(root));
@@ -150,16 +150,16 @@ public sealed class SessionRoleRuntimeTests : IDisposable
             new ProbeTool(GitToolNames.Commit),
         ]);
 
-        var root = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: true);
+        var root = registry.Select(permissions: null, model: null, canSpawn: false, isRoot: true);
         Assert.Contains(GitToolNames.Commit, Names(root));
 
-        var child = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: false);
+        var child = registry.Select(permissions: null, model: null, canSpawn: false, isRoot: false);
         Assert.DoesNotContain(GitToolNames.Commit, Names(child));
 
-        var listed = registry.Select([GitToolNames.Commit], canSpawn: false, subAgentTools: [], isRoot: false);
+        var listed = registry.Select(ToolPermissions.FromAllowList([GitToolNames.Commit]), model: null, canSpawn: false, isRoot: false);
         Assert.DoesNotContain(GitToolNames.Commit, Names(listed));
 
-        var narrowRoot = registry.Select(["read"], canSpawn: false, subAgentTools: [], isRoot: true);
+        var narrowRoot = registry.Select(ToolPermissions.FromAllowList(["read"]), model: null, canSpawn: false, isRoot: true);
         Assert.Contains(GitToolNames.Commit, Names(narrowRoot));
     }
 
@@ -172,13 +172,13 @@ public sealed class SessionRoleRuntimeTests : IDisposable
             new ProbeTool(AskUserTool.Name),
         ]);
 
-        var root = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: true);
+        var root = registry.Select(permissions: null, model: null, canSpawn: false, isRoot: true);
         Assert.Contains(AskUserTool.Name, Names(root));
 
-        var child = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: false);
+        var child = registry.Select(permissions: null, model: null, canSpawn: false, isRoot: false);
         Assert.DoesNotContain(AskUserTool.Name, Names(child));
 
-        var listed = registry.Select([AskUserTool.Name], canSpawn: false, subAgentTools: [], isRoot: false);
+        var listed = registry.Select(ToolPermissions.FromAllowList([AskUserTool.Name]), model: null, canSpawn: false, isRoot: false);
         Assert.DoesNotContain(AskUserTool.Name, Names(listed));
     }
 }

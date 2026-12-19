@@ -55,6 +55,19 @@ public sealed class ProviderRequestShaperTests
     }
 
     [Fact]
+    public void Named_image_uses_its_name_in_the_error_and_text_placeholder()
+    {
+        var image = new ImageBlock("image/png", "AAAA") { Name = "logo.png" };
+        var message = new ChatMessage(MessageRole.User, [image]);
+
+        var shaped = ProviderRequestShaper.Shape([message], ModelInputs.Text, wireCarries: null, includeToolImages: true);
+
+        var text = Assert.IsType<TextBlock>(Assert.Single(Assert.Single(shaped).Content));
+        Assert.Equal("ERROR: Cannot read \"logo.png\" (this model does not support image input). Inform the user.", text.Text);
+        Assert.Equal("[image: logo.png, 1 KB]", ContentPlaceholders.ImagePlaceholder(image));
+    }
+
+    [Fact]
     public void Tool_result_images_use_the_disabled_note_when_the_model_supports_images_but_tool_images_are_off()
     {
         var result = new ToolResultBlock("call-1", [new TextBlock("tool text"), new ImageBlock("image/png", "AAAA")]);

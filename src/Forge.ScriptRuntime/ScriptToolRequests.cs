@@ -276,6 +276,7 @@ internal static class BuiltInToolSlots
     internal const int SpecValidate = 23;
     internal const int SpecSearch = 24;
     internal const int SpecEdit = 25;
+    internal const int Patch = 26;
 
     public static int GetSlot(string toolName) => toolName switch
     {
@@ -305,6 +306,7 @@ internal static class BuiltInToolSlots
         "spec_search" => SpecSearch,
         "spec_validate" => SpecValidate,
         "spec_edit" => SpecEdit,
+        "patch" => Patch,
         _ => -1,
     };
 }
@@ -928,6 +930,17 @@ public readonly record struct FindReferencesRequest(string path, int line, strin
     public string? Validate() => RequestValidation.Position(path, line, symbol, column);
 
     public void WriteArguments(Utf8JsonWriter writer) => RequestValidation.WritePosition(writer, path, line, symbol, column);
+}
+
+public readonly record struct PatchRequest(string patchText) : IScriptToolRequest
+{
+    public static string ToolName => "patch";
+    public static int BuiltInSlot => BuiltInToolSlots.Patch;
+    public string? Subject => null;
+
+    public string? Validate() => string.IsNullOrWhiteSpace(patchText) ? "'patchText' must not be empty." : null;
+
+    public void WriteArguments(Utf8JsonWriter writer) => writer.WriteString("patchText"u8, patchText);
 }
 
 public readonly record struct SpecGetRequest(string? id = null, string? path = null, string? section = null)

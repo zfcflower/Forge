@@ -156,7 +156,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     /// <summary>True when the context size <em>and</em> the model's input window W are both known: the gauge then shows a percentage.</summary>
     public bool HasContextWindow => contextTokens is not null && usableTokens is > 0;
 
-    /// <summary>C / ceiling in percent (0-100, rounded half away from zero); 0 while either is unknown.</summary>
+    /// <summary>C / W in percent (0-100, rounded half away from zero), where W is the model's input window; 0 while either is unknown.</summary>
     public double ContextPercent => ContextRatio is { } ratio ? Math.Round(ratio * 100, 0, MidpointRounding.AwayFromZero) : 0;
 
     /// <summary>Normal, warning (within 10 percentage points of the input window below the compaction ceiling) or over (at or past it).</summary>
@@ -168,7 +168,8 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
 
     /// <summary>
     /// The fixed-width gauge next to the readout: five identical slanted segments, the filled ones counting up to the rounded
-    /// fraction C / ceiling. Fixed because it is the strip's stable anchor — the numbers beside it change, the gauge does not resize.
+    /// fraction C / W of the model's input window. Fixed because it is the strip's stable anchor — the numbers beside it
+    /// change, the gauge does not resize.
     /// </summary>
     public IReadOnlyList<ContextSegment> ContextSegments { get; private set; } = BuildSegments(0);
 
@@ -411,8 +412,11 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     private static string QuotaPercent(double value, string format) =>
         (Math.Clamp(value, 0, 1) * 100).ToString(format, CultureInfo.InvariantCulture);
 
-    /// <summary>The denominator the gauge fills against: the compaction ceiling when known, else the input window.</summary>
-    private int? ContextLimit => triggerTokens is > 0 ? triggerTokens : usableTokens is > 0 ? usableTokens : null;
+    /// <summary>
+    /// The input window the gauge reads against: the denominator is the model's input window, while the automatic
+    /// compaction trigger stays a separate reading for the hover line and warning level.
+    /// </summary>
+    private int? ContextLimit => usableTokens is > 0 ? usableTokens : null;
 
     private double? ContextRatio => contextTokens is { } used && ContextLimit is { } limit
         ? Math.Clamp((double)used / limit, 0, 1)
@@ -431,9 +435,8 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>
-    /// "62k/116k · 54%" next to the gauge: the current context C over the compaction ceiling when known (else the model's
-    /// input window W). With an unknown window it is the token count alone; before any measurement it reads "—", so an
-    /// unmeasured context is never shown as zero.
+    /// "62k/116k · 54%" next to the gauge: the current context C over the model's input window W. With an unknown window
+    /// it is the token count alone; before any measurement it reads "—", so an unmeasured context is never shown as zero.
     /// </summary>
     public string ContextLabel
     {

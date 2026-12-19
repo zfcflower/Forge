@@ -89,7 +89,7 @@ internal sealed class PromptRunner(
             "Main coding agent.",
             string.Empty,
             definition.Model ?? fallback,
-            definition.ReadOnlyTools ? ReadOnlyTools : null);
+            ToolPermissions.FromAllowList(definition.ReadOnlyTools ? ReadOnlyTools : null));
     }
 
     private string ScratchTitle(string name) =>

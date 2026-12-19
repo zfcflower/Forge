@@ -68,7 +68,7 @@ public sealed class SubAgentReuseTests
 
         // The settings page moved the Worker to another model: the next spawn must run that one, and a child that ran the old
         // model must not be continued - a continued instance keeps the model it started with.
-        scheduler.SetCatalog(new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m2"), ["read"])]));
+        scheduler.SetCatalog(new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m2"), ToolPermissions.FromAllowList(["read"]))]));
         var second = await Spawn(scheduler, "Worker", BadgeTask);
 
         Assert.False(second.Resumed);
@@ -829,7 +829,7 @@ public sealed class SubAgentReuseTests
     }
 
     private static AgentDefinition Kind(string name) =>
-        new(name, "d", "p", new ModelSettings("m"), ["read"]);
+        new(name, "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]));
 
     private static Task<SubAgentOutcome> Spawn(
         SubAgentScheduler scheduler,

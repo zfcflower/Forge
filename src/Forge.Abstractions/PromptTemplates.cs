@@ -6,7 +6,7 @@ public enum PromptTemplateKind
     /// <summary>A slash command the user types (<c>/name args</c>); its body is expanded into the message that is sent.</summary>
     Command,
 
-    /// <summary>An agent kind: role prompt plus optional model, thinking and tool whitelist.</summary>
+    /// <summary>An agent kind: role prompt plus optional model, thinking and tool permissions.</summary>
     Agent,
 
     /// <summary>A fixed, named built-in prompt (system prompt, turn completion, handover summary, ...). Users can override, never add.</summary>

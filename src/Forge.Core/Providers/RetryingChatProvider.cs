@@ -181,7 +181,7 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
                     _rateLimiter?.Observe(_inner.Id, reading, _time.GetUtcNow());
                 }
 
-                var attempts = Attempts(failure);
+                var attempts = request.CallerHandlesRetries ? 1 : Attempts(failure);
                 if (attempt >= attempts || !IsRetryable(failure, ct) || IsQuota(failure))
                 {
                     throw;
@@ -341,7 +341,7 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
                 _rateLimiter?.Observe(_inner.Id, reading, _time.GetUtcNow());
             }
 
-            var attempts = Attempts(failure);
+            var attempts = request.CallerHandlesRetries ? 1 : Attempts(failure);
 
             // The header phase is the one wait that answers nothing: no status, no stream, only silence. It is therefore the one
             // failure this layer does not pay for twice. The provider's idle window is the whole request's allowance for silence,

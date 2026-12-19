@@ -69,7 +69,7 @@ public sealed class ContextEstimateAccuracyTests : IDisposable
         });
 
     [Fact]
-    public async Task A_measured_anchor_from_another_model_does_not_trigger_compaction_for_the_switched_model()
+    public async Task A_measured_anchor_carries_across_a_model_switch_on_the_same_provider()
     {
         Directory.CreateDirectory(directory);
         await using var store = new SqliteSessionStore(directory);
@@ -80,8 +80,8 @@ public sealed class ContextEstimateAccuracyTests : IDisposable
 
         await Drain(host.RunAsync(root, "first", TestContext.Current.CancellationToken));
 
-        // Same provider, different model: the old model's 90k measured prompt is not this model's context size, so the
-        // low usage conversation must not trip the 85k compaction ceiling on the switch.
+        // Same provider, different model: OpenCode's hasMeasuredPrompt trusts the provider, so the old model's measured
+        // prompt still anchors the context size and triggers compaction at the 85k ceiling.
         root.SwitchModel(new ModelSettings("m2", ProviderId: "p"));
         var second = new List<AgentEvent>();
         await foreach (var value in host.RunAsync(root, "second", TestContext.Current.CancellationToken))
@@ -89,8 +89,8 @@ public sealed class ContextEstimateAccuracyTests : IDisposable
             second.Add(value);
         }
 
-        Assert.DoesNotContain(second, static value => value is AgentCompactionStarted);
-        Assert.Equal(2, provider.Calls);
+        Assert.Contains(second, static value => value is AgentCompactionStarted);
+        Assert.Equal(3, provider.Calls);
     }
 
     [Fact]

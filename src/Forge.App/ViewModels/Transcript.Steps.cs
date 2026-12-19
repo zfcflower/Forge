@@ -421,7 +421,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     /// Whether this stage is the one the reader is on: the stage that is still running, or the one whose drawer is open. It is the
     /// node that breathes on the rail - every stage has one, and every stage wears the same colour.
     /// </summary>
-    public bool IsCurrent => (IsLast && Card.IsRunning) || HasDrawer;
+    public bool IsCurrent => (IsLast && Card.IsRunning && !Card.IsStopping) || HasDrawer;
 
     /// <summary>The drawer's content while a segment is open, null while it is closed: the slot's template builds on demand.</summary>
     public object? DrawerBody => HasDrawer ? this : null;
@@ -754,7 +754,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     {
         get
         {
-            var active = Active;
+            var active = Card.IsStopping ? null : Active;
             var activeDuration = active?.Duration ?? TimeSpan.Zero;
             var activeStamp = active is not null ? TextFormat.DurationStampOf(activeDuration) : default;
             var working = active is null && Card.IsWorking && ReferenceEquals(Card.LastBar, this);

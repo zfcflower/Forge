@@ -39,6 +39,11 @@ public sealed class ToolRegistry : IToolRegistry
     /// </param>
     /// <param name="preserveOrder">True keeps the order of <paramref name="tools"/> (a repeated name stays at its first position); false sorts by name.</param>
     public ToolRegistry(IEnumerable<ITool> tools, IEnumerable<ITool> hidden, bool preserveOrder)
+        : this(tools, hidden, preserveOrder, runCodeCatalog: null)
+    {
+    }
+
+    private ToolRegistry(IEnumerable<ITool> tools, IEnumerable<ITool> hidden, bool preserveOrder, string? runCodeCatalog)
     {
         ArgumentNullException.ThrowIfNull(tools);
         ArgumentNullException.ThrowIfNull(hidden);
@@ -69,7 +74,15 @@ public sealed class ToolRegistry : IToolRegistry
         }
 
         Tools = ordered;
-        Definitions = Array.ConvertAll(ordered, static tool => tool.Definition);
+        Definitions = Array.ConvertAll(
+            ordered,
+            tool => string.Equals(tool.Definition.Name, ScriptToolName, StringComparison.Ordinal)
+                    && !string.IsNullOrEmpty(runCodeCatalog)
+                ? new ToolDefinition(
+                    tool.Definition.Name,
+                    tool.Definition.Description + "\n\n" + runCodeCatalog,
+                    tool.Definition.InputSchemaJson)
+                : tool.Definition);
         foreach (var tool in this.hidden)
         {
             byName[tool.Definition.Name] = tool;
@@ -97,90 +110,50 @@ public sealed class ToolRegistry : IToolRegistry
     public bool IsScriptOnly(string name) => scriptOnly.Contains(name);
 
     /// <summary>
-    /// Tools visible to one agent: its definition's allow-list (null means everything) minus the sub-agent
-    /// tools when the caller cannot delegate (<paramref name="canSpawn"/>). Only the root agent (<paramref name="isRoot"/>) may see the extension tools:
-    /// for any sub-agent they are dropped even when the allow-list is null or names them.
-    /// <para><c>message_session</c> and <c>ask_user</c> belong to the root alone: a model-spawned child has nobody in front of
-    /// the window and its blocker belongs in the report to its caller.</para>
-    /// <para>An allow-list never strips <see cref="HarnessRetrievalTools"/>: the loop itself writes calls to them into the
-    /// context (a spilled result's <c>read_artifact</c>, a receipt's <c>session_read</c> pointer), and a next step the agent
-    /// cannot call is a cut with no way back; the search rides along because a session's past is how it recovers context.
-    /// <c>set_title</c> is allow-list-proof like the retrieval pointers: every agent names itself - root and model-spawned
-    /// child alike. The root also keeps <c>todo</c>, <c>git_commit</c> and the review comment tools: the checklist is how its
-    /// work is shown to the user, and its work is its own to commit. A model-spawned child never holds <c>git_commit</c> -
-    /// its work is committed by the session that dispatched it.</para>
+    /// The tools one agent is offered: OpenCode's <c>Tool.snapshot</c>. The effective policy is the agent's permissions
+    /// followed by the session-layer rules (harness pointers, root conversation tools, depth limit); a tool is hidden when
+    /// the policy denies its permission action or model/feature policy hides it. When the caller holds <c>run_code</c>,
+    /// every held tool that is not direct-only is moved into the script catalog (<see cref="Scripted"/>) and left out of
+    /// <see cref="Definitions"/>; a caller without <c>run_code</c> (or when its policy denies <c>execute</c>) keeps every
+    /// held tool direct, exactly as OpenCode falls back when Code Mode is unavailable, and <paramref name="fullCodeMode"/>
+    /// only takes effect while Code Mode is available. <paramref name="scriptVisible"/> is the user's visible-tools list:
+    /// a tool it excludes stays on the direct surface instead of entering the script catalog.
     /// </summary>
     public ToolRegistry Select(
-        IReadOnlyList<string>? toolNames,
+        ToolPermissions? permissions,
+        ModelSettings? model,
         bool canSpawn,
-        IReadOnlyList<string> subAgentTools,
-        bool isRoot = true)
+        bool isRoot = true,
+        bool fullCodeMode = false,
+        Func<string, bool>? scriptVisible = null)
     {
+        var policy = (permissions ?? ToolPermissions.AllowAll).Override(ToolExposure.SessionRules(canSpawn, isRoot));
+        var holdsScriptTool = false;
+        foreach (var tool in Tools)
+        {
+            if (string.Equals(tool.Definition.Name, ScriptToolName, StringComparison.Ordinal))
+            {
+                holdsScriptTool = true;
+                break;
+            }
+        }
+
+        var codeModeAvailable = !policy.IsDenied(ToolPermissions.PermissionAction(ScriptToolName)) && holdsScriptTool;
+        var full = fullCodeMode && codeModeAvailable;
         var selected = new List<ITool>(Tools.Count);
-        if (toolNames is null)
+        foreach (var tool in Tools)
         {
-            foreach (var tool in Tools)
+            var name = tool.Definition.Name;
+            if (ToolExposure.IsModelHidden(name, model, full)
+                || policy.IsDenied(ToolPermissions.PermissionAction(name)))
             {
-                if ((canSpawn || !IsSubAgentTool(tool, subAgentTools))
-                    && (isRoot || !IsExtensionTool(tool.Definition.Name))
-                    && (isRoot || !IsSessionMessageTool(tool.Definition.Name))
-                    && (isRoot || !IsAskUserTool(tool.Definition.Name))
-                    && (isRoot || !IsCommitTool(tool.Definition.Name)))
-                {
-                    selected.Add(tool);
-                }
-            }
-        }
-        else
-        {
-            var allowed = new HashSet<string>(toolNames, StringComparer.Ordinal);
-            if (canSpawn)
-            {
-                // The spawn and control tools ride along with any allow-list while spawning is possible; adding them to the
-                // set (rather than appending afterwards) keeps every tool at its position in this registry's order.
-                allowed.UnionWith(subAgentTools);
+                continue;
             }
 
-            allowed.UnionWith(HarnessRetrievalTools);
-            allowed.UnionWith(HarnessBackgroundTools);
-            // Every agent names itself: like the retrieval tools this one is allow-list-proof. A child's own label for what it is
-            // doing is what its tab, its tree row and the finished menu read, so a definition's list narrows the work and never
-            // the name it reports under.
-            allowed.Add(SetTitleTool.Name);
-            if (isRoot)
-            {
-                // The root holds the delivery channel and the user-facing conversation tools (ask_user, todo, commit, review
-                // comments) whatever kind it runs: its allow-list narrows the work, not the surface of the session in front of
-                // the user.
-                allowed.Add(SessionReplies.ToolName);
-                allowed.UnionWith(RootSessionTools);
-            }
-
-            foreach (var tool in Tools)
-            {
-                var name = tool.Definition.Name;
-                if (allowed.Contains(name) && (canSpawn || !IsSubAgentTool(tool, subAgentTools))
-                    && (isRoot || !IsExtensionTool(name))
-                    && (isRoot || !IsSessionMessageTool(name))
-                    && (isRoot || !IsAskUserTool(name))
-                    && (isRoot || !IsCommitTool(name)))
-                {
-                    selected.Add(tool);
-                }
-            }
+            selected.Add(tool);
         }
 
-        return Place(selected);
-    }
-
-    /// <summary>
-    /// The registry one agent gets from the tools it holds: when it holds <c>run_code</c>, the published script-only tools it
-    /// holds are callable but not offered (they are reached through scripts); otherwise every held tool is offered. Holding
-    /// is never changed here - only what the model is shown - so the agent's allow-list stays the one boundary.
-    /// </summary>
-    private ToolRegistry Place(List<ITool> selected)
-    {
-        if (scriptOnly.Count == 0 || !selected.Exists(static tool => tool.Definition.Name == ScriptToolName))
+        if (!codeModeAvailable || !selected.Exists(static tool => tool.Definition.Name == ScriptToolName))
         {
             return new ToolRegistry(selected, hidden, preserveOrder: true);
         }
@@ -190,10 +163,11 @@ public sealed class ToolRegistry : IToolRegistry
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var tool in selected)
         {
-            if (scriptOnly.Contains(tool.Definition.Name))
+            var name = tool.Definition.Name;
+            if (ToolExposure.IsScriptable(name, full) && (scriptVisible?.Invoke(name) ?? true))
             {
                 inScripts.Add(tool);
-                names.Add(tool.Definition.Name);
+                names.Add(name);
             }
             else
             {
@@ -201,18 +175,19 @@ public sealed class ToolRegistry : IToolRegistry
             }
         }
 
-        return new ToolRegistry(offered, [.. hidden, .. inScripts], preserveOrder: true) { scriptOnly = names, Scripted = inScripts };
-    }
-
-    /// <summary>The published registry with the names an agent holding <c>run_code</c> reaches only through scripts.</summary>
-    internal ToolRegistry WithScriptOnly(IReadOnlySet<string> names)
-    {
-        scriptOnly = names;
-        return this;
+        return new ToolRegistry(
+            offered,
+            [.. hidden, .. inScripts],
+            preserveOrder: true,
+            runCodeCatalog: ToolExposure.BuildScriptCatalog(inScripts))
+        {
+            scriptOnly = names,
+            Scripted = inScripts,
+        };
     }
 
     /// <summary>
-    /// The tools a session's own past is reached with; every allow-list keeps them. <c>read_artifact</c> is where a spilled
+    /// The tools a session's own past is reached with; every permission policy keeps them. <c>read_artifact</c> is where a spilled
     /// result points and <c>session_read</c> is where a receipt points; <c>session_search</c> is how an agent discovers a
     /// message from another session or an earlier point in its own history.
     /// </summary>
@@ -221,62 +196,9 @@ public sealed class ToolRegistry : IToolRegistry
 
     /// <summary>
     /// The background-work control tools: every agent that can start a background job keeps the handle to wait on it or
-    /// cancel it, whatever its allow-list says.
+    /// cancel it, whatever its permissions say.
     /// </summary>
     public static IReadOnlyList<string> HarnessBackgroundTools { get; } = [WaitTool.Name, CancelTool.Name];
-
-    /// <summary>
-    /// What a main session's root agent keeps on top of its kind's allow-list: a kind's whitelist is about delegated work in
-    /// a sub-agent row, not about the conversation the user typed into and sees as a tab. Review comment tools ride along too
-    /// so the session can inspect and resolve review comments routed to it.
-    /// </summary>
-    private const string ReviewCommentsToolName = "review_comments";
-    private const string ReviewCommentResolveToolName = "review_comment_resolve";
-
-    private static readonly string[] RootSessionTools =
-    [
-        AskUserTool.Name,
-        TodoTool.Name,
-        GitToolNames.Commit,
-        ReviewCommentsToolName,
-        ReviewCommentResolveToolName,
-    ];
-
-    /// <summary>
-    /// Tools only the root conversation is offered, allow-list included: <c>ask_user</c> blocks its turn
-    /// until a person answers, and a model-spawned child has nobody in front of the window - it reports the blocker to its caller
-    /// instead. <c>set_title</c> is not here: every agent names itself, through the window its own first turn opens.
-    /// </summary>
-    private static bool IsAskUserTool(string name) =>
-        string.Equals(name, AskUserTool.Name, StringComparison.Ordinal);
-
-    /// <summary>
-    /// <c>git_commit</c> commits only the calling session's own turns' paths, so it belongs to the session that owns its work:
-    /// the root. A model-spawned child shares its parent's worktree, and the session that
-    /// dispatched it owns those changes, so the child loses the tool even when the registry holds it and an allow-list names it.
-    /// </summary>
-    private static bool IsCommitTool(string name) =>
-        string.Equals(name, GitToolNames.Commit, StringComparison.Ordinal);
-
-    private static bool IsExtensionTool(string name) =>
-        string.Equals(name, ExtensionToolNames.Extension, StringComparison.Ordinal);
-
-    private static bool IsSessionMessageTool(string name) =>
-        string.Equals(name, SessionReplies.ToolName, StringComparison.Ordinal);
-
-
-    private static bool IsSubAgentTool(ITool tool, IReadOnlyList<string> names)
-    {
-        foreach (var name in names)
-        {
-            if (string.Equals(tool.Definition.Name, name, StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
 }
 
 /// <summary>
@@ -288,13 +210,6 @@ public sealed class ToolRegistry : IToolRegistry
 /// </summary>
 public sealed record ExternalTools(IReadOnlyList<ITool> Fixed, IReadOnlyList<ITool> Conditional, IReadOnlyList<ITool> Outside)
 {
-    /// <summary>
-    /// Names an agent holding <c>run_code</c> is offered only inside scripts (empty: every held tool is offered directly). The
-    /// host decides it - empty whenever scripts cannot run - and the surface applies it per agent in
-    /// <see cref="ToolRegistry.Select"/>.
-    /// </summary>
-    public IReadOnlySet<string> ScriptOnly { get; init; } = new HashSet<string>(StringComparer.Ordinal);
-
     /// <summary>Every tool, the groups one after the other.</summary>
     public IReadOnlyList<ITool> All => [.. Fixed, .. Conditional, .. Outside];
 }
@@ -324,7 +239,6 @@ public sealed class ToolSurface
     private ITool[] externalFixed = [];
     private ITool[] externalConditional = [];
     private ITool[] externalOther = [];
-    private IReadOnlySet<string> scriptOnly = new HashSet<string>(StringComparer.Ordinal);
     private HashSet<string> disabled = new(StringComparer.Ordinal);
 
     /// <param name="builtIns">The tools the model is offered.</param>
@@ -385,11 +299,11 @@ public sealed class ToolSurface
     /// </summary>
     public void ReplaceExternal(IEnumerable<ITool> tools) => ReplaceExternal([], tools, []);
 
-    /// <summary>Publishes a new external tool set split into its three segments, with the names it offers in scripts alone.</summary>
+    /// <summary>Publishes a new external tool set split into its three segments.</summary>
     public void ReplaceExternal(ExternalTools tools)
     {
         ArgumentNullException.ThrowIfNull(tools);
-        Replace(tools.Fixed, tools.Conditional, tools.Outside, tools.ScriptOnly);
+        Replace(tools.Fixed, tools.Conditional, tools.Outside);
     }
 
     /// <summary>
@@ -399,15 +313,13 @@ public sealed class ToolSurface
     /// they are assembled from data, so only their set is meaningful.
     /// </summary>
     public void ReplaceExternal(IEnumerable<ITool> fixedTools, IEnumerable<ITool> conditionalTools, IEnumerable<ITool> externalTools) =>
-        Replace(fixedTools, conditionalTools, externalTools, scriptOnlyNames: null);
+        Replace(fixedTools, conditionalTools, externalTools);
 
-    /// <summary>The segments and the script-only names are published under one lock, so two concurrent replacements can never
-    /// leave one's tools live with the other's placement.</summary>
+    /// <summary>The three segments are published under one lock, so two concurrent replacements can never mix two surfaces.</summary>
     private void Replace(
         IEnumerable<ITool> fixedTools,
         IEnumerable<ITool> conditionalTools,
-        IEnumerable<ITool> externalTools,
-        IReadOnlySet<string>? scriptOnlyNames)
+        IEnumerable<ITool> externalTools)
     {
         ArgumentNullException.ThrowIfNull(fixedTools);
         ArgumentNullException.ThrowIfNull(conditionalTools);
@@ -417,11 +329,6 @@ public sealed class ToolSurface
         var third = Filter(externalTools);
         lock (publishGate)
         {
-            if (scriptOnlyNames is not null)
-            {
-                scriptOnly = scriptOnlyNames;
-            }
-
             externalFixed = first;
             externalConditional = second;
             externalOther = third;
@@ -474,7 +381,7 @@ public sealed class ToolSurface
         AddEnabled(merged, sortedByName: true, externalOther);
         Volatile.Write(
             ref current,
-            new ToolSet(unchecked(current.Version + 1), new ToolRegistry(merged, hidden, preserveOrder: true).WithScriptOnly(scriptOnly)));
+            new ToolSet(unchecked(current.Version + 1), new ToolRegistry(merged, hidden, preserveOrder: true)));
     }
 
     /// <summary>

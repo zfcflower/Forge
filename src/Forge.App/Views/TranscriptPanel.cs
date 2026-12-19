@@ -1431,7 +1431,8 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
                 var textHeight = message.HasText ? Math.Min(240, EstimateTextHeight(message.Text, Math.Max(120, contentWidth - 22), 20)) : 0;
                 var images = message.HasImages ? 80 : 0;
                 var files = message.HasFiles ? 44 : 0;
-                return Math.Max(34, textHeight + 30 + images + files);
+                var actions = message.HasActions ? 22 : 0;
+                return Math.Max(34, textHeight + 30 + images + files + actions);
             }
 
             case TurnMetaViewModel:

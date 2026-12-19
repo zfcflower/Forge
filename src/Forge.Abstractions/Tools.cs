@@ -20,9 +20,9 @@ public sealed record ToolCall(string Id, string Name, string ArgumentsJson)
 }
 
 /// <summary>
-/// What a tool returns: text and images in order. A text-only tool writes <c>new ToolResult("text")</c>; <see cref="Content"/> is
+/// What a tool returns: text, images and files in order. A text-only tool writes <c>new ToolResult("text")</c>; <see cref="Content"/> is
 /// the flattened text for every consumer that reads text (an image shows as its placeholder, never as base64). Only
-/// <see cref="TextBlock"/> and <see cref="ImageBlock"/> are allowed in <paramref name="Blocks"/>, and the list is treated as immutable once passed in.
+/// <see cref="TextBlock"/>, <see cref="ImageBlock"/> and <see cref="FileBlock"/> are allowed in <paramref name="Blocks"/>, and the list is treated as immutable once passed in.
 /// </summary>
 public sealed record ToolResult(IReadOnlyList<ContentBlock> Blocks, bool IsError = false)
 {
@@ -33,7 +33,7 @@ public sealed record ToolResult(IReadOnlyList<ContentBlock> Blocks, bool IsError
 
     private readonly IReadOnlyList<ContentBlock> blocks = ToolResultBlocks.Validate(Blocks);
 
-    /// <summary>Text and image blocks only; a <c>with</c> expression is validated too.</summary>
+    /// <summary>Text, image and file blocks only; a <c>with</c> expression is validated too.</summary>
     public IReadOnlyList<ContentBlock> Blocks
     {
         get => blocks;
@@ -104,7 +104,7 @@ public sealed record ToolContext(string SessionId, string WorkingDirectory, int 
     public Action<string>? Progress { get; init; }
 
     /// <summary>
-    /// The tools the calling agent actually holds (its allow-list after the user's switches), as of the start of the tool batch; null when the caller
+    /// The tools the calling agent actually holds (its permissions after the user's switches), as of the start of the tool batch; null when the caller
     /// is not an agent loop. A tool that must not become a back door around another tool's ownership (<c>shell</c> and git)
     /// asks this instead of guessing from the agent's role.
     /// </summary>
@@ -299,7 +299,7 @@ public static class ToolGroups
 /// <summary>
 /// The five code-intelligence tools' names, in the order they are offered: what a file declares, where a name is declared,
 /// what a place is (its type and signature), where that place comes from, and who else uses it. One list because three
-/// readers must agree — the built-in agent whitelists (<c>Forge.Core.Prompts.BuiltInAgents</c>), the <c>tools</c> page that
+/// readers must agree — the built-in agent permissions (<c>Forge.Core.Prompts.BuiltInAgents</c>), the <c>tools</c> page that
 /// has to show a switch for each (<c>ToolCatalog</c>), and the factory that builds them — and a stale copy in any of them
 /// would drop a tool from one reader only.
 /// </summary>

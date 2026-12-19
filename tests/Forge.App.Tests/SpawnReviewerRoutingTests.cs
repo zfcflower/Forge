@@ -188,7 +188,7 @@ public sealed class SpawnReviewerRoutingTests
         await delivered.WaitAsync(TimeSpan.FromMinutes(1), ct);
 
         // The settings page moves the Reviewer to another model: the next review reads it when it starts.
-        scheduler.SetCatalog(new AgentCatalog([new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m2"), ["read"])]));
+        scheduler.SetCatalog(new AgentCatalog([new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m2"), ToolPermissions.FromAllowList(["read"]))]));
         var second = await runner.RunAsync(ReviewRunner.BranchReview(context, "main", NoOpAgentEventSink.Instance, intent: "review the badge"), ct);
         Assert.Equal(ReviewRunStatus.Started, second.Status);
         await delivered.WaitAsync(TimeSpan.FromMinutes(1), ct);
@@ -209,8 +209,8 @@ public sealed class SpawnReviewerRoutingTests
         var scheduler = new SubAgentScheduler(
             new AgentCatalog(
             [
-                new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ["read"]),
-                new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ["read"]),
+                new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"])),
+                new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"])),
             ]),
             new PromptLayers(string.Empty, null, null),
             new PromptComposer(),
@@ -318,7 +318,7 @@ public sealed class SpawnReviewerRoutingTests
     {
         var ct = TestContext.Current.CancellationToken;
         var scheduler = new SubAgentScheduler(
-            new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ["read"])]),
+            new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))]),
             new PromptLayers(string.Empty, null, null),
             new PromptComposer(),
             null,
@@ -359,7 +359,7 @@ public sealed class SpawnReviewerRoutingTests
     private static SubAgentScheduler Scheduler(TaskCompletionSource<string> reply)
     {
         var scheduler = new SubAgentScheduler(
-            new AgentCatalog([new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ["read"])]),
+            new AgentCatalog([new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))]),
             new PromptLayers(string.Empty, null, null),
             new PromptComposer(),
             null,

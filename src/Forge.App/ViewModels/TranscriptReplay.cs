@@ -292,8 +292,6 @@ internal static class TranscriptReplay
         // landed) - see Apply.
         var previousAt = messages.Count > 0 ? messages[0].At : default;
         var orderedCompactions = compactions
-            .Where(static compaction => !(compaction.Status == CompactionStatus.Failed
-                                          && compaction.ErrorType == "compaction.unavailable"))
             .OrderBy(static compaction => compaction.Seq)
             .ToArray();
         var compactionIndex = 0;
@@ -587,7 +585,7 @@ internal static class TranscriptReplay
                     spanOpened = true;
                 }
 
-                transcript.AddUserMessage(text, at, attachments);
+                transcript.AddUserMessage(text, at, attachments, stored.Seq);
                 transcript.BeginTurn(at, closePrevious: true);
                 return ReplayMessage.Opened;
             case MessageRole.Assistant:

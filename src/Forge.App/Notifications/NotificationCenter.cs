@@ -223,7 +223,7 @@ internal sealed class NotificationCenter : INotifications, IDisposable
         var version = ++entry.Version;
         entry.Timer?.Dispose();
         entry.Timer = null;
-        if (StayOf(entry.Item.Level, entry.Item.HasAction) is not { } stay)
+        if (entry.Item.IsSticky || StayOf(entry.Item.Level, entry.Item.HasAction) is not { } stay)
         {
             return;
         }
@@ -239,6 +239,39 @@ internal sealed class NotificationCenter : INotifications, IDisposable
             null,
             stay,
             Timeout.InfiniteTimeSpan);
+    }
+
+    /// <inheritdoc />
+    public void Dismiss(string key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        if (Environment.CurrentManagedThreadId == uiThread)
+        {
+            DismissKey(key);
+        }
+        else
+        {
+            post(() =>
+            {
+                if (!IsDisposed)
+                {
+                    DismissKey(key);
+                }
+            });
+        }
+    }
+
+    private void DismissKey(string key)
+    {
+        if (entries.TryGetValue(key, out var entry))
+        {
+            BeginLeave(entry, ExitDelay);
+        }
     }
 
     /// <summary>UI thread: the user closed a toast; it fades out like one whose stay ran out.</summary>

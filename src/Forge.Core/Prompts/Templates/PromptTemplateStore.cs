@@ -295,7 +295,7 @@ public sealed class PromptTemplateStore : IPromptTemplateStore
                 scalars.Add(new(NameKey, agent.Name));
                 scalars.Add(new(DescriptionKey, agent.Description));
                 scalars.Add(new(ThinkingKey, ThinkingName(agent.Model.Thinking)));
-                if (agent.ToolNames is { Count: > 0 } tools)
+                if (agent.Permissions?.AllowList is { Count: > 0 } tools)
                 {
                     // Written inline (and unquoted by Render's rules, since it has brackets it would quote): see below.
                     scalars.Add(new(ToolsKey, string.Join(", ", tools)));
@@ -526,7 +526,7 @@ public sealed class PromptTemplateStore : IPromptTemplateStore
     /// <summary>
     /// Agents are spawned by name, so a name is an identity, not a label: a built-in's file keeps the built-in name (a
     /// rename would leave the built-in in place and add a copy), a user agent may not take a built-in's name or id (that
-    /// would replace it in the host's catalog without its tool whitelist), and an empty tool list is refused rather than
+    /// would replace it in the host's catalog without its tool permissions), and an empty tool list is refused rather than
     /// read as "every tool".
     /// </summary>
     private void ValidateAgent(string id, PromptFrontmatter frontmatter, BuiltInPromptTemplate? builtIn, List<PromptTemplateProblem> problems)
@@ -666,7 +666,7 @@ public sealed class PromptTemplateStore : IPromptTemplateStore
     private ResolvedAgent ResolveAgent(string id, List<ParsedTemplate> used, string body)
     {
         // The built-in stays the baseline for metadata even when a replace-mode file starts the chain:
-        // overriding Scout's prompt must not silently drop its read-only tool whitelist.
+        // overriding Scout's prompt must not silently drop its read-only tool permissions.
         var builtIn = Registry.Find(PromptTemplateKind.Agent, id)?.Agent;
         var name = builtIn?.Name ?? Last(used, NameKey) ?? id;
         var thinkingText = Last(used, ThinkingKey);
@@ -674,13 +674,13 @@ public sealed class PromptTemplateStore : IPromptTemplateStore
         var thinking = thinkingText is not null
             ? ParseThinking(thinkingText) ?? ThinkingEffort.Off
             : builtIn?.Model.Thinking ?? ThinkingEffort.Off;
-        var tools = LastList(used, ToolsKey) ?? builtIn?.ToolNames;
+        var tools = LastList(used, ToolsKey) ?? builtIn?.Permissions?.AllowList;
         var definition = new AgentDefinition(
             name,
             Last(used, DescriptionKey) ?? builtIn?.Description ?? string.Empty,
             body,
             new ModelSettings(model, thinking),
-            tools is { Count: > 0 } ? [.. tools] : null);
+            tools is { Count: > 0 } ? ToolPermissions.FromAllowList([.. tools]) : builtIn?.Permissions);
         return new ResolvedAgent(id, definition, ExplicitThinking: thinkingText is not null);
     }
 

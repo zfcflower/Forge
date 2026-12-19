@@ -70,20 +70,20 @@ public class InstrumentsReadingTests
 
         // Once a request reports the numbers, the label carries them; the pending wording is gone.
         strip.NoteContext("root", 1_000, 2_000, 1_600);
-        Assert.Equal("1k/1.6k · 63%", strip.ContextLabel);
-        Assert.Equal(63, strip.ContextPercent);
+        Assert.Equal("1k/2k · 50%", strip.ContextLabel);
+        Assert.Equal(50, strip.ContextPercent);
         Assert.DoesNotContain(InstrumentsStrings.SessionStripContextTooltipPending, strip.ContextTooltip);
     }
 
     [Fact]
-    public void The_gauge_fills_against_the_compaction_ceiling_and_keeps_the_window_in_its_tooltip()
+    public void The_gauge_fills_against_the_input_window_and_keeps_the_trigger_in_its_tooltip()
     {
         using var strip = Strip(ttl: null);
 
-        // Half way to the compaction ceiling (1 600), not to the input window (2 000): 800 / 1 600 = 50%.
+        // C over the input window W: 800 / 2 000 = 40%, while the automatic trigger at 1 600 stays a separate reading.
         strip.NoteContext("root", 800, 2_000, 1_600);
-        Assert.Equal("800/1.6k · 50%", strip.ContextLabel);
-        Assert.Equal(50, strip.ContextPercent);
+        Assert.Equal("800/2k · 40%", strip.ContextLabel);
+        Assert.Equal(40, strip.ContextPercent);
 
         // The hover line still reports the input window and the trigger's share of it.
         Assert.Contains("2k", strip.ContextTooltip);
@@ -95,7 +95,7 @@ public class InstrumentsReadingTests
         Assert.True(strip.IsContextWarning);
         Assert.False(strip.IsContextOver);
         strip.NoteContext("root", 1_600, 2_000, 1_600);
-        Assert.Equal(100, strip.ContextPercent);
+        Assert.Equal(80, strip.ContextPercent);
         Assert.True(strip.IsContextOver);
         Assert.False(strip.IsContextWarning);
     }
@@ -105,10 +105,10 @@ public class InstrumentsReadingTests
     {
         using var strip = Strip(ttl: null);
 
-        // 200 / 1 600 = 12.5%: both the reading and the five-segment gauge round it up (13% and one segment).
+        // 200 / 2 000 = 10%: the reading rounds to 10% and the five-segment gauge rounds 0.5 up to one segment.
         strip.NoteContext("root", 200, 2_000, 1_600);
-        Assert.Equal(13, strip.ContextPercent);
-        Assert.Equal("200/1.6k · 13%", strip.ContextLabel);
+        Assert.Equal(10, strip.ContextPercent);
+        Assert.Equal("200/2k · 10%", strip.ContextLabel);
         Assert.Equal(1, strip.ContextSegments.Count(segment => segment.IsFilled));
     }
 
@@ -118,8 +118,8 @@ public class InstrumentsReadingTests
         using var strip = Strip(ttl: null, window: 2_000, ceiling: 1_600);
 
         strip.SeedHistory(new TokenUsage(100, 10, 0, 0, 0), contextTokens: 1_200);
-        Assert.Equal("1.2k/1.6k · 75%", strip.ContextLabel);
-        Assert.Equal(75, strip.ContextPercent);
+        Assert.Equal("1.2k/2k · 60%", strip.ContextLabel);
+        Assert.Equal(60, strip.ContextPercent);
 
         // Without a measured context it still reads unknown until a request reports one.
         using var fresh = Strip(ttl: null, window: 2_000, ceiling: 1_600);
@@ -139,13 +139,13 @@ public class InstrumentsReadingTests
             static () => "test-provider");
 
         strip.NoteContext("root", 1_200, 2_000, 1_600);
-        Assert.Equal("1.2k/1.6k · 75%", strip.ContextLabel);
+        Assert.Equal("1.2k/2k · 60%", strip.ContextLabel);
 
         window = 4_000;
         ceiling = 3_200;
         strip.RefreshCounters();
-        Assert.Equal("1.2k/3.2k · 38%", strip.ContextLabel);
-        Assert.Equal(38, strip.ContextPercent);
+        Assert.Equal("1.2k/4k · 30%", strip.ContextLabel);
+        Assert.Equal(30, strip.ContextPercent);
 
         // A model whose window is unknown drops back to the token count alone.
         window = 0;

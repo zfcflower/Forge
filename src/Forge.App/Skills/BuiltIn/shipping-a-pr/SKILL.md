@@ -1,7 +1,7 @@
 ---
 name: shipping-a-pr
 workflow: true
-allowed-tools: git_sync git_commit git_diff git_log git_status spawn_agent review_comments review_comment_resolve todo shell
+allowed-tools: git_sync git_commit git_diff git_log git_status spawn_agent review_comments review_comment_resolve todo shell patch
 description: >-
   Use to ship finished work as a PR or tend an existing PR (cutting/updating branch, addressing review findings/CI
   failures, keeping description accurate). Not for non-PR work or merging.

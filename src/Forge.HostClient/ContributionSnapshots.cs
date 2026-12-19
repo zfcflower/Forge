@@ -242,7 +242,12 @@ internal static class ContributionSnapshots
             toolNames = names.Count == 0 ? null : names;
         }
 
-        return new AgentDefinition(agent.Name, agent.Description ?? string.Empty, agent.Prompt, model, toolNames);
+        return new AgentDefinition(
+            agent.Name,
+            agent.Description ?? string.Empty,
+            agent.Prompt,
+            model,
+            ToolPermissions.FromAllowList(toolNames));
     }
 
     internal static WorkflowDefinition ToWorkflow(Sdk.WorkflowDeclaration workflow) =>

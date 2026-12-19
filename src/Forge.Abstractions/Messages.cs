@@ -60,7 +60,7 @@ public sealed record ToolCallBlock(string Id, string Name, string ArgumentsJson)
         : this(id, name, argumentsJson) => Signature = signature;
 }
 
-/// <summary>The answer to one <see cref="ToolCallBlock"/>: text and images in order, like <see cref="ToolResult"/>.</summary>
+/// <summary>The answer to one <see cref="ToolCallBlock"/>: text, images and files in order, like <see cref="ToolResult"/>.</summary>
 public sealed record ToolResultBlock(string CallId, IReadOnlyList<ContentBlock> Blocks, bool IsError = false) : ContentBlock
 {
     public ToolResultBlock(string CallId, string Content, bool IsError = false)
@@ -70,7 +70,7 @@ public sealed record ToolResultBlock(string CallId, IReadOnlyList<ContentBlock> 
 
     private readonly IReadOnlyList<ContentBlock> blocks = ToolResultBlocks.Validate(Blocks);
 
-    /// <summary>Text and image blocks only; a <c>with</c> expression is validated too.</summary>
+    /// <summary>Text, image and file blocks only; a <c>with</c> expression is validated too.</summary>
     public IReadOnlyList<ContentBlock> Blocks
     {
         get => blocks;
@@ -98,7 +98,11 @@ public sealed record ToolResultBlock(string CallId, IReadOnlyList<ContentBlock> 
 /// bounded by the attaching side (long edge, byte size). Providers write it in their own wire shape; a summary or a search
 /// view shows a placeholder instead of the data.
 /// </summary>
-public sealed record ImageBlock(string MediaType, string Data) : ContentBlock;
+public sealed record ImageBlock(string MediaType, string Data) : ContentBlock
+{
+    /// <summary>The attached file's original name when known; recent-text labels and search placeholders carry it.</summary>
+    public string? Name { get; init; }
+}
 
 /// <summary>
 /// A non-image binary file the user attached (user messages only): a PDF (<c>application/pdf</c>), audio

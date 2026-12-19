@@ -1,28 +1,45 @@
-using Avalonia;
 using Avalonia.Media.Imaging;
 using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.Services;
 using Forge.App.ViewModels.Preview;
+using SkiaSharp;
 
 namespace Forge.App.ViewModels;
 
-/// <summary>The limits and format checks an attached image passes before it reaches a message.</summary>
+/// <summary>
+/// The limits and format checks an attached image passes before it reaches a message: OpenCode's image normalization
+/// (2000x2000 maximum per edge, 5 MiB maximum base64 size, automatic resize/convert, PNG passthrough rules).
+/// </summary>
 internal static class ImageAttachmentRules
 {
     /// <summary>Images one message may carry.</summary>
     public const int MaxImagesPerMessage = 10;
 
-    /// <summary>A decoded image whose long edge exceeds this is scaled down to it, keeping the aspect ratio.</summary>
-    public const int MaxLongEdge = 2048;
+    /// <summary>Largest width or height a normalized image is scaled to.</summary>
+    public const int MaxWidth = 2_000;
 
-    /// <summary>The encoded size (after any scaling) above which an image is refused.</summary>
-    public const int MaxEncodedBytes = 5 * 1024 * 1024;
+    public const int MaxHeight = 2_000;
+
+    /// <summary>Largest base64-encoded length (ASCII characters, rounded as base64) accepted after normalization.</summary>
+    public const int MaxBase64Bytes = 5 * 1024 * 1024;
+
+    /// <summary>An unchanged PNG under this base64 size is passed through without an opaque re-encode.</summary>
+    public const int PngPassthroughMaxBase64Bytes = 384 * 1024;
+
+    /// <summary>Images with at most this many pixels try PNG before JPEG when normalized.</summary>
+    public const int SmallPngMaxPixels = 256 * 256;
+
+    /// <summary>The JPEG qualities tried in order, matching OpenCode's normalizer.</summary>
+    public static readonly int[] JpegQualities = [80, 70, 55, 40];
 
     public const string Png = "image/png";
     public const string Jpeg = "image/jpeg";
     public const string Gif = "image/gif";
     public const string Webp = "image/webp";
+
+    /// <summary>Base64 length (4 bytes per 3 input bytes, including padding) without allocating a string.</summary>
+    public static long Base64Length(long rawBytes) => ((rawBytes + 2) / 3) * 4;
 
     /// <summary>The extensions the attach button's picker offers and a dropped file is recognised by.</summary>
     public static readonly string[] Extensions = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
@@ -76,29 +93,52 @@ internal static class ImageAttachmentRules
         return false;
     }
 
-    /// <summary>
-    /// The size an image of <paramref name="width"/> x <paramref name="height"/> is scaled to: unchanged when its long edge
-    /// is within <paramref name="maxLongEdge"/>, otherwise proportionally down so the long edge is exactly that.
+    /// <summary>Whether an image of <paramref name="width"/> x <paramref name="height"/> and <paramref name="base64Length"/>
+    /// already fits OpenCode's limits and is left unchanged by auto-resize.
     /// </summary>
-    public static (int Width, int Height) FitWithin(int width, int height, int maxLongEdge = MaxLongEdge)
+    public static bool Fits(int width, int height, long base64Length) =>
+        width <= MaxWidth && height <= MaxHeight && base64Length <= MaxBase64Bytes;
+
+    /// <summary>
+    /// OpenCode's candidate dimensions for an image outside the limits: the first 2000-bounded scale rounded to nearest,
+    /// then each candidate 75% of the previous (floored, at least 1) until the pair repeats or 32 candidates exist.
+    /// </summary>
+    public static List<(int Width, int Height)> FitSizes(int width, int height)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
-        var longEdge = Math.Max(width, height);
-        if (longEdge <= maxLongEdge)
+        var scale = Math.Min(1d, Math.Min(MaxWidth / (double)width, MaxHeight / (double)height));
+        var sizes = new List<(int Width, int Height)>(32);
+        var current = (
+            Width: Math.Max(1, (int)Math.Floor(width * scale + 0.5)),
+            Height: Math.Max(1, (int)Math.Floor(height * scale + 0.5)));
+        while (sizes.Count < 32)
         {
-            return (width, height);
+            if (!sizes.Contains(current))
+            {
+                sizes.Add(current);
+            }
+
+            var next = (
+                Width: current.Width <= 1 ? 1 : Math.Max(1, (int)Math.Floor(current.Width * 0.75)),
+                Height: current.Height <= 1 ? 1 : Math.Max(1, (int)Math.Floor(current.Height * 0.75)));
+            if (next == current)
+            {
+                break;
+            }
+
+            current = next;
         }
 
-        var scale = (double)maxLongEdge / longEdge;
-        return (
-            width >= height ? maxLongEdge : Math.Max(1, (int)Math.Round(width * scale)),
-            height >= width ? maxLongEdge : Math.Max(1, (int)Math.Round(height * scale)));
+        return sizes;
     }
 
     /// <summary>Whole kilobytes, rounded up and never zero, for captions.</summary>
     public static long Kilobytes(long bytes) => Math.Max(1, (bytes + 1023) / 1024);
 }
+
+/// <summary>An image could not be normalized under the dimensions/base64 limits; the composer shows the too-large refusal.</summary>
+internal sealed class ImageTooLargeException(string message) : Exception(message);
 
 /// <summary>An image ready for a message: its final media type and encoded bytes, plus a small preview when one was made.</summary>
 internal sealed record PreparedImage(string MediaType, byte[] Bytes, Bitmap? Thumbnail);
@@ -107,9 +147,10 @@ internal sealed record PreparedImage(string MediaType, byte[] Bytes, Bitmap? Thu
 internal interface IImageCodec
 {
     /// <summary>
-    /// Decodes <paramref name="data"/> (already sniffed as <paramref name="mediaType"/>), scales it down when its long edge is
-    /// over <see cref="ImageAttachmentRules.MaxLongEdge"/> and returns the bytes to send. Throws
-    /// <see cref="InvalidDataException"/> when the data does not decode. Called off the UI thread.
+    /// Decodes <paramref name="data"/> (already sniffed as <paramref name="mediaType"/>) and normalizes it the way
+    /// OpenCode's photon normalizer does: pass through when it fits 2000x2000 and 5 MiB base64 (with PNG's passthrough
+    /// and opaque-to-JPEG rule), otherwise shrink/encode until it fits. Throws <see cref="InvalidDataException"/> when
+    /// the data does not decode and <see cref="ImageTooLargeException"/> when no candidate fits. Called off the UI thread.
     /// </summary>
     PreparedImage Prepare(byte[] data, string mediaType);
 
@@ -124,76 +165,194 @@ internal interface IImageCodec
     Bitmap? Thumbnail(byte[] data, int maxLongEdge) => Thumbnail(data);
 }
 
-/// <summary>The production codec: Avalonia's own bitmap decoding and encoding, no image library.</summary>
+/// <summary>The production codec: Skia for decoding, scaling and encoding (as OpenCode's photon normalizer does), Avalonia only for preview bitmaps.</summary>
 internal sealed class AvaloniaImageCodec : IImageCodec
 {
     private const int ThumbnailWidth = 128;
-    private const int JpegQuality = 88;
+
+    private static readonly SKSamplingOptions Sampling = new(SKCubicResampler.Mitchell);
 
     public static AvaloniaImageCodec Instance { get; } = new();
 
     public PreparedImage Prepare(byte[] data, string mediaType)
     {
         ArgumentNullException.ThrowIfNull(data);
-        // Check header dimensions before decoding so an oversized image (e.g. an 8K screenshot) is decoded straight to
-        // MaxLongEdge instead of allocating a full-resolution native pixel buffer only to shrink it immediately. When
-        // the header is unreadable, decode at full size so FitWithin below sees the true dimensions and never lets an
-        // oversized image slip through the passthrough branch unscaled.
-        var oversizedByHeader = ImageHeader.TryReadSize(data, out var headerW, out var headerH) &&
-            Math.Max(headerW, headerH) > ImageAttachmentRules.MaxLongEdge;
-        Bitmap decoded;
+        var headerKnown = ImageHeader.TryReadSize(data, out var headerWidth, out var headerHeight);
+        var oversized = headerKnown && Math.Max(headerWidth, headerHeight) > Math.Max(ImageAttachmentRules.MaxWidth, ImageAttachmentRules.MaxHeight);
+        SKBitmap? decoded = null;
         try
         {
-            if (oversizedByHeader)
+            if (oversized)
             {
-                decoded = ImageHeader.DecodeBounded(data, ImageAttachmentRules.MaxLongEdge, BitmapInterpolationMode.HighQuality);
+                // Decode straight to the bound so an 8K screenshot never allocates its full-resolution pixel buffer; the
+                // header dimensions still drive the OpenCode scale calculation below.
+                var scale = Math.Min(
+                    ImageAttachmentRules.MaxWidth / (double)headerWidth,
+                    ImageAttachmentRules.MaxHeight / (double)headerHeight);
+                var info = new SKImageInfo(
+                    Math.Max(1, (int)Math.Round(headerWidth * scale, MidpointRounding.AwayFromZero)),
+                    Math.Max(1, (int)Math.Round(headerHeight * scale, MidpointRounding.AwayFromZero)),
+                    SKColorType.Bgra8888,
+                    SKAlphaType.Premul);
+                decoded = SKBitmap.Decode(data, info);
             }
-            else
-            {
-                using var input = new MemoryStream(data, writable: false);
-                decoded = new Bitmap(input);
-            }
+
+            decoded ??= SKBitmap.Decode(data);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            decoded?.Dispose();
             throw new InvalidDataException(exception.Message, exception);
+        }
+
+        if (decoded is null || decoded.Width <= 0 || decoded.Height <= 0)
+        {
+            decoded?.Dispose();
+            throw new InvalidDataException("The image could not be decoded.");
         }
 
         using (decoded)
         {
-            var size = decoded.PixelSize;
-            var (width, height) = ImageAttachmentRules.FitWithin(size.Width, size.Height);
-            if (!oversizedByHeader && width == size.Width && height == size.Height)
+            var width = headerKnown ? headerWidth : decoded.Width;
+            var height = headerKnown ? headerHeight : decoded.Height;
+            var originalBase64 = ImageAttachmentRules.Base64Length(data.Length);
+            var fits = ImageAttachmentRules.Fits(width, height, originalBase64);
+            var isPng = string.Equals(mediaType, ImageAttachmentRules.Png, StringComparison.Ordinal);
+            var smallPng = originalBase64 <= ImageAttachmentRules.PngPassthroughMaxBase64Bytes
+                           || (long)width * height <= ImageAttachmentRules.SmallPngMaxPixels;
+            if (fits && (!isPng || smallPng))
             {
-                // Within bounds: the original bytes go as they are, in their own format.
                 return new PreparedImage(mediaType, data, Thumbnail(data));
             }
 
-            Bitmap? rescaled = width == size.Width && height == size.Height
-                ? null
-                : decoded.CreateScaledBitmap(new PixelSize(width, height), BitmapInterpolationMode.HighQuality);
-            using (rescaled)
+            var transparent = !string.Equals(mediaType, ImageAttachmentRules.Jpeg, StringComparison.Ordinal)
+                              && HasTransparency(decoded);
+
+            // A fitting PNG that is neither small nor transparent only changes when JPEG makes it smaller (OpenCode).
+            if (fits)
             {
-                var target = rescaled ?? decoded;
-                using var output = new MemoryStream();
-
-                // A photo stays a JPEG (a PNG of it would be several times larger); everything else becomes a PNG, which also
-                // flattens an animated GIF to its first frame.
-                var keepJpeg = string.Equals(mediaType, ImageAttachmentRules.Jpeg, StringComparison.Ordinal);
-                if (keepJpeg)
+                if (transparent)
                 {
-                    target.Save(output, new JpegBitmapEncoderOptions { Quality = JpegQuality });
-                }
-                else
-                {
-                    target.Save(output, PngBitmapEncoderOptions.Default);
+                    return new PreparedImage(mediaType, data, Thumbnail(data));
                 }
 
-                var bytes = output.ToArray();
-                var encodedType = ImageAttachmentRules.SniffMediaType(bytes) ?? ImageAttachmentRules.Png;
-                return new PreparedImage(encodedType, bytes, Thumbnail(bytes));
+                var jpeg = Encode(decoded, ImageAttachmentRules.Jpeg, ImageAttachmentRules.JpegQualities[0]);
+                if (ImageAttachmentRules.Base64Length(jpeg.Length) < originalBase64)
+                {
+                    return new PreparedImage(ImageAttachmentRules.Jpeg, jpeg, Thumbnail(jpeg));
+                }
+
+                return new PreparedImage(mediaType, data, Thumbnail(data));
+            }
+
+            var sizes = ImageAttachmentRules.FitSizes(width, height);
+            foreach (var (targetWidth, targetHeight) in sizes)
+            {
+                var size = new SKSizeI(targetWidth, targetHeight);
+                SKBitmap? resized = null;
+                try
+                {
+                    var target = targetWidth == decoded.Width && targetHeight == decoded.Height
+                        ? decoded
+                        : resized = decoded.Resize(
+                            new SKImageInfo(targetWidth, targetHeight, decoded.ColorType, decoded.AlphaType),
+                            Sampling);
+                    if (target is null)
+                    {
+                        continue;
+                    }
+
+                    var pngFirst = transparent || (long)size.Width * size.Height <= ImageAttachmentRules.SmallPngMaxPixels;
+                    if (pngFirst)
+                    {
+                        var png = Encode(target, ImageAttachmentRules.Png, 0);
+                        if (ImageAttachmentRules.Base64Length(png.Length) <= ImageAttachmentRules.MaxBase64Bytes)
+                        {
+                            return new PreparedImage(ImageAttachmentRules.Png, png, Thumbnail(png));
+                        }
+
+                        if (TryJpeg(target, out var jpegFirst))
+                        {
+                            return jpegFirst;
+                        }
+                    }
+                    else
+                    {
+                        if (TryJpeg(target, out var jpegFirst))
+                        {
+                            return jpegFirst;
+                        }
+
+                        var png = Encode(target, ImageAttachmentRules.Png, 0);
+                        if (ImageAttachmentRules.Base64Length(png.Length) <= ImageAttachmentRules.MaxBase64Bytes)
+                        {
+                            return new PreparedImage(ImageAttachmentRules.Png, png, Thumbnail(png));
+                        }
+                    }
+                }
+                finally
+                {
+                    resized?.Dispose();
+                }
+            }
+
+            throw new ImageTooLargeException("Image could not be resized under the configured limits.");
+
+            bool TryJpeg(SKBitmap source, out PreparedImage result)
+            {
+                foreach (var quality in ImageAttachmentRules.JpegQualities)
+                {
+                    var jpeg = Encode(source, ImageAttachmentRules.Jpeg, quality);
+                    if (ImageAttachmentRules.Base64Length(jpeg.Length) <= ImageAttachmentRules.MaxBase64Bytes)
+                    {
+                        result = new PreparedImage(ImageAttachmentRules.Jpeg, jpeg, Thumbnail(jpeg));
+                        return true;
+                    }
+                }
+
+                result = null!;
+                return false;
             }
         }
+    }
+
+    private static byte[] Encode(SKBitmap bitmap, string mediaType, int quality)
+    {
+        using var data = bitmap.Encode(
+            string.Equals(mediaType, ImageAttachmentRules.Jpeg, StringComparison.Ordinal)
+                ? SKEncodedImageFormat.Jpeg
+                : SKEncodedImageFormat.Png,
+            quality);
+        if (data is null || data.Size == 0)
+        {
+            throw new InvalidDataException("The image could not be encoded.");
+        }
+
+        return data.ToArray();
+    }
+
+    /// <summary>OpenCode's 64x64 grid sample: more than 5% of sampled pixels have alpha below 250.</summary>
+    private static bool HasTransparency(SKBitmap bitmap)
+    {
+        var width = bitmap.Width;
+        var height = bitmap.Height;
+        var columns = Math.Min(64, width);
+        var rows = Math.Min(64, height);
+        var transparent = 0;
+        for (var row = 0; row < rows; row++)
+        {
+            var y = (int)Math.Floor((row + 0.5) * height / rows);
+            for (var column = 0; column < columns; column++)
+            {
+                var x = (int)Math.Floor((column + 0.5) * width / columns);
+                if (bitmap.GetPixel(x, y).Alpha < 250)
+                {
+                    transparent++;
+                }
+            }
+        }
+
+        return transparent / (double)(columns * rows) > 0.05;
     }
 
     public Bitmap? Thumbnail(byte[] data)

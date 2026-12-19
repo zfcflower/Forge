@@ -50,7 +50,7 @@ internal sealed class SessionCompactionState
 
 public sealed record CompactionResult(int TokensBefore, int TokensAfter);
 
-/// <summary>The outcome of one admitted manual compaction request; <see cref="Result"/> is null when nothing was compacted or the request was a duplicate of a settled row.</summary>
+/// <summary>The outcome of one admitted manual compaction request; <see cref="Result"/> is null only when the durable row was a duplicate already settled.</summary>
 public sealed record ManualCompactionOutcome(CompactionStatus Status, CompactionResult? Result, string? Error)
 {
     /// <summary>The structured failure type of a failed outcome, for example <c>compaction.unavailable</c> or <c>compaction.interrupted</c>.</summary>
@@ -226,6 +226,9 @@ internal static class SessionRecentText
 {
     public const int ToolOutputMaxChars = 1_250;
 
+    /// <summary>One logical recent-text message; Forge's tool row follows its assistant row, rendered as one unit.</summary>
+    internal sealed record RecentMessage(long Seq, long LastSeq, ChatMessage? Primary, string Text);
+
     public static string MessageToText(CompactionEntry entry)
     {
         if (entry.Message is { } message)
@@ -244,34 +247,34 @@ internal static class SessionRecentText
                 && string.Equals(message.Source, SyntheticSources.Automation, StringComparison.Ordinal)));
 
     /// <summary>
-    /// The newest task inputs whose estimated tokens fit <paramref name="keepTokens"/>, retained verbatim beside a
-    /// trigger-mechanism native checkpoint. A provider-native checkpoint already in history is not a task input.
+    /// The newest task inputs within <paramref name="keepTokens"/> tokens, shaped and bounded exactly as OpenCode's
+    /// <c>recentUserMessages</c> does before keeping them beside a trigger-based native checkpoint.
     /// </summary>
-    public static List<ChatMessage> RecentTaskInputs(IReadOnlyList<ChatMessage> messages, int keepTokens)
+    public static List<ChatMessage> RecentUserMessages(
+        IReadOnlyList<ChatMessage> messages,
+        int keepTokens,
+        ModelInputs? inputs,
+        Func<string, bool>? wireCarries)
     {
         ArgumentNullException.ThrowIfNull(messages);
-        var kept = new List<ChatMessage>();
-        long total = 0;
-        for (var index = messages.Count - 1; index >= 0; index--)
+        var users = new List<ChatMessage>(messages.Count);
+        foreach (var message in messages)
         {
-            var message = messages[index];
-            if (!IsTaskInput(message) || HasNativeWindow(message))
+            if (IsTaskInput(message) && !HasNativeWindow(message))
             {
-                continue;
+                users.Add(message);
             }
-
-            var size = CompactionTokens.EstimateMessage(message);
-            if (total + size > keepTokens)
-            {
-                break;
-            }
-
-            total += size;
-            kept.Add(message);
         }
 
-        kept.Reverse();
-        return kept;
+        if (users.Count == 0)
+        {
+            return users;
+        }
+
+        var sendable = ProviderRequestShaper.BoundMedia(
+            ProviderRequestShaper.UnsupportedParts(users, inputs, wireCarries, includeToolImages: false));
+        var start = OldestToDrop(sendable.Count, index => CompactionTokens.EstimateMessage(sendable[index]), keepTokens);
+        return start == 0 ? sendable.ToList() : sendable.Skip(start).ToList();
     }
 
     private static bool HasNativeWindow(ChatMessage message)
@@ -287,13 +290,177 @@ internal static class SessionRecentText
         return false;
     }
 
+    /// <summary>
+    /// Groups entries into the messages OpenCode's recent text sees: an assistant row together with every immediately
+    /// following tool row, so each tool call and its result stay one logical message. Empty messages are left out.
+    /// </summary>
+    public static List<RecentMessage> Group(IReadOnlyList<CompactionEntry> entries)
+    {
+        var groups = new List<RecentMessage>(entries.Count);
+        var index = 0;
+        while (index < entries.Count)
+        {
+            var entry = entries[index];
+            if (entry.Message is not { } message)
+            {
+                index++;
+                continue;
+            }
 
+            if (message.Role != MessageRole.Assistant)
+            {
+                var text = MessageToText(message);
+                if (text.Length > 0)
+                {
+                    groups.Add(new RecentMessage(entry.Seq, entry.Seq, message, text));
+                }
+
+                index++;
+                continue;
+            }
+
+            var startIndex = index++;
+            var tools = new List<CompactionEntry>();
+            while (index < entries.Count && entries[index].Message is { Role: MessageRole.Tool })
+            {
+                tools.Add(entries[index]);
+                index++;
+            }
+
+            var combined = tools.Count == 0 ? MessageToText(message) : AssistantWithTools(message, tools);
+            if (combined.Length > 0)
+            {
+                groups.Add(new RecentMessage(entry.Seq, entries[index - 1].Seq, message, combined));
+            }
+        }
+
+        return groups;
+    }
+
+    public static string RecentText(IReadOnlyList<CompactionEntry> entries, long keepSeq, long? beforeSeq = null)
+    {
+        var lines = new List<string>();
+        foreach (var group in Group(entries))
+        {
+            if (group.LastSeq < keepSeq || (beforeSeq is { } before && group.Seq >= before))
+            {
+                continue;
+            }
+
+            lines.Add(group.Text);
+        }
+
+        return string.Join("\n\n", lines);
+    }
+
+    public static int TailTokens(IReadOnlyList<CompactionEntry> entries, int index)
+    {
+        var builder = new StringBuilder();
+        foreach (var group in Group(entries.Skip(index).ToList()))
+        {
+            if (builder.Length > 0)
+            {
+                builder.Append("\n\n");
+            }
+
+            builder.Append(group.Text);
+        }
+
+        return builder.Length == 0 ? 0 : CompactionTokens.Count(builder.ToString());
+    }
+
+    internal static int OldestToDrop(int count, Func<int, int> size, int budget)
+    {
+        var total = 0;
+        var start = count;
+        while (start > 0)
+        {
+            var next = total + size(start - 1);
+            if (next > budget)
+            {
+                break;
+            }
+
+            total = next;
+            start--;
+        }
+
+        return start;
+    }
+
+    private static int FindResult(List<ToolResultBlock> results, bool[] used, string callId)
+    {
+        for (var index = 0; index < results.Count; index++)
+        {
+            if (!used[index] && string.Equals(results[index].CallId, callId, StringComparison.Ordinal))
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
+    private static string AssistantWithTools(ChatMessage assistant, IReadOnlyList<CompactionEntry> tools)
+    {
+        var results = new List<ToolResultBlock>();
+        foreach (var tool in tools)
+        {
+            if (tool.Message is not { } message)
+            {
+                continue;
+            }
+
+            foreach (var block in message.Content)
+            {
+                if (block is ToolResultBlock result)
+                {
+                    results.Add(result);
+                }
+            }
+        }
+
+        var used = new bool[results.Count];
+        var lines = new List<string>(assistant.Content.Count + results.Count);
+        foreach (var block in assistant.Content)
+        {
+            switch (block)
+            {
+                case TextBlock text:
+                    lines.Add(string.Concat("[Assistant]: ", text.Text));
+                    break;
+                case ThinkingBlock:
+                    break;
+                case ToolCallBlock call:
+                    lines.Add(string.Concat("[Assistant tool call]: ", call.Name, "(", call.ArgumentsJson, ")"));
+                    var found = FindResult(results, used, call.Id);
+                    if (found >= 0)
+                    {
+                        used[found] = true;
+                        lines.Add(ToolResultLine(results[found]));
+                    }
+
+                    break;
+                case ToolResultBlock result:
+                    lines.Add(ToolResultLine(result));
+                    break;
+            }
+        }
+
+        for (var index = 0; index < results.Count; index++)
+        {
+            if (!used[index])
+            {
+                lines.Add(ToolResultLine(results[index]));
+            }
+        }
+
+        return string.Join("\n", lines);
+    }
 
     public static string MessageToText(ChatMessage message)
     {
         ArgumentNullException.ThrowIfNull(message);
-        // Forge's ImageBlock carries no attachment name; the MIME type (and FileBlock name when present) is the whole
-        // label the recent-text projection can show.
         switch (message.Kind)
         {
             case MessageKind.Synthetic:
@@ -390,10 +557,10 @@ internal static class SessionRecentText
                     lines.Add(string.Concat("[Attached text/plain: ", name, "]"));
                     break;
                 case ImageBlock image:
-                    lines.Add(string.Concat("[Attached ", image.MediaType, ": inline attachment]"));
+                    lines.Add(AttachmentLabel(image.MediaType, image.Name, inlineFallback: true));
                     break;
                 case FileBlock file:
-                    lines.Add(string.Concat("[Attached ", file.MediaType, ": ", file.Name ?? "inline attachment", "]"));
+                    lines.Add(AttachmentLabel(file.MediaType, file.Name, inlineFallback: true));
                     break;
             }
         }
@@ -451,6 +618,14 @@ internal static class SessionRecentText
         return string.Concat("[", label, "]: ", text);
     }
 
+    private static string AttachmentLabel(string mediaType, string? name, bool inlineFallback)
+    {
+        var label = name ?? (inlineFallback ? "inline attachment" : null);
+        return label is null
+            ? string.Concat("[Attached ", mediaType, "]")
+            : string.Concat("[Attached ", mediaType, ": ", label, "]");
+    }
+
     public static string SerializeToolContent(ToolResultBlock result)
     {
         ArgumentNullException.ThrowIfNull(result);
@@ -470,7 +645,10 @@ internal static class SessionRecentText
                     builder.Append(text.Text);
                     break;
                 case ImageBlock image:
-                    builder.Append("[Attached ").Append(image.MediaType).Append(']');
+                    builder.Append(AttachmentLabel(image.MediaType, image.Name, inlineFallback: false));
+                    break;
+                case FileBlock file:
+                    builder.Append(AttachmentLabel(file.MediaType, file.Name, inlineFallback: false));
                     break;
             }
         }
@@ -736,6 +914,7 @@ internal static class CompactionTokens
         ToolResultBlock result => EstimateToolResult(result),
         ImageBlock image => EstimateMedia(image.MediaType, image.Data.Length),
         FileBlock file => EstimateFile(file),
+        NativeCompactionBlock native => EstimateNativeWindow(native),
         ArtifactRefBlock artifact => Count(artifact.Description) + 32,
         _ => 0,
     };
@@ -749,11 +928,159 @@ internal static class CompactionTokens
             {
                 TextBlock text => Count(text.Text),
                 ImageBlock image => EstimateMedia(image.MediaType, image.Data.Length),
+                FileBlock file => EstimateFile(file),
                 _ => 0,
             };
         }
 
         return (int)Math.Min(int.MaxValue, total);
+    }
+
+    /// <summary>
+    /// OpenCode's canonical native window keeps its retained messages countable while the encrypted compaction part
+    /// estimates as nothing; Forge stores that window as provider JSON items, so the same text and media are counted here.
+    /// </summary>
+    private static int EstimateNativeWindow(NativeCompactionBlock window)
+    {
+        using var document = JsonDocument.Parse(window.ItemsJson);
+        if (document.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            return 0;
+        }
+
+        long total = 0;
+        foreach (var item in document.RootElement.EnumerateArray())
+        {
+            total += EstimateNativeItem(item);
+        }
+
+        return (int)Math.Min(int.MaxValue, total);
+    }
+
+    private static long EstimateNativeItem(JsonElement item)
+    {
+        if (item.ValueKind != JsonValueKind.Object)
+        {
+            return 0;
+        }
+
+        var type = item.TryGetProperty("type", out var typeElement) && typeElement.ValueKind == JsonValueKind.String
+            ? typeElement.GetString()
+            : null;
+        if (string.Equals(type, "compaction", StringComparison.Ordinal))
+        {
+            return 0;
+        }
+
+        if (item.TryGetProperty("content", out var content))
+        {
+            if (content.ValueKind == JsonValueKind.String)
+            {
+                return Count(content.GetString());
+            }
+
+            if (content.ValueKind == JsonValueKind.Array)
+            {
+                long total = 0;
+                foreach (var part in content.EnumerateArray())
+                {
+                    total += EstimateNativePart(part);
+                }
+
+                return total;
+            }
+        }
+
+        if (string.Equals(type, "function_call", StringComparison.Ordinal)
+            || string.Equals(type, "tool_call", StringComparison.Ordinal))
+        {
+            var name = item.TryGetProperty("name", out var nameElement) && nameElement.ValueKind == JsonValueKind.String
+                ? nameElement.GetString()
+                : null;
+            var arguments = item.TryGetProperty("arguments", out var args) && args.ValueKind == JsonValueKind.String
+                ? args.GetString()
+                : null;
+            return Count(string.Concat(name, arguments));
+        }
+
+        return 0;
+    }
+
+    private static int EstimateNativePart(JsonElement part)
+    {
+        if (part.ValueKind != JsonValueKind.Object)
+        {
+            return 0;
+        }
+
+        var type = part.TryGetProperty("type", out var typeElement) && typeElement.ValueKind == JsonValueKind.String
+            ? typeElement.GetString()
+            : null;
+        switch (type)
+        {
+            case "input_image":
+            case "image_url":
+                return ImageTokens;
+            case "input_file":
+            case "file":
+                return PdfTokens;
+            case "media":
+                if (part.TryGetProperty("media", out var media) && media.ValueKind == JsonValueKind.Object)
+                {
+                    var mime = media.TryGetProperty("mediaType", out var mediaType) && mediaType.ValueKind == JsonValueKind.String
+                        ? mediaType.GetString() ?? string.Empty
+                        : media.TryGetProperty("mime", out var mimeType) && mimeType.ValueKind == JsonValueKind.String
+                            ? mimeType.GetString() ?? string.Empty
+                            : string.Empty;
+                    var data = media.TryGetProperty("data", out var mediaData) && mediaData.ValueKind == JsonValueKind.String
+                        ? mediaData.GetString()?.Length ?? 0
+                        : 0;
+                    return EstimateMedia(mime, data);
+                }
+
+                return 0;
+            case "tool-call":
+                var callName = part.TryGetProperty("name", out var callNameElement) && callNameElement.ValueKind == JsonValueKind.String
+                    ? callNameElement.GetString()
+                    : null;
+                var callInput = part.TryGetProperty("input", out var inputElement) ? inputElement.GetRawText() : string.Empty;
+                return Count(string.Concat(callName, callInput));
+            case "tool-result":
+                if (!part.TryGetProperty("result", out var toolResult) || toolResult.ValueKind != JsonValueKind.Object)
+                {
+                    return 0;
+                }
+
+                if (toolResult.TryGetProperty("value", out var toolValue))
+                {
+                    if (toolValue.ValueKind == JsonValueKind.String)
+                    {
+                        return Count(toolValue.GetString());
+                    }
+
+                    if (toolValue.ValueKind == JsonValueKind.Array)
+                    {
+                        long toolTotal = 0;
+                        foreach (var item in toolValue.EnumerateArray())
+                        {
+                            toolTotal += EstimateNativePart(item);
+                        }
+
+                        return (int)Math.Min(int.MaxValue, toolTotal);
+                    }
+                }
+
+                return 0;
+            case "compaction":
+                return 0;
+        }
+
+        if (part.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String)
+        {
+            return Count(text.GetString());
+        }
+
+        return 0;
     }
 
     public static int EstimateFile(FileBlock file) => EstimateMedia(file.MediaType, file.Data.Length);

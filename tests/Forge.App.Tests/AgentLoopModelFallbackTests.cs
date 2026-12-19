@@ -110,7 +110,7 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
         {
             Providers = providers,
             Tools = [],
-            Agents = [new AgentDefinition("Worker", "d", "p", Retired, ["read"])],
+            Agents = [new AgentDefinition("Worker", "d", "p", Retired, ToolPermissions.FromAllowList(["read"]))],
             Layers = new PromptLayers("sys", null, null),
             Store = store,
             ModelFallback = fallback is null

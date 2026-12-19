@@ -116,6 +116,42 @@ internal static class SessionHistory
         return new LoadedSession(sanitized, rows);
     }
 
+    /// <summary>
+    /// The raw stored messages after the latest completed non-native compaction, skipping provider-native windows the way
+    /// OpenCode's <c>SessionHistory.load(db, sessionID, "local")</c> does. Native trigger compaction keeps its recent user
+    /// task inputs from this view so an earlier native window never hides the original transcript.
+    /// </summary>
+    internal static async Task<List<ChatMessage>> LoadLocalMessagesAsync(
+        ISessionStore store,
+        string sessionId,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        var from = 1L;
+        var compactions = await store.GetCompactionsAsync(sessionId, ct).ConfigureAwait(false);
+        for (var index = compactions.Count - 1; index >= 0; index--)
+        {
+            var row = compactions[index];
+            if (row.Status == CompactionStatus.Completed && string.IsNullOrEmpty(row.NativeJson))
+            {
+                from = row.Seq + 1;
+                break;
+            }
+        }
+
+        var messages = new List<ChatMessage>();
+        await foreach (var stored in store.ReadAsync(sessionId, from, null, ct).ConfigureAwait(false))
+        {
+            if (SessionProjection.InContext(stored.Message))
+            {
+                messages.Add(stored.Message);
+            }
+        }
+
+        return messages;
+    }
+
     private static async Task<string> RebuildRecentTextAsync(
         ISessionStore store,
         string sessionId,
@@ -127,17 +163,13 @@ internal static class SessionHistory
             return string.Empty;
         }
 
-        var lines = new List<string>();
+        var entries = new List<CompactionEntry>();
         await foreach (var stored in store.ReadAsync(sessionId, keepSeq, compaction.Seq - 1, ct).ConfigureAwait(false))
         {
-            var text = SessionRecentText.MessageToText(stored.Message);
-            if (text.Length > 0)
-            {
-                lines.Add(text);
-            }
+            entries.Add(new CompactionEntry(stored.Seq, stored.Message, stored.Usage, stored.At, ModelKey: stored.ModelKey));
         }
 
-        return string.Join("\n\n", lines);
+        return SessionRecentText.RecentText(entries, keepSeq, compaction.Seq);
     }
 
     /// <summary>

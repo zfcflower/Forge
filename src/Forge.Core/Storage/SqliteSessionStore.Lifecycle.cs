@@ -193,6 +193,7 @@ public sealed partial class SqliteSessionStore
             ProjectId = request.ProjectId,
             WorktreePath = request.WorktreePath,
             Branch = request.Branch,
+            WorkingDirectory = request.WorkingDirectory,
             ParentSessionId = request.ParentSessionId,
             AgentKind = request.AgentKind,
             Task = request.Task,

@@ -120,8 +120,18 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private bool rootRebuilt;
     private bool subAgentsCollapsed;
     private bool subAgentRegionOpen;
+    private readonly SemaphoreSlim turnGate = new(1, 1);
     private CancellationTokenSource? turn;
     private int turnNumber;
+    private bool turnExecuting;
+    private TaskCompletionSource? turnIdle;
+    private bool stopPending;
+    private int stopAttempt;
+    private CancellationTokenSource? stopTimeout;
+    private TurnCardViewModel? stoppingCard;
+
+    /// <summary>How long a pressed Stop waits for the running turn to confirm its end before the run shows again.</summary>
+    internal TimeSpan StopConfirmTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>The full-prefix rewrites of this session inside the last hour, and whether the user was already told.</summary>
     private readonly List<(DateTimeOffset At, int Tokens)> cacheRewrites = [];
@@ -405,6 +415,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         isReadOnlyView = runtime is null;
         this.checkpoints = checkpoints;
         this.store = store;
+        historyStore = store as ISessionHistoryStore;
+        sessionCatalog = catalog ?? store as ISessionCatalog;
         this.notifications = notifications;
         this.subAgentOpened = subAgentOpened;
         this.openSession = openSession;
@@ -420,6 +432,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             Workspace = WorkingDirectoryOf(session),
             MessageSource = TranscriptMessageSource.Create(store, SessionId),
         };
+        WireUserActions();
         ComposerHistory = new ComposerHistoryViewModel(() => Transcript);
 
         // A failed turn that ran no tool is replayed through this session's own turn entry. The button itself lives on the
@@ -667,7 +680,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// </summary>
     public bool HasComposerStrip => queued.Count > 0;
 
-    /// <summary>True after Stop while messages wait: the queue resumes with the next send.</summary>
+    /// <summary>True while waiting messages are held back (a restored queue): the queue resumes with the next send.</summary>
     public bool QueuePaused => queuePaused && queued.Count > 0 && !isRunning;
 
     public ComposerViewModel Composer { get; }
@@ -805,6 +818,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// title write, and the runtime's own notices. Called by the constructor and again whenever the tab changes hands
     /// (<see cref="RehomeTo"/>) - the hooks go with the runtime, never with the tab.
     /// </summary>
+    private Task WaitForTurnIdleAsync() => turnIdle?.Task ?? Task.CompletedTask;
+
     private void AttachRuntime(SessionRuntime? runtime)
     {
         if (runtime is null)
@@ -865,6 +880,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         DetachRuntime(runtime);
         runtime = null;
         OnPropertyChanged(nameof(IsReadOnlyView));
+        Transcript.RefreshUserActions();
         RefreshCanSend();
         // This tab can never take a delivered turn again: a delivery waiting on it must look now and see there is no view.
         PulseIdle();
@@ -984,6 +1000,15 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     }
 
     public bool IsIdle => !isRunning;
+
+    /// <summary>
+    /// Whether a turn is executing or a pending stop is still waiting for it to settle. A stop press leaves
+    /// <see cref="IsRunning"/> at once, while the old run keeps unwinding until its cancellation is confirmed.
+    /// </summary>
+    internal bool HasActiveTurn => isRunning || turnExecuting || turnIdle is not null || gating;
+
+    /// <summary>A staged rewind is waiting for Undo or its committing send; automations and handovers must not start a turn.</summary>
+    internal bool HasPendingRevert => pendingRevert is not null;
 
     /// <summary>Whether the composer's Stop button can stop the running turn, local command or compaction.</summary>
     public bool CanStop => isRunning || localCommandRunning || IsCompacting;
@@ -1825,18 +1850,19 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     }
 
     /// <summary>
-    /// Stops the running turn; queued messages stay and wait for the next send. On a root tab the stop reaches the whole tree:
-    /// the user sessions opened under this root stop with it, and an interjection they never saw is not delivered later.
+    /// Stops the running turn: Stop lands at once (the tab leaves running, working goes and waiting queue messages resume
+    /// when the interrupted run ends), while a stop the run does not confirm within <see cref="StopConfirmTimeout"/> puts
+    /// the run back and says so. On a root tab the stop reaches the whole tree: the user sessions opened under this root
+    /// stop with it, and an interjection they never saw is not delivered later.
     /// </summary>
     public void Cancel()
     {
-        // Stop pauses the queue as before; cancelling a bare compaction leaves queued messages free to run next.
-        if (!IsCompacting || isRunning || localCommandRunning)
+        redirectText = null;
+        if (turnExecuting && !stopPending && !disposed)
         {
-            queuePaused = true;
+            BeginOptimisticStop();
         }
 
-        redirectText = null;
         CancelTurn();
         CancelLocalCommand();
         CancelCompaction();
@@ -1847,6 +1873,87 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         RefreshCanSend();
+    }
+
+    /// <summary>
+    /// Stop lands on the press: the tab leaves running at once, Stop turns back into Send, the turn's working row and live
+    /// line go away, and waiting queue messages resume when the interrupted run ends. The server-side interrupt is the
+    /// cancellation of the running turn; its end confirms the stop. A run that has not confirmed within
+    /// <see cref="StopConfirmTimeout"/> is put back on screen and the user is told why.
+    /// </summary>
+    private void BeginOptimisticStop()
+    {
+        var attempt = ++stopAttempt;
+        stopPending = true;
+        stoppingCard = turnCard is { IsRunning: true } card ? card : null;
+        stoppingCard?.MarkStopping();
+        IsRunning = false;
+
+        var timeout = new CancellationTokenSource();
+        stopTimeout = timeout;
+        _ = ConfirmStopTimeoutAsync(attempt, timeout);
+    }
+
+    private async Task ConfirmStopTimeoutAsync(int attempt, CancellationTokenSource timeout)
+    {
+        var expired = false;
+        try
+        {
+            await Task.Delay(StopConfirmTimeout, timeout.Token).ConfigureAwait(true);
+            expired = true;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            timeout.Dispose();
+        }
+
+        if (!expired || disposed || stopAttempt != attempt || !stopPending || !turnExecuting)
+        {
+            return;
+        }
+
+        stopPending = false;
+        if (ReferenceEquals(stopTimeout, timeout))
+        {
+            stopTimeout = null;
+        }
+
+        stoppingCard?.ClearStopping();
+        stoppingCard = null;
+        if (!isRunning)
+        {
+            IsRunning = true;
+        }
+        else
+        {
+            RefreshCanSend();
+        }
+
+        notifications?.Notify(
+            NotificationLevel.Warning,
+            SessionStrings.SessionStopUnconfirmedTitleText(),
+            SessionStrings.SessionStopUnconfirmedBodyText(),
+            "stop-unconfirmed:" + SessionId);
+    }
+
+    private void ConfirmStop()
+    {
+        var timeout = stopTimeout;
+        stopTimeout = null;
+        timeout?.Cancel();
+        stopPending = false;
+        stoppingCard?.ClearStopping();
+        stoppingCard = null;
+    }
+
+    private void CancelStopTimeout()
+    {
+        var timeout = stopTimeout;
+        stopTimeout = null;
+        timeout?.Cancel();
     }
 
     private void CancelLocalCommand() => localCommandCancellation?.Cancel();
@@ -1981,6 +2088,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// </summary>
     private bool EvaluateCanSend() =>
         !isReadOnlyView && !isHandingOver && !isRunning && !gating && !IsCompacting && !localCommandRunning &&
+        !revertInProgress && !revertSettling &&
         (HasDraft() ? !Composer.AttachmentsBlocked : HasSendableQueue());
 
     /// <summary>Something typed or attached: either is enough to send.</summary>
@@ -2027,7 +2135,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private bool HasSendableQueue() => queued.Any(message => !message.IsInterjection);
 
     private bool CanSendWhileRunning() =>
-        !isReadOnlyView && !isHandingOver && isRunning && HasDraft() && !Composer.AttachmentsBlocked && !localCommandRunning;
+        !isReadOnlyView && !isHandingOver && isRunning && HasDraft() && !Composer.AttachmentsBlocked && !localCommandRunning &&
+        !revertInProgress && !revertSettling;
 
     /// <summary>
     /// "Handing over" (lifecycle section 2): set once the handover check passed, cleared when the handover finishes,
@@ -2059,9 +2168,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     internal IReadOnlyList<string> BusyReasons()
     {
         var reasons = new List<string>(6);
-        if (isRunning)
+        if (HasActiveTurn)
         {
             reasons.Add(HandoverStrings.LifecycleHandoverBusyTurn);
+        }
+        else if (revertInProgress || revertSettling || pendingRevert is not null)
+        {
+            reasons.Add(HandoverStrings.LifecycleHandoverBusyRewind);
         }
         else if (IsCompacting)
         {
@@ -2143,6 +2256,24 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         var typed = draft.Trim();
         if (IsCompactCommand(typed) && !Composer.HasAttachments)
         {
+            if (revertInProgress || revertSettling)
+            {
+                return;
+            }
+
+            if (pendingRevert is not null)
+            {
+                try
+                {
+                    await CommitPendingRevertAsync().ConfigureAwait(true);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    OnSendFailed(exception);
+                    return;
+                }
+            }
+
             Draft = string.Empty;
             queuePaused = false;
             await CompactNowAsync().ConfigureAwait(true);
@@ -2186,7 +2317,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     /// <summary>Whether this live tab can take a manual compaction request.</summary>
     public bool CanCompactNow =>
-        !disposed && !isReadOnlyView && runtime is not null && !isHandingOver && !localCommandRunning && !IsCompacting;
+        !disposed && !isReadOnlyView && runtime is not null && !isHandingOver && !localCommandRunning && !IsCompacting &&
+        !revertInProgress && !revertSettling && pendingRevert is null;
 
     /// <summary>
     /// Manual compaction (<c>/compact</c>, the context gauge): summarizes the stored context into a checkpoint regardless
@@ -2195,7 +2327,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// </summary>
     public async Task CompactNowAsync()
     {
-        if (disposed || isReadOnlyView || runtime is not { } live || IsCompacting)
+        if (disposed || isReadOnlyView || runtime is not { } live || IsCompacting
+            || revertInProgress || revertSettling || pendingRevert is not null)
         {
             return;
         }
@@ -2239,35 +2372,29 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             RefreshCanSend();
             // A compaction is one of this tab's busy sources: a delivery waiting for it looks again when it starts or ends.
             PulseIdle();
-            var result = await request.ConfigureAwait(true);
-            if (result is null)
+            var result = await request.ConfigureAwait(true)
+                         ?? throw new CompactionFailedException("Compaction failed", errorType: "compaction.failed");
+            if (Volatile.Read(ref settled[0]) == 0 && Volatile.Read(ref native[0]) == 0)
             {
-                Transcript.AddNotice(CompactionStrings.Nothing());
+                Transcript.AddNotice(SessionStrings.Compacted(result.TokensBefore, result.TokensAfter));
             }
-            else
-            {
-                if (Volatile.Read(ref settled[0]) == 0 && Volatile.Read(ref native[0]) == 0)
-                {
-                    Transcript.AddNotice(SessionStrings.Compacted(result.TokensBefore, result.TokensAfter));
-                }
 
-                if (Volatile.Read(ref measured) is { } context)
+            if (Volatile.Read(ref measured) is { } context)
+            {
+                Instruments.NoteContext(
+                    context.AgentId,
+                    context.ContextTokens,
+                    context.UsableTokens,
+                    context.TriggerTokens);
+                NoteLiveUsage(context.AgentId, context.Usage);
+                if (!IsRunning)
                 {
-                    Instruments.NoteContext(
-                        context.AgentId,
-                        context.ContextTokens,
-                        context.UsableTokens,
-                        context.TriggerTokens);
-                    NoteLiveUsage(context.AgentId, context.Usage);
-                    if (!IsRunning)
-                    {
-                        agentUsage[context.AgentId] = context.Usage;
-                    }
+                    agentUsage[context.AgentId] = context.Usage;
                 }
-                else if (Volatile.Read(ref native[0]) == 0)
-                {
-                    Instruments.NoteCompacted(result.TokensAfter);
-                }
+            }
+            else if (Volatile.Read(ref native[0]) == 0)
+            {
+                Instruments.NoteCompacted(result.TokensAfter);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -2540,7 +2667,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         var trimmed = text.Trim();
         // A tab that can no longer run a turn (closed, read-only, taken over) must say so: the caller's fallback is the store,
         // where the message waits for the next resume instead of sitting in a queue nothing will ever drain.
-        if (disposed || isReadOnlyView || runtime is null || (trimmed.Length == 0 && attachments.Count == 0))
+        if (disposed || isReadOnlyView || runtime is null || (trimmed.Length == 0 && attachments.Count == 0)
+            || revertInProgress || revertSettling || pendingRevert is not null)
         {
             return false;
         }
@@ -2567,7 +2695,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     }
 
     /// <summary>Idle in the lifecycle sense (section 2) and able to run a turn now: what an automation waits for.</summary>
-    public bool IsAutomationIdle => !disposed && !isReadOnlyView && runtime is not null && !gating && BusyReasons().Count == 0;
+    public bool IsAutomationIdle =>
+        !disposed && !isReadOnlyView && runtime is not null && !gating && !revertInProgress && !revertSettling &&
+        pendingRevert is null && BusyReasons().Count == 0;
 
     /// <summary>The session can no longer take automation turns here: the tab closed, or it was taken over / archived / removed.</summary>
     public bool IsAutomationClosed => disposed || isReadOnlyView || runtime is null;
@@ -2914,7 +3044,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// </summary>
     private void ScheduleNext()
     {
-        if (!isRunning)
+        if (!isRunning && !turnExecuting)
         {
             // The undelivered interjections are this session's own inbox.
             IReadOnlyList<Interjection> undelivered = runtime?.TakeUndeliveredInterjections() ?? [];
@@ -2944,7 +3074,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             OnQueueChanged();
         }
 
-        if (disposed || isRunning || isReadOnlyView || gating || IsCompacting || localCommandRunning)
+        if (disposed || isRunning || turnExecuting || isReadOnlyView || gating || IsCompacting ||
+            localCommandRunning || revertInProgress || revertSettling || pendingRevert is not null)
         {
             return;
         }
@@ -2966,7 +3097,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return;
         }
 
-        if (isRunning || gating || IsCompacting || localCommandRunning)
+        if (isRunning || turnExecuting || turnIdle is not null || gating || IsCompacting || localCommandRunning ||
+            revertInProgress || revertSettling || pendingRevert is not null)
         {
             // Something else started in between: the redirect waits in the queue like any other message.
             if (redirect is not null)
@@ -3009,22 +3141,133 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     private async Task RunTurnAsync(ComposerPrompt prompt, string? turnNote = null, CancellationToken stop = default)
     {
-        // Any turn starting is the end of an automatic continue's reason to exist — a queued message, a redirect, a review
-        // request that queues one, the user's own send (which also cancels earlier, before the composer is read). Doing it
-        // here rather than at each caller is what makes "a user message always wins" true for paths that never go through
-        // SendAsync; the automatic round itself has already dropped its own pending token, so this is a no-op for it.
-        CancelAutoResume();
-
-        await PersistAttachmentsAsync(prompt).ConfigureAwait(true);
-
-        var text = prompt.Text;
-        if (!await PassesTurnGateAsync(prompt).ConfigureAwait(true))
+        await turnGate.WaitAsync(CancellationToken.None).ConfigureAwait(true);
+        try
         {
-            ScheduleNext();
+            await RunTurnCoreAsync(prompt, turnNote, stop).ConfigureAwait(true);
+        }
+        finally
+        {
+            turnGate.Release();
+        }
+    }
+
+    private async Task RunTurnCoreAsync(ComposerPrompt prompt, string? turnNote = null, CancellationToken stop = default)
+    {
+        if (disposed)
+        {
             return;
         }
 
-        var live = runtime!;
+        if (revertInProgress || revertSettling)
+        {
+            if (automationTurn)
+            {
+                automationRejected = true;
+            }
+            else
+            {
+                RestorePrompt(prompt);
+            }
+
+            return;
+        }
+
+        var turnSource = stop.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(stop) : new CancellationTokenSource();
+        var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        turn = turnSource;
+        turnIdle = idle;
+        var token = turnSource.Token;
+
+        try
+        {
+            // Any turn starting is the end of an automatic continue's reason to exist — a queued message, a redirect, a review
+            // request that queues one, the user's own send (which also cancels earlier, before the composer is read). Doing it
+            // here rather than at each caller is what makes "a user message always wins" true for paths that never go through
+            // SendAsync; the automatic round itself has already dropped its own pending token, so this is a no-op for it.
+            CancelAutoResume();
+
+            await PersistAttachmentsAsync(prompt).ConfigureAwait(true);
+
+            if (token.IsCancellationRequested)
+            {
+                if (automationTurn)
+                {
+                    automationRejected = true;
+                }
+                else
+                {
+                    RestorePrompt(prompt);
+                }
+
+                return;
+            }
+
+            var text = prompt.Text;
+            if (!await PassesTurnGateAsync(prompt, token).ConfigureAwait(true))
+            {
+                ScheduleNext();
+                return;
+            }
+
+            if (disposed)
+            {
+                return;
+            }
+
+            if (revertInProgress || revertSettling || token.IsCancellationRequested)
+            {
+                if (automationTurn)
+                {
+                    automationRejected = true;
+                }
+                else
+                {
+                    RestorePrompt(prompt);
+                }
+
+                return;
+            }
+
+            // The turn-start check passed; only now does a staged rewind commit — a refused send keeps its Undo.
+            try
+            {
+                await CommitPendingRevertAsync().ConfigureAwait(true);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                if (automationTurn)
+                {
+                    automationRejected = true;
+                }
+                else
+                {
+                    RestorePrompt(prompt);
+                }
+
+                throw;
+            }
+
+            if (disposed)
+            {
+                return;
+            }
+
+            if (revertInProgress || revertSettling || token.IsCancellationRequested)
+            {
+                if (automationTurn)
+                {
+                    automationRejected = true;
+                }
+                else
+                {
+                    RestorePrompt(prompt);
+                }
+
+                return;
+            }
+
+            var live = runtime!;
         turnRan = true;
 
         // This turn's own failure starts empty. The field is written on the agent's thread as each event arrives (and cleared
@@ -3081,10 +3324,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             turnModel.Model is { Length: > 0 } model ? model : null,
             turnModel.Thinking);
         turnNumber = card.Round;
+        turnExecuting = true;
         IsRunning = true;
 
-        turn = stop.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(stop) : new CancellationTokenSource();
-        var token = turn.Token;
         LocText? error = null;
         var turnNo = turnNumber;
 
@@ -3190,15 +3432,31 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             }
             finally
             {
-                this.turn?.Dispose();
-                this.turn = null;
+                ConfirmStop();
+                turnExecuting = false;
                 IsRunning = false;
+                PulseIdle();
                 TurnCompleted?.Invoke(this);
                 ScheduleNext();
 
                 // After the queue had its chance: a message the user already typed is the user's own answer to the failure,
                 // and an automatic continue on top of it would be a second turn nobody asked for.
                 ScheduleAutoResume();
+            }
+        }
+        }
+        finally
+        {
+            if (ReferenceEquals(turn, turnSource))
+            {
+                turn = null;
+                turnSource.Dispose();
+            }
+
+            if (ReferenceEquals(turnIdle, idle))
+            {
+                turnIdle = null;
+                idle.TrySetResult();
             }
         }
     }
@@ -3214,11 +3472,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// The turn-start check (6.3). A rejected text is never lost: it goes back into an empty draft, else to the front of
     /// the queue. A session the store no longer has as active turns read-only in place; a merge conflict pauses the queue.
     /// </summary>
-    private async Task<bool> PassesTurnGateAsync(ComposerPrompt text)
+    private async Task<bool> PassesTurnGateAsync(ComposerPrompt text, CancellationToken ct)
     {
         if (isReadOnlyView || runtime is null)
         {
-            Restore(text);
+            RestorePrompt(text);
             return false;
         }
 
@@ -3236,7 +3494,20 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         TurnRejection rejection;
         try
         {
-            rejection = await gate(CancellationToken.None).ConfigureAwait(true);
+            rejection = await gate(ct).WaitAsync(ct).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            if (automationTurn)
+            {
+                automationRejected = true;
+            }
+            else
+            {
+                RestorePrompt(text);
+            }
+
+            return false;
         }
         finally
         {
@@ -3262,7 +3533,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
         else
         {
-            Restore(text);
+            RestorePrompt(text);
         }
 
         if (rejection is TurnRejection.TakenOver or TurnRejection.Removed)
@@ -3283,18 +3554,19 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         return false;
+    }
 
-        void Restore(ComposerPrompt rejected)
+    /// <summary>Hands a prompt that could not start back to the user: the empty composer first, else the front of the queue.</summary>
+    private void RestorePrompt(ComposerPrompt rejected)
+    {
+        if (!HasDraft() && rejected.Skill is null)
         {
-            if (!HasDraft() && rejected.Skill is null)
-            {
-                Draft = rejected.Text;
-                Composer.RestoreAttachments(rejected.Attachments);
-            }
-            else
-            {
-                AddQueued(new QueuedMessageViewModel(rejected, isInterjection: false, WithdrawQueued, workspace: WorkDir), 0);
-            }
+            Draft = rejected.Text;
+            Composer.RestoreAttachments(rejected.Attachments);
+        }
+        else
+        {
+            AddQueued(new QueuedMessageViewModel(rejected, isInterjection: false, WithdrawQueued, workspace: WorkDir), 0);
         }
     }
 
@@ -3354,7 +3626,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// attached — a <c>builtin.quota-resume</c> waiting for the reset already is the retry, and two would fight over the turn.
     /// </summary>
     private bool IsRetryableTurn() =>
-        !disposed && !isReadOnlyView && !isRunning && !gating && !IsCompacting && !isHandingOver && !HasAutomationBanner;
+        !disposed && !isReadOnlyView && !isRunning && !gating && !IsCompacting && !isHandingOver && !HasAutomationBanner &&
+        !revertInProgress && !revertSettling && pendingRevert is null;
 
     /// <summary>
     /// Sends <paramref name="text"/> under <paramref name="orchestration"/> as a turn of its own, past the composer: the home
@@ -3479,7 +3752,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                         return null;
                     }
 
-                    if (disposed || isReadOnlyView || isRunning)
+                    if (disposed || isReadOnlyView || isRunning || revertInProgress || revertSettling || pendingRevert is not null)
                     {
                         autoResumePending = null;
                         SetAutomationBanner(null, null);
@@ -3620,6 +3893,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 }
 
                 coalescer.Enqueue(new StampedEvent(value, at));
+                break;
+            case AgentUserMessagePersisted persisted when string.Equals(persisted.AgentId, "root", StringComparison.Ordinal):
+                coalescer.Enqueue(new StampedUserPersisted(persisted, Volatile.Read(ref turnCard)?.UserMessage));
                 break;
             case AgentFailed failed when string.Equals(failed.AgentId, "root", StringComparison.Ordinal):
                 turnRootFailure = failed.Error;
@@ -3934,6 +4210,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 // Deny outright denies a call that was already tracked.
                 FinishTool(denied.AgentId, denied.Call.Id);
                 Card(denied.AgentId)?.DenyTool(denied.Call, SessionStrings.ToolDeniedText(denied.Call.Name), at);
+                break;
+            case StampedUserPersisted stamped:
+                stamped.Message?.SetSeq(stamped.Event.Seq);
+                break;
+            case AgentUserMessagePersisted persisted when string.Equals(persisted.AgentId, "root", StringComparison.Ordinal):
+                turnCard?.UserMessage?.SetSeq(persisted.Seq);
                 break;
             case StampedCompaction stamped:
                 HandleCompaction(stamped.Event, stamped.Card);
@@ -4906,6 +5188,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         disposed = true;
+        // A staged rewind is discarded with the tab: its files go back before the view stops observing the session.
+        RollbackPendingRevertFiles();
         // A delivery may be waiting on this tab (its busy state outlived the tab): it must look again and find no view.
         PulseIdle();
         CancelAutoResume();
@@ -4949,6 +5233,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         coalescer.Dispose();
         Transcript.ReleaseImages();
         Cancel();
+        CancelStopTimeout();
         turn?.Dispose();
         turn = null;
         AppLogs.Session.ZLogInformation($"closed tab {SessionId}");

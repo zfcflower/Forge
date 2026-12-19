@@ -6,7 +6,7 @@ public sealed record AgentDefinition(
     string Description,
     string Prompt,
     ModelSettings Model,
-    IReadOnlyList<string>? ToolNames = null)
+    ToolPermissions? Permissions = null)
 {
 }
 
@@ -34,6 +34,9 @@ public sealed record AgentToolStarted(string AgentId, ToolCall Call, bool Awaiti
 public sealed record AgentToolRunning(string AgentId, ToolCall Call) : AgentEvent(AgentId);
 
 public sealed record AgentToolFinished(string AgentId, ToolCall Call, ToolResult Result) : AgentEvent(AgentId);
+
+/// <summary>The user-role input of a turn was stored under <paramref name="Seq"/>; not emitted when the host has no store.</summary>
+public sealed record AgentUserMessagePersisted(string AgentId, long Seq) : AgentEvent(AgentId);
 
 /// <summary>
 /// The assistant message of one model response was persisted under <paramref name="Seq"/>; emitted before any call the
@@ -110,23 +113,58 @@ public sealed record AgentCompactionFailed(string AgentId, CompactionReason Reas
 public sealed record AgentCompactionInterrupted(string AgentId, CompactionReason Reason, string? InputId = null) : AgentEvent(AgentId);
 
 /// <summary>
-/// The compacted conversation a host-level compaction hook sees before a compaction request is sent. The hook may return
-/// a supplied summary or native window (skipping the provider call), or null to let compaction call the provider.
+/// The compacted conversation a host-level compaction hook sees before a compaction request is sent (OpenCode's
+/// <c>session.compaction</c> hook). The hook may edit <see cref="SystemPrompt"/>, <see cref="Tools"/>, <see cref="Messages"/>
+/// or <see cref="MaxTokens"/> (the request is built from the edited shape), return a supplied summary or native window to
+/// skip the provider call, or return null to let compaction call the provider.
 /// </summary>
-public sealed record CompactionHookRequest(
-    string SessionId,
-    string AgentId,
-    CompactionReason Reason,
-    ModelSettings Model,
-    int Budget,
-    int KeepTokens,
-    string SystemPrompt,
-    IReadOnlyList<ToolDefinition> Tools,
-    IReadOnlyList<ChatMessage> Messages,
-    string Prompt);
+public sealed class CompactionHookRequest(
+    string sessionId,
+    string agentId,
+    CompactionReason reason,
+    ModelSettings model,
+    int budget,
+    int keepTokens,
+    string systemPrompt,
+    IReadOnlyList<ToolDefinition> tools,
+    IReadOnlyList<ChatMessage> messages,
+    int maxTokens,
+    string prompt)
+{
+    public string SessionId { get; } = sessionId;
 
-/// <summary>A summary supplied by a <see cref="CompactionHookRequest"/> hook; <see cref="Usage"/> is billed when present.</summary>
-public sealed record CompactionHookResult(string Summary, string? NativeJson = null, TokenUsage? Usage = null);
+    public string AgentId { get; } = agentId;
+
+    public CompactionReason Reason { get; } = reason;
+
+    public ModelSettings Model { get; } = model;
+
+    public int Budget { get; } = budget;
+
+    public int KeepTokens { get; } = keepTokens;
+
+    public string SystemPrompt { get; set; } = systemPrompt;
+
+    public IReadOnlyList<ToolDefinition> Tools { get; set; } = tools;
+
+    public IReadOnlyList<ChatMessage> Messages { get; set; } = messages;
+
+    public int MaxTokens { get; set; } = maxTokens;
+
+    public string Prompt { get; } = prompt;
+}
+
+/// <summary>
+/// A checkpoint supplied by a <see cref="CompactionHookRequest"/> hook; <see cref="Usage"/> is billed when present.
+/// <see cref="MetadataJson"/> is a JSON object merged over the generated job lists (hook keys win), and
+/// <see cref="KeepSeq"/> overrides the retained tail's first sequence (OpenCode's <c>metadata.keepID</c>).
+/// </summary>
+public sealed record CompactionHookResult(
+    string Summary,
+    string? NativeJson = null,
+    TokenUsage? Usage = null,
+    string? MetadataJson = null,
+    long? KeepSeq = null);
 
 /// <summary>A non-overflow compaction failure a host-level retry policy may decide to retry.</summary>
 public sealed record CompactionRetryRequest(
@@ -134,7 +172,17 @@ public sealed record CompactionRetryRequest(
     string AgentId,
     CompactionReason Reason,
     ModelSettings Model,
-    Exception Error);
+    Exception Error)
+{
+    /// <summary>The attempt number that would run after this decision (OpenCode's <c>session.retry</c> attempt).</summary>
+    public int Attempt { get; init; }
+
+    /// <summary>Whether the default policy considers the failure retryable.</summary>
+    public bool Retryable { get; init; }
+
+    /// <summary>The delay the default policy proposes when it retries.</summary>
+    public TimeSpan ProposedDelay { get; init; }
+}
 
 /// <summary>Whether to resend the same compaction request after <see cref="Delay"/>; a null decision lets the failure stand.</summary>
 public sealed record CompactionRetryDecision(bool Retry, TimeSpan Delay = default);

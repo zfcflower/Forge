@@ -1179,7 +1179,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         ComposerCarry? carried = null;
         if (sessions.TryGetValue(info.Id, out var existing))
         {
-            var action = existing.IsRunning
+            var action = existing.HasActiveTurn
                 ? SessionRoleAction.Keep
                 : SessionRoleRules.ActionFor(info, existing.IsReadOnlyView);
             if (action == SessionRoleAction.Keep)
@@ -1265,7 +1265,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     {
         ArgumentNullException.ThrowIfNull(view);
         carried = null;
-        if (view.IsRunning)
+        if (view.HasActiveTurn)
         {
             return false;
         }
@@ -1338,6 +1338,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         session.SubAgentsChanged += OnSubAgentsChanged;
         session.SubAgentRegionRevealRequested += OnSubAgentRegionReveal;
         session.AgentTreeChanged += OnAgentTreeChanged;
+        session.OpenForkedSession = OpenForkedSessionAsync;
         sessions[info.Id] = session;
         // The constructor's first fill runs before `created` is assigned and can only answer empty: ask again now that the
         // view is registered and can name itself, so a freshly opened (or role-rebuilt) tab starts on the @ picker its role gives it.
@@ -2326,7 +2327,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// <summary>A tab closed while its turn ran keeps running; once the turn ends nothing references it any more.</summary>
     private void ReleaseClosedSession(SessionWorkspaceViewModel session)
     {
-        if (session.IsRunning || !sessions.Remove(session.SessionId))
+        if (session.HasActiveTurn || !sessions.Remove(session.SessionId))
         {
             return;
         }
@@ -2357,7 +2358,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         CloseSessionTab(sessionId);
         openTabs.Remove(sessionId);
 
-        if (sessions.TryGetValue(sessionId, out var session) && !session.IsRunning)
+        if (sessions.TryGetValue(sessionId, out var session) && !session.HasActiveTurn)
         {
             sessions.Remove(sessionId);
             UnhookAutomations(session);
@@ -2735,7 +2736,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             session.TabTitleChanged -= OnSessionTitleChanged;
             openTabs.Remove(session.SessionId);
 
-            if (!session.IsRunning)
+            if (!session.HasActiveTurn)
             {
                 ReleaseClosedSession(session);
             }

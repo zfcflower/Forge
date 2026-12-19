@@ -1,0 +1,46 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Forge.App.ViewModels"
+             xmlns:wc="using:Forge.App.Workbench.Controls"
+             x:Class="Forge.App.Views.UserMessageActions"
+             x:DataType="vm:UserMessageViewModel"
+             IsTabStop="False">
+  <StackPanel Orientation="Horizontal" Spacing="2">
+    <Button Classes="icon message-action"
+            Click="OnCopyClick"
+            IsVisible="{Binding CanCopy}"
+            IsTabStop="False"
+            ToolTip.Tip="{Binding CopyLabel}"
+            AutomationProperties.AutomationId="message-copy"
+            AutomationProperties.Name="{Binding CopyLabel}">
+      <Panel>
+        <wc:FluentIcon Data="{StaticResource IconCopy}"
+                       Width="14"
+                       Height="14"
+                       IsVisible="{Binding !IsCopied}" />
+        <wc:FluentIcon Data="{StaticResource IconCheck}"
+                       Width="14"
+                       Height="14"
+                       IsVisible="{Binding IsCopied}" />
+      </Panel>
+    </Button>
+    <Button Classes="icon message-action"
+            Command="{Binding ForkCommand}"
+            IsVisible="{Binding CanFork}"
+            IsTabStop="False"
+            ToolTip.Tip="{Binding ForkLabel}"
+            AutomationProperties.AutomationId="message-fork"
+            AutomationProperties.Name="{Binding ForkLabel}">
+      <wc:FluentIcon Data="{StaticResource IconBranch}" Width="14" Height="14" />
+    </Button>
+    <Button Classes="icon message-action"
+            Command="{Binding RevertCommand}"
+            IsVisible="{Binding CanRevert}"
+            IsTabStop="False"
+            ToolTip.Tip="{Binding RevertLabel}"
+            AutomationProperties.AutomationId="message-revert"
+            AutomationProperties.Name="{Binding RevertLabel}">
+      <wc:FluentIcon Data="{StaticResource IconUndo}" Width="14" Height="14" />
+    </Button>
+  </StackPanel>
+</UserControl>

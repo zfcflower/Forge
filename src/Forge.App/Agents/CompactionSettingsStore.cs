@@ -8,13 +8,29 @@ using Forge.IO;
 
 namespace Forge.App.Agents;
 
+internal static class BuildChannel
+{
+    /// <summary>The build's release channel: Debug builds are local development builds; Release builds are releases.</summary>
+#if DEBUG
+    public const string Current = "local";
+
+    /// <summary>Local/dev builds turn regular flags on by default, as OpenCode's channel rule does.</summary>
+    public const bool FlagsOnByDefault = true;
+#else
+    public const string Current = "release";
+
+    /// <summary>Release builds leave regular flags off by default.</summary>
+    public const bool FlagsOnByDefault = false;
+#endif
+}
+
 /// <summary>
 /// The OpenCode-shaped compaction settings: <c>auto</c> (default true), <c>background</c> (default true),
 /// <c>keep.tokens</c> (default 15 000), <c>buffer</c> (a percentage from <c>"1%"</c> to <c>"99%"</c> or a token count;
 /// unset keeps 15% of the window free, at least 16 000 tokens when the window allows it), plus the
-/// <c>idle_compaction</c> and <c>compaction_jobs</c> feature flags (<c>experimental.&lt;key&gt;</c>, <c>all_flags</c>, or
-/// <c>FORGE_FLAGS</c>). <c>idle_compaction</c> is opt-in on every build; <c>compaction_jobs</c> defaults on in Debug builds
-/// and off in Release ones.
+/// <c>idle_compaction</c>, <c>compaction_jobs</c> and <c>full_codemode</c> feature flags (<c>experimental.&lt;key&gt;</c>,
+/// <c>all_flags</c>, or <c>FORGE_FLAGS</c>). <c>idle_compaction</c> is opt-in on every build; <c>compaction_jobs</c> and
+/// <c>full_codemode</c> are regular flags, on in local/dev builds and off in release builds unless configured.
 /// </summary>
 internal sealed record CompactionSettings(
     bool Auto = true,
@@ -22,15 +38,14 @@ internal sealed record CompactionSettings(
     int KeepTokens = CompactionSettings.DefaultKeepTokens,
     CompactionBuffer? Buffer = null,
     bool IdleCompaction = false,
-    bool CompactionJobs = CompactionSettings.DefaultCompactionJobs)
+    bool CompactionJobs = CompactionSettings.DefaultCompactionJobs,
+    bool FullCodeMode = CompactionSettings.DefaultFullCodeMode)
 {
     public const int DefaultKeepTokens = 15_000;
 
-#if DEBUG
-    public const bool DefaultCompactionJobs = true;
-#else
-    public const bool DefaultCompactionJobs = false;
-#endif
+    public const bool DefaultCompactionJobs = BuildChannel.FlagsOnByDefault;
+
+    public const bool DefaultFullCodeMode = BuildChannel.FlagsOnByDefault;
 
     public static CompactionSettings Default { get; } = new();
 
@@ -76,7 +91,7 @@ internal sealed record CompactionSettings(
 
 /// <summary>
 /// The <c>compaction</c> section plus the <c>experimental</c> flag block of <c>settings.json</c>:
-/// <c>{"compaction":{"auto":true,"background":true,"keep":{"tokens":15000},"buffer":"15%"},"experimental":{"idle_compaction":false,"compaction_jobs":true}}</c>.
+/// <c>{"compaction":{"auto":true,"background":true,"keep":{"tokens":15000},"buffer":"15%"},"experimental":{"idle_compaction":false,"compaction_jobs":true,"full_codemode":false}}</c>.
 /// Hand edits are read from the file when the session next resolves its host (see <see cref="Refresh"/>); missing or invalid
 /// fields fall back individually, so one bad value never discards the valid settings beside it. Writes take
 /// <see cref="SettingsFileMutex"/>, replace only the <c>compaction</c> and <c>experimental</c> nodes (preserving the rest of
@@ -201,6 +216,7 @@ internal sealed class CompactionSettingsStore
 
             experimental["idle_compaction"] = settings.IdleCompaction;
             experimental["compaction_jobs"] = settings.CompactionJobs;
+            experimental["full_codemode"] = settings.FullCodeMode;
 
             var json = root.ToJsonString(SettingsJson.Indented);
             AtomicFile.WriteAllBytes(settingsPath, Encoding.UTF8.GetBytes(json));
@@ -338,7 +354,11 @@ internal sealed class CompactionSettingsStore
             "compaction_jobs",
             optInOnly: false,
             channelDefault: CompactionSettings.DefaultCompactionJobs);
-        return new CompactionSettings(auto, background, keepTokens, buffer, idleCompaction, compactionJobs);
+        var fullCodeMode = Resolve(
+            "full_codemode",
+            optInOnly: false,
+            channelDefault: CompactionSettings.DefaultFullCodeMode);
+        return new CompactionSettings(auto, background, keepTokens, buffer, idleCompaction, compactionJobs, fullCodeMode);
     }
 
     private static CompactionBuffer? ParseBuffer(JsonNode? node)

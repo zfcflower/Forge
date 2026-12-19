@@ -13,9 +13,6 @@
   <data name="agentSession.reason.noKind" feature="agentSession" xml:space="preserve">
     <value>No agent kind can drive a session here: their tool sets change git or open pull requests</value>
   </data>
-  <data name="agentSession.agent.noTools" feature="agentSession" xml:space="preserve">
-    <value>This agent declares no tools, so it cannot run as an agent session</value>
-  </data>
   <data name="agentSession.agent.rootOnlyTools" feature="agentSession" xml:space="preserve">
     <value>This agent's tools include git writes or pull requests, which only the root session may use</value>
   </data>
@@ -1120,7 +1117,7 @@
     <value>Script tools (run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>A script reaches the tools its agent holds: the file and shell tools (read, ls, find, grep, write, edit, copy, move, delete, shell), the web tools, the read-only git tools except git_diff, the MCP tools and every tool a plugin declares. Each call is approved exactly like a direct one. While the extension host runs, an agent that holds run_code gets the ordinary file and shell tools (read, write, edit, ls, find, grep, shell), plus repo_map, code-intelligence tools, spec_get, spec_edit and the reads that end the step in one call (web_fetch, git_status, git_log) directly; copy, move, delete, spec_graph, spec_search, spec_validate, web_search, git_fetch, the MCP tools and plugin tools are reached only through scripts. git_diff and the git write tools are never in a script.</value>
+    <value>Scripts can call every tool their agent holds except the harness tools (run_code itself, read_artifact, session_read, session_search, ask_user, todo, set_title, skill, spawn_agent, subagent, message_session, wait, cancel), mcp_tool_search, git_diff, git_commit and the extension authoring tool. While the extension host runs, an agent holding run_code gets the direct runtime tools (read, write, edit, patch, ls, find, grep, shell, web_fetch, web_search), conversation/harness tools and Forge contracts (extension, git_diff, git_commit, mcp_tool_search) directly; other tools (copy, move, delete, repo_map, code-intelligence, spec, git branch/sync/fetch/status/log, models, MCP and plugins) move into run_code's script catalog. The experimental full_codemode flag also moves read/write/edit/patch/shell/web_search into scripts and hides find/grep/web_fetch. Each call is approved exactly like a direct one.</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>Concurrent calls</value>
@@ -1142,9 +1139,6 @@
   </data>
   <data name="compaction.command.description" feature="compaction" xml:space="preserve">
     <value>Compact the context</value>
-  </data>
-  <data name="compaction.manual.nothing" feature="compaction" xml:space="preserve">
-    <value>Nothing to compact.</value>
   </data>
   <data name="compaction.manual.failed" feature="compaction" xml:space="preserve">
     <value>Compaction failed: {0}</value>
@@ -1207,7 +1201,7 @@
     <value>Include agents and jobs in checkpoints (experimental)</value>
   </data>
   <data name="compaction.settings.compactionJobsHint" feature="compaction" xml:space="preserve">
-    <value>Experimental flag (compaction_jobs; on by default in Debug builds, off in Release builds): lists direct sub-agents and background jobs in the checkpoint.</value>
+    <value>Experimental flag (compaction_jobs; on by default in local/dev builds and off in release builds): lists direct sub-agents and background jobs in the checkpoint.</value>
   </data>
   <data name="compaction.settings.saveFailed" feature="compaction" xml:space="preserve">
     <value>Could not write settings.json: {0}</value>
@@ -2421,6 +2415,9 @@ Try again once it is idle.</value>
   </data>
   <data name="lifecycle.handover.busy.turn" feature="handover" xml:space="preserve">
     <value>A turn is running</value>
+  </data>
+  <data name="lifecycle.handover.busy.rewind" feature="handover" xml:space="preserve">
+    <value>A rewind is pending or in progress</value>
   </data>
   <data name="lifecycle.handover.busy.compacting" feature="handover" xml:space="preserve">
     <value>A compaction is running</value>
@@ -7206,7 +7203,7 @@ Try again once it is idle.</value>
     <value>Stop this turn and send right away (Ctrl+Shift+Enter)</value>
   </data>
   <data name="session.composer.stopHint" feature="session" xml:space="preserve">
-    <value>Stop this turn and pause the queue</value>
+    <value>Stop this turn</value>
   </data>
   <data name="session.composer.queued" feature="session" xml:space="preserve">
     <value>Queued</value>
@@ -8757,5 +8754,38 @@ This folder is not a git repository. Run git init here?</value>
   </data>
   <data name="session.synthetic.sessionReply" feature="session" xml:space="preserve">
     <value>{0} Session reply #{1} · from {2}</value>
+  </data>
+  <data name="session.message.copy" feature="session" xml:space="preserve">
+    <value>Copy message</value>
+  </data>
+  <data name="session.message.copied" feature="session" xml:space="preserve">
+    <value>Copied</value>
+  </data>
+  <data name="session.message.fork" feature="session" xml:space="preserve">
+    <value>Fork from here</value>
+  </data>
+  <data name="session.message.untitled" feature="session" xml:space="preserve">
+    <value>Untitled session</value>
+  </data>
+  <data name="session.message.revert" feature="session" xml:space="preserve">
+    <value>Revert to here</value>
+  </data>
+  <data name="session.message.undo" feature="session" xml:space="preserve">
+    <value>Undo</value>
+  </data>
+  <data name="session.message.reverted" feature="session" xml:space="preserve">
+    <value>Reverted</value>
+  </data>
+  <data name="session.message.forkFailedTitle" feature="session" xml:space="preserve">
+    <value>Fork failed</value>
+  </data>
+  <data name="session.message.revertFailedTitle" feature="session" xml:space="preserve">
+    <value>Revert failed</value>
+  </data>
+  <data name="session.stop.unconfirmedTitle" feature="session" xml:space="preserve">
+    <value>Stop not confirmed</value>
+  </data>
+  <data name="session.stop.unconfirmedBody" feature="session" xml:space="preserve">
+    <value>The turn is still running because it did not confirm the stop.</value>
   </data>
 </root>

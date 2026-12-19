@@ -72,7 +72,7 @@ internal static class ProviderRequestShaper
             {
                 for (var inner = 0; inner < result.Blocks.Count; inner++)
                 {
-                    if (result.Blocks[inner] is ImageBlock)
+                    if (result.Blocks[inner] is ImageBlock or FileBlock)
                     {
                         return true;
                     }
@@ -212,6 +212,7 @@ internal static class ProviderRequestShaper
                 var mapped = MapBlocks(result.Blocks, inner => inner switch
                 {
                     ImageBlock image => ReplaceImage(image, inputs, wireCarries, includeToolImages, toolResult: true),
+                    FileBlock file => ReplaceFile(file, inputs, wireCarries),
                     _ => null,
                 });
                 return ReferenceEquals(mapped, result.Blocks) ? null : result with { Blocks = mapped };
@@ -236,7 +237,7 @@ internal static class ProviderRequestShaper
         bool toolResult)
     {
         var facts = FactsOf(image);
-        const string label = "image";
+        var label = string.IsNullOrEmpty(image.Name) ? "image" : "\"" + image.Name + "\"";
         if (!facts.ValidBase64)
         {
             return new TextBlock("ERROR: Cannot read " + label + " (the image data is empty or not valid base64). Inform the user.");
@@ -261,11 +262,11 @@ internal static class ProviderRequestShaper
 
         if (toolResult && !includeToolImages)
         {
-            return new TextBlock("ERROR: Cannot read image (image input is disabled for this request). Inform the user.");
+            return new TextBlock("ERROR: Cannot read " + label + " (image input is disabled for this request). Inform the user.");
         }
 
         return detected is not null && !string.Equals(detected, facts.Declared, StringComparison.Ordinal)
-            ? new ImageBlock(detected, image.Data)
+            ? image with { MediaType = detected }
             : null;
     }
 

@@ -45,6 +45,7 @@ internal static class ToolFamilies
         ["read"] = StepFamily.Files,
         ["write"] = StepFamily.Files,
         ["edit"] = StepFamily.Files,
+        ["patch"] = StepFamily.Files,
         ["ls"] = StepFamily.Files,
         ["find"] = StepFamily.Files,
         ["grep"] = StepFamily.Files,

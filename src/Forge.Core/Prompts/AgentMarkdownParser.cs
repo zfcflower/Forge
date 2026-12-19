@@ -119,7 +119,7 @@ internal static class AgentMarkdownParser
             description?.Trim() ?? string.Empty,
             prompt,
             new ModelSettings(resolvedModel, thinking),
-            tools is { Count: > 0 } ? tools.ToArray() : null);
+            ToolPermissions.FromAllowList(tools is { Count: > 0 } ? tools.ToArray() : null));
     }
 
     private static bool TryReadLine(string text, ref int position, out ReadOnlySpan<char> line)

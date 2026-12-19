@@ -135,9 +135,10 @@ internal static class OrchestrationPrompt
     }
 
     /// <summary>
-    /// Whether <paramref name="definition"/> can load skills at all: an agent kind with an explicit tool whitelist that
+    /// Whether <paramref name="definition"/> can load skills at all: an agent kind with an explicit permission policy that
     /// leaves the <c>skill</c> tool out is told nothing about skills, so it is never pointed at a tool it cannot call.
     /// </summary>
     public static bool CanLoadSkills(AgentDefinition? definition) =>
-        definition?.ToolNames is not { } names || names.Contains(SkillTool.Name, StringComparer.Ordinal);
+        definition?.Permissions is not { } permissions
+        || !permissions.IsDenied(ToolPermissions.PermissionAction(SkillTool.Name));
 }

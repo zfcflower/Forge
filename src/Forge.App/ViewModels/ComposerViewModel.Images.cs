@@ -112,25 +112,25 @@ internal sealed partial class ComposerViewModel
         }
 
         preparing++;
-        PreparedImage? prepared;
+        PreparedImage? prepared = null;
         string? base64 = null;
+        var tooLarge = false;
         try
         {
-            prepared = await Task.Run(() =>
+            (prepared, base64, tooLarge) = await Task.Run(() =>
             {
                 try
                 {
                     var image = imageCodec.Prepare(data, mediaType);
-                    if (image.Bytes.Length <= ImageAttachmentRules.MaxEncodedBytes)
-                    {
-                        base64 = Convert.ToBase64String(image.Bytes);
-                    }
-
-                    return image;
+                    return (image, Convert.ToBase64String(image.Bytes), false);
+                }
+                catch (ImageTooLargeException)
+                {
+                    return ((PreparedImage?)null, (string?)null, true);
                 }
                 catch (InvalidDataException)
                 {
-                    return null;
+                    return ((PreparedImage?)null, (string?)null, false);
                 }
             }).ConfigureAwait(true);
         }
@@ -139,19 +139,15 @@ internal sealed partial class ComposerViewModel
             preparing--;
         }
 
-        if (prepared is null)
+        if (prepared is null || base64 is null)
         {
-            return RefuseWithToast(AttachmentRejection.Unsupported, ImageStrings.SessionImagesUnsupportedText(displayName));
-        }
-
-        if (base64 is null)
-        {
-            prepared.Thumbnail?.Dispose();
-            return RefuseWithToast(AttachmentRejection.TooLarge, ImageStrings.TooLarge(displayName));
+            return tooLarge
+                ? RefuseWithToast(AttachmentRejection.TooLarge, ImageStrings.TooLarge(displayName))
+                : RefuseWithToast(AttachmentRejection.Unsupported, ImageStrings.SessionImagesUnsupportedText(displayName));
         }
 
         Attachments.Add(new PendingImageViewModel(
-            new ImageBlock(prepared.MediaType, base64),
+            new ImageBlock(prepared.MediaType, base64) { Name = displayName },
             prepared.Bytes.Length,
             prepared.Thumbnail,
             RemoveAttachment) { Workspace = workspace });

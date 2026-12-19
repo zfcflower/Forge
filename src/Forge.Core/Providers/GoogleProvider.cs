@@ -324,7 +324,7 @@ public sealed class GoogleProvider : HttpChatProvider
         IReadOnlyDictionary<string, string> names)
     {
         var parts = 0;
-        var images = new List<ImageBlock>();
+        var media = new List<ContentBlock>();
         for (var i = start; i <= end; i++)
         {
             foreach (var block in messages[i].Content)
@@ -335,20 +335,20 @@ public sealed class GoogleProvider : HttpChatProvider
                 }
 
                 parts++;
-                if (includeToolImages && result.HasImages)
+                if (includeToolImages)
                 {
                     foreach (var inner in result.Blocks)
                     {
-                        if (inner is ImageBlock image)
+                        if (inner is ImageBlock or FileBlock)
                         {
-                            images.Add(image);
+                            media.Add(inner);
                         }
                     }
                 }
             }
         }
 
-        if (parts == 0 && images.Count == 0)
+        if (parts == 0 && media.Count == 0)
         {
             return;
         }
@@ -356,7 +356,7 @@ public sealed class GoogleProvider : HttpChatProvider
         writer.WriteStartObject();
         writer.WriteString("role", "user");
         writer.WriteStartArray("parts");
-        if (images.Count > 0)
+        if (media.Count > 0)
         {
             writer.WriteStartObject();
             writer.WriteString("text", ToolImagesFollowUp);
@@ -388,9 +388,17 @@ public sealed class GoogleProvider : HttpChatProvider
             }
         }
 
-        foreach (var image in images)
+        foreach (var item in media)
         {
-            WriteInlineData(writer, image.MediaType, image.Data);
+            switch (item)
+            {
+                case ImageBlock image:
+                    WriteInlineData(writer, image.MediaType, image.Data);
+                    break;
+                case FileBlock file:
+                    WriteInlineData(writer, file.MediaType, file.Data);
+                    break;
+            }
         }
 
         writer.WriteEndArray();

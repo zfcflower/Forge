@@ -208,7 +208,7 @@ public sealed class SessionHistoryRecoveryTests : IDisposable
             },
             ct);
         var scheduler = new SubAgentScheduler(
-            new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ["read"])]),
+            new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))]),
             new PromptLayers("sys", null, null),
             new PromptComposer(),
             store,

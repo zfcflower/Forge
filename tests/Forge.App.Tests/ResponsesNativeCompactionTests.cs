@@ -97,7 +97,8 @@ public sealed class ResponsesNativeCompactionTests : IDisposable
         Assert.NotNull(result);
         Assert.True(provider.LastTrigger);
         Assert.NotNull(provider.LastRequest);
-        Assert.Equal(15_000, provider.LastRequest!.NativeKeepTokens);
+        var retained = Assert.IsAssignableFrom<IReadOnlyList<ChatMessage>>(provider.LastRequest!.NativeRetainedMessages);
+        Assert.Equal("earlier question", Assert.Single(retained).Content.OfType<TextBlock>().Single().Text);
         Assert.Contains(provider.LastRequest.Messages, message => message.Content.OfType<TextBlock>().Any(block => block.Text == "earlier answer"));
         var record = Assert.Single(await store.GetCompactionsAsync(row.Id, ct));
         Assert.Equal(CompactionStatus.Completed, record.Status);
@@ -105,11 +106,55 @@ public sealed class ResponsesNativeCompactionTests : IDisposable
     }
 
     [Fact]
-    public async Task Retrying_native_compaction_forwards_retry_waits_to_agent_events()
+    public async Task Core_native_trigger_retains_recent_user_messages_from_local_history_across_a_native_checkpoint()
     {
         Directory.CreateDirectory(directory);
         await using var store = new SqliteSessionStore(directory);
-        var row = await store.CreateSessionAsync(directory, "native wait events", ct);
+        var row = await store.CreateSessionAsync(directory, "native local retention", ct);
+        await store.AppendAsync(row.Id, ChatMessage.User("kept local question"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("earlier answer"), null, ct);
+        var compactionSeq = await store.AppendCompactionAsync(
+            row.Id,
+            new CompactionRecord(row.Id, 0, CompactionStatus.Running, CompactionReason.Manual, string.Empty),
+            ct);
+        await store.UpdateCompactionAsync(
+            new CompactionRecord(
+                row.Id,
+                compactionSeq,
+                CompactionStatus.Completed,
+                CompactionReason.Manual,
+                string.Empty,
+                ProviderId: "native",
+                Model: "gpt-5.4",
+                At: DateTimeOffset.UtcNow)
+            {
+                NativeJson = """[{"type":"compaction","encrypted_content":"old"}]""",
+            },
+            ct);
+        await store.AppendAsync(row.Id, ChatMessage.User("after native"), null, ct);
+        await store.AppendAsync(
+            row.Id,
+            ChatMessage.Synthetic("automation task", source: SyntheticSources.Automation),
+            null,
+            ct);
+        var provider = new RecordingTriggerProvider();
+        using var host = CreateHost(store, provider);
+        var root = await host.ResumeRootAsync(row.Id, directory, ct);
+
+        Assert.NotNull(await host.CompactAsync(root, null, ct));
+
+        var retained = Assert.IsAssignableFrom<IReadOnlyList<ChatMessage>>(provider.LastRequest!.NativeRetainedMessages);
+        Assert.Equal(
+            ["kept local question", "after native", "automation task"],
+            retained.Select(static message => message.Content.OfType<TextBlock>().Single().Text));
+    }
+
+    [Fact]
+    public async Task Retrying_native_compaction_uses_the_compaction_retry_policy_once()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "native retry policy", ct);
         await store.AppendAsync(row.Id, ChatMessage.User("earlier question"), null, ct);
         await store.AppendAsync(row.Id, ChatMessage.Assistant("earlier answer"), null, ct);
         var inner = new FlakyNativeProvider(failures: 1);
@@ -118,7 +163,15 @@ public sealed class ResponsesNativeCompactionTests : IDisposable
             rateLimiter: null,
             delayAsync: static (_, _) => ValueTask.CompletedTask,
             jitter: static ceiling => ceiling);
-        using var host = CreateHost(store, provider);
+        var retries = new List<CompactionRetryRequest>();
+        using var host = CreateHost(
+            store,
+            provider,
+            compactionRetry: request =>
+            {
+                retries.Add(request);
+                return new CompactionRetryDecision(Retry: true, Delay: TimeSpan.Zero);
+            });
         var root = await host.ResumeRootAsync(row.Id, directory, ct);
         var sink = new RecordingSink();
 
@@ -126,10 +179,11 @@ public sealed class ResponsesNativeCompactionTests : IDisposable
 
         Assert.NotNull(result);
         Assert.Equal(2, inner.CompactCalls);
-        var retry = Assert.Single(sink.Events.OfType<AgentRetryWait>());
+        var retry = Assert.Single(retries);
         Assert.Equal(2, retry.Attempt);
-        Assert.Equal(3, retry.Total);
-        Assert.Equal(inner.Id, retry.ProviderId);
+        Assert.True(retry.Retryable);
+        Assert.InRange(retry.ProposedDelay, TimeSpan.FromMilliseconds(1_600), TimeSpan.FromMilliseconds(2_400));
+        Assert.DoesNotContain(sink.Events, static value => value is AgentRetryWait);
     }
 
     [Fact]
@@ -195,7 +249,12 @@ public sealed class ResponsesNativeCompactionTests : IDisposable
             new ModelSettings("gpt-5.4"))
         {
             CacheRoutingKey = "root",
-            NativeKeepTokens = 20,
+            NativeRetainedMessages =
+            [
+                ChatMessage.User("kept question"),
+                ChatMessage.Synthetic("automation task", source: SyntheticSources.Automation),
+                ChatMessage.User("last user"),
+            ],
         };
 
         var result = await provider.CompactNativelyAsync(request, trigger: true, onEvent: null, ct);
@@ -491,6 +550,41 @@ public sealed class ResponsesNativeCompactionTests : IDisposable
         Assert.Contains("Native compaction is not supported", record.Error!, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(400, "context_length_exceeded")]
+    [InlineData(413, "payload too large")]
+    public async Task Native_overflow_compaction_shrinks_the_request_and_recovers(int status, string message)
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "native overflow", ct);
+        var payload = new string('x', 5_000);
+        for (var index = 0; index < 20; index++)
+        {
+            await store.AppendAsync(row.Id, ChatMessage.User($"{index:D2} {payload}"), null, ct);
+        }
+
+        var provider = new OverflowNativeProvider(status, message);
+        using var host = CreateHost(store, provider);
+        var root = await host.ResumeRootAsync(row.Id, directory, ct);
+
+        await Drain(host.RunAsync(root, "go", ct));
+
+        Assert.Equal(2, provider.CompactCalls);
+        Assert.Equal(2, provider.StreamCalls);
+        var requests = provider.CompactRequests;
+        Assert.Equal(2, requests.Count);
+        Assert.True(
+            CompactionTokens.EstimateRequest(requests[1].SystemPrompt, requests[1].Tools, requests[1].Messages)
+            < CompactionTokens.EstimateRequest(requests[0].SystemPrompt, requests[0].Tools, requests[0].Messages));
+        Assert.Empty(requests[1].Tools);
+        Assert.Single(requests[1].Messages);
+        var record = Assert.Single(await store.GetCompactionsAsync(row.Id, ct));
+        Assert.Equal(CompactionStatus.Completed, record.Status);
+        Assert.Contains("shrunk", record.NativeJson!, StringComparison.Ordinal);
+        Assert.Contains("recovered", root.History[^1].Content.OfType<TextBlock>().Single().Text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Provider_and_per_model_compaction_settings_resolve_native_and_summary_overrides()
     {
@@ -530,7 +624,13 @@ public sealed class ResponsesNativeCompactionTests : IDisposable
         Assert.False(reloaded.Overrides["summary-model"].NativeCompaction);
     }
 
-    private static AgentHost CreateHost(ISessionStore store, IChatProvider provider, int? window = null, bool native = true) =>
+    private static AgentHost CreateHost(
+        ISessionStore store,
+        IChatProvider provider,
+        int? window = null,
+        bool native = true,
+        Func<CompactionHookRequest, CompactionHookResult?>? compactionHook = null,
+        Func<CompactionRetryRequest, CompactionRetryDecision?>? compactionRetry = null) =>
         new(new AgentHostOptions
         {
             Providers = _ => provider,
@@ -541,6 +641,8 @@ public sealed class ResponsesNativeCompactionTests : IDisposable
             {
                 DefaultModel = new ModelSettings("gpt-5.4", ProviderId: "native"),
                 NativeCompaction = native ? static _ => true : null,
+                CompactionHook = compactionHook,
+                CompactionRetry = compactionRetry,
                 Compaction = new CompactionPolicy
                 {
                     Auto = true,
@@ -735,6 +837,76 @@ public sealed class ResponsesNativeCompactionTests : IDisposable
             yield return new MessageCompleted(
                 new ChatMessage(MessageRole.Assistant, [new TextBlock(text)]),
                 call == 1 && firstUsage is { } usage ? usage : laterUsage ?? new TokenUsage(10, 5),
+                StopReason.EndTurn);
+        }
+    }
+
+    /// <summary>A native provider whose first compaction is rejected as too long; its next call succeeds.</summary>
+    private sealed class OverflowNativeProvider(int firstStatus, string firstMessage) : IChatProvider, INativeCompactionProvider
+    {
+        private readonly Lock gate = new();
+        private readonly List<ChatRequest> compactRequests = [];
+        private int compactCalls;
+        private int streamCalls;
+
+        public string Id => "native-overflow";
+
+        public int CompactCalls => Volatile.Read(ref compactCalls);
+
+        public int StreamCalls => Volatile.Read(ref streamCalls);
+
+        public IReadOnlyList<ChatRequest> CompactRequests
+        {
+            get
+            {
+                lock (gate)
+                {
+                    return [.. compactRequests];
+                }
+            }
+        }
+
+        public bool SupportsNativeCompaction(bool trigger) => true;
+
+        public Task<NativeCompactionResult> CompactNativelyAsync(
+            ChatRequest request,
+            bool trigger,
+            Action<ChatStreamEvent>? onEvent,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            lock (gate)
+            {
+                compactRequests.Add(request);
+            }
+
+            if (Interlocked.Increment(ref compactCalls) == 1)
+            {
+                throw new ProviderException(firstMessage, retryable: false, statusCode: firstStatus);
+            }
+
+            return Task.FromResult(new NativeCompactionResult(
+                """[{"type":"message","role":"user","content":[{"type":"input_text","text":"kept"}]},{"type":"compaction","encrypted_content":"shrunk"}]""",
+                IsReplacement: true,
+                new TokenUsage(10, 2),
+                "resp_shrunk"));
+        }
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            var call = Interlocked.Increment(ref streamCalls);
+            await Task.Yield();
+            ct.ThrowIfCancellationRequested();
+            if (call == 1)
+            {
+                throw new ProviderException("context_length_exceeded", retryable: false, statusCode: 400);
+            }
+
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock("recovered")]),
+                new TokenUsage(10, 5),
                 StopReason.EndTurn);
         }
     }

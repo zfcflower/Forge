@@ -22,7 +22,6 @@ public sealed record AgentLoopServices(
     ISessionCatalog? Sessions,
     IArtifactStore? Artifacts,
     AgentOptions Options,
-    IReadOnlyList<string> SubAgentToolNames,
     Func<string, string?>? DynamicContext,
     Action<FirstRequestCacheReport>? CacheDiagnostics = null,
     IWorkingTreeChanges? WorkingTree = null,
@@ -226,10 +225,12 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
 
         var tools = new ToolSelection(
             services.Tools,
-            instance.Definition.ToolNames,
+            instance.Definition.Permissions,
+            instance.Definition.Model,
             AgentHost.CanSpawnSubAgent(instance.Depth, services.Options.MaxSubAgentDepth),
-            services.SubAgentToolNames,
-            instance.Depth == 0);
+            instance.Depth == 0,
+            () => fullCodeMode,
+            services.Options.ScriptToolVisible);
         var provider = services.Providers(instance.Definition.Model);
         // A loop-owning provider (ACP, see forge-core-loop「循环拥有型回合(ACP)」): the agent runs its own loop, so the
         // turn's self-healing set is closed, BuildRequest carries no Forge prompt or tools, and the agent's tool calls go to
@@ -255,7 +256,11 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             await TryResumeIdleCompactionAsync(instance, tools, sink, ct).ConfigureAwait(false);
         }
 
-        await PersistAsync(instance, input, null, ct).ConfigureAwait(false);
+        var inputSeq = await PersistAsync(instance, input, null, ct).ConfigureAwait(false);
+        if (inputSeq > 0)
+        {
+            sink.Emit(new AgentUserMessagePersisted(instance.Id, inputSeq));
+        }
 
         // The run's own text memory, cleared here at the turn's start and fed on every delta: the display buffers are
         // wiped between the run's requests, so a run that said something in one request and died in a later one - before
@@ -294,6 +299,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
 
             ChatMessage? assistant = null;
             var usage = TokenUsage.Empty;
+            string? cacheTtl = null;
             var streamElapsed = TimeSpan.Zero;
             var stop = StopReason.Other;
             var requestStartedMs = 0L;
@@ -342,6 +348,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                             case MessageCompleted completed:
                                 assistant = completed.Message;
                                 usage = completed.Usage;
+                                cacheTtl = completed.CacheTtl;
                                 stop = completed.Stop;
                                 streamElapsed += completed.StreamElapsed;
                                 if (completed.RateLimit is { } limit)
@@ -529,7 +536,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                         instance,
                         tools,
                         requestStartedMs,
-                        ReportedCacheTtl(usage)).ConfigureAwait(false);
+                        cacheTtl).ConfigureAwait(false);
                 }
 
                 var finalText = instance.FinalizeFollowUpText(answerText);
@@ -815,12 +822,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     /// </summary>
     private async ValueTask<ApprovalDecision> DecideAsync(ApprovalMode mode, ApprovalRequest request, CancellationToken ct) =>
         await IsApprovedAsync(mode, request, ct).ConfigureAwait(false) ? ApprovalDecision.Allow : ApprovalDecision.Deny;
-
-    /// <summary>The cache lifetime the provider reported writing, matching OpenCode's outcome cache signal.</summary>
-    private static string? ReportedCacheTtl(TokenUsage usage) =>
-        usage.CacheWrite1hTokens > 0 ? "1h"
-        : usage.CacheWriteTokens > 0 ? "5m"
-        : null;
 
     private const int MaxMediaRecoveries = 4;
 
@@ -1425,11 +1426,25 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
 
     /// <summary>
     /// The paths one file-tool call writes: <c>edit</c>/<c>write</c>/<c>delete</c> name one path (several for a delete
-    /// array), <c>copy</c> and <c>move</c> name their target and a move names the path it leaves too.
+    /// array), <c>copy</c> and <c>move</c> name their target and a move names the path it leaves too, and <c>patch</c>
+    /// names every file operation in its patch text (including move destinations).
     /// </summary>
     private static List<string> WrittenPaths(string toolName, string argumentsJson)
     {
         var paths = new List<string>();
+        if (string.Equals(toolName, "patch", StringComparison.Ordinal))
+        {
+            if (RawStringArgument(argumentsJson, "patchText") is { } patchText)
+            {
+                foreach (var path in PatchPaths(patchText))
+                {
+                    paths.Add(NormalizePath(path));
+                }
+            }
+
+            return paths;
+        }
+
         if (!PathArguments.TryGetValue(toolName, out var argument))
         {
             return paths;
@@ -1444,6 +1459,82 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         return paths;
     }
 
+    /// <summary>
+    /// Paths named by a V4A patch's top-level headers. The patch tool owns parsing and validation, so this only has to
+    /// mirror its header shape after a successful call: update bodies are skipped by their leading line prefix.
+    /// </summary>
+    private static List<string> PatchPaths(string patchText)
+    {
+        var paths = new List<string>();
+        var inUpdate = false;
+        foreach (var raw in patchText.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n'))
+        {
+            var line = raw.TrimEnd();
+            if (inUpdate && (line.Length == 0 || line[0] is ' ' or '-' or '+' or '@'))
+            {
+                continue;
+            }
+
+            var header = line.Trim();
+            if (header.StartsWith("*** Add File: ", StringComparison.Ordinal)
+                || header.StartsWith("*** Delete File: ", StringComparison.Ordinal))
+            {
+                inUpdate = false;
+                Add(header, header.IndexOf(':') + 1);
+            }
+            else if (header.StartsWith("*** Update File: ", StringComparison.Ordinal))
+            {
+                inUpdate = true;
+                Add(header, header.IndexOf(':') + 1);
+            }
+            else if (inUpdate && header.StartsWith("*** Move to: ", StringComparison.Ordinal))
+            {
+                Add(header, header.IndexOf(':') + 1);
+            }
+            else if (inUpdate && header == "*** End of File")
+            {
+                continue;
+            }
+            else if (header.StartsWith("*** ", StringComparison.Ordinal))
+            {
+                inUpdate = false;
+            }
+
+            void Add(string text, int start)
+            {
+                if (text[start..].Trim() is { Length: > 0 } path)
+                {
+                    paths.Add(path);
+                }
+            }
+        }
+
+        return paths;
+    }
+
+    private static string? RawStringArgument(string argumentsJson, string name)
+    {
+        if (string.IsNullOrWhiteSpace(argumentsJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(argumentsJson);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty(name, out var value)
+                && value.ValueKind == JsonValueKind.String
+                ? value.GetString()
+                : null;
+        }
+        catch (JsonException exception)
+        {
+            ForgeLog.Warn("writes", $"tool arguments for '{name}' not parsed: {exception.Message}");
+            return null;
+        }
+    }
+
     /// <summary>The paths a command changed, written the way the file tools' paths are: trimmed, '/' separators, no leading './'.</summary>
     private static List<string> NormalizeChangedPaths(IReadOnlyList<string> paths)
     {
@@ -1451,14 +1542,25 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         var normalized = new List<string>(paths.Count);
         foreach (var path in paths)
         {
-            if (path.Trim() is { Length: > 0 } trimmed)
+            if (NormalizePath(path) is { Length: > 0 } value)
             {
-                var slashed = trimmed.Replace('\\', '/');
-                normalized.Add(slashed.StartsWith("./", StringComparison.Ordinal) ? slashed[2..] : slashed);
+                normalized.Add(value);
             }
         }
 
         return normalized;
+    }
+
+    private static string NormalizePath(string path)
+    {
+        var trimmed = path.Trim();
+        if (trimmed.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var slashed = trimmed.Replace('\\', '/');
+        return slashed.StartsWith("./", StringComparison.Ordinal) ? slashed[2..] : slashed;
     }
 
     /// <summary>One string argument of a call: a single string, or the strings of an array (delete and copy take arrays).</summary>
@@ -1483,10 +1585,9 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             foreach (var item in items)
             {
                 // Trimmed, with one separator and no leading "./": `src\a.cs` and `./src/a.cs` are one file, not two.
-                if (item.ValueKind == JsonValueKind.String && item.GetString()?.Trim() is { Length: > 0 } trimmed)
+                if (item.ValueKind == JsonValueKind.String && item.GetString() is { } text && NormalizePath(text) is { Length: > 0 } normalized)
                 {
-                    var normalized = trimmed.Replace('\\', '/');
-                    values.Add(normalized.StartsWith("./", StringComparison.Ordinal) ? normalized[2..] : normalized);
+                    values.Add(normalized);
                 }
             }
         }
@@ -2376,50 +2477,67 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         && tools.TryGet(block.Name, out var tool)
         && IToolSideEffectResolver.Of(tool, new ToolCall(block.Id, block.Name, block.ArgumentsJson)) == ToolSideEffect.ReadOnly;
 
+    private volatile bool fullCodeMode = services.Options.FullCodeMode;
+
+    /// <summary>The live experimental <c>full_codemode</c> flag, read by every tool selection and included in its cache key.</summary>
+    internal bool FullCodeMode
+    {
+        get => fullCodeMode;
+        set => fullCodeMode = value;
+    }
+
     /// <summary>
     /// One run's view of the host's live tool surface. The registry is selected once and reused while the published
-    /// version stays the same, so a steady run allocates nothing per request and keeps sending the identical definition
-    /// list (and the identical prompt cache entry); a version change, which only a tool replacement causes, re-selects with
-    /// the same allow-list and depth rules. Refreshing is lock-free: two racing callers may each select a registry, and
-    /// both publish an equivalent snapshot.
+    /// version and the <c>full_codemode</c> flag stay the same, so a steady run allocates nothing per request and keeps
+    /// sending the identical definition list (and the identical prompt cache entry); a version or flag change re-selects
+    /// with the same permission, model and depth rules. Refreshing is lock-free: two racing callers may each select a
+    /// registry, and both publish an equivalent snapshot.
     /// </summary>
     private sealed class ToolSelection(
         ToolSurface surface,
-        IReadOnlyList<string>? toolNames,
+        ToolPermissions? permissions,
+        ModelSettings model,
         bool canSpawn,
-        IReadOnlyList<string> subAgentTools,
-        bool isRoot)
+        bool isRoot,
+        Func<bool> fullCodeMode,
+        Func<string, bool>? scriptVisible)
     {
         private Selected? selected;
 
-        /// <summary>The registry to use right now: the cached one unless the host published a new tool set.</summary>
+        /// <summary>The registry to use right now: the cached one unless the host published a new tool set or the flag moved.</summary>
         public ToolRegistry Current() => CurrentSelection().Registry;
 
         private Selected CurrentSelection()
         {
             var published = surface.Current;
+            var full = fullCodeMode();
             var cached = Volatile.Read(ref selected);
-            if (cached is not null && cached.Version == published.Version)
+            if (cached is not null && cached.Version == published.Version && cached.FullCodeMode == full)
             {
                 return cached;
             }
 
-            var fresh = new Selected(published.Version, published.Tools.Select(toolNames, canSpawn, subAgentTools, isRoot));
+            var fresh = new Selected(
+                published.Version,
+                full,
+                published.Tools.Select(permissions, model, canSpawn, isRoot, full, scriptVisible));
             Volatile.Write(ref selected, fresh);
             return fresh;
         }
 
-        private sealed record Selected(int Version, ToolRegistry Registry);
+        private sealed record Selected(int Version, bool FullCodeMode, ToolRegistry Registry);
     }
 
     /// <summary>Tool selections created for one run; kept separate from the run loop so manual compaction can build one.</summary>
     private ToolSelection CreateToolSelection(AgentInstance instance) =>
         new(
             services.Tools,
-            instance.Definition.ToolNames,
+            instance.Definition.Permissions,
+            instance.Definition.Model,
             AgentHost.CanSpawnSubAgent(instance.Depth, services.Options.MaxSubAgentDepth),
-            services.SubAgentToolNames,
-            instance.Depth == 0);
+            instance.Depth == 0,
+            () => fullCodeMode,
+            services.Options.ScriptToolVisible);
 
     private static ToolCallBlock[] ToolCalls(ChatMessage message)
     {
