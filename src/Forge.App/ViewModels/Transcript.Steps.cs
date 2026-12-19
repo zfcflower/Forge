@@ -419,7 +419,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
 
     /// <summary>
     /// Whether this stage is the one the reader is on: the stage that is still running, or the one whose drawer is open. It is the
-    /// node that stands out on the rail - every stage has one, pale once it is over.
+    /// node that breathes on the rail - every stage has one, and every stage wears the same colour.
     /// </summary>
     public bool IsCurrent => (IsLast && Card.IsRunning) || HasDrawer;
 
@@ -1361,7 +1361,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         VisualInvalidated?.Invoke();
         OnPropertyChanged(nameof(Selected));
         OnPropertyChanged(nameof(HasDrawer));
-        // The stage's node on the rail is brand while its drawer is open.
+        // The stage's node on the rail breathes while its drawer is open.
         OnPropertyChanged(nameof(IsCurrent));
         OnPropertyChanged(nameof(DrawerBody));
         OnPropertyChanged(nameof(IsCluster));

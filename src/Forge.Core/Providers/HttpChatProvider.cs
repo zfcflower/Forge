@@ -1,10 +1,12 @@
 ﻿using System.Globalization;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.Abstractions.Logging;
 
 namespace Forge.Core.Providers;
 
@@ -17,9 +19,16 @@ public abstract class HttpChatProvider : IChatProvider
     /// <summary>How long one stream read may wait for the next chunk before the turn is treated as stalled.</summary>
     public static TimeSpan DefaultIdleTimeout => TimeSpan.FromSeconds(120);
 
+    /// <summary>Environment switch matching OpenCode's <c>OPENCODE_DISABLE_GZIP</c>: <c>1</c> or <c>true</c> sends plain JSON.</summary>
+    internal const string DisableGzipVariable = "FORGE_DISABLE_GZIP";
+
+    /// <summary>Bodies larger than this use gzip's fastest level, as OpenCode does for large multimodal payloads.</summary>
+    private const long FastGzipThreshold = 2 * 1024 * 1024;
+
     private readonly ProviderConfig _config;
     private readonly HttpClient _http;
     private readonly ProviderOptions _options;
+    private readonly bool _gzipRequestBody;
     private TimeSpan _idleTimeout;
 
     protected HttpChatProvider(
@@ -34,8 +43,38 @@ public abstract class HttpChatProvider : IChatProvider
         _config = config;
         _http = http;
         _options = options ?? ProviderOptions.Default;
+        _gzipRequestBody = _options.RequestGzip
+                           ?? DefaultRequestGzip(config.Id, config.BaseUrl, Environment.GetEnvironmentVariable(DisableGzipVariable));
         _idleTimeout = ValidateIdleTimeout(idleTimeout ?? DefaultIdleTimeout);
         Time = time ?? TimeProvider.System;
+    }
+
+    /// <summary>
+    /// OpenCode's default request encoding: gzip for the opencode and opencode-go providers on opencode.ai, plain JSON
+    /// everywhere else. <paramref name="disabled"/> is the value of <see cref="DisableGzipVariable"/>.
+    /// </summary>
+    internal static bool DefaultRequestGzip(string? providerId, string? baseUrl, string? disabled)
+    {
+        if (string.Equals(disabled, "1", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(disabled, "true", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!string.Equals(providerId, "opencode", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(providerId, "opencode-go", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri)
+            || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return uri.Host.Equals("opencode.ai", StringComparison.OrdinalIgnoreCase)
+               || uri.Host.EndsWith(".opencode.ai", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -121,7 +160,8 @@ public abstract class HttpChatProvider : IChatProvider
         HttpResponseMessage response;
         for (var attemptNumber = 1; ; attemptNumber++)
         {
-            using var message = CreateRequest(body, request);
+            var encoded = await EncodeBodyAsync(body, ct).ConfigureAwait(false);
+            using var message = CreateRequest(encoded.Body, request, gzip: encoded.Gzip);
 #if DEBUG
             // Debug builds always keep this attempt's bytes. Nothing of this survives into Release: the
             // type and every call below are compiled out, so a shipped binary has no capture call to skip.
@@ -298,7 +338,8 @@ public abstract class HttpChatProvider : IChatProvider
     protected ProviderException Malformed(string payload, Exception? inner = null) =>
         new($"{Id}: malformed stream payload: {payload}", retryable: false, inner: inner);
 
-    private protected HttpRequestMessage CreateRequest(ChunkedBuffer body, ChatRequest request, Uri? uri = null)
+    private protected HttpRequestMessage CreateRequest(
+        ChunkedBuffer body, ChatRequest request, Uri? uri = null, bool gzip = false)
     {
         var message = new HttpRequestMessage(HttpMethod.Post, uri ?? BuildUri(request))
         {
@@ -307,6 +348,10 @@ public abstract class HttpChatProvider : IChatProvider
             VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
         };
         message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+        if (gzip)
+        {
+            message.Content.Headers.ContentEncoding.Add("gzip");
+        }
         ApplyAuth(message);
         ApplyRequestHeaders(message, request);
 
@@ -318,6 +363,37 @@ public abstract class HttpChatProvider : IChatProvider
         }
 
         return message;
+    }
+
+    /// <summary>Creates one request after applying the transport's request-body encoding.</summary>
+    private protected async ValueTask<HttpRequestMessage> CreateRequestAsync(
+        ChunkedBuffer body, ChatRequest request, Uri? uri, CancellationToken ct)
+    {
+        var encoded = await EncodeBodyAsync(body, ct).ConfigureAwait(false);
+        return CreateRequest(encoded.Body, request, uri, encoded.Gzip);
+    }
+
+    /// <summary>
+    /// Compresses the JSON body for providers that decode gzip. A compression failure is logged and sends plain JSON:
+    /// compression is an optimization and must never fail the turn. Cancellation still propagates.
+    /// </summary>
+    private async ValueTask<(ChunkedBuffer Body, bool Gzip)> EncodeBodyAsync(ChunkedBuffer body, CancellationToken ct)
+    {
+        if (!_gzipRequestBody)
+        {
+            return (body, false);
+        }
+
+        try
+        {
+            var level = body.Length > FastGzipThreshold ? CompressionLevel.Fastest : CompressionLevel.Optimal;
+            return (await body.GzipAsync(level, ct).ConfigureAwait(false), true);
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+        {
+            ForgeLog.Warn("provider", $"{Id}: gzip request body failed; sending plain JSON: {exception.Message}");
+            return (body, false);
+        }
     }
 
     /// <summary>

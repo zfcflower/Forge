@@ -8,9 +8,10 @@ namespace Forge.Core.Providers;
 
 /// <summary>
 /// Debug builds only: writes one file per model request holding the bytes that went out and the bytes that came back, exactly
-/// as they crossed the wire — request line, headers, body, then the response's status line, headers and raw body. The files go
-/// to <c>.log</c> under the process's working directory, which the repository ignores; there is no switch, because a Debug build
-/// exists to be diagnosed.
+/// as they crossed the wire — request line, headers, body, then the response's status line, headers and raw body. A request body
+/// compressed on the wire is written as the readable JSON the adapter produced, with the <c>Content-Encoding</c> header recording
+/// the compression. The files go to <c>.log</c> under the process's working directory, which the repository ignores; there is no
+/// switch, because a Debug build exists to be diagnosed.
 /// <para>
 /// It exists because the interesting failures are never "the call took long": they are "we sent this field, twice, with the
 /// wrong cache breakpoint". Nothing above the adapter can answer that — the body only exists inside

@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json;
 using Forge.Abstractions;
 using Forge.Core.Providers;
@@ -18,20 +19,23 @@ public sealed class ProviderBodyTests : IDisposable
 
     public void Dispose() => ProviderDegradations.Clear();
 
-    private sealed class SocketHandler : HttpMessageHandler
+    private sealed class SocketHandler(Func<HttpResponseMessage>? response = null) : HttpMessageHandler
     {
         public byte[] Sent { get; private set; } = [];
 
         public long? DeclaredLength { get; private set; }
 
+        public string? ContentEncoding { get; private set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             // The way SocketsHttpHandler sends a body: the length from the headers first, then the content copied onto a stream.
             DeclaredLength = request.Content!.Headers.ContentLength;
+            ContentEncoding = request.Content.Headers.ContentEncoding.SingleOrDefault();
             using var wire = new MemoryStream();
             await request.Content.CopyToAsync(wire, ct);
             Sent = wire.ToArray();
-            return FakeSse.Ok(FakeSse.Body(
+            return response?.Invoke() ?? FakeSse.Ok(FakeSse.Body(
             [
                 FakeSse.Frame("""{"type":"message_start","message":{"usage":{"input_tokens":5}}}"""),
                 FakeSse.Frame("""{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}"""),
@@ -39,6 +43,69 @@ public sealed class ProviderBodyTests : IDisposable
             ]));
         }
     }
+
+    private static HttpResponseMessage OpenAiCompleted() =>
+        FakeSse.Ok(FakeSse.Body(
+        [
+            FakeSse.Frame("""{"choices":[{"delta":{"content":"ok"}}]}"""),
+            FakeSse.Frame("""{"choices":[{"delta":{},"finish_reason":"stop"}]}"""),
+            FakeSse.Done,
+        ]));
+
+    [Fact]
+    public async Task Opencode_gateway_requests_use_gzip_and_decode_to_the_same_json()
+    {
+        var handler = new SocketHandler(OpenAiCompleted);
+        var provider = new OpenAiCompatibleProvider(
+            new ProviderConfig("opencode-go", "openai-compatible", "https://opencode.ai/inference/go/openai/v1", "k"),
+            new HttpClient(handler));
+        var prompt = new string('a', 20_000);
+        var request = new ChatRequest("sys", [], [ChatMessage.User(prompt)], new ModelSettings("deepseek-v4.1-flash"));
+
+        await foreach (var _ in provider.StreamAsync(request, TestContext.Current.CancellationToken))
+        {
+        }
+
+        Assert.Equal("gzip", handler.ContentEncoding);
+        Assert.Equal(handler.Sent.Length, handler.DeclaredLength);
+        Assert.True(handler.Sent.Length < prompt.Length);
+        using var compressed = new MemoryStream(handler.Sent);
+        await using var gzip = new GZipStream(compressed, CompressionMode.Decompress);
+        using var document = await JsonDocument.ParseAsync(gzip, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("deepseek-v4.1-flash", document.RootElement.GetProperty("model").GetString());
+        Assert.Equal(prompt, document.RootElement.GetProperty("messages")[1].GetProperty("content").GetString());
+    }
+
+    [Fact]
+    public async Task Opencode_provider_outside_opencode_host_stays_plain_json()
+    {
+        var handler = new SocketHandler(OpenAiCompleted);
+        var provider = new OpenAiCompatibleProvider(
+            new ProviderConfig("opencode-go", "openai-compatible", "https://gateway.example/v1", "k"),
+            new HttpClient(handler));
+
+        await foreach (var _ in provider.StreamAsync(
+                           new ChatRequest("sys", [], [ChatMessage.User("hi")], new ModelSettings("deepseek-v4.1-flash")),
+                           TestContext.Current.CancellationToken))
+        {
+        }
+
+        Assert.Null(handler.ContentEncoding);
+        Assert.Equal(handler.Sent.Length, handler.DeclaredLength);
+        using var document = JsonDocument.Parse(handler.Sent);
+        Assert.Equal("deepseek-v4.1-flash", document.RootElement.GetProperty("model").GetString());
+    }
+
+    [Theory]
+    [InlineData("opencode-go", "https://opencode.ai/inference/go/openai/v1", null, true)]
+    [InlineData("opencode", "https://api.opencode.ai/v1", null, true)]
+    [InlineData("opencode-go", "http://opencode.ai/v1", null, false)]
+    [InlineData("opencode-go", "https://gateway.example/v1", null, false)]
+    [InlineData("other", "https://opencode.ai/v1", null, false)]
+    [InlineData("opencode-go", "https://opencode.ai/inference/go/openai/v1", "TRUE", false)]
+    [InlineData("opencode-go", "https://opencode.ai/inference/go/openai/v1", "0", true)]
+    public void Gzip_default_matches_opencode_providers_and_host(string id, string url, string? disabled, bool expected) =>
+        Assert.Equal(expected, HttpChatProvider.DefaultRequestGzip(id, url, disabled));
 
     [Fact]
     public async Task A_body_of_many_chunks_reaches_the_server_whole_and_with_its_true_length()
