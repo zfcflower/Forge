@@ -606,7 +606,7 @@ public sealed class SubAgentReuseTests
         Assert.Contains("Started Worker 'Worker-1'", start1.Content, StringComparison.Ordinal);
         Assert.DoesNotContain("· resumed", start1.Content, StringComparison.Ordinal);
         await firstDone.Task;
-        Assert.True(reports[0].Reusable);
+        Assert.True(scheduler.IsSubAgentResumable(reports[0].AgentId));
 
         // Same file -> background auto-reuse announces Resumed in the opening sentence, with no trailing agentId fact.
         var start2 = await tool.InvokeAsync(
@@ -659,7 +659,7 @@ public sealed class SubAgentReuseTests
     }
 
     [Fact]
-    public async Task An_empty_assistant_context_child_is_excluded_from_auto_reuse_and_reusable_report()
+    public async Task An_empty_assistant_context_child_is_excluded_from_auto_reuse()
     {
         var clock = new Clock();
         var scheduler = new SubAgentScheduler(
@@ -707,17 +707,6 @@ public sealed class SubAgentReuseTests
         Assert.False(start1.IsError, start1.Content);
         await firstReport.Task;
 
-        Assert.False(reports[0].Reusable);
-        var formatted = SessionReplies.BuildChildReport(
-            reports[0].Kind,
-            reports[0].AgentId,
-            reports[0].Status,
-            reports[0].Reason,
-            reports[0].PromptSeq,
-            reports[0].Report,
-            reusable: reports[0].Reusable);
-        Assert.DoesNotContain("可复用", formatted, StringComparison.Ordinal);
-
         // Next spawn with overlapping files must NOT reuse the empty-context child.
         var next = await Spawn(scheduler, "Worker", BadgeTask);
         Assert.False(next.Resumed);
@@ -725,7 +714,7 @@ public sealed class SubAgentReuseTests
     }
 
     [Fact]
-    public async Task Eligible_background_worker_and_reviewer_emit_shortest_reusable_header_and_respect_ineligible_cases()
+    public async Task Background_worker_and_reviewer_reports_carry_a_short_subagent_header()
     {
         var clock = new Clock();
         var scheduler = Scheduler(clock, Kind("Worker"), Kind("Reviewer"));
@@ -774,45 +763,50 @@ public sealed class SubAgentReuseTests
         await WaitNextAsync();
 
         Assert.Equal(3, reports.Count);
-        Assert.True(reports[0].Reusable);
-        Assert.True(reports[1].Reusable);
-        Assert.False(reports[2].Reusable);
-
         var workerHeader = SessionReplies.BuildChildReport(
+            reports[0].ChildSessionId,
             reports[0].Kind,
-            reports[0].AgentId,
             reports[0].Status,
             reports[0].Reason,
-            reports[0].PromptSeq,
-            reports[0].Report,
-            reusable: reports[0].Reusable).Split('\n')[0];
-        Assert.StartsWith("<system-reminder>会话回复 · 子 Agent Worker-1 (Worker) · 状态:完成", workerHeader, StringComparison.Ordinal);
-        Assert.EndsWith(" · 可复用</system-reminder>", workerHeader, StringComparison.Ordinal);
-        Assert.Equal(workerHeader.IndexOf("Worker-1", StringComparison.Ordinal), workerHeader.LastIndexOf("Worker-1", StringComparison.Ordinal));
-        Assert.DoesNotContain("resumeId:", workerHeader, StringComparison.Ordinal);
+            reports[0].Report).Split('\n')[0];
+        Assert.StartsWith("<background-result kind=\"subagent\" sessionID=\"", workerHeader, StringComparison.Ordinal);
+        Assert.EndsWith("\" state=\"completed\" description=\"Worker\">", workerHeader, StringComparison.Ordinal);
         Assert.DoesNotContain("claude-opus-4-6", workerHeader, StringComparison.Ordinal);
 
         var reviewerHeader = SessionReplies.BuildChildReport(
+            reports[1].ChildSessionId,
             reports[1].Kind,
-            reports[1].AgentId,
             reports[1].Status,
             reports[1].Reason,
-            reports[1].PromptSeq,
-            reports[1].Report,
-            reusable: reports[1].Reusable).Split('\n')[0];
-        Assert.StartsWith("<system-reminder>会话回复 · 子 Agent Reviewer-1 (Reviewer) · 状态:完成", reviewerHeader, StringComparison.Ordinal);
-        Assert.EndsWith(" · 可复用</system-reminder>", reviewerHeader, StringComparison.Ordinal);
-        Assert.Equal(reviewerHeader.IndexOf("Reviewer-1", StringComparison.Ordinal), reviewerHeader.LastIndexOf("Reviewer-1", StringComparison.Ordinal));
+            reports[1].Report).Split('\n')[0];
+        Assert.StartsWith("<background-result kind=\"subagent\" sessionID=\"", reviewerHeader, StringComparison.Ordinal);
+        Assert.EndsWith("\" state=\"completed\" description=\"Reviewer\">", reviewerHeader, StringComparison.Ordinal);
 
         var freshHeader = SessionReplies.BuildChildReport(
+            reports[2].ChildSessionId,
             reports[2].Kind,
-            reports[2].AgentId,
             reports[2].Status,
             reports[2].Reason,
-            reports[2].PromptSeq,
-            reports[2].Report,
-            reusable: reports[2].Reusable).Split('\n')[0];
-        Assert.DoesNotContain("可复用", freshHeader, StringComparison.Ordinal);
+            reports[2].Report).Split('\n')[0];
+        Assert.StartsWith("<background-result kind=\"subagent\" ", freshHeader, StringComparison.Ordinal);
+        Assert.EndsWith("\" description=\"Worker\">", freshHeader, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_finished_child_can_be_resumed_by_its_session_id_from_the_report()
+    {
+        var scheduler = Scheduler(new Clock(), Kind("Worker"));
+        var first = await Spawn(scheduler, "Worker", BadgeTask);
+        Assert.False(first.IsError, first.Text);
+        Assert.True(scheduler.TryGetInstance(first.AgentId, out var child));
+
+        var second = await Spawn(scheduler, "Worker", BadgeTask + " Keep the badge centred.", resumeId: child.SessionId);
+
+        Assert.False(second.IsError, second.Text);
+        Assert.Equal(first.AgentId, second.AgentId);
+        Assert.True(scheduler.TryGetInstance(child.SessionId, out var resolved));
+        Assert.Same(child, resolved);
+        Assert.Equal(SubAgentControlResult.AlreadyFinished, scheduler.Stop(child.SessionId, null));
     }
 
     private static SubAgentScheduler Scheduler(TimeProvider clock, params AgentDefinition[] kinds)

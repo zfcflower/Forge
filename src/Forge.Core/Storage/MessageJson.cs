@@ -38,6 +38,41 @@ public static class MessageJson
         ArgumentNullException.ThrowIfNull(writer);
         writer.WriteStartObject();
         writer.WriteString("role", RoleName(message.Role));
+        if (message.Kind != MessageKind.Standard)
+        {
+            writer.WriteString("kind", KindName(message.Kind));
+        }
+
+        if (message.Description is { Length: > 0 } description)
+        {
+            writer.WriteString("description", description);
+        }
+
+        if (message.Source is { Length: > 0 } source)
+        {
+            writer.WriteString("source", source);
+        }
+
+        if (message.SkillName is { Length: > 0 } skill)
+        {
+            writer.WriteString("skill", skill);
+        }
+
+        if (message.ShellCommand is { Length: > 0 } command)
+        {
+            writer.WriteString("shell_command", command);
+        }
+
+        if (message.Background)
+        {
+            writer.WriteBoolean("background", true);
+        }
+
+        if (message.Directory is { Length: > 0 } directory)
+        {
+            writer.WriteString("directory", directory);
+        }
+
         writer.WriteStartArray("content");
         foreach (var block in message.Content)
         {
@@ -81,8 +116,37 @@ public static class MessageJson
             }
         }
 
-        return new ChatMessage(role, content);
+        return new ChatMessage(role, content)
+        {
+            Kind = ReadKind(OptionalString(root, "kind"u8)),
+            Description = OptionalString(root, "description"u8),
+            Source = OptionalString(root, "source"u8),
+            SkillName = OptionalString(root, "skill"u8),
+            ShellCommand = OptionalString(root, "shell_command"u8),
+            Background = OptionalBool(root, "background"u8),
+            Directory = OptionalString(root, "directory"u8),
+        };
     }
+
+    private static string KindName(MessageKind kind) => kind switch
+    {
+        MessageKind.Standard => "standard",
+        MessageKind.Synthetic => "synthetic",
+        MessageKind.Skill => "skill",
+        MessageKind.Shell => "shell",
+        MessageKind.LocationSwitched => "location-switched",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown message kind."),
+    };
+
+    private static MessageKind ReadKind(string? name) => name is null ? MessageKind.Standard : name switch
+    {
+        "standard" => MessageKind.Standard,
+        "synthetic" => MessageKind.Synthetic,
+        "skill" => MessageKind.Skill,
+        "shell" => MessageKind.Shell,
+        "location-switched" => MessageKind.LocationSwitched,
+        _ => throw new JsonException($"Unknown message kind '{name}'."),
+    };
 
     public static string? SerializeUsage(TokenUsage? usage)
     {
@@ -308,6 +372,8 @@ public static class MessageJson
                 }
 
                 break;
+            case NativeCompactionBlock:
+                throw new JsonException("A native compaction window is history state and is not persisted as a message block.");
             default:
                 throw new JsonException($"Unsupported content block '{block?.GetType().Name ?? "null"}'.");
         }

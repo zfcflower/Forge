@@ -35,7 +35,7 @@ public sealed class SessionMentionAuthorizationTests : IDisposable
         var providers = new ProviderServices(Path.Combine(directory, "settings.json"), directory, http);
         var composer = new ComposerViewModel(
             providers,
-            _ => { },
+            (_, _) => { },
             new ComposerPreferences(Path.Combine(directory, "composer.json")),
             directory,
             fileSource: _ => Task.FromResult<IReadOnlyList<string>>([]),

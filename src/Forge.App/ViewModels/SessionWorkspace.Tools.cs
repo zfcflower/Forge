@@ -79,12 +79,7 @@ internal sealed partial class SessionWorkspaceViewModel : IResourceInspectorSour
     /// tab whose kind file this build no longer has refuses every message (see <see cref="ApplyLaunchKind"/>), so there is no
     /// "next request" for a table to describe, and a null allow-list would paint the whole surface it can never run.
     /// </summary>
-    private AgentUsageScope? ScopeFor(SessionRuntime live) =>
-        agentSession is null
-            ? AgentUsageScope.Root(live.RootDefinition)
-            : AgentSessionDefinition() is { } kind
-                ? AgentUsageScope.UserSession(kind)
-                : null;
+    private AgentUsageScope? ScopeFor(SessionRuntime live) => AgentUsageScope.Root(live.RootDefinition);
 
     bool IResourceInspectorSource.PromptsStale => PromptsStale;
 

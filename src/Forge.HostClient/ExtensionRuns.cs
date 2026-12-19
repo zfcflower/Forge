@@ -132,6 +132,7 @@ internal sealed class ExtensionRun
         AgentDepth = Depth + 1,
         Progress = IsCode ? Context.Progress : null,
         InnerCalls = null,
+        BackgroundJobs = null,
         OutOfWorkspaceAllowed = outOfWorkspace,
         FileVersions = FileVersions?.For(writes ? ToolSideEffect.Write : ToolSideEffect.ReadOnly),
     };

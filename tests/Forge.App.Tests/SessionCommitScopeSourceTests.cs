@@ -245,7 +245,6 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
             {
                 WorktreePath = repo,
                 ParentSessionId = root.Id,
-                ChildDriver = null,
             },
             ct);
 
@@ -391,69 +390,6 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
         var scope = await new SessionCommitScopeSource(sessions, checkpoints, git).ResolveAsync(root.Id, ct);
         Assert.Equal(SessionCommitScopeKind.Own, scope.Kind);
         Assert.Equal(["a.txt"], scope.Paths);
-    }
-
-    [Fact]
-    public async Task Handover_carry_to_new_isolates_only_old_session_own_paths_via_turn_zero_baseline()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        await using var sessions = new SqliteSessionStore(Path.Combine(dir, "db"));
-        await using var checkpoints = new SqliteTurnCheckpointStore(Path.Combine(dir, "db"));
-        await using var metrics = new SqliteTurnMetricsStore(Path.Combine(dir, "db"));
-        await using var todos = new SqliteTodoStore(Path.Combine(dir, "db"));
-        var oldRoot = await sessions.CreateAsync(new SessionCreate(repo, "Old") { WorktreePath = repo }, ct);
-
-        // Pre-existing dirty WIP + old session's own edit to a.txt.
-        File.WriteAllText(Path.Combine(repo, "wip.txt"), "external-wip\n");
-        var checkpointService = new TurnCheckpointService(git, checkpoints, metrics);
-        await checkpointService.BeginAsync(oldRoot.Id, 1, repo, ct);
-        File.WriteAllText(Path.Combine(repo, "a.txt"), "from-old-session\n");
-        await checkpointService.CompleteAsync(oldRoot.Id, 1, repo, ct);
-
-        var scopes = new SessionCommitScopeSource(sessions, checkpoints, git);
-        var committer = new StepCommitter(git, todos, scopes, () => true);
-        var flow = new HandoverFlow(
-            sessions,
-            sessions,
-            new HandoverGit(git, committer),
-            (_, _, _) => Task.FromResult("summary"),
-            copyReviews: null,
-            carryScope: (directory, from, to, token) =>
-                SessionCommitScopeSource.CarryBaselineAsync(scopes, checkpoints, git, directory, from, to, token));
-
-        // TakeOver with CarryToNew carries only a.txt (never wip.txt).
-        var carriedAttempt = await flow.ExecuteAsync(
-            oldRoot,
-            HandoverIntent.NewSession(new SessionCreate(repo, "Carried") { WorktreePath = repo }),
-            new HandoverChoice(UncommittedChoice.CarryToNew, HandoverContextMode.Summary),
-            ct);
-        Assert.True(carriedAttempt.Succeeded, carriedAttempt.Error);
-        var carriedSession = carriedAttempt.Session!;
-
-        var carriedScope = await scopes.ResolveAsync(carriedSession.Id, ct);
-        Assert.Equal(["a.txt"], carriedScope.Paths);
-        Assert.Equal(1, await checkpointService.NextTurnNumberAsync(carriedSession.Id, ct));
-        Assert.True((await new TurnHistoryReader(null, checkpoints).ReadAsync(carriedSession.Id, ct)).IsEmpty);
-
-        // Step commit on the carried session commits a.txt and leaves wip.txt untouched.
-        var step = await todos.AddAsync(new TodoAddRequest(carriedSession.Id, "Finish old work"), ct);
-        var stepCommit = await committer.CommitStepAsync(step with { Status = TodoStatus.Done }, ct);
-        Assert.Equal(StepCommitOutcome.Committed, stepCommit.Outcome);
-        Assert.Equal("a.txt", await GitOutputAsync("show", "--name-only", "--format=", "HEAD"));
-        Assert.Equal("M wip.txt", await GitOutputAsync("status", "--porcelain"));
-
-        // Blank new root session taking over from carriedSession leaves uncommitted paths isolated from the new session.
-        await checkpointService.BeginAsync(carriedSession.Id, 1, repo, ct);
-        File.WriteAllText(Path.Combine(repo, "b.txt"), "left-in-worktree\n");
-        await checkpointService.CompleteAsync(carriedSession.Id, 1, repo, ct);
-
-        var blankAttempt = await flow.ExecuteAsync(
-            carriedSession,
-            HandoverIntent.NewSession(new SessionCreate(repo, "Blank") { WorktreePath = repo }),
-            new HandoverChoice(UncommittedChoice.LeaveInWorktree, HandoverContextMode.Blank),
-            ct);
-        Assert.True(blankAttempt.Succeeded, blankAttempt.Error);
-        Assert.Empty((await scopes.ResolveAsync(blankAttempt.Session!.Id, ct)).Paths!);
     }
 
     //  — failed turn checkpoint fails closed while the worktree is dirty and clears once clean.
@@ -652,117 +588,6 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
         Assert.Equal("M wip.txt", await GitOutputAsync("status", "--porcelain"));
     }
 
-    //  — user-driven child sessions keep their own Worker edits isolated from root,
-    // and read-only Scout runs skip checkpointing so concurrent external WIP is never swept into root's scope.
-    [Fact]
-    public async Task User_child_worker_stays_isolated_from_root_and_readonly_scout_skips_checkpointing()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        await using var sessions = new SqliteSessionStore(Path.Combine(dir, "db"));
-        await using var checkpoints = new SqliteTurnCheckpointStore(Path.Combine(dir, "db"));
-        await using var metrics = new SqliteTurnMetricsStore(Path.Combine(dir, "db"));
-        var rootRow = await sessions.CreateAsync(new SessionCreate(repo, "Root") { WorktreePath = repo }, ct);
-
-        var scopes = new SessionCommitScopeSource(sessions, checkpoints, git);
-        var checkpointService = new TurnCheckpointService(git, checkpoints, metrics);
-
-        var userWorkerFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var userSessionIdSource = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var userTurnCalls = 0;
-        var modelWorkerCalls = 0;
-
-        var provider = new ScriptedSubAgentProvider((request, _) =>
-        {
-            if (request.SystemPrompt.Contains("You are Scout", StringComparison.Ordinal))
-            {
-                // External WIP modified while read-only Scout is running must not be swept into Root's scope.
-                File.WriteAllText(Path.Combine(repo, "wip.txt"), "external-edit-during-scout\n");
-                return Task.FromResult(new ChatMessage(MessageRole.Assistant, [new TextBlock("scout report")]));
-            }
-
-            if (request.SystemPrompt.Contains(BuiltInPrompts.Delegation, StringComparison.Ordinal))
-            {
-                // User-driven Worker session spawns its own model Worker to edit b.txt.
-                if (Interlocked.Increment(ref userTurnCalls) == 1)
-                {
-                    return Task.FromResult(new ChatMessage(
-                        MessageRole.Assistant,
-                        [new ToolCallBlock("spawn-u", SpawnAgentTool.Name, """{"kind":"Worker","task":"update b.txt"}""")]));
-                }
-
-                return Task.FromResult(new ChatMessage(MessageRole.Assistant, [new TextBlock("user child done")]));
-            }
-
-            // Model-spawned Worker under the user-driven session edits b.txt.
-            if (Interlocked.Increment(ref modelWorkerCalls) == 1)
-            {
-                return Task.FromResult(new ChatMessage(
-                    MessageRole.Assistant,
-                    [new ToolCallBlock("write-b", "write", """{"path":"b.txt","content":"from-user-child-worker\n"}""")]));
-            }
-
-            return Task.FromResult(new ChatMessage(MessageRole.Assistant, [new TextBlock("model worker done")]));
-        });
-
-        using var host = new AgentHost(new AgentHostOptions
-        {
-            Providers = _ => provider,
-            Tools = [new WriteFileTool()],
-            Agents = BuiltInAgents.All,
-            Store = sessions,
-            SubAgentCheckpoint = checkpointService,
-            SessionWrites = checkpointService,
-            Layers = new PromptLayers(BuiltInPrompts.System, null, null),
-            SessionEvents = ev =>
-            {
-                if (ev is AgentSubAgentFinished finished && finished.AgentId.StartsWith("worker-", StringComparison.OrdinalIgnoreCase))
-                {
-                    userWorkerFinished.TrySetResult();
-                }
-            },
-        });
-        var root = host.CreateRoot(rootRow.Id, repo);
-
-        // 1. Read-only Scout runs under Root while external wip.txt changes -> Root's Own scope stays empty.
-        var scoutOutcome = await host.SpawnChildAsync(root, "Scout", "inspect repo", new CallbackSink(_ => { }), ct);
-        Assert.False(scoutOutcome.IsError, scoutOutcome.Text);
-        Assert.Empty((await scopes.ResolveAsync(rootRow.Id, ct)).Paths!);
-
-        // 2. User-driven Worker session spawns its own background Worker editing b.txt -> attributed ONLY to user session.
-        var userOutcome = await host.StartUserChildAsync(
-            BuiltInAgents.Worker,
-            ChatMessage.User("delegate b.txt"),
-            "User Worker",
-            new CallbackSink(ev =>
-            {
-                if (ev is AgentSubAgentStarted { ChildSessionId.Length: > 0 } started
-                    && started.ChildId.StartsWith("session-", StringComparison.Ordinal))
-                {
-                    userSessionIdSource.TrySetResult(started.ChildSessionId);
-                }
-            }),
-            ct);
-        Assert.False(userOutcome.IsError, userOutcome.Text);
-        var userSessionId = await userSessionIdSource.Task.WaitAsync(ct);
-        await userWorkerFinished.Task.WaitAsync(ct);
-
-        var userScope = await scopes.ResolveAsync(userSessionId, ct);
-        Assert.Equal(SessionCommitScopeKind.Own, userScope.Kind);
-        Assert.Equal(["b.txt"], userScope.Paths);
-
-        // Root's scope never includes user-driven child's Worker edits or external wip.txt.
-        var rootScope = await scopes.ResolveAsync(rootRow.Id, ct);
-        Assert.Equal(SessionCommitScopeKind.Own, rootScope.Kind);
-        Assert.Empty(rootScope.Paths!);
-
-        // The write journal filed b.txt under the user session's model-spawned Worker (a child of that session), never
-        // under the root or the user session itself - so the user session's owned subtree keeps it and the root stays clean.
-        var journal = await checkpoints.ListWrittenPathsAsync(repo, ct);
-        var row = Assert.Single(journal, entry => entry.Path == "b.txt");
-        Assert.NotEqual(rootRow.Id, row.SessionId);
-        Assert.NotEqual(userSessionId, row.SessionId);
-    }
-
     //  — a path another session's own tool calls recorded in the same worktree stays out of this
     // session's turn-window diff unless this session recorded it too; shared and unrecorded paths keep the window rule.
     [Fact]
@@ -778,8 +603,6 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
             new SessionCreate(repo, "Worker 2")
             {
                 WorktreePath = repo,
-                ParentSessionId = root.Id,
-                ChildDriver = "user",
             },
             ct);
 
@@ -836,7 +659,7 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
         Assert.Contains(await checkpoints.ListWrittenPathsAsync(otherWorktree, ct), row => row.SessionId == root.Id && row.Path == "a.txt");
 
         // Purging the session deletes its journal rows, so they cannot keep subtracting paths from live sessions.
-        Assert.Null(await sessions.ArchiveAndPromoteAsync(root.Id, null, ct));
+        Assert.True(await ((ISessionCatalog)sessions).SetStatusAsync(root.Id, SessionStatus.Archived, ct));
         Assert.Equal([root.Id], await sessions.PurgeAsync(root.Id, ct));
         Assert.Empty(await checkpoints.ListWrittenPathsAsync(repo, ct));
         Assert.Empty(await checkpoints.ListWrittenPathsAsync(otherWorktree, ct));

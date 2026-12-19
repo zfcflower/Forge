@@ -5,9 +5,8 @@ using Forge.Core.Prompts.Templates;
 namespace Forge.App.Agents;
 
 /// <summary>
-/// The agent kinds a workspace offers, and what each may do in a given role. One place, because three callers need the same
-/// answers: the session host (which runs a kind), the tree menu that creates an agent session (which lists them), and the
-/// agent-session tab (which shows the kind it was created with).
+/// The agent kinds a workspace offers, and what each may do in a session role. One place, because the session host (which
+/// runs a kind), the composer's agent switcher and the settings page all list them.
 /// </summary>
 internal static class AgentCatalogue
 {
@@ -19,8 +18,8 @@ internal static class AgentCatalogue
     public const string ConfiguredModelPlaceholder = "default";
 
     /// <summary>
-    /// Tools only a root session may call: they change git (branch, sync). A kind that names one of them cannot drive a
-    /// user-opened agent session, because the root session owns the branch and the remote.
+    /// Tools only a session's root agent may call: they change git (branch, sync). A kind that names one of them cannot serve
+    /// as a session's root agent, because the branch and remote belong to the main session.
     /// </summary>
     private static readonly string[] RootOnlyTools = ["git_branch", "git_sync"];
 
@@ -73,13 +72,9 @@ internal static class AgentCatalogue
     }
 
     /// <summary>
-    /// Whether a kind may drive a user-opened agent session: it has to name its tools (an unrestricted agent could touch git,
-    /// and only the root session changes git), and that list may hold no root-only tool.
+    /// Why a kind cannot serve as a session root agent: it has to name its tools (an unrestricted agent could touch git),
+    /// and that list may hold no root-only tool. Null when it can.
     /// </summary>
-    public static bool CanDriveUserSession(AgentDefinition definition) =>
-        definition.ToolNames is { Count: > 0 } tools && !tools.Any(IsRootOnlyTool);
-
-    /// <summary>Why the kind cannot drive an agent session, in the user's language; null when it can.</summary>
     public static string? UnavailableReason(AgentDefinition definition) =>
         definition.ToolNames is not { Count: > 0 } ? AgentSessionStrings.AgentSessionAgentNoTools
         : definition.ToolNames.Any(IsRootOnlyTool) ? AgentSessionStrings.AgentSessionAgentRootOnlyTools

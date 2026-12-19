@@ -5,10 +5,18 @@ using Forge.App.Skills;
 
 namespace Forge.App.Agents;
 
+/// <summary>A skill the user invoked directly from the composer (<c>/name args</c>): the full <c>SKILL.md</c> and the words typed after the name.</summary>
+internal sealed record SkillInvocation(string Name, string Body, string Arguments, string DisplayText)
+{
+    /// <summary>The user message content: the skill body followed by the request typed after the skill name.</summary>
+    public string MessageText => Arguments.Length == 0 ? Body : Body + "\n\n" + Arguments;
+}
+
 /// <summary>
-/// <c>skill</c>: the whole <c>SKILL.md</c> of one discovered skill, by name. The composer's <c>/</c> picker only inserts
-/// <c>/name</c> into the draft, and the product's own skills are materialized outside the workspace, so this tool is the
-/// designed path by which a skill's text reaches the model (<c>read</c> would also open the file, but is not what the prompt points at).
+/// <c>skill</c>: the whole <c>SKILL.md</c> of one discovered skill, by name. The composer's <c>/</c> picker inserts
+/// <c>/name</c> into the draft (sending it activates the skill as a skill message in the app), and the product's own skills
+/// are materialized outside the workspace, so this tool is the designed path by which a skill's text reaches the model
+/// when it asks for one itself (<c>read</c> would also open the file, but is not what the prompt points at).
 /// <para>
 /// The name is resolved against the host's <see cref="SkillSnapshot"/>, never against a path the model supplies: a skill
 /// file outside those roots is unreachable, and no argument can walk out of them. Which set the call is checked against is

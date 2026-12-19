@@ -1,0 +1,165 @@
+using Forge.Abstractions;
+using Microsoft.Data.Sqlite;
+
+namespace Forge.Core.Storage;
+
+/// <summary>
+/// The <c>background_jobs</c> half of the store: a job's row exists from the moment the tool starts it until its result is
+/// settled, so the next process can report a restart-cancelled background result to the owning session instead of silently
+/// forgetting the promise the model read.
+/// </summary>
+public sealed partial class SqliteSessionStore
+{
+    /// <inheritdoc />
+    public async Task AddBackgroundJobAsync(BackgroundJobRecord record, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        StoragePaths.SafeSegment(record.SessionId, nameof(record));
+        StoragePaths.SafeSegment(record.OwnerSessionId, nameof(record));
+        await EnqueueAsync(new AddBackgroundJobOp(record, ct), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task RemoveBackgroundJobAsync(BackgroundJobRecord record, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        StoragePaths.SafeSegment(record.OwnerSessionId, nameof(record));
+        StoragePaths.SafeSegment(record.Id, nameof(record));
+        await EnqueueAsync(new RemoveBackgroundJobOp(record, ct), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<long?> RecoverBackgroundJobAsync(BackgroundJobRecord record, ChatMessage message, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        ArgumentNullException.ThrowIfNull(message);
+        StoragePaths.SafeSegment(record.OwnerSessionId, nameof(record));
+        StoragePaths.SafeSegment(record.Id, nameof(record));
+        return await EnqueueAsync(new RecoverBackgroundJobOp(record, message, ct), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<BackgroundJobRecord>> ListBackgroundJobsAsync(string ownerSessionId, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerSessionId);
+        StoragePaths.SafeSegment(ownerSessionId, nameof(ownerSessionId));
+        await EnsureInitializedAsync().ConfigureAwait(false);
+        await using var connection = await StorageDb.OpenAsync(_connectionString, ct).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, session_id, owner_session_id, agent_id, kind, description, started_at
+            FROM background_jobs
+            WHERE owner_session_id = $owner
+            ORDER BY started_at, id
+            """;
+        command.Parameters.AddWithValue("$owner", ownerSessionId);
+        var rows = new List<BackgroundJobRecord>();
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var id = StorageDb.ReadText(reader, 0, "id", _databasePath, "a background job row");
+            var row = $"background job {id}";
+            rows.Add(new BackgroundJobRecord(
+                id,
+                StorageDb.ReadText(reader, 1, "session_id", _databasePath, row),
+                StorageDb.ReadText(reader, 2, "owner_session_id", _databasePath, row),
+                reader.IsDBNull(3) ? null : StorageDb.ReadText(reader, 3, "agent_id", _databasePath, row),
+                StorageDb.ReadText(reader, 4, "kind", _databasePath, row),
+                StorageDb.ReadText(reader, 5, "description", _databasePath, row),
+                StorageDb.ParseCanonicalTimestamp(
+                    StorageDb.ReadText(reader, 6, "started_at", _databasePath, row),
+                    "started_at",
+                    _databasePath,
+                    row)));
+        }
+
+        return rows;
+    }
+
+    private sealed class AddBackgroundJobOp(BackgroundJobRecord record, CancellationToken ct) : WriteOp<bool>(ct)
+    {
+        protected override async ValueTask<bool> ExecuteAsync(
+            SqliteConnection connection,
+            SqliteTransaction transaction,
+            SeqAllocator sequences)
+        {
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO background_jobs
+                    (id, session_id, owner_session_id, agent_id, kind, description, started_at)
+                VALUES ($id, $session, $owner, $agent, $kind, $description, $started)
+                """;
+            command.Parameters.AddWithValue("$id", record.Id);
+            command.Parameters.AddWithValue("$session", record.SessionId);
+            command.Parameters.AddWithValue("$owner", record.OwnerSessionId);
+            command.Parameters.AddWithValue("$agent", (object?)record.AgentId ?? DBNull.Value);
+            command.Parameters.AddWithValue("$kind", record.Kind);
+            command.Parameters.AddWithValue("$description", record.Description);
+            command.Parameters.AddWithValue("$started", StorageDb.FormatTimestamp(record.StartedAt));
+            return await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
+        }
+    }
+
+    private sealed class RemoveBackgroundJobOp(BackgroundJobRecord record, CancellationToken ct) : WriteOp<bool>(ct)
+    {
+        protected override async ValueTask<bool> ExecuteAsync(
+            SqliteConnection connection,
+            SqliteTransaction transaction,
+            SeqAllocator sequences)
+        {
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                DELETE FROM background_jobs
+                WHERE owner_session_id = $owner AND id = $id AND started_at = $started
+                """;
+            command.Parameters.AddWithValue("$owner", record.OwnerSessionId);
+            command.Parameters.AddWithValue("$id", record.Id);
+            command.Parameters.AddWithValue("$started", StorageDb.FormatTimestamp(record.StartedAt));
+            await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            return true;
+        }
+    }
+
+    private sealed class RecoverBackgroundJobOp(
+        BackgroundJobRecord record,
+        ChatMessage message,
+        CancellationToken ct) : WriteOp<long?>(ct)
+    {
+        protected override async ValueTask<long?> ExecuteAsync(
+            SqliteConnection connection,
+            SqliteTransaction transaction,
+            SeqAllocator sequences)
+        {
+            await using (var remove = connection.CreateCommand())
+            {
+                remove.Transaction = transaction;
+                remove.CommandText = """
+                    DELETE FROM background_jobs
+                    WHERE owner_session_id = $owner AND id = $id AND started_at = $started
+                    """;
+                remove.Parameters.AddWithValue("$owner", record.OwnerSessionId);
+                remove.Parameters.AddWithValue("$id", record.Id);
+                remove.Parameters.AddWithValue("$started", StorageDb.FormatTimestamp(record.StartedAt));
+                if (await remove.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) == 0)
+                {
+                    return null;
+                }
+            }
+
+            var at = DateTimeOffset.UtcNow;
+            var seq = await sequences.NextAsync(connection, transaction, record.OwnerSessionId).ConfigureAwait(false);
+            await InsertMessageAsync(connection, transaction, record.OwnerSessionId, seq, message, null, null, at)
+                .ConfigureAwait(false);
+            await using var touch = connection.CreateCommand();
+            touch.Transaction = transaction;
+            touch.CommandText = "UPDATE sessions SET last_active_at = $at, last_active_ticks = $ticks WHERE id = $id";
+            touch.Parameters.AddWithValue("$at", StorageDb.FormatTimestamp(at));
+            touch.Parameters.AddWithValue("$ticks", StorageDb.TimestampTicks(at));
+            touch.Parameters.AddWithValue("$id", record.OwnerSessionId);
+            await touch.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            return seq;
+        }
+    }
+}

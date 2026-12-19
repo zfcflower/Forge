@@ -1,5 +1,4 @@
 using Forge.Abstractions;
-using Forge.App.ViewModels;
 using Forge.Core.Storage;
 using Microsoft.Data.Sqlite;
 using Xunit;
@@ -7,9 +6,9 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// Removing a history session for good (7.2): an archived session is purged with its agent sessions, while an active one is
-/// refused. This is the store contract behind the tree's "remove session", which a workspace removal reuses for every
-/// session on the workspace.
+/// Removing a history session for good (7.2): an archived session is purged with its descendants (model-spawned sub-agent
+/// rows), while an active one is refused. This is the store contract behind the tree's "remove session", which a workspace
+/// removal reuses for every session on the workspace.
 /// </summary>
 public sealed class SessionRemovalTests : IDisposable
 {
@@ -29,20 +28,16 @@ public sealed class SessionRemovalTests : IDisposable
             ProjectId = "p1",
             WorktreePath = Worktree,
             ParentSessionId = parentId,
-            ChildDriver = parentId is null ? null : AgentSessionKinds.ChildDriverUser,
         };
 
     [Fact]
-    public async Task Purging_an_archived_session_removes_its_archived_agent_sessions_too()
+    public async Task Purging_an_archived_session_removes_its_archived_descendants_too()
     {
         await using var store = new SqliteSessionStore(directory);
         var root = await store.CreateAsync(Session("root"), CancellationToken.None);
         var child = await store.CreateAsync(Session("worker", root.Id), CancellationToken.None);
-
-        // The child leaves Active first, so archiving the root has no successor and only the root leaves the workspace.
+        Assert.True(await store.SetStatusAsync(root.Id, SessionStatus.Archived, CancellationToken.None));
         Assert.True(await store.SetStatusAsync(child.Id, SessionStatus.Archived, CancellationToken.None));
-        Assert.Null(await store.ArchiveAndPromoteAsync(root.Id, null, CancellationToken.None));
-        Assert.Equal(SessionStatus.Archived, (await store.GetSessionAsync(root.Id, CancellationToken.None))!.Status);
 
         var purged = await store.PurgeAsync(root.Id, CancellationToken.None);
 

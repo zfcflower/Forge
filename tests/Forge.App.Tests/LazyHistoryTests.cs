@@ -83,13 +83,9 @@ public sealed class LazyHistoryTests : IDisposable
         Assert.Equal(spawned.Id, Assert.Single(session.Finished).ChildSessionId);
     }
 
-    /// <summary>
-    /// A session the user opened under a root (an "agent session") has its own tab and its own row beside the root, so it is
-    /// not one of the root's sub-agent rows - and neither are the sub-agents it spawned itself, which hang under its own row.
-    /// The list is what the project tree draws under the session, so listing them here drew the same session twice.
-    /// </summary>
+    /// <summary>Direct model-spawned child rows of a root are its sub-agent rows; grandchildren stay inside their parent's own tab.</summary>
     [Fact]
-    public async Task The_restored_sub_agent_rows_hold_the_model_spawned_children_only()
+    public async Task The_restored_sub_agent_rows_hold_the_direct_children_only()
     {
         Directory.CreateDirectory(directory);
         await using var store = new SqliteSessionStore(directory);
@@ -98,12 +94,11 @@ public sealed class LazyHistoryTests : IDisposable
             new SessionCreate(directory, "Worker 1")
             {
                 ParentSessionId = root.Id,
-                ChildDriver = AgentSessionKinds.ChildDriverUser,
-                AgentKind = AgentSessionKinds.Default,
+                AgentKind = "Worker",
                 Task = "list the tools you have",
             },
             CancellationToken.None);
-        await store.CreateAsync(
+        var hidden = await store.CreateAsync(
             new SessionCreate(directory, "Scout: say hi")
             {
                 ParentSessionId = worker.Id,
@@ -118,9 +113,11 @@ public sealed class LazyHistoryTests : IDisposable
         var session = ReadOnlySession(root, store);
         await session.LoadHistoryAsync(CancellationToken.None);
 
-        Assert.Equal(spawned.Id, Assert.Single(session.Finished).ChildSessionId);
+        Assert.Equal(3, session.Finished.Count);
+        Assert.Contains(session.Finished, row => row.ChildSessionId == worker.Id);
+        Assert.Contains(session.Finished, row => row.ChildSessionId == spawned.Id);
+        Assert.Contains(session.Finished, row => row.ChildSessionId == hidden.Id);
     }
-
     [Fact]
     public async Task A_long_history_is_read_one_page_at_a_time_with_the_session_s_own_round_numbers()
     {
@@ -162,31 +159,6 @@ public sealed class LazyHistoryTests : IDisposable
         Assert.Equal(4, pages);
     }
 
-    /// <summary>
-    /// A draft tab carries an id no row has yet, and it is still an ordinary session view: showing it replays its history
-    /// through that id. The id has to be a legal storage identifier or the replay comes back as a 「读取会话失败」 notice under
-    /// the empty transcript - what 「新增 Agent 会话」 showed as soon as its draft tab was activated.
-    /// </summary>
-    [Fact]
-    public async Task A_draft_tab_replays_no_history_and_reports_no_read_failure()
-    {
-        Directory.CreateDirectory(directory);
-        await using var store = new SqliteSessionStore(directory);
-        var root = await store.CreateAsync(new SessionCreate(directory, "root"), CancellationToken.None);
-        var session = DraftSession(root);
-
-        var roundsBefore = session.Transcript.Rounds.Count;
-        await session.EnsureHistoryAsync(CancellationToken.None);
-
-        // Nothing was replayed (a draft has no row) and, above all, the replay did not fail: the id the tab carries is one the
-        // store accepts and simply finds nothing under. When it was rejected ("not allowed in a storage identifier") the
-        // failure landed in the transcript as a 「读取会话失败」 notice quoting that very id.
-        Assert.Equal(roundsBefore, session.Transcript.Rounds.Count);
-        Assert.DoesNotContain(
-            session.Transcript.Rounds.SelectMany(round => round.Rows).OfType<NoticeViewModel>(),
-            notice => notice.Text.Contains(session.SessionId, StringComparison.Ordinal));
-    }
-
     /// <summary>The tab as restore builds it: a read-only view of the stored session, with no runtime and no history yet.</summary>
     private SessionWorkspaceViewModel ReadOnlySession(SessionInfo info, SqliteSessionStore? store = null)
     {
@@ -202,24 +174,5 @@ public sealed class LazyHistoryTests : IDisposable
             // What the shell hands a read-only tab: the store read behind the restored sub-agent rows.
             ChildQuery = (parent, ct) => sessions.QueryAsync(new SessionQuery { ParentSessionId = parent }, ct),
         };
-    }
-
-    /// <summary>The tab 「新增 Agent 会话」 opens: a draft whose session row the first message has not created yet.</summary>
-    private SessionWorkspaceViewModel DraftSession(SessionInfo root)
-    {
-        var providers = new ProviderServices(Path.Combine(directory, "settings.json"), directory, http);
-        var draft = root with
-        {
-            Id = MainWindowViewModel.NewAgentDraftId(root.Id, 1),
-            ParentSessionId = root.Id,
-            ChildDriver = AgentSessionKinds.ChildDriverUser,
-        };
-        return new SessionWorkspaceViewModel(
-            draft,
-            runtime: null,
-            checkpoints: null,
-            store: TempDirectories.Sessions(directory),
-            providers,
-            agentSession: new AgentSessionLaunch(root, Ordinal: 1, IsDraft: true, Forge.Core.Prompts.BuiltInAgents.Worker));
     }
 }

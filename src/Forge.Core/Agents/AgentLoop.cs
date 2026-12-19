@@ -4,6 +4,7 @@ using System.Text.Json;
 using Forge.Abstractions;
 using Forge.Abstractions.Logging;
 using Forge.Core.Prompts;
+using Forge.Core.Providers;
 
 namespace Forge.Core.Agents;
 
@@ -156,12 +157,38 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(instance);
+        var root = instance.Depth == 0;
+        if (root)
+        {
+            Interlocked.Increment(ref activeRootTurns);
+        }
+
         try
         {
-            return await RunCoreAsync(instance, input, sink, ct).ConfigureAwait(false);
+            if (root)
+            {
+                await rootExecutionGate.WaitAsync(ct).ConfigureAwait(false);
+            }
+
+            try
+            {
+                return await RunCoreAsync(instance, input, sink, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (root)
+                {
+                    rootExecutionGate.Release();
+                }
+            }
         }
         finally
         {
+            if (root)
+            {
+                Interlocked.Decrement(ref activeRootTurns);
+            }
+
             // The turn's own marks are turn-scoped, and the caller set them before this call. The clearing has to cover the
             // steps in front of the run's own protected block as well (the slot, the cache state): a throw there would leave
             // a mark standing, and a session whose ReceiptTurn never clears silently loses the delivery tool for every later
@@ -169,6 +196,10 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             instance.TurnNote = null;
             instance.ReceiptTurn = false;
             instance.ClearAnsweredSessions();
+            if (root)
+            {
+                StartManualCompactionDrainIfNeeded(instance, sink);
+            }
         }
     }
 
@@ -196,16 +227,9 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         var tools = new ToolSelection(
             services.Tools,
             instance.Definition.ToolNames,
-            AgentHost.CanSpawnSubAgent(instance.Depth, instance.IsUserSession, services.Options.MaxSubAgentDepth),
+            AgentHost.CanSpawnSubAgent(instance.Depth, services.Options.MaxSubAgentDepth),
             services.SubAgentToolNames,
-            instance.Depth == 0,
-            // Only the root and the sessions the user drives hold the delivery tool; a model-spawned child never does. A receipt
-            // turn keeps it declared and refuses the call instead (see MessageSessionTool): dropping it from the array would
-            // change the tools block - and with it the whole cached prefix - twice per exchange.
-            (instance.Depth == 0 || instance.IsUserSession),
-            // A session that declares its own narrow face keeps exactly that face: the user-session tools ride along with every
-            // session the user drives, and a review chat is the one such session that must not hold them.
-            instance.IsUserSession && instance.Definition.HoldsUserSessionTools);
+            instance.Depth == 0);
         var provider = services.Providers(instance.Definition.Model);
         // A loop-owning provider (ACP, see forge-core-loop「循环拥有型回合(ACP)」): the agent runs its own loop, so the
         // turn's self-healing set is closed, BuildRequest carries no Forge prompt or tools, and the agent's tool calls go to
@@ -257,9 +281,11 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         {
             ct.ThrowIfCancellationRequested();
             // OpenCode's automatic compaction check runs before each model request; a provider-owned turn never compacts:
-            // the agent owns its context.
+            // the agent owns its context. A manual compaction delivered as a steer runs before this step's model call,
+            // ahead of the ordinary prompt sequence.
             if (!providerOwned)
             {
+                await ProcessManualCompactionsAsync(instance, tools, "steer", ct).ConfigureAwait(false);
                 await PrepareCompactionBeforeRequestAsync(instance, tools, sink, ct).ConfigureAwait(false);
             }
 
@@ -353,7 +379,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                                                   && !received
                                                   && !ct.IsCancellationRequested
                                                   && instance.Depth > 0
-                                                  && !instance.IsUserSession
                                                   && services.ModelFallback is not null
                                                   && Providers.ProviderErrors.IsModelUnavailable(exception))
                 {
@@ -364,6 +389,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                     modelFallbackRetried = true;
                     ModelSettings? fallback = null;
                     IChatProvider? replacement = null;
+                    IReadOnlyList<CompactionEntry>? reloaded = null;
                     try
                     {
                         fallback = services.ModelFallback(instance.Definition);
@@ -372,13 +398,27 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                         // with the second error instead of this one.
                         if (fallback is not null && ModelKey(fallback) != ModelKey(instance.Definition.Model))
                         {
+                            if (services.Store is { } store)
+                            {
+                                // A provider-native compaction window belongs to the model that produced it: load the
+                                // replacement model's history boundary before touching this instance, so a reload failure
+                                // leaves the provider error standing instead of mutating the live state.
+                                reloaded = await SessionHistory
+                                    .LoadEntriesAsync(store, instance.SessionId, fallback, ct)
+                                    .ConfigureAwait(false);
+                            }
+
                             replacement = services.Providers(fallback);
                         }
                     }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
                     catch (Exception failure) when (failure is not OutOfMemoryException)
                     {
-                        // The host's answer or the provider it names failed: the provider's own error is the one that
-                        // says why the turn cannot go on, and nothing was switched, so it still stands.
+                        // The host's answer, the provider it names, or the history reload failed: the provider's own
+                        // error is the one that says why the turn cannot go on, and nothing was switched, so it stands.
                         ForgeLog.Error("agent.fallback", $"session={instance.SessionId}", failure);
                     }
 
@@ -388,6 +428,13 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                     }
 
                     instance.SwitchModel(fallback);
+                    if (reloaded is not null)
+                    {
+                        instance.ReplaceHistory(
+                            SessionProjection.ToHistory(reloaded, fallback),
+                            new SessionCompactionState(reloaded));
+                    }
+
                     provider = replacement;
                     continue;
                 }
@@ -404,7 +451,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             // The turn's model-streaming time lands on the same instance-cumulative counter as the usage line above: a
             // turn's own share is the difference against the turn-start snapshot, so the event below carries the
             // cumulative value just like it carries the cumulative usage.
-            instance.StreamElapsed += streamElapsed;
+            instance.AddStream(streamElapsed);
             ReportFirstRequest(instance, provider, usage);
             var answerText = Text(assistant);
             var calls = ToolCalls(assistant);
@@ -415,7 +462,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                 sink.Emit(new AgentAssistantPersisted(instance.Id, lastSeq, CountThinkingBlocks(assistant)));
             }
 
-            ReportContextAsync(instance, tools, sink, ct);
+            ReportContextAsync(instance, tools, sink);
             await TouchAsync(instance, ct).ConfigureAwait(false);
 
             if (calls.Length == 0)
@@ -460,6 +507,8 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
 
                 if (!providerOwned)
                 {
+                    await ProcessManualCompactionsAsync(instance, tools, "steer", ct).ConfigureAwait(false);
+                    await ProcessManualCompactionsAsync(instance, tools, "queue", ct).ConfigureAwait(false);
                     await PrecomputeAfterTurnAsync(
                         instance,
                         tools,
@@ -661,19 +710,42 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         }
 
         var at = DateTimeOffset.UtcNow;
-        foreach (var interjection in taken)
+        foreach (var group in Interjection.ToMessageGroups(taken))
         {
-            // The turn now holds this session's receipt and answers it, so the delivery tool refuses to send straight back to
-            // the same session for the rest of the turn (forge-core-sessions "回程回执").
-            if (interjection.FromSessionId is { } answered)
+            try
             {
-                instance.NoteAnsweredSession(answered);
+                await PersistAsync(instance, group.Message, null, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                // The taken messages are no longer in the inbox: give the failed group and everything after it back in
+                // their original order, so the runtime can carry them into the next turn instead of losing them.
+                instance.ReturnInterjections(taken, group.Start);
+
+                ForgeLog.Warn("agent", $"interjections of '{instance.SessionId}' could not be stored: {exception.Message}");
+                throw;
             }
 
-            sink.Emit(new AgentInterjected(instance.Id, interjection.Text, at, interjection.Attachments));
+            for (var index = group.Start; index < group.Start + group.Count; index++)
+            {
+                var interjection = taken[index];
+                // The turn now holds this session's receipt and answers it, so the delivery tool refuses to send straight back
+                // to the same session for the rest of the turn (forge-core-sessions "回程回执").
+                if (interjection.FromSessionId is { } answered)
+                {
+                    instance.NoteAnsweredSession(answered);
+                }
+
+                sink.Emit(new AgentInterjected(
+                    instance.Id,
+                    interjection.Text,
+                    at,
+                    interjection.Attachments,
+                    interjection.Kind,
+                    interjection.Source));
+            }
         }
 
-        await PersistAsync(instance, Interjection.Merge(taken), null, CancellationToken.None).ConfigureAwait(false);
         return true;
     }
 
@@ -709,13 +781,12 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     /// </summary>
     private static ChatRequest BuildProviderOwnedRequest(AgentInstance instance)
     {
-        var messages = new List<ChatMessage>(instance.Messages.Count);
-        foreach (var entry in instance.Messages)
-        {
-            messages.Add(entry.Message);
-        }
-
-        return new ChatRequest(string.Empty, [], messages, instance.Definition.Model);
+        var model = instance.Definition.Model;
+        return new ChatRequest(
+            string.Empty,
+            [],
+            SessionProjection.ToMessages(instance.SnapshotHistory(), model),
+            model);
     }
 
     /// <summary>
@@ -736,13 +807,14 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         AgentInstance instance,
         IReadOnlyList<ToolDefinition> definitions)
     {
-        // The context carrier and the turn note are added on top of the history as two pairs, so the capacity covers every
-        // shape a request can take and no request grows the list behind its back.
-        var messages = new List<ChatMessage>(instance.Messages.Count + 4);
-        foreach (var entry in instance.Messages)
-        {
-            messages.Add(entry.Message);
-        }
+        // The context carrier and the turn note are added on top of the projected history as two pairs, so the capacity
+        // covers every shape a request can take and no request grows the list behind its back.
+        var model = instance.Definition.Model;
+        var history = instance.CompactionState is { } state
+            ? SessionProjection.ToMessages(state.Snapshot(), model)
+            : SessionProjection.ToMessages(instance.SnapshotHistory(), model);
+        var messages = new List<ChatMessage>(history.Count + 4);
+        messages.AddRange(history);
 
         // The request's own last message, decided before the carrier and the dynamic text go on: the short-lived tail (and the
         // carrier in front of it) stays outside the breakpoint. It is the last one, not the one before it - the newest message
@@ -771,16 +843,21 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             messages.Add(new ChatMessage(MessageRole.User, [new TextBlock(MarkedInstruction(turnNote))]));
         }
 
+        var shaped = ProviderRequestShaper.Shape(
+            messages,
+            services.Options.ModelInputs?.Invoke(model),
+            WireCheck(model),
+            SendsToolImages(model));
         return new ChatRequest(
             instance.Prompt.StablePrefix,
             definitions,
-            messages,
-            instance.Definition.Model,
+            shaped,
+            model,
             new CacheHint(CacheSystemAndTools: true, cacheThrough, cacheTtl))
         {
             CacheRoutingKey = instance.CacheState.RoutingKey ?? instance.SessionId,
             SessionId = instance.SessionId,
-            IncludeToolImages = SendsToolImages(instance.Definition.Model),
+            IncludeToolImages = SendsToolImages(model),
         };
     }
 
@@ -821,6 +898,9 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     /// Whether this turn's tool results may carry their images to the model: the user's switch, and a model whose catalogue
     /// entry is known not to take image input. Both are asked here, once per request, so a change applies from the next turn.
     /// </summary>
+    private Func<string, bool>? WireCheck(ModelSettings model) =>
+        services.Options.WireCarriesMedia is { } check ? mediaType => check(model, mediaType) : null;
+
     private bool SendsToolImages(ModelSettings model)
     {
         if (!services.Options.SendToolImagesToModel())
@@ -1520,12 +1600,16 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         long messageSeq,
         CancellationToken ct)
     {
+        var ownerSessionId = instance.OwningSession.Length > 0 ? instance.OwningSession : instance.SessionId;
         var results = new ContentBlock?[calls.Length];
         var log = new BatchLog();
         var context = new ToolContext(instance.SessionId, instance.WorkingDirectory, instance.Depth)
         {
             AgentId = instance.Id,
             AgentName = instance.Definition.Name,
+            OwnerSessionId = ownerSessionId,
+            BackgroundJobs = services.Options.BackgroundJobFactory?.Invoke(instance.SessionId, ownerSessionId, instance.Id),
+            WaitForInput = instance.WaitForInputAsync,
             MessageSeq = messageSeq,
             ReceiptTurn = instance.ReceiptTurn,
             AnsweredSessionIds = instance.AnsweredSessionIds,
@@ -2092,50 +2176,17 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             return result;
         }
 
-        var bytes = Encoding.UTF8.GetBytes(text);
-        var info = await artifacts
-            .PutAsync(instance.SessionId, string.Concat(toolName, "-", instance.Id), bytes, ct)
-            .ConfigureAwait(false);
-        // Never the whole result: the note below describes a real cut, and a preview that covered everything would store a
-        // second copy nobody needs while claiming nothing was left out.
-        var preview = Math.Clamp(budget.PreviewChars, 0, text.Length - 1);
-
-        // Head and tail: the end of a command's output (an error summary, a result line) is as useful as its start.
-        var head = preview - preview / 2;
-        var tail = preview / 2;
-        // Cut on character boundaries - half a surrogate pair arrives at the provider as an escape it cannot decode.
-        if (head > 0 && char.IsLowSurrogate(text[head]))
+        var spilled = new List<ContentBlock>
         {
-            head--;
-        }
-
-        var tailStart = text.Length - tail;
-        if (tail > 0 && char.IsLowSurrogate(text[tailStart]))
-        {
-            tailStart--;
-        }
-
-        if (tailStart < head)
-        {
-            tailStart = head;
-        }
-
-        var lines = SpillNote.LineCount(text);
-        var builder = new StringBuilder(preview + 256);
-        builder.Append(text, 0, head);
-        if (tailStart > head)
-        {
-            builder.Append('\n').Append(HarnessMarkers.Fact("cut")).Append('\n').Append(text, tailStart, text.Length - tailStart);
-        }
-
-        builder.Append("\n\n").Append(SpillNote.Render(
-            info.Id,
-            head,
-            text.Length - tailStart,
-            text.Length,
-            lines,
-            lines > 400 ? -400 : 1));
-        var spilled = new List<ContentBlock> { new TextBlock(builder.ToString()) };
+            new TextBlock(await SpillNote.SpillTextAsync(
+                    instance.SessionId,
+                    string.Concat(toolName, "-", instance.Id),
+                    text,
+                    budget,
+                    artifacts,
+                    ct)
+                .ConfigureAwait(false)),
+        };
         spilled.AddRange(result.Blocks.OfType<ImageBlock>());
         return result with { Blocks = spilled };
     }
@@ -2246,9 +2297,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         IReadOnlyList<string>? toolNames,
         bool canSpawn,
         IReadOnlyList<string> subAgentTools,
-        bool isRoot,
-        bool canMessage,
-        bool userSession)
+        bool isRoot)
     {
         private Selected? selected;
 
@@ -2264,7 +2313,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                 return cached;
             }
 
-            var fresh = new Selected(published.Version, published.Tools.Select(toolNames, canSpawn, subAgentTools, isRoot, canMessage, userSession));
+            var fresh = new Selected(published.Version, published.Tools.Select(toolNames, canSpawn, subAgentTools, isRoot));
             Volatile.Write(ref selected, fresh);
             return fresh;
         }
@@ -2277,16 +2326,9 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         new(
             services.Tools,
             instance.Definition.ToolNames,
-            AgentHost.CanSpawnSubAgent(instance.Depth, instance.IsUserSession, services.Options.MaxSubAgentDepth),
+            AgentHost.CanSpawnSubAgent(instance.Depth, services.Options.MaxSubAgentDepth),
             services.SubAgentToolNames,
-            instance.Depth == 0,
-            // Only the root and the sessions the user drives hold the delivery tool; a model-spawned child never does. A receipt
-            // turn keeps it declared and refuses the call instead (see MessageSessionTool): dropping it from the array would
-            // change the tools block - and with it the whole cached prefix - twice per exchange.
-            instance.Depth == 0 || instance.IsUserSession,
-            // A session that declares its own narrow face keeps exactly that face: the user-session tools ride along with every
-            // session the user drives, and a review chat is the one such session that must not hold them.
-            instance.IsUserSession && instance.Definition.HoldsUserSessionTools);
+            instance.Depth == 0);
 
     private static ToolCallBlock[] ToolCalls(ChatMessage message)
     {

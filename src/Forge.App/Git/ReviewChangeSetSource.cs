@@ -5,10 +5,9 @@ using Forge.Workspace;
 namespace Forge.App.Git;
 
 /// <summary>
-/// Builds the git side of a review request: what changed, in which commits, as the raw unified diff. A request from a root
-/// session or a user-driven session under a root is narrowed to that session's own paths - the same ones its commit would
-/// take - so the gate's fingerprint and the diff the reviewer reads describe one change set instead of the worktree's whole
-/// unrelated state.
+/// Builds the git side of a review request: what changed, in which commits, as the raw unified diff. A request from a main
+/// session is narrowed to that session's own paths - the same ones its commit would take - so the gate's fingerprint and the
+/// diff the reviewer reads describe one change set instead of the worktree's whole unrelated state.
 /// </summary>
 internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSource scopes)
     : IReviewChangeSetSource

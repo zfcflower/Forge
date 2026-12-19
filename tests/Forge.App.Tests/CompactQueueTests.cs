@@ -14,8 +14,8 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// A manual compaction requested while a turn runs joins the tab's pending work instead of failing, merges duplicates,
-/// and runs at the first safe point before queued composer messages.
+/// Manual compaction requested while a turn runs executes between model steps rather than failing or waiting for the turn to
+/// end, and duplicate requests merge into the compaction already in flight.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class CompactQueueTests : IDisposable
@@ -29,7 +29,7 @@ public sealed class CompactQueueTests : IDisposable
     }
 
     [Fact]
-    public Task A_running_turn_queues_and_merges_manual_compaction_before_messages() => SharedUi.RunAsync(async () =>
+    public Task A_running_turn_compacts_between_steps_and_merges_duplicates() => SharedUi.RunAsync(async () =>
     {
         Directory.CreateDirectory(directory);
         var store = TempDirectories.Sessions(directory);
@@ -80,17 +80,12 @@ public sealed class CompactQueueTests : IDisposable
             Assert.True(tab.CompactCommand.CanExecute(null));
             tab.CompactCommand.Execute(null);
 
-            // A duplicate /compact request while one is pending merges into it instead of adding a chip or a notice.
+            // A duplicate /compact while one is in flight merges into it instead of starting another compaction.
             tab.Draft = "  /compact  ";
             Assert.True(tab.QueueCommand.CanExecute(null));
             tab.QueueCommand.Execute(null);
             Assert.Equal(string.Empty, tab.Draft);
             Assert.Single(tab.Queued);
-            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
-            var queuedNotice = CompactionStrings.Queued().Resolve();
-            Assert.Single(
-                tab.Transcript.Rounds.SelectMany(static round => round.Rows).OfType<NoticeViewModel>(),
-                notice => notice.Text == queuedNotice);
 
             provider.ReleaseFirst();
             await twoTurns.Task.WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
@@ -99,7 +94,18 @@ public sealed class CompactQueueTests : IDisposable
             Assert.Empty(tab.Queued);
             var record = Assert.Single(await store.GetCompactionsAsync(root.Id, TestContext.Current.CancellationToken));
             Assert.Equal(CompactionStatus.Completed, record.Status);
+            Assert.Equal(CompactionReason.Manual, record.Reason);
             Assert.Equal("## Objective\n- queued summary", record.Summary);
+            Assert.NotNull(record.InputId);
+
+            // The live compaction row sits inside the turn card that was running when it made room, not in the later turn
+            // card and not as a duplicate standalone row.
+            var cards = tab.Transcript.Rounds.Select(static round => round.Card).OfType<TurnCardViewModel>().ToArray();
+            Assert.Equal(2, cards.Length);
+            var folded = Assert.Single(cards[0].Blocks.OfType<TurnCompactionViewModel>());
+            Assert.Equal("## Objective\n- queued summary", folded.Content.Summary);
+            Assert.Empty(cards[1].Blocks.OfType<TurnCompactionViewModel>());
+            Assert.Empty(tab.Transcript.FlatRows().OfType<CompactionItemViewModel>());
         }
         finally
         {
@@ -111,25 +117,23 @@ public sealed class CompactQueueTests : IDisposable
     });
 
     [Fact]
-    public Task An_agent_session_tab_compacts_its_own_child_not_the_root() => SharedUi.RunAsync(async () =>
+    public Task Each_main_session_tab_compacts_its_own_session_row() => SharedUi.RunAsync(async () =>
     {
         Directory.CreateDirectory(directory);
         var store = TempDirectories.Sessions(directory);
-        var root = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "root"), TestContext.Current.CancellationToken);
-        await store.AppendAsync(root.Id, ChatMessage.User("root question"), null, TestContext.Current.CancellationToken);
-        await store.AppendAsync(root.Id, ChatMessage.Assistant("root answer"), null, TestContext.Current.CancellationToken);
-        var child = await store.CreateAsync(
-            new SessionCreate(directory, "Worker 1")
-            {
-                ParentSessionId = root.Id,
-                AgentKind = "Worker",
-                ChildDriver = AgentSessionKinds.ChildDriverUser,
-            },
-            TestContext.Current.CancellationToken);
-        await store.AppendAsync(child.Id, ChatMessage.User("child question"), null, TestContext.Current.CancellationToken);
-        await store.AppendAsync(child.Id, ChatMessage.Assistant("child answer"), null, TestContext.Current.CancellationToken);
+        var ct = TestContext.Current.CancellationToken;
+        var first = await store.CreateAsync(new SessionCreate(directory, "first"), ct);
+        var second = await store.CreateAsync(new SessionCreate(directory, "second"), ct);
+        foreach (var session in new[] { first, second })
+        {
+            await store.AppendAsync(session.Id, ChatMessage.User("question for " + session.Title), null, ct);
+            await store.AppendAsync(session.Id, ChatMessage.Assistant("answer for " + session.Title), null, ct);
+        }
+
         var provider = new ChildCompactionProvider();
-        var runtime = new SessionRuntime(
+        using var http = new HttpClient();
+        var providers = new ProviderServices(Path.Combine(directory, "settings.json"), directory, http);
+        var firstRuntime = new SessionRuntime(
             new AgentRuntimeServices(
                 ProviderFactory: _ => provider,
                 HostClient: null,
@@ -137,37 +141,50 @@ public sealed class CompactQueueTests : IDisposable
                 Catalog: store,
                 Todos: TempDirectories.Todos(directory),
                 Model: new ModelSettings("test-model")),
-            root);
-        using var http = new HttpClient();
-        var tab = new SessionWorkspaceViewModel(
-            child,
-            runtime,
-            checkpoints: null,
-            store,
-            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http),
-            agentSession: new AgentSessionLaunch(root, Ordinal: 1, IsDraft: false, Forge.Core.Prompts.BuiltInAgents.Worker))
+            first);
+        var secondRuntime = new SessionRuntime(
+            new AgentRuntimeServices(
+                ProviderFactory: _ => provider,
+                HostClient: null,
+                Store: store,
+                Catalog: store,
+                Todos: TempDirectories.Todos(directory),
+                Model: new ModelSettings("test-model")),
+            second);
+        using var firstTab = new SessionWorkspaceViewModel(first, firstRuntime, checkpoints: null, store, providers)
+        {
+            AutoResumeDelay = TimeSpan.FromMinutes(5),
+        };
+        using var secondTab = new SessionWorkspaceViewModel(second, secondRuntime, checkpoints: null, store, providers)
         {
             AutoResumeDelay = TimeSpan.FromMinutes(5),
         };
         try
         {
-            await tab.CompactNowAsync();
+            await firstTab.CompactNowAsync();
+            await secondTab.CompactNowAsync();
 
-            var record = Assert.Single(await store.GetCompactionsAsync(child.Id, TestContext.Current.CancellationToken));
-            Assert.Equal(CompactionStatus.Completed, record.Status);
-            Assert.Equal("## Objective\n- child summary", record.Summary);
-            Assert.Empty(await store.GetCompactionsAsync(root.Id, TestContext.Current.CancellationToken));
+            var firstRecord = Assert.Single(await store.GetCompactionsAsync(first.Id, ct));
+            var secondRecord = Assert.Single(await store.GetCompactionsAsync(second.Id, ct));
+            Assert.Equal(CompactionStatus.Completed, firstRecord.Status);
+            Assert.Equal(CompactionStatus.Completed, secondRecord.Status);
+            Assert.Contains("question for first", provider.Transcripts[0], StringComparison.Ordinal);
+            Assert.Contains("question for second", provider.Transcripts[1], StringComparison.Ordinal);
         }
         finally
         {
-            tab.Dispose();
-            runtime.Dispose();
+            firstTab.Dispose();
+            secondTab.Dispose();
+            firstRuntime.Dispose();
+            secondRuntime.Dispose();
             store.Dispose();
         }
     });
 
     private sealed class ChildCompactionProvider : IChatProvider
     {
+        public List<string> Transcripts { get; } = [];
+
         public string Id => "child-compaction";
 
         public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
@@ -175,13 +192,21 @@ public sealed class CompactQueueTests : IDisposable
             [EnumeratorCancellation] CancellationToken ct)
         {
             await Task.CompletedTask;
-            yield return new TextDelta("## Objective\n- child summary");
+            lock (Transcripts)
+            {
+                Transcripts.Add(string.Join("\n", request.Messages.SelectMany(static message => message.Content)
+                    .OfType<TextBlock>()
+                    .Select(static block => block.Text)));
+            }
+
+            yield return new TextDelta("## Objective\n- summary");
             yield return new MessageCompleted(
-                new ChatMessage(MessageRole.Assistant, [new TextBlock("## Objective\n- child summary")]),
+                new ChatMessage(MessageRole.Assistant, [new TextBlock("## Objective\n- summary")]),
                 TokenUsage.Empty,
                 StopReason.EndTurn);
         }
     }
+
     private sealed class QueuedCompactionProvider : IChatProvider
     {
         private readonly TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);

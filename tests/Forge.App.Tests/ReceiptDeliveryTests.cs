@@ -46,7 +46,7 @@ public sealed class ReceiptDeliveryTests : IDisposable
             var keptRows = 0;
             var delivered = await MainWindowViewModel.DeliverReceiptAsync(
                 tab.SessionId,
-                "「会话回复」子 Agent 的报告",
+                ChatMessage.User("「会话回复」子 Agent 的报告"),
                 fromSessionId: null,
                 find: static _ => null,
                 findOrOpen: _ => Task.FromResult<SessionWorkspaceViewModel?>(tab),
@@ -82,7 +82,7 @@ public sealed class ReceiptDeliveryTests : IDisposable
         try
         {
             var opened = false;
-            var receipt = "「会话回复」子 Agent 的报告";
+            var receipt = ChatMessage.Synthetic("「会话回复」子 Agent 的报告", description: "subagent", source: "subagent");
             var delivered = await MainWindowViewModel.DeliverReceiptAsync(
                 tab.SessionId,
                 receipt,
@@ -91,7 +91,7 @@ public sealed class ReceiptDeliveryTests : IDisposable
                 findOrOpen: static _ => Task.FromResult<SessionWorkspaceViewModel?>(null),
                 delivered: _ => opened = true,
                 // The real fallback the window uses: the row a reopen replays as the receipt it is.
-                keepInStore: () => store.AppendAsync(tab.SessionId, ChatMessage.User(receipt), null, CancellationToken.None));
+                keepInStore: () => store.AppendAsync(tab.SessionId, receipt, null, CancellationToken.None));
 
             // Nothing took it into a view, so the row is the destination - and it is there exactly once.
             Assert.False(delivered);
@@ -104,9 +104,12 @@ public sealed class ReceiptDeliveryTests : IDisposable
             }
 
             var userRows = stored.Where(static message => message.Role == MessageRole.User).ToArray();
-            Assert.Single(userRows);
+            var storedReceipt = Assert.Single(userRows);
+            Assert.Equal(MessageKind.Synthetic, storedReceipt.Kind);
+            Assert.Equal("subagent", storedReceipt.Source);
+            Assert.Equal("subagent", storedReceipt.Description);
             Assert.Contains(
-                userRows[0].Content.OfType<TextBlock>(),
+                storedReceipt.Content.OfType<TextBlock>(),
                 static block => block.Text.Contains("子 Agent 的报告", StringComparison.Ordinal));
         }
         finally
@@ -139,7 +142,7 @@ public sealed class ReceiptDeliveryTests : IDisposable
             var keptRows = 0;
             var delivered = await MainWindowViewModel.DeliverReceiptAsync(
                 tab.SessionId,
-                "「会话回复」子 Agent 的报告",
+                ChatMessage.Synthetic("「会话回复」子 Agent 的报告", description: "subagent", source: "subagent"),
                 fromSessionId: "session-child",
                 find: _ => tab,
                 findOrOpen: _ => Task.FromResult<SessionWorkspaceViewModel?>(tab),
@@ -164,7 +167,10 @@ public sealed class ReceiptDeliveryTests : IDisposable
             lock (provider.Captured)
             {
                 Assert.Equal(2, provider.Captured.Count);
-                Assert.Contains(provider.Captured[1], static message => Speaks(message, "子 Agent 的报告"));
+                var read = Assert.Single(provider.Captured[1], static message => Speaks(message, "子 Agent 的报告"));
+                Assert.Equal(MessageKind.Synthetic, read.Kind);
+                Assert.Equal("subagent", read.Source);
+                Assert.Equal("subagent", read.Description);
             }
 
             Assert.Empty(tab.Queued);

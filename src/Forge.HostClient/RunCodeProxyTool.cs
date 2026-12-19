@@ -18,7 +18,7 @@ internal sealed class RunCodeProxyTool : ITool
     internal const string Name = "run_code";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"code":{"type":"string","description":"C# script body (top-level await/var/return; final expression is result)."},"timeoutSeconds":{"type":"integer","minimum":1,"description":"Wall-clock timeout in whole seconds (clamped to max)."}},"required":["code"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"code":{"type":"string","description":"C# script body (top-level await/var/return; final expression is result)."},"timeoutSeconds":{"type":"integer","minimum":1,"description":"Wall-clock timeout in whole seconds (clamped to max)."},"background":{"type":"boolean","description":"Run the script in the background and return immediately; you will be notified when it finishes. Do not poll for completion."}},"required":["code"],"additionalProperties":false}""";
 
     private readonly ExtensionHostClient client;
     private readonly IToolRegistry registry;
@@ -84,12 +84,35 @@ internal sealed class RunCodeProxyTool : ITool
         ct.ThrowIfCancellationRequested();
 
         var execution = CurrentExecution;
-        if (!TryParseArguments(call.ArgumentsJson, execution, out var code, out var timeout, out var argumentError))
+        if (!TryParseArguments(call.ArgumentsJson, execution, out var code, out var timeout, out var background, out var argumentError))
         {
             return new ToolResult(argumentError, IsError: true);
         }
 
         var declarations = RunCodeToolSurface.Declarations(RunCodeToolSurface.Snapshot(registry.Tools), context);
+        if (background)
+        {
+            if (context.BackgroundJobs is null)
+            {
+                return new ToolResult("Background scripts are not available in this context.", IsError: true);
+            }
+
+            ct.ThrowIfCancellationRequested();
+            var handle = await context.BackgroundJobs.StartAsync(
+                BackgroundJobKinds.CodeMode,
+                "Code Mode script",
+                async token =>
+                {
+                    var jobContext = context with { BackgroundJobs = null, Progress = null, YieldSlot = null };
+                    var completed = await client
+                        .InvokeCodeAsync(registry, execution, code, declarations, timeout, jobContext, token)
+                        .ConfigureAwait(false);
+                    return new BackgroundJobResult(completed.IsError, completed.Text, completed.Footer);
+                }).ConfigureAwait(false);
+            return new ToolResult(
+                $"run_code started in the background (job id: {handle.Id}). You will receive a <background-result kind=\"codemode\" id=\"{handle.Id}\"> when it finishes; do not poll for completion.");
+        }
+
         return await client
             .InvokeCodeAsync(registry, execution, code, declarations, timeout, context, ct)
             .ConfigureAwait(false);
@@ -100,10 +123,12 @@ internal sealed class RunCodeProxyTool : ITool
         CodeExecutionOptions execution,
         out string code,
         out TimeSpan timeout,
+        out bool background,
         out string error)
     {
         code = string.Empty;
         timeout = options.DefaultTimeout;
+        background = false;
         error = string.Empty;
 
         if (string.IsNullOrWhiteSpace(argumentsJson))
@@ -164,6 +189,18 @@ internal sealed class RunCodeProxyTool : ITool
                 }
 
                 timeout = ClampSeconds(seconds);
+            }
+
+            if (root.TryGetProperty("background", out var backgroundElement) &&
+                backgroundElement.ValueKind != JsonValueKind.Null)
+            {
+                if (backgroundElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                {
+                    error = "'background' must be a boolean.";
+                    return false;
+                }
+
+                background = backgroundElement.GetBoolean();
             }
 
             return true;
@@ -309,7 +346,7 @@ internal static class RunCodeDescription
     [
         "run_code", "read_artifact", "session_read", "session_search",
         "ask_user", "todo", "set_title", "skill", "models", "spawn_agent",
-        "subagent", "message_session",
+        "subagent", "message_session", "wait", "cancel",
     ];
 
     public static string Build(RunCodeProxyOptions options, CodeExecutionOptions execution)

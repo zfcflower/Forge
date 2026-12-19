@@ -519,7 +519,7 @@
                   </Button>
                   <Button Classes="icon"
                           Command="{Binding CancelCommand}"
-                          IsVisible="{Binding IsRunning}"
+                          IsVisible="{Binding CanStop}"
                           AutomationProperties.AutomationId="session-stop-turn"
                           AutomationProperties.Name="{Binding [session.stopTurn], Source={x:Static loc:Loc.Instance}}"
                           ToolTip.Tip="{Binding [session.composer.stopHint], Source={x:Static loc:Loc.Instance}}">

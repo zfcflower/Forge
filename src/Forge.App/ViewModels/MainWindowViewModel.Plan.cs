@@ -300,14 +300,6 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
             return ReviewStartResult.Refused("This window shows no session, so there is no step to review.");
         }
 
-        // A session the user opened under another one runs on its root's runtime and its steps live in its own checklist: that
-        // runtime would look the step up in the root's checklist and refuse it. The root's tab is where such a step is reviewed.
-        if (activeSession is { IsAgentSession: true } child && string.Equals(child.SessionId, sessionId, StringComparison.Ordinal))
-        {
-            return ReviewStartResult.Refused(
-                "This is an agent session's plan: its steps are reviewed from its root session's plan, which reads the same worktree.");
-        }
-
         // Archived and deleted sessions have no runtime left to review anything (RuntimeOfAsync answers null for them).
         var runtime = await RuntimeOfAsync(sessionId).ConfigureAwait(true);
         return runtime is null
@@ -324,11 +316,6 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
         if (string.IsNullOrWhiteSpace(sessionId))
         {
             return new StepReviewApproval(false, "This window shows no session, so there is no step to approve.");
-        }
-
-        if (activeSession is { IsAgentSession: true } child && string.Equals(child.SessionId, sessionId, StringComparison.Ordinal))
-        {
-            return new StepReviewApproval(false, "This is an agent session's plan: its steps are approved from its root session's plan.");
         }
 
         var runtime = await RuntimeOfAsync(sessionId).ConfigureAwait(true);

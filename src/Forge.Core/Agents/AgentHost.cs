@@ -248,6 +248,7 @@ public sealed class AgentHost : IDisposable
     private readonly AgentLoop loop;
     private readonly ISessionStore? store;
     private readonly SessionMessenger messenger;
+    private readonly BackgroundJobTracker backgroundJobs;
 
     /// <summary>
     /// The way in for a review a person starts (the review panel's "review this step"): the same reviewer the Reviewer kind
@@ -279,6 +280,9 @@ public sealed class AgentHost : IDisposable
     /// </summary>
     private int rootRunning;
 
+    /// <summary>Serializes the "is the root running" decision, idle store append + history add, and root turn start/end.</summary>
+    private readonly SemaphoreSlim deliveryGate = new(1, 1);
+
     /// <summary>Whether <see cref="Dispose"/> already ran; the exchange makes it idempotent.</summary>
     private int disposed;
 
@@ -286,7 +290,17 @@ public sealed class AgentHost : IDisposable
     {
         ArgumentNullException.ThrowIfNull(options);
         options.Options.Compaction.Validate();
-        this.options = options.Options;
+        backgroundJobs = new BackgroundJobTracker(
+            options.SessionEvents,
+            DeliverBackgroundJobResultAsync,
+            options.Store as IBackgroundJobStore,
+            options.Artifacts,
+            options.Options.Budget);
+        this.options = options.Options with
+        {
+            BackgroundJobFactory = (sessionId, ownerSessionId, agentId) =>
+                backgroundJobs.SinkFor(sessionId, ownerSessionId, agentId),
+        };
         catalog = new AgentCatalog(options.Agents);
         layers = options.Layers;
         composer = options.Composer;
@@ -344,8 +358,7 @@ public sealed class AgentHost : IDisposable
         // every other session event takes - instead of a turn channel that may already be gone.
         scheduler.SessionEvents = options.SessionEvents;
         scheduler.SubAgentCheckpoint = options.SubAgentCheckpoint;
-        scheduler.CanMutateWorkspace = instance => CanMutateWorkspace(instance.Definition, instance.Depth, instance.IsUserSession);
-        scheduler.UserSessionRole = definition => RoleWithDelegation(definition, SubAgentScheduler.UserSessionDepth, isUserSession: true);
+        scheduler.CanMutateWorkspace = instance => CanMutateWorkspace(instance.Definition, instance.Depth);
 
         // One runner behind every way a review starts: the tool a model calls, the starter the window uses to review a step
         // without running a turn, and spawn_agent's reviewer kind. The package, the delta base, the ledger rule and the report
@@ -368,25 +381,23 @@ public sealed class AgentHost : IDisposable
         builtIns.Add(new SpawnAgentTool(scheduler, catalog.All, options.SpawnModels, runner, reviewArguments: agentReview));
         builtIns.Add(new SubAgentControlTool(scheduler.ModelControl));
 
-        // The one channel between a root and the sessions the user drove under it: its dispatch queues and its
-        // receipts. The tool is part of every host's fixed segment (a constant cost in the cached prefix) and answers by
-        // itself for a host whose app seam is missing.
+        // The one channel between the sessions of one workspace: its dispatch queues and its receipts. The tool is part of
+        // every root's fixed segment (a constant cost in the cached prefix) and answers by itself for a host whose app seam
+        // is missing.
         messenger = new SessionMessenger(
             () => Volatile.Read(ref rootSession) is { } root ? new SessionAnchor(root.SessionId, root.WorkingDirectory) : null,
-            scheduler,
-            options.Store,
+            store,
             options.Artifacts,
             options.SessionMessages ?? (static () => null),
-            RunUserChildTurnAsync,
             // A receipt the app can no longer take is kept here: the same route a background child's report falls back to, so a
             // delivery answer is never lost just because the window was closing when it arrived.
             AppendSessionMessageAsync);
         builtIns.Add(new MessageSessionTool(messenger));
+        builtIns.Add(new WaitTool());
+        builtIns.Add(new CancelTool());
         // A spawned child ends after the turn that started it (spawn_agent never waits), so its report comes back as a reply
         // message to the parent's conversation instead of as that turn's tool result (forge-core "后台子 Agent").
         scheduler.BackgroundReports = DeliverBackgroundReportAsync;
-        // A user-driven session's leftovers belong to its tab, but only when a tab exists at all.
-        scheduler.ExternalHandBack = () => messenger.HasEndpoint;
 
         toolSurface = new ToolSurface(builtIns);
         if (options.ToolSegments is { } segments)
@@ -418,18 +429,31 @@ public sealed class AgentHost : IDisposable
             options.SessionWrites,
             options.ModelFallback));
         scheduler.Runner = loop.RunAsync;
-        loop.HasOutstandingBackground = scheduler.HasOutstandingBackground;
+        scheduler.HasOutstandingBackgroundWork = backgroundJobs.HasOutstanding;
+        loop.HasOutstandingBackground = sessionId =>
+            scheduler.HasOutstandingBackground(sessionId) || backgroundJobs.HasOutstanding(sessionId);
         loop.CompactionMetadata = async (sessionId, ct) =>
         {
-            var metadata = await scheduler.CompactionMetadataAsync(sessionId, ct).ConfigureAwait(false);
-            return metadata.Length > 0 ? metadata : null;
+            var subagents = await scheduler.CompactionMetadataAsync(sessionId, ct).ConfigureAwait(false);
+            var background = backgroundJobs.CompactionMetadata(sessionId);
+            if (background is null)
+            {
+                return subagents.Length > 0 ? subagents : null;
+            }
+
+            if (subagents.Length == 0)
+            {
+                return background;
+            }
+
+            return string.Concat(subagents.AsSpan(0, subagents.Length - 1), ",", background.AsSpan(1));
         };
     }
 
     /// <summary>
     /// Releases the primitives this host owns outright: the loop's approval gate and the messenger's stop gate. It stops
-    /// nothing - ending runs is the stop paths' job (<see cref="StopBackgroundChildren"/>, <see cref="StopUserChildren"/>,
-    /// the app's released approval handler) - and both gates hand themselves over only once the last turn that touches
+    /// nothing - ending runs is the stop paths' job (<see cref="StopBackgroundChildren"/>, the app's released approval
+    /// handler) - and both gates hand themselves over only once the last turn that touches
     /// them has unwound, so a run that is still draining sees what a stopped host shows today: approvals are denied,
     /// deliveries keep their token and finish. Idempotent.
     /// </summary>
@@ -444,6 +468,7 @@ public sealed class AgentHost : IDisposable
         // runs, so the gate it shares with the whole tree is closed before the one only its own workers hold.
         loop.Dispose();
         messenger.Dispose();
+        backgroundJobs.Dispose();
     }
 
     /// <summary>
@@ -521,6 +546,9 @@ public sealed class AgentHost : IDisposable
     /// denied by, and the new host's own state (step reviews among it) knows nothing about a run only the old one can finish.
     /// </summary>
     public bool HasLiveSubAgents => scheduler.HasLiveRuns;
+
+    /// <summary>True while a background shell or Code Mode job of this host has not delivered its receipt yet.</summary>
+    public bool HasOutstandingBackgroundJobs => backgroundJobs.HasAnyOutstanding;
 
     public ToolRegistry Tools => toolSurface.Tools;
 
@@ -722,130 +750,107 @@ public sealed class AgentHost : IDisposable
     }
 
     /// <summary>
-    /// Host side of a new agent session: starts a user-driven child session under this host's root session and runs its
-    /// first turn. It uses the same tree <see cref="SpawnChildAsync"/> uses - one run slot from the same pool (queued when
-    /// they are all busy), the same approval handler and cancellation table - but the caller names the agent
-    /// <paramref name="definition"/>, so the app decides the kind and model the user picked, and the session row is written
-    /// with <c>child_driver = "user"</c> and the root session as its parent. The sink receives
-    /// <see cref="AgentSubAgentStarted"/> with the root session as parent, then the child's own events, then exactly one
-    /// <see cref="AgentSubAgentFinished"/> carrying the run's usage and elapsed time. Returns the child's final text.
-    /// <para>The message is the user's first message as built (text plus its attachments), so a first turn carries its
-    /// images like every later one does through <see cref="RunUserChildTurnAsync"/>.</para>
+    /// Reports the background jobs a previous process left running to the resumed root session as restart-cancelled
+    /// receipts, then removes their stored rows. A store failure is logged and leaves the row for the next resume; it must
+    /// not stop the session from opening.
     /// </summary>
-    public Task<SubAgentOutcome> StartUserChildAsync(
-        AgentDefinition definition,
-        ChatMessage message,
-        string? sessionTitle,
-        IAgentEventSink sink,
-        CancellationToken ct,
-        string? turnNote = null)
+    private async Task RecoverBackgroundJobsAsync(AgentInstance root, string sessionId, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(definition);
-        ArgumentNullException.ThrowIfNull(message);
-        ArgumentNullException.ThrowIfNull(sink);
-        var root = Volatile.Read(ref rootSession) ?? throw new InvalidOperationException(
-            "This host has no root session yet: create or resume the root agent before starting a user session under it.");
-        return scheduler.StartUserSessionAsync(definition, message, sessionTitle, root.SessionId, root.WorkingDirectory, sink, ct, turnNote);
-    }
-
-    /// <summary>
-    /// Runs one more turn of a user-driven session as a stream of its events. It is the same run as
-    /// <see cref="RunAsync(AgentInstance, ChatMessage, CancellationToken)"/> - same loop, same slot pool, same approval
-    /// path - plus the user-session lifecycle: the run joins the cancellation table, so <see cref="SubAgentControl"/> stops
-    /// it, and <see cref="AgentSubAgentFinished"/> closes it with this turn's usage and elapsed time. An instance this host
-    /// did not register as a user session is not run at all: the stream carries one <see cref="AgentFailed"/> saying why.
-    /// </summary>
-    public IAsyncEnumerable<AgentEvent> RunUserChildTurnAsync(
-        AgentInstance child,
-        ChatMessage message,
-        CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(child);
-        ArgumentNullException.ThrowIfNull(message);
-        var root = Volatile.Read(ref rootSession);
-        return StreamAsync(
-            child.Id,
-            child.Definition.Model,
-            (sink, token) => scheduler.RunUserTurnAsync(child, message, root?.SessionId, sink, token),
-            ct);
-    }
-
-    /// <summary>
-    /// Rebuilds a stored user-driven session as an instance of this host after a restart: the history comes back the way the
-    /// compactor leaves it (the same <see cref="SessionHistory"/> path <see cref="ResumeRootAsync"/> takes) and the instance
-    /// is registered as user-owned under the <c>session-&lt;n&gt;</c> namespace, so the model's tools still cannot reach it.
-    /// Resuming a session this host already holds returns that instance instead of building a second agent for it.
-    /// </summary>
-    public Task<AgentInstance> ResumeUserChildAsync(
-        string sessionId,
-        string workingDirectory,
-        AgentDefinition definition,
-        CancellationToken ct)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
-        ArgumentNullException.ThrowIfNull(definition);
-        return scheduler.ResumeUserSessionAsync(sessionId, workingDirectory, definition, ct);
-    }
-
-    /// <summary>
-    /// Forgets the user-driven session instance <paramref name="agentId"/> names, so <see cref="ResumeUserChildAsync"/> builds
-    /// that session again from the store instead of handing the held instance back. There is one case for it: the user changed
-    /// the agent or the model of their own agent session, and the change takes effect from the next turn (forge-app "Agent 会话
-    /// 的界面与接线"). The conversation stays - the rebuild loads it from the store - the new prompt prefix makes the
-    /// provider's cache miss once, and a turn already running is untouched: it keeps its instance and its cancellation entry,
-    /// so <see cref="SubAgentControl"/> still stops it. False for an id this host does not hold as a user session.
-    /// </summary>
-    public bool ForgetUserChild(string agentId) => scheduler.ForgetUserSession(agentId);
-
-    /// <summary>
-    /// The instance this host holds for the user-driven session <paramref name="sessionId"/>, running or idle; null when it
-    /// holds none - a session whose tab was closed and whose host was rebuilt since has to be resumed again.
-    /// </summary>
-    public AgentInstance? FindUserChild(string sessionId) =>
-        scheduler.TryGetUserSession(sessionId, out var instance) ? instance : null;
-
-    /// <summary>
-    /// Delivers one message to a session outside a delivery's own turn (forge-core "reply receipt": a receipt that arrived while
-    /// the session was idle lands in the transcript as an unread message). It never runs a turn: an idle session gets the
-    /// message appended to its history - written to the store and to the live instance's context, so the very next turn reads
-    /// it exactly like a message the user typed - and a session that is inside a turn gets it through
-    /// <see cref="AgentInstance.Interject(string)"/>, which the loop delivers at that turn's next tool-batch boundary. The
-    /// running loop owns the history, so nothing is appended behind its back.
-    /// <para>What says a session is inside a turn differs by owner: a user session's instance answers through its gate
-    /// (<see cref="AgentInstance.IsAcquired"/> - not <see cref="AgentInstance.IsRunning"/>, whose control is attached a moment
-    /// after the gate is taken), while the root's instance carries no run control at all, so the host's own counter is the reading
-    /// (the same one <see cref="DeliverBackgroundReportAsync"/> makes). Getting this wrong writes a receipt behind the loop that
-    /// owns the history instead of reaching the model at the next boundary.</para>
-    /// </summary>
-    public async Task AppendSessionMessageAsync(string sessionId, string text, CancellationToken ct = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        ArgumentNullException.ThrowIfNull(text);
-        AgentInstance? instance = null;
-        var running = false;
-        if (Volatile.Read(ref rootSession) is { } anchor && string.Equals(anchor.SessionId, sessionId, StringComparison.Ordinal))
+        if (store is not IBackgroundJobStore jobs)
         {
-            instance = Volatile.Read(ref rootInstance);
-            running = Volatile.Read(ref rootRunning) > 0;
-        }
-        else if (scheduler.TryGetUserSession(sessionId, out var child))
-        {
-            instance = child;
-            running = child.IsAcquired;
-        }
-
-        if (running && instance is not null)
-        {
-            instance.Interject(text);
             return;
         }
 
-        var message = ChatMessage.User(text);
-        var seq = store is null
-            ? 0
-            : await store.AppendAsync(sessionId, message, null, ct).ConfigureAwait(false);
-        instance?.Add(message, seq);
+        IReadOnlyList<BackgroundJobRecord> pending;
+        try
+        {
+            pending = await jobs.ListBackgroundJobsAsync(sessionId, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+        {
+            ForgeLog.Warn("background-job", $"stored background jobs of '{sessionId}' could not be read: {exception.Message}");
+            return;
+        }
+
+        foreach (var record in pending)
+        {
+            ct.ThrowIfCancellationRequested();
+            var message = BackgroundJobTracker.RecoveredReceipt(record);
+            long? seq;
+            try
+            {
+                seq = await jobs.RecoverBackgroundJobAsync(record, message, ct).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+            {
+                ForgeLog.Warn("background-job", $"restart receipt for '{record.Id}' could not be stored: {exception.Message}");
+                continue;
+            }
+
+            if (seq is { } stored)
+            {
+                root.Add(message, stored);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Delivers one message to the session outside a delivery's own turn (forge-core "reply receipt": a receipt that arrived
+    /// while the session was idle lands in the transcript as an unread message). It never runs a turn: an idle session gets
+    /// the message appended to its history - written to the store and to the live instance's context, so the very next turn
+    /// reads it exactly like a message the user typed - and a session that is inside a turn gets it through
+    /// <see cref="AgentInstance.Interject(ChatMessage, string?)"/>, which the loop delivers at that turn's next tool-batch
+    /// boundary while keeping the message's kind, source and label. The running loop owns the history, so nothing is appended
+    /// behind its back.
+    /// </summary>
+    public async Task AppendSessionMessageAsync(string sessionId, ChatMessage message, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentNullException.ThrowIfNull(message);
+        await AppendMessageToSessionAsync(sessionId, message, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Appends one message to a stored session, or injects it into the root's running turn; see <see cref="deliveryGate"/>.</summary>
+    private async Task AppendMessageToSessionAsync(string sessionId, ChatMessage message, CancellationToken ct)
+    {
+        await deliveryGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var root = Volatile.Read(ref rootSession);
+            var instance = root is not null && string.Equals(root.SessionId, sessionId, StringComparison.Ordinal)
+                ? Volatile.Read(ref rootInstance)
+                : null;
+            if (instance is not null && Volatile.Read(ref rootRunning) > 0)
+            {
+                instance.Interject(message);
+                return;
+            }
+
+            var seq = store is null
+                ? 0
+                : await store.AppendAsync(sessionId, message, null, ct).ConfigureAwait(false);
+            instance?.Add(message, seq);
+        }
+        finally
+        {
+            deliveryGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Delivers one completed background tool job's receipt to its owning session. The app's receipt path takes it
+    /// when a view exists; otherwise it lands in the root's memory and the store so the next turn reads it like any
+    /// other user message.
+    /// </summary>
+    private async ValueTask DeliverBackgroundJobResultAsync(string sessionId, ChatMessage message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        if (await messenger.TryDeliverReceiptAsync(sessionId, message, null).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        await AppendMessageToSessionAsync(sessionId, message, CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -857,36 +862,47 @@ public sealed class AgentHost : IDisposable
     internal async ValueTask DeliverBackgroundReportAsync(BackgroundChildReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
+        var running = backgroundJobs.RunningLines(report.ChildSessionId, report.ParentSessionId);
+        if (running.Count > 0)
+        {
+            var outstanding = "Background work still running:\n" + string.Join('\n', running);
+            report = report with
+            {
+                Report = string.IsNullOrWhiteSpace(report.Report) ? outstanding : report.Report + "\n\n" + outstanding,
+            };
+        }
+
         var text = await messenger.BuildBackgroundReportAsync(report).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(text))
         {
             return;
         }
 
+        var message = ChatMessage.Synthetic(text, description: report.Kind, source: "subagent");
         var root = Volatile.Read(ref rootSession);
         var isRoot = string.Equals(report.ParentAgentId, "root", StringComparison.Ordinal)
             || (root is not null && string.Equals(report.ParentSessionId, root.SessionId, StringComparison.Ordinal));
-        var isUserSession = !isRoot && scheduler.TryGetUserSession(report.ParentSessionId, out _);
-        var parent = isRoot
-            ? Volatile.Read(ref rootInstance)
-            : scheduler.TryGetInstance(report.ParentAgentId, out var held) ? held : null;
 
         // A session the app has a view of: its own receipt path is the complete one (boundary delivery, transcript card, unread).
-        if ((isRoot || isUserSession) && await messenger.TryDeliverReceiptAsync(report.ParentSessionId, text, null).ConfigureAwait(false))
+        if (isRoot)
         {
+            if (!await messenger.TryDeliverReceiptAsync(report.ParentSessionId, message, null).ConfigureAwait(false))
+            {
+                await AppendMessageToSessionAsync(report.ParentSessionId, message, CancellationToken.None).ConfigureAwait(false);
+            }
+
             return;
         }
 
-        // A turn is there to take it: delivered at its next tool-batch boundary, exactly like a user's interjection. The root's own
-        // turn is read off this host's counter, because a root instance's IsRunning is always false.
-        if (parent is not null && (isRoot ? Volatile.Read(ref rootRunning) > 0 : parent.IsRunning))
+        var parent = scheduler.TryGetInstance(report.ParentAgentId, out var held) ? held : null;
+        // A turn is there to take it: delivered at its next tool-batch boundary, exactly like a user's interjection.
+        if (parent is not null && parent.IsRunning)
         {
-            parent.Interject(text);
+            parent.Interject(message);
             return;
         }
 
         // Idle, or an instance this host no longer holds: the next turn - and a reopened session - reads it from history.
-        var message = ChatMessage.User(text);
         var seq = store is null
             ? 0
             : await store.AppendAsync(report.ParentSessionId, message, null, CancellationToken.None).ConfigureAwait(false);
@@ -898,8 +914,14 @@ public sealed class AgentHost : IDisposable
     /// what a root's stop means (the whole tree). A background run is not linked to the turn that started it, so this is the walk
     /// that ends it; the host keeps taking background spawns afterwards.
     /// </summary>
-    public int StopBackgroundChildren(string? parentSessionId, string? reason = null) =>
-        scheduler.StopBackgroundRuns(parentSessionId, reason);
+    public int StopBackgroundChildren(string? parentSessionId, string? reason = null)
+    {
+        // The root's stop also cancels queued/in-flight message_session deliveries this host owes, so a stopped session
+        // does not later start a delivery turn whose stop token was never fired.
+        return messenger.CancelPending(reason)
+               + backgroundJobs.Stop(parentSessionId, deliver: true)
+               + scheduler.StopBackgroundRuns(parentSessionId, reason);
+    }
 
     /// <summary>
     /// Stops every background child of this host and refuses new ones: the session's runtime is being torn down, so a run that nobody
@@ -908,21 +930,9 @@ public sealed class AgentHost : IDisposable
     /// the runtime itself owns (the tool router, the approval handlers) is not used by a run that is already stopping, and a report that
     /// arrives after the window is closing is kept by the host itself (the seam refuses it).
     /// </summary>
-    public int CloseBackgroundChildren(string? reason = null) => scheduler.CloseBackgroundRuns(reason);
-
-    /// <summary>
-    /// Stops every run of a user-driven session this host owns - queued or running - drops the messages their mailboxes still
-    /// owe (queued or in flight, each one answered by a stopped receipt), and returns how many runs were stopped. The root
-    /// session's own turn is not touched: the shell stops that one and calls this for the sessions under it when the user
-    /// presses stop on the root.
-    /// </summary>
-    public int StopUserChildren(string? reason = null)
+    public int CloseBackgroundChildren(string? reason = null)
     {
-        var stopped = scheduler.StopUserSessions(reason);
-        // The root's stop takes the undelivered messages with it (forge-core "会话间投递"): a delivery left in a mailbox would
-        // otherwise open its turn later, on a worktree the user has already taken back.
-        messenger.CancelPending(reason);
-        return stopped;
+        return backgroundJobs.Stop(null, deliver: false) + scheduler.CloseBackgroundRuns(reason);
     }
 
     /// <summary>
@@ -961,31 +971,26 @@ public sealed class AgentHost : IDisposable
     public (IReadOnlyList<ITool> BuiltIns, IReadOnlyList<ITool> External) AllTools => (toolSurface.BuiltIns, toolSurface.External);
 
     /// <summary>
-    /// The tool registry one agent of this tree would be sent: its definition's allow-list, the depth it sits at and whether
-    /// the user drives it decide what survives (see <see cref="ToolRegistry.Select"/>). These rules live here only, so a caller
-    /// that has to *describe* an agent's tool surface (the resource window) reads the answer the next request will carry, and
-    /// needs no live instance - a definition and a depth are enough.
+    /// The tool registry one agent of this tree would be sent: its definition's allow-list and the depth it sits at decide
+    /// what survives (see <see cref="ToolRegistry.Select"/>). These rules live here only, so a caller that has to *describe*
+    /// an agent's tool surface (the resource window) reads the answer the next request will carry, and needs no live
+    /// instance - a definition and a depth are enough.
     /// </summary>
-    public ToolRegistry SelectTools(AgentDefinition? definition, int depth, bool isUserSession) =>
+    public ToolRegistry SelectTools(AgentDefinition? definition, int depth) =>
         toolSurface.Tools.Select(
             definition?.ToolNames,
-            CanSpawnSubAgent(depth, isUserSession, options.MaxSubAgentDepth),
+            CanSpawnSubAgent(depth, options.MaxSubAgentDepth),
             SubAgentTools.Names,
-            depth == 0,
-            depth == 0 || isUserSession,
-            // The same rule the loop applies: a kind that declares its own narrow face does not get the user-session tools, so the
-            // inspector and the next request cannot describe two different surfaces.
-            isUserSession && definition?.HoldsUserSessionTools != false);
+            depth == 0);
 
     /// <summary>
     /// Whether an agent at <paramref name="depth"/> may delegate: only a session's own top agent does - the root's (depth 0)
-    /// and the one the user drives (<paramref name="isUserSession"/>, within <paramref name="maxSubAgentDepth"/>). A
-    /// model-spawned child is the bottom of the tree; there are no grandchildren, and it holds no spawn or control tools.
-    /// One place computes this, because the resource window and the request that reaches the model have to agree (see
-    /// <see cref="AgentLoop"/>).
+    /// within <paramref name="maxSubAgentDepth"/>. A model-spawned child is the bottom of the tree; there are no
+    /// grandchildren, and it holds no spawn or control tools. One place computes this, because the resource window and the
+    /// request that reaches the model have to agree (see <see cref="AgentLoop"/>).
     /// </summary>
-    public static bool CanSpawnSubAgent(int depth, bool isUserSession, int maxSubAgentDepth) =>
-        (depth == 0 || isUserSession) && depth < maxSubAgentDepth;
+    public static bool CanSpawnSubAgent(int depth, int maxSubAgentDepth) =>
+        depth == 0 && depth < maxSubAgentDepth;
 
     /// <summary>
     /// <c>prefix_fingerprint</c> of what <paramref name="instance"/>'s next request would send ahead of its messages: its
@@ -995,7 +1000,7 @@ public sealed class AgentHost : IDisposable
     public string PrefixFingerprint(AgentInstance instance)
     {
         ArgumentNullException.ThrowIfNull(instance);
-        var registry = SelectTools(instance.Definition, instance.Depth, instance.IsUserSession);
+        var registry = SelectTools(instance.Definition, instance.Depth);
         return PromptFingerprint.Compute(instance.Prompt.StablePrefix, registry.Definitions);
     }
 
@@ -1005,25 +1010,35 @@ public sealed class AgentHost : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        var root = NewRoot(id, sessionId, workingDirectory, definition);
+        PublishRoot(root);
+        return root;
+    }
+
+    private AgentInstance NewRoot(string id, string sessionId, string workingDirectory, AgentDefinition? definition)
+    {
         var kind = definition ?? new AgentDefinition("Root", "Main coding agent.", string.Empty, options.DefaultModel);
         var directory = Path.GetFullPath(workingDirectory);
-        var root = new AgentInstance(
+        return new AgentInstance(
             id,
             kind,
             sessionId,
             directory,
             0,
-            ComposePrompt(RoleWithDelegation(kind, 0, isUserSession: false)))
+            ComposePrompt(RoleWithDelegation(kind, 0)))
         {
             OwningSession = sessionId,
         };
+    }
+
+    private void PublishRoot(AgentInstance root)
+    {
         // The host now knows its main session: a user-driven child session is started under this one, and the scheduler scopes
         // its reuse pool to the trees this id is the top of.
-        Volatile.Write(ref rootSession, new RootSession(sessionId, directory));
+        Volatile.Write(ref rootSession, new RootSession(root.SessionId, root.WorkingDirectory));
         Volatile.Write(ref rootInstance, root);
-        scheduler.RootSessionId = sessionId;
-        scheduler.RootAgentId = id;
-        return root;
+        scheduler.RootSessionId = root.SessionId;
+        scheduler.RootAgentId = root.Id;
     }
 
     public AgentInstance CreateRoot(string sessionId, string workingDirectory, string kind, string id = "root")
@@ -1036,14 +1051,13 @@ public sealed class AgentHost : IDisposable
     private ComposedPrompt ComposePrompt(string? role) => composer.Compose(new PromptInput(layers, role));
 
     /// <summary>
-    /// Appends <see cref="BuiltInPrompts.Delegation"/> to the role of a root or user-driven session when <c>spawn_agent</c>
-    /// is in its selected tools. Model-spawned sub-agents never receive it: they do not wake on idle receipts and do not own
-    /// commits.
+    /// Appends <see cref="BuiltInPrompts.Delegation"/> to the role of a root when <c>spawn_agent</c> is in its selected
+    /// tools. Model-spawned sub-agents never receive it: they do not wake on idle receipts and do not own commits.
     /// </summary>
-    private string? RoleWithDelegation(AgentDefinition kind, int depth, bool isUserSession)
+    private string? RoleWithDelegation(AgentDefinition kind, int depth)
     {
         var role = kind.Prompt;
-        if ((depth != 0 && !isUserSession) || !SelectTools(kind, depth, isUserSession).TryGet(SpawnAgentTool.Name, out _))
+        if (depth != 0 || !SelectTools(kind, depth).TryGet(SpawnAgentTool.Name, out _))
         {
             return role;
         }
@@ -1053,9 +1067,9 @@ public sealed class AgentHost : IDisposable
             : role + "\n\n" + BuiltInPrompts.Delegation;
     }
 
-    private bool CanMutateWorkspace(AgentDefinition? definition, int depth, bool isUserSession)
+    private bool CanMutateWorkspace(AgentDefinition? definition, int depth)
     {
-        var selected = SelectTools(definition, depth, isUserSession);
+        var selected = SelectTools(definition, depth);
         return HasMutatingTool(selected.Tools) || HasMutatingTool(selected.Scripted);
     }
 
@@ -1084,27 +1098,121 @@ public sealed class AgentHost : IDisposable
         CancellationToken ct,
         AgentDefinition? definition = null)
     {
-        var root = CreateRoot(sessionId, workingDirectory, definition);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+        var root = NewRoot("root", sessionId, workingDirectory, definition);
         if (store is not { } sessionStore)
         {
+            PublishRoot(root);
             return root;
         }
 
-        root.ReplaceHistory(await SessionHistory.LoadAsync(sessionStore, sessionId, ct).ConfigureAwait(false));
+        // Messages may arrive for this session while its history and recovered receipts are being loaded: hold the
+        // delivery gate until the loaded root is published, so no append lands only in the store behind the live history.
+        await deliveryGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            root.ReplaceHistory(
+                await SessionHistory.LoadAsync(sessionStore, sessionId, root.Definition.Model, ct).ConfigureAwait(false));
+            await RecoverBackgroundJobsAsync(root, sessionId, ct).ConfigureAwait(false);
+            PublishRoot(root);
+        }
+        finally
+        {
+            deliveryGate.Release();
+        }
+
         return root;
     }
 
     /// <summary>
     /// Manual compaction of <paramref name="instance"/> (the <c>/compact</c> command): ignores the automatic-compaction
-    /// switch and summarizes everything but the newest kept tail into a checkpoint. The caller must not run a turn of the
-    /// same instance concurrently. Null when nothing could be compacted; <see cref="AgentCompactionStarted"/>,
-    /// <see cref="AgentCompactionDelta"/> and <see cref="AgentCompactionEnded"/> are reported through <paramref name="sink"/>,
-    /// and <see cref="CompactionFailedException"/> is thrown when no usable summary came back.
+    /// switch and summarizes everything but the newest kept tail into a checkpoint. Routes through the idempotent manual
+    /// admission path, so it also merges with a pending compaction and never waits out a running turn on the root gate.
+    /// Null when nothing could be compacted; <see cref="AgentCompactionStarted"/>, <see cref="AgentCompactionDelta"/> and
+    /// <see cref="AgentCompactionEnded"/> are reported through <paramref name="sink"/>, and
+    /// <see cref="CompactionFailedException"/> is thrown when no usable summary came back.
     /// </summary>
-    public Task<CompactionResult?> CompactAsync(AgentInstance instance, IAgentEventSink? sink, CancellationToken ct)
+    public async Task<CompactionResult?> CompactAsync(AgentInstance instance, IAgentEventSink? sink, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(instance);
-        return loop.CompactNowAsync(instance, sink, ct);
+        var request = await loop
+            .RequestManualCompactionAsync(instance, sink ?? NullEventSink.Instance, inputId: null, delivery: "steer", ct)
+            .ConfigureAwait(false);
+        ManualCompactionOutcome outcome;
+        try
+        {
+            outcome = await request.Completion.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Cancellation is honored while the caller waits, except when the durable row already committed: the loop
+            // has applied that checkpoint and the caller receives its outcome instead of losing a committed result.
+            if (!await CompactionCommittedAsync(instance.SessionId, request.Seq).ConfigureAwait(false))
+            {
+                throw;
+            }
+
+            outcome = await request.Completion.ConfigureAwait(false);
+        }
+
+        if (outcome.Status == CompactionStatus.Failed && outcome.ErrorType != "compaction.unavailable")
+        {
+            throw new CompactionFailedException(outcome.Error ?? "Compaction failed", errorType: outcome.ErrorType);
+        }
+
+        return outcome.Result;
+    }
+
+    private async Task<bool> CompactionCommittedAsync(string sessionId, long? seq)
+    {
+        if (store is not { } sessionStore || seq is not { } rowSeq)
+        {
+            return false;
+        }
+
+        try
+        {
+            foreach (var record in await sessionStore.GetCompactionsAsync(sessionId, CancellationToken.None).ConfigureAwait(false))
+            {
+                if (record.Seq == rowSeq)
+                {
+                    return record.Status == CompactionStatus.Completed;
+                }
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("agent.compaction", $"could not check committed row {rowSeq} of session {sessionId}: {exception.Message}");
+        }
+
+        return false;
+    }
+
+    private sealed class NullEventSink : IAgentEventSink
+    {
+        public static readonly NullEventSink Instance = new();
+
+        public void Emit(AgentEvent value)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Admits one manual compaction request idempotently. An existing input id returns its original row, another
+    /// pending compaction for the same session returns that pending item, and an id owned elsewhere is a conflict.
+    /// The request runs between model steps of a running turn, or immediately when the session is idle.
+    /// </summary>
+    public Task<ManualCompactionRequest> RequestCompactionAsync(
+        AgentInstance instance,
+        IAgentEventSink sink,
+        string? inputId = null,
+        string? delivery = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(instance);
+        ArgumentNullException.ThrowIfNull(sink);
+        return loop.RequestManualCompactionAsync(instance, sink, inputId, delivery, ct);
     }
 
     /// <summary>
@@ -1175,7 +1283,15 @@ public sealed class AgentHost : IDisposable
             {
                 if (countsAsRoot)
                 {
-                    Interlocked.Increment(ref rootRunning);
+                    await deliveryGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                    try
+                    {
+                        Interlocked.Increment(ref rootRunning);
+                    }
+                    finally
+                    {
+                        deliveryGate.Release();
+                    }
                 }
 
                 try
@@ -1206,7 +1322,15 @@ public sealed class AgentHost : IDisposable
                 {
                     if (countsAsRoot)
                     {
-                        Interlocked.Decrement(ref rootRunning);
+                        await deliveryGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                        try
+                        {
+                            Interlocked.Decrement(ref rootRunning);
+                        }
+                        finally
+                        {
+                            deliveryGate.Release();
+                        }
                     }
 
                     channel.Writer.TryComplete();

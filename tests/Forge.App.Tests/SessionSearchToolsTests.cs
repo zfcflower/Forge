@@ -77,7 +77,7 @@ public sealed class SessionSearchToolsTests : IDisposable
             new SessionCreate(directory, "child") { ParentSessionId = root.Id },
             CancellationToken.None);
         var nested = await store.CreateAsync(
-            new SessionCreate(subDirectory, "nested") { ParentSessionId = root.Id, ChildDriver = StorageSchema.ChildDriverUser },
+            new SessionCreate(subDirectory, "nested"),
             CancellationToken.None);
         var other = await store.CreateAsync(
             new SessionCreate(subDirectory, "other"),

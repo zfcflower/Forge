@@ -12,12 +12,14 @@ internal static class SessionHistory
     internal static async Task<IReadOnlyList<AgentMessage>> LoadAsync(
         ISessionStore store,
         string sessionId,
+        ModelSettings model,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        var entries = await LoadEntriesAsync(store, sessionId, ct).ConfigureAwait(false);
-        var result = ToHistory(entries);
+        ArgumentNullException.ThrowIfNull(model);
+        var entries = await LoadEntriesAsync(store, sessionId, model, ct).ConfigureAwait(false);
+        var result = SessionProjection.ToHistory(entries, model);
 
         // A crash can leave a leading orphaned tool result or a trailing unanswered tool call. Remove only that broken
         // frame; settled messages stay exactly as stored.
@@ -34,26 +36,6 @@ internal static class SessionHistory
         return result;
     }
 
-    internal static List<AgentMessage> ToHistory(IEnumerable<CompactionEntry> entries)
-    {
-        var result = new List<AgentMessage>();
-        foreach (var entry in entries)
-        {
-            if (entry.IsCompaction)
-            {
-                result.Add(new AgentMessage(
-                    ChatMessage.User(SessionRecentText.Checkpoint(entry.Compaction!, entry.RecentText)),
-                    entry.Seq));
-            }
-            else if (entry.Message is { } message)
-            {
-                result.Add(new AgentMessage(message, entry.Seq));
-            }
-        }
-
-        return result;
-    }
-
     /// <summary>
     /// The session's active context as stored entries: the latest completed compaction row, followed by messages with a
     /// greater sequence. The compaction entry's <see cref="CompactionEntry.RecentText"/> is reconstructed on demand from the
@@ -62,15 +44,18 @@ internal static class SessionHistory
     internal static async Task<IReadOnlyList<CompactionEntry>> LoadEntriesAsync(
         ISessionStore store,
         string sessionId,
+        ModelSettings model,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentNullException.ThrowIfNull(model);
         var compactions = await store.GetCompactionsAsync(sessionId, ct).ConfigureAwait(false);
         CompactionRecord? latest = null;
         for (var index = compactions.Count - 1; index >= 0; index--)
         {
-            if (compactions[index].Status == CompactionStatus.Completed)
+            if (compactions[index].Status == CompactionStatus.Completed
+                && SessionProjection.Replayable(compactions[index], model))
             {
                 latest = compactions[index];
                 break;

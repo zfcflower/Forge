@@ -8,13 +8,6 @@ public sealed record AgentDefinition(
     ModelSettings Model,
     IReadOnlyList<string>? ToolNames = null)
 {
-    /// <summary>
-    /// Whether this kind, run as a session the user drives, also gets the user-session tools (<c>ask_user</c>, <c>todo</c>,
-    /// <c>set_title</c>, <c>git_commit</c>) that ride along with every such session. True for everything the user opens; false for
-    /// the one session whose whole point is a narrow face - a file's review chat changes what a comment reported and finishes no
-    /// steps. The delivery tool is unaffected: it follows the session, not this flag.
-    /// </summary>
-    public bool HoldsUserSessionTools { get; init; } = true;
 }
 
 public abstract record AgentEvent(string AgentId);
@@ -77,8 +70,14 @@ public sealed record AgentToolProgress(string AgentId, ToolCall Call, string Tai
 /// </summary>
 public sealed record AgentInnerToolFinished(string AgentId, ToolCall Call, InnerToolCall Inner) : AgentEvent(AgentId);
 public sealed record AgentApprovalDenied(string AgentId, ToolCall Call) : AgentEvent(AgentId);
-public sealed record AgentCompactionStarted(string AgentId, CompactionReason Reason) : AgentEvent(AgentId);
+public sealed record AgentCompactionStarted(string AgentId, CompactionReason Reason) : AgentEvent(AgentId)
+{
+    /// <summary>The manual request id that opened this compaction, when it came from an idempotent request.</summary>
+    public string? InputId { get; init; }
+}
+
 public sealed record AgentCompactionDelta(string AgentId, string Text) : AgentEvent(AgentId);
+
 public sealed record AgentCompactionEnded(
     string AgentId,
     CompactionReason Reason,
@@ -86,8 +85,32 @@ public sealed record AgentCompactionEnded(
     string? Model = null,
     TokenUsage? Usage = null,
     int TokensBefore = 0,
-    int TokensAfter = 0) : AgentEvent(AgentId);
-public sealed record AgentCompactionFailed(string AgentId, CompactionReason Reason, string Error) : AgentEvent(AgentId);
+    int TokensAfter = 0) : AgentEvent(AgentId)
+{
+    public string? ProviderId { get; init; }
+
+    public string? NativeJson { get; init; }
+
+    public string? MetadataJson { get; init; }
+
+    public string? InputId { get; init; }
+}
+
+public sealed record AgentCompactionFailed(string AgentId, CompactionReason Reason, string Error) : AgentEvent(AgentId)
+{
+    public string? ErrorType { get; init; }
+
+    public string? InputId { get; init; }
+}
+
+/// <summary>A compaction found in the Running state at startup or interruption: settled as interrupted, never hung.</summary>
+public sealed record AgentCompactionInterrupted(string AgentId, CompactionReason Reason, string? InputId = null) : AgentEvent(AgentId);
+
+/// <summary>A background tool job (shell or Code Mode script) started and now outlives its tool call.</summary>
+public sealed record AgentBackgroundJobStarted(string AgentId, string JobId, string Kind, string Description, string SessionId) : AgentEvent(AgentId);
+
+/// <summary>A background tool job settled; its result is delivered separately as a background receipt.</summary>
+public sealed record AgentBackgroundJobFinished(string AgentId, string JobId, string Kind, bool IsError, string Description) : AgentEvent(AgentId);
 /// <summary>Emitted by the parent when it spawns or resumes a child, before the child waits for a run slot.</summary>
 /// <param name="ProviderId">Which connected provider serves the child's model; null means the default one, the same
 /// resolution <c>ModelSettings.ProviderId</c> carries. The App's per-child readings price and match against it.</param>

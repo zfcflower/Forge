@@ -181,7 +181,6 @@ public sealed class AcpAppTests : IDisposable
                 Branch = "feature-c",
                 ProjectId = "p",
                 ParentSessionId = created.Id,
-                ChildDriver = "user",
             },
             ct);
         await store.SaveAsync(new ProviderSession(other.Id, "claude", "agent-2", worktree, "feature-c", null, null, DateTimeOffset.UtcNow), ct);

@@ -27,39 +27,10 @@ public interface ISessionMessageEndpoint
     /// button and its own checkpoint numbering - waiting until that session is free instead of refusing, however long it
     /// stays busy: the wait is woken by the session's own idle signal (every busy source raises it), never by a timer, and it
     /// never expires - the queue ceiling refused at send time, so only the delivery's stop token ends it. Null means the app
-    /// has no live view of that session: for a root Core then has nowhere to run the turn (the root's turns are the app's
-    /// alone), and for a user-driven session Core drives it itself with <see cref="AgentHost.RunUserChildTurnAsync"/>.
-    /// Whatever this returns - an outcome, or null for no view - the caller still owes the initiator a receipt.
+    /// has no live view of that session. Whatever this returns - an outcome, or null for no view - the caller still owes the
+    /// initiator a receipt.
     /// </summary>
     Task<SessionTurnOutcome?> RunSessionTurnAsync(SessionTurnRequest request, CancellationToken ct);
-
-    /// <summary>
-    /// Opens the checkpoint of one turn of a user-driven session before Core drives it
-    /// (<see cref="AgentHost.RunUserChildTurnAsync"/>), and answers the turn number it got, exactly like the session's own
-    /// tab numbers its turns.
-    /// </summary>
-    Task<int> BeginSessionTurnAsync(string sessionId, string workingDirectory, CancellationToken ct);
-
-    /// <summary>
-    /// Closes the checkpoint opened by <see cref="BeginSessionTurnAsync"/>, on success, failure and stop alike, and reports
-    /// how the turn ended: a turn Core drives itself has no other reporter, so this call is the only way its outcome reaches
-    /// <c>turn_metrics</c> - a failure or a stop that never arrives here would leave the row reading as a completed turn.
-    /// </summary>
-    /// <param name="status">How the turn ended. Used only while closing this checkpoint: it decides the status of the turn's
-    /// metrics row (completed, failed or stopped) and never the checkpoint's own write.</param>
-    /// <param name="reason">The failure or stop text the receipt carries; null for a turn that went through. Recorded as the
-    /// row's error, and nothing is made up for a row that has none.</param>
-    /// <param name="lastSeq">The seq of the last message the delivered turn persisted, read off the child instance at the
-    /// source: it is the turn's exact stream position, the one key a replay pairs the row by, and reading it here rather
-    /// than after the fact is what keeps a message that lands meanwhile from taking the position.</param>
-    Task EndSessionTurnAsync(
-        string sessionId,
-        int turn,
-        SessionReplyStatus status,
-        string? reason,
-        string workingDirectory,
-        long lastSeq,
-        CancellationToken ct);
 
     /// <summary>
     /// Hands one receipt to the session that asked for it and answers whether it was kept: true once the receipt is that
@@ -68,10 +39,10 @@ public interface ISessionMessageEndpoint
     /// it itself, so a receipt is never lost by a seam that answered yes and did nothing.
     /// </summary>
     /// <param name="initiatorSessionId">The session the receipt is written to.</param>
-    /// <param name="text">The receipt itself.</param>
+    /// <param name="message">The typed message itself: a user-role synthetic receipt or report, never the person's words.</param>
     /// <param name="fromSessionId">The session whose turn produced it, so the turn that takes it can refuse to deliver straight
     /// back to it; null for a spawned child's report, which is no session's receipt.</param>
-    Task<bool> DeliverReceiptAsync(string initiatorSessionId, string text, string? fromSessionId);
+    Task<bool> DeliverReceiptAsync(string initiatorSessionId, ChatMessage message, string? fromSessionId);
 }
 
 /// <summary>One message handed to a target session.</summary>
@@ -81,12 +52,11 @@ public sealed record SessionTurnRequest(string SessionId, string Message, string
 public sealed record SessionTurnOutcome(string Report, SessionReplyStatus Status, string? Reason);
 
 /// <summary>
-/// The mailbox of one root session's tree (forge-core "会话间投递"): the per-target dispatch queues and
+/// The mailbox of one session's delivery channel (forge-core "会话间投递"): the per-target dispatch queues and
 /// the reply receipts. <c>message_session</c> is pure async - <see cref="SendAsync"/> only enqueues and returns the dispatch
 /// number - and a delivery's receipt is written back to the initiator when the target's turn ended, whatever its outcome.
 /// <para>The tool and the receipt producer live here; running the target's turn is
-/// <see cref="ISessionMessageEndpoint"/>'s for a root (the app starts those) and <see cref="AgentHost.RunUserChildTurnAsync"/>'s
-/// for a user-driven session (Core runs those on the same host, with the app's checkpoint numbering).</para>
+/// <see cref="ISessionMessageEndpoint"/>'s (the app starts those).</para>
 /// </summary>
 public sealed class SessionMessenger : IDisposable
 {
@@ -104,12 +74,10 @@ public sealed class SessionMessenger : IDisposable
     internal const int MaxQueuedDeliveries = 8;
 
     private readonly Func<SessionAnchor?> anchor;
-    private readonly SubAgentScheduler scheduler;
     private readonly ISessionStore? store;
     private readonly IArtifactStore? artifacts;
     private readonly Func<ISessionMessageEndpoint?> endpoint;
-    private readonly Func<AgentInstance, ChatMessage, CancellationToken, IAsyncEnumerable<AgentEvent>> runUserChildTurn;
-    private readonly Func<string, string, CancellationToken, Task> keepReceipt;
+    private readonly Func<string, ChatMessage, CancellationToken, Task> keepReceipt;
     private readonly Dictionary<string, Mailbox> mailboxes = new(StringComparer.Ordinal);
     private readonly Lock gate = new();
     private long dispatchSequence;
@@ -127,24 +95,18 @@ public sealed class SessionMessenger : IDisposable
 
     internal SessionMessenger(
         Func<SessionAnchor?> anchor,
-        SubAgentScheduler scheduler,
         ISessionStore? store,
         IArtifactStore? artifacts,
         Func<ISessionMessageEndpoint?> endpoint,
-        Func<AgentInstance, ChatMessage, CancellationToken, IAsyncEnumerable<AgentEvent>> runUserChildTurn,
-        Func<string, string, CancellationToken, Task> keepReceipt)
+        Func<string, ChatMessage, CancellationToken, Task> keepReceipt)
     {
         ArgumentNullException.ThrowIfNull(anchor);
-        ArgumentNullException.ThrowIfNull(scheduler);
         ArgumentNullException.ThrowIfNull(endpoint);
-        ArgumentNullException.ThrowIfNull(runUserChildTurn);
         ArgumentNullException.ThrowIfNull(keepReceipt);
         this.anchor = anchor;
-        this.scheduler = scheduler;
         this.store = store;
         this.artifacts = artifacts;
         this.endpoint = endpoint;
-        this.runUserChildTurn = runUserChildTurn;
         this.keepReceipt = keepReceipt;
     }
 
@@ -186,7 +148,15 @@ public sealed class SessionMessenger : IDisposable
             }
         }
 
-        previous.Source.Cancel();
+        try
+        {
+            previous.Source.Cancel();
+        }
+        catch (AggregateException exception)
+        {
+            ForgeLog.Warn("message-session", $"a cancellation callback threw while stopping deliveries: {exception.Message}");
+        }
+
         // Retired only after the cancel returned: a worker that leaves while the cancel is still signalling would otherwise
         // hand the source to disposal while this stop is still about to touch it.
         MarkCancelled(previous);
@@ -230,12 +200,11 @@ public sealed class SessionMessenger : IDisposable
     }
 
     /// <summary>
-    /// <c>message_session</c>'s body: resolve the target by name within this root, make sure the target is still there, then
-    /// enqueue. Never waits for the target: the answer says "已投递" (it starts now) or "已排队" (it waits
-    /// behind work the target already has), and in both cases that there is no result yet.
-    /// <para>An active user session takes the message whether or not this process has run a turn for it: the app opens the
-    /// session's own tab and runs it there (<see cref="ISessionMessageEndpoint.RunSessionTurnAsync"/>), and only a host without
-    /// that seam falls back to the instance this scheduler holds - which is why "not loaded" is not a reason to refuse.</para>
+    /// <c>message_session</c>'s body: resolve the target among the other Active main sessions of the same workspace, make sure
+    /// the target is still there, then enqueue. Never waits for the target: the answer says "已投递" (it starts now) or
+    /// "已排队" (it waits behind work the target already has), and in both cases that there is no result yet.
+    /// <para>An active target takes the message whether or not this process has run a turn for it: the app opens the
+    /// session's own tab and runs it there (<see cref="ISessionMessageEndpoint.RunSessionTurnAsync"/>).</para>
     /// </summary>
     public async Task<ToolResult> SendAsync(ToolContext context, string? targetName, string? message, CancellationToken ct)
     {
@@ -258,24 +227,35 @@ public sealed class SessionMessenger : IDisposable
         }
 
         var initiator = context.SessionId;
-        var initiatorIsRoot = string.Equals(initiator, current.SessionId, StringComparison.Ordinal);
-        if (!initiatorIsRoot && !scheduler.TryGetUserSession(initiator, out _))
+        if (!string.Equals(initiator, current.SessionId, StringComparison.Ordinal))
         {
-            return Error("Only the root session and the agent sessions the user opened under it can deliver messages.");
+            return Error("Only the session's own root agent can deliver messages.");
         }
 
-        var root = await ReadSessionAsync(current.SessionId, ct).ConfigureAwait(false);
+        SessionInfo? root;
+        if (store is not null)
+        {
+            try
+            {
+                root = await store.GetSessionAsync(current.SessionId, ct).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
+            {
+                return Error($"The session could not be read, so it cannot deliver messages: {exception.Message}");
+            }
+        }
+        else
+        {
+            root = null;
+        }
+
         if (root is { Status: not SessionStatus.Active })
         {
-            return Error("The root session is no longer active, so its sessions cannot deliver to each other.");
+            return Error("The session is no longer active, so it cannot deliver messages.");
         }
 
-        // The name the target's own card shows as the sender: the root's row is already here, a user session's is one read more.
-        var initiatorName = initiatorIsRoot
-            ? NameOf(root, initiator)
-            : NameOf(await ReadSessionAsync(initiator, ct).ConfigureAwait(false), initiator);
-
-        var resolved = await ResolveAsync(current.SessionId, initiatorIsRoot, initiator, targetName.Trim(), ct).ConfigureAwait(false);
+        var initiatorName = NameOf(root, initiator);
+        var resolved = await ResolveAsync(current.SessionId, root?.WorkspacePath ?? string.Empty, targetName.Trim(), ct).ConfigureAwait(false);
         if (resolved.Error is { } problem)
         {
             return Error(problem);
@@ -284,29 +264,14 @@ public sealed class SessionMessenger : IDisposable
         var target = resolved.Target!;
 
         // A receipt this turn already took off its inbox is answered here: delivering straight back to that session is what
-        // lets two sessions ping-pong with nobody reading in between (forge-core-sessions "回程回执"). Only that target is
-        // refused - the fan-out to the other sessions of the batch stays available.
+        // lets two sessions ping-pong with nobody reading in between. Only that target is refused - the fan-out to the other
+        // sessions of the batch stays available.
         if (context.AnsweredSessionIds?.Contains(target.SessionId) == true)
         {
             return Error(
                 $"This turn already took '{target.Name}'s receipt, so it cannot deliver back to that session: answer it here "
                 + "instead of sending it on.");
         }
-
-        if (!target.IsRoot)
-        {
-            var child = await ReadSessionAsync(target.SessionId, ct).ConfigureAwait(false);
-            if (child is { Status: not SessionStatus.Active })
-            {
-                return Error($"The session '{target.Name}' is no longer active, so it cannot take a message.");
-            }
-
-            if (child is null)
-            {
-                return Error($"The session '{target.Name}' no longer exists, so it cannot take a message.");
-            }
-        }
-
         var endpointNow = endpoint();
         if (endpointNow is null)
         {
@@ -316,7 +281,7 @@ public sealed class SessionMessenger : IDisposable
         // Read the busy state before taking the gate, never inside it: IsBusy marshals to the UI thread (the app's
         // implementation does) and the UI thread itself takes that same gate when the user presses stop, so a call made
         // under the lock would wedge the tool thread against the stop button. It only decides the wording below.
-        var targetBusy = target.IsRoot ? endpointNow.IsBusy(target.SessionId) : IsUserSessionRunning(target.SessionId);
+        var targetBusy = endpointNow.IsBusy(target.SessionId);
         var id = Interlocked.Increment(ref dispatchSequence);
         var delivery = new PendingDelivery(
             id,
@@ -362,56 +327,54 @@ public sealed class SessionMessenger : IDisposable
                 : string.Format(CultureInfo.InvariantCulture, "已投递 #{0}（未完成，你现在没有结果）", id));
     }
 
-    /// <summary>Resolves a target name to the session it names within <paramref name="rootSessionId"/>; errors are model text.</summary>
+    /// <summary>Resolves a target name to another active main session of the same workspace; errors are model text.</summary>
     private async Task<Resolved> ResolveAsync(
         string rootSessionId,
-        bool initiatorIsRoot,
-        string initiatorSessionId,
+        string workspacePath,
         string name,
         CancellationToken ct)
     {
-        if (!initiatorIsRoot)
-        {
-            // A user-driven session talks back to its own root, and to nothing else.
-            var root = await ReadSessionAsync(rootSessionId, ct).ConfigureAwait(false);
-            var rootName = NameOf(root, rootSessionId);
-            return string.Equals(name, rootName, StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(name, rootSessionId, StringComparison.Ordinal)
-                ? new Resolved(new Target(rootSessionId, rootName, IsRoot: true), null)
-                : new Resolved(null, $"This session can only deliver to its root session '{rootName}', not to '{name}'.");
-        }
-
         var catalog = SessionCatalogs.From(store);
         if (catalog is null || store is null)
         {
-            return new Resolved(null, "This session's store cannot list child sessions, so no target can be resolved.");
+            return new Resolved(null, "This session's store cannot list sessions, so no target can be resolved.");
         }
 
-        var children = await catalog.QueryAsync(new SessionQuery { ParentSessionId = rootSessionId }, ct).ConfigureAwait(false);
+        var sessions = await catalog
+            .QueryAsync(
+                new SessionQuery
+                {
+                    ParentSessionId = string.Empty,
+                    WorkspacePath = string.IsNullOrWhiteSpace(workspacePath) ? null : workspacePath,
+                },
+                ct)
+            .ConfigureAwait(false);
         List<Target> matches = [];
         var invalidated = false;
-        foreach (var child in children)
+        foreach (var session in sessions)
         {
-            if (!string.Equals(child.ChildDriver, StorageSchema.ChildDriverUser, StringComparison.Ordinal))
+            if (session.ParentSessionId is not null
+                || string.Equals(session.Id, rootSessionId, StringComparison.Ordinal)
+                || !OccupancyKey.Same(session.WorkspacePath, workspacePath))
             {
                 continue;
             }
 
-            var childName = NameOf(child, child.Id);
-            if (!string.Equals(childName, name, StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(child.Id, name, StringComparison.Ordinal))
+            var sessionName = NameOf(session, session.Id);
+            if (!string.Equals(sessionName, name, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(session.Id, name, StringComparison.Ordinal))
             {
                 continue;
             }
 
-            if (child.Status != SessionStatus.Active)
+            if (session.Status != SessionStatus.Active)
             {
                 // The target was archived or closed: that name is not answered for by a dead session.
                 invalidated = true;
                 continue;
             }
 
-            matches.Add(new Target(child.Id, childName, IsRoot: false));
+            matches.Add(new Target(session.Id, sessionName));
         }
 
         return matches.Count switch
@@ -419,29 +382,11 @@ public sealed class SessionMessenger : IDisposable
             1 => new Resolved(matches[0], null),
             0 => invalidated
                 ? new Resolved(null, $"The session '{name}' is no longer active, so it cannot take a message.")
-                : new Resolved(null, $"There is no agent session named '{name}' under this root session."),
+                : new Resolved(null, $"There is no other active session named '{name}' in this workspace."),
             _ => new Resolved(
                 null,
-                $"More than one agent session is named '{name}' under this root session, so the target is ambiguous; the user has to rename one of them."),
+                $"More than one session is named '{name}' in this workspace, so the target is ambiguous; the user has to rename one of them."),
         };
-    }
-
-    private async Task<SessionInfo?> ReadSessionAsync(string sessionId, CancellationToken ct)
-    {
-        if (store is null)
-        {
-            return null;
-        }
-
-        try
-        {
-            return await store.GetSessionAsync(sessionId, ct).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            // A store that cannot answer is treated like a session that is not there: the caller says so and refuses the delivery.
-            return null;
-        }
     }
 
     private static string NameOf(SessionInfo? session, string fallback) =>
@@ -492,7 +437,7 @@ public sealed class SessionMessenger : IDisposable
         public PendingDelivery? Current { get; set; }
     }
 
-    private sealed record Target(string SessionId, string Name, bool IsRoot);
+    private sealed record Target(string SessionId, string Name);
 
     private sealed record Resolved(Target? Target, string? Error);
 
@@ -576,70 +521,106 @@ public sealed class SessionMessenger : IDisposable
         source?.Dispose();
     }
 
-    /// <summary>Whether a user-driven session is inside a turn right now - its gate taken - or held by this host at all. False when
-    /// this host does not hold it.</summary>
-    private bool IsUserSessionRunning(string sessionId) =>
-        scheduler.TryGetUserSession(sessionId, out var child) && child.IsAcquired;
-
     /// <summary>Takes deliveries one at a time until the queue is empty, then releases the mailbox and drops it: a target that is
     /// idle again holds no state here, so a long-lived host does not accumulate one empty <see cref="Mailbox"/> per target it
     /// ever delivered to.</summary>
     private async Task DrainAsync(string targetSessionId, Mailbox box)
     {
-        while (true)
+        try
         {
-            PendingDelivery delivery;
-            CancellationToken stop;
-            StopGate held;
-            lock (gate)
+            while (true)
             {
-                if (box.Queue.Count == 0)
-                {
-                    box.Running = false;
-                    box.Draining = false;
-                    if (mailboxes.TryGetValue(targetSessionId, out var current) && ReferenceEquals(current, box))
-                    {
-                        mailboxes.Remove(targetSessionId);
-                    }
-
-                    return;
-                }
-
-                delivery = box.Queue.Dequeue();
-                box.Current = delivery;
-                held = stopGate;
-                held.Users++;
-                stop = held.Source.Token;
-            }
-
-            try
-            {
-                await DeliverAsync(delivery, stop).ConfigureAwait(false);
-            }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
-            {
-                // A delivery that blew up still owes the initiator a receipt: the catch above only covers the turn itself,
-                // so a broken seam ends in the same place as a failed turn instead of a silent hole. Recording the outcome
-                // first keeps a stop that arrives in this moment from taking the answer away from the worker.
-                var failed = new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, exception.Message);
-                MarkEnded(delivery, failed);
-                await AnswerAsync(delivery, Receipt(delivery, failed)).ConfigureAwait(false);
-            }
-            finally
-            {
+                PendingDelivery delivery;
+                CancellationToken stop;
+                StopGate held;
                 lock (gate)
                 {
-                    if (ReferenceEquals(box.Current, delivery))
+                    if (box.Queue.Count == 0)
                     {
-                        box.Current = null;
+                        box.Running = false;
+                        box.Draining = false;
+                        if (mailboxes.TryGetValue(targetSessionId, out var current) && ReferenceEquals(current, box))
+                        {
+                            mailboxes.Remove(targetSessionId);
+                        }
+
+                        return;
                     }
 
-                    // The delivery is done with the token, so this worker no longer counts against its generation: a
-                    // retired gate can now be handed to disposal, by this worker or by the party that retired it.
-                    held.Users--;
+                    delivery = box.Queue.Dequeue();
+                    box.Current = delivery;
+                    held = stopGate;
+                    held.Users++;
+                    stop = held.Source.Token;
                 }
 
-                Retire(held);
+                try
+                {
+                    await DeliverAsync(delivery, stop).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    // A delivery that blew up still owes the initiator a receipt: the catch above only covers the turn itself,
+                    // so a broken seam ends in the same place as a failed turn instead of a silent hole. Recording the outcome
+                    // first keeps a stop that arrives in this moment from taking the answer away from the worker.
+                    var failed = new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, exception.Message);
+                    MarkEnded(delivery, failed);
+                    try
+                    {
+                        await AnswerAsync(delivery, Receipt(delivery, failed)).ConfigureAwait(false);
+                    }
+                    catch (Exception answerException) when (answerException is not OutOfMemoryException)
+                    {
+                        ForgeLog.Error(
+                            "message-session",
+                            $"message_session: failed delivery #{delivery.DispatchId} could not be answered: {answerException.Message}\n{Receipt(delivery, failed)}",
+                            answerException);
+                    }
+                }
+                finally
+                {
+                    lock (gate)
+                    {
+                        if (ReferenceEquals(box.Current, delivery))
+                        {
+                            box.Current = null;
+                        }
+
+                        // The delivery is done with the token, so this worker no longer counts against its generation: a
+                        // retired gate can now be handed to disposal, by this worker or by the party that retired it.
+                        held.Users--;
+                    }
+
+                    Retire(held);
+                }
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // An unexpected fault must not leave Draining set forever: release the mailbox and give any queued delivery a
+            // fresh worker instead of stranding every later send behind a dead drain task.
+            var restart = false;
+            lock (gate)
+            {
+                box.Running = false;
+                box.Draining = false;
+                box.Current = null;
+                if (box.Queue.Count > 0 && !disposed)
+                {
+                    box.Running = true;
+                    box.Draining = true;
+                    restart = true;
+                }
+                else if (mailboxes.TryGetValue(targetSessionId, out var current) && ReferenceEquals(current, box))
+                {
+                    mailboxes.Remove(targetSessionId);
+                }
+            }
+
+            ForgeLog.Error("message-session", $"message_session: drain of '{targetSessionId}' failed", exception);
+            if (restart)
+            {
+                _ = Task.Run(() => DrainAsync(targetSessionId, box), CancellationToken.None);
             }
         }
     }
@@ -676,10 +657,8 @@ public sealed class SessionMessenger : IDisposable
     }
 
     /// <summary>
-    /// Runs the target's turn. A session the app has a live view for runs there - the transcript shows it, its stop button
-    /// reaches it and its own numbering owns the checkpoint. A user-driven session without a view is driven here, on the one
-    /// host that holds it (<see cref="AgentHost.RunUserChildTurnAsync"/>), with the app's checkpoint numbering around it. A
-    /// root without a view cannot run at all: Core never starts a root's turn.
+    /// Runs the target's turn through the app's live view. A session the app cannot open or run has nowhere to execute,
+    /// so the delivery fails with a clear reason instead of inventing a turn.
     /// </summary>
     private async Task<SessionTurnOutcome> RunTurnAsync(PendingDelivery delivery, CancellationToken stop)
     {
@@ -690,7 +669,6 @@ public sealed class SessionMessenger : IDisposable
         }
 
         var request = new SessionTurnRequest(delivery.TargetSessionId, delivery.Message, delivery.InitiatorSessionId, delivery.InitiatorName);
-        var isRoot = string.Equals(delivery.TargetSessionId, anchor()?.SessionId, StringComparison.Ordinal);
         try
         {
             if (await seam.RunSessionTurnAsync(request, stop).ConfigureAwait(false) is { } throughTheView)
@@ -700,8 +678,8 @@ public sealed class SessionMessenger : IDisposable
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
-            // The root's sessions were stopped while the delivery waited for the target: the receipt says so instead of
-            // reporting the cancellation as a failure of the turn.
+            // The session was stopped while the delivery waited for the target: the receipt says so instead of reporting the
+            // cancellation as a failure of the turn.
             return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Stopped, StoppedReason);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -709,159 +687,20 @@ public sealed class SessionMessenger : IDisposable
             return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, exception.Message);
         }
 
-        // No view: the two endings that look alike from here are not the same. A target whose row left Active is closed, and
-        // the initiator reads that; a target that is still Active but has nowhere to run in this host is a failure of this
-        // host and says so. The stored row decides, never the app's views.
-        if (await ClosedAsync(delivery.TargetSessionId, isRoot).ConfigureAwait(false) is { } closed)
+        if (await ClosedAsync(delivery.TargetSessionId).ConfigureAwait(false) is { } closed)
         {
             return closed;
         }
 
-        if (isRoot)
-        {
-            // The root's turns are the app's to start: without its view there is nowhere to run one, and starting one here
-            // is exactly the unattended loop this feature must not have.
-            return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, "the root session has no open view");
-        }
-
-        if (!scheduler.TryGetUserSession(delivery.TargetSessionId, out var child))
-        {
-            return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, "the session has no runnable instance");
-        }
-
-        if (!await WaitUntilIdleAsync(child, stop).ConfigureAwait(false))
-        {
-            // False only for the root's stop: the wait itself never gives up - the queue ceiling refused at send time instead.
-            return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Stopped, StoppedReason);
-        }
-
-        if (await RefuseInactiveAsync(child).ConfigureAwait(false) is { } refused)
-        {
-            return refused;
-        }
-
-        var turn = 0;
-        try
-        {
-            turn = await seam.BeginSessionTurnAsync(child.SessionId, child.WorkingDirectory, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            ForgeLog.Warn("message-session", $"message_session: checkpoint of '{child.SessionId}' not opened: {exception.Message}");
-        }
-
-        child.BeginRunText();
-
-        AgentSubAgentFinished? finished = null;
-        try
-        {
-            await foreach (var value in runUserChildTurn(child, ChatMessage.User(delivery.Message), stop)
-                               .ConfigureAwait(false))
-            {
-                if (value is AgentSubAgentFinished ended)
-                {
-                    finished = ended;
-                }
-            }
-        }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested)
-        {
-            // The root's stop reached this turn: the checkpoint still closes, and the delivery ends as stopped rather than
-            // as a failure of the session's work.
-            if (turn > 0)
-            {
-                await EndTurnAsync(seam, child, turn, SessionReplyStatus.Stopped, StoppedReason).ConfigureAwait(false);
-            }
-
-            return new SessionTurnOutcome(child.RunText, SessionReplyStatus.Stopped, StoppedReason);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            finished ??= null;
-            ForgeLog.Warn("message-session", $"message_session: the turn of '{child.SessionId}' failed: {exception.Message}");
-            if (turn > 0)
-            {
-                await EndTurnAsync(seam, child, turn, SessionReplyStatus.Failed, exception.Message).ConfigureAwait(false);
-            }
-
-            return new SessionTurnOutcome(child.RunText, SessionReplyStatus.Failed, exception.Message);
-        }
-
-        // The outcome is read before the checkpoint closes, because closing it is also what writes the turn's metrics row:
-        // a run that ended failed or stopped must not be recorded as a completed turn.
-        var (status, reason) = finished switch
-        {
-            { Status: SubAgentStatus.Completed } => (SessionReplyStatus.Completed, (string?)null),
-            { Status: SubAgentStatus.Stopped } => (SessionReplyStatus.Stopped, finished.Error),
-            { Status: SubAgentStatus.Failed } => (SessionReplyStatus.Failed, finished.Error),
-            // A run that emitted no terminal event still ended: without one there is no failure to report, and reporting a
-            // failure would be a guess. The report is the instance's last committed answer.
-            _ => (SessionReplyStatus.Completed, (string?)null),
-        };
-
-        if (turn > 0)
-        {
-            await EndTurnAsync(seam, child, turn, status, reason).ConfigureAwait(false);
-        }
-
-        return new SessionTurnOutcome(child.RunText, status, reason);
+        return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, "the session has no open view");
     }
-
-    /// <summary>
-    /// Closes the turn's checkpoint with the outcome the run actually reached: the App writes the turn's metrics row while it
-    /// closes the checkpoint, so passing the status here is what keeps a failed or stopped delivery from being recorded as a
-    /// completed turn. A checkpoint that cannot be closed is never a reason to report a different outcome.
-    /// </summary>
-    private static async Task EndTurnAsync(
-        ISessionMessageEndpoint seam,
-        AgentInstance child,
-        int turn,
-        SessionReplyStatus status,
-        string? reason)
-    {
-        try
-        {
-            await seam.EndSessionTurnAsync(
-                child.SessionId,
-                turn,
-                status,
-                reason,
-                child.WorkingDirectory,
-                child.LastPersistedSeq,
-                CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            ForgeLog.Warn("message-session", $"message_session: checkpoint {turn} of '{child.SessionId}' not closed: {exception.Message}");
-        }
-    }
-
-    /// <summary>
-    /// The gate a delivery Core drives itself passes right before it starts the turn (forge-core "回合前校验", the rule the
-    /// root's own turn already follows): the mailbox waited for the target, so the sessions are read again - the user can take
-    /// the root over or archive it, and the target can be closed, while the delivery sits in the queue. A session that left
-    /// <see cref="SessionStatus.Active"/> means no turn at all, and the delivery ends as <see cref="ClosedAsync"/> says.
-    /// </summary>
-    /// <returns>The refused outcome when the turn must not start, null when it may.</returns>
-    private async Task<SessionTurnOutcome?> RefuseInactiveAsync(AgentInstance child)
-    {
-        var rootId = anchor()?.SessionId;
-        if (rootId is not null && await ClosedAsync(rootId, isRoot: true).ConfigureAwait(false) is { } rootClosed)
-        {
-            return rootClosed;
-        }
-
-        return await ClosedAsync(child.SessionId, string.Equals(child.SessionId, rootId, StringComparison.Ordinal))
-            .ConfigureAwait(false);
-    }
-
     /// <summary>
     /// The one definition of "the other session is closed": its stored row left <see cref="SessionStatus.Active"/> (archived,
     /// deleted) or is not there at all. The app's views and this host's instances never enter it - a session whose tab is closed
     /// but whose row is still Active can still take the delivery - so only the store answers. Null while the session is Active,
     /// which leaves the reason to the caller: a host that cannot run an active session is a failure, never "closed".
     /// </summary>
-    private async Task<SessionTurnOutcome?> ClosedAsync(string sessionId, bool isRoot)
+    private async Task<SessionTurnOutcome?> ClosedAsync(string sessionId)
     {
         if (store is null)
         {
@@ -869,14 +708,22 @@ public sealed class SessionMessenger : IDisposable
             return null;
         }
 
-        return await ReadSessionAsync(sessionId, CancellationToken.None).ConfigureAwait(false) is { Status: SessionStatus.Active }
-            ? null
-            : new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, ClosedReason(isRoot));
+        try
+        {
+            return await store.GetSessionAsync(sessionId, CancellationToken.None).ConfigureAwait(false) is { Status: SessionStatus.Active }
+                ? null
+                : new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, ClosedReason());
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Unreadable is not closed: report the failure instead of claiming the session was archived or missing.
+            ForgeLog.Warn("message-session", $"message_session: the target '{sessionId}' could not be read: {exception.Message}");
+            return new SessionTurnOutcome(string.Empty, SessionReplyStatus.Failed, $"The target session could not be read: {exception.Message}");
+        }
     }
 
     /// <summary>The receipt's reason for a session that is closed - the wire text of "已关", one definition for both directions.</summary>
-    internal static string ClosedReason(bool isRoot) =>
-        isRoot ? "会话已归档或不存在（根会话）" : "会话已归档或不存在（目标会话）";
+    internal static string ClosedReason() => "会话已归档或不存在（目标会话）";
 
     /// <summary>
     /// Reads the sender's row again at the moment the delivery's turn comes up: the mailbox may have held the message for as
@@ -917,33 +764,6 @@ public sealed class SessionMessenger : IDisposable
 
         /// <summary>The store could not answer. Not gone: the turn is skipped but the failure receipt is still written.</summary>
         Unreadable,
-    }
-
-    /// <summary>
-    /// Waits until the instance holds no run: a session the user is driving keeps its turn, and the delivery starts right
-    /// after it instead of failing ("目标忙则排队"). Bounded only by the root's stop: a target that stays busy for as long
-    /// as it needs is a target this delivery simply waits behind - the queue ceiling (<see cref="MaxQueuedDeliveries"/>) is the
-    /// one bound and it refused at send time. The wait is woken by the end of that run (<see cref="AgentInstance.Idle"/>),
-    /// never by a timer.
-    /// </summary>
-    /// <returns>Whether the target went idle; false when the root was stopped while the delivery waited.</returns>
-    private static async Task<bool> WaitUntilIdleAsync(AgentInstance child, CancellationToken stop)
-    {
-        // The gate the instance holds, not the run control attached a moment later: a run between the two would be missed and
-        // the delivery would drive a second one over it.
-        while (child.IsAcquired)
-        {
-            try
-            {
-                await child.Idle.WaitAsync(stop).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (stop.IsCancellationRequested)
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     private async Task<string> BuildReceiptAsync(PendingDelivery delivery, SessionTurnOutcome outcome)
@@ -988,7 +808,7 @@ public sealed class SessionMessenger : IDisposable
     /// next task, or storing it when no tab can take it. False when no endpoint is installed (a script, a test), when the seam
     /// answered that it kept nothing (a window closing, a write that failed), or when it threw - the caller keeps it then.
     /// </summary>
-    internal async Task<bool> TryDeliverReceiptAsync(string sessionId, string text, string? fromSessionId)
+    internal async Task<bool> TryDeliverReceiptAsync(string sessionId, ChatMessage message, string? fromSessionId)
     {
         if (endpoint() is not { } seam)
         {
@@ -997,7 +817,7 @@ public sealed class SessionMessenger : IDisposable
 
         try
         {
-            return await seam.DeliverReceiptAsync(sessionId, text, fromSessionId).ConfigureAwait(false);
+            return await seam.DeliverReceiptAsync(sessionId, message, fromSessionId).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -1022,21 +842,16 @@ public sealed class SessionMessenger : IDisposable
     /// <summary>The receipt of one background child, with the report stored as an artifact when the caps would have cut it.</summary>
     private async Task<string> BuildBackgroundReportTextAsync(BackgroundChildReport report)
     {
-        var agentId = report.AgentId;
         var reportText = report.Report ?? string.Empty;
-        // The receipt's 报告 line carries the child's report as it stands. The receipt's shape - header, report -
-        // is the harness's own and does not depend on what the child wrote.
         var line = reportText;
         try
         {
             return SessionReplies.BuildChildReport(
+                report.ChildSessionId,
                 report.Kind,
-                agentId,
                 report.Status,
                 report.Reason,
-                report.PromptSeq,
-                line,
-                reusable: report.Reusable);
+                line);
         }
         catch (ArgumentException)
         {
@@ -1044,14 +859,12 @@ public sealed class SessionMessenger : IDisposable
             // the receipt is cut instead - an incomplete receipt still beats a report nobody ever sees.
             var artifactId = await StoreChildReportAsync(report).ConfigureAwait(false);
             return SessionReplies.BuildChildReport(
+                report.ChildSessionId,
                 report.Kind,
-                agentId,
                 report.Status,
                 report.Reason,
-                report.PromptSeq,
                 artifactId is { Length: > 0 } ? line : SessionReplies.Cut(line),
-                artifactId,
-                reusable: report.Reusable);
+                artifactId);
         }
     }
 
@@ -1133,14 +946,21 @@ public sealed class SessionMessenger : IDisposable
             delivery.Replied = true;
         }
 
-        if (await TryDeliverReceiptAsync(delivery.InitiatorSessionId, receipt, delivery.TargetSessionId).ConfigureAwait(false))
+        if (await TryDeliverReceiptAsync(
+                delivery.InitiatorSessionId,
+                ChatMessage.Synthetic(receipt, description: "session-reply", source: "session"),
+                delivery.TargetSessionId).ConfigureAwait(false))
         {
             return;
         }
 
         try
         {
-            await keepReceipt(delivery.InitiatorSessionId, receipt, CancellationToken.None).ConfigureAwait(false);
+            await keepReceipt(
+                    delivery.InitiatorSessionId,
+                    ChatMessage.Synthetic(receipt, description: "session-reply", source: "session"),
+                    CancellationToken.None)
+                .ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -1155,30 +975,39 @@ public sealed class SessionMessenger : IDisposable
     }
 
     /// <summary>The receipt for a delivery whose turn could not even be reported; shares the shape of a real one.</summary>
-    private static string Receipt(PendingDelivery delivery, SessionTurnOutcome outcome) =>
-        SessionReplies.Build(
+    private static string Receipt(PendingDelivery delivery, SessionTurnOutcome outcome)
+    {
+        var report = outcome.Report ?? string.Empty;
+        if (report.Length > 0
+            && (report.Length > SessionReplies.ReportCharLimit || report.Split('\n').Length > SessionReplies.ReportLineLimit))
+        {
+            report = SessionReplies.Cut(report);
+        }
+
+        return SessionReplies.Build(
             delivery.DispatchId.ToString(CultureInfo.InvariantCulture),
             delivery.TargetName,
             outcome.Status,
             outcome.Reason,
             delivery.PromptSeq,
-            outcome.Report ?? string.Empty);
+            report);
+    }
 
     private static ToolResult Error(string text) => new(text, IsError: true);
 }
 
 /// <summary>
-/// <c>message_session</c> (forge-core "会话间投递"): pure async delivery from a root session to one of the agent sessions the
-/// user opened under it, or from one of those back to its root. The tool is always in the tool array of those two surfaces -
-/// it costs a constant number of prefix bytes and its answer depends on the tree's sessions, not on the array's shape - and it
-/// never runs the target inline: it enqueues, says "已投递"/"已排队" and the reply arrives as a receipt.
+/// <c>message_session</c>: pure async delivery from one main session to another Active main session of the same workspace.
+/// The tool is always in the root agent's surface - it costs a constant number of prefix bytes and its answer depends on the
+/// workspace's sessions, not on the array's shape - and it never runs the target inline: it enqueues, says
+/// "已投递"/"已排队" and the reply arrives as a receipt.
 /// </summary>
 public sealed class MessageSessionTool : ITool, ITurnRepeatableTool
 {
     public const string Name = SessionReplies.ToolName;
 
     private const string Description =
-        "Send an async message to another active session in this tree (root ↔ user-opened agent sessions). Returns a dispatch number immediately; target runs one turn and posts a receipt (`status`, `report`) later (at next tool boundary or by waking you when idle).\n"
+        "Send an async message to another active main session in this workspace. Returns a dispatch number immediately; target runs one turn and posts a receipt (`status`, `report`) later (at next tool boundary or by waking you when idle).\n"
         + "- Guards: duplicate `target`+`message` in one turn is deduplicated; forbidden during a receipt-started turn or back to a session whose receipt arrived this turn.\n"
         + "- `@`-mentions: call before replying with a self-contained task from your own understanding (never copy raw user prompt verbatim; keep your own work), then reply in one short line with dispatch number/status and stop.";
 

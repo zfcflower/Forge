@@ -342,44 +342,6 @@ public sealed class SubAgentRosterTests : IDisposable
     });
 
     [Fact]
-    public Task The_composer_chip_appears_for_an_agent_sessions_own_children() => SharedUi.RunAsync(async () =>
-    {
-        // An agent-session tab on screen is the session the bottom group serves: its own children are the region's
-        // content, so its composer draws the same chip a root's does - hiding it there is the reported regression.
-        var clock = new Clock();
-        var root = await RootInfoAsync();
-        var view = new SessionWorkspaceViewModel(
-            root with { Id = "agent-session-1", ParentSessionId = root.Id, ChildDriver = AgentSessionKinds.ChildDriverUser },
-            runtime: null,
-            checkpoints: null,
-            store: TempDirectories.Sessions(directory),
-            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http),
-            agentSession: new AgentSessionLaunch(root, Ordinal: 1, IsDraft: false, Forge.Core.Prompts.BuiltInAgents.Worker))
-        {
-            ChildQuery = (parent, token) => Task.FromResult<IReadOnlyList<SessionInfo>>([]),
-        };
-        var control = new SessionView { DataContext = view };
-        var window = new Window { Width = 900, Height = 640, Content = control };
-        window.Show();
-        SharedUi.Settle(window);
-        var chip = control.GetVisualDescendants()
-            .OfType<Button>()
-            .Single(button => button.GetValue(AutomationProperties.AutomationIdProperty) as string == "strip-subagents");
-
-        Assert.True(view.IsAgentSession);
-        Assert.False(chip.IsVisible);
-
-        view.OnAgentEvent(new AgentSubAgentStarted(
-            "agent-session-1", "Scout-1", "Scout", "Look around.", "test-model", "scout-session", clock.GetUtcNow()));
-        Pump();
-        Assert.True(view.ShowsSubAgentToggle);
-        Assert.True(chip.IsVisible);
-
-        view.Dispose();
-        window.Close();
-    });
-
-    [Fact]
     public Task Only_the_session_on_screen_owns_a_child_s_tab() => SharedUi.RunAsync(async () =>
     {
         var clock = new Clock();

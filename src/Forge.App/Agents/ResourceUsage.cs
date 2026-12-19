@@ -111,22 +111,12 @@ internal sealed record ResourceUsage(
     public static ResourceUsage Empty { get; } = new([], [], []);
 }
 
-/// <summary>
-/// Which agent of a runtime a usage snapshot describes: the root (depth 0) or a session the user drives (depth 1). Those three
-/// inputs - definition, depth, user-session - are exactly what <c>AgentHost.SelectTools</c> needs, so the window can describe an
-/// agent whose instance is not alive right now (a tab reopened before its first turn, a host rebuilt since the last turn).
-/// </summary>
-internal readonly record struct AgentUsageScope(AgentDefinition? Definition, int Depth, bool IsUserSession)
+/// <summary>Which agent of a runtime a usage snapshot describes: the root at depth 0, matching <c>AgentHost.SelectTools</c>.</summary>
+internal readonly record struct AgentUsageScope(AgentDefinition? Definition, int Depth)
 {
     /// <summary>The root agent of the runtime, as its next turn would run it.</summary>
-    public static AgentUsageScope Root(AgentDefinition? definition) => new(definition, 0, false);
-
-    /// <summary>A session the user drives: its kind's definition, one level down (<see cref="SubAgentScheduler.UserSessionDepth"/>),
-    /// and no extension authoring tool.</summary>
-    public static AgentUsageScope UserSession(AgentDefinition? definition) =>
-        new(definition, SubAgentScheduler.UserSessionDepth, true);
+    public static AgentUsageScope Root(AgentDefinition? definition) => new(definition, 0);
 }
-
 /// <summary>
 /// The roots the prompt snapshot was read from: the files of the two <c>AGENTS.md</c> layers and of the system slot's
 /// override (when one exists), plus the directories that turn a skill's or a prompt's absolute path into what the window

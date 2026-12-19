@@ -15,8 +15,10 @@ namespace Forge.IO.Tools;
 /// </summary>
 public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolver
 {
+    public const string Name = "shell";
+
     private const string Schema = """
-        {"type":"object","properties":{"command":{"type":"string","description":"Command line to run."},"timeoutSeconds":{"type":"integer","description":"Kill command and children after N seconds (default 120s or configured, max 600s).","minimum":1},"workdir":{"type":"string","description":"Working directory (default: workspace root; outside workspace prompts)."}},"required":["command"],"additionalProperties":false}
+        {"type":"object","properties":{"command":{"type":"string","description":"Command line to run."},"timeoutSeconds":{"type":"integer","description":"Kill command and children after N seconds (default 120s or configured, max 600s).","minimum":1},"workdir":{"type":"string","description":"Working directory (default: workspace root; outside workspace prompts)."},"background":{"type":"boolean","description":"Run the command in the background and return immediately; you will be notified when it finishes. Do not poll for completion."}},"required":["command"],"additionalProperties":false}
         """;
 
     /// <summary>
@@ -69,7 +71,7 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
             "Use for builds, tests, package managers and CLIs; prefer built-in tools when held (`read`/`write`/`edit`/`ls`/`find`/`grep`/`git_*`/`web_fetch`; `copy`/`move`/`delete` are script-only when `run_code` is active). " +
             "Git: reads are open; writes: branch/checkout/switch → `git_branch`, pull/push/rebase/merge → `git_sync`, add/commit → `git_commit` when held, other writes need `git_branch`/`git_sync` held; aliases and `gh`/`glab` PR/CI writes are refused. " +
             $"Approval: read-only `|` pipelines (no redirection/`~`/`find` globs) never prompt; others prompt only for out-of-workspace paths (network open); OS temp targets (`/tmp`, `/var/tmp`, `AppData/Local/Temp`) are refused — use `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/<session-id>/`. " +
-            "Non-trivial commands serialize per workspace (queue wait excluded from `timeoutSeconds`).",
+            "Non-trivial commands serialize per workspace (queue wait excluded from `timeoutSeconds`). Set `background: true` to return immediately and receive a <background-result> when it finishes.",
             Schema,
             ToolSideEffect.Execute)
     {
@@ -122,13 +124,19 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
             arguments.TryGetProperty("workdir", out var workdir) && workdir.ValueKind == JsonValueKind.String ? workdir.GetString() : null;
     }
 
-    protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
+    protected override ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
     {
         var bounds = options();
         var command = ToolJson.RequiredString(arguments, "command");
         if (string.IsNullOrWhiteSpace(command))
         {
             throw new ToolArgumentException("'command' is required.");
+        }
+
+        var background = ToolJson.OptionalBool(arguments, "background", false);
+        if (background && context.BackgroundJobs is null)
+        {
+            return ValueTask.FromResult<ToolResult>(new ToolResult("Background shell jobs are not available in this context.", IsError: true));
         }
 
         // Above the ceiling it is clamped rather than rejected (a model asking for 1000 seconds gets the longest allowed run),
@@ -143,13 +151,44 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
                 ToolOptions.MinShellTimeoutSeconds,
                 int.MaxValue),
             ToolOptions.MaxShellTimeoutSeconds);
+        var requestedWorkdir = ToolJson.OptionalString(arguments, "workdir");
+        return InvokeAsync(command, background, requestedWorkdir, timeout, context, false, ct);
+    }
+
+    /// <summary>
+    /// Runs a command the user typed directly in the composer (<c>/shell</c>): the user's own action is not subject to the
+    /// model's tool whitelist or the model-facing shell policy, mirroring a command typed in the terminal. The workspace
+    /// execution gate, timeout, capture bounds and scratch environment still apply; the result is the same formatted tool
+    /// result the model path returns.
+    /// </summary>
+    public ValueTask<ToolResult> RunUserCommandAsync(string command, ToolContext context, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(command);
+        ArgumentNullException.ThrowIfNull(context);
+        var bounds = options();
+        var timeout = ToolNumber.Capped(
+            "timeoutSeconds",
+            Math.Clamp(bounds.ShellTimeoutSeconds, ToolOptions.MinShellTimeoutSeconds, ToolOptions.MaxShellTimeoutSeconds),
+            ToolOptions.MaxShellTimeoutSeconds);
+        return InvokeAsync(command, false, null, timeout, context, true, ct);
+    }
+
+    private async ValueTask<ToolResult> InvokeAsync(
+        string command,
+        bool background,
+        string? requestedWorkdir,
+        ToolNumber timeout,
+        ToolContext context,
+        bool userInitiated,
+        CancellationToken ct)
+    {
+        var bounds = options();
         var seconds = timeout.Value;
         var captureBytes = Math.Clamp(bounds.ShellCaptureBytes, 1, ToolOptions.MaxShellCaptureBytes);
 
         // A line that only reads may read anywhere, the way the read tools do: its work directory may be outside the workspace
         // and it may name a temporary path. Everything else keeps the boundary its approval was decided on.
         var commands = ShellCommandAnalyzer.Analyze(command);
-        var requestedWorkdir = ToolJson.OptionalString(arguments, "workdir");
         var readOnly = ShellPolicy.IsReadOnly(command, requestedWorkdir);
         var workingDirectory = ResolveWorkingDirectory(Root(context), requestedWorkdir, context.OutOfWorkspaceAllowed || readOnly);
 
@@ -171,14 +210,21 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
                     DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture),
                     "-",
                     Interlocked.Increment(ref fullOutputSequence).ToString(CultureInfo.InvariantCulture)));
-        if (!readOnly && TemporaryCommand.Names(command, Root(context), tempVariablesInWorkspace: scratch is not null) is { } temporary)
+        if (!readOnly && !userInitiated
+            && TemporaryCommand.Names(command, Root(context), tempVariablesInWorkspace: scratch is not null) is { } temporary)
         {
             return new ToolResult(TemporaryRefusal.Text(Definition.Name, temporary), IsError: true);
         }
 
-        if (ShellPolicy.Check(commands, context.Tools, Root(context), out var preferred) is { } refusal)
+        string? preferred = null;
+        if (!userInitiated)
         {
-            return new ToolResult(refusal, IsError: true);
+            if (ShellPolicy.Check(commands, context.Tools, Root(context), out var preferredNote) is { } refusal)
+            {
+                return new ToolResult(refusal, IsError: true);
+            }
+
+            preferred = preferredNote;
         }
 
         var direct = CommandLine.TryParseSimple(command, out var argv);
@@ -186,7 +232,7 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         string mode;
         if (direct)
         {
-            request = Request(argv[0], Tail(argv));
+            request = Request(argv[0], Tail(argv), context);
             mode = "direct";
 
             // MSBuild answers a held output file by retrying the copy ten times before failing (77 s in production).
@@ -201,56 +247,91 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         }
         else
         {
-            (request, mode) = Script();
+            (request, mode) = Script(context);
         }
 
-        // The workspace lock keeps builds from fighting over obj/ and bin/; a line that only reads takes no part in that.
-        using var lease = readOnly || ShellPolicy.IsCheap(commands) ? null : await EnterWorkspaceAsync(context, command, ct).ConfigureAwait(false);
-        if (lease?.Busy is { } busy)
+        if (background)
         {
-            return new ToolResult(busy, IsError: true);
+            if (context.BackgroundJobs is null)
+            {
+                return new ToolResult("Background commands are not available in this context.", IsError: true);
+            }
+
+            ct.ThrowIfCancellationRequested();
+            var handle = await context.BackgroundJobs.StartAsync(
+                BackgroundJobKinds.Shell,
+                command,
+                async jobToken =>
+                {
+                    var jobContext = context with { Progress = null, YieldSlot = null, BackgroundJobs = null };
+                    var completed = await ExecuteAsync(jobContext, jobToken, includeCommand: false).ConfigureAwait(false);
+                    return new BackgroundJobResult(completed.IsError, completed.Content, completed.Footer);
+                }).ConfigureAwait(false);
+            return new ToolResult(
+                $"Command running in the background (shell ID: {handle.Id}). You will receive a <background-result kind=\"shell\" id=\"{handle.Id}\"> when it finishes; do not poll for completion.");
         }
 
-        var result = await runner.ExecuteAsync(request, ct).ConfigureAwait(false);
+        return await ExecuteAsync(context, ct).ConfigureAwait(false);
 
-        // A direct line has no shell syntax, so the shell reads it the same way; one the OS cannot start is a shell builtin
-        // (echo, true, dir) or a script shim (npm.cmd) only the shell resolves. Nothing ran, so running it there is safe.
-        if (direct && result.EndReason == ProcessEndReason.NotStarted)
+        async ValueTask<ToolResult> ExecuteAsync(ToolContext runningContext, CancellationToken token, bool includeCommand = true)
         {
-            (request, mode) = Script();
-            result = await runner.ExecuteAsync(request, ct).ConfigureAwait(false);
+            var currentRequest = request;
+            var currentMode = mode;
+
+            // The workspace lock keeps builds from fighting over obj/ and bin/; a line that only reads takes no part in that.
+            using var lease = readOnly || ShellPolicy.IsCheap(commands)
+                ? null
+                : await EnterWorkspaceAsync(runningContext, command, token).ConfigureAwait(false);
+            if (lease?.Busy is { } busy)
+            {
+                return new ToolResult(busy, IsError: true);
+            }
+
+            var result = await runner.ExecuteAsync(currentRequest, token).ConfigureAwait(false);
+
+            // A direct line has no shell syntax, so the shell reads it the same way; one the OS cannot start is a shell builtin
+            // (echo, true, dir) or a script shim (npm.cmd) only the shell resolves. Nothing ran, so running it there is safe.
+            if (direct && result.EndReason == ProcessEndReason.NotStarted)
+            {
+                (currentRequest, currentMode) = Script(runningContext);
+                result = await runner.ExecuteAsync(currentRequest, token).ConfigureAwait(false);
+            }
+
+            if (result.EndReason == ProcessEndReason.NotStarted)
+            {
+                return new ToolResult(
+                    result.Stderr.Length > 0
+                        ? result.Stderr
+                        : $"{Definition.Name}: '{currentRequest.FileName}' did not start.",
+                    IsError: true);
+            }
+
+            var notes = new List<string>(2);
+            if (preferred is { } preferredNote)
+            {
+                notes.Add(preferredNote);
+            }
+
+            if (!userInitiated && ShellPolicy.ScriptingHint(commands, command) is { } scripting)
+            {
+                notes.Add(scripting);
+            }
+
+            var root = Root(runningContext);
+            var stdout = OutputFold.Squeeze(result.Stdout);
+            var stderr = OutputFold.Squeeze(result.Stderr);
+            return new ToolResult(Format(
+                command, currentMode, lease?.QueuedNote, notes, timeout.Note, result, seconds, stdout, stderr,
+                FullOutputLines(root, result, stdout.Lines, stderr.Lines), includeCommand));
         }
 
-        if (result.EndReason == ProcessEndReason.NotStarted)
-        {
-            return new ToolResult(result.Stderr.Length > 0 ? result.Stderr : $"{Definition.Name}: '{request.FileName}' did not start.", IsError: true);
-        }
-
-        var notes = new List<string>(2);
-        if (preferred is { } preferredNote)
-        {
-            notes.Add(preferredNote);
-        }
-
-        if (ShellPolicy.ScriptingHint(commands, command) is { } scripting)
-        {
-            notes.Add(scripting);
-        }
-
-        var root = Root(context);
-        var stdout = OutputFold.Squeeze(result.Stdout);
-        var stderr = OutputFold.Squeeze(result.Stderr);
-        return new ToolResult(Format(
-            command, mode, lease?.QueuedNote, notes, timeout.Note, result, seconds, stdout, stderr,
-            FullOutputLines(root, result, stdout.Lines, stderr.Lines)));
-
-        (ProcessRequest Request, string Mode) Script()
+        (ProcessRequest Request, string Mode) Script(ToolContext runningContext)
         {
             var shell = ShellResolver.Resolve(bounds.ShellPath);
-            return (Request(shell.FileName, shell.ArgumentsForScript(command)), "script (" + shell.DialectName + ")");
+            return (Request(shell.FileName, shell.ArgumentsForScript(command), runningContext), "script (" + shell.DialectName + ")");
         }
 
-        ProcessRequest Request(string fileName, IReadOnlyList<string> processArguments) => new()
+        ProcessRequest Request(string fileName, IReadOnlyList<string> processArguments, ToolContext runningContext) => new()
         {
             FileName = fileName,
             Arguments = processArguments,
@@ -260,10 +341,9 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
             MaxStderrBytes = captureBytes,
             FullOutputDirectory = fullOutputDirectory,
             Environment = EnvironmentFor(scratch),
-            OnOutput = context.Progress,
+            OnOutput = runningContext.Progress,
         };
     }
-
     /// <summary>
     /// The session's scratch folder for this call, or null when the context has none (a script's nested call, a bridge) or the
     /// file system refused to create it. Null is the plain behaviour: the child inherits the ambient temp folder.
@@ -402,13 +482,20 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         int timeoutSeconds,
         (string Text, int Lines) stdout,
         (string Text, int Lines) stderr,
-        IReadOnlyList<string> fullOutputLines)
+        IReadOnlyList<string> fullOutputLines,
+        bool includeCommand)
     {
         // Every framework line is one fact marker on its own line: the payload the child wrote lives between the stream
         // headers and nowhere else, so the model can tell a command's own `$ ` line from the harness's echo of the command
         // it was given.
         var text = new StringBuilder(command.Length + result.Stdout.Length + result.Stderr.Length + 256);
-        text.Append(HarnessMarkers.Fact("command: " + command)).Append('\n');
+        if (includeCommand)
+        {
+            // A background receipt already carries the command in its <background-result command="..."> attribute; repeating
+            // it in the body would store the same text twice in history.
+            text.Append(HarnessMarkers.Fact("command: " + command)).Append('\n');
+        }
+
         text.Append(HarnessMarkers.Fact("mode: " + mode)).Append('\n');
         if (queuedNote is not null)
         {

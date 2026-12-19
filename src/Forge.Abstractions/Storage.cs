@@ -6,10 +6,10 @@ namespace Forge.Abstractions;
 /// </summary>
 public enum SessionStatus { Active, Archived, Deleted }
 
-/// <summary>
-/// A stored conversation. <see cref="WorkspacePath"/> is the agent's working directory (a worktree, the repository
-/// root, or a general-area scratch folder); sub-agent sessions carry <see cref="ParentSessionId"/>.
-/// </summary>
+    /// <summary>
+    /// The agent's working directory (a worktree, the repository root, or a general-area scratch folder); model-spawned
+    /// sub-agent sessions carry <see cref="ParentSessionId"/>.
+    /// </summary>
 public sealed record SessionInfo(string Id, string WorkspacePath, string Title, DateTimeOffset CreatedAt)
 {
     public string? ProjectId { get; init; }
@@ -17,6 +17,12 @@ public sealed record SessionInfo(string Id, string WorkspacePath, string Title, 
     public string? WorktreePath { get; init; }
 
     public string? Branch { get; init; }
+
+    /// <summary>
+    /// Working directory chosen for the session (<c>/cd</c>); null means <see cref="WorkspacePath"/>. The row keeps its
+    /// project, worktree and ownership fields, so the tree and removal flows still follow the original workspace.
+    /// </summary>
+    public string? WorkingDirectory { get; init; }
 
     public string? ParentSessionId { get; init; }
 
@@ -26,12 +32,8 @@ public sealed record SessionInfo(string Id, string WorkspacePath, string Title, 
     /// <summary>Full task text of a sub-agent session; null for a main session.</summary>
     public string? Task { get; init; }
 
-    /// <summary>
-    /// Who drives a child session (<c>sessions.child_driver</c>): null for a child the model spawned with
-    /// <c>spawn_agent</c> (and for every root session), <c>"user"</c> for a session the user opened under a root session.
-    /// Those are the only two values a store stores or reads back.
-    /// </summary>
-    public string? ChildDriver { get; init; }
+    /// <summary>The model selected for this session, persisted with the row; null falls back to the app default.</summary>
+    public ModelSettings? Model { get; init; }
 
     public SessionStatus Status { get; init; } = SessionStatus.Active;
 
@@ -83,8 +85,8 @@ public sealed record SessionCreate(string WorkspacePath, string Title)
 
     public string? Task { get; init; }
 
-    /// <summary>See <see cref="SessionInfo.ChildDriver"/>; only null and <c>"user"</c> are accepted.</summary>
-    public string? ChildDriver { get; init; }
+    /// <summary>The model selected for the new session; null uses the app default.</summary>
+    public ModelSettings? Model { get; init; }
 
     /// <summary>Fork source branch; see <see cref="SessionInfo.ForkOfBranch"/>.</summary>
     public string? ForkOfBranch { get; init; }
@@ -113,6 +115,9 @@ public sealed record SessionQuery
 
     /// <summary>Null = any; empty string = main sessions only (no parent); otherwise children of that session.</summary>
     public string? ParentSessionId { get; init; }
+
+    /// <summary>Exact workspace path; a value that is null does not filter.</summary>
+    public string? WorkspacePath { get; init; }
 }
 
 /// <summary>
@@ -139,49 +144,35 @@ public interface ISessionCatalog
 
     Task TouchAsync(string sessionId, DateTimeOffset at, CancellationToken ct);
 
-    // ---- Session / worktree lifecycle (TASK-session-worktree-lifecycle, section 4.3). ----
-    //
-    // Occupancy rule: at most one Active root session (no parent) per occupancy key, where the key is the normalized
-    // COALESCE(worktree_path, workspace_path), upper-cased on Windows. The store computes it on every insert and path
-    // update; callers never pass it. Every operation that would add an Active root session (CreateAsync,
-    // ActivateAsync, HandoverAsync) is a conditional statement that affects only itself: on conflict it throws
-    // WorktreeOccupiedException and does not fail unrelated writes batched with it. Regular queries (QueryAsync,
-    // ListSessionsAsync) never return Deleted sessions; ListHistoryAsync and GetSessionAsync do.
-    //
-    // The defaults below exist so implementing stores compile; real stores (and decorators, which must forward) override them.
+    /// <summary>Persists the model selected for a session (provider, model and reasoning effort).</summary>
+    Task<bool> SetModelAsync(string sessionId, ModelSettings model, CancellationToken ct) =>
+        Task.FromResult(false);
+
+    /// <summary>Persists the agent kind the session's root agent runs. Null restores the default main agent.</summary>
+    Task<bool> SetAgentKindAsync(string sessionId, string? agentKind, CancellationToken ct) =>
+        Task.FromResult(false);
 
     /// <summary>
-    /// <see cref="SessionStatus.Archived"/> or <see cref="SessionStatus.Deleted"/> back into its workspace (the restore
-    /// flow), clearing <c>deleted_at</c>; a Deleted session's Deleted descendants become Archived (readable, not resumed).
-    /// A root session takes the workspace's occupancy key, and <see cref="WorktreeOccupiedException"/> names the Active
-    /// root that still holds it. An agent session rejoins the workspace's Active root; when the workspace has none it
-    /// becomes that root, and the parent it hung under is demoted to an agent session of it, with the parent's other agent
-    /// sessions re-parented to it too (a non-root never expands its own agent sessions in the tree). A session that is
-    /// already Active is left as it is. Returns false when the session does not exist. The only way App code may make an
-    /// existing session Active again.
+    /// Persists the session's working directory and appends the location-switched transcript message in one
+    /// transaction; null <paramref name="directory"/> returns it to the stored workspace path. False when the session
+    /// does not exist, leaving both unchanged.
+    /// </summary>
+    Task<bool> MoveWorkingDirectoryAsync(
+        string sessionId,
+        string? directory,
+        ChatMessage message,
+        CancellationToken ct) =>
+        Task.FromResult(false);
+
+    // ---- Session lifecycle. ----
+
+    /// <summary>
+    /// <see cref="SessionStatus.Archived"/> or <see cref="SessionStatus.Deleted"/> back into Active (the restore flow),
+    /// clearing <c>deleted_at</c>; a Deleted session's Deleted descendants become Archived (readable, not resumed). A
+    /// session that is already Active is left as it is. Returns false when the session does not exist.
     /// </summary>
     Task<bool> ActivateAsync(string sessionId, CancellationToken ct) =>
         throw new NotSupportedException(nameof(ActivateAsync));
-
-    /// <summary>
-    /// Single-transaction handover (section 4.4): archive <paramref name="oldSessionId"/> (must still be Active, else
-    /// <see cref="SessionNotActiveException"/>), then create or activate the target. Any failure rolls back everything,
-    /// leaving the old session Active. Returns the session that is now Active.
-    /// </summary>
-    Task<SessionInfo> HandoverAsync(string oldSessionId, HandoverTarget target, CancellationToken ct) =>
-        throw new NotSupportedException(nameof(HandoverAsync));
-
-    /// <summary>
-    /// Archives a root session and hands its workspace to one of its user-driven agent sessions (a child with
-    /// <c>child_driver = "user"</c>), all in one transaction. The root must still be Active and parentless, else
-    /// <see cref="SessionNotActiveException"/>; everything else rolls back on failure.
-    /// <para>The promoted session, <paramref name="promoteSessionId"/> (an Active agent session of that root) or the root's
-    /// most recently active one when it is null, becomes the workspace's root (no parent, no child driver, still Active);
-    /// the archived root is demoted to an archived agent session of it, as are the root's other Active agent sessions.
-    /// With no agent session to promote the root is archived alone and null is returned.</para>
-    /// </summary>
-    Task<SessionInfo?> ArchiveAndPromoteAsync(string rootSessionId, string? promoteSessionId, CancellationToken ct) =>
-        throw new NotSupportedException(nameof(ArchiveAndPromoteAsync));
 
     /// <summary>Sets Deleted + <c>deleted_at</c> on the sessions and all their descendants in one transaction; returns how many rows changed.</summary>
     Task<int> SoftDeleteAsync(IReadOnlyList<string> sessionIds, CancellationToken ct) =>
@@ -260,7 +251,20 @@ public sealed record CompactionRecord(
     string? Error = null,
     TokenUsage? Usage = null,
     string? MetadataJson = null,
-    DateTimeOffset At = default);
+    DateTimeOffset At = default)
+{
+    /// <summary>Provider-native window JSON when this row is a native compaction (empty summary).</summary>
+    public string? NativeJson { get; init; }
+
+    /// <summary>The manual request id this compaction answers, for idempotent admission.</summary>
+    public string? InputId { get; init; }
+
+    /// <summary>The delivery the manual request asked for (<c>steer</c> or <c>queue</c>); persisted so repeats answer the same inbox item.</summary>
+    public string? InputDelivery { get; init; }
+
+    /// <summary>Structured failure type, e.g. <c>compaction.interrupted</c>; null for a plain failure.</summary>
+    public string? ErrorType { get; init; }
+}
 
 /// <summary>One search over session titles, user/assistant text and completed compaction summaries.</summary>
 public sealed record SessionSearchQuery(
@@ -347,7 +351,8 @@ public interface ISessionStore
     /// The newest <paramref name="maxMessages"/> messages below <paramref name="beforeSeq"/> (<see cref="long.MaxValue"/> = the
     /// end), in order, with the turn count that precedes them: a transcript pages backwards from the end and has to number its
     /// rounds as if the whole session had been read. The default reads everything and takes the tail, so an implementer that
-    /// cannot page is correct but slow; the SQLite store answers it with one bounded query.
+    /// cannot page is correct but slow; the SQLite store answers it with one bounded query. Shell and location-switched rows
+    /// carry the user role but are context, not turns, so neither counts toward the rounds.
     /// <para>A page never starts inside a turn's content: it starts at the newest stored user message at or above its oldest
     /// message, so <paramref name="maxMessages"/> bounds the page from below rather than fixing its length. That is the
     /// store's own notion of a round boundary — one it can answer without the turn model, and a stored user message can also
@@ -373,7 +378,8 @@ public interface ISessionStore
         var turnsBefore = 0L;
         for (var i = 0; i < from; i++)
         {
-            if (all[i].Message.Role == MessageRole.User)
+            if (all[i].Message.Role == MessageRole.User
+                && all[i].Message.Kind is not (MessageKind.Shell or MessageKind.LocationSwitched))
             {
                 turnsBefore++;
             }
@@ -384,13 +390,14 @@ public interface ISessionStore
 
     /// <summary>
     /// The same page, for a reader that already counted the turns above the page boundary
-    /// (<paramref name="turnsAboveBeforeSeq"/> = user messages stored below <paramref name="beforeSeq"/>, which is the
-    /// previous page's <see cref="SessionPage.TurnsBefore"/>): the page is numbered from that count minus the user messages
-    /// inside it, so the store need not walk the whole prefix again for a number the reader can derive (10k messages: the
-    /// walk is 21-45 ms of every page, measured). Null asks the store to count, exactly like the overload above.
+    /// (<paramref name="turnsAboveBeforeSeq"/> = turn-opening user messages stored below <paramref name="beforeSeq"/>, which
+    /// is the previous page's <see cref="SessionPage.TurnsBefore"/>): the page is numbered from that count minus the
+    /// turn-opening user messages inside it, so the store need not walk the whole prefix again for a number the reader can
+    /// derive (10k messages: the walk is 21-45 ms of every page, measured). Null asks the store to count, exactly like the
+    /// overload above.
     /// <para>A store that cannot skip the walk keeps this default: the page is read the ordinary way and renumbered, which
     /// is correct but no faster. The count stays exact because the page it renumbers starts at its own oldest turn's user
-    /// message: every user message between the two boundaries is inside the page.</para>
+    /// message: every turn-opening user message between the two boundaries is inside the page.</para>
     /// </summary>
     async Task<SessionPage> ReadTailAsync(
         string sessionId, long beforeSeq, int maxMessages, long? turnsAboveBeforeSeq, CancellationToken ct)
@@ -404,7 +411,8 @@ public interface ISessionStore
         var inside = 0L;
         foreach (var message in page.Messages)
         {
-            if (message.Message.Role == MessageRole.User)
+            if (message.Message.Role == MessageRole.User
+                && message.Message.Kind is not (MessageKind.Shell or MessageKind.LocationSwitched))
             {
                 inside++;
             }
@@ -419,8 +427,14 @@ public interface ISessionStore
     /// <summary>Updates the summary, status and usage of the compaction row at <see cref="CompactionRecord.Seq"/>.</summary>
     Task UpdateCompactionAsync(CompactionRecord record, CancellationToken ct);
 
-    /// <summary>All compaction rows of the session, oldest first.</summary>
+    /// <summary>
+    /// All compaction rows of the session, oldest first.
+    /// </summary>
     Task<IReadOnlyList<CompactionRecord>> GetCompactionsAsync(string sessionId, CancellationToken ct);
+
+    /// <summary>The compaction row that owns <paramref name="inputId"/>, including another session's row when it conflicts.</summary>
+    Task<CompactionRecord?> FindCompactionByInputIdAsync(string inputId, CancellationToken ct) =>
+        Task.FromResult<CompactionRecord?>(null);
 
     /// <summary>
     /// Top-level tool calls this session made, by name: the <c>tool_call</c> blocks of its assistant messages, which is what the

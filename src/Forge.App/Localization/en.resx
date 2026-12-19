@@ -1146,14 +1146,17 @@
   <data name="compaction.manual.nothing" feature="compaction" xml:space="preserve">
     <value>Nothing to compact.</value>
   </data>
-  <data name="compaction.manual.busy" feature="compaction" xml:space="preserve">
-    <value>Cannot compact while this session is handing over.</value>
-  </data>
-  <data name="compaction.manual.queued" feature="compaction" xml:space="preserve">
-    <value>Compaction queued; it will run when the current turn ends.</value>
-  </data>
   <data name="compaction.manual.failed" feature="compaction" xml:space="preserve">
     <value>Compaction failed: {0}</value>
+  </data>
+  <data name="compaction.row.title" feature="compaction" xml:space="preserve">
+    <value>Compaction</value>
+  </data>
+  <data name="compaction.row.provider" feature="compaction" xml:space="preserve">
+    <value>Provider compaction</value>
+  </data>
+  <data name="compaction.row.usage" feature="compaction" xml:space="preserve">
+    <value>{0} in · {1} out</value>
   </data>
   <data name="session.history.name" feature="composerHistory" xml:space="preserve">
     <value>Chat history</value>
@@ -7178,11 +7181,38 @@ Try again once it is idle.</value>
   <data name="session.composer.attachmentSeparator" feature="session" xml:space="preserve">
     <value>, </value>
   </data>
+  <data name="session.composer.command.cd" feature="session" xml:space="preserve">
+    <value>Change the session working directory</value>
+  </data>
+  <data name="session.composer.command.shell" feature="session" xml:space="preserve">
+    <value>Run a shell command as the user</value>
+  </data>
+  <data name="session.skillActivated" feature="session" xml:space="preserve">
+    <value>Skill activated: {0}</value>
+  </data>
+  <data name="session.workingDirectoryChanged" feature="session" xml:space="preserve">
+    <value>Working directory changed to {0}</value>
+  </data>
+  <data name="session.shellFinished" feature="session" xml:space="preserve">
+    <value>Shell: {0}&#10;{1}</value>
+  </data>
+  <data name="session.localCommandBusy" feature="session" xml:space="preserve">
+    <value>The session is busy; try again when the current work finishes.</value>
+  </data>
+  <data name="session.localCommandMissingArgument" feature="session" xml:space="preserve">
+    <value>This command requires an argument.</value>
+  </data>
   <data name="session.composer.skill" feature="session" xml:space="preserve">
     <value>Skill</value>
   </data>
   <data name="session.composer.command" feature="session" xml:space="preserve">
     <value>Command</value>
+  </data>
+  <data name="session.composer.agent" feature="session" xml:space="preserve">
+    <value>Agent</value>
+  </data>
+  <data name="session.composer.agentMainDescription" feature="session" xml:space="preserve">
+    <value>Default main agent with the full toolset</value>
   </data>
   <data name="session.stopped" feature="session" xml:space="preserve">
     <value>Stopped</value>
@@ -8179,7 +8209,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>Cost per turn</value>
   </data>
   <data name="usage.summary.hint" feature="usage" xml:space="preserve">
-    <value>The totals come from this session's stored messages; turns and time come from turn checkpoints, which only a git session records.</value>
+    <value>The totals cover this session's stored messages and compaction summaries; turns and time come from its recorded turn metrics.</value>
   </data>
   <data name="usage.summary.empty" feature="usage" xml:space="preserve">
     <value>This session has no usage yet</value>

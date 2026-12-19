@@ -120,5 +120,71 @@ public static class SpillNote
         return true;
     }
 
+    /// <summary>
+    /// Stores <paramref name="text"/> as artifact <paramref name="name"/> in <paramref name="sessionId"/> when it is longer
+    /// than the inline budget, and returns a bounded preview with the spill receipt. A text within the budget is returned
+    /// unchanged; the caller has already checked the budget permits spilling and the result is not an error.
+    /// </summary>
+    internal static async Task<string> SpillTextAsync(
+        string sessionId,
+        string name,
+        string text,
+        OutputBudget budget,
+        IArtifactStore artifacts,
+        CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(artifacts);
+        if (!budget.Spills || text.Length <= budget.InlineChars)
+        {
+            return text;
+        }
+
+        var bytes = Encoding.UTF8.GetBytes(text);
+        var info = await artifacts.PutAsync(sessionId, name, bytes, ct).ConfigureAwait(false);
+        // Never the whole result: the note below describes a real cut, and a preview that covered everything would store a
+        // second copy nobody needs while claiming nothing was left out.
+        var preview = Math.Clamp(budget.PreviewChars, 0, text.Length - 1);
+
+        // Head and tail: the end of a command's output (an error summary, a result line) is as useful as its start.
+        var head = preview - preview / 2;
+        var tail = preview / 2;
+        // Cut on character boundaries - half a surrogate pair arrives at the provider as an escape it cannot decode.
+        if (head > 0 && char.IsLowSurrogate(text[head]))
+        {
+            head--;
+        }
+
+        var tailStart = text.Length - tail;
+        if (tail > 0 && char.IsLowSurrogate(text[tailStart]))
+        {
+            tailStart--;
+        }
+
+        if (tailStart < head)
+        {
+            tailStart = head;
+        }
+
+        var lines = LineCount(text);
+        var builder = new StringBuilder(preview + 256);
+        builder.Append(text, 0, head);
+        if (tailStart > head)
+        {
+            builder.Append('\n').Append(HarnessMarkers.Fact("cut")).Append('\n').Append(text, tailStart, text.Length - tailStart);
+        }
+
+        builder.Append("\n\n").Append(Render(
+            info.Id,
+            head,
+            text.Length - tailStart,
+            text.Length,
+            lines,
+            lines > 400 ? -400 : 1));
+        return builder.ToString();
+    }
+
     private static string Number(int value) => value.ToString("N0", CultureInfo.InvariantCulture);
 }

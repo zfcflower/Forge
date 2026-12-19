@@ -16,7 +16,10 @@ internal static class TranscriptReplay
     /// purpose — a caller cannot build a replayed transcript without its metadata, which is the invariant that kept
     /// breaking before (every history-loading path had to remember a separate seeding call).
     /// </summary>
-    public sealed record Load(SessionPage Page, IReadOnlyList<TurnMetric> Metrics);
+    public sealed record Load(
+        SessionPage Page,
+        IReadOnlyList<TurnMetric> Metrics,
+        IReadOnlyList<CompactionRecord> Compactions);
 
     public static Task<Load> ReadAllAsync(
         ISessionStore store,
@@ -33,7 +36,8 @@ internal static class TranscriptReplay
 
             return new Load(
                 new SessionPage(messages, 0, HasMore: false),
-                await ReadMetricsAsync(turnMetrics, sessionId, ct).ConfigureAwait(false));
+                await ReadMetricsAsync(turnMetrics, sessionId, ct).ConfigureAwait(false),
+                await store.GetCompactionsAsync(sessionId, ct).ConfigureAwait(false));
         }, ct);
 
     /// <summary>
@@ -71,7 +75,12 @@ internal static class TranscriptReplay
                     .ConfigureAwait(false),
                 ct)
             .ConfigureAwait(false);
-        return new Load(page, rows);
+        IReadOnlyList<CompactionRecord> compactions = page.Messages.Count == 0
+            ? []
+            : (await store.GetCompactionsAsync(sessionId, ct).ConfigureAwait(false))
+                .Where(compaction => compaction.Seq >= page.Messages[0].Seq && compaction.Seq < beforeSeq)
+                .ToArray();
+        return new Load(page, rows, compactions);
     }
 
     /// <summary>
@@ -133,7 +142,7 @@ internal static class TranscriptReplay
         var insidePrefix = 0L;
         foreach (var stored in prefix)
         {
-            if (stored.Message.Role == MessageRole.User)
+            if (IsTurnOpener(stored.Message))
             {
                 insidePrefix++;
             }
@@ -183,7 +192,7 @@ internal static class TranscriptReplay
     {
         var transcript = new TranscriptViewModel(collapseOlderTurns) { MessageSource = messageSource };
         transcript.SeedRoundCounter(load.Page.TurnsBefore);
-        var usage = Apply(transcript, load.Page.Messages, load.Metrics);
+        var usage = Apply(transcript, load.Page.Messages, load.Metrics, load.Compactions);
         return (transcript, usage);
     }
 
@@ -206,7 +215,14 @@ internal static class TranscriptReplay
     public static TokenUsage Apply(
         TranscriptViewModel transcript,
         IReadOnlyList<StoredMessage> messages,
-        IReadOnlyList<TurnMetric> metrics)
+        IReadOnlyList<TurnMetric> metrics) =>
+        Apply(transcript, messages, metrics, []);
+
+    public static TokenUsage Apply(
+        TranscriptViewModel transcript,
+        IReadOnlyList<StoredMessage> messages,
+        IReadOnlyList<TurnMetric> metrics,
+        IReadOnlyList<CompactionRecord> compactions)
     {
         var ends = metrics
             .Where(metric => metric.LastSeq is > 0)
@@ -227,6 +243,15 @@ internal static class TranscriptReplay
         var cacheReadTokens = 0;
         var cacheWriteTokens = 0;
         var cacheWrite1hTokens = 0;
+
+        void AddUsage(TokenUsage usage)
+        {
+            inputTokens += usage.InputTokens;
+            outputTokens += usage.OutputTokens;
+            cacheReadTokens += usage.CacheReadTokens;
+            cacheWriteTokens += usage.CacheWriteTokens;
+            cacheWrite1hTokens += usage.CacheWrite1hTokens;
+        }
 
         // The row whose span the next messages belong to (the first row whose position reaches past them), and whether
         // that span's opening user message has been drawn yet — together they tell a turn's input from a steering
@@ -249,9 +274,22 @@ internal static class TranscriptReplay
         // the previous message ended. Used only when a turn has no stored steps (an older row, or a turn whose metrics never
         // landed) - see Apply.
         var previousAt = messages.Count > 0 ? messages[0].At : default;
+        var orderedCompactions = compactions
+            .Where(static compaction => !(compaction.Status == CompactionStatus.Failed
+                                          && compaction.ErrorType == "compaction.unavailable"))
+            .OrderBy(static compaction => compaction.Seq)
+            .ToArray();
+        var compactionIndex = 0;
+        var turnOpen = false;
         transcript.BeginReplay();
         foreach (var stored in messages)
         {
+            while (compactionIndex < orderedCompactions.Length && orderedCompactions[compactionIndex].Seq < stored.Seq)
+            {
+                var compaction = orderedCompactions[compactionIndex++];
+                AddUsage(ApplyCompaction(transcript, compaction, InCard(rowAt, ends, turnOpen, compaction.Seq)));
+            }
+
             while (rowAt < ends.Length && ends[rowAt].LastSeq < stored.Seq)
             {
                 rowAt++;
@@ -271,22 +309,37 @@ internal static class TranscriptReplay
                 lastSeqOfCard[card] = stored.Seq;
             }
 
+            switch (stored.Message.Role)
+            {
+                case MessageRole.User when outcome is ReplayMessage.Opened or ReplayMessage.Joined:
+                    turnOpen = true;
+                    break;
+                case MessageRole.Assistant:
+                    turnOpen = stored.Message.Content.OfType<ToolCallBlock>().Any();
+                    break;
+                case MessageRole.Tool:
+                    turnOpen = true;
+                    break;
+            }
+
             previousAt = stored.At;
 
             if (stored.Usage is { } usage && (usage.InputTokens > 0 || usage.OutputTokens > 0))
             {
                 transcript.Current?.AddUsage(usage, StopReason.EndTurn);
-                inputTokens += usage.InputTokens;
-                outputTokens += usage.OutputTokens;
 
                 // Cache tokens are part of the stored usage and drive both the cache-hit ratio and the cost estimate, so a
                 // reopened session has to replay them too; dropping them would report a 0% hit rate on a real number. The
                 // hour-lived cache write is its own column for the same reason: it is priced at twice the input rate and is
                 // not part of InputTokens, so a sum that skipped it would under-report the session's spend.
-                cacheReadTokens += usage.CacheReadTokens;
-                cacheWriteTokens += usage.CacheWriteTokens;
-                cacheWrite1hTokens += usage.CacheWrite1hTokens;
+                AddUsage(usage);
             }
+        }
+
+        while (compactionIndex < orderedCompactions.Length)
+        {
+            var compaction = orderedCompactions[compactionIndex++];
+            AddUsage(ApplyCompaction(transcript, compaction, InCard(rowAt, ends, turnOpen, compaction.Seq)));
         }
 
         // The page closes on its own last message: a call whose result the window cut off keeps a length inside its turn.
@@ -355,6 +408,48 @@ internal static class TranscriptReplay
         return new TokenUsage(inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, cacheWrite1hTokens);
     }
 
+    /// <summary>
+    /// Whether the compaction at the current replay position belongs to the turn card already open: the metrics span
+    /// covering the last message reaches past the compaction's sequence. Without a span (older history beyond the
+    /// metrics rows, or a store that never recorded them) the replay's own open-turn state is the fallback.
+    /// </summary>
+    private static bool InCard(int rowAt, TurnMetric[] ends, bool turnOpen, long compactionSeq) =>
+        rowAt < ends.Length
+            ? ends[rowAt].LastSeq is { } last && last >= compactionSeq
+            : turnOpen;
+
+    /// <summary>
+    /// Draws one persisted compaction where it happened: inside the turn card that was open at its sequence (an automatic
+    /// or mid-turn manual compaction) or as its own round between turns (an idle manual compaction). Returns the spend
+    /// stored on the row so the reopened session's usage total covers the same page as its messages.
+    /// </summary>
+    private static TokenUsage ApplyCompaction(TranscriptViewModel transcript, CompactionRecord record, bool inCard)
+    {
+        var content = new CompactionViewModel();
+        if (record.Status == CompactionStatus.Completed)
+        {
+            content.Complete(record.Summary, record.Usage, record.NativeJson is { Length: > 0 });
+        }
+        else if (record.Status == CompactionStatus.Failed)
+        {
+            content.Fail(record.Error ?? string.Empty);
+        }
+
+        // A Running row stays in its live shape (title, no summary): it is not a failure yet and must not be hidden from
+        // a reopened transcript while a compaction is in flight or before stale rows are settled.
+
+        if (inCard && transcript.Current is { } card)
+        {
+            card.AddCompaction(content);
+        }
+        else
+        {
+            transcript.AddCompaction(content);
+        }
+
+        return record.Usage ?? TokenUsage.Empty;
+    }
+
     /// <summary>What one message did to the transcript: nothing, content on the current card, or a turn opened.</summary>
     private enum ReplayMessage
     {
@@ -391,7 +486,25 @@ internal static class TranscriptReplay
         switch (message.Role)
         {
             case MessageRole.User:
-                var text = OrchestrationDirective.Strip(TextOf(message, skipAttachments: true));
+                if (message.Kind == MessageKind.Shell)
+                {
+                    transcript.AddNotice(SessionStrings.SessionShellFinishedText(
+                        message.ShellCommand ?? string.Empty,
+                        ToolRowViewModel.Compact(ShellOutputOf(message), 600)));
+                    return ReplayMessage.None;
+                }
+
+                if (message.Kind == MessageKind.LocationSwitched)
+                {
+                    transcript.AddNotice(SessionStrings.SessionWorkingDirectoryChangedText(message.Directory ?? string.Empty));
+                    return ReplayMessage.None;
+                }
+
+                var text = message.Kind == MessageKind.Skill
+                    ? message.Description is { Length: > 0 } description
+                        ? description
+                        : SessionStrings.SessionSkillActivated(message.SkillName ?? string.Empty)
+                    : OrchestrationDirective.Strip(TextOf(message, skipAttachments: true));
                 var attachments = AttachmentsOf(message);
                 if (text.Length == 0 && attachments.Count == 0)
                 {
@@ -499,4 +612,15 @@ internal static class TranscriptReplay
 
         return builder.ToString();
     }
+
+    private static string ShellOutputOf(ChatMessage message)
+    {
+        var text = TextOf(message);
+        const string marker = "\n\nOutput:\n";
+        var index = text.LastIndexOf(marker, StringComparison.Ordinal);
+        return index >= 0 ? text[(index + marker.Length)..] : text;
+    }
+
+    private static bool IsTurnOpener(ChatMessage message) =>
+        message.Role == MessageRole.User && message.Kind is not (MessageKind.Shell or MessageKind.LocationSwitched);
 }

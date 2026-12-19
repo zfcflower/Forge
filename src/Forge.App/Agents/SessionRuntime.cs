@@ -364,6 +364,12 @@ internal sealed record AgentRuntimeServices(
     /// </summary>
     public Func<ModelSettings, ModelInputs?>? ModelInputs { get; set; }
 
+    /// <summary>Whether a model's route compacts natively (<c>compaction.type = native</c>), read per model.</summary>
+    public Func<ModelSettings, bool>? NativeCompaction { get; set; }
+
+    /// <summary>Whether a provider's wire format carries a media type for a model, read per request.</summary>
+    public Func<ModelSettings, string, bool>? WireCarriesMedia { get; set; }
+
     /// <summary>
     /// Whether tool results may send their images to the model (the <c>chat</c> settings switch), handed to
     /// <see cref="AgentOptions.SendToolImagesToModel"/> as the live lookup it is — the loop asks it before every request, so
@@ -405,31 +411,27 @@ internal sealed record AgentRuntimeServices(
 /// history. A session that already has stored messages is resumed through <see cref="AgentHost.ResumeRootAsync"/>, so a
 /// reopened or restarted session continues with its context.
 /// </summary>
-internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSessionScope
+internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 {
     private readonly AgentRuntimeServices services;
     private readonly Lock gate = new();
     private AgentHost? host;
+    private SessionInfo session;
+    private int localCommandBusy;
     private AgentInstance? root;
     private AgentInstance? activeRoot;
     private TaskCompletionSource? rootReleased;
     private RootCounters turnBaseline = RootCounters.None;
 
     /// <summary>
-    /// Which session's tab owns each agent, by agent id: the root session's id for the root and everything it spawned, a
-    /// user-driven session's id for its own instance and the children that one spawned. Filled from the events themselves (every
-    /// start names its parent), which is the only place both kinds of run pass through. Guarded by <see cref="gate"/>.
+    /// The event funnel of this session's tab: it registers its own on attach and withdraws it when it goes away, so an event
+    /// never outlives the view that draws it (invoking a released view model is a leak, and a crash once it has released its
+    /// images and instruments). Guarded by <see cref="gate"/>.
     /// </summary>
-    private readonly Dictionary<string, string> agentOwners = new(StringComparer.Ordinal);
-
-    /// <summary>
-    /// The event funnel of every session this runtime serves, by session id: a tab registers its own on attach and withdraws it
-    /// when it goes away, so an event never outlives the view that draws it (invoking a released view model is a leak, and a
-    /// crash once it has released its images and instruments). Guarded by <see cref="gate"/>.
-    /// </summary>
-    private readonly Dictionary<string, Action<AgentEvent>> sinks = new(StringComparer.Ordinal);
+    private Action<AgentEvent>? sessionSink;
 
     private AgentDefinition? rootDefinition;
+    private string? currentAgentKind;
 
     /// <summary>The orchestration block of the host being built; empty when the default orchestration is off or has no router.</summary>
     private string orchestration = string.Empty;
@@ -452,8 +454,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// <summary>The orchestration block split into the parts it is composed of, kept so the window can list the skills it names.</summary>
     private OrchestrationBreakdown orchestrationBreakdown = OrchestrationBreakdown.Empty;
 
-    /// <summary>The model a default root runs on, kept so the decorated root definition is the same agent as the undecorated one.</summary>
-    private ModelSettings rootModel;
+    /// <summary>The model the root runs on now: the live composer selection's model, kept for the default root definition.</summary>
+    private ModelSettings selectedRootModel;
 
     /// <summary>The <c>skill</c> tool of this session; one instance, the snapshot it reads is replaced by every host build.</summary>
     private SkillTool? skillTool;
@@ -535,26 +537,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     private readonly Dictionary<string, string> childSessions = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// The user-driven child sessions of this root (forge-app "Agent 会话的界面与接线"), by session id, with the name their
-    /// cards show. Guarded by gate; entries stay for the life of the runtime so a released runtime can withdraw every card.
-    /// </summary>
-    private readonly Dictionary<string, string> userChildren = new(StringComparer.Ordinal);
-
-    /// <summary>
-    /// The user-driven run of this runtime the current flow belongs to. An <see cref="AsyncLocal{T}"/> because an
-    /// <c>ApprovalRequest</c> names no session and a child's run shares the root's host; the value is set around that run only,
-    /// so the root's own turn and a model-spawned child's run keep asking under the root. One per runtime, so a flow that
-    /// reaches another session's tools is never mistaken for one of those sessions' runs.
-    /// </summary>
-    private readonly AsyncLocal<UserChildRun?> currentUserChild = new();
-
-    /// <summary>One user-driven run on its way; the session id arrives with the run's own <see cref="AgentSubAgentStarted"/>.</summary>
-    private sealed class UserChildRun
-    {
-        public string? SessionId;
-    }
-
-    /// <summary>
     /// The trailing line each request carries, keyed by agent id: the view that answers for an instance installs its own
     /// provider (the root tab for the root, an agent-session tab for its child), so a sub-agent never gets the root's suffix
     /// and an agent session is remembered as unnamed just like its root. Null - the list is empty - appends nothing.
@@ -597,14 +579,21 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     public SessionRuntime(AgentRuntimeServices services, SessionInfo session)
     {
         this.services = services;
-        Session = session;
+        this.session = session;
         titleSource = session.TitleSource;
-        rootModel = services.Model;
+        currentAgentKind = session.AgentKind;
+        selectedRootModel = session.Model ?? services.AgentDefaults?.Invoke(AgentIds.Main) ?? services.Model;
     }
 
-    public SessionInfo Session { get; }
+    public SessionInfo Session => Volatile.Read(ref session);
 
     public string SessionId => Session.Id;
+
+    /// <summary>The directory turns and tools use now: the session's chosen working directory, else its workspace path.</summary>
+    internal string WorkingDirectory => DirectoryOf(Session);
+
+    private static string DirectoryOf(SessionInfo session) =>
+        string.IsNullOrWhiteSpace(session.WorkingDirectory) ? session.WorkspacePath : session.WorkingDirectory;
 
     /// <summary>
     /// The <c>settings.json</c> per-agent defaults this runtime's hosts resolve a kind's model with, so a view that has to show
@@ -751,7 +740,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         lock (gate)
         {
             if (!childSessions.TryGetValue(agentId, out var sessionId)
-                || userChildren.ContainsKey(sessionId)
                 || !namingWindows.Contains(sessionId))
             {
                 return null;
@@ -798,8 +786,11 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             }
         }
 
-        return string.Equals(sessionId, SessionId, StringComparison.Ordinal) ? Session.AgentKind : null;
+        return string.Equals(sessionId, SessionId, StringComparison.Ordinal) ? CurrentAgentKind : null;
     }
+
+    /// <summary>The kind the root runs now: the active kind definition's name, else null for the default main agent.</summary>
+    public string? CurrentAgentKind => Volatile.Read(ref currentAgentKind);
 
     /// <summary>True while the title is still the creation default or the placeholder derived from the first message.</summary>
     private bool IsReplaceableTitle => Volatile.Read(ref titleSource) is null or SessionTitleSource.Derived;
@@ -820,7 +811,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             // would refuse them anyway, but the nudge would still ride every request up to the cap). A child's approval and
             // question cards carry the same name, so the runtime's own registry follows it here.
             CloseNamingWindow(sessionId);
-            RenameUserChild(sessionId, title);
             TitleNamed?.Invoke(sessionId, title, source);
         }
 
@@ -887,11 +877,14 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         CancellationToken ct,
         bool deriveTitle = true,
         string? turnNote = null,
-        bool receiptTurn = false)
+        bool receiptTurn = false,
+        string? syntheticSource = null,
+        string? syntheticDescription = null,
+        SkillInvocation? skill = null)
     {
         ArgumentNullException.ThrowIfNull(userText);
         ArgumentNullException.ThrowIfNull(attachments);
-        if (attachments.Count == 0)
+        if (attachments.Count == 0 && skill is null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(userText);
         }
@@ -908,11 +901,20 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             turnBaseline = held;
         }
 
-        var message = UserMessage(userText, attachments);
+        var message = skill is null
+            ? UserMessage(userText, attachments)
+            : ChatMessage.Skill(skill.Name, skill.MessageText, skill.DisplayText);
+        if (syntheticSource is { Length: > 0 } source)
+        {
+            message = message with { Kind = MessageKind.Synthetic, Source = source, Description = syntheticDescription };
+        }
+
+        var titleText = skill is { Arguments.Length: > 0 } ? skill.Arguments : userText;
+        var focusText = skill is not null ? titleText : userText;
 
         // This tab's funnel, registered by the session id its events are owned under: a background child outlives this turn, and
         // its events must find the tab after the turn's own channel is gone.
-        SetSessionSink(SessionId, sink);
+        SetSessionSink(sink);
 
         // The first user message of an unnamed session is what its placeholder title describes: written here, before the host
         // is resolved, so the tab and the tree row already read as the task while the model streams its first token. A session
@@ -921,7 +923,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         {
             // The orchestration directive travels at the head of the message; the label describes what the person asked for,
             // not the instruction the composer wrapped around it.
-            await DeriveTitleAsync(OrchestrationDirective.Strip(userText), ct).ConfigureAwait(false);
+            await DeriveTitleAsync(OrchestrationDirective.Strip(titleText), ct).ConfigureAwait(false);
         }
 
         // Opened here, after the first await, so the caller's own flow does not inherit it (see ForgeLog.Scope): from this
@@ -946,7 +948,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // it the cached prefix - once more.
         if (!receiptTurn)
         {
-            Volatile.Write(ref mcpFocus, userText);
+            Volatile.Write(ref mcpFocus, focusText);
         }
 
         // The turn's own baseline replaces the fallback the moment its instance exists: sampled here, on the instance this
@@ -1012,6 +1014,13 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
     }
 
+    /// <summary>The text a typed message carries, one paragraph per text block; used where a delivery seam still hands only text.</summary>
+    internal static string MessageText(ChatMessage message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        return string.Join("\n", message.Content.OfType<TextBlock>().Select(static block => block.Text));
+    }
+
     /// <summary>The user message of a turn: the text block (when there is text), then the attachments in attaching order.</summary>
     internal static ChatMessage UserMessage(string text, IReadOnlyList<ContentBlock> attachments)
     {
@@ -1051,7 +1060,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// </summary>
     public async Task<bool> StartAutoRereviewAsync(string stepId, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(stepId) || string.IsNullOrWhiteSpace(Session.WorkspacePath))
+        if (string.IsNullOrWhiteSpace(stepId) || string.IsNullOrWhiteSpace(WorkingDirectory))
         {
             return false;
         }
@@ -1070,7 +1079,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             }
 
             return await host
-                .StartAutoRereviewAsync(SessionId, Session.WorkspacePath, stepId, ct)
+                .StartAutoRereviewAsync(SessionId, WorkingDirectory, stepId, ct)
                 .ConfigureAwait(false);
         }
         finally
@@ -1086,7 +1095,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             return ReviewStartResult.Refused("The review names no checklist step.");
         }
 
-        if (Session.WorkspacePath is not { Length: > 0 } workingDirectory)
+        if (WorkingDirectory is not { Length: > 0 } workingDirectory)
         {
             return ReviewStartResult.Refused("The session has no working directory, so there is nothing to review.");
         }
@@ -1157,255 +1166,10 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     }
 
     /// <summary>
-    /// Starts a user-driven session under this host's root and runs its first turn (Core: <see cref="AgentHost.StartUserChildAsync"/>).
-    /// The caller names the agent (<paramref name="definition"/>), so the tab's kind and model are the user's pick; the
-    /// session row, the run slot, the approval path and the cancellation table are the same ones a model spawn uses. The
-    /// host is built first: a user session can only start under a root the host already holds, and opening its tab must not
-    /// take the focus from the session the user is in.
-    /// </summary>
-    internal async Task<SubAgentOutcome> StartUserChildAsync(
-        AgentDefinition definition,
-        string text,
-        IReadOnlyList<ContentBlock> attachments,
-        string? sessionTitle,
-        Action<AgentEvent> sink,
-        CancellationToken ct,
-        string? turnNote = null)
-    {
-        ArgumentNullException.ThrowIfNull(definition);
-        ArgumentNullException.ThrowIfNull(attachments);
-        ArgumentNullException.ThrowIfNull(sink);
-        // Counted before the host is resolved, exactly like SpawnChildAsync: a prompt reload must not swap the host (and
-        // dispose its approval handlers) in between.
-        Interlocked.Increment(ref outsideChildren);
-
-        // The run carries its session: the row and the id only exist once the run announced itself, so the holder starts empty
-        // and the sink fills it in before any tool of this run can ask for approval. It is set right before the run starts, so
-        // the value belongs to the run's flow alone.
-        try
-        {
-            var agentHost = await ResolveHostAsync(ct).ConfigureAwait(false);
-            // After the host exists, so the snapshot is the one it was built from: the index line and the skill tool the prompt
-            // points at must be the ones the actor running this session actually holds.
-            if (Volatile.Read(ref skillSnapshot) is { } skills)
-            {
-                definition = skills.Decorate(definition);
-            }
-
-            var run = new UserChildRun();
-            var forward = new ForwardingSink(value =>
-            {
-                TrackUserChildRun(value, run, sessionTitle, sink);
-                sink(value);
-            });
-            var outer = currentUserChild.Value;
-            currentUserChild.Value = run;
-            try
-            {
-                var message = UserMessage(text, attachments);
-                return await Task.Run(() => agentHost.StartUserChildAsync(definition, message, sessionTitle, forward, ct, turnNote), CancellationToken.None)
-                    .ConfigureAwait(false);
-            }
-            finally
-            {
-                currentUserChild.Value = outer;
-            }
-        }
-        finally
-        {
-            Interlocked.Decrement(ref outsideChildren);
-        }
-    }
-
-    /// <summary>
-    /// One more turn of a user session (Core: <see cref="AgentHost.RunUserChildTurnAsync"/>): one message is one run, so it
-    /// queues for a tree slot exactly like the first one and ends with one <see cref="AgentSubAgentFinished"/> carrying that
-    /// run's usage. The events reach <paramref name="sink"/> on a worker thread.
-    /// </summary>
-    internal async Task RunUserChildTurnAsync(
-        AgentInstance child,
-        string text,
-        IReadOnlyList<ContentBlock> attachments,
-        Action<AgentEvent> sink,
-        CancellationToken ct,
-        string? turnNote = null,
-        bool receiptTurn = false)
-    {
-        ArgumentNullException.ThrowIfNull(child);
-        ArgumentNullException.ThrowIfNull(sink);
-        var agentHost = await ResolveHostAsync(ct).ConfigureAwait(false);
-
-        // Opened after the first await (see ForgeLog.Scope), so the caller's flow keeps its own column: from here the run's
-        // whole flow — Core loop, tools, failures — logs under the session it belongs to.
-        using var turnScope = ForgeLog.Scope(child.SessionId);
-        var message = UserMessage(text, attachments);
-        child.TurnNote = turnNote;
-        child.ReceiptTurn = receiptTurn;
-
-        // A later turn of a session this runtime already holds: the id is known before the run starts, so the funnel is
-        // registered with it up front.
-        var run = new UserChildRun { SessionId = child.SessionId };
-        SetSessionSink(child.SessionId, sink);
-        var outer = currentUserChild.Value;
-        currentUserChild.Value = run;
-        try
-        {
-            await Task.Run(
-                    async () =>
-                    {
-                        await foreach (var value in agentHost.RunUserChildTurnAsync(child, message, ct).ConfigureAwait(false))
-                        {
-                            TrackUserChildRun(value, run, title: null, sink);
-                            sink(value);
-                        }
-                    },
-                    CancellationToken.None)
-                .ConfigureAwait(false);
-        }
-        finally
-        {
-            currentUserChild.Value = outer;
-        }
-    }
-
-    /// <summary>
-    /// Rebuilds a stored user session as an instance of this host (Core: <see cref="AgentHost.ResumeUserChildAsync"/>) after a
-    /// restart or a released tab. Idempotent: an instance this host already holds for that session is returned as-is.
-    /// </summary>
-    internal async Task<AgentInstance> ResumeUserChildAsync(
-        string sessionId,
-        string workingDirectory,
-        AgentDefinition definition,
-        CancellationToken ct)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        var agentHost = await ResolveHostAsync(ct).ConfigureAwait(false);
-        // Rebuilt from the store, so this is a fresh instance: the same snapshot the host was built from has to decorate it,
-        // exactly like StartUserChildAsync, or a resumed agent session would lose its kind's index (and its skill tool).
-        if (Volatile.Read(ref skillSnapshot) is { } skills)
-        {
-            definition = skills.Decorate(definition);
-        }
-
-        var child = await agentHost.ResumeUserChildAsync(sessionId, workingDirectory, definition, ct).ConfigureAwait(false);
-        RegisterUserChild(sessionId, await StoredTitleAsync(sessionId, definition, ct).ConfigureAwait(false));
-        return child;
-    }
-
-    /// <summary>
-    /// The instance this host holds for the user-driven session <paramref name="sessionId"/>, running or idle; null when it
-    /// holds none (a session this host never resumed, or one whose instance was forgotten).
-    /// </summary>
-    internal AgentInstance? FindUserChild(string sessionId)
-    {
-        AgentHost? built;
-        lock (gate)
-        {
-            built = host;
-        }
-
-        return built?.FindUserChild(sessionId);
-    }
-
-    /// <summary>
-    /// Drops the instance this host holds for a user session so the next <see cref="ResumeUserChildAsync"/> really rebuilds it
-    /// from the store with the definition handed there (Core: <see cref="AgentHost.ForgetUserChild"/>, which also states what
-    /// stays untouched). Only the user's own change of an agent session's kind or model asks for it: the tab calls it right
-    /// before that resume, so the change takes effect from the next turn and a turn still running keeps its instance.
-    /// </summary>
-    internal bool ForgetUserChild(string? agentId)
-    {
-        if (string.IsNullOrEmpty(agentId))
-        {
-            return false;
-        }
-
-        AgentHost? built;
-        lock (gate)
-        {
-            built = host;
-        }
-
-        return built?.ForgetUserChild(agentId) ?? false;
-    }
-
-    /// <summary>
-    /// The name a user-driven child's cards show: the store's title, which is what the tab and the tree row name the session.
-    /// The kind's name stands in only when the store has no row to read (a resumed session that vanished).
-    /// </summary>
-    private async Task<string> StoredTitleAsync(string sessionId, AgentDefinition definition, CancellationToken ct)
-    {
-        try
-        {
-            var stored = await services.Store.GetSessionAsync(sessionId, ct).ConfigureAwait(false);
-            if (!string.IsNullOrWhiteSpace(stored?.Title))
-            {
-                return stored.Title;
-            }
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
-        {
-            AppLogs.Approval.ZLogWarning($"the title of the agent session '{sessionId}' could not be read: {exception.Message}");
-        }
-
-        return definition.Name;
-    }
-
-    /// <summary>
-    /// One event of a user-driven run. Its own start is emitted ahead of the loop, so that one names this session: the id is
-    /// remembered (the card of a later approval or question belongs to it), the session is registered as owning itself, and its
-    /// tab's funnel is keyed by the id it just learned. Everything after it is the session's own children, which are ordinary
-    /// sub-agents. The session's own start is the one whose child session <b>is</b> this run's session - not merely the first
-    /// start of a run that did not know its id yet: a resumed session knows it up front, and its own start must still claim the
-    /// session for itself, or everything it spawns inherits the root.
-    /// </summary>
-    private void TrackUserChildRun(AgentEvent value, UserChildRun run, string? title, Action<AgentEvent> sink)
-    {
-        // Registered first: a user-driven child's own start must not open the window TrackSubAgent hands a model-spawned one -
-        // this run's tab decides whether the row it created may be named.
-        if (value is AgentSubAgentStarted { ChildSessionId.Length: > 0 } child
-            && (run.SessionId is null || string.Equals(run.SessionId, child.ChildSessionId, StringComparison.Ordinal)))
-        {
-            run.SessionId = child.ChildSessionId;
-            RegisterUserChild(child.ChildSessionId, title);
-        }
-
-        TrackSubAgent(value);
-        if (value is AgentSubAgentStarted { ChildSessionId.Length: > 0 } started
-            && (run.SessionId is null || string.Equals(run.SessionId, started.ChildSessionId, StringComparison.Ordinal)))
-        {
-            // The session is its own lowest common ancestor: its tab owns it, not the tab of the session that opened it.
-            NoteAgentOwner(started.ChildId, started.ChildId, sessionId: started.ChildSessionId);
-            // The tab's funnel is keyed by the session id, and this run announces it before any tool of the run can spawn a
-            // child - so the child's events find the tab from the very first one.
-            SetSessionSink(started.ChildSessionId, sink);
-        }
-    }
-
-    /// <summary>
-    /// Records which session's tab owns <paramref name="agentId"/>, inherited through the agent that spawned it (a
-    /// user-driven session owns itself, see <paramref name="sessionId"/>). Called under no lock: it takes
-    /// <see cref="gate"/> itself.
-    /// </summary>
-    private void NoteAgentOwner(string agentId, string parentAgentId, string? sessionId = null)
-    {
-        lock (gate)
-        {
-            if (disposed)
-            {
-                return;
-            }
-
-            agentOwners[agentId] = sessionId
-                                   ?? (agentOwners.TryGetValue(parentAgentId, out var inherited) ? inherited : SessionId);
-        }
-    }
-
-    /// <summary>
-    /// The one funnel for an event of a run that outlives the turn that started it (every <c>spawn_agent</c>): it registers what
-    /// the event says about the tree, then delivers it - once - to the tab of the session that owns that agent. Registration comes
-    /// first: a plugin or workflow call of that agent resolves its scope through the same map, and the tab may act on the event
-    /// immediately (its stop button is the first thing that needs the alias).
+    /// The one funnel for an event of a run that outlives the turn that started it (every <c>spawn_agent</c>): it registers
+    /// what the event says about the tree, then delivers it to the session's tab. Registration comes first: a plugin or
+    /// workflow call of that agent resolves its scope through the same map, and the tab may act on the event immediately
+    /// (its stop button is the first thing that needs the alias).
     /// <para>A tab that is not open owns nothing to deliver to: the event is dropped, and the record it was about is what the store
     /// replays when that tab is opened again. Nothing is buffered here - a background child's events must not cost memory for a view
     /// that may never exist.</para>
@@ -1416,103 +1180,33 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         Action<AgentEvent>? sink;
         lock (gate)
         {
-            sinks.TryGetValue(OwnerOf(value.AgentId), out sink);
+            sink = sessionSink;
         }
 
         sink?.Invoke(value);
     }
 
-    /// <summary>
-    /// The session whose tab owns events about <paramref name="agentId"/>: the root session for the root and everything it
-    /// spawned, a user-driven session's own id for it and its children. An agent whose start this runtime never saw (a run that
-    /// began in another process) is the root's, the one session every runtime has a tab for. Called under <see cref="gate"/>.
-    /// </summary>
-    private string OwnerOf(string agentId)
+    /// <summary>Registers the event funnel of the session's tab; called from the tab's attach.</summary>
+    internal void SetSessionSink(Action<AgentEvent> sink)
     {
-        if (string.Equals(agentId, "root", StringComparison.Ordinal))
-        {
-            return SessionId;
-        }
-
-        return agentOwners.TryGetValue(agentId, out var owned) ? owned : SessionId;
-    }
-
-    /// <summary>Registers the event funnel of one session's tab; called from the tab's attach.</summary>
-    internal void SetSessionSink(string sessionId, Action<AgentEvent> sink)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         ArgumentNullException.ThrowIfNull(sink);
         lock (gate)
         {
             if (!disposed)
             {
-                sinks[sessionId] = sink;
+                sessionSink = sink;
             }
         }
     }
 
-    /// <summary>
-    /// Withdraws it again: the tab closed, became read-only, or moved to another session id (an agent session whose row was
-    /// created mid-turn). Events arriving afterwards are dropped, not delivered to a view that no longer exists.
-    /// </summary>
-    internal void ClearSessionSink(string sessionId)
+    /// <summary>Withdraws the funnel again: the tab closed or became read-only.</summary>
+    internal void ClearSessionSink()
     {
         lock (gate)
         {
-            sinks.Remove(sessionId);
+            sessionSink = null;
         }
     }
-
-    /// <summary>
-    /// A model-written name for a user-driven child session. The tab reads the store, but the approval and question cards read
-    /// <see cref="IAgentSessionScope.ChildSessionTitle"/> - the name this runtime registered when the run started - so the
-    /// registry follows, or the next card of that session still says "root › Worker 1". A session no child entry holds (the
-    /// root, a model-spawned sub-agent) is left alone.
-    /// </summary>
-    private void RenameUserChild(string sessionId, string title)
-    {
-        lock (gate)
-        {
-            if (userChildren.ContainsKey(sessionId))
-            {
-                userChildren[sessionId] = title;
-            }
-        }
-    }
-
-    /// <summary>Remembers a user-driven child session of this root and the name its cards show.</summary>
-    private void RegisterUserChild(string sessionId, string? title)
-    {
-        lock (gate)
-        {
-            if (disposed)
-            {
-                return;
-            }
-
-            if (!userChildren.ContainsKey(sessionId) || !string.IsNullOrWhiteSpace(title))
-            {
-                userChildren[sessionId] = string.IsNullOrWhiteSpace(title) ? sessionId : title;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Stops every run of a user session under this root, queued or running (Core: <see cref="AgentHost.StopUserChildren"/>),
-    /// and returns how many were stopped. The root's own turn is not touched: the shell stops that one itself and calls this
-    /// when the user presses stop on the root's tab.
-    /// </summary>
-    internal int StopUserChildren(string? reason = null)
-    {
-        AgentHost? built;
-        lock (gate)
-        {
-            built = host;
-        }
-
-        return built?.StopUserChildren(reason) ?? 0;
-    }
-
     /// <summary>
     /// Stops the background children spawned from <paramref name="parentSessionId"/> on this host - every one of them when it is
     /// null, which is what a root's stop means (the whole tree). A spawned child (<c>spawn_agent</c> never waits) is not
@@ -1572,17 +1266,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         return current?.IsSubAgentResumable(agentId) ?? false;
     }
 
-    /// <summary>Stops one user session's current run by its agent id - the stop button of its own tab; false when it is not running.</summary>
-    internal bool StopUserChild(string agentId, string reason)
-    {
-        if (string.IsNullOrEmpty(agentId) || SubAgentControl is not { } control)
-        {
-            return false;
-        }
-
-        return control.Stop(agentId, reason) == SubAgentControlResult.Accepted;
-    }
-
     // ---------------------------------------------------------------- session messaging / reply receipts
 
     /// <summary>The host's mailboxes; null until the host is built, which is when the first turn needs it.</summary>
@@ -1601,7 +1284,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// Adds one message to a session's history without running a turn (a receipt that arrived while it was idle). The
     /// caller checked that no turn of that session is running.
     /// </summary>
-    internal async Task AppendSessionMessageAsync(string sessionId, string text, CancellationToken ct)
+    internal async Task AppendSessionMessageAsync(string sessionId, ChatMessage message, CancellationToken ct)
     {
         AgentHost? built;
         lock (gate)
@@ -1612,11 +1295,11 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         if (built is null)
         {
             // Nothing is loaded: write the message into the store so the next resume reads it like any other user message.
-            await services.Store.AppendAsync(sessionId, ChatMessage.User(text), null, ct).ConfigureAwait(false);
+            await services.Store.AppendAsync(sessionId, message, null, ct).ConfigureAwait(false);
             return;
         }
 
-        await built.AppendSessionMessageAsync(sessionId, text, ct).ConfigureAwait(false);
+        await built.AppendSessionMessageAsync(sessionId, message, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -1634,7 +1317,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             return new StepReviewApproval(false, "No step to approve.");
         }
 
-        if (string.IsNullOrWhiteSpace(Session.WorkspacePath))
+        if (string.IsNullOrWhiteSpace(WorkingDirectory))
         {
             return new StepReviewApproval(false, "This session has no worktree, so there is nothing to approve.");
         }
@@ -1654,7 +1337,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             }
 
             return await host
-                .ApproveStepReviewAsync(SessionId, Session.WorkspacePath, stepId, ct)
+                .ApproveStepReviewAsync(SessionId, WorkingDirectory, stepId, ct)
                 .ConfigureAwait(false);
         }
         finally
@@ -1682,17 +1365,24 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
     }
 
-    /// <summary>Sets <see cref="RootDefinition"/>; returns false when it is unchanged (same kind and model settings).</summary>
-    public bool SetRootDefinition(AgentDefinition? definition)
+    /// <summary>Sets <see cref="RootDefinition"/> and the live model selection; false when both are unchanged.</summary>
+    public bool SetRootDefinition(AgentDefinition? definition, ModelSettings selectedModel)
     {
+        var model = definition?.Model ?? selectedModel;
         lock (gate)
         {
-            if (SameDefinition(rootDefinition, definition))
+            if (SameDefinition(rootDefinition, definition) && selectedRootModel == model)
             {
                 return false;
             }
 
             rootDefinition = definition;
+            selectedRootModel = model;
+            Volatile.Write(
+                ref currentAgentKind,
+                definition is { Name.Length: > 0 } selected && !string.Equals(selected.Name, "Root", StringComparison.Ordinal)
+                    ? selected.Name
+                    : null);
             rootStale = true;
             return true;
         }
@@ -1723,7 +1413,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
         // The same agent AgentHost.CreateRoot would build by default, with the block as its role text.
         return definition is null
-            ? new AgentDefinition("Root", "Main coding agent.", orchestration, rootModel)
+            ? new AgentDefinition("Root", "Main coding agent.", orchestration, Volatile.Read(ref selectedRootModel))
             : definition with
             {
                 Prompt = definition.Prompt.Length == 0 ? orchestration : definition.Prompt + "\n\n" + orchestration,
@@ -1751,7 +1441,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         {
             var preferences = services.SkillSettings?.Invoke() ?? Skills.SkillPreferences.Default;
             var discovery = Services.SkillCatalog.Discover(Skills.SkillSources.Resolve(
-                Session.WorkspacePath,
+                WorkingDirectory,
                 AgentRuntimeServices.UserDirectory(),
                 AgentRuntimeServices.ProductSkillsDirectory,
                 preferences.Imports));
@@ -1810,9 +1500,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// (<paramref name="fromSessionId"/> is null): that one answers nobody, so nothing is refused. Null when no turn is
     /// running, in which case the caller queues the receipt as the next task.
     /// </summary>
-    public Interjection? TryInterjectReply(string text, string? fromSessionId)
+    public Interjection? TryInterjectReply(ChatMessage message, string? fromSessionId)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        ArgumentNullException.ThrowIfNull(message);
         lock (gate)
         {
             if (disposed || activeRoot is null)
@@ -1820,24 +1510,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                 return null;
             }
 
-            return fromSessionId is { Length: > 0 } from ? activeRoot.InterjectReply(text, from) : activeRoot.Interject(text);
+            return fromSessionId is { Length: > 0 } from ? activeRoot.InterjectReply(message, from) : activeRoot.Interject(message);
         }
-    }
-
-    /// <summary>
-    /// Hands one receipt to the running turn of the user-driven session <paramref name="sessionId"/> - this host's own
-    /// instance for that session, the root's inbox being another conversation's. Null when this host holds no instance for
-    /// that session, in which case the caller queues the receipt as it does for the root.
-    /// </summary>
-    internal Interjection? TryInterjectReplyChild(string sessionId, string text, string? fromSessionId)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(text);
-        if (string.IsNullOrEmpty(sessionId) || FindUserChild(sessionId) is not { } child)
-        {
-            return null;
-        }
-
-        return fromSessionId is { Length: > 0 } from ? child.InterjectReply(text, from) : child.Interject(text);
     }
 
     /// <summary>
@@ -1853,90 +1527,94 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         }
     }
 
-    /// <summary>
-    /// Hands a user message with attachments to the running turn of the user-driven session <paramref name="sessionId"/> (an
-    /// agent-session tab's own run), delivered with them at the next tool-batch boundary - the root's very inbox on the root's
-    /// own turn, this session's instance here. The text may be empty only when an attachment is present. Null when this host
-    /// holds no instance for that session, in which case the caller queues the message as it does for the root.
-    /// </summary>
-    internal Interjection? TryInterjectChild(string sessionId, string text, IReadOnlyList<ContentBlock> attachments)
-    {
-        ArgumentNullException.ThrowIfNull(text);
-        ArgumentNullException.ThrowIfNull(attachments);
-        if (attachments.Count == 0)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(text);
-        }
-
-        if (string.IsNullOrEmpty(sessionId) || FindUserChild(sessionId) is not { } child)
-        {
-            return null;
-        }
-
-        return child.Interject(UserContent(text, attachments));
-    }
-
-    /// <summary>
-    /// Takes back an interjection of a user-driven session's turn the loop has not delivered yet, the child's counterpart of
-    /// <see cref="TryWithdraw"/>. False when it already reached the model or that session holds none.
-    /// </summary>
-    internal bool TryWithdrawChild(string sessionId, Interjection interjection)
-    {
-        ArgumentNullException.ThrowIfNull(interjection);
-        return !string.IsNullOrEmpty(sessionId) && FindUserChild(sessionId)?.Withdraw(interjection) == true;
-    }
-
     // --- compaction ---
+    private bool rootIsCompacting;
+
+    /// <summary>
+    /// Admits one idempotent manual compaction request for the session's root agent (the HTTP compact endpoint and
+    /// callers that want the queued item before it finishes). The request runs between steps of a running turn, or
+    /// immediately on the idle loop drain.
+    /// </summary>
+    public async Task<ManualCompactionRequest> RequestCompactionAsync(
+        string? inputId,
+        string? delivery,
+        Action<AgentEvent>? sink,
+        CancellationToken ct)
+    {
+        var (agentHost, agent) = await Task.Run(() => ResolveAsync(), ct).ConfigureAwait(false);
+        IAgentEventSink forwarding = sink is null ? NullAgentEventSink.Instance : new ForwardingSink(sink);
+        return await agentHost.RequestCompactionAsync(agent, forwarding, inputId, delivery, ct).ConfigureAwait(false);
+    }
+
+    private sealed class NullAgentEventSink : IAgentEventSink
+    {
+        public static readonly NullAgentEventSink Instance = new();
+
+        public void Emit(AgentEvent value)
+        {
+        }
+    }
+
     /// <summary>
     /// Manual compaction of the root context (<c>/compact</c>, the context gauge): ignores the ceiling and the
     /// automatic-compaction switch and summarizes the stored context into a checkpoint. Returns null when nothing was
-    /// compacted. Waits while a turn or another compaction holds the root; throws <see cref="ObjectDisposedException"/>
-    /// when the runtime is disposed and <see cref="CompactionFailedException"/> when no usable summary came back.
+    /// compacted. During a running turn the request is queued into the loop and runs between model steps; otherwise it
+    /// waits for the root slot and runs immediately. Throws <see cref="ObjectDisposedException"/>, cancellation, or
+    /// <see cref="CompactionFailedException"/> when no usable summary came back.
     /// </summary>
     public async Task<CompactionResult?> CompactNowAsync(Action<AgentEvent> sink, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(sink);
         var (agentHost, agent) = await Task.Run(() => ResolveAsync(), ct).ConfigureAwait(false);
+        IAgentEventSink forwarding = new ForwardingSink(sink);
+        bool turnActive;
+        lock (gate)
+        {
+            turnActive = activeRoot is not null && !rootIsCompacting;
+        }
+
+        if (turnActive)
+        {
+            var request = await agentHost
+                .RequestCompactionAsync(agent, forwarding, inputId: null, delivery: "steer", ct)
+                .ConfigureAwait(false);
+            return await AwaitCompactionAsync(request, ct).ConfigureAwait(false);
+        }
+
         await AcquireActiveRootAsync(agent, ct).ConfigureAwait(false);
+        lock (gate)
+        {
+            rootIsCompacting = true;
+        }
 
         try
         {
-            return await Task.Run(() => agentHost.CompactAsync(agent, new ForwardingSink(sink), ct), CancellationToken.None)
+            var request = await agentHost
+                .RequestCompactionAsync(agent, forwarding, inputId: null, delivery: "steer", ct)
                 .ConfigureAwait(false);
+            return await AwaitCompactionAsync(request, ct).ConfigureAwait(false);
         }
         finally
         {
+            lock (gate)
+            {
+                rootIsCompacting = false;
+            }
+
             ReleaseActiveRoot(agent);
         }
     }
-    /// <summary>
-    /// Manual compaction of a user-driven child session: summarizes that child's stored context instead of the root's.
-    /// The caller serializes it with the child's turns; throws <see cref="ObjectDisposedException"/> when the runtime is
-    /// disposed and <see cref="CompactionFailedException"/> when no usable summary came back.
-    /// </summary>
-    internal async Task<CompactionResult?> CompactUserChildAsync(
-        AgentInstance child,
-        Action<AgentEvent> sink,
-        CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(child);
-        ArgumentNullException.ThrowIfNull(sink);
-        // Counted before the host is resolved, like every operation outside a root turn, so a prompt reload cannot swap
-        // the host under a compaction in flight.
-        Interlocked.Increment(ref outsideChildren);
-        try
-        {
-            using var scope = ForgeLog.Scope(child.SessionId);
-            var agentHost = await ResolveHostAsync(ct).ConfigureAwait(false);
-            return await Task.Run(() => agentHost.CompactAsync(child, new ForwardingSink(sink), ct), CancellationToken.None)
-                .ConfigureAwait(false);
-        }
-        finally
-        {
-            Interlocked.Decrement(ref outsideChildren);
-        }
-    }
 
+    private static async Task<CompactionResult?> AwaitCompactionAsync(ManualCompactionRequest request, CancellationToken ct)
+    {
+        var outcome = await request.Completion.WaitAsync(ct).ConfigureAwait(false);
+        if (outcome.Status == CompactionStatus.Failed && outcome.ErrorType != "compaction.unavailable")
+        {
+            throw new CompactionFailedException(outcome.Error ?? "Compaction failed", errorType: outcome.ErrorType);
+        }
+
+        return outcome.Result;
+    }
     // --- end compaction ---
 
     /// <summary>Whether interjections wait to be taken (a busy reason of the handover check); does not take them.</summary>
@@ -1970,12 +1648,6 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// </summary>
     internal void TrackSubAgent(AgentEvent value)
     {
-        if (value is AgentSubAgentStarted { AgentId.Length: > 0, ChildId.Length: > 0 } spawned)
-        {
-            // Every start names the agent that issued it, which is how the whole tree gets an owner without asking the store.
-            NoteAgentOwner(spawned.ChildId, spawned.AgentId);
-        }
-
         // The router is optional (a composition without the script host has none) and only the tool aliasing needs it: the
         // child's session id and its naming window are this runtime's own bookkeeping and must work either way.
         var router = services.ToolRouter;
@@ -1999,7 +1671,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                     // A model-spawned child names itself by the same rule as the root: only a run that starts the child's
                     // first turn opens the window (Core read LastSeqAsync == 0 before this event), so a reused child's
                     // later run never gets a second naming chance. A user-driven session's tab decides for its own row.
-                    if (started.FirstTurn && !userChildren.ContainsKey(started.ChildSessionId))
+                    if (started.FirstTurn)
                     {
                         namingWindows.Add(started.ChildSessionId);
                         childNamingNudges.Remove(started.ChildSessionId);
@@ -2115,7 +1787,26 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             definition = rootDefinition;
         }
 
-        agent = await built.ResumeRootAsync(SessionId, Session.WorkspacePath, CancellationToken.None, WithOrchestration(definition)).ConfigureAwait(false);
+        if (definition is null
+            && Volatile.Read(ref currentAgentKind) is { Length: > 0 } kindName
+            && built.Catalog.TryGet(kindName, out var kind))
+        {
+            // A session on a named agent keeps it across restarts; the live selected model (not the stale session snapshot)
+            // supplies the kind's model when one was persisted, else the kind's own configured model. The derived definition
+            // is cached so later turns reuse the host instead of rebuilding.
+            var model = Session.Model is null ? kind.Model : Volatile.Read(ref selectedRootModel);
+            definition = kind with { Model = model };
+            lock (gate)
+            {
+                if (rootDefinition is null && string.Equals(currentAgentKind, kind.Name, StringComparison.Ordinal))
+                {
+                    rootDefinition = definition;
+                    selectedRootModel = definition.Model;
+                }
+            }
+        }
+
+        agent = await built.ResumeRootAsync(SessionId, WorkingDirectory, CancellationToken.None, WithOrchestration(definition)).ConfigureAwait(false);
         lock (gate)
         {
             host = built;
@@ -2190,9 +1881,9 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// (<see cref="WorkspaceLayout.SessionScratchPath"/>). Null when the context has no workspace to put it under, which is the
     /// one case where the tool would have nothing to point the child's <c>TMPDIR</c> at.
     /// </summary>
-    internal string? ScratchDirectory => string.IsNullOrWhiteSpace(Session.WorkspacePath)
+    internal string? ScratchDirectory => string.IsNullOrWhiteSpace(WorkingDirectory)
         ? null
-        : WorkspaceLayout.SessionScratchPath(Session.WorkspacePath, SessionId);
+        : WorkspaceLayout.SessionScratchPath(WorkingDirectory, SessionId);
 
     /// <summary>
     /// Runs the recovery for this runtime and awaits the same task afterwards. It is bound to the host it recovered into: a
@@ -2623,30 +2314,31 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     {
         // Armed before the sources are read: an edit made while this build runs marks the snapshot stale instead of getting lost.
         StartPromptWatch();
-        var handler = services.Approvals?.CreateHandler(Session, this, IsUnattendedTurn);
+        var workingDirectory = WorkingDirectory;
+        var handler = services.Approvals?.CreateHandler(Session, IsUnattendedTurn);
 
         // A retried build (the first resume failed) replaces the handler; the old one must not keep a dead wait alive.
         approvalHandler?.Dispose();
         approvalHandler = handler;
         questionHandler?.Dispose();
-        questionHandler = services.Approvals?.CreateQuestionHandler(Session, this, IsUnattendedTurn);
+        questionHandler = services.Approvals?.CreateQuestionHandler(Session, IsUnattendedTurn);
 
         // One snapshot per build: the system slot and the agent kinds stay fixed for this host.
-        var templates = services.PromptTemplates?.Resolve(Session.WorkspacePath)
+        var templates = services.PromptTemplates?.Resolve(workingDirectory)
             ?? PromptTemplateSet.BuiltIn(Prompts.AppPromptTexts.Registry);
         // No template text from the user means the built-in one; there is one built-in text now (it names Forge).
         var systemSlot = templates.Slot(PromptSlotIds.System);
         // A blank slot file is no override: the row must not link a file whose text is not the one in context.
         var systemFile = string.IsNullOrWhiteSpace(systemSlot) ? null : templates.SlotPath(PromptSlotIds.System);
 
-        var mainModel = services.AgentDefaults?.Invoke(AgentIds.Main) ?? services.Model;
+        var mainModel = Volatile.Read(ref selectedRootModel);
         var subAgents = CurrentSubAgentLimits();
         var userDirectory = AgentRuntimeServices.UserDirectory();
         // One read gives both the text and the file it came from, so a layer's row can never link another layer's path.
         // What the chat can draw (diagrams, images, file links) rides the system slot rather than a per-agent role: every agent
         // of every session kind reads the same bytes, so a sub-agent needs no plumbing of its own. Like every other layer it is a
         // snapshot per host, so a preference reaches the next build and never mutates a running turn's prefix.
-        var resolved = LayerSources.ResolveWithFiles(systemSlot, userDirectory, Session.WorkspacePath);
+        var resolved = LayerSources.ResolveWithFiles(systemSlot, userDirectory, workingDirectory);
         var rendering = ChatRenderingPrompt.Build();
         var layers = rendering.Length == 0
             ? resolved.Layers
@@ -2659,17 +2351,16 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             systemFile,
             resolved.GlobalAgentPath,
             resolved.ProjectAgentPath,
-            Session.WorkspacePath,
+            workingDirectory,
             userDirectory is null ? null : Path.GetDirectoryName(userDirectory)));
 
         // One skills snapshot per host, like the templates above: the skill index is bytes of the root's cached prefix and the
         // <c>skill</c> tool has to answer from the same set, so discovery and the gates are computed here and nowhere else.
         // The products own skills are the lowest-priority source, so a workspace or user skill of the same name is the one the
         // index lists. A change to the preferences reaches the next host or a reload, never a running turn.
-        rootModel = mainModel;
         var skillPreferences = services.SkillSettings?.Invoke() ?? Skills.SkillPreferences.Default;
         var skillDiscovery = Services.SkillCatalog.Discover(Skills.SkillSources.Resolve(
-            Session.WorkspacePath,
+            workingDirectory,
             userDirectory,
             AgentRuntimeServices.ProductSkillsDirectory,
             skillPreferences.Imports));
@@ -2681,7 +2372,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         var breakdown = OrchestrationPrompt.Describe(skills.RootSkills);
         orchestration = breakdown.Text;
         Volatile.Write(ref orchestrationBreakdown, orchestration.Length > 0 ? breakdown : OrchestrationBreakdown.Empty);
-        specToolsOn = WorkspaceHasSpecs(Session.WorkspacePath);
+        specToolsOn = WorkspaceHasSpecs(workingDirectory);
         gitToolsOn = !IsGeneralSession();
         var compaction = services.CurrentCompaction();
         var defaults = new AgentOptions();
@@ -2754,6 +2445,8 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                     Budget = OutputBudget.Create(artifactLimits.Item1, artifactLimits.Item2),
                     SendToolImagesToModel = services.SendToolImages ?? (static () => true),
                     ModelInputs = services.ModelInputs,
+                    NativeCompaction = services.NativeCompaction,
+                    WireCarriesMedia = services.WireCarriesMedia,
                 },
             });
         appliedCompaction = compaction;
@@ -2803,7 +2496,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     /// session sends a message on the user's behalf (continuing a failed turn), so an edited slot is what goes out, exactly as
     /// the quota automation reads its own slot.
     /// </summary>
-    public string? PromptText(string slotId) => services.PromptTemplates?.Resolve(Session.WorkspacePath).Slot(slotId);
+    public string? PromptText(string slotId) => services.PromptTemplates?.Resolve(WorkingDirectory).Slot(slotId);
 
     /// <summary>
     /// Re-reads every prompt source: from the next turn on the session runs on a fresh agent host (templates, system slot,
@@ -2819,7 +2512,12 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             // reload can be applied once the turn has ended. A background child counts as running until it has reported, not until
             // its last request: it outlives the turn that spawned it, and disposing the host under it would deny it approvals and
             // leave the new host's step-review state without the verdict it is about to write.
-            if (disposed || host is null || activeRoot is not null || Volatile.Read(ref outsideChildren) > 0 || host.HasLiveSubAgents)
+            if (disposed
+                || host is null
+                || activeRoot is not null
+                || Volatile.Read(ref outsideChildren) > 0
+                || host.HasLiveSubAgents
+                || host.HasOutstandingBackgroundJobs)
             {
                 return false;
             }
@@ -2852,7 +2550,12 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         {
             lock (gate)
             {
-                return !disposed && host is not null && activeRoot is null && Volatile.Read(ref outsideChildren) == 0 && !host.HasLiveSubAgents;
+                return !disposed
+                       && host is not null
+                       && activeRoot is null
+                       && Volatile.Read(ref outsideChildren) == 0
+                       && !host.HasLiveSubAgents
+                       && !host.HasOutstandingBackgroundJobs;
             }
         }
     }
@@ -2863,7 +2566,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         // The added skill folders are resolved against this session's worktree, the same resolution discovery uses.
         var imports = services.SkillSettings?.Invoke() ?? Skills.SkillPreferences.Default;
         var folders = new List<string>(imports.Imports.Count);
-        foreach (var import in Skills.SkillSources.Imports(imports.Imports, Session.WorkspacePath))
+        foreach (var import in Skills.SkillSources.Imports(imports.Imports, WorkingDirectory))
         {
             if (!import.IsUnavailable)
             {
@@ -2871,7 +2574,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
             }
         }
 
-        var watcher = new PromptSourceWatcher(AgentRuntimeServices.UserDirectory(), Session.WorkspacePath, folders);
+        var watcher = new PromptSourceWatcher(AgentRuntimeServices.UserDirectory(), WorkingDirectory, folders);
         watcher.Changed += () => OnPromptSourceChanged(watcher);
         promptWatcher = watcher;
         promptsStale = false;
@@ -3022,7 +2725,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         var definition = original is not null && scope.Depth > 0 && snapshot is not null
             ? snapshot.Decorate(original, out kindIndex)
             : scope.Definition;
-        var selected = current.SelectTools(definition, scope.Depth, scope.IsUserSession);
+        var selected = current.SelectTools(definition, scope.Depth);
         var (groups, servers) = ResourceUsageBuilder.Tools(ToolCatalog.Describe(services), selected.Tools, selected.Scripted, toolCalls);
         // The agent's own definition text is a prompt layer like any other; the root's is empty unless the user picked a kind.
         var own = kindIndex.Text.Length == 0 ? definition : original;
@@ -3060,11 +2763,12 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
     }
 
     /// <summary>
-    /// A plugin or workflow call of a child session reaches this scope through the child's alias; the requester names that
-    /// session so its card can sit in its own tab, while the tools and the policy stay this root's.
+    /// A plugin or workflow call of a child session reaches this scope through the child's alias; its card stays on this
+    /// session while the tools and the policy are this session's own.
     /// </summary>
     ValueTask<ApprovalDecision> ISessionToolScope.RequestApprovalAsync(string requesterSessionId, ApprovalRequest request, CancellationToken ct)
     {
+        _ = requesterSessionId;
         SessionApprovalHandler? handler;
         lock (gate)
         {
@@ -3073,29 +2777,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
 
         return handler is null
             ? ValueTask.FromResult(ApprovalDecision.Deny)
-            : handler.RequestAsync(request, requesterSessionId, ct);
-    }
-
-    // IAgentSessionScope: what this runtime's approval and question handlers read about its user-driven child sessions.
-    string? IAgentSessionScope.CurrentChildSessionId => currentUserChild.Value?.SessionId is { Length: > 0 } id ? id : null;
-
-    string? IAgentSessionScope.ChildSessionTitle(string sessionId)
-    {
-        lock (gate)
-        {
-            return userChildren.TryGetValue(sessionId, out var title) ? title : null;
-        }
-    }
-
-    IReadOnlyList<string> IAgentSessionScope.ChildSessionIds
-    {
-        get
-        {
-            lock (gate)
-            {
-                return [.. userChildren.Keys];
-            }
-        }
+            : handler.RequestAsync(request, ct);
     }
 
     ITool? ISessionToolScope.FindTool(string toolName)
@@ -3169,7 +2851,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
         IReadOnlyList<ITool> codeToolsList = [];
         if (services.CodeTools is { } codeTools)
         {
-            codeToolsList = codeTools(Session.WorkspacePath);
+            codeToolsList = codeTools(WorkingDirectory);
             conditional.AddRange(codeToolsList);
         }
 
@@ -3544,7 +3226,7 @@ internal sealed class SessionRuntime : IDisposable, ISessionToolScope, IAgentSes
                     ClientVersion = services.ClientVersion,
                     SessionId = SessionId,
                     ProviderId = provider.Id,
-                    WorkingDirectory = Session.WorkspacePath,
+                    WorkingDirectory = WorkingDirectory,
                     Branch = Session.Branch,
                 },
                 services.ProviderSessions ?? services.Store as IProviderSessionStore,

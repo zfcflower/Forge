@@ -261,30 +261,6 @@ public sealed class SessionTitleNamingTests : IDisposable
     }
 
     [Fact]
-    public async Task An_agent_session_tab_leaves_the_root_requests_alone()
-    {
-        Directory.CreateDirectory(directory);
-        var (store, runtime, provider) = await Session(new Script());
-        using var http = new HttpClient();
-        _ = Tab(store, runtime, http);
-
-        // An agent-session tab of the same root shares this runtime; built after the root's own tab, it must not decide what
-        // the root's requests say - the naming line is the root's own.
-        using var childHttp = new HttpClient();
-        _ = new SessionWorkspaceViewModel(
-            new SessionInfo("child-session", directory, "Worker 1", DateTimeOffset.UnixEpoch) { ParentSessionId = runtime.SessionId },
-            runtime,
-            checkpoints: null,
-            store,
-            new ProviderServices(Path.Combine(directory, "settings.json"), directory, childHttp),
-            agentSession: new AgentSessionLaunch(runtime.Session, 1, IsDraft: true, Forge.Core.Prompts.BuiltInAgents.Worker));
-
-        await RunTurnAsync(runtime);
-
-        Assert.Contains("Session title", Suffix(provider.Captured[0]), StringComparison.Ordinal);
-    }
-
-    [Fact]
     public async Task An_automation_turn_cannot_be_named_by_its_model()
     {
         Directory.CreateDirectory(directory);

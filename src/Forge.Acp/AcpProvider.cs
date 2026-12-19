@@ -39,6 +39,19 @@ public sealed class AcpProvider : IChatProvider, IExternalToolBridge
     public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(ChatRequest request, [EnumeratorCancellation] CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
+        foreach (var message in request.Messages)
+        {
+            foreach (var block in message.Content)
+            {
+                if (block is NativeCompactionBlock window)
+                {
+                    throw new Forge.Abstractions.ProviderException(
+                        $"acp: cannot replay native compaction window format '{window.Format}'; use the model/provider that produced it or compact again.",
+                        retryable: false);
+                }
+            }
+        }
+
         MessageCompleted completed;
         bool promptEnded;
         try

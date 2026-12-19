@@ -36,10 +36,10 @@ internal enum ContextLevel
 {
     Normal,
 
-    /// <summary>Within 10 percentage points of U below the trigger line.</summary>
+    /// <summary>Within 10 percentage points of the input window below the compaction ceiling.</summary>
     Warning,
 
-    /// <summary>At or past the trigger line.</summary>
+    /// <summary>At or past the compaction ceiling.</summary>
     Over,
 }
 
@@ -156,10 +156,10 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     /// <summary>True when the context size <em>and</em> the model's input window W are both known: the gauge then shows a percentage.</summary>
     public bool HasContextWindow => contextTokens is not null && usableTokens is > 0;
 
-    /// <summary>C / U in percent (0-100, rounded); 0 while either is unknown.</summary>
+    /// <summary>C / W in percent (0-100, rounded); 0 while either is unknown.</summary>
     public double ContextPercent => ContextRatio is { } ratio ? Math.Round(ratio * 100, 0) : 0;
 
-    /// <summary>Normal, warning (within 10 percentage points of the trigger line) or over (at or past it).</summary>
+    /// <summary>Normal, warning (within 10 percentage points of the input window below the compaction ceiling) or over (at or past it).</summary>
     public ContextLevel ContextLevel => contextLevel;
 
     public bool IsContextWarning => contextLevel == ContextLevel.Warning;
@@ -168,7 +168,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
 
     /// <summary>
     /// The fixed-width gauge next to the readout: five identical slanted segments, the filled ones counting up to the rounded
-    /// fraction C / U. Fixed because it is the strip's stable anchor — the numbers beside it change, the gauge does not resize.
+    /// fraction C / W. Fixed because it is the strip's stable anchor — the numbers beside it change, the gauge does not resize.
     /// </summary>
     public IReadOnlyList<ContextSegment> ContextSegments { get; private set; } = BuildSegments(0);
 
@@ -428,9 +428,9 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>
-    /// "62k/170k · 36%" next to the gauge: the current context C over the model's usable input budget U (the window minus
-    /// the output reserve, the same budget the trigger line is a share of). With an unknown window it is the token count
-    /// alone; before the first request reported a size it reads "0%", so the right end of the strip keeps its shape.
+    /// "62k/170k · 36%" next to the gauge: the current context C over the model's input window W (the same window the
+    /// compaction ceiling is a share of). With an unknown window it is the token count alone; before the first request
+    /// reported a size it reads "—", so an unmeasured context is never shown as zero.
     /// </summary>
     public string ContextLabel
     {
@@ -492,12 +492,15 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
                     : InstrumentsStrings.SessionStripUsageCacheWrite(Scale(usage.CacheWriteTokens)),
                 InstrumentsStrings.SessionStripUsageCache(                    (SessionUsageMath.CacheHitRatio(usage) * 100).ToString("0.0", CultureInfo.InvariantCulture) + "%"),
                 Price(cost),
-                // The window is the one model constant rather than a session number, so it sits last.
-                InstrumentsStrings.SessionStripUsageWindow(Scale(metadata.ContextWindow ?? 0)));
+                // The window is the one model constant rather than a session number, so it sits last and reads the same
+                // compaction input window the gauge shows.
+                InstrumentsStrings.SessionStripUsageWindow(Scale(Window ?? 0)));
         }
     }
 
     private ModelMetadata Metadata => sources.ModelMetadata(currentModel(), currentProvider());
+
+    private int? Window => sources.CompactionWindow(currentModel(), currentProvider());
 
     /// <summary>
     /// One turn's delta, from the same <see cref="AgentTurnCompleted"/> arithmetic the turn card uses. Only the root agent
@@ -562,7 +565,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
 
     /// <summary>
     /// The root agent's context after a model request or a compaction (Core's <c>AgentContextMeasured</c>): C, its
-    /// model's input window and the compaction ceiling, the last two null when the window is unknown. A sub-agent's report
+    /// model's input window W and the compaction ceiling, the last two null when the window is unknown. A sub-agent's report
     /// is ignored: it has its own model and its own window.
     /// </summary>
     public void NoteContext(string agentId, int contextTokens, int? usableTokens, int? triggerTokens)
@@ -579,7 +582,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
 
     /// <summary>
     /// A manual compaction shrank the root context and reported no measurement of its own: the gauge shows the compactor's
-    /// figure against the budget it last knew, until the next request reports a real size.
+    /// figure against the window and ceiling it last knew, until the next request reports a real size.
     /// </summary>
     public void NoteCompacted(int contextTokens) => SetContext(contextTokens);
 
@@ -703,9 +706,9 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         ? UsageStrings.UsageSummaryCacheWriteSplit(            Scale(usage.CacheWriteTokens),             Scale(usage.CacheWriteTokens - usage.CacheWrite1hTokens),             Scale(usage.CacheWrite1hTokens))
         : Scale(usage.CacheWriteTokens);
 
-    /// <summary>The model's context window, the one constant among the session's numbers; "—" when the model is unknown.</summary>
+    /// <summary>The compaction input window, the one constant among the session's numbers; "—" when the model is unknown.</summary>
     public string UsageWindowText =>
-        Metadata.ContextWindow is { } window ? Scale(window) : UsageStrings.UsageSummaryUnknown;
+        Window is { } window ? Scale(window) : UsageStrings.UsageSummaryUnknown;
 
     /// <summary>"98.5%": the share of the input that came from the prompt cache, one decimal.</summary>
     public string UsageCacheHitText => Ratio(SessionUsageMath.CacheHitRatio(usage));
@@ -854,6 +857,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(UsageCacheWriteText));
         OnPropertyChanged(nameof(UsageCacheHitText));
         OnPropertyChanged(nameof(UsageCostText));
+        OnPropertyChanged(nameof(UsageWindowText));
         OnPropertyChanged(nameof(UsageTurnsText));
         OnPropertyChanged(nameof(UsageDurationText));
         OnPropertyChanged(nameof(UsageTurnCount));

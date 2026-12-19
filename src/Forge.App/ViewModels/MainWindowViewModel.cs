@@ -76,15 +76,7 @@ internal interface IDialogService
         Task.FromResult<string?>(null);
 
     /// <summary>
-    /// The handover dialog (lifecycle 6.2): shows <paramref name="model"/>'s choices, runs
-    /// <see cref="HandoverDialogModel.ExecuteAsync"/> and stays open with its error until it succeeds or the user
-    /// cancels. True = handed over, false = cancelled; null = this host cannot show it (the caller reports that).
-    /// </summary>
-    Task<bool?> RunHandoverAsync(HandoverDialogModel model, CancellationToken ct) => Task.FromResult<bool?>(null);
-
-    /// <summary>
-    /// The parallel fork dialog (lifecycle 6.5), hosted like <see cref="RunHandoverAsync"/>: true = forked, false =
-    /// cancelled; null = this host cannot show it (the caller reports that).
+    /// The parallel fork dialog (lifecycle 6.5): true = forked, false = cancelled; null = this host cannot show it.
     /// </summary>
     Task<bool?> RunForkAsync(ForkDialogModel model, CancellationToken ct) => Task.FromResult<bool?>(null);
 
@@ -126,18 +118,6 @@ internal interface IDialogService
 }
 
 /// <summary>
-/// A session could not be created because its workspace already has an active session; carries what would have been
-/// created, so the shell can offer to take the workspace over with exactly that session.
-/// </summary>
-internal sealed class SessionCreateOccupiedException(WorktreeOccupiedException occupied, SessionCreate create)
-    : InvalidOperationException(occupied.Message, occupied)
-{
-    public WorktreeOccupiedException Occupied { get; } = occupied;
-
-    public SessionCreate Create { get; } = create;
-}
-
-/// <summary>
 /// Root view model: owns the workbench layout, the open sessions, the panels and the persistence of the layout and the
 /// open tabs. Every background task is started here; the view only renders.
 /// </summary>
@@ -167,8 +147,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     private readonly int uiThread = Environment.CurrentManagedThreadId;
     private readonly LayoutStateLoader layoutState;
 
-    /// <summary>Where each session's chip selection is kept between runs; one store for the whole window.</summary>
-    private readonly SessionComposerStore composerSelections;
     private readonly Dictionary<string, SessionWorkspaceViewModel> sessions = new(StringComparer.Ordinal);
     private readonly HashSet<string> handingOver = new(StringComparer.Ordinal);
     private readonly HashSet<string> openTabs = new(StringComparer.Ordinal);
@@ -231,7 +209,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         // the very first host already has the seam.
         InitializeSessionMessages();
         layoutState = new LayoutStateLoader(composition.UiState);
-        composerSelections = new SessionComposerStore(composition.UiState);
         reviews = composition.ReviewComments ?? composition.Workspace?.Reviews ?? new ReviewStore(composition.Paths.ReviewsDirectory);
 
         Status = new StatusBarViewModel(composition);
@@ -256,16 +233,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
                 StringComparer.Ordinal),
         };
         Projects.SessionArchived = OnSessionArchived;
-        Projects.SessionPromoted = OnSessionPromoted;
         Projects.ArchiveGuard = ConfirmArchiveAsync;
         Projects.HasVsCode = instruments.HasVsCode;
         Projects.OpenInVsCode = instruments.OpenInVsCode;
-        Projects.NewAgentSession = (root, kind, ct) => OpenAgentSessionAsync(root, kind, ct);
-        // The tree menu's kinds come from the same store the session hosts read, models included, so a kind row can name the
-        // model its session will run on.
-        Projects.AgentKinds = workspacePath =>
-            AgentCatalogue.Resolve(composition.PromptTemplates.Resolve(workspacePath), composition.AgentDefaults);
-        Projects.OpenAgentSession = OpenAgentSessionByIdAsync;
         Projects.IsSessionUnread = IsSessionUnread;
         Projects.SessionRenamed = OnSessionRenamed;
         WireLifecycle(Projects);
@@ -292,11 +262,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             AgentTrees = Projects.AgentTrees,
             OpenSubAgent = OpenSubAgentTabAsync,
             SessionArchived = OnSessionArchived,
-            SessionPromoted = OnSessionPromoted,
             ArchiveGuard = ConfirmArchiveAsync,
             HasVsCode = instruments.HasVsCode,
             OpenInVsCode = instruments.OpenInVsCode,
-            OpenAgentSession = OpenAgentSessionByIdAsync,
             IsSessionUnread = IsSessionUnread,
             SessionRenamed = OnSessionRenamed,
         };
@@ -625,19 +593,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         }
 
         // Core keeps finished sub-agent histories for reuse; under pressure they are the first large idle retention to go.
-        // The dictionaries overlap (an agent session's view is in both), so trim each view once.
-        var views = new HashSet<SessionWorkspaceViewModel>(sessions.Values);
-        foreach (var view in agentViews.Keys)
-        {
-            views.Add(view);
-        }
-
-        foreach (var view in agentViewsClosing)
-        {
-            views.Add(view);
-        }
-
-        foreach (var session in views)
+        foreach (var session in sessions.Values)
         {
             session.TrimIdleSubAgents();
         }
@@ -1208,14 +1164,10 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         if (info.ParentSessionId is not null)
         {
-            // A child session the user opened under a root (an agent session) comes back as its own tab; a model-spawned
-            // sub-agent has no tab of its own and is shown inside its root's bottom group instead.
-            await OpenAgentSessionByIdAsync(info.Id, activate, ct).ConfigureAwait(true);
+            // Only model-spawned sub-agents have a parent; they live inside their main session's sub-agent panel, not a tab.
             return;
         }
 
-        // Opening never changes a session's status (6.3): a session that is not Active opens as a read-only view, and
-        // only "continue" (ActivateAsync, which honours the one-active-session-per-workspace rule) makes it Active again.
         await OpenSessionAsync(info, activate, ct, deferHistory, index).ConfigureAwait(true);
     }
 
@@ -1227,13 +1179,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         ComposerCarry? carried = null;
         if (sessions.TryGetValue(info.Id, out var existing))
         {
-            // A view built for another role (a demoted root's root view, a promoted session's agent view) is stale from the
-            // moment the store moved the row: it runs the wrong depth, the wrong tool surface and the wrong turn gate, so it
-            // never goes back on screen as it is. A turn in flight is the one exception - it ends on the instance it started
-            // with, and the row the gate checks sends the tab read-only at its next use.
             var action = existing.IsRunning
                 ? SessionRoleAction.Keep
-                : SessionRoleRules.ActionFor(info, existing.IsAgentSession, existing.IsReadOnlyView, existing.AgentSessionRoot?.Id);
+                : SessionRoleRules.ActionFor(info, existing.IsReadOnlyView);
             if (action == SessionRoleAction.Keep)
             {
                 ShowSessionTab(existing, activate);
@@ -1272,6 +1220,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         }
 
         var readOnly = info.Status != SessionStatus.Active;
+        // A tab built for a new session (or a reopened/restored one) can change what the @ pickers offer.
+        InvalidateMentionTargets();
         var session = BuildSession(info, readOnly, carried);
 
         // A remembered read-only tab keeps its history in the store until it is first shown (SessionWorkspaceViewModel
@@ -1315,52 +1265,30 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     {
         ArgumentNullException.ThrowIfNull(view);
         carried = null;
-        if (view.IsRunning && !view.IsAgentSession)
+        if (view.IsRunning)
         {
-            // A running root view keeps its tab: closing it is what lets its turn end release it (ReleaseClosedSession reads
-            // `openTabs`), so it is not taken out of the tables now. An agent view can move on - its turn ends in the
-            // background exactly as a closed agent tab's does (agentViewsClosing).
             return false;
         }
 
         carried = view.TakeComposerState();
         var wasActive = ReferenceEquals(activeSession, view);
-        if (view.IsAgentSession && agentViews.TryGetValue(view, out var agentTab))
-        {
-            // The tab stays; the shell's agent bookkeeping and (when nothing else of that root needs it) the root's runtime
-            // all go with the view, exactly as a closed tab takes them.
-            DetachAgentSessionTab(agentTab);
-            if (wasActive)
-            {
-                ActiveSession = null;
-            }
-
-            return true;
-        }
-
         sessions.Remove(view.SessionId);
         openTabs.Remove(view.SessionId);
-        // The mark is the open view's (see ReleaseClosedSession); this view is on its way out, and the view built for the
-        // row it leaves behind has not seen that reply.
         SetSessionUnread(view.SessionId, unread: false);
         view.BecameReadOnly -= OnSessionBecameReadOnly;
         view.TurnCompleted -= OnTurnCompleted;
         view.SubAgentsChanged -= OnSubAgentsChanged;
         view.AgentTreeChanged -= OnAgentTreeChanged;
         view.TabTitleChanged -= OnSessionTitleChanged;
+        view.WorkspaceDirectoryChanged -= OnSessionWorkspaceDirectoryChanged;
         UnhookAutomations(view);
         view.Dispose();
         if (wasActive)
         {
             ActiveSession = null;
         }
-        if (!HasAgentSessionsUsingRuntime(view.SessionId))
-        {
-            // A root tab runs on its session's own runtime; the role it takes next either brings a fresh host (promoted)
-            // or runs on another root's (demoted).
-            composition.Runtimes.Release(view.SessionId);
-        }
 
+        composition.Runtimes.Release(view.SessionId);
         return true;
     }
 
@@ -1384,17 +1312,14 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             openInspector: OpenInspector,
             openSession: () => ActivateSessionTab(info.Id),
             sessionMentions: () => created is null ? [] : SessionMentionTargetsFor(created),
-            sessionComposer: composerSelections,
-            saveAsInstruction: OpenPromptFromMessage)
+            saveAsInstruction: OpenPromptFromMessage,
+            catalog: composition.Catalog)
         {
             ChildQuery = readOnly
                 ? (parent, token) => catalog.QueryAsync(new SessionQuery { ParentSessionId = parent }, token)
                 : null,
         };
         created = session;
-        // The constructor's first fill runs before `created` is assigned and can only answer empty: ask again now that the
-        // view can name itself, so a freshly opened (or role-rebuilt) tab starts on the @ picker its role gives it.
-        session.RefreshSessionMentions();
         if (!readOnly)
         {
             session.TurnGate = token => CheckTurnAsync(session, token);
@@ -1402,8 +1327,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         session.BecameReadOnly += OnSessionBecameReadOnly;
         session.TurnCompleted += OnTurnCompleted;
+        session.WorkspaceDirectoryChanged += OnSessionWorkspaceDirectoryChanged;
         // A receipt still queued when the tab closes is written down, so the seam's "kept" stays true (forge-core "回程回执").
-        session.DroppedReceipt += text => KeepQueuedReceipt(session.SessionId, text);
+        session.DroppedReceipt += message => KeepQueuedReceipt(session.SessionId, message);
         if (!readOnly)
         {
             HookAutomations(session);
@@ -1413,6 +1339,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         session.SubAgentRegionRevealRequested += OnSubAgentRegionReveal;
         session.AgentTreeChanged += OnAgentTreeChanged;
         sessions[info.Id] = session;
+        // The constructor's first fill runs before `created` is assigned and can only answer empty: ask again now that the
+        // view is registered and can name itself, so a freshly opened (or role-rebuilt) tab starts on the @ picker its role gives it.
+        session.RefreshSessionMentions();
         if (carried is { } state)
         {
             session.RestoreComposerState(state);
@@ -1433,26 +1362,16 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         var rows = await Task.WhenAll(order.Select(id => ReadSessionRowAsync(store, id))).ConfigureAwait(true);
 
         var lastRestored = (string?)null;
-        var agentTabs = (List<string>?)null;
         for (var i = 0; i < order.Count; i++)
         {
-            if (rows[i] is not { } info)
+            if (rows[i] is not { } info || info.ParentSessionId is not null)
             {
-                continue;
-            }
-
-            if (info.ParentSessionId is not null)
-            {
-                (agentTabs ??= []).Add(info.Id);
                 continue;
             }
 
             if (sessions.TryGetValue(info.Id, out var existing))
             {
-                // A tab filed for this session may have been built for the other role (the layout remembered it, or a
-                // session opened during start-up): the row decides, and a view for the role it no longer has is rebuilt.
-                if (SessionRoleRules.ActionFor(info, existing.IsAgentSession, existing.IsReadOnlyView, existing.AgentSessionRoot?.Id)
-                    == SessionRoleAction.Keep)
+                if (SessionRoleRules.ActionFor(info, existing.IsReadOnlyView) == SessionRoleAction.Keep)
                 {
                     ShowSessionTab(existing, activate: false);
                     openTabs.Add(info.Id);
@@ -1471,21 +1390,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         }
 
         ScheduleLayoutSave();
-
-        if (agentTabs is not null)
-        {
-            foreach (var id in agentTabs)
-            {
-                try
-                {
-                    await OpenAgentSessionByIdAsync(id, CancellationToken.None).ConfigureAwait(true);
-                }
-                catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or IOException)
-                {
-                    AppLogs.Layout.ZLogWarning($"skipped agent session {id}: {exception.Message}");
-                }
-            }
-        }
 
         if (activeId is { } active && sessions.TryGetValue(active, out var activeSession))
         {
@@ -1583,6 +1487,19 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         _ = RefreshTreesAfterLifecycleAsync();
     }
 
+    /// <summary>A live tab's <c>/cd</c> moved its working directory: rebind the panels and future terminals for the active tab.</summary>
+    private void OnSessionWorkspaceDirectoryChanged(SessionWorkspaceViewModel session)
+    {
+        if (disposed || !ReferenceEquals(activeSession, session))
+        {
+            return;
+        }
+
+        ApplyPanelContext();
+        SyncProblemsWorkspace();
+        terminals.OnActiveSessionChanged(session.SessionId, session.WorkDir);
+    }
+
     /// <summary>
     /// Why an existing directory cannot be used again (6.3), or null: it is a repository worktree that git marks prunable
     /// or does not list (a turn there would run git against a broken or an enclosing repository). A folder that is gone
@@ -1634,217 +1551,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             ct);
     }
 
-    /// <summary>
-    /// The one place a <see cref="WorktreeOccupiedException"/> ends up (6.1): the workspace's active session is named,
-    /// and the user can take it over with <paramref name="intent"/> (the session that was to be created or continued),
-    /// view it, or cancel. Nothing changes before the handover dialog.
-    /// </summary>
-    internal async Task ShowOccupiedAsync(WorktreeOccupiedException occupied, HandoverIntent? intent, CancellationToken ct)
-    {
-        var store = composition.Sessions;
-        var holderId = occupied.HolderSessionId;
-        var holder = await BackgroundRead.RunAsync(token => store.GetSessionAsync(holderId, token), ct).ConfigureAwait(true);
-        var title = holder?.Title ?? holderId;
-        if (dialogs is null)
-        {
-            Status.SetWorkspaceProblem(LocText.Literal(LifecycleStrings.LifecycleOccupiedMessage(title)));
-            return;
-        }
-
-        if (holder is null)
-        {
-            await dialogs.NotifyAsync(LifecycleStrings.LifecycleOccupiedTitle, LifecycleStrings.LifecycleOccupiedMessage(title)).ConfigureAwait(true);
-            return;
-        }
-
-        var takeOver = intent is not null;
-        IReadOnlyList<string> options = takeOver
-            ? [HandoverStrings.LifecycleHandoverTakeOver, LifecycleStrings.LifecycleOccupiedViewHolder(title), ShellStrings.DialogCancel]
-            : [LifecycleStrings.LifecycleOccupiedViewHolder(title), ShellStrings.DialogCancel];
-        var choice = await dialogs.ChooseAsync(
-                LifecycleStrings.LifecycleOccupiedTitle,
-                takeOver ? HandoverStrings.LifecycleHandoverOccupiedQuestion(title) : LifecycleStrings.LifecycleOccupiedMessage(title),
-                options)
-            .ConfigureAwait(true);
-        if (takeOver && choice == 0)
-        {
-            await TakeOverAsync(holder, intent!, ct).ConfigureAwait(true);
-        }
-        else if (choice >= 0 && choice == (takeOver ? 1 : 0))
-        {
-            await OpenSessionAsync(holder, ct).ConfigureAwait(true);
-        }
-    }
-
-    /// <summary>
-    /// The handover (6.2) of <paramref name="holder"/>'s workspace to <paramref name="intent"/>: the idle check (busy
-    /// reasons listed, only "wait" and "cancel" offered, nothing queued or forced), the unsaved-buffer guard, then the
-    /// "handing over" flag for the whole dialog, in which the commit / carry choice and the context mode are made and
-    /// executed (<see cref="HandoverFlow"/>). On success the old runtime goes, its tab turns read-only, the session that
-    /// took over opens and the trees refresh. Every failure is reported in the dialog or as a notice.
-    /// </summary>
-    internal async Task TakeOverAsync(
-        SessionInfo holder,
-        HandoverIntent intent,
-        CancellationToken ct,
-        HandoverDialogStyle style = HandoverDialogStyle.TakeOver)
-    {
-        ArgumentNullException.ThrowIfNull(holder);
-        ArgumentNullException.ThrowIfNull(intent);
-        if (dialogs is null)
-        {
-            Status.SetWorkspaceProblem(LocText.Literal(HandoverStrings.LifecycleHandoverUnavailable));
-            return;
-        }
-
-        sessions.TryGetValue(holder.Id, out var holderView);
-        if (await ShowBusyAsync(holder, holderView).ConfigureAwait(true))
-        {
-            return;
-        }
-
-        if (!await ConfirmArchiveAsync(holder.Id).ConfigureAwait(true))
-        {
-            return;
-        }
-
-        // The guard awaited a dialog: the session may have started something meanwhile. The UI thread owns every busy
-        // source, so nothing changes between this second check and setting the flag.
-        if (await ShowBusyAsync(holder, holderView).ConfigureAwait(true))
-        {
-            return;
-        }
-
-        handingOver.Add(holder.Id);
-        if (holderView is not null)
-        {
-            holderView.IsHandingOver = true;
-        }
-
-        try
-        {
-            await RunHandoverDialogAsync(holder, intent, style, ct).ConfigureAwait(true);
-        }
-        finally
-        {
-            handingOver.Remove(holder.Id);
-            if (holderView is not null)
-            {
-                holderView.IsHandingOver = false;
-            }
-        }
-    }
-
-    /// <summary>The idle check (6.2 step 1): when busy, lists the reasons with "wait" and "cancel" and returns true.</summary>
-    private async Task<bool> ShowBusyAsync(SessionInfo holder, SessionWorkspaceViewModel? holderView)
-    {
-        var reasons = HandoverBusyReasons(holder, holderView);
-        if (reasons.Count == 0)
-        {
-            return false;
-        }
-
-        await dialogs!.ConfirmAsync(
-                HandoverStrings.LifecycleHandoverTitle,
-                HandoverStrings.BusyMessage(holder.Title, reasons),
-                HandoverStrings.LifecycleHandoverBusyWait,
-                ShellStrings.DialogCancel)
-            .ConfigureAwait(true);
-        return true;
-    }
-
-    private async Task RunHandoverDialogAsync(
-        SessionInfo holder,
-        HandoverIntent intent,
-        HandoverDialogStyle style,
-        CancellationToken ct)
-    {
-        var flow = composition.Handover;
-        var directory = HandoverFlow.DirectoryOf(holder);
-        int uncommitted;
-        try
-        {
-            var git = composition.Git;
-            uncommitted = await BackgroundRead.RunAsync(
-                    async token => Directory.Exists(directory) && await git.IsRepositoryAsync(directory, token).ConfigureAwait(false)
-                        ? (await git.GetStatusAsync(directory, includeUntracked: true, token).ConfigureAwait(false)).Count
-                        : 0,
-                    ct)
-                .ConfigureAwait(true);
-        }
-        catch (Exception exception) when (exception is GitException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
-        {
-            await dialogs!.NotifyAsync(HandoverStrings.LifecycleHandoverTitle, HandoverStrings.LifecycleHandoverStatusFailed(exception.Message)).ConfigureAwait(true);
-            return;
-        }
-
-        HandoverAttempt? done = null;
-        var model = new HandoverDialogModel(
-            holder.Title,
-            uncommitted,
-            IsRootCheckout(holder),
-            intent.IsNewSession,
-            async (choice, token) =>
-            {
-                var attempt = await Task.Run(() => flow.ExecuteAsync(holder, intent, choice, token), CancellationToken.None)
-                    .ConfigureAwait(true);
-                if (!attempt.Succeeded)
-                {
-                    return attempt.Error;
-                }
-
-                done = attempt;
-                return null;
-            },
-            style);
-        var shown = await dialogs!.RunHandoverAsync(model, ct).ConfigureAwait(true);
-        if (shown is null && done is null)
-        {
-            await dialogs.NotifyAsync(HandoverStrings.LifecycleHandoverTitle, HandoverStrings.LifecycleHandoverUnavailable).ConfigureAwait(true);
-            return;
-        }
-
-        if (done?.Session is not { } taker)
-        {
-            return;
-        }
-
-        // A takeover into a session that did not exist (or that was already the branch's root) does not change that
-        // session's role: its first turn is a plain cold start, not a rewritten prefix.
-        var promotedChangedRole = intent.ResumeSessionId is { } resumeId && await IsAgentSessionAsync(resumeId, ct).ConfigureAwait(true);
-
-        // The old session handed the workspace over: its row is an archived agent session of the taker now, so its tab takes
-        // that role (read-only) and its still-active agent sessions move under the taker - the same handover a promotion
-        // runs, so no path leaves a tab on the role it had before.
-        await HandOverBranchAsync(holder.Id, taker.Id, keepDemotedTab: true, activateId: taker.Id, promotedChangedRole, ct)
-            .ConfigureAwait(true);
-        await RefreshTreesAfterLifecycleAsync().ConfigureAwait(true);
-        if (done.Warning is { } warning)
-        {
-            await dialogs.NotifyAsync(HandoverStrings.LifecycleHandoverTitle, warning).ConfigureAwait(true);
-        }
-    }
-
-    /// <summary>
-    /// Whether the stored row is an agent session - what the taker of a resumed handover was before it took the branch. A read
-    /// that fails answers false: an unknown previous role must not become a claim about a cache that was never rewritten.
-    /// </summary>
-    private async Task<bool> IsAgentSessionAsync(string sessionId, CancellationToken ct)
-    {
-        try
-        {
-            var row = await BackgroundRead.RunAsync(token => composition.Sessions.GetSessionAsync(sessionId, token), ct)
-                .ConfigureAwait(true);
-            return row?.ParentSessionId is not null;
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
-        {
-            AppLogs.Session.ZLogWarning($"the previous role of '{sessionId}' could not be read: {exception.Message}");
-            return false;
-        }
-    }
-
-    /// <summary>Adds the reasons of <paramref name="extra"/> that <paramref name="reasons"/> does not name yet.</summary>
     private static void Merge(List<string> reasons, IReadOnlyList<string> extra)
     {
         foreach (var reason in extra)
@@ -1870,7 +1576,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             reasons.AddRange(view.BusyReasons());
         }
 
-        Merge(reasons, AgentSessionBusyReasons(sessionId));
         return reasons;
     }
 
@@ -1884,14 +1589,13 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     private List<string> HandoverBusyReasons(SessionInfo holder, SessionWorkspaceViewModel? holderView)
     {
         var reasons = new List<string>(holderView?.BusyReasons() ?? []);
-        Merge(reasons, AgentSessionBusyReasons(holder.Id));
 
         if (handingOver.Contains(holder.Id) && !reasons.Contains(HandoverStrings.LifecycleHandoverBusyHandingOver))
         {
             reasons.Add(HandoverStrings.LifecycleHandoverBusyHandingOver);
         }
 
-        var directory = HandoverFlow.DirectoryOf(holder);
+        var directory = holder.WorktreePath ?? holder.WorkspacePath;
         if (composition.WorkspaceStates.IsOperating(directory))
         {
             reasons.Add(HandoverStrings.LifecycleHandoverBusyWorkspaceOperating);
@@ -1922,6 +1626,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         tree.IsWorkspaceBlocked = directory => states.IsOperating(directory) || states.IsConflicted(directory);
         tree.IsWorkspaceConflicted = states.IsConflicted;
         tree.IsSessionBusy = IsSessionBusy;
+        tree.IsWorkspaceBusy = IsWorkspaceBusy;
         WireRemoval(tree);
         WirePairing(tree);
         WireMenu(tree);
@@ -1934,6 +1639,27 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// </summary>
     private bool IsSessionBusy(string sessionId) =>
         handingOver.Contains(sessionId) || SessionBusyReasons(sessionId).Count > 0;
+
+    /// <summary>True when any live tab of the directory is busy or handing over (several main sessions may share one worktree).</summary>
+    private bool IsWorkspaceBusy(string directory)
+    {
+        var key = OccupancyKey.Compute(null, directory);
+        foreach (var session in sessions.Values)
+        {
+            if (session.IsReadOnlyView
+                || OccupancyKey.Compute(null, session.Info.WorktreePath ?? session.Info.WorkspacePath) != key)
+            {
+                continue;
+            }
+
+            if (HandoverBusyReasons(session.Info, session).Count > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// The parallel fork (6.5) of <paramref name="source"/>: reads the live HEAD, changes and sparse config off the UI
@@ -2229,13 +1955,29 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     private async Task<bool> ShowTargetBusyAsync(string title, string target)
     {
         var key = OccupancyKey.Compute(null, target);
-        var live = sessions.Values.FirstOrDefault(session =>
-            !session.IsReadOnlyView
-            && OccupancyKey.Compute(null, session.Info.WorktreePath ?? session.Info.WorkspacePath) == key);
-        var reasons = live is not null ? HandoverBusyReasons(live.Info, live) : new List<string>(5);
-        // A session with no tab on screen is not in the open table, but its agent sessions keep running turns in that
-        // worktree: their roots answer the same busy question a handover asks.
-        Merge(reasons, WorkspaceAgentSessionBusyReasons(key));
+        var reasons = new List<string>(5);
+        var titleName = target;
+        foreach (var session in sessions.Values)
+        {
+            if (session.IsReadOnlyView
+                || OccupancyKey.Compute(null, session.Info.WorktreePath ?? session.Info.WorkspacePath) != key)
+            {
+                continue;
+            }
+
+            if (reasons.Count == 0)
+            {
+                titleName = session.Info.Title;
+            }
+
+            foreach (var reason in HandoverBusyReasons(session.Info, session))
+            {
+                if (!reasons.Contains(reason))
+                {
+                    reasons.Add(reason);
+                }
+            }
+        }
 
         var states = composition.WorkspaceStates;
         if (states.IsOperating(target) && !reasons.Contains(HandoverStrings.LifecycleHandoverBusyWorkspaceOperating))
@@ -2253,35 +1995,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             return false;
         }
 
-        await dialogs!.NotifyAsync(title, ForkStrings.Busy(live?.Info.Title ?? target, reasons)).ConfigureAwait(true);
+        await dialogs!.NotifyAsync(title, ForkStrings.Busy(titleName, reasons)).ConfigureAwait(true);
         return true;
-    }
-
-    /// <summary>
-    /// Why the agent sessions working in the workspace keyed <paramref name="key"/> are busy (section 2, "the busy reasons
-    /// are merged into the root"): every root that has an agent-session view there - one with a tab on screen
-    /// (<see cref="agentViews"/>) or one whose tab closed while a turn ran (<see cref="agentViewsClosing"/>) - answers with
-    /// the reasons a handover of that root would give, whether or not the root's own tab is open. Each root and each reason
-    /// once.
-    /// </summary>
-    private List<string> WorkspaceAgentSessionBusyReasons(string key)
-    {
-        var reasons = new List<string>(5);
-        var roots = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var session in agentViews.Keys.Concat(agentViewsClosing))
-        {
-            if (session.AgentSessionRoot is not { } root
-                || OccupancyKey.Compute(null, HandoverFlow.DirectoryOf(root)) != key
-                || !roots.Add(root.Id))
-            {
-                continue;
-            }
-
-            sessions.TryGetValue(root.Id, out var view);
-            Merge(reasons, HandoverBusyReasons(root, view));
-        }
-
-        return reasons;
     }
 
     /// <summary>The confirmation text: what merges where, and the commits it brings in (the newest listed, the rest counted).</summary>
@@ -2518,11 +2233,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         if (Workbench.FindTab(WorkbenchIds.SessionTab(sessionId)) is { } tab)
         {
             WorkbenchLayout.ActivateTab(tab);
-            return;
         }
-
-        // An agent session's tab keeps the id it was opened under (the draft's), so the stored session id finds it here.
-        ActivateAgentSessionTab(sessionId);
     }
 
     private void CloseSessionTab(string sessionId)
@@ -2545,10 +2256,28 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             tab.Title = session.TabTitle;
         }
 
-        // A derived placeholder or the model's own set_title lands here as the store accepted it: the tree row, the open
-        // agent sessions of this root and the @ picker's names follow, exactly as they do for a name a person typed.
+        // A derived placeholder or the model's own set_title lands here as the store accepted it: the tree row and the
+        // @ picker's names follow, exactly as they do for a name a person typed.
         Retitle(session.SessionId, session.Info.Title);
     }
+
+    private void Retitle(string sessionId, string title)
+    {
+        GeneralChats.RenameSession(sessionId, title);
+        Projects.RenameSession(sessionId, title);
+        if (sessions.TryGetValue(sessionId, out var view) && !string.Equals(view.Info.Title, title, StringComparison.Ordinal))
+        {
+            view.ApplyStoredTitle(title);
+        }
+
+        RenameMentionTarget(sessionId, title);
+        RefreshSessionMentionsOf(sessionId);
+    }
+
+    private void OnSessionRenamed(string sessionId, string title) => Retitle(sessionId, title);
+
+    private bool IsSessionUnread(string sessionId) =>
+        sessions.TryGetValue(sessionId, out var view) && view.HasUnread;
 
     private void OnTurnCompleted(SessionWorkspaceViewModel session)
     {
@@ -2608,13 +2337,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         SetSessionUnread(session.SessionId, unread: false);
         UnhookAutomations(session);
         session.Dispose();
-        if (HasAgentSessionsUsingRuntime(session.SessionId))
-        {
-            return;
-        }
-
-        // The root's runtime is what its agent sessions run in: a closed root tab releases nothing while one of them still needs
-        // it, or the child would lose its host mid-turn. The last one to finish releases it (ReleaseRootRuntimeIfUnused).
         composition.Runtimes.Release(session.SessionId);
     }
 
@@ -2622,31 +2344,16 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// Whether an open agent-session tab <em>runs</em> under this root. A read-only history tab of one of its agent sessions
     /// keeps no runtime: it runs nothing, and its root's runtime may go when that root's own tab closes.
     /// </summary>
-    private bool HasOpenAgentSessions(string rootSessionId)
-    {
-        foreach (var session in agentViews.Keys)
-        {
-            if (!session.IsReadOnlyView
-                && string.Equals(session.AgentSessionRoot?.Id, rootSessionId, StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     /// <summary>
     /// An archived session leaves the tree together with its tab: the tab is closed first, so no dead tab survives the
     /// view model it shows, and a later reopen finds no duplicate <c>session:</c> tab. Archiving a root takes its agent
     /// sessions with it: their tabs close too, and the root's runtime is released once they are gone.
     /// </summary>
+    /// <summary>An archived session leaves the tree together with its tab.</summary>
     private void OnSessionArchived(string sessionId)
     {
-        // A target that was archived leaves the @ picker's list, which only offers active sessions.
         OnMessageTargetClosed(sessionId);
         terminals.OnSessionArchived(sessionId);
-        CloseAgentSessionTabs(sessionId);
         CloseSessionTab(sessionId);
         openTabs.Remove(sessionId);
 
@@ -2659,266 +2366,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         composition.Runtimes.Release(sessionId);
     }
-
-    /// <summary>
-    /// An archive with a successor, or an explicit "promote to main session", handed the workspace to the promoted
-    /// session: the one routine every role change runs, so no path leaves a tab on the role it had before.
-    /// </summary>
-    private void OnSessionPromoted(string rootId, SessionInfo promoted) =>
-        _ = HandOverAsync(rootId, promoted.Id, keepDemotedTab: false, activateId: promoted.Id, promotedChangedRole: true);
-
-    /// <summary>
-    /// Fire-and-forget wrapper: a handover that fails only leaves the tab on its old role, and the tree row still opens the
-    /// right one - it must never take the window down.
-    /// </summary>
-    private async Task HandOverAsync(
-        string demotedRootId,
-        string promotedId,
-        bool keepDemotedTab,
-        string? activateId,
-        bool promotedChangedRole)
-    {
-        try
-        {
-            await HandOverBranchAsync(demotedRootId, promotedId, keepDemotedTab, activateId, promotedChangedRole, CancellationToken.None)
-                .ConfigureAwait(true);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            AppLogs.Session.ZLogWarning($"the handover of '{demotedRootId}' to '{promotedId}' failed: {exception.Message}");
-        }
-    }
-
-    /// <summary>
-    /// The store handed the branch to <paramref name="promotedId"/>: the old root left Active as an archived agent session
-    /// of it, and the new root owns the workspace. Every open tab of the branch takes the role, root and runtime the store
-    /// now holds - the promoted session becomes the branch's root (its agent view was built for Depth 1 and with it lost the
-    /// root's tool surface), the old root's other agent tabs move under the new root in place, and the old root's own tab is
-    /// closed or kept as the read-only view of the row it is now.
-    /// </summary>
-    /// <param name="activateId">The session the caller wants on screen; the other side of the handover is repaired without
-    /// taking the focus.</param>
-    /// <param name="promotedChangedRole">Whether the promoted session existed before this action as the other role. A brand
-    /// new one (a takeover into a fresh session) or one that was already the branch's root did not change role, so its first
-    /// turn is an ordinary cold start and the cache toast would misattribute the cost.</param>
-    private async Task HandOverBranchAsync(
-        string demotedRootId,
-        string promotedId,
-        bool keepDemotedTab,
-        string? activateId,
-        bool promotedChangedRole,
-        CancellationToken ct)
-    {
-        if (string.Equals(demotedRootId, promotedId, StringComparison.Ordinal))
-        {
-            throw new ArgumentException($"'{demotedRootId}' cannot hand the branch over to itself.", nameof(promotedId));
-        }
-
-        // The row after the transaction, never the caller's snapshot: the snapshot it holds was read before the store moved
-        // the parent link, and this method's whole job is the answer that link carries.
-        SessionInfo? promoted;
-        try
-        {
-            promoted = await BackgroundRead.RunAsync(token => composition.Sessions.GetSessionAsync(promotedId, token), ct)
-                .ConfigureAwait(true);
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
-        {
-            AppLogs.Session.ZLogWarning($"the handover of '{demotedRootId}' to '{promotedId}' failed: {exception.Message}");
-            return;
-        }
-
-        if (promoted is null || promoted.ParentSessionId is not null)
-        {
-            // The store does not hold it as this branch's root: nothing moved, and opening it must not invent a role.
-            return;
-        }
-
-        var runtime = composition.Runtimes.Get(promoted);
-        var rebuildDemotedTab = false;
-        ComposerCarry? carried = null;
-        ComposerCarry? demotedCarried = null;
-        foreach (var view in agentViews.Keys.ToArray())
-        {
-            if (!string.Equals(view.AgentSessionRoot?.Id, demotedRootId, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (string.Equals(view.SessionId, promoted.Id, StringComparison.Ordinal))
-            {
-                // The promoted session's own tab was built for the role it no longer has: it is retired (its draft carried
-                // into the root view below) rather than re-homed.
-                TryRetireView(view, out carried);
-                continue;
-            }
-
-            // An archived or removed child stays a history row and its tab closes with the old root; a tab with a turn in
-            // flight keeps its runtime until that turn ends and is closed with the old root too.
-            if (view.Info.Status != SessionStatus.Active || view.IsRunning)
-            {
-                continue;
-            }
-
-            view.RehomeTo(promoted, runtime);
-            view.TurnGate = token => CheckTurnAsync(promoted.Id, token);
-        }
-
-        if (keepDemotedTab)
-        {
-            // The old root keeps its tab as the read-only view of the row it is now (an archived agent session of the new
-            // root): its runtime goes, and the view is rebuilt below.
-            sessions.TryGetValue(demotedRootId, out var demoted);
-            OnMessageTargetClosed(demotedRootId);
-            terminals.OnSessionArchived(demotedRootId);
-            CloseAgentSessionTabs(demotedRootId);
-            openTabs.Remove(demotedRootId);
-
-            // A turn still running in that view finishes on the host it started on: its tab and runtime stay until it ends,
-            // and the role it kept is repaired the next time the tab is opened.
-            if (demoted is null || TryRetireView(demoted, out demotedCarried))
-            {
-                composition.Runtimes.Release(demotedRootId);
-                rebuildDemotedTab = demoted is not null;
-            }
-        }
-        else
-        {
-            OnSessionArchived(demotedRootId);
-        }
-
-        await OpenSessionByIdAsync(promoted.Id, activateId == promoted.Id, ct).ConfigureAwait(true);
-        if (carried is { } state && sessions.TryGetValue(promoted.Id, out var opened))
-        {
-            opened.RestoreComposerState(state);
-        }
-
-        if (rebuildDemotedTab)
-        {
-            await OpenSessionByIdAsync(demotedRootId, activateId == demotedRootId, ct).ConfigureAwait(true);
-            if (demotedCarried is { } kept && sessions.TryGetValue(demotedRootId, out var demotedView))
-            {
-                // The old root's draft survives the demotion: the read-only view holds it, and a later "continue" carries it
-                // on into the writable view.
-                demotedView.RestoreComposerState(kept);
-            }
-        }
-
-        if (promotedChangedRole)
-        {
-            NotifyRoleChanged(promoted.Id, promoted.Title, becameRoot: true);
-        }
-    }
-
-    /// <summary>
-    /// A session's role changed and its tool surface moved with it: one toast says what that costs - the prefix the
-    /// provider caches (system prompt + tool definitions) is written from scratch once, while the conversation and every
-    /// other tab keep theirs. Nothing is required of the user, so the level is <see cref="NotificationLevel.Info"/>; the key
-    /// is the session, so a promote-demote-promote round counts its repeats into one card instead of stacking three.
-    /// </summary>
-    private void NotifyRoleChanged(string sessionId, string title, bool becameRoot) =>
-        composition.Notifications.Notify(
-            NotificationLevel.Info,
-            SessionStrings.SessionRoleChangedTitleText(),
-            SessionStrings.RoleChangedToastBody(title, becameRoot),
-            "session-role:" + sessionId);
-
-    /// <summary>
-    /// The store moved agent sessions under <paramref name="rootId"/> (a restore that joined a branch, a demotion's
-    /// family): every open tab whose row now hangs under it follows - a live one in place, the same re-home a promotion
-    /// does and no replay, because only who owns the workspace moved; a read-only one takes the role its row holds now.
-    /// </summary>
-    private async Task RehomeAgentTabsAsync(string rootId, CancellationToken ct)
-    {
-        if (agentViews.Count == 0)
-        {
-            return;
-        }
-
-        SessionInfo? root;
-        try
-        {
-            root = await BackgroundRead.RunAsync(token => composition.Sessions.GetSessionAsync(rootId, token), ct)
-                .ConfigureAwait(true);
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
-        {
-            AppLogs.Session.ZLogWarning($"the agent tabs of '{rootId}' were not re-homed: {exception.Message}");
-            return;
-        }
-
-        if (root is null || root.Status != SessionStatus.Active)
-        {
-            return;
-        }
-
-        SessionRuntime? runtime = null;
-        foreach (var view in agentViews.Keys.ToArray())
-        {
-            if (view.IsRunning)
-            {
-                continue;
-            }
-
-            SessionInfo? row;
-            try
-            {
-                row = await BackgroundRead.RunAsync(token => composition.Sessions.GetSessionAsync(view.SessionId, token), ct)
-                    .ConfigureAwait(true);
-            }
-            catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
-            {
-                continue;
-            }
-
-            if (row is null || !string.Equals(row.ParentSessionId, root.Id, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (row.Status != SessionStatus.Active)
-            {
-                // Its own row is history now (an archived child that followed the family): the tab is the read-only view of it.
-                if (!view.IsReadOnlyView)
-                {
-                    view.EnterReadOnly(row);
-                }
-
-                continue;
-            }
-
-            if (view.IsReadOnlyView)
-            {
-                // A history tab of a row that is Active again (its old root was archived): re-homing it would move a read-only
-                // view onto a live root and leave it unable to run, so the guarded open replaces it with the live view.
-                await OpenAgentSessionByIdAsync(view.SessionId, activate: false, ct).ConfigureAwait(true);
-                continue;
-            }
-
-            // The role held; only the root it runs on moved, so the tab keeps its transcript and its run.
-            if (string.Equals(view.AgentSessionRoot?.Id, root.Id, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            runtime ??= composition.Runtimes.Get(root);
-            view.RehomeTo(root, runtime);
-            view.TurnGate = token => CheckTurnAsync(root.Id, token);
-        }
-    }
-
-    /// <summary>Closes every open agent-session tab of an archived root, so no tab outlives the runtime it runs in.</summary>
-    private void CloseAgentSessionTabs(string rootSessionId)
-    {
-        foreach (var (session, tab) in agentViews.ToArray())
-        {
-            if (string.Equals(session.AgentSessionRoot?.Id, rootSessionId, StringComparison.Ordinal))
-            {
-                Workbench.CloseTab(tab);
-            }
-        }
-    }
-
     private async Task RefreshAfterTurnAsync(SessionWorkspaceViewModel session)
     {
         try
@@ -3285,7 +2732,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         if (tab.Kind == TabKind.Session && tab.Content is SessionWorkspaceViewModel session)
         {
-            DetachAgentSessionTab(tab);
             session.TabTitleChanged -= OnSessionTitleChanged;
             openTabs.Remove(session.SessionId);
 
@@ -3375,12 +2821,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             ? root
             : null;
 
-        // The panels follow the tab: an agent-session tab hands them the child session's own id (never the root's), so the
-        // review comments, the turn list and the changed-file tree are that session's alone. Only the root changes the branch
-        // and the remote, so a child's tab keeps the git reads and the commit form and hides the rest of the writes.
         var context = new PanelContext(session.SessionId, session.WorkDir, projectRoot)
         {
-            GitWrites = !session.IsAgentSession,
+            GitWrites = true,
             GitCommits = true,
         };
         Changes.Attach(context);
@@ -3570,10 +3013,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// </summary>
     private Review.ReviewOwner? ActiveReviewOwner()
     {
-        // A draft agent-session tab has no session row yet: a comment stored under its make-believe id could never be found
-        // again once the row exists, so the preview offers no comments there (the status line says why).
-        if (activeSession is not { WorkDir.Length: > 0 } session
-            || (session.IsAgentSession && session.AgentChildSessionId is null))
+        if (activeSession is not { WorkDir.Length: > 0 } session)
         {
             return null;
         }
@@ -3906,48 +3346,12 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
             await OpenSessionAsync(session, CancellationToken.None).ConfigureAwait(true);
             return true;
         }
-        catch (SessionCreateOccupiedException occupied)
-        {
-            // "新根会话…" on a branch that already has a session: its own dialog asks the one question (hand over a summary or
-            // start blank) and takes the branch over - uncommitted changes stay in the workspace by construction. The holder's
-            // row is what the handover hands over, so it is read first; an unreadable row falls back to the occupied notice.
-            var holder = await BackgroundRead
-                .RunAsync(
-                    token => composition.Sessions.GetSessionAsync(occupied.Occupied.HolderSessionId, token),
-                    CancellationToken.None)
-                .ConfigureAwait(true);
-            if (holder is null)
-            {
-                await ShowOccupiedAsync(occupied.Occupied, null, CancellationToken.None).ConfigureAwait(true);
-                return false;
-            }
-
-            // The branch is read live, never taken from the tree's last plan: an outside checkout may have moved it since, and
-            // the new session row records whichever branch this workspace is on now.
-            var branch = await LiveBranchAsync(
-                    occupied.Create.WorktreePath ?? occupied.Create.WorkspacePath,
-                    occupied.Create.Branch)
-                .ConfigureAwait(true);
-            await TakeOverAsync(
-                    holder,
-                    HandoverIntent.NewSession(occupied.Create with { Branch = branch }),
-                    CancellationToken.None,
-                    HandoverDialogStyle.NewRootSession)
-                .ConfigureAwait(true);
-            return false;
-        }
-        catch (WorktreeOccupiedException occupied)
-        {
-            await ShowOccupiedAsync(occupied, null, CancellationToken.None).ConfigureAwait(true);
-            return false;
-        }
         catch (Exception exception) when (exception is GitException or InvalidOperationException or IOException or ArgumentException)
         {
             Status.SetWorkspaceProblem(LocText.Literal(exception.Message));
             return false;
         }
     }
-
     private async Task<string?> PromptTextAsync(string title, string initial) =>
         dialogs is null ? null : await dialogs.PromptTextAsync(title, initial).ConfigureAwait(true);
 
@@ -4232,14 +3636,7 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
             session.Dispose();
         }
 
-        // An agent-session view whose row its first message never created is in no session map: it still holds a composer
-        // and a language subscription, so it goes with the rest.
-        foreach (var session in agentViews.Keys)
-        {
-            session.Dispose();
-        }
-
-        sessions.Clear();
+        // An archived session leaves the tree together with its tab.
         openTabs.Clear();
 
         if (watchedFinishedMenu is not null)

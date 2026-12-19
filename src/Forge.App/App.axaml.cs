@@ -28,6 +28,7 @@ public partial class App : Application
     /// <summary>The single-instance lock on the data root (6.4), held for the life of the process and released last.</summary>
     private IDisposable? instanceLock;
     private MainWindowViewModel? viewModel;
+    private LocalApiServer? localApi;
     private bool shutdownFinished;
 
     public override void Initialize()
@@ -59,6 +60,7 @@ public partial class App : Application
             viewModel = new MainWindowViewModel(composition) { ShowFirstRunWizardOnStartup = true };
             var window = new MainWindow { DataContext = viewModel };
             viewModel.SettingsOwner = () => window;
+            StartLocalApi();
             // The system's own opener, for what FORGE cannot render (an attachment's PDF, audio or video): a leaf of the
             // transcript has no window to reach a TopLevel from, so the shell installs the one entry that has one.
             SystemFileOpener.Handler = path => _ = LinkLauncher.OpenWithSystemAsync(window, path);
@@ -72,6 +74,50 @@ public partial class App : Application
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private void StartLocalApi()
+    {
+        if (viewModel is null)
+        {
+            return;
+        }
+
+        var port = 0;
+        var configured = Environment.GetEnvironmentVariable(LocalApiServer.PortVariable);
+        if (!string.IsNullOrWhiteSpace(configured)
+            && (!int.TryParse(configured, out port) || port is < 0 or > 65535))
+        {
+            AppLogs.Shell.ZLogWarning($"local API ignored invalid {LocalApiServer.PortVariable}='{configured}'");
+            port = 0;
+        }
+
+        var dataRoot = AppPaths.Create().UserDataDirectory;
+        string token;
+        try
+        {
+            token = LocalApiToken.LoadOrCreate(dataRoot);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            AppLogs.Shell.ZLogWarning($"local API not started: token file could not be prepared: {exception.Message}");
+            return;
+        }
+
+        LocalApiServer? server = null;
+        try
+        {
+            server = new LocalApiServer(viewModel, token, port);
+            server.Start();
+            localApi = server;
+            AppLogs.Shell.ZLogInformation(
+                $"local API listening on {server.BaseUri}; bearer token file: {LocalApiToken.PathFor(dataRoot)}");
+        }
+        catch (InvalidOperationException exception)
+        {
+            server?.Dispose();
+            AppLogs.Shell.ZLogWarning($"local API not started: {exception.Message}");
+        }
     }
 
     private void OnShutdownRequested(object? sender, ShutdownRequestedEventArgs e)
@@ -121,6 +167,8 @@ public partial class App : Application
 
         try
         {
+            localApi?.Dispose();
+            localApi = null;
             viewModel?.Dispose();
             HeapReadout.Row("shutdown");
             if (composition is not null)

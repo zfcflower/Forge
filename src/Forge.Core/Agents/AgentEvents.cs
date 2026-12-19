@@ -13,9 +13,16 @@ public interface IAgentEventSink
 /// A user interjection (see <see cref="AgentInstance.Interject(IReadOnlyList{ContentBlock})"/>) was handed to the agent as a
 /// user message. <see cref="Text"/> is the typed part only (empty for an attachment-only interjection);
 /// <see cref="Attachments"/> are the interjection's attachments, the same block instances the caller passed in, so the UI
-/// can tell two attachment-only interjections apart by reference.
+/// can tell two attachment-only interjections apart by reference. Synthetic receipts keep their kind and source so the UI
+/// does not present harness input as the user's own words.
 /// </summary>
-public sealed record AgentInterjected(string AgentId, string Text, DateTimeOffset At, IReadOnlyList<ContentBlock> Attachments)
+public sealed record AgentInterjected(
+    string AgentId,
+    string Text,
+    DateTimeOffset At,
+    IReadOnlyList<ContentBlock> Attachments,
+    MessageKind Kind,
+    string? Source)
     : AgentEvent(AgentId);
 
 internal sealed class ChannelEventSink(ChannelWriter<AgentEvent> writer) : IAgentEventSink

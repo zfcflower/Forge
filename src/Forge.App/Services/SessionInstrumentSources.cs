@@ -31,6 +31,19 @@ internal interface ISessionInstrumentSources
     ModelMetadata ModelMetadata(string modelId, string? providerId = null);
 
     /// <summary>
+    /// The input window compaction sizes requests against: the smaller of the input limit and the context window when both
+    /// are known. The default derives it from <see cref="ModelMetadata"/> for sources without a compaction policy; the app
+    /// source forwards the catalog's own resolver so the readout and the compactor always name the same number.
+    /// </summary>
+    int? CompactionWindow(string modelId, string? providerId = null)
+    {
+        var metadata = ModelMetadata(modelId, providerId);
+        var input = metadata.InputLimit is > 0 ? metadata.InputLimit : null;
+        var context = metadata.ContextWindow is > 0 ? metadata.ContextWindow : null;
+        return input is { } limit && context is { } window ? Math.Min(limit, window) : input ?? context;
+    }
+
+    /// <summary>
     /// The cache lifetime this provider is configured for (auto/5m/1h), null when it has none: the value a freshly opened
     /// session shows before its first request resolves the policy into a concrete ttl. Config, not measurement - the
     /// measured value still arrives with the context event and takes over.
@@ -290,6 +303,9 @@ internal sealed class SessionInstrumentSources : ISessionInstrumentSources
 
     public ModelMetadata ModelMetadata(string modelId, string? providerId = null) =>
         composition.Providers.Catalog.MetadataFor(modelId, providerId);
+
+    public int? CompactionWindow(string modelId, string? providerId = null) =>
+        composition.Providers.Catalog.CompactionWindow(modelId, providerId);
 
     public void OpenInVsCode(string path)
     {

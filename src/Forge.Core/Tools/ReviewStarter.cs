@@ -168,7 +168,7 @@ public sealed class ReviewStarter : IReviewStarter
                 // it here (no paths), so the fingerprint always covers the change set the reviewer got.
                 BindToTree = true,
                 Context = new ToolContext(sessionId, workingDirectory, AgentDepth: 0),
-                ParentAgentId = ParentAgentOf(sessionId),
+                ParentAgentId = scheduler.RootAgentId,
                 Sink = UnobservedSink.Instance,
                 OnEnded = () => Release(key),
             },
@@ -190,14 +190,6 @@ public sealed class ReviewStarter : IReviewStarter
         return ReviewStartResult.Refused(
             result.Text.Length > 0 ? result.Text : "The reviewer was started without an agent to name, so it cannot be shown or stopped.");
     }
-
-    /// <summary>
-    /// The agent a review's report is filed under: the id of the user-driven session when this host holds it as one, otherwise
-    /// the tree's root. Nothing else keys anything on it - the receipt goes to the session id the run was asked for - but a
-    /// report whose parent is unknown to the host would be stored instead of reaching that session's tab.
-    /// </summary>
-    private string ParentAgentOf(string sessionId) =>
-        scheduler.TryGetUserSession(sessionId, out var session) ? session.Id : scheduler.RootAgentId;
 
     /// <summary>
     /// Takes the directory's one slot, or answers false when a review started from it is still running. Kept as a count rather

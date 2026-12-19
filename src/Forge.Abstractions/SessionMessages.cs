@@ -1,6 +1,6 @@
 namespace Forge.Abstractions;
 
-/// <summary>How a user-driven child session's turn ended; the reply receipt's status is always one of these, never absent.
+/// <summary>How a session's own delivered or answer turn ended; the reply receipt's status is always one of these, never absent.
 /// A cancelled turn maps to <see cref="Stopped"/> at the call site; adding a member here means teaching
 /// <see cref="SessionReplies.StatusText"/> about it (the switch throws instead of guessing).</summary>
 public enum SessionReplyStatus
@@ -11,9 +11,10 @@ public enum SessionReplyStatus
 }
 
 /// <summary>
-/// Session-to-session messaging between a root session and its user-driven child sessions: the one tool name, the reply
-/// receipt's fixed two-line shape, and the caps that bound what a receipt costs in context. Kept in one place so the
-/// producer (Core) and the transcript card (App) cannot drift; the receipt text is also what the model reads next turn.
+/// Session-to-session messaging between Active main sessions of one workspace and the background-result receipt shape: the one
+/// delivery tool name, the reply receipt's fixed two-line shape, and the caps that bound what a receipt costs in context. Kept
+/// in one place so the producer (Core) and the transcript card (App) cannot drift; the receipt text is also what the model
+/// reads next turn.
 /// </summary>
 public static class SessionReplies
 {
@@ -22,12 +23,11 @@ public static class SessionReplies
 
     /// <summary>
     /// The tool's parameter schema, kept here so Core (the tool) and App (the `@` picker and the receipt card) cannot drift:
-    /// <c>target</c> is the session's name as the tree and the `@` picker show it — names are unique among one root's
-    /// children, so the tool resolves by name within the calling root's children and an ambiguous name is an error, never a
-    /// guess. <c>message</c> is what the target reads as its next user message.
+    /// <c>target</c> is another active main session's name in the same workspace (or its session id), and <c>message</c> is
+    /// what the target reads as its next user message.
     /// </summary>
     public const string InputSchemaJson =
-        """{"type":"object","properties":{"target":{"type":"string","description":"Target session name from tree/`@` picker (or root name from a child; unique per root)."},"message":{"type":"string","description":"Next user message for the target session."}},"required":["target","message"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"target":{"type":"string","description":"Target session name from the tree or `@` picker (or its session id); must be unique among active main sessions in this workspace."},"message":{"type":"string","description":"Next user message for the target session."}},"required":["target","message"],"additionalProperties":false}""";
 
     /// <summary>The report is cut at this many characters, or <see cref="ReportLineLimit"/> lines, whichever comes first.</summary>
     public const int ReportCharLimit = 4000;
@@ -35,8 +35,9 @@ public static class SessionReplies
     public const int ReportLineLimit = 250;
 
     /// <summary>
-    /// Every receipt starts with this; the transcript recognises a receipt by it instead of guessing from the text. It is the
-    /// reminder's own opening followed by the word, so a receipt is a high-priority notice by shape as well as by name.
+    /// Every session-to-session reply receipt starts with this; the transcript recognises a reply receipt by it instead of
+    /// guessing from the text. It is the reminder's own opening followed by the word, so a reply receipt is a high-priority
+    /// notice by shape as well as by name. Background results use their own <c>&lt;background-result&gt;</c> wrapper.
     /// </summary>
     public const string Marker = HarnessMarkers.ReminderStart + "会话回复";
 
@@ -124,13 +125,6 @@ public static class SessionReplies
     /// <summary>What the receipt calls the message it answers: the <c>session_read</c> call that reads it back.</summary>
     public const string AboutMark = " · 回你投递的: ";
 
-    /// <summary>What a background child's receipt calls the task it was given: the same <c>session_read</c> call.</summary>
-    public const string TaskMark = " · 任务: ";
-
-    /// <summary>The trailing marker on an eligible background child's receipt: its opening already names the agentId, and this
-    /// says that id can be passed as <c>resumeId</c> to reuse the child (no id is repeated).</summary>
-    public const string ReusableMark = " · 可复用";
-
     public static string Build(
         string dispatchId,
         string fromSession,
@@ -190,49 +184,30 @@ public static class SessionReplies
     }
 
     /// <summary>
-    /// Builds the receipt one <b>background</b> sub-agent leaves in its parent session when it ends (a child spawned with
-    /// <c>spawn_agent</c>'s <c>background</c> mode, which never blocks the parent's turn). Same two lines and the same
-    /// <see cref="Marker"/> as a session-to-session receipt - header, report - so the transcript draws it as the card it is
-    /// and the model reads it as one user message. There is no dispatch number behind it (nothing was sent), so the
-    /// header names the child instead, and the task it was given is the parent's own dispatch call at
-    /// <paramref name="promptSeq"/> (0 leaves the field out). The caps and the artifact pointer behave exactly as in
-    /// <see cref="Build"/>.
+    /// Builds the background result one background sub-agent leaves in its parent session when it ends. It has the same
+    /// <c>&lt;background-result&gt;</c> shape as a background shell or script result, with the child's session id, state and
+    /// kind in its attributes and its report as the body; a synthetic user-role message, never a system reminder.
     /// </summary>
     /// <exception cref="ArgumentException">The report exceeds the caps and <paramref name="artifactId"/> is null.</exception>
     public static string BuildChildReport(
-        string childName,
-        string agentId,
+        string childSessionId,
+        string kind,
         SessionReplyStatus status,
         string? reason,
-        long promptSeq,
         string report,
-        string? artifactId = null,
-        bool reusable = false)
+        string? artifactId = null)
     {
         report = Defused(report);
-        var text = new System.Text.StringBuilder(128 + Math.Min(report.Length, ReportCharLimit));
-        // The opening names the child by its agent id - callers pass that id back verbatim as resumeId, so it is never
-        // truncated - with the kind in parentheses for kinds whose id was sanitized to non-letters. No id means the kind alone
-        // is what the receipt has to offer.
-        var id = string.IsNullOrWhiteSpace(agentId) ? string.Empty : Label(Defused(agentId), limit: null);
-        text.Append(Marker).Append(" · 子 Agent ");
-        if (id.Length == 0)
+        var text = new System.Text.StringBuilder(160 + Math.Min(report.Length, ReportCharLimit));
+        text.Append("<background-result kind=\"subagent\" sessionID=\"").Append(EscapeAttribute(childSessionId))
+            .Append("\" state=\"").Append(StateName(status))
+            .Append("\" description=\"").Append(EscapeAttribute(kind)).Append("\">");
+        if (!string.IsNullOrWhiteSpace(reason) && status != SessionReplyStatus.Completed)
         {
-            text.Append(Label(Defused(childName)));
-        }
-        else
-        {
-            text.Append(id).Append(" (").Append(Label(Defused(childName))).Append(')');
+            text.Append("\nstop reason: ").Append(Label(Defused(reason.Trim()), 120));
         }
 
-        text.Append(StatusMark).Append(StatusText(status, reason));
-        AppendPrompt(text, TaskMark, promptSeq);
-        if (reusable && id.Length > 0)
-        {
-            text.Append(ReusableMark);
-        }
-
-        text.Append(HarnessMarkers.ReminderEnd).Append('\n').Append("报告: ");
+        text.Append('\n');
         var store = string.IsNullOrWhiteSpace(artifactId) ? null : Label(artifactId, 80);
         var fitted = AppendCapped(text, report);
         if (!fitted && store is null)
@@ -245,7 +220,35 @@ public static class SessionReplies
             AppendFullReport(text, store!);
         }
 
+        text.Append("\n</background-result>");
         return text.ToString();
+    }
+
+    private static string StateName(SessionReplyStatus status) => status switch
+    {
+        SessionReplyStatus.Completed => "completed",
+        SessionReplyStatus.Failed => "error",
+        SessionReplyStatus.Stopped => "cancelled",
+        _ => throw new ArgumentOutOfRangeException(nameof(status), status, "A reply status added to the enum must be mapped here explicitly."),
+    };
+
+    private static string EscapeAttribute(string value)
+    {
+        var builder = new System.Text.StringBuilder(value.Length);
+        foreach (var c in value)
+        {
+            builder.Append(c switch
+            {
+                '&' => "&amp;",
+                '<' => "&lt;",
+                '>' => "&gt;",
+                '"' => "&quot;",
+                '\r' or '\n' => ' ',
+                _ => c,
+            });
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>
@@ -280,6 +283,11 @@ public static class SessionReplies
 
             // What still fits is kept (a first line can be longer than the whole cap), the rest goes to the artifact.
             var room = ReportCharLimit - used - separator;
+            if (room > 0 && room < line.Length && char.IsLowSurrogate(line[room]))
+            {
+                room--;
+            }
+
             if (room > 0)
             {
                 if (separator == 1)
@@ -300,10 +308,10 @@ public static class SessionReplies
         string.IsNullOrWhiteSpace(reason) ? "原因未知" : Label(Defused(reason.Trim()), 120);
 
     /// <summary>
-    /// The target's own words, neutralized: the report and the stop reason arrive as a message from the harness, so a
-    /// <c>&lt;system-reminder&gt;</c> inside them would ride the exact shape the initiator's prompt says to obey. Same rule as
-    /// every tool result (<see cref="HarnessMarkers.Defuse"/>), applied here because a receipt is not a tool result and never
-    /// passes through the loop's single entry.
+    /// The target's own words, neutralized: the report and the stop reason arrive inside a receipt that the harness and the
+    /// model read as a structural shape, so a reminder or background-result tag inside them would ride a shape the caller
+    /// obeys. Same rule as every tool result (<see cref="HarnessMarkers.Defuse"/>), applied here because a receipt is not a tool
+    /// result and never passes through the loop's single entry.
     /// </summary>
     private static string Defused(string text) => HarnessMarkers.Defuse(text);
 

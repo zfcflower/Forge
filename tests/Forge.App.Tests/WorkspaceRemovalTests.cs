@@ -33,7 +33,7 @@ public sealed class WorkspaceRemovalTests : IDisposable
         var older = await store.CreateAsync(
             new SessionCreate(worktree, "older") { ProjectId = "p1", WorktreePath = worktree },
             CancellationToken.None);
-        Assert.Null(await store.ArchiveAndPromoteAsync(older.Id, null, CancellationToken.None));
+        Assert.True(await store.SetStatusAsync(older.Id, SessionStatus.Archived, CancellationToken.None));
         var heir = await store.CreateAsync(
             new SessionCreate(worktree, "second")
             {
@@ -41,7 +41,7 @@ public sealed class WorkspaceRemovalTests : IDisposable
                 WorktreePath = worktree,
             },
             CancellationToken.None);
-        Assert.Null(await store.ArchiveAndPromoteAsync(heir.Id, null, CancellationToken.None));
+        Assert.True(await store.SetStatusAsync(heir.Id, SessionStatus.Archived, CancellationToken.None));
 
         var project = Repository();
         var plan = new WorkspaceRemovalPlan(
@@ -167,7 +167,7 @@ public sealed class WorkspaceRemovalTests : IDisposable
         var session = await store.CreateAsync(
             new SessionCreate(worktree, "only") { ProjectId = "p1", WorktreePath = worktree },
             CancellationToken.None);
-        Assert.Null(await store.ArchiveAndPromoteAsync(session.Id, null, CancellationToken.None));
+        Assert.True(await store.SetStatusAsync(session.Id, SessionStatus.Archived, CancellationToken.None));
         var plan = new WorkspaceRemovalPlan(
             Repository(),
             worktree,

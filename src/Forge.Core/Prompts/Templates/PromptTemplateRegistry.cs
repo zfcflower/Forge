@@ -9,9 +9,6 @@ public static class PromptSlotIds
 {
     /// <summary>The first layer of every agent prompt (<see cref="BuiltInPrompts.System"/>).</summary>
     public const string System = "system";
-
-    /// <summary>The handover note writer (<see cref="HandoverSummary.Prompt"/>).</summary>
-    public const string HandoverSummary = "handover.summary";
 }
 
 /// <summary>
@@ -101,11 +98,6 @@ public sealed class PromptTemplateRegistry
             "System",
             "The first layer of every agent prompt, before the global and project AGENTS.md.",
             BuiltInPrompts.System);
-        yield return Slot(
-            PromptSlotIds.HandoverSummary,
-            "Handover summary",
-            "Writes the note a new session starts from when work is handed over.",
-            HandoverSummary.Prompt);
     }
 }
 
@@ -139,6 +131,14 @@ public static class PromptTemplateIds
     }
 
     private static bool IsLowerOrDigit(char c) => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c);
+
+    /// <summary>
+    /// Hidden utility template ids: the compaction agent/prompt are internal (the model comes from the explicit
+    /// <c>agents.compaction</c> entry of <c>settings.json</c>) and never offered in the pickers or prompt settings.
+    /// </summary>
+    public static bool IsHidden(PromptTemplateKind kind, string id) =>
+        kind is PromptTemplateKind.Agent or PromptTemplateKind.Slot
+        && string.Equals(id, "compaction", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The template id of an agent name: lower-case, spaces to dashes.</summary>
     public static string FromAgentName(string name) =>

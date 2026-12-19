@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Text;
 using Forge.Abstractions;
 using Forge.App.Agents;
@@ -8,12 +8,10 @@ using Forge.Core.Agents;
 namespace Forge.App.ViewModels;
 
 /// <summary>
-/// The session-messaging half of a session tab (forge-core "session messaging"/"reply receipt"):
-/// the <c>@</c> session mentions that authorize delivery, the revocable marks above the input, running a message another
-/// session delivered, and showing the receipt that comes back.
+/// The session-messaging half of a session tab: the <c>@</c> session mentions that authorize delivery, the revocable marks
+/// above the input, running a message another session delivered, and showing the receipt that comes back.
 /// <para>A tab is the initiator when the user sends a message carrying a picked session mention, and the target when
-/// <c>message_session</c> picks it: the root's own turns are run here, a user-driven session's turns are run here too while
-/// its tab is open (Core drives them itself only when it is not). A receipt is that session's next task: an idle tab runs it
+/// <c>message_session</c> picks it; both run in their own tabs. A receipt is that session's next task: an idle tab runs it
 /// at once, a busy one queues it behind the turn in flight, and only a tab without a live runtime leaves it to the store.</para>
 /// </summary>
 internal sealed partial class SessionWorkspaceViewModel
@@ -83,53 +81,6 @@ internal sealed partial class SessionWorkspaceViewModel
     /// <summary>The session id of this tab's own row; a draft agent session has none, so its receipts wait in the store path.</summary>
     private string SessionInfoId => Info.Id;
 
-    /// <summary>
-    /// Interjections of a finished agent-session turn that the loop never delivered: messages the user typed at this tab go back
-    /// to the front of the queue, oldest first - the same result the root's leftovers get, and the next turn sends them. A receipt
-    /// a turn took and never read is queued as the receipt it is, so its next turn still answers and cannot deliver back. The root
-    /// instance's own inbox is never read here - it belongs to the root's tab.
-    /// </summary>
-    internal void TakeUndeliveredInterjections()
-    {
-        if (disposed || agentChildSessionId is not { Length: > 0 } childSessionId)
-        {
-            return;
-        }
-
-        // The first turn's instance is registered on the run's own thread before the tab learns of it, so a turn whose start
-        // event has not materialised the tab yet still has one to ask.
-        agentInstance ??= runtime?.FindUserChild(childSessionId);
-        if (agentInstance is not { } child)
-        {
-            return;
-        }
-
-        var leftovers = child.TakeInterjections();
-        for (var index = leftovers.Count - 1; index >= 0; index--)
-        {
-            var leftover = leftovers[index];
-            // The chip that stood for it is replaced by the queued one below, here rather than in ScheduleNext: a turn end is
-            // the moment the strip is read, and it must never show the same message twice.
-            if (queued.FirstOrDefault(chip => ReferenceEquals(chip.Interjection, leftover)) is { } pending)
-            {
-                queued.Remove(pending);
-            }
-
-            queued.Insert(
-                0,
-                new QueuedMessageViewModel(
-                    new ComposerPrompt(leftover.Text, [.. leftover.Attachments])
-                    {
-                        Receipt = leftover.FromSessionId is not null,
-                    },
-                    isInterjection: false,
-                    WithdrawQueued,
-                    workspace: WorkDir));
-        }
-
-        OnQueueChanged();
-    }
-
     /// <summary>Puts session mentions into the picker of a tab the shell has just built.</summary>
     internal void RefreshSessionMentions()
     {
@@ -156,7 +107,7 @@ internal sealed partial class SessionWorkspaceViewModel
     /// replays (the payload is the receipt text). It is what keeps the seam's earlier "kept" true. A tab that is only taken
     /// over does not fire it - its queue travels into the rebuilt live view instead.
     /// </summary>
-    internal event Action<string>? DroppedReceipt;
+    internal event Action<ChatMessage>? DroppedReceipt;
 }
 
 /// <summary>
@@ -165,6 +116,13 @@ internal sealed partial class SessionWorkspaceViewModel
 /// of when the frame finally runs (by then the next turn can have started), and event order is kept.
 /// </summary>
 internal sealed record StampedInterjection(AgentInterjected Interjection, TurnCardViewModel? Card) : AgentEvent(Interjection.AgentId);
+
+/// <summary>
+/// One compaction lifecycle event with the running card it belonged to at the moment the agent emitted it, or null when
+/// the compaction ran between turns. Stamped on the event's own thread so a Background flush that lands after the next
+/// turn started cannot move an idle compaction into the next turn's card (the persisted sequence places it between turns).
+/// </summary>
+internal sealed record StampedCompaction(AgentEvent Event, TurnCardViewModel? Card) : AgentEvent(Event.AgentId);
 
 /// <summary>
 /// An agent event plus the moment its agent produced it. The coalescer batches events produced over seconds into one

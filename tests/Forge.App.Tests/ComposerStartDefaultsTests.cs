@@ -51,7 +51,7 @@ public sealed class ComposerStartDefaultsTests : IDisposable
 
         composer = new ComposerViewModel(
             providers,
-            _ => { },
+            (_, _) => { },
             preferences,
             directory,
             fileSource: _ => Task.FromResult<IReadOnlyList<string>>([]),

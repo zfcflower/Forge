@@ -101,7 +101,8 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
     private static AgentHost Host(
         Func<ModelSettings, IChatProvider> providers,
         Func<AgentDefinition, ModelSettings?>? fallback,
-        out List<AgentDefinition> asked)
+        out List<AgentDefinition> asked,
+        ISessionStore? store = null)
     {
         var questions = new List<AgentDefinition>();
         asked = questions;
@@ -111,6 +112,7 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
             Tools = [],
             Agents = [new AgentDefinition("Worker", "d", "p", Retired, ["read"])],
             Layers = new PromptLayers("sys", null, null),
+            Store = store,
             ModelFallback = fallback is null
                 ? null
                 : definition =>
@@ -124,10 +126,10 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
     private static Exception ModelGone() =>
         new ProviderException("scripted-fallback returned 410 Gone: model_not_found", retryable: false, statusCode: 410);
 
-    private static async Task<List<AgentEvent>> RunAsync(AgentHost host, AgentInstance root)
+    private static async Task<List<AgentEvent>> RunAsync(AgentHost host, AgentInstance root, string text = "go")
     {
         var events = new List<AgentEvent>();
-        await foreach (var evt in host.RunAsync(root, "go", TestContext.Current.CancellationToken))
+        await foreach (var evt in host.RunAsync(root, text, TestContext.Current.CancellationToken))
         {
             events.Add(evt);
         }
@@ -211,28 +213,6 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
         Assert.Equal(
             "scripted-fallback returned 410 Gone: model_not_found",
             Assert.Single(events.OfType<AgentFailed>()).Error);
-    }
-
-    // forge-core-loop「轮内模型回退」
-    [Fact]
-    public async Task A_user_driven_session_never_asks_for_a_fallback()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var provider = new ModelRefusingProvider(ModelGone());
-        using var host = Host(_ => provider, _ => Fallback, out var asked);
-        _ = host.CreateRoot("session-fallback-user", workspace);
-        var sink = new Sink();
-
-        var outcome = await host.StartUserChildAsync(
-            new AgentDefinition("Worker", "d", "p", Retired, ["read"]),
-            ChatMessage.User("user-driven task"),
-            "User Worker",
-            sink,
-            ct);
-
-        Assert.True(outcome.IsError);
-        Assert.Empty(asked);
-        Assert.Equal([Retired], provider.Requests);
     }
 
     // forge-core-loop「轮内模型回退」
@@ -347,6 +327,111 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
     }
 
     // forge-core-loop「轮内模型回退」
+    [Fact]
+    public async Task A_fallback_reloads_stored_history_for_the_replacement_model_before_switching()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(workspace);
+        await using var store = new SqliteSessionStore(workspace);
+        var provider = new SeededFallbackProvider();
+        using var host = Host(_ => provider, _ => Fallback, out _, store);
+        var root = host.CreateRoot("session-fallback-history", workspace);
+        var sink = new Sink();
+        var first = await host.SpawnChildAsync(root, "Worker", "seed question", sink, ct);
+        Assert.False(first.IsError, first.Text);
+        var started = Assert.Single(sink.Events.OfType<AgentSubAgentStarted>());
+        Assert.True(host.SubAgents.TryGetInstance(started.ChildId, out var child));
+
+        // A provider-native window produced by the retired model sits at the child's history boundary: the retired model
+        // replays it, while the replacement model must reload the stored entries from an earlier replayable boundary.
+        var compactionSeq = await store.AppendCompactionAsync(
+            first.ChildSessionId,
+            new CompactionRecord(first.ChildSessionId, 0, CompactionStatus.Running, CompactionReason.Manual, string.Empty),
+            ct);
+        await store.UpdateCompactionAsync(
+            new CompactionRecord(
+                first.ChildSessionId,
+                compactionSeq,
+                CompactionStatus.Completed,
+                CompactionReason.Manual,
+                string.Empty,
+                ProviderId: "p",
+                Model: Retired.Model,
+                At: DateTimeOffset.UtcNow)
+            {
+                NativeJson = """[{"type":"compaction","encrypted_content":"retired"}]""",
+            },
+            ct);
+        child.ReplaceHistory([], null);
+        provider.RefuseRetired = true;
+        var seededRequests = provider.Captured.Count;
+
+        var second = await RunAsync(host, child, "after question");
+
+        Assert.Contains(second, static evt => evt is AgentTurnCompleted);
+        Assert.Equal(Fallback, child.Definition.Model);
+        var secondRunRequests = provider.Captured.Skip(seededRequests).ToArray();
+        var retired = Assert.Single(secondRunRequests, request => request.Model.Model == Retired.Model);
+        Assert.Contains(retired.Messages, static message => message.Content.OfType<NativeCompactionBlock>().Any());
+        var fallback = Assert.Single(secondRunRequests, request => request.Model.Model == Fallback.Model);
+        Assert.DoesNotContain(fallback.Messages, static message => message.Content.OfType<NativeCompactionBlock>().Any());
+        var fallbackTexts = fallback.Messages
+            .SelectMany(static message => message.Content.OfType<TextBlock>().Select(static block => block.Text))
+            .ToArray();
+        Assert.Contains("seed question", fallbackTexts);
+        Assert.Contains("seed answer", fallbackTexts);
+        Assert.Contains("after question", fallbackTexts);
+        Assert.DoesNotContain(child.History, static message => message.Content.OfType<NativeCompactionBlock>().Any());
+        Assert.Contains(
+            child.History,
+            static message => message.Content.OfType<TextBlock>().Any(static block => block.Text == "seed answer"));
+    }
+
+    /// <summary>Succeeds on the retired model while seeding history, then refuses that model so a second run falls back.</summary>
+    private sealed class SeededFallbackProvider : IChatProvider
+    {
+        private readonly Lock gate = new();
+        private readonly List<ChatRequest> requests = [];
+
+        public bool RefuseRetired { get; set; }
+
+        public string Id => "scripted-fallback";
+
+        public IReadOnlyList<ChatRequest> Captured
+        {
+            get
+            {
+                lock (gate)
+                {
+                    return [.. requests];
+                }
+            }
+        }
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            lock (gate)
+            {
+                requests.Add(request);
+            }
+
+            await Task.CompletedTask;
+            ct.ThrowIfCancellationRequested();
+            if (RefuseRetired && request.Model.Model == Retired.Model)
+            {
+                throw ModelGone();
+            }
+
+            var text = request.Model.Model == Retired.Model ? "seed answer" : "done";
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock(text)]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
+        }
+    }
+
     [Fact]
     public async Task A_refusal_after_content_was_streamed_never_asks_for_a_fallback()
     {

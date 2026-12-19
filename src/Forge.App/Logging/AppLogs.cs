@@ -30,8 +30,6 @@ internal static class AppLogs
 
     public static readonly ILogger Fork = ForgeLog.Create("fork");
 
-    public static readonly ILogger Handover = ForgeLog.Create("handover");
-
     public static readonly ILogger Housekeeping = ForgeLog.Create("housekeeping");
 
     public static readonly ILogger Instruments = ForgeLog.Create("instruments");

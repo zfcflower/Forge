@@ -140,7 +140,6 @@ internal sealed partial class TabHeaderView : TemplatedControl
         tipText.Text = tab.Content switch
         {
             SubAgentViewModel agent => agent.Task,
-            SessionWorkspaceViewModel { IsAgentSession: true } session => session.AgentFullTitle,
             _ => tab.Title,
         };
         ToolTip.SetTip(this, tipText);
@@ -156,11 +155,9 @@ internal sealed partial class TabHeaderView : TemplatedControl
     {
         var (rest, active) = Model switch
         {
-            // The tree's own glyphs for the rows whose tab used to fall back to the plain chat bubble: the agent session's
-            // mention bubble, and the lock every model-spawned sub-agent wears - it never delegates.
+            // The tree's own glyphs for the rows whose tab used to fall back to the plain chat bubble: the lock every
+            // model-spawned sub-agent wears - it never delegates.
             { Content: SubAgentViewModel } => (TreeIcons.ChatLock, TreeIcons.ChatLockFilled),
-            { Content: SessionWorkspaceViewModel { IsAgentSession: true } } =>
-                (TreeIcons.CommentMention, TreeIcons.CommentMentionFilled),
             { Kind: TabKind.Session or TabKind.SubAgent } =>
                 (WorkbenchIcons.Find(this, "IconChat"), WorkbenchIcons.Find(this, "IconChatFilled")),
             { Kind: TabKind.FilePreview } => (TreeIcons.File, null),

@@ -20,7 +20,7 @@ namespace Forge.Core.Providers;
 /// <c>_maxRetryAfter</c>: a refilling bucket is not the endpoint refusing us.)
 /// </para>
 /// </summary>
-public sealed class RetryingChatProvider : IChatProvider
+public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvider
 {
     private static readonly TimeSpan DefaultBaseDelay = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan DefaultMaxDelay = TimeSpan.FromSeconds(30);
@@ -105,6 +105,43 @@ public sealed class RetryingChatProvider : IChatProvider
     public string Id => _inner.Id;
 
     public int MaxAttempts => _maxAttempts;
+
+    public bool SupportsNativeCompaction(bool trigger) =>
+        _inner is INativeCompactionProvider provider && provider.SupportsNativeCompaction(trigger);
+
+    public async Task<NativeCompactionResult> CompactNativelyAsync(ChatRequest request, bool trigger, CancellationToken ct)
+    {
+        if (_inner is not INativeCompactionProvider provider)
+        {
+            throw new ProviderException($"{Id}: native compaction is not supported.", retryable: false);
+        }
+
+        var slept = TimeSpan.Zero;
+        for (var attempt = 1; ; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                return await provider.CompactNativelyAsync(request, trigger, ct).ConfigureAwait(false);
+            }
+            catch (Exception failure) when (failure is not OutOfMemoryException)
+            {
+                var attempts = Attempts(failure);
+                if (attempt >= attempts || !IsRetryable(failure, ct) || IsQuota(failure))
+                {
+                    throw;
+                }
+
+                if (!TryDelay(attempt, failure, slept, out var delay))
+                {
+                    throw;
+                }
+
+                await _delay(delay, ct).ConfigureAwait(false);
+                slept += delay;
+            }
+        }
+    }
 
     public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
         ChatRequest request,

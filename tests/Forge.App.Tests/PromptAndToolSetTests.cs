@@ -165,7 +165,7 @@ public sealed class PromptAndToolSetTests
     }
 
     [Fact]
-    public async Task Parallel_delegation_guidance_reaches_root_and_user_sessions_only_when_spawn_is_enabled()
+    public async Task Parallel_delegation_guidance_reaches_the_root_only_when_spawn_is_enabled()
     {
         var ct = TestContext.Current.CancellationToken;
         var workspace = Directory.GetCurrentDirectory();
@@ -174,7 +174,7 @@ public sealed class PromptAndToolSetTests
         Assert.DoesNotContain("spawn_agent", BuiltInPrompts.System, StringComparison.Ordinal);
         Assert.DoesNotContain(BuiltInPrompts.Delegation, BuiltInPrompts.System, StringComparison.Ordinal);
 
-        // Enabled host: root and user-driven sessions get BuiltInPrompts.Delegation; model-spawned depth-1 children do not.
+        // Enabled host: the root gets BuiltInPrompts.Delegation; model-spawned depth-1 children do not.
         var enabledProvider = new CapturingProvider();
         using var enabledHost = new AgentHost(new AgentHostOptions
         {
@@ -186,16 +186,6 @@ public sealed class PromptAndToolSetTests
         var root = enabledHost.CreateRoot("session-r12-enabled", workspace);
         Assert.Contains(BuiltInPrompts.Delegation, root.Prompt.StablePrefix, StringComparison.Ordinal);
 
-        var userOutcome = await enabledHost.StartUserChildAsync(
-            BuiltInAgents.Worker,
-            ChatMessage.User("user worker task"),
-            "User Worker",
-            new CapturingSink(),
-            ct);
-        Assert.False(userOutcome.IsError, userOutcome.Text);
-        var userRequest = Assert.Single(enabledProvider.Requests);
-        Assert.Contains(BuiltInPrompts.Delegation, userRequest.SystemPrompt, StringComparison.Ordinal);
-
         var modelOutcome = await enabledHost.SpawnChildAsync(
             root,
             "Worker",
@@ -203,12 +193,12 @@ public sealed class PromptAndToolSetTests
             new CapturingSink(),
             ct);
         Assert.False(modelOutcome.IsError, modelOutcome.Text);
-        var modelRequest = enabledProvider.Requests[1];
+        var modelRequest = Assert.Single(enabledProvider.Requests);
         // A model-spawned child holds no delegation tool at all (no grandchildren) and gets no delegation guidance.
         Assert.DoesNotContain(modelRequest.Tools, tool => tool.Name == SpawnAgentTool.Name);
         Assert.DoesNotContain(BuiltInPrompts.Delegation, modelRequest.SystemPrompt, StringComparison.Ordinal);
 
-        // Disabled host: spawn_agent is switched off, so neither root nor user-driven session receives delegation guidance.
+        // Disabled host: spawn_agent is switched off, so the root receives no delegation guidance either.
         var disabledProvider = new CapturingProvider();
         using var disabledHost = new AgentHost(new AgentHostOptions
         {
@@ -220,18 +210,8 @@ public sealed class PromptAndToolSetTests
         });
         var disabledRoot = disabledHost.CreateRoot("session-r12-disabled", workspace);
         Assert.DoesNotContain(BuiltInPrompts.Delegation, disabledRoot.Prompt.StablePrefix, StringComparison.Ordinal);
-
-        var disabledUserOutcome = await disabledHost.StartUserChildAsync(
-            BuiltInAgents.Worker,
-            ChatMessage.User("user worker task"),
-            "User Worker Disabled",
-            new CapturingSink(),
-            ct);
-        Assert.False(disabledUserOutcome.IsError, disabledUserOutcome.Text);
-        var disabledUserRequest = Assert.Single(disabledProvider.Requests);
-        Assert.DoesNotContain(BuiltInPrompts.Delegation, disabledUserRequest.SystemPrompt, StringComparison.Ordinal);
+        _ = ct;
     }
-
     [Fact]
     public void Scout_prompt_never_names_absent_spec_tools_and_todo_never_invites_bypassing_plan_approval()
     {

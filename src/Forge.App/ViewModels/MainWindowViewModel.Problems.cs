@@ -41,7 +41,7 @@ internal sealed partial class MainWindowViewModel
             return;
         }
 
-        var rootId = string.IsNullOrEmpty(session.Info.ParentSessionId) ? session.SessionId : session.Info.ParentSessionId;
+        var rootId = session.SessionId;
         SessionInfo? root;
         AgentDefinition? kind;
         try
@@ -76,7 +76,32 @@ internal sealed partial class MainWindowViewModel
             return;
         }
 
-        await OpenAgentSessionAsync(root, kind, Problems.BuildDraft(problems), CancellationToken.None).ConfigureAwait(true);
+        try
+        {
+            var created = await BackgroundRead.RunAsync(
+                    token => composition.Catalog.CreateAsync(
+                        new SessionCreate(root.WorkspacePath, kind.Name)
+                        {
+                            ProjectId = root.ProjectId,
+                            WorktreePath = root.WorktreePath,
+                            Branch = root.Branch,
+                            AgentKind = kind.Name,
+                        },
+                        token),
+                    CancellationToken.None)
+                .ConfigureAwait(true);
+            await OpenSessionByIdAsync(created.Id, CancellationToken.None).ConfigureAwait(true);
+            if (sessions.TryGetValue(created.Id, out var opened) && !opened.IsReadOnlyView)
+            {
+                opened.Draft = Problems.BuildDraft(problems);
+            }
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or ArgumentException
+                                              or Microsoft.Data.Sqlite.SqliteException)
+        {
+            Status.SetWorkspaceProblem(LocText.Literal(AgentSessionStrings.AgentSessionOpenFailed(exception.Message)));
+            AppLogs.Session.ZLogWarning($"problems hand-off refused: {exception.Message}");
+        }
     }
 
     /// <summary>
@@ -89,7 +114,7 @@ internal sealed partial class MainWindowViewModel
         {
             var kinds = AgentCatalogue.Resolve(composition.PromptTemplates.Resolve(workspace), composition.AgentDefaults);
             var kind = kinds.FirstOrDefault(static candidate =>
-                string.Equals(candidate.Name, AgentSessionKinds.Default, StringComparison.Ordinal));
+                string.Equals(candidate.Name, "Worker", StringComparison.Ordinal));
             return kind is not null && AgentCatalogue.UnavailableReason(kind) is null ? kind : null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)

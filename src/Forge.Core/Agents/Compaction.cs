@@ -10,27 +10,71 @@ namespace Forge.Core.Agents;
 /// <summary>In-memory copy of one session's active transcript entries while an instance lives; updated on persistence.</summary>
 internal sealed class SessionCompactionState
 {
-    public SessionCompactionState(IEnumerable<CompactionEntry> entries)
+    private readonly Lock gate = new();
+    private readonly List<CompactionEntry> entries;
+
+    public SessionCompactionState(IEnumerable<CompactionEntry> entries) => this.entries = [.. entries];
+
+    public CompactionEntry[] Snapshot()
     {
-        Entries = [.. entries];
+        lock (gate)
+        {
+            return [.. entries];
+        }
     }
 
-    public List<CompactionEntry> Entries { get; }
-
-    public void Add(long seq, ChatMessage message, TokenUsage? usage, DateTimeOffset at, string? modelKey) =>
-        Entries.Add(new CompactionEntry(seq, message, usage, at, ModelKey: modelKey));
+    public void Add(long seq, ChatMessage message, TokenUsage? usage, DateTimeOffset at, string? modelKey)
+    {
+        lock (gate)
+        {
+            entries.Add(new CompactionEntry(seq, message, usage, at, ModelKey: modelKey));
+        }
+    }
 
     public void Replace(IEnumerable<CompactionEntry> entries)
     {
-        Entries.Clear();
-        Entries.AddRange(entries);
+        var next = new List<CompactionEntry>(entries);
+        lock (gate)
+        {
+            this.entries.Clear();
+            this.entries.AddRange(next);
+        }
     }
 }
 
 public sealed record CompactionResult(int TokensBefore, int TokensAfter);
 
+/// <summary>The outcome of one admitted manual compaction request; <see cref="Result"/> is null when nothing was compacted or the request was a duplicate of a settled row.</summary>
+public sealed record ManualCompactionOutcome(CompactionStatus Status, CompactionResult? Result, string? Error)
+{
+    /// <summary>The structured failure type of a failed outcome, for example <c>compaction.unavailable</c> or <c>compaction.interrupted</c>.</summary>
+    public string? ErrorType { get; init; }
+}
+
+/// <summary>The durable/idempotent identity of one manual compaction request.</summary>
+public sealed record ManualCompactionRequest(
+    string Id,
+    string SessionId,
+    string Delivery,
+    DateTimeOffset CreatedAt,
+    bool Existing,
+    CompactionStatus Status,
+    long? Seq,
+    Task<ManualCompactionOutcome> Completion);
+
 /// <summary>The compactor could not produce a usable summary; nothing was applied.</summary>
-public sealed class CompactionFailedException(string message, Exception? inner = null) : Exception(message, inner);
+public sealed class CompactionFailedException(string message, Exception? inner = null, string? errorType = null) : Exception(message, inner)
+{
+    /// <summary>The structured error type recorded with the failed row and event (for example <c>compaction.failed</c>).</summary>
+    public string? ErrorType { get; } = errorType;
+}
+
+/// <summary>A compaction request reused an input id already held by another session, or by a non-compaction record.</summary>
+public sealed class CompactionConflictException(string inputId)
+    : Exception($"Compaction input ID '{inputId}' conflicts with an existing durable record.")
+{
+    public string InputId { get; } = inputId;
+}
 
 /// <summary>
 /// One context-conflict / compaction transcript message: a stored raw message, or the first message of the loaded context —
@@ -190,6 +234,27 @@ internal static class SessionRecentText
         ArgumentNullException.ThrowIfNull(message);
         // Forge's ImageBlock carries no attachment name; the MIME type (and FileBlock name when present) is the whole
         // label the recent-text projection can show.
+        switch (message.Kind)
+        {
+            case MessageKind.Synthetic:
+                return string.Concat("[Synthetic context]: ", TextContent(message));
+            case MessageKind.Skill:
+                return string.Concat("[Skill activated: ", message.SkillName ?? string.Empty, "]\n", TextContent(message));
+            case MessageKind.Shell:
+                if (message.Background)
+                {
+                    return string.Empty;
+                }
+
+                return string.Concat(
+                    "[Shell]: ",
+                    message.ShellCommand ?? string.Empty,
+                    "\n",
+                    TruncateToolOutput(ShellOutput(message)));
+            case MessageKind.LocationSwitched:
+                return string.Concat("[User]: The working directory has been changed to ", message.Directory ?? string.Empty, ".");
+        }
+
         switch (message.Role)
         {
             case MessageRole.System:
@@ -203,6 +268,38 @@ internal static class SessionRecentText
             default:
                 return string.Empty;
         }
+    }
+
+    private static string TextContent(ChatMessage message)
+    {
+        if (message.Content.Count == 1 && message.Content[0] is TextBlock single)
+        {
+            return single.Text;
+        }
+
+        var builder = new StringBuilder();
+        foreach (var block in message.Content)
+        {
+            if (block is TextBlock text && !TextAttachment.IsAttachment(text))
+            {
+                if (builder.Length > 0)
+                {
+                    builder.Append("\n\n");
+                }
+
+                builder.Append(text.Text);
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    private static string ShellOutput(ChatMessage message)
+    {
+        var text = TextContent(message);
+        const string marker = "\n\nOutput:\n";
+        var index = text.LastIndexOf(marker, StringComparison.Ordinal);
+        return index >= 0 ? text[(index + marker.Length)..] : text;
     }
 
     private static string UserText(ChatMessage message)
@@ -460,6 +557,21 @@ internal static class CompactionJobsMetadata
         }
     }
 
+    /// <summary>
+    /// The rendered lists a provider-native compaction carries as a trailing user message, with the notes that say what
+    /// those tags mean, or null when there are none (OpenCode's native window branch).
+    /// </summary>
+    public static string? NativeTail(string? metadataJson)
+    {
+        var (notes, blocks, count) = Render(metadataJson);
+        if (count == 0)
+        {
+            return null;
+        }
+
+        return notes.Length > 0 ? string.Concat(notes, "\n\n", blocks) : blocks;
+    }
+
     private static string SubagentsLine(JsonElement item)
     {
         if (item.ValueKind != JsonValueKind.Object || Text(item, "id") is not { Length: > 0 } id)
@@ -508,130 +620,6 @@ internal static class CompactionJobsMetadata
         string.Join(' ', (value ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }
 
-/// <summary>
-/// Replaces attachments a model's catalogue entry says it cannot take with the text note OpenCode's request shaping writes,
-/// so a summary request carries a readable reason instead of a content type the provider would refuse.
-/// </summary>
-internal static class CompactionMedia
-{
-    public static ChatMessage Filter(ChatMessage message, ModelInputs? inputs, bool includeToolImages)
-    {
-        ArgumentNullException.ThrowIfNull(message);
-        if (inputs is null && includeToolImages)
-        {
-            return message;
-        }
-
-        List<ContentBlock>? filtered = null;
-        for (var index = 0; index < message.Content.Count; index++)
-        {
-            var block = message.Content[index];
-            var next = FilterBlock(block, inputs, includeToolImages);
-            if (filtered is null)
-            {
-                if (ReferenceEquals(next, block))
-                {
-                    continue;
-                }
-
-                filtered = new List<ContentBlock>(message.Content.Count);
-                for (var earlier = 0; earlier < index; earlier++)
-                {
-                    filtered.Add(message.Content[earlier]);
-                }
-            }
-
-            filtered.Add(next);
-        }
-
-        return filtered is null ? message : message with { Content = filtered };
-    }
-
-    private static ContentBlock FilterBlock(ContentBlock block, ModelInputs? inputs, bool includeToolImages)
-    {
-        if (block is ImageBlock)
-        {
-            return ImageSupported(inputs) ? block : new TextBlock(Unsupported("image", "image"));
-        }
-
-        if (block is FileBlock file)
-        {
-            if (inputs is not { } supported)
-            {
-                return block;
-            }
-
-            var kind = ProviderAttachments.KindOf(file.MediaType);
-            if (kind == ModelInputs.None || (supported & kind) != 0)
-            {
-                return block;
-            }
-
-            var modality = KindName(kind);
-            var label = string.IsNullOrWhiteSpace(file.Name) ? modality : string.Concat("\"", file.Name, "\"");
-            return new TextBlock(Unsupported(label, modality));
-        }
-
-        if (block is ToolResultBlock result)
-        {
-            return FilterToolResult(result, inputs, includeToolImages);
-        }
-
-        return block;
-    }
-
-    private static ToolResultBlock FilterToolResult(ToolResultBlock result, ModelInputs? inputs, bool includeToolImages)
-    {
-        var imageSupported = ImageSupported(inputs);
-        if (imageSupported && includeToolImages)
-        {
-            return result;
-        }
-
-        List<ContentBlock>? filtered = null;
-        for (var index = 0; index < result.Blocks.Count; index++)
-        {
-            var block = result.Blocks[index];
-            if (block is not ImageBlock)
-            {
-                filtered?.Add(block);
-                continue;
-            }
-
-            if (filtered is null)
-            {
-                filtered = new List<ContentBlock>(result.Blocks.Count);
-                for (var earlier = 0; earlier < index; earlier++)
-                {
-                    filtered.Add(result.Blocks[earlier]);
-                }
-            }
-
-            filtered.Add(new TextBlock(imageSupported
-                ? "ERROR: Cannot read image (image input is disabled for this request). Inform the user."
-                : Unsupported("image", "image")));
-        }
-
-        return filtered is null ? result : result with { Blocks = filtered };
-    }
-
-    private static bool ImageSupported(ModelInputs? inputs) =>
-        inputs is not { } supported || (supported & ModelInputs.Image) != 0;
-
-    private static string KindName(ModelInputs kind) => kind switch
-    {
-        ModelInputs.Image => "image",
-        ModelInputs.Pdf => "pdf",
-        ModelInputs.Audio => "audio",
-        ModelInputs.Video => "video",
-        ModelInputs.Text => "text",
-        _ => "attachment",
-    };
-
-    private static string Unsupported(string label, string modality) =>
-        string.Concat("ERROR: Cannot read ", label, " (this model does not support ", modality, " input). Inform the user.");
-}
-
 /// <summary>Token estimates matching OpenCode's compaction arithmetic: four UTF-16 characters per token, media by kind.</summary>
 internal static class CompactionTokens
 {
@@ -644,12 +632,32 @@ internal static class CompactionTokens
     public static int Count(string? text) =>
         string.IsNullOrEmpty(text) ? 0 : Math.Max(0, (int)Math.Round(text.Length / (double)CharsPerToken, MidpointRounding.AwayFromZero));
 
-    public static int EstimateMessage(ChatMessage message)
+    public static int EstimateMessage(ChatMessage message) => EstimateMessage(message, out _);
+
+    public static int EstimateMessage(ChatMessage message, out bool needsShaping)
     {
         ArgumentNullException.ThrowIfNull(message);
+        needsShaping = false;
         long total = 0;
-        foreach (var block in message.Content)
+        for (var index = 0; index < message.Content.Count; index++)
         {
+            var block = message.Content[index];
+            if (block is ImageBlock or FileBlock)
+            {
+                needsShaping = true;
+            }
+            else if (block is ToolResultBlock result)
+            {
+                for (var inner = 0; inner < result.Blocks.Count; inner++)
+                {
+                    if (result.Blocks[inner] is ImageBlock or FileBlock)
+                    {
+                        needsShaping = true;
+                        break;
+                    }
+                }
+            }
+
             total += EstimateBlock(block);
         }
 
@@ -671,9 +679,9 @@ internal static class CompactionTokens
     private static int EstimateToolResult(ToolResultBlock result)
     {
         long total = 0;
-        foreach (var block in result.Blocks)
+        for (var index = 0; index < result.Blocks.Count; index++)
         {
-            total += block switch
+            total += result.Blocks[index] switch
             {
                 TextBlock text => Count(text.Text),
                 ImageBlock image => EstimateMedia(image.MediaType, image.Data.Length),

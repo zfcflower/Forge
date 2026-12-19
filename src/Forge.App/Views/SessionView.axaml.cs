@@ -199,12 +199,6 @@ public partial class SessionView : UserControl
     {
         base.OnDataContextChanged(e);
         viewModel = DataContext as SessionWorkspaceViewModel;
-        if (viewModel is not null)
-        {
-            // An agent-session tab re-shapes the composer's chips - only the kinds that may drive one, the kind's own model,
-            // no orchestration chip (forge-app "Agent 会话的界面与接线"); an ordinary session's composer stays as it is.
-            viewModel.Composer.IsAgentSession = viewModel.IsAgentSession;
-        }
     }
 
     protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)    {

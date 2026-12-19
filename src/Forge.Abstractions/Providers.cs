@@ -224,6 +224,25 @@ public sealed class ProviderException(string message, bool retryable, int? statu
     public ProviderRateLimit? RateLimit { get; init; }
 }
 
+public sealed record NativeCompactionResult(
+    string WindowJson,
+    bool IsReplacement,
+    TokenUsage Usage,
+    string? ResponseId = null);
+
+/// <summary>
+/// A provider adapter that can compact its own context window. The result's <see cref="NativeCompactionResult.WindowJson"/>
+/// is opaque to Core and only replayed by the same provider format/model.
+/// </summary>
+public interface INativeCompactionProvider
+{
+    /// <summary>Whether this route supports native compaction by the trigger or endpoint mechanism.</summary>
+    bool SupportsNativeCompaction(bool trigger);
+
+    /// <summary>Runs one native compaction request against the provider's own endpoint or trigger.</summary>
+    Task<NativeCompactionResult> CompactNativelyAsync(ChatRequest request, bool trigger, CancellationToken ct);
+}
+
 public interface IChatProvider
 {
     string Id { get; }

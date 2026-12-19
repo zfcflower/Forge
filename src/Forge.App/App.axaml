@@ -335,6 +335,21 @@
       </Grid>
     </DataTemplate>
 
+    <!-- A standalone compaction row: its own round between turns, like OpenCode's compaction message. -->
+    <DataTemplate DataType="vm:CompactionItemViewModel" x:DataType="vm:CompactionItemViewModel">
+      <Grid>
+        <Border Classes="notice" Classes.error="{Binding Content.IsError}" Margin="0,4,0,6" Padding="10,6">
+          <StackPanel Spacing="2">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock Classes="caption" FontWeight="SemiBold" Text="{Binding Content.Title}" />
+              <TextBlock Classes="caption" IsVisible="{Binding Content.HasUsage}" Text="{Binding Content.UsageText}" />
+            </StackPanel>
+            <TextBlock Classes="caption" IsVisible="{Binding Content.HasSummary}" Text="{Binding Content.Summary}" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+      </Grid>
+    </DataTemplate>
+
     <!-- The busy-turn row: what the agent is about to do, while nothing else is in flight. -->
     <DataTemplate DataType="vm:TurnWorkingViewModel" x:DataType="vm:TurnWorkingViewModel">
       <Grid>
@@ -441,6 +456,22 @@
                like the message bubble it stands for; every other note stays a muted caption. -->
           <TextBlock Classes="caption" Classes.user="{Binding FromUser}" Text="{Binding Text}" TextWrapping="Wrap"
                      ToolTip.Tip="{Binding FullText}" />
+        </Border>
+      </Grid>
+    </DataTemplate>
+
+    <!-- A compaction row inside a running turn card, before the request it made room for. -->
+    <DataTemplate DataType="vm:TurnCompactionViewModel" x:DataType="vm:TurnCompactionViewModel">
+      <Grid>
+        <Border Classes="rail" />
+        <Border Classes="notice" Classes.error="{Binding Content.IsError}" Margin="17,2,0,4" Padding="10,6">
+          <StackPanel Spacing="2">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock Classes="caption" FontWeight="SemiBold" Text="{Binding Content.Title}" />
+              <TextBlock Classes="caption" IsVisible="{Binding Content.HasUsage}" Text="{Binding Content.UsageText}" />
+            </StackPanel>
+            <TextBlock Classes="caption" IsVisible="{Binding Content.HasSummary}" Text="{Binding Content.Summary}" TextWrapping="Wrap" />
+          </StackPanel>
         </Border>
       </Grid>
     </DataTemplate>

@@ -2,6 +2,12 @@ namespace Forge.Abstractions;
 
 public enum MessageRole { System, User, Assistant, Tool }
 
+/// <summary>
+/// What a stored message represents beyond its provider role. Synthetic, skill, shell and location-switched entries are
+/// user-role messages to every provider, but keep their own shape in history, the transcript and compaction's recent text.
+/// </summary>
+public enum MessageKind { Standard, Synthetic, Skill, Shell, LocationSwitched }
+
 /// <summary>Provider-independent content block.</summary>
 public abstract record ContentBlock;
 
@@ -87,10 +93,70 @@ public sealed record FileBlock(string MediaType, string Data, string? Name = nul
 /// <summary>Reference to a large output stored outside the context; retrieved on demand by id.</summary>
 public sealed record ArtifactRefBlock(string ArtifactId, string Description, long SizeBytes) : ContentBlock;
 
+/// <summary>
+/// A provider-native compaction window carried in history as an opaque block. Only the provider format named by
+/// <see cref="Format"/> may interpret <see cref="ItemsJson"/>; it is never persisted as a message content block.
+/// </summary>
+public sealed record NativeCompactionBlock(string Format, string ItemsJson) : ContentBlock;
+
 public sealed record ChatMessage(MessageRole Role, IReadOnlyList<ContentBlock> Content)
 {
     public static ChatMessage User(string text) => new(MessageRole.User, [new TextBlock(text)]);
     public static ChatMessage Assistant(string text) => new(MessageRole.Assistant, [new TextBlock(text)]);
+
+    /// <summary>The message kind; <see cref="MessageKind.Standard"/> for ordinary messages and every stored legacy row.</summary>
+    public MessageKind Kind { get; init; } = MessageKind.Standard;
+
+    /// <summary>Optional short label shown to readers instead of the full text (synthetic/instruction messages).</summary>
+    public string? Description { get; init; }
+
+    /// <summary>Metadata source for synthetic messages, e.g. <c>automation</c>, <c>subagent</c> or <c>background</c>.</summary>
+    public string? Source { get; init; }
+
+    /// <summary>Skill name for <see cref="MessageKind.Skill"/> messages.</summary>
+    public string? SkillName { get; init; }
+
+    /// <summary>Command text for <see cref="MessageKind.Shell"/> messages.</summary>
+    public string? ShellCommand { get; init; }
+
+    /// <summary>Whether a shell message describes a background command.</summary>
+    public bool Background { get; init; }
+
+    /// <summary>Working directory for <see cref="MessageKind.LocationSwitched"/> messages.</summary>
+    public string? Directory { get; init; }
+
+    public static ChatMessage Synthetic(string text, string? description = null, string? source = null) =>
+        new(MessageRole.User, [new TextBlock(text)])
+        {
+            Kind = MessageKind.Synthetic,
+            Description = description,
+            Source = source,
+        };
+
+    public static ChatMessage Skill(string name, string text, string? description = null) =>
+        new(MessageRole.User, [new TextBlock(text)])
+        {
+            Kind = MessageKind.Skill,
+            SkillName = name,
+            Description = description,
+        };
+
+    public static ChatMessage Shell(string command, string output, bool background = false) =>
+        new(MessageRole.User, [new TextBlock(string.Concat(
+            "The following shell command was executed by the user:\n\nCommand:\n", command,
+            "\n\nOutput:\n", output))])
+        {
+            Kind = MessageKind.Shell,
+            ShellCommand = command,
+            Background = background,
+        };
+
+    public static ChatMessage LocationSwitched(string directory) =>
+        new(MessageRole.User, [new TextBlock(string.Concat("The working directory has been changed to ", directory, "."))])
+        {
+            Kind = MessageKind.LocationSwitched,
+            Directory = directory,
+        };
 }
 
 /// <param name="CacheWrite1hTokens">

@@ -20,6 +20,9 @@ internal static class AgentIds
     public const string Plan = "plan";
     public const string Reviewer = "reviewer";
 
+    /// <summary>The hidden compaction agent id whose explicit <c>agents.compaction</c> entry picks the summary model.</summary>
+    public const string Compaction = "compaction";
+
     /// <summary>The root agent and the four built-in kinds, in the order the settings page lists them; user agents follow.</summary>
     public static IReadOnlyList<string> All { get; } = [Main, Scout, Worker, Plan, Reviewer];
 
@@ -29,6 +32,9 @@ internal static class AgentIds
     /// but are never loaded.
     /// </summary>
     public static bool IsKnown(string? id) => PromptTemplateIds.IsValid(id);
+
+    /// <summary>The hidden compaction agent id is configured in settings.json but never offered in agent pickers.</summary>
+    public static bool IsHidden(string? id) => string.Equals(id, Compaction, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Whether <paramref name="id"/> is the built-in Reviewer kind's template id (the one the review pipeline spawns).</summary>
     public static bool IsReviewer(string? id) => string.Equals(id, Reviewer, StringComparison.OrdinalIgnoreCase);
@@ -278,8 +284,7 @@ internal sealed class AgentDefaultsStore
     public ModelSettings? ResolveCompaction(ProviderCatalog catalog)
     {
         ArgumentNullException.ThrowIfNull(catalog);
-        const string agentId = "compaction";
-        var entry = Get(agentId);
+        var entry = Get(AgentIds.Compaction);
         if (entry is null)
         {
             return null;

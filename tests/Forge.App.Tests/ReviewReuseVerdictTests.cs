@@ -121,7 +121,7 @@ public sealed class ReviewReuseVerdictTests
         Assert.Equal(2, scheduler.Instances.Count);
         Assert.Equal([ReviewConclusionOutcome.Approve, ReviewConclusionOutcome.Unstructured, ReviewConclusionOutcome.RequestChanges],
             conclusions.Recorded.Select(r => r.Outcome));
-        Assert.All(deliveredReports, report => Assert.True(report.Reusable));
+        Assert.All(deliveredReports, report => Assert.True(scheduler.IsSubAgentResumable(report.AgentId)));
     }
 
     [Fact]
@@ -202,7 +202,7 @@ public sealed class ReviewReuseVerdictTests
         Assert.Equal(2, scheduler.Instances.Count);
         Assert.Equal([ReviewConclusionOutcome.Approve, ReviewConclusionOutcome.RequestChanges, ReviewConclusionOutcome.Approve],
             conclusions.Recorded.Select(r => r.Outcome));
-        Assert.All(deliveredReports, report => Assert.True(report.Reusable));
+        Assert.All(deliveredReports, report => Assert.True(scheduler.IsSubAgentResumable(report.AgentId)));
     }
 
     /// <summary>

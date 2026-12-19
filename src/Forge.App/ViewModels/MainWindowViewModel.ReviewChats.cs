@@ -1,5 +1,6 @@
 using Forge.Abstractions;
 using Forge.App.Logging;
+using Forge.Core.Storage;
 using ZLogger;
 
 namespace Forge.App.ViewModels;
@@ -7,9 +8,9 @@ namespace Forge.App.ViewModels;
 /// <summary>
 /// Pure routing policy for where a review comment batch is delivered:
 /// <list type="bullet">
-///   <item>Root session or user-driven Agent session (<c>child_driver='user'</c>) that is <see cref="SessionStatus.Active"/> -&gt; itself.</item>
-///   <item>Model-spawned sub-agent (<c>parent_session_id != null</c> and <c>child_driver == null</c>) -&gt; nearest parent Agent session (user-driven or root).</item>
-///   <item>Archived, deleted, missing or unopenable target -&gt; active root session of the same workspace.</item>
+///   <item>An Active main session (<c>parent_session_id == null</c>) -&gt; itself.</item>
+///   <item>An Active model-spawned sub-agent (<c>parent_session_id != null</c>) -&gt; its nearest main ancestor session.</item>
+///   <item>Archived, deleted, missing or unopenable target -&gt; an active main session of the same workspace.</item>
 /// </list>
 /// </summary>
 internal static class ReviewTargetRouter
@@ -60,12 +61,12 @@ internal static class ReviewTargetRouter
         var cursor = current;
         for (var depth = 0; depth < MaxLineageDepth; depth++)
         {
-            if (cursor.ParentSessionId is null || AgentSessionKinds.IsUserDriven(cursor.ChildDriver))
+            if (cursor.ParentSessionId is not { Length: > 0 } parentId)
             {
                 return cursor;
             }
 
-            var parent = await getSession(cursor.ParentSessionId, ct).ConfigureAwait(true);
+            var parent = await getSession(parentId, ct).ConfigureAwait(true);
             if (parent is null)
             {
                 return cursor;
@@ -141,8 +142,8 @@ internal sealed partial class MainWindowViewModel
 
     private async Task<SessionInfo?> FindActiveRootForWorkspaceAsync(string workspacePath, CancellationToken ct)
     {
-        if (activeSession is { IsAgentSession: false, IsReadOnlyView: false } active
-            && SameWorkspacePath(active.Info.WorkspacePath, workspacePath))
+        if (activeSession is { IsReadOnlyView: false } active
+            && OccupancyKey.Same(active.Info.WorkspacePath, workspacePath))
         {
             return active.Info;
         }
@@ -155,11 +156,20 @@ internal sealed partial class MainWindowViewModel
             }
 
             var activeSessions = await BackgroundRead
-                .RunAsync(token => catalog.QueryAsync(new SessionQuery { Status = SessionStatus.Active }, token), ct)
+                .RunAsync(
+                    token => catalog.QueryAsync(
+                        new SessionQuery
+                        {
+                            Status = SessionStatus.Active,
+                            ParentSessionId = string.Empty,
+                            WorkspacePath = string.IsNullOrWhiteSpace(workspacePath) ? null : workspacePath,
+                        },
+                        token),
+                    ct)
                 .ConfigureAwait(true);
             foreach (var session in activeSessions)
             {
-                if (session.ParentSessionId is null && SameWorkspacePath(session.WorkspacePath, workspacePath))
+                if (session.ParentSessionId is null && OccupancyKey.Same(session.WorkspacePath, workspacePath))
                 {
                     return session;
                 }
@@ -174,20 +184,6 @@ internal sealed partial class MainWindowViewModel
         }
     }
 
-    private static bool SameWorkspacePath(string a, string b)
-    {
-        if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b))
-        {
-            return false;
-        }
-
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return string.Equals(
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
-            comparison);
-    }
-
     private async Task<bool> EnsureReviewTargetTabOpenAsync(SessionInfo target, CancellationToken ct)
     {
         if (sessions.TryGetValue(target.Id, out var existing))
@@ -195,16 +191,14 @@ internal sealed partial class MainWindowViewModel
             return !existing.IsReadOnlyView;
         }
 
+        if (target.ParentSessionId is not null)
+        {
+            return false;
+        }
+
         try
         {
-            if (target.ParentSessionId is not null)
-            {
-                await OpenAgentSessionByIdAsync(target.Id, activate: false, ct).ConfigureAwait(true);
-            }
-            else
-            {
-                await OpenSessionAsync(target, activate: false, ct).ConfigureAwait(true);
-            }
+            await OpenSessionAsync(target, activate: false, ct).ConfigureAwait(true);
         }
         catch (Exception exception) when (exception is InvalidOperationException or ObjectDisposedException or IOException)
         {

@@ -252,6 +252,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
 
     private protected override ChunkedBuffer BuildBody(ChatRequest request) => ProviderJson.Write(writer =>
     {
+        ProviderJson.RejectNativeCompaction(request.Messages, ProviderFactory.OpenAiCompatibleKind);
         var signsToolCalls = SignsToolCalls;
         writer.WriteString("model", request.Model.Model);
 

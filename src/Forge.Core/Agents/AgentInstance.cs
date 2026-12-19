@@ -4,7 +4,7 @@ using Forge.Abstractions;
 namespace Forge.Core.Agents;
 
 /// <summary>One message of an instance's context; <see cref="Seq"/> is its session store sequence, 0 when unpersisted.</summary>
-internal readonly record struct AgentMessage(ChatMessage Message, long Seq);
+internal readonly record struct AgentMessage(ChatMessage Message, long Seq, string? ModelKey = null);
 
 /// <summary>
 /// A live agent: a definition (shared, immutable) plus the context of this instance (history, usage)
@@ -21,6 +21,8 @@ public sealed class AgentInstance
     private readonly Lock interjectionGate = new();
     private List<Interjection>? interjections;
     private int pendingInterjections;
+    private int pendingInputInterrupts;
+    private TaskCompletionSource inputSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private HashSet<string>? answeredSessions;
     private string lastText = string.Empty;
     private int running;
@@ -181,6 +183,26 @@ public sealed class AgentInstance
         }
     }
 
+    /// <summary>Adds streaming time from the run thread or a background compaction task without losing a concurrent update.</summary>
+    internal void AddStream(TimeSpan delta)
+    {
+        if (delta <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        while (true)
+        {
+            var read = counters;
+            if (ReferenceEquals(
+                    Interlocked.CompareExchange(ref counters, new Counters(read.Usage, read.Stream + delta), read),
+                    read))
+            {
+                return;
+            }
+        }
+    }
+
     /// <summary>
     /// The files this instance has read, which <c>write</c> consults before it replaces an existing file (see
     /// <see cref="IFileVersionLedger"/>): in memory, cleared when the instance goes away, and one table per instance
@@ -235,12 +257,6 @@ public sealed class AgentInstance
     /// </summary>
     internal bool IsRunning => Control is not null;
 
-    /// <summary>
-    /// True for a session the user opened under a root (forge-core "Agent 会话"): such a session gets the session-messaging
-    /// tool, while a child the model spawned with <c>spawn_agent</c> does not (depth 2 inherits no authorization either).
-    /// </summary>
-    internal bool IsUserSession { get; init; }
-
     /// <summary>Text produced by this instance so far: the turn in progress when it is streaming, else the last finished turn.</summary>
     internal string PartialText => CombineWithFollowUp(streaming.Length > 0 ? streaming.ToString() : lastText);
 
@@ -252,10 +268,8 @@ public sealed class AgentInstance
     /// </summary>
     internal string RunText => CombineWithFollowUp(runText.ToString());
 
-    /// <summary>Snapshot of the persisted context, for diagnostics and retrieval; the loop reads <see cref="Messages"/>.</summary>
+    /// <summary>Snapshot of the persisted context, for diagnostics and retrieval.</summary>
     public IReadOnlyList<ChatMessage> History => [.. history.Select(static entry => entry.Message)];
-
-    internal List<AgentMessage> Messages => history;
 
     /// <summary>True while at least one interjection waits for the next tool-batch boundary.</summary>
     public bool HasInterjections => Volatile.Read(ref pendingInterjections) > 0;
@@ -276,6 +290,16 @@ public sealed class AgentInstance
     }
 
     /// <summary>
+    /// Queues a typed message (a background receipt or sub-agent report as well as user text) for the run driving this
+    /// instance. Its kind, source and label survive the boundary into history and compaction.
+    /// </summary>
+    public Interjection Interject(ChatMessage message, string? fromSessionId = null)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        return Enqueue(Interjection.Create(message.Content, fromSessionId, message.Kind, message.Source, message.Description));
+    }
+
+    /// <summary>
     /// Queues one session's receipt for the run driving this instance: delivered exactly like <see cref="Interject(string)"/>
     /// (the next tool-batch boundary), but once it reaches the model the turn records the session it answered and refuses to
     /// deliver straight back to it (see <see cref="AnsweredSessionIds"/>).
@@ -285,6 +309,14 @@ public sealed class AgentInstance
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         ArgumentException.ThrowIfNullOrWhiteSpace(fromSessionId);
         return Enqueue(new Interjection([new TextBlock(text)], fromSessionId));
+    }
+
+    /// <summary>The typed-message form of <see cref="InterjectReply(string, string)"/>.</summary>
+    public Interjection InterjectReply(ChatMessage message, string fromSessionId)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        ArgumentException.ThrowIfNullOrWhiteSpace(fromSessionId);
+        return Interject(message, fromSessionId);
     }
 
     /// <summary>
@@ -318,6 +350,11 @@ public sealed class AgentInstance
 
             pending.RemoveAt(index);
             Volatile.Write(ref pendingInterjections, pending.Count);
+            if (InterruptsWait(interjection) && pendingInputInterrupts > 0)
+            {
+                pendingInputInterrupts--;
+            }
+
             return true;
         }
     }
@@ -335,15 +372,86 @@ public sealed class AgentInstance
             var taken = interjections;
             interjections = null;
             Volatile.Write(ref pendingInterjections, 0);
+            if (taken is not null)
+            {
+                foreach (var interjection in taken)
+                {
+                    if (InterruptsWait(interjection) && pendingInputInterrupts > 0)
+                    {
+                        pendingInputInterrupts--;
+                    }
+                }
+
+                if (pendingInputInterrupts == 0)
+                {
+                    inputSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+            }
+
             return taken is null ? [] : taken;
         }
     }
 
     /// <summary>
-    /// Puts an interjection this instance had already handed over back into its inbox: the caller took it and could not keep it
-    /// (a store write failed), so it waits for the next tool-batch boundary instead of being lost. Thread-safe.
+    /// Puts interjections this instance had already handed over back at the front of its inbox: the caller took them and
+    /// could not persist them, so they wait for the next tool-batch boundary instead of being lost, in front of anything
+    /// that arrived meanwhile. Thread-safe.
     /// </summary>
-    internal void Requeue(Interjection interjection) => Enqueue(interjection);
+    internal void ReturnInterjections(IReadOnlyList<Interjection> items, int start)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        if (start >= items.Count)
+        {
+            return;
+        }
+
+        lock (interjectionGate)
+        {
+            var returned = new Interjection[items.Count - start];
+            for (var index = 0; index < returned.Length; index++)
+            {
+                returned[index] = items[start + index];
+            }
+
+            if (interjections is null)
+            {
+                interjections = [.. returned];
+            }
+            else
+            {
+                interjections.InsertRange(0, returned);
+            }
+
+            Volatile.Write(ref pendingInterjections, interjections.Count);
+            foreach (var interjection in returned)
+            {
+                if (!InterruptsWait(interjection))
+                {
+                    continue;
+                }
+
+                pendingInputInterrupts++;
+                var previous = inputSignal;
+                inputSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                previous.TrySetResult();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Completes when a person's message (or an automation prompt) has been queued for this instance; a synthetic background
+    /// receipt does not count. A waiting tool returns early on it so the message can be delivered at the next boundary.
+    /// </summary>
+    public Task WaitForInputAsync(CancellationToken ct)
+    {
+        Task signal;
+        lock (interjectionGate)
+        {
+            signal = pendingInputInterrupts > 0 ? Task.CompletedTask : inputSignal.Task;
+        }
+
+        return signal.WaitAsync(ct);
+    }
 
     private Interjection Enqueue(Interjection interjection)
     {
@@ -351,9 +459,22 @@ public sealed class AgentInstance
         {
             (interjections ??= []).Add(interjection);
             Volatile.Write(ref pendingInterjections, interjections.Count);
+            if (InterruptsWait(interjection))
+            {
+                pendingInputInterrupts++;
+                var previous = inputSignal;
+                inputSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                previous.TrySetResult();
+            }
+
             return interjection;
         }
     }
+
+    private static bool InterruptsWait(Interjection interjection) =>
+        interjection.Kind == MessageKind.Standard
+        || (interjection.Kind == MessageKind.Synthetic
+            && string.Equals(interjection.Source, "automation", StringComparison.Ordinal));
 
     internal bool TryAcquire()
     {
@@ -417,7 +538,7 @@ public sealed class AgentInstance
         // must not see each other's half-written list.
         lock (historyGate)
         {
-            history.Add(new AgentMessage(message, seq));
+            history.Add(new AgentMessage(message, seq, modelKey));
             CompactionState?.Add(seq, message, usage, DateTimeOffset.UtcNow, modelKey);
         }
     }
@@ -444,8 +565,29 @@ public sealed class AgentInstance
     /// <summary>Bumped whenever the history is replaced rather than appended to, so recorded positions stop matching.</summary>
     internal int HistoryVersion { get; private set; }
 
+    private SessionCompactionState? compactionState;
+    private int lastReportedContextTokens = -1;
+
     /// <summary>The loaded active transcript entries when this instance is driven by a compaction-aware loop; null until loaded.</summary>
-    internal SessionCompactionState? CompactionState { get; set; }
+    internal SessionCompactionState? CompactionState
+    {
+        get => Volatile.Read(ref compactionState);
+        set => Volatile.Write(ref compactionState, value);
+    }
+
+    /// <summary>
+    /// The context size this instance last reported. A provider-native compaction has no locally measurable new size, so
+    /// its report reuses this reading instead of replacing it with a prompt-only estimate.
+    /// </summary>
+    internal int? LastReportedContextTokens
+    {
+        get
+        {
+            var value = Volatile.Read(ref lastReportedContextTokens);
+            return value < 0 ? null : value;
+        }
+        set => Volatile.Write(ref lastReportedContextTokens, value ?? -1);
+    }
 
     /// <summary>Whether this instance already settled any compaction row a previous process left running.</summary>
     internal bool CompactionsSettled { get; set; }

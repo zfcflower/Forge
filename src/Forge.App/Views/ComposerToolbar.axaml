@@ -17,7 +17,6 @@
   <Button x:Name="OrchestrationChip"
           Margin="4,0,0,0"
           Classes="composer-chip"
-          IsVisible="{Binding !IsAgentSession}"
           AutomationProperties.AutomationId="composer-orchestration"
           AutomationProperties.Name="{Binding [session.composer.orchestration], Source={x:Static loc:Loc.Instance}}"
           ToolTip.Tip="{Binding [session.composer.orchestrationHint], Source={x:Static loc:Loc.Instance}}">
