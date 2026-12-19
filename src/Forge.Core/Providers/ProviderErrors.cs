@@ -87,6 +87,19 @@ public static partial class ProviderErrors
         "unsupported media",
         "invalid image",
         "image too large",
+        "too many images",
+        "too many pdfs",
+        "too many videos",
+        "too many audios",
+        "too many attachments",
+        "too many media",
+        "maximum number of images",
+        "maximum number of pdfs",
+        "maximum number of videos",
+        "maximum number of audios",
+        "max number of images",
+        "max allowed images",
+        "image count",
     ];
 
     /// <summary>True when the provider's own safety filter stopped the request or the answer.</summary>

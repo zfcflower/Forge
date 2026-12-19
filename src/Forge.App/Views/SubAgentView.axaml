@@ -74,10 +74,22 @@
       </Grid>
     </Border>
 
-    <views:TranscriptListView Grid.Row="1"
-             x:Name="Transcript"
-             ItemsSource="{Binding Transcript.Rows}"
-             Padding="{DynamicResource ChatTranscriptPadding}" />
+    <Grid Grid.Row="1" RowDefinitions="Auto,*">
+      <Button Grid.Row="0"
+              Classes="link"
+              Margin="0,6,0,2"
+              HorizontalAlignment="Center"
+              Foreground="{DynamicResource StatusErrorBrush}"
+              IsVisible="{Binding OlderLoadFailed}"
+              Click="OnLoadOlderClick"
+              Content="{Binding [session.loadOlderFailed], Source={x:Static loc:Loc.Instance}}"
+              AutomationProperties.AutomationId="transcript-load-older"
+              AutomationProperties.Name="{Binding [session.loadOlderFailed], Source={x:Static loc:Loc.Instance}}" />
+      <views:TranscriptListView Grid.Row="1"
+               x:Name="Transcript"
+               ItemsSource="{Binding Transcript.Rows}"
+               Padding="{DynamicResource ChatTranscriptPadding}" />
+    </Grid>
 
     <!-- The status row is the panel's own foot band, not a card floating over the transcript: the last round's model line on
          the left, kept after the run ends and when the tab is reopened, and the numbers that belong to that round on the

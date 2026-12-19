@@ -1,6 +1,10 @@
+using System.Text;
 using System.Text.Json.Nodes;
 using Forge.Abstractions.Logging;
+using Forge.App.Composition;
+using Forge.App.Providers;
 using Forge.Core.Agents;
+using Forge.IO;
 
 namespace Forge.App.Agents;
 
@@ -73,8 +77,10 @@ internal sealed record CompactionSettings(
 /// <summary>
 /// The <c>compaction</c> section plus the <c>experimental</c> flag block of <c>settings.json</c>:
 /// <c>{"compaction":{"auto":true,"background":true,"keep":{"tokens":15000},"buffer":"15%"},"experimental":{"idle_compaction":false,"compaction_jobs":true}}</c>.
-/// Edits are read from the file when the session next resolves its host (see <see cref="Refresh"/>); missing or invalid
-/// fields fall back individually, so one bad value never discards the valid settings beside it.
+/// Hand edits are read from the file when the session next resolves its host (see <see cref="Refresh"/>); missing or invalid
+/// fields fall back individually, so one bad value never discards the valid settings beside it. Writes take
+/// <see cref="SettingsFileMutex"/>, replace only the <c>compaction</c> and <c>experimental</c> nodes (preserving the rest of
+/// the file and unrelated experimental flags) and go through <see cref="AtomicFile"/>.
 /// </summary>
 internal sealed class CompactionSettingsStore
 {
@@ -142,6 +148,73 @@ internal sealed class CompactionSettingsStore
             ReloadLocked();
         }
     }
+
+    /// <summary>
+    /// Writes the compaction and experimental flag sections, preserving every other section and unrelated experimental
+    /// flags. Throws <see cref="ArgumentException"/> for invalid settings (a negative keep count or an invalid buffer) and
+    /// <see cref="InvalidOperationException"/> when <c>settings.json</c> is not a JSON object, so a damaged file is never
+    /// overwritten. Raises <see cref="Changed"/> after the write and the in-memory refresh.
+    /// </summary>
+    public void Save(CompactionSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (settings.KeepTokens < 0)
+        {
+            throw new ArgumentException("compaction.keep.tokens must be a non-negative integer.", nameof(settings));
+        }
+
+        if (settings.Buffer is { } buffer && !buffer.IsValid)
+        {
+            throw new ArgumentException("compaction.buffer must be a percentage from 1% to 99% or a non-negative token count.", nameof(settings));
+        }
+
+        lock (gate)
+        {
+            using var lease = SettingsFileMutex.Acquire(settingsPath);
+            var root = ProviderStore.ReadRootForEdit(settingsPath);
+            var section = new JsonObject
+            {
+                ["auto"] = settings.Auto,
+                ["background"] = settings.Background,
+                ["keep"] = new JsonObject { ["tokens"] = settings.KeepTokens },
+            };
+            if (settings.Buffer is { } savedBuffer)
+            {
+                if (savedBuffer.Tokens is { } tokens)
+                {
+                    section["buffer"] = tokens;
+                }
+                else if (savedBuffer.Percent is { } percent)
+                {
+                    section["buffer"] = new CompactionBuffer { Percent = percent }.Format();
+                }
+            }
+
+            root[SectionName] = section;
+            // Keep unrelated experimental flags (all_flags, a future flag) by editing the existing object rather than
+            // replacing it.
+            if (root[ExperimentalSectionName] is not JsonObject experimental)
+            {
+                experimental = new JsonObject();
+                root[ExperimentalSectionName] = experimental;
+            }
+
+            experimental["idle_compaction"] = settings.IdleCompaction;
+            experimental["compaction_jobs"] = settings.CompactionJobs;
+
+            var json = root.ToJsonString(SettingsJson.Indented);
+            AtomicFile.WriteAllBytes(settingsPath, Encoding.UTF8.GetBytes(json));
+            var info = new FileInfo(settingsPath);
+            lastWriteUtc = info.LastWriteTimeUtc;
+            lastLength = info.Length;
+            Volatile.Write(ref current, Parse(root, Environment.GetEnvironmentVariable(FlagsEnvironment)));
+        }
+
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Raised after <see cref="Save"/> wrote the file and refreshed <see cref="Current"/>.</summary>
+    public event EventHandler? Changed;
 
     private void ReloadLocked()
     {

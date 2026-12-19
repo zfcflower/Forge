@@ -180,14 +180,16 @@ internal sealed class NoticeViewModel(LocText text, bool isError = false, Timeli
 /// </summary>
 internal sealed class CompactionViewModel : NotifyingObject
 {
-    private string summary = string.Empty;
+    private readonly StringBuilder summary = new();
+    private string? rendered;
+    private bool dirty;
     private TokenUsage? usage;
     private bool isError;
     private bool isProvider;
 
     public string Title => CompactionStrings.RowTitle(isProvider && !isError);
 
-    public string Summary => summary;
+    public string Summary => rendered ??= summary.ToString();
 
     public bool HasSummary => summary.Length > 0;
 
@@ -201,6 +203,10 @@ internal sealed class CompactionViewModel : NotifyingObject
 
     public bool IsError => isError;
 
+    /// <summary>
+    /// Buffers one streamed delta; the owner flushes a batch once per UI frame so a binding reading
+    /// <see cref="Summary"/> does not copy the whole text for every delta.
+    /// </summary>
     internal void Append(string text)
     {
         if (string.IsNullOrEmpty(text))
@@ -208,26 +214,45 @@ internal sealed class CompactionViewModel : NotifyingObject
             return;
         }
 
-        summary += text;
+        summary.Append(text);
+        dirty = true;
+    }
+
+    /// <summary>Raises the summary properties for the deltas buffered since the previous flush.</summary>
+    internal void Flush()
+    {
+        if (!dirty)
+        {
+            return;
+        }
+
+        dirty = false;
+        rendered = null;
         OnPropertyChanged(nameof(Summary));
         OnPropertyChanged(nameof(HasSummary));
     }
 
     internal void Complete(string text, TokenUsage? spent, bool provider)
     {
-        summary = text;
+        summary.Clear();
+        summary.Append(text);
         usage = spent;
         isProvider = provider;
         isError = false;
+        dirty = false;
+        rendered = null;
         NotifyAll();
     }
 
-    internal void Fail(string error)
+    internal void Fail(string error, TokenUsage? spent = null)
     {
-        summary = error;
-        usage = null;
+        summary.Clear();
+        summary.Append(error);
+        usage = spent;
         isProvider = false;
         isError = true;
+        dirty = false;
+        rendered = null;
         NotifyAll();
     }
 
@@ -1774,6 +1799,17 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         AddBlock(new TurnNoticeViewModel(text, isError, kind, fromUser, fullText));
     }
 
+    /// <summary>Adds one synthetic completion notice to the card's blocks, shown like OpenCode's notice row.</summary>
+    internal TurnSyntheticNoticeViewModel AddSyntheticNotice(SyntheticNoticeContent content)
+    {
+        SealText();
+        SealThinking();
+        SealBar();
+        var block = new TurnSyntheticNoticeViewModel(content);
+        AddBlock(block);
+        return block;
+    }
+
     /// <summary>Adds a compaction row to the turn's blocks, sealing any open narration before it.</summary>
     internal TurnCompactionViewModel AddCompaction(CompactionViewModel content)
     {
@@ -2475,14 +2511,24 @@ internal sealed class TranscriptViewModel : ObservableObject
         return message;
     }
 
-    /// <summary>
-    /// One session-to-session receipt as its own card (forge-core "reply receipt"): the initiator's transcript shows the two
-    /// lines the receipt carries - header, report - instead of a plain notice, so a reply that arrived while the
-    /// session was idle reads as a message and not as a system note. It opens a round of its own; it never starts a turn.
-    /// </summary>
+    /// <summary>Adds one standalone one-line notice as a round of its own.</summary>
     public void AddNotice(LocText text, bool isError = false, TimelineNodeKind kind = TimelineNodeKind.Notice)
     {
         var notice = new NoticeViewModel(text, isError, kind);
+        items.Add(notice);
+        var host = new TranscriptRoundViewModel();
+        host.RowList.Add(notice);
+        rounds.Add(host);
+        OnPropertyChanged(nameof(IsEmpty));
+    }
+
+    /// <summary>
+    /// Adds one synthetic completion notice (background job result, sub-agent report or session reply receipt) as its own
+    /// compact round, matching how OpenCode's transcript shows synthetic messages instead of user bubbles.
+    /// </summary>
+    public void AddSyntheticNotice(SyntheticNoticeContent content)
+    {
+        var notice = new SyntheticNoticeViewModel(content);
         items.Add(notice);
         var host = new TranscriptRoundViewModel();
         host.RowList.Add(notice);
@@ -2920,6 +2966,16 @@ internal sealed class TranscriptViewModel : ObservableObject
     public void EndIsolatedTurn(TimeSpan? elapsed, LocText? error, DateTimeOffset? at = null)
     {
         EndTurn(elapsed, error, at);
+        current = null;
+    }
+
+    /// <summary>
+    /// Closes the current turn card before a standalone notice that opens no turn of its own: a following assistant message
+    /// begins a fresh card, and a notice that is the page's last row leaves no empty card behind.
+    /// </summary>
+    internal void CloseCurrentForNotice(DateTimeOffset at)
+    {
+        current?.Finish(null, null, at, replayed: true);
         current = null;
     }
 

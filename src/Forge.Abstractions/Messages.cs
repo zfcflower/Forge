@@ -2,11 +2,31 @@ namespace Forge.Abstractions;
 
 public enum MessageRole { System, User, Assistant, Tool }
 
-/// <summary>
-/// What a stored message represents beyond its provider role. Synthetic, skill, shell and location-switched entries are
-/// user-role messages to every provider, but keep their own shape in history, the transcript and compaction's recent text.
-/// </summary>
+/// <summary>How a stored message looks beyond its provider role.</summary>
+/// <para><see cref="Synthetic"/> and the harness/context kinds are user-role messages to every provider, but keep their own
+/// shape in history, the transcript and compaction's recent text. <see cref="SyntheticSources"/> names the producers of
+/// synthetic messages, matching OpenCode's <c>metadata.source</c>.</para>
 public enum MessageKind { Standard, Synthetic, Skill, Shell, LocationSwitched }
+
+/// <summary>
+/// The <c>metadata.source</c> values of synthetic messages. <see cref="Shell"/> and <see cref="CodeMode"/> are the background
+/// job kinds, <see cref="Subagent"/> a spawned child's report, <see cref="Session"/> a session-to-session reply receipt,
+/// and <see cref="Automation"/> scheduled task input. <see cref="LegacyBackground"/> is read from older stored rows.
+/// </summary>
+public static class SyntheticSources
+{
+    public const string Shell = "shell";
+
+    public const string CodeMode = "codemode";
+
+    public const string Subagent = "subagent";
+
+    public const string Session = "session";
+
+    public const string Automation = "automation";
+
+    public const string Background = "background";
+}
 
 /// <summary>Provider-independent content block.</summary>
 public abstract record ContentBlock;
@@ -110,7 +130,7 @@ public sealed record ChatMessage(MessageRole Role, IReadOnlyList<ContentBlock> C
     /// <summary>Optional short label shown to readers instead of the full text (synthetic/instruction messages).</summary>
     public string? Description { get; init; }
 
-    /// <summary>Metadata source for synthetic messages, e.g. <c>automation</c>, <c>subagent</c> or <c>background</c>.</summary>
+    /// <summary>Metadata source for synthetic messages: see <see cref="SyntheticSources"/>.</summary>
     public string? Source { get; init; }
 
     /// <summary>Skill name for <see cref="MessageKind.Skill"/> messages.</summary>

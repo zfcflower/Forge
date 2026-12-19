@@ -1338,7 +1338,8 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
         // Fast-path for known stateless rows (meta, divider, footnote, working, notice)
         var dc = control.DataContext;
         if (dc is TurnMetaViewModel or TurnDividerViewModel or TurnFootnoteViewModel or TurnWorkingViewModel
-            or TurnNoticeViewModel or NoticeViewModel or CompactionItemViewModel or TurnCompactionViewModel)
+            or TurnNoticeViewModel or NoticeViewModel or SyntheticNoticeViewModel or TurnSyntheticNoticeViewModel
+            or CompactionItemViewModel or TurnCompactionViewModel)
         {
             return;
         }
@@ -1460,6 +1461,10 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
             case NoticeViewModel:
                 return 34;
 
+            case SyntheticNoticeViewModel:
+            case TurnSyntheticNoticeViewModel:
+                return 32;
+
             case CompactionItemViewModel standalone:
                 return EstimateCompactionHeight(standalone.Content, contentWidth);
 
@@ -1477,7 +1482,8 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
     private static bool IsKnownTranscriptItem(object item) =>
         item is UserMessageViewModel or TurnMetaViewModel or TurnBarViewModel or TurnTextViewModel
             or TurnDividerViewModel or TurnFootnoteViewModel or TurnWorkingViewModel
-            or TurnNoticeViewModel or NoticeViewModel or CompactionItemViewModel or TurnCompactionViewModel;
+            or TurnNoticeViewModel or NoticeViewModel or SyntheticNoticeViewModel or TurnSyntheticNoticeViewModel
+            or CompactionItemViewModel or TurnCompactionViewModel;
 
     private static double EstimateCompactionHeight(CompactionViewModel content, double contentWidth)
     {

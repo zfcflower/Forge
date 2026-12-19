@@ -24,11 +24,15 @@ namespace Forge.App.Tests;
 public class InstrumentsReadingTests
 {
     /// <summary>The strip's null-object sources with the one reading a reopened session needs before its first request.</summary>
-    private sealed class ConfiguredTtlSources(string? ttl) : ISessionInstrumentSources
+    private sealed class ConfiguredTtlSources(string? ttl, int? window = null, int? ceiling = null) : ISessionInstrumentSources
     {
         private readonly EmptySessionInstrumentSources empty = EmptySessionInstrumentSources.Instance;
 
         public string? PromptCacheTtl(string? providerId) => ttl;
+
+        public int? CompactionWindow(string modelId, string? providerId = null) => window;
+
+        public int? CompactionCeiling(string modelId, string? providerId = null) => ceiling;
 
         public bool McpFailed() => empty.McpFailed();
 
@@ -48,9 +52,9 @@ public class InstrumentsReadingTests
         public ITurnMetricsStore? TurnMetrics => empty.TurnMetrics;
     }
 
-    private static SessionInstrumentsViewModel Strip(string? ttl) => new(
+    private static SessionInstrumentsViewModel Strip(string? ttl, int? window = null, int? ceiling = null) => new(
         new SessionInfo("test-session", @"C:\nowhere", "Test", DateTimeOffset.UnixEpoch),
-        new ConfiguredTtlSources(ttl),
+        new ConfiguredTtlSources(ttl, window, ceiling),
         static () => "test-model",
         static () => "test-provider");
 
@@ -66,8 +70,117 @@ public class InstrumentsReadingTests
 
         // Once a request reports the numbers, the label carries them; the pending wording is gone.
         strip.NoteContext("root", 1_000, 2_000, 1_600);
-        Assert.Equal("1k/2k · 50%", strip.ContextLabel);
+        Assert.Equal("1k/1.6k · 63%", strip.ContextLabel);
+        Assert.Equal(63, strip.ContextPercent);
         Assert.DoesNotContain(InstrumentsStrings.SessionStripContextTooltipPending, strip.ContextTooltip);
+    }
+
+    [Fact]
+    public void The_gauge_fills_against_the_compaction_ceiling_and_keeps_the_window_in_its_tooltip()
+    {
+        using var strip = Strip(ttl: null);
+
+        // Half way to the compaction ceiling (1 600), not to the input window (2 000): 800 / 1 600 = 50%.
+        strip.NoteContext("root", 800, 2_000, 1_600);
+        Assert.Equal("800/1.6k · 50%", strip.ContextLabel);
+        Assert.Equal(50, strip.ContextPercent);
+
+        // The hover line still reports the input window and the trigger's share of it.
+        Assert.Contains("2k", strip.ContextTooltip);
+        Assert.Contains("40%", strip.ContextTooltip);
+        Assert.Contains("80%", strip.ContextTooltip);
+
+        // Warning starts 10 percentage points of the window below the ceiling (1 400) and Over at the ceiling.
+        strip.NoteContext("root", 1_400, 2_000, 1_600);
+        Assert.True(strip.IsContextWarning);
+        Assert.False(strip.IsContextOver);
+        strip.NoteContext("root", 1_600, 2_000, 1_600);
+        Assert.Equal(100, strip.ContextPercent);
+        Assert.True(strip.IsContextOver);
+        Assert.False(strip.IsContextWarning);
+    }
+
+    [Fact]
+    public void Percentages_round_half_away_from_zero_consistently_with_the_segments()
+    {
+        using var strip = Strip(ttl: null);
+
+        // 200 / 1 600 = 12.5%: both the reading and the five-segment gauge round it up (13% and one segment).
+        strip.NoteContext("root", 200, 2_000, 1_600);
+        Assert.Equal(13, strip.ContextPercent);
+        Assert.Equal("200/1.6k · 13%", strip.ContextLabel);
+        Assert.Equal(1, strip.ContextSegments.Count(segment => segment.IsFilled));
+    }
+
+    [Fact]
+    public void A_reopened_session_seeds_the_gauge_from_its_last_measured_context()
+    {
+        using var strip = Strip(ttl: null, window: 2_000, ceiling: 1_600);
+
+        strip.SeedHistory(new TokenUsage(100, 10, 0, 0, 0), contextTokens: 1_200);
+        Assert.Equal("1.2k/1.6k · 75%", strip.ContextLabel);
+        Assert.Equal(75, strip.ContextPercent);
+
+        // Without a measured context it still reads unknown until a request reports one.
+        using var fresh = Strip(ttl: null, window: 2_000, ceiling: 1_600);
+        fresh.SeedHistory(new TokenUsage(100, 10, 0, 0, 0));
+        Assert.Equal("—", fresh.ContextLabel);
+    }
+
+    [Fact]
+    public void Refresh_counters_re_reads_the_gauge_window_and_ceiling_for_the_current_model()
+    {
+        var window = 2_000;
+        var ceiling = 1_600;
+        using var strip = new SessionInstrumentsViewModel(
+            new SessionInfo("test-session", @"C:\nowhere", "Test", DateTimeOffset.UnixEpoch),
+            new LiveWindowSources(() => window, () => ceiling),
+            static () => "test-model",
+            static () => "test-provider");
+
+        strip.NoteContext("root", 1_200, 2_000, 1_600);
+        Assert.Equal("1.2k/1.6k · 75%", strip.ContextLabel);
+
+        window = 4_000;
+        ceiling = 3_200;
+        strip.RefreshCounters();
+        Assert.Equal("1.2k/3.2k · 38%", strip.ContextLabel);
+        Assert.Equal(38, strip.ContextPercent);
+
+        // A model whose window is unknown drops back to the token count alone.
+        window = 0;
+        ceiling = 0;
+        strip.RefreshCounters();
+        Assert.Equal("1.2k", strip.ContextLabel);
+        Assert.False(strip.HasContextWindow);
+    }
+
+    private sealed class LiveWindowSources(Func<int?> window, Func<int?> ceiling) : ISessionInstrumentSources
+    {
+        private readonly EmptySessionInstrumentSources empty = EmptySessionInstrumentSources.Instance;
+
+        public string? PromptCacheTtl(string? providerId) => null;
+
+        public int? CompactionWindow(string modelId, string? providerId = null) => window();
+
+        public int? CompactionCeiling(string modelId, string? providerId = null) => ceiling();
+
+        public bool McpFailed() => empty.McpFailed();
+
+        public event Action? McpStateChanged
+        {
+            add { }
+            remove { }
+        }
+
+        public ModelMetadata ModelMetadata(string modelId, string? providerId = null) => empty.ModelMetadata(modelId, providerId);
+
+        public Task<SessionTurnHistory> TurnHistoryAsync(string sessionId, CancellationToken ct, int? maxTurnExclusive = null) =>
+            empty.TurnHistoryAsync(sessionId, ct, maxTurnExclusive);
+
+        public TurnMetricsRecorder? TurnMetricsRecorder => empty.TurnMetricsRecorder;
+
+        public ITurnMetricsStore? TurnMetrics => empty.TurnMetrics;
     }
 
     [Fact]

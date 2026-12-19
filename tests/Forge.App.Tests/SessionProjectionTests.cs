@@ -186,7 +186,77 @@ public sealed class SessionProjectionTests : IDisposable
     }
 
     [Fact]
-    public void Native_window_projects_only_on_the_model_that_produced_it()
+    public async Task Replayed_failed_compaction_keeps_its_spent_usage()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "failed replay", ct);
+        var at = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        await store.AppendAsync(row.Id, ChatMessage.User("question"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("answer"), null, ct);
+        var seq = await store.AppendCompactionAsync(
+            row.Id,
+            new CompactionRecord(row.Id, 0, CompactionStatus.Running, CompactionReason.Manual, string.Empty, At: at),
+            ct);
+        await store.UpdateCompactionAsync(
+            new CompactionRecord(
+                row.Id,
+                seq,
+                CompactionStatus.Failed,
+                CompactionReason.Manual,
+                string.Empty,
+                Usage: new TokenUsage(34, 12),
+                Error: "Compaction was interrupted",
+                At: at)
+            {
+                ErrorType = "compaction.interrupted",
+                InputId = "msg_failed_replay",
+            },
+            ct);
+
+        var load = await TranscriptReplay.ReadPageAsync(store, null, row.Id, long.MaxValue, 100, ct);
+        var (transcript, usage) = TranscriptReplay.ReplayPage(load);
+
+        var item = Assert.Single(transcript.FlatRows().OfType<CompactionItemViewModel>());
+        Assert.True(item.Content.IsError);
+        Assert.Equal("Compaction was interrupted", item.Content.Summary);
+        Assert.True(item.Content.HasUsage);
+        Assert.Equal(CompactionStrings.RowUsage("34", "12"), item.Content.UsageText);
+        Assert.Equal(new TokenUsage(34, 12), usage);
+    }
+
+    [Fact]
+    public void Checkpoint_projection_keeps_recent_text_and_job_lists_across_repeated_calls_and_model_switches()
+    {
+        var at = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var record = new CompactionRecord(
+            "session",
+            4,
+            CompactionStatus.Completed,
+            CompactionReason.Auto,
+            "## Objective\n- keep going",
+            MetadataJson: """{"background":[{"kind":"image","model":"image-model","path":"out.png"}]}""");
+        var entry = new CompactionEntry(4, null, null, at, record, "[User]: kept");
+        var expected = SessionRecentText.Checkpoint(record, "[User]: kept");
+        var modelA = new ModelSettings("model-a", ProviderId: "provider-a");
+        var modelB = new ModelSettings("model-b", ProviderId: "provider-b");
+
+        var first = SessionProjection.ToMessages([entry], modelA);
+        var second = SessionProjection.ToMessages([entry], modelB);
+        var history = SessionProjection.ToHistory([entry], modelA);
+        var projected = SessionProjection.Project(entry, modelB);
+
+        Assert.Equal(expected, Assert.IsType<TextBlock>(Assert.Single(Assert.Single(first).Content)).Text);
+        Assert.Equal(expected, Assert.IsType<TextBlock>(Assert.Single(Assert.Single(second).Content)).Text);
+        var agentMessage = Assert.Single(history);
+        Assert.Equal(4, agentMessage.Seq);
+        Assert.Equal(expected, Assert.IsType<TextBlock>(Assert.Single(agentMessage.Message.Content)).Text);
+        Assert.Equal(expected, Assert.IsType<TextBlock>(Assert.Single(projected.Head!.Content)).Text);
+        Assert.Null(projected.Tail);
+    }
+
+    [Fact]
+    public void Native_window_projects_its_tail_only_on_the_producing_model_even_after_repeated_calls()
     {
         var at = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
         var record = new CompactionRecord(
@@ -200,18 +270,55 @@ public sealed class SessionProjectionTests : IDisposable
             At: at)
         {
             NativeJson = """[{"type":"compaction","encrypted_content":"enc"}]""",
+            MetadataJson = """{"background":[{"kind":"video","path":"clip.mp4"}]}""",
         };
         var entry = new CompactionEntry(1, null, null, at, record);
+        var producing = new ModelSettings("model-a", ProviderId: "provider-a");
+        const string expectedTail = CompactionJobsMetadata.BackgroundNote
+            + "\n\n<background-work>\n- video (clip.mp4)\n</background-work>";
 
-        var (head, tail) = SessionProjection.Project(entry, new ModelSettings("model-a", ProviderId: "provider-a"));
-        Assert.NotNull(head);
+        var (head, tail) = SessionProjection.Project(entry, producing);
         var block = Assert.IsType<NativeCompactionBlock>(Assert.Single(head!.Content));
         Assert.Equal("openai-responses", block.Format);
-        Assert.Null(tail);
+        Assert.Equal("""[{"type":"compaction","encrypted_content":"enc"}]""", block.ItemsJson);
+        Assert.Equal(expectedTail, Assert.IsType<TextBlock>(Assert.Single(tail!.Content)).Text);
 
         var (otherHead, otherTail) = SessionProjection.Project(entry, new ModelSettings("model-b", ProviderId: "provider-b"));
         Assert.Null(otherHead);
         Assert.Null(otherTail);
+
+        var (againHead, againTail) = SessionProjection.Project(entry, producing);
+        Assert.Equal(block, Assert.IsType<NativeCompactionBlock>(Assert.Single(againHead!.Content)));
+        Assert.Equal(expectedTail, Assert.IsType<TextBlock>(Assert.Single(againTail!.Content)).Text);
+    }
+
+    [Fact]
+    public void Malformed_native_window_is_not_replayed_on_repeated_projection()
+    {
+        var at = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var record = new CompactionRecord(
+            "session",
+            1,
+            CompactionStatus.Completed,
+            CompactionReason.Manual,
+            string.Empty,
+            "provider-a",
+            "model-a",
+            At: at)
+        {
+            NativeJson = "not json",
+            MetadataJson = """{"background":[{"kind":"video","path":"clip.mp4"}]}""",
+        };
+        var entry = new CompactionEntry(1, null, null, at, record);
+        var model = new ModelSettings("model-a", ProviderId: "provider-a");
+
+        var first = SessionProjection.Project(entry, model);
+        var second = SessionProjection.Project(entry, model);
+
+        Assert.Null(first.Head);
+        Assert.Null(first.Tail);
+        Assert.Null(second.Head);
+        Assert.Null(second.Tail);
     }
 
     private static async Task AddCompactionAsync(

@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.Core.Agents;
 
 namespace Forge.Core.Providers;
 
@@ -137,7 +138,11 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
         }
     }
 
-    private protected override ChunkedBuffer BuildBody(ChatRequest request) => ProviderJson.Write(writer =>
+    private protected override ChunkedBuffer BuildBody(ChatRequest request) =>
+        ProviderJson.Write(writer => WriteCreateBody(writer, request, compactionTrigger: false));
+
+    /// <summary>The normal Responses create body; a trigger compaction appends its <c>compaction_trigger</c> input item.</summary>
+    private void WriteCreateBody(Utf8JsonWriter writer, ChatRequest request, bool compactionTrigger)
     {
         writer.WriteString("model", request.Model.Model);
 
@@ -146,7 +151,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
             ProviderJson.WriteLongString(writer, "instructions"u8, instructions);
         }
 
-        WriteInput(writer, request);
+        WriteInput(writer, request, compactionTrigger);
 
         if (request.Tools.Count > 0)
         {
@@ -182,22 +187,36 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
             // in_memory is the short lifetime, 24h the long one that bridges a pause of five to sixty minutes.
             writer.WriteString("prompt_cache_retention", string.Equals(request.Cache?.Ttl, "5m", StringComparison.OrdinalIgnoreCase) ? "in_memory" : "24h");
         }
-    });
+    }
 
     /// <summary>
-    /// OpenAI Responses compacts through <c>POST {base}/responses/compact</c>. The trigger mechanism is not offered here:
-    /// the standalone endpoint returns the replacement window in one JSON body without an SSE stream.
+    /// OpenAI Responses offers both native compaction mechanisms: the standalone endpoint returns the replacement window
+    /// in one JSON body, and a normal streamed <c>/responses</c> request with a trailing <c>compaction_trigger</c> input
+    /// item returns one encrypted checkpoint. Both are supported; the caller picks trigger when it wants retained user
+    /// messages beside the checkpoint.
     /// </summary>
-    public bool SupportsNativeCompaction(bool trigger) => !trigger;
+    public bool SupportsNativeCompaction(bool trigger) => true;
 
-    public async Task<NativeCompactionResult> CompactNativelyAsync(ChatRequest request, bool trigger, CancellationToken ct)
+    public async Task<NativeCompactionResult> CompactNativelyAsync(
+        ChatRequest request,
+        bool trigger,
+        Action<ChatStreamEvent>? onEvent,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
+        _ = onEvent;
         if (!SupportsNativeCompaction(trigger))
         {
             throw new ProviderException($"{Id}: native compaction trigger is not supported.", retryable: false);
         }
 
+        return trigger
+            ? await CompactWithTriggerAsync(request, ct).ConfigureAwait(false)
+            : await CompactWithEndpointAsync(request, ct).ConfigureAwait(false);
+    }
+
+    private async Task<NativeCompactionResult> CompactWithEndpointAsync(ChatRequest request, CancellationToken ct)
+    {
         var responsesUri = BuildUri(request);
         var compactUri = new Uri(responsesUri.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/compact" + responsesUri.Query, UriKind.Absolute);
         HttpResponseMessage response;
@@ -295,6 +314,210 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
         }
     }
 
+    private async Task<NativeCompactionResult> CompactWithTriggerAsync(ChatRequest request, CancellationToken ct)
+    {
+        var uri = BuildUri(request);
+        HttpResponseMessage response;
+        var degrades = 0;
+        while (true)
+        {
+            var body = ProviderJson.Write(writer => WriteCreateBody(writer, request, compactionTrigger: true));
+            using var attemptRequest = CreateRequest(body, request, uri);
+            try
+            {
+                response = await SendAsync(attemptRequest, ct).ConfigureAwait(false);
+                break;
+            }
+            catch (ProviderException failure) when (degrades < MaxDegrades && CanDegrade(failure))
+            {
+                degrades++;
+                Degrade();
+            }
+        }
+
+        using var message = response;
+        var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        var idle = new IdleTimeoutStream(stream, IdleTimeout, Time);
+        await using (idle.ConfigureAwait(false))
+        {
+            var reader = new SseReader(idle);
+            var checkpoints = new HashSet<string>(StringComparer.Ordinal);
+            var usage = new ResponseUsage();
+            string? responseId = null;
+            var finished = false;
+            while (!finished)
+            {
+                var evt = await ReadUtf8EventAsync(reader, ct).ConfigureAwait(false);
+                if (evt is not { } sse)
+                {
+                    break;
+                }
+
+                var data = sse.Data;
+                if (data.IsEmpty || data.Span.SequenceEqual("[DONE]"u8))
+                {
+                    continue;
+                }
+
+                using var document = ParseUtf8Chunk(data);
+                var root = document.RootElement;
+                var type = ProviderJson.Str(root, "type"u8) ?? sse.Event;
+                switch (type)
+                {
+                    case "error":
+                        throw ErrorEvent(root);
+
+                    case "response.failed":
+                        throw FailedResponse(root);
+
+                    case "response.output_item.added":
+                        if (TryGetItem(root, out var announced)
+                            && ProviderJson.Str(announced, "type") == "compaction"
+                            && ProviderJson.Str(announced, "encrypted_content") is { Length: > 0 })
+                        {
+                            AddCheckpoint(checkpoints, announced);
+                        }
+
+                        break;
+
+                    case "response.output_item.done":
+                        if (TryGetItem(root, out var finishedItem) && ProviderJson.Str(finishedItem, "type") == "compaction")
+                        {
+                            AddCheckpoint(checkpoints, finishedItem);
+                        }
+
+                        break;
+
+                    case "response.completed":
+                    case "response.incomplete":
+                        if (!root.TryGetProperty("response", out var terminal) || terminal.ValueKind != JsonValueKind.Object)
+                        {
+                            throw new ProviderException($"{Id}: invalid compaction response: missing response object.", retryable: false);
+                        }
+
+                        responseId = ProviderJson.Str(terminal, "id");
+                        var status = ProviderJson.Str(terminal, "status");
+                        if (status is not null and not "completed")
+                        {
+                            throw new ProviderException($"{Id}: compaction response did not complete successfully ({status}).", retryable: false);
+                        }
+
+                        if (terminal.TryGetProperty("usage", out var usageElement))
+                        {
+                            usage.Read(usageElement);
+                        }
+
+                        if (terminal.TryGetProperty("output", out var output) && output.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var item in output.EnumerateArray())
+                            {
+                                if (item.ValueKind == JsonValueKind.Object && ProviderJson.Str(item, "type") == "compaction")
+                                {
+                                    AddCheckpoint(checkpoints, item);
+                                }
+                            }
+                        }
+
+                        finished = true;
+                        break;
+                }
+            }
+
+            if (!finished)
+            {
+                throw Truncated();
+            }
+
+            if (string.IsNullOrEmpty(responseId))
+            {
+                throw new ProviderException($"{Id}: invalid compaction response: missing response id.", retryable: false);
+            }
+
+            if (checkpoints.Count != 1)
+            {
+                throw new ProviderException(
+                    checkpoints.Count == 0
+                        ? $"{Id}: compaction response did not contain a checkpoint."
+                        : $"{Id}: compaction response contained multiple checkpoints.",
+                    retryable: false);
+            }
+
+            var checkpoint = checkpoints.First();
+            using var buffer = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(buffer))
+            {
+                writer.WriteStartArray();
+                if (request.NativeKeepTokens is { } keep)
+                {
+                    foreach (var retained in SessionRecentText.RecentTaskInputs(request.Messages, keep))
+                    {
+                        WriteRetainedMessage(writer, retained);
+                    }
+                }
+
+                writer.WriteRawValue(checkpoint, skipInputValidation: true);
+                writer.WriteEndArray();
+            }
+
+            return new NativeCompactionResult(
+                Encoding.UTF8.GetString(buffer.ToArray()),
+                IsReplacement: true,
+                usage.ToTokenUsage(),
+                responseId);
+        }
+    }
+
+    private void AddCheckpoint(HashSet<string> checkpoints, JsonElement item)
+    {
+        if (ProviderJson.Str(item, "encrypted_content") is not { Length: > 0 })
+        {
+            throw new ProviderException($"{Id}: invalid compaction checkpoint: missing encrypted content.", retryable: false);
+        }
+
+        checkpoints.Add(item.GetRawText());
+    }
+
+    private static void WriteRetainedMessage(Utf8JsonWriter writer, ChatMessage message)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("type", "message");
+        writer.WriteString("role", "user");
+        writer.WriteStartArray("content");
+        foreach (var block in message.Content)
+        {
+            switch (block)
+            {
+                case TextBlock text:
+                    writer.WriteStartObject();
+                    writer.WriteString("type", "input_text");
+                    ProviderJson.WriteLongString(writer, "text"u8, text.Text);
+                    writer.WriteEndObject();
+                    break;
+                case ImageBlock image:
+                    writer.WriteStartObject();
+                    writer.WriteString("type", "input_image");
+                    ProviderJson.WriteDataUrl(writer, "image_url"u8, image.MediaType, image.Data);
+                    writer.WriteEndObject();
+                    break;
+                case FileBlock file:
+                    if (!ProviderAttachments.IsPdf(file.MediaType))
+                    {
+                        throw ProviderAttachments.Unsupported(ProviderFactory.OpenAiResponsesKind, file);
+                    }
+
+                    writer.WriteStartObject();
+                    writer.WriteString("type", "input_file");
+                    writer.WriteString("filename", ProviderAttachments.FileName(file));
+                    ProviderJson.WriteDataUrl(writer, "file_data"u8, file.MediaType, file.Data);
+                    writer.WriteEndObject();
+                    break;
+            }
+        }
+
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+    }
+
     private void WriteCompactBody(Utf8JsonWriter writer, ChatRequest request)
     {
         writer.WriteString("model", request.Model.Model);
@@ -303,7 +526,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
             ProviderJson.WriteLongString(writer, "instructions"u8, instructions);
         }
 
-        WriteInput(writer, request);
+        WriteInput(writer, request, compactionTrigger: false);
         if (request.Tools.Count > 0)
         {
             WriteTools(writer, request.Tools);
@@ -365,7 +588,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
     /// One item per content block: text becomes an input message, a tool call a <c>function_call</c> item and a tool result
     /// a <c>function_call_output</c> item keyed by the same call id. Nothing is merged, because the API reads items in order.
     /// </summary>
-    private static void WriteInput(Utf8JsonWriter writer, ChatRequest request)
+    private static void WriteInput(Utf8JsonWriter writer, ChatRequest request, bool compactionTrigger)
     {
         writer.WriteStartArray("input");
         foreach (var message in request.Messages)
@@ -413,6 +636,13 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
                     writer.WriteEndObject();
                 }
             }
+        }
+
+        if (compactionTrigger)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("type", "compaction_trigger");
+            writer.WriteEndObject();
         }
 
         writer.WriteEndArray();

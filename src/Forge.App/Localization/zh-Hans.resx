@@ -1144,6 +1144,69 @@
   <data name="compaction.row.usage" feature="compaction" xml:space="preserve">
     <value>{0} 输入 · {1} 输出</value>
   </data>
+  <data name="compaction.manual.interrupted" feature="compaction" xml:space="preserve">
+    <value>压缩已中断</value>
+  </data>
+  <data name="compaction.settings.title" feature="compaction" xml:space="preserve">
+    <value>上下文压缩</value>
+  </data>
+  <data name="compaction.settings.intro" feature="compaction" xml:space="preserve">
+    <value>控制何时把较早的上下文总结为检查点。修改会在运行中的会话下一轮生效。</value>
+  </data>
+  <data name="compaction.settings.auto" feature="compaction" xml:space="preserve">
+    <value>自动压缩</value>
+  </data>
+  <data name="compaction.settings.autoHint" feature="compaction" xml:space="preserve">
+    <value>开启（默认）：当对话接近模型的上下文上限时，Forge 会把较早的上下文总结为检查点。关闭：跳过自动压缩；/compact 仍可使用。</value>
+  </data>
+  <data name="compaction.settings.background" feature="compaction" xml:space="preserve">
+    <value>后台预生成摘要</value>
+  </data>
+  <data name="compaction.settings.backgroundHint" feature="compaction" xml:space="preserve">
+    <value>开启（默认）：达到上下文上限前可以在后台预先准备摘要，让压缩更快完成。关闭：只在压缩真正执行时生成摘要。</value>
+  </data>
+  <data name="compaction.settings.keepTokens" feature="compaction" xml:space="preserve">
+    <value>原样保留的最近 tokens</value>
+  </data>
+  <data name="compaction.settings.keepTokensHint" feature="compaction" xml:space="preserve">
+    <value>压缩后不被总结的最新 tokens 数量（非负整数，默认 15000）。</value>
+  </data>
+  <data name="compaction.settings.keepTokensInvalid" feature="compaction" xml:space="preserve">
+    <value>保留的 tokens 数量必须是非负整数。</value>
+  </data>
+  <data name="compaction.settings.buffer" feature="compaction" xml:space="preserve">
+    <value>上下文预留空间</value>
+  </data>
+  <data name="compaction.settings.bufferHint" feature="compaction" xml:space="preserve">
+    <value>在自动压缩开始前，于上限以下预留模型输入窗口的比例（1%–99%，例如 15%）或固定 tokens 数量。留空使用默认 15% 预留（窗口足够时至少 16000 tokens）。</value>
+  </data>
+  <data name="compaction.settings.bufferInvalid" feature="compaction" xml:space="preserve">
+    <value>请输入 1% 到 99% 的百分比（如 15%）、非负 tokens 数量，或留空使用默认预留。</value>
+  </data>
+  <data name="compaction.settings.idleCompaction" feature="compaction" xml:space="preserve">
+    <value>空闲时预生成摘要（实验性）</value>
+  </data>
+  <data name="compaction.settings.idleCompactionHint" feature="compaction" xml:space="preserve">
+    <value>需手动开启的实验开关（idle_compaction；所有构建默认关闭）：在较大的空闲会话提示缓存过期前预生成摘要。</value>
+  </data>
+  <data name="compaction.settings.compactionJobs" feature="compaction" xml:space="preserve">
+    <value>检查点包含 Agent 与任务（实验性）</value>
+  </data>
+  <data name="compaction.settings.compactionJobsHint" feature="compaction" xml:space="preserve">
+    <value>实验开关（compaction_jobs；Debug 构建默认开启，Release 构建默认关闭）：在检查点中列出直接子 Agent 和后台任务。</value>
+  </data>
+  <data name="compaction.settings.saveFailed" feature="compaction" xml:space="preserve">
+    <value>无法写入 settings.json：{0}</value>
+  </data>
+  <data name="compaction.settings.summaryModel" feature="compaction" xml:space="preserve">
+    <value>压缩摘要模型</value>
+  </data>
+  <data name="compaction.settings.summaryModelHint" feature="compaction" xml:space="preserve">
+    <value>用于生成压缩摘要的模型。不设置则使用会话自身的模型。</value>
+  </data>
+  <data name="compaction.settings.summaryModelInherit" feature="compaction" xml:space="preserve">
+    <value>使用会话模型</value>
+  </data>
 
   <data name="session.history.name" feature="composerHistory" xml:space="preserve">
     <value>会话消息记录</value>
@@ -2383,6 +2446,9 @@
   </data>
   <data name="lifecycle.handover.busy.turn" feature="handover" xml:space="preserve">
     <value>有回合正在运行</value>
+  </data>
+  <data name="lifecycle.handover.busy.compacting" feature="handover" xml:space="preserve">
+    <value>正在压缩上下文</value>
   </data>
   <data name="lifecycle.handover.busy.subAgents" feature="handover" xml:space="preserve">
     <value>有子 Agent 在运行或排队</value>
@@ -8658,5 +8724,35 @@
   </data>
   <data name="turn.changedFiles" feature="turn" xml:space="preserve">
     <value>改动文件</value>
+  </data>
+  <data name="session.synthetic.heading" feature="session" xml:space="preserve">
+    <value>{0} {1} {2}</value>
+  </data>
+  <data name="session.synthetic.actor.shell" feature="session" xml:space="preserve">
+    <value>Shell</value>
+  </data>
+  <data name="session.synthetic.actor.script" feature="session" xml:space="preserve">
+    <value>脚本</value>
+  </data>
+  <data name="session.synthetic.actor.subagent" feature="session" xml:space="preserve">
+    <value>子 Agent</value>
+  </data>
+  <data name="session.synthetic.actor.notice" feature="session" xml:space="preserve">
+    <value>通知</value>
+  </data>
+  <data name="session.synthetic.status.completed" feature="session" xml:space="preserve">
+    <value>完成</value>
+  </data>
+  <data name="session.synthetic.status.failed" feature="session" xml:space="preserve">
+    <value>失败</value>
+  </data>
+  <data name="session.synthetic.status.cancelled" feature="session" xml:space="preserve">
+    <value>已取消</value>
+  </data>
+  <data name="session.synthetic.status.running" feature="session" xml:space="preserve">
+    <value>运行中</value>
+  </data>
+  <data name="session.synthetic.sessionReply" feature="session" xml:space="preserve">
+    <value>{0} 会话回复 #{1} · 来自 {2}</value>
   </data>
 </root>

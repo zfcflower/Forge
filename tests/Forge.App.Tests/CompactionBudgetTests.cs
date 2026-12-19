@@ -1,5 +1,8 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Forge.Abstractions;
+using Forge.App.Localization;
+using Forge.App.ViewModels;
 using Forge.Core.Agents;
 using Xunit;
 
@@ -364,5 +367,169 @@ public class CompactionBudgetTests
         Assert.Equal(string.Empty, CompactionTokens.FlattenMessage(user, CompactionTokens.Transcript.Omitted));
         Assert.Contains("characters omitted", CompactionTokens.FlattenMessage(user, CompactionTokens.Transcript.UserOnly), StringComparison.Ordinal);
         Assert.Contains("500 characters omitted", CompactionTokens.FlattenMessage(user, CompactionTokens.Transcript.UserOnly), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Save_round_trips_and_preserves_other_sections_and_experimental_flags()
+    {
+        var directory = TempDirectories.Create("forge-compaction-save-");
+        try
+        {
+            var path = Path.Combine(directory, "settings.json");
+            File.WriteAllText(
+                path,
+                """
+                {
+                  "preferences": { "theme": "dark" },
+                  "providers": { "version": 1 },
+                  "agents": { "main": { "model": "probe-model" } },
+                  "custom": { "note": "keep" },
+                  "experimental": { "all_flags": false, "future_flag": "keep" },
+                  "compaction": { "auto": false, "legacy": "drop" }
+                }
+                """);
+            var store = new Forge.App.Agents.CompactionSettingsStore(path);
+            var changes = 0;
+            store.Changed += (_, _) => changes++;
+            var saved = new Forge.App.Agents.CompactionSettings(
+                Auto: true,
+                Background: false,
+                KeepTokens: 4096,
+                Buffer: new CompactionBuffer { Percent = 12.5 },
+                IdleCompaction: true,
+                CompactionJobs: true);
+
+            store.Save(saved);
+
+            Assert.Equal(1, changes);
+            Assert.Equal(saved, store.Current);
+            Assert.Equal(saved, new Forge.App.Agents.CompactionSettingsStore(path).Current);
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            var root = document.RootElement;
+            Assert.Equal("dark", root.GetProperty("preferences").GetProperty("theme").GetString());
+            Assert.Equal(1, root.GetProperty("providers").GetProperty("version").GetInt32());
+            Assert.Equal("probe-model", root.GetProperty("agents").GetProperty("main").GetProperty("model").GetString());
+            Assert.Equal("keep", root.GetProperty("custom").GetProperty("note").GetString());
+            var experimental = root.GetProperty("experimental");
+            Assert.False(experimental.GetProperty("all_flags").GetBoolean());
+            Assert.Equal("keep", experimental.GetProperty("future_flag").GetString());
+            Assert.True(experimental.GetProperty("idle_compaction").GetBoolean());
+            Assert.True(experimental.GetProperty("compaction_jobs").GetBoolean());
+            var compaction = root.GetProperty("compaction");
+            Assert.True(compaction.GetProperty("auto").GetBoolean());
+            Assert.False(compaction.GetProperty("background").GetBoolean());
+            Assert.Equal(4096, compaction.GetProperty("keep").GetProperty("tokens").GetInt32());
+            Assert.Equal("12.5%", compaction.GetProperty("buffer").GetString());
+            Assert.False(compaction.TryGetProperty("legacy", out _));
+        }
+        finally
+        {
+            TempDirectories.Delete(directory);
+        }
+    }
+
+    [Fact]
+    public void Save_writes_token_buffers_and_rejects_invalid_settings_without_touching_the_file()
+    {
+        var directory = TempDirectories.Create("forge-compaction-save-invalid-");
+        try
+        {
+            var path = Path.Combine(directory, "settings.json");
+            File.WriteAllText(path, """{"custom":{"keep":true}}""");
+            var store = new Forge.App.Agents.CompactionSettingsStore(path);
+            var tokens = new Forge.App.Agents.CompactionSettings(
+                Auto: true,
+                Background: true,
+                KeepTokens: 2048,
+                Buffer: new CompactionBuffer { Tokens = 24000 },
+                IdleCompaction: false,
+                CompactionJobs: false);
+            store.Save(tokens);
+            Assert.Equal(tokens, store.Current);
+            using (var document = JsonDocument.Parse(File.ReadAllText(path)))
+            {
+                Assert.Equal(24000, document.RootElement.GetProperty("compaction").GetProperty("buffer").GetInt32());
+                Assert.True(document.RootElement.GetProperty("custom").GetProperty("keep").GetBoolean());
+            }
+
+            var defaults = tokens with { Buffer = null };
+            store.Save(defaults);
+            Assert.Null(store.Current.Buffer);
+            using (var document = JsonDocument.Parse(File.ReadAllText(path)))
+            {
+                Assert.False(document.RootElement.GetProperty("compaction").TryGetProperty("buffer", out _));
+            }
+
+            var before = File.ReadAllText(path);
+            Assert.Throws<ArgumentException>(() => store.Save(tokens with { KeepTokens = -1 }));
+            Assert.Throws<ArgumentException>(() => store.Save(tokens with { Buffer = new CompactionBuffer { Percent = 100 } }));
+            Assert.Equal(before, File.ReadAllText(path));
+            Assert.Equal(defaults, store.Current);
+
+            File.WriteAllText(path, "{broken");
+            Assert.Throws<InvalidOperationException>(() => store.Save(tokens));
+            Assert.Equal("{broken", File.ReadAllText(path));
+        }
+        finally
+        {
+            TempDirectories.Delete(directory);
+        }
+    }
+
+    [Fact]
+    public void Failed_compaction_rows_keep_usage_and_streaming_appends_in_order()
+    {
+        var content = new CompactionViewModel();
+        var changed = new List<string?>();
+        content.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+        var chunks = Enumerable.Range(0, 100).Select(static index => $"line-{index};").ToArray();
+        foreach (var chunk in chunks)
+        {
+            content.Append(chunk);
+        }
+
+        var combined = string.Concat(chunks);
+        Assert.Equal(combined, content.Summary);
+        Assert.True(content.HasSummary);
+        Assert.DoesNotContain(nameof(CompactionViewModel.Summary), changed);
+        content.Flush();
+        Assert.Equal(1, changed.Count(static property => property == nameof(CompactionViewModel.Summary)));
+        Assert.Contains(nameof(CompactionViewModel.HasSummary), changed);
+        content.Flush();
+        Assert.Equal(1, changed.Count(static property => property == nameof(CompactionViewModel.Summary)));
+        Assert.False(content.HasUsage);
+        Assert.Equal(string.Empty, content.UsageText);
+
+        content.Fail("Compaction failed", new TokenUsage(10, 2));
+
+        Assert.True(content.IsError);
+        Assert.Equal("Compaction failed", content.Summary);
+        Assert.True(content.HasUsage);
+        Assert.Equal(CompactionStrings.RowUsage("10", "2"), content.UsageText);
+        Assert.Equal(CompactionStrings.RowTitle(provider: false), content.Title);
+
+        content.Fail("Interrupted");
+
+        Assert.False(content.HasUsage);
+        Assert.Equal(string.Empty, content.UsageText);
+        Assert.Equal("Interrupted", content.Summary);
+    }
+
+    [Fact]
+    public void Complete_replaces_pending_streamed_text_and_clears_the_dirty_flush()
+    {
+        var content = new CompactionViewModel();
+        var changed = new List<string?>();
+        content.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+        content.Append("partial ");
+        content.Append("stream");
+        content.Complete("final summary", new TokenUsage(12, 3), provider: false);
+
+        Assert.Equal("final summary", content.Summary);
+        Assert.True(content.HasSummary);
+        Assert.Contains(nameof(CompactionViewModel.Summary), changed);
+        var notifications = changed.Count;
+        content.Flush();
+        Assert.Equal(notifications, changed.Count);
     }
 }

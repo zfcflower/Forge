@@ -474,6 +474,25 @@ public sealed class SessionReadTool : ITool
             return;
         }
 
+        if (message.Kind == MessageKind.Shell)
+        {
+            // OpenCode's shell read shows the command alone unless full asks for the stored output too.
+            var content = TextOf(message);
+            const string marker = "\n\nOutput:\n";
+            var start = content.LastIndexOf(marker, StringComparison.Ordinal);
+            var output = start >= 0 ? content[(start + marker.Length)..] : string.Empty;
+            var command = message.ShellCommand ?? string.Empty;
+            var text = full && output.Length > 0
+                ? string.Concat("$ ", command, "\n", output)
+                : string.Concat("$ ", command);
+            if (text.Length > 0)
+            {
+                writer.WriteString("text", text);
+            }
+
+            return;
+        }
+
         if (message.Role == MessageRole.User)
         {
             var text = TextOf(message, skipAttachments: true);

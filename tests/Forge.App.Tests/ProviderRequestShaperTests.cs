@@ -88,6 +88,144 @@ public sealed class ProviderRequestShaperTests
     }
 
     [Fact]
+    public void Cached_image_validation_still_applies_current_model_wire_and_tool_image_policy()
+    {
+        var image = new ImageBlock("image/png", "aGVsbG8=");
+        var user = new ChatMessage(MessageRole.User, [image]);
+        var tool = new ChatMessage(MessageRole.Tool, [new ToolResultBlock("call-1", [image])]);
+        var userMessages = new[] { user };
+        var toolMessages = new[] { tool };
+        var allowsWire = false;
+        Func<string, bool> wire = _ => allowsWire;
+
+        var modelRejected = ProviderRequestShaper.Shape(userMessages, ModelInputs.Text, wire, includeToolImages: true);
+        var wireRejected = ProviderRequestShaper.Shape(userMessages, ModelInputs.Text | ModelInputs.Image, wire, includeToolImages: true);
+        allowsWire = true;
+        var allowed = ProviderRequestShaper.Shape(userMessages, ModelInputs.Text | ModelInputs.Image, wire, includeToolImages: true);
+        var toolImagesOff = ProviderRequestShaper.Shape(toolMessages, ModelInputs.Text | ModelInputs.Image, wire, includeToolImages: false);
+        var toolImagesOn = ProviderRequestShaper.Shape(toolMessages, ModelInputs.Text | ModelInputs.Image, wire, includeToolImages: true);
+
+        Assert.Equal(
+            "ERROR: Cannot read image (this model does not support image input). Inform the user.",
+            Assert.IsType<TextBlock>(Assert.Single(Assert.Single(modelRejected).Content)).Text);
+        Assert.Equal(
+            "ERROR: Cannot read image (this provider does not support image input). Inform the user.",
+            Assert.IsType<TextBlock>(Assert.Single(Assert.Single(wireRejected).Content)).Text);
+        Assert.Same(userMessages, allowed);
+        var toolText = Assert.IsType<TextBlock>(Assert.Single(
+            Assert.IsType<ToolResultBlock>(Assert.Single(Assert.Single(toolImagesOff).Content)).Blocks));
+        Assert.Equal("ERROR: Cannot read image (image input is disabled for this request). Inform the user.", toolText.Text);
+        Assert.Same(toolMessages, toolImagesOn);
+    }
+
+    [Fact]
+    public void Cached_pdf_validation_still_applies_current_model_wire_and_password_policy()
+    {
+        var file = new FileBlock("application/pdf", Convert.ToBase64String(PdfFixture("user-aes256.pdf")), "secret.pdf");
+        var message = new ChatMessage(MessageRole.User, [file]);
+        var messages = new[] { message };
+        var allowsWire = false;
+        Func<string, bool> wire = _ => allowsWire;
+
+        var modelRejected = ProviderRequestShaper.Shape(messages, ModelInputs.Text, wire, includeToolImages: true);
+        var wireRejected = ProviderRequestShaper.Shape(messages, ModelInputs.Text | ModelInputs.Pdf, wire, includeToolImages: true);
+        allowsWire = true;
+        var password = ProviderRequestShaper.Shape(messages, ModelInputs.Text | ModelInputs.Pdf, wire, includeToolImages: true);
+        var repeated = ProviderRequestShaper.Shape(messages, ModelInputs.Text | ModelInputs.Pdf, wire, includeToolImages: true);
+        var modelRejectedAgain = ProviderRequestShaper.Shape(messages, ModelInputs.Text, wire, includeToolImages: true);
+
+        const string unsupportedModel =
+            "ERROR: Cannot read \"secret.pdf\" (this model does not support pdf input). Inform the user.";
+        const string unsupportedWire =
+            "ERROR: Cannot read \"secret.pdf\" (this provider does not support pdf input). Inform the user.";
+        const string passwordNote =
+            "ERROR: Cannot read \"secret.pdf\" (the PDF is password protected). Inform the user and ask for a copy without a password.";
+        Assert.Equal(unsupportedModel, Assert.IsType<TextBlock>(Assert.Single(Assert.Single(modelRejected).Content)).Text);
+        Assert.Equal(unsupportedWire, Assert.IsType<TextBlock>(Assert.Single(Assert.Single(wireRejected).Content)).Text);
+        Assert.Equal(passwordNote, Assert.IsType<TextBlock>(Assert.Single(Assert.Single(password).Content)).Text);
+        Assert.Equal(passwordNote, Assert.IsType<TextBlock>(Assert.Single(Assert.Single(repeated).Content)).Text);
+        Assert.Equal(unsupportedModel, Assert.IsType<TextBlock>(Assert.Single(Assert.Single(modelRejectedAgain).Content)).Text);
+    }
+
+    [Fact]
+    public void Cached_valid_pdf_switches_between_rejected_and_allowed_policy_on_the_same_block()
+    {
+        var file = new FileBlock("application/pdf", Convert.ToBase64String(PdfFixture("owner-aes256.pdf")), "owner.pdf");
+        var message = new ChatMessage(MessageRole.User, [file]);
+        var messages = new[] { message };
+
+        var denied = ProviderRequestShaper.Shape(messages, ModelInputs.Text, wireCarries: null, includeToolImages: true);
+        var allowed = ProviderRequestShaper.Shape(messages, ModelInputs.Text | ModelInputs.Pdf, wireCarries: null, includeToolImages: true);
+        var deniedAgain = ProviderRequestShaper.Shape(messages, ModelInputs.Text | ModelInputs.Image, wireCarries: null, includeToolImages: true);
+
+        const string expected = "ERROR: Cannot read \"owner.pdf\" (this model does not support pdf input). Inform the user.";
+        Assert.Equal(expected, Assert.IsType<TextBlock>(Assert.Single(Assert.Single(denied).Content)).Text);
+        Assert.Same(messages, allowed);
+        Assert.Equal(expected, Assert.IsType<TextBlock>(Assert.Single(Assert.Single(deniedAgain).Content)).Text);
+    }
+
+    [Fact]
+    public void Cached_invalid_base64_stays_an_error_across_model_policy_switches()
+    {
+        var message = new ChatMessage(MessageRole.User, [new ImageBlock("image/png", "not base64!")]);
+        var messages = new[] { message };
+
+        var rejected = ProviderRequestShaper.Shape(messages, ModelInputs.Text, wireCarries: null, includeToolImages: true);
+        var allowed = ProviderRequestShaper.Shape(messages, ModelInputs.Text | ModelInputs.Image, wireCarries: null, includeToolImages: true);
+        var repeated = ProviderRequestShaper.Shape(messages, ModelInputs.Text | ModelInputs.Image, wireCarries: null, includeToolImages: true);
+
+        const string expected = "ERROR: Cannot read image (the image data is empty or not valid base64). Inform the user.";
+        Assert.Equal(expected, Assert.IsType<TextBlock>(Assert.Single(Assert.Single(rejected).Content)).Text);
+        Assert.Equal(expected, Assert.IsType<TextBlock>(Assert.Single(Assert.Single(allowed).Content)).Text);
+        Assert.Equal(expected, Assert.IsType<TextBlock>(Assert.Single(Assert.Single(repeated).Content)).Text);
+    }
+
+    [Fact]
+    public void Detected_image_mime_drives_wire_policy_and_replaces_the_declared_type_on_repeated_calls()
+    {
+        var png = Convert.ToBase64String(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
+        var image = new ImageBlock("image/jpeg", png);
+        var message = new ChatMessage(MessageRole.User, [image]);
+        var messages = new[] { message };
+        var seenMime = string.Empty;
+        var wireCalls = 0;
+        Func<string, bool> wire = mime =>
+        {
+            seenMime = mime;
+            wireCalls++;
+            return mime == "image/png";
+        };
+
+        var first = ProviderRequestShaper.Shape(messages, ModelInputs.Text | ModelInputs.Image, wire, includeToolImages: true);
+        var second = ProviderRequestShaper.Shape(messages, ModelInputs.Text | ModelInputs.Image, wire, includeToolImages: true);
+
+        Assert.Equal(2, wireCalls);
+        Assert.Equal("image/png", seenMime);
+        foreach (var shaped in new[] { first, second })
+        {
+            var block = Assert.IsType<ImageBlock>(Assert.Single(Assert.Single(shaped).Content));
+            Assert.Equal("image/png", block.MediaType);
+            Assert.Equal(png, block.Data);
+        }
+    }
+
+    [Fact]
+    public void Whitespace_separated_pdf_base64_is_still_checked_for_a_password()
+    {
+        var base64 = Convert.ToBase64String(PdfFixture("user-aes256.pdf"));
+        var wrapped = base64[..16] + "\r\n " + base64[16..];
+        var message = new ChatMessage(
+            MessageRole.User,
+            [new FileBlock("application/pdf", wrapped, "wrapped.pdf")]);
+
+        var shaped = ProviderRequestShaper.Shape([message], ModelInputs.Text | ModelInputs.Pdf, wireCarries: null, includeToolImages: true);
+
+        Assert.Equal(
+            "ERROR: Cannot read \"wrapped.pdf\" (the PDF is password protected). Inform the user and ask for a copy without a password.",
+            Assert.IsType<TextBlock>(Assert.Single(Assert.Single(shaped).Content)).Text);
+    }
+
+    [Fact]
     public void Bound_media_keeps_messages_below_the_trigger_unchanged()
     {
         var messages = new[]

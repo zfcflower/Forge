@@ -141,6 +141,12 @@ public sealed class AgentInstance
     /// </summary>
     public string OwningSession { get; init; } = string.Empty;
 
+    /// <summary>
+    /// The scheduler's wake epoch when this instance's last run started. A stop bumping that epoch after a run started
+    /// makes a later automatic synthetic wake queue its notice in history instead of driving another round.
+    /// </summary>
+    internal long BackgroundGeneration { get; set; }
+
     public string WorkingDirectory { get; }
 
     public int Depth { get; }
@@ -269,7 +275,16 @@ public sealed class AgentInstance
     internal string RunText => CombineWithFollowUp(runText.ToString());
 
     /// <summary>Snapshot of the persisted context, for diagnostics and retrieval.</summary>
-    public IReadOnlyList<ChatMessage> History => [.. history.Select(static entry => entry.Message)];
+    public IReadOnlyList<ChatMessage> History
+    {
+        get
+        {
+            lock (historyGate)
+            {
+                return [.. history.Select(static entry => entry.Message)];
+            }
+        }
+    }
 
     /// <summary>True while at least one interjection waits for the next tool-batch boundary.</summary>
     public bool HasInterjections => Volatile.Read(ref pendingInterjections) > 0;
@@ -474,7 +489,7 @@ public sealed class AgentInstance
     private static bool InterruptsWait(Interjection interjection) =>
         interjection.Kind == MessageKind.Standard
         || (interjection.Kind == MessageKind.Synthetic
-            && string.Equals(interjection.Source, "automation", StringComparison.Ordinal));
+            && string.Equals(interjection.Source, SyntheticSources.Automation, StringComparison.Ordinal));
 
     internal bool TryAcquire()
     {
@@ -532,14 +547,19 @@ public sealed class AgentInstance
     /// </summary>
     internal bool IsAcquired => Volatile.Read(ref running) != 0;
 
-    internal void Add(ChatMessage message, long seq, TokenUsage? usage = null, string? modelKey = null)
+    internal void Add(
+        ChatMessage message,
+        long seq,
+        TokenUsage? usage = null,
+        string? modelKey = null,
+        int injectedTokens = 0)
     {
         // Guarded: a delivery can append to an idle instance while a spawn reads its history to judge reuse, and the two
         // must not see each other's half-written list.
         lock (historyGate)
         {
             history.Add(new AgentMessage(message, seq, modelKey));
-            CompactionState?.Add(seq, message, usage, DateTimeOffset.UtcNow, modelKey);
+            CompactionState?.Add(seq, message, usage, DateTimeOffset.UtcNow, modelKey, injectedTokens);
         }
     }
 
@@ -560,7 +580,16 @@ public sealed class AgentInstance
     /// the shell's counters read this: it is the turn's exact stream position, the one key a replay pairs the turn's
     /// metrics row by.
     /// </summary>
-    public long LastPersistedSeq => history is [.., var last] && last.Seq > 0 ? last.Seq : 0;
+    public long LastPersistedSeq
+    {
+        get
+        {
+            lock (historyGate)
+            {
+                return history is [.., var last] && last.Seq > 0 ? last.Seq : 0;
+            }
+        }
+    }
 
     /// <summary>Bumped whenever the history is replaced rather than appended to, so recorded positions stop matching.</summary>
     internal int HistoryVersion { get; private set; }
@@ -573,6 +602,18 @@ public sealed class AgentInstance
     {
         get => Volatile.Read(ref compactionState);
         set => Volatile.Write(ref compactionState, value);
+    }
+
+    /// <summary>Media budgets learned from provider rejections for this session's current model routes.</summary>
+    internal MediaLimits MediaLimits { get; } = new();
+
+    /// <summary>Attaches the loaded compaction state under the history lock so an append cannot race the attach.</summary>
+    internal void AttachCompactionState(SessionCompactionState state)
+    {
+        lock (historyGate)
+        {
+            CompactionState = state;
+        }
     }
 
     /// <summary>
@@ -591,6 +632,19 @@ public sealed class AgentInstance
 
     /// <summary>Whether this instance already settled any compaction row a previous process left running.</summary>
     internal bool CompactionsSettled { get; set; }
+
+    /// <summary>
+    /// The dynamic context text resolved for the current request's tail, or the last request's until the next request
+    /// resolves its own. The request builder and the context estimator read the same value so the injected tail is not
+    /// resolved twice (the app's provider counts each resolve against its naming-nudge allowance).
+    /// </summary>
+    internal string RequestDynamicText { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The estimated tokens the last built request carried in its injected tail (the context carrier and turn note pairs).
+    /// The persisted assistant entry keeps it so the estimate can subtract the tail from that request's measured prompt.
+    /// </summary>
+    internal int LastRequestTailTokens { get; set; }
 
     private const int TrimBufferThreshold = 16 * 1024;
 
@@ -690,6 +744,35 @@ public sealed class AgentInstance
             history.AddRange(messages);
             CompactionState = compaction;
             HistoryVersion++;
+        }
+    }
+
+    /// <summary>
+    /// Applies a completed compaction checkpoint atomically: the live state keeps every entry persisted after the
+    /// checkpoint sequence (messages appended while the summary was generated), and history is rebuilt from that same set
+    /// under the history lock so an append can neither be dropped nor leave state and history disagreeing.
+    /// </summary>
+    internal CompactionEntry[] CommitCompaction(CompactionEntry checkpoint, ModelSettings model, string? credentialId)
+    {
+        lock (historyGate)
+        {
+            var state = CompactionState ?? new SessionCompactionState([]);
+            var current = state.Snapshot();
+            var next = new List<CompactionEntry>(current.Length + 1) { checkpoint };
+            foreach (var entry in current)
+            {
+                if (entry.Seq > checkpoint.Seq)
+                {
+                    next.Add(entry);
+                }
+            }
+
+            state.Replace(next);
+            CompactionState = state;
+            history.Clear();
+            history.AddRange(SessionProjection.ToHistory(next, model, credentialId));
+            HistoryVersion++;
+            return [.. next];
         }
     }
 

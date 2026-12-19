@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using Forge.App.Agents;
 using Forge.App.Localization;
 using Forge.App.Preferences;
@@ -6,13 +7,14 @@ using Forge.App.Providers;
 using Forge.App.Prompts;
 using Forge.App.Services;
 using Forge.App.ViewModels;
+using Forge.Core.Agents;
 using Forge.Core.Providers;
 
 namespace Forge.App.Settings;
 
 /// <summary>
-/// The block of the <c>agents</c> page that sets a conversation up before it starts: the global default context window
-/// and each built-in agent's model and thinking effort.
+/// The block of the <c>agents</c> page that sets a conversation up before it starts: the global default context window,
+/// the compaction settings (plus their hidden summary-model default) and each built-in agent's model and thinking effort.
 /// <para>
 /// It lives here rather than on the provider page because neither describes a provider: the window is a default
 /// for every model the catalogue resolves, and the agent rows name a
@@ -29,6 +31,7 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
 {
     private readonly ProviderServices services;
     private readonly AgentDefaultsStore agentDefaults;
+    private readonly CompactionSettingsStore compactionSettings;
     private readonly PromptTemplateService promptTemplates;
     private readonly AppPreferences? preferences;
     private readonly ComposerPreferences composerPreferences;
@@ -39,6 +42,11 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
 
     private string defaultContextWindowText = string.Empty;
     private string? agentsProblem;
+    private CompactionSettings compaction = CompactionSettings.Default;
+    private string compactionKeepTokensText = CompactionSettings.DefaultKeepTokens.ToString(CultureInfo.InvariantCulture);
+    private string compactionBufferText = string.Empty;
+    private string? compactionProblem;
+    private AgentDefaultsRowViewModel compactionModelRow;
     private bool disposed;
 
     public ModelDefaultsSettingsViewModel(
@@ -47,16 +55,21 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
         PromptTemplateService? promptTemplates = null,
         Action<Action>? post = null,
         AppPreferences? preferences = null,
-        ComposerPreferences? composerPreferences = null)
+        ComposerPreferences? composerPreferences = null,
+        CompactionSettingsStore? compactionSettings = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         this.services = services;
         this.agentDefaults = agentDefaults ?? new AgentDefaultsStore(services.Store.SettingsPath);
+        this.compactionSettings = compactionSettings ?? new CompactionSettingsStore(services.Store.SettingsPath);
         this.promptTemplates = promptTemplates ?? new PromptTemplateService(AgentRuntimeServices.UserDirectory());
         this.preferences = preferences;
         // The same pinned-models list the composer's picker writes: a pin toggled on a card is the pin the toolbar sees.
         this.composerPreferences = composerPreferences ?? ComposerPreferences.Shared;
         this.post = post ?? (static action => action());
+
+        ApplyCompactionSettings(this.compactionSettings.Current);
+        compactionModelRow = CreateRow(AgentIds.Compaction, CompactionStrings.CompactionSettingsSummaryModel);
 
         services.Changed += OnProvidersChanged;
         this.promptTemplates.Changed += OnPromptTemplatesChanged;
@@ -91,19 +104,226 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
     /// <summary>The built-in agent defaults: main plus the four built-in kinds, then the user's agents.</summary>
     public ObservableCollection<AgentDefaultsRowViewModel> AgentRows { get; } = [];
 
+    /// <summary>The hidden compaction agent's model picker; unset follows the session model.</summary>
+    public AgentDefaultsRowViewModel CompactionModelRow => compactionModelRow;
+
+    /// <summary>Why the last compaction-settings write or text commit was refused; null when it succeeded.</summary>
+    public string? CompactionProblem
+    {
+        get => compactionProblem;
+        private set => SetAndNotify(ref compactionProblem, value, nameof(HasCompactionProblem));
+    }
+
+    public bool HasCompactionProblem => CompactionProblem is { Length: > 0 };
+
+    public bool CompactionAuto
+    {
+        get => compaction.Auto;
+        set
+        {
+            if (compaction.Auto == value)
+            {
+                return;
+            }
+
+            SaveCompaction(compaction with { Auto = value });
+        }
+    }
+
+    public bool CompactionBackground
+    {
+        get => compaction.Background;
+        set
+        {
+            if (compaction.Background == value)
+            {
+                return;
+            }
+
+            SaveCompaction(compaction with { Background = value });
+        }
+    }
+
+    public bool CompactionIdleCompaction
+    {
+        get => compaction.IdleCompaction;
+        set
+        {
+            if (compaction.IdleCompaction == value)
+            {
+                return;
+            }
+
+            SaveCompaction(compaction with { IdleCompaction = value });
+        }
+    }
+
+    public bool CompactionJobs
+    {
+        get => compaction.CompactionJobs;
+        set
+        {
+            if (compaction.CompactionJobs == value)
+            {
+                return;
+            }
+
+            SaveCompaction(compaction with { CompactionJobs = value });
+        }
+    }
+
+    /// <summary>The kept-token count as typed; committed with <see cref="CommitCompactionAsync"/> on focus loss or Enter.</summary>
+    public string CompactionKeepTokensText
+    {
+        get => compactionKeepTokensText;
+        set => Set(ref compactionKeepTokensText, value ?? string.Empty);
+    }
+
+    /// <summary>The buffer as typed (<c>"15%"</c>, a token count, or empty for the default); committed on focus loss or Enter.</summary>
+    public string CompactionBufferText
+    {
+        get => compactionBufferText;
+        set => Set(ref compactionBufferText, value ?? string.Empty);
+    }
+
     public string AgentsTitle => ProviderStrings.ProvidersAgentsTitle;
 
     public string AgentsHint => ProviderStrings.ProvidersAgentsHint;
 
     /// <summary>
-    /// Re-reads what the block shows: the stored window and the agent rows from the live catalogue.
+    /// Re-reads what the block shows: the stored window, the compaction section and the agent rows from the live catalogue.
     /// The settings page calls this when the section is shown; the catalogue notifications do the same after an edit.
     /// </summary>
     public void Reload()
     {
         DefaultContextWindowText = services.Catalog.DefaultContextWindow.ToString();
         agentDefaults.Reload();
+        compactionSettings.Reload();
+        ApplyCompactionSettings(compactionSettings.Current);
+        CompactionProblem = null;
         RebuildAgentRows();
+    }
+
+    /// <summary>
+    /// Commits the compaction keep-token count and buffer typed in the block. Invalid entries are reported and not saved;
+    /// the write runs on the pool and only touches the compaction/experimental nodes of <c>settings.json</c>.
+    /// </summary>
+    public async Task<bool> CommitCompactionAsync(CancellationToken cancellationToken = default)
+    {
+        if (!TryParseNonNegativeInt(CompactionKeepTokensText, out var keepTokens))
+        {
+            CompactionProblem = CompactionStrings.CompactionSettingsKeepTokensInvalid;
+            return false;
+        }
+
+        if (!TryParseCompactionBuffer(CompactionBufferText, out var buffer))
+        {
+            CompactionProblem = CompactionStrings.CompactionSettingsBufferInvalid;
+            return false;
+        }
+
+        var next = compaction with { KeepTokens = keepTokens, Buffer = buffer };
+        try
+        {
+            await Task.Run(() => compactionSettings.Save(next), cancellationToken).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            if (!disposed)
+            {
+                CompactionProblem = CompactionStrings.CompactionSettingsSaveFailed(exception.Message);
+            }
+
+            return false;
+        }
+
+        if (disposed)
+        {
+            return true;
+        }
+
+        var saved = compactionSettings.Current;
+        compaction = saved;
+        CompactionKeepTokensText = saved.KeepTokens.ToString(CultureInfo.InvariantCulture);
+        CompactionBufferText = saved.Buffer?.Format() ?? string.Empty;
+        CompactionProblem = null;
+        NotifyCompactionChanged();
+        return true;
+    }
+
+    /// <summary>Parses a buffer entry: empty = default, a <c>1%</c>–<c>99%</c> share, or a non-negative token count.</summary>
+    internal static bool TryParseCompactionBuffer(string? text, out CompactionBuffer? buffer)
+    {
+        var trimmed = (text ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            buffer = null;
+            return true;
+        }
+
+        if (trimmed.EndsWith('%'))
+        {
+            if (CompactionBuffer.TryParse(trimmed, out var percent))
+            {
+                buffer = percent;
+                return true;
+            }
+
+            buffer = null;
+            return false;
+        }
+
+        if (TryParseNonNegativeInt(trimmed, out var tokens))
+        {
+            buffer = new CompactionBuffer { Tokens = tokens };
+            return true;
+        }
+
+        buffer = null;
+        return false;
+    }
+
+    private static bool TryParseNonNegativeInt(string? text, out int value) =>
+        int.TryParse((text ?? string.Empty).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out value) && value >= 0;
+
+    private void SaveCompaction(CompactionSettings next)
+    {
+        try
+        {
+            compactionSettings.Save(next);
+            compaction = compactionSettings.Current;
+            CompactionProblem = null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            if (!disposed)
+            {
+                CompactionProblem = CompactionStrings.CompactionSettingsSaveFailed(exception.Message);
+            }
+        }
+
+        if (!disposed)
+        {
+            NotifyCompactionChanged();
+        }
+    }
+
+    private void ApplyCompactionSettings(CompactionSettings settings)
+    {
+        compaction = settings;
+        compactionKeepTokensText = settings.KeepTokens.ToString(CultureInfo.InvariantCulture);
+        compactionBufferText = settings.Buffer?.Format() ?? string.Empty;
+        OnPropertyChanged(nameof(CompactionKeepTokensText));
+        OnPropertyChanged(nameof(CompactionBufferText));
+        NotifyCompactionChanged();
+    }
+
+    private void NotifyCompactionChanged()
+    {
+        OnPropertyChanged(nameof(CompactionAuto));
+        OnPropertyChanged(nameof(CompactionBackground));
+        OnPropertyChanged(nameof(CompactionIdleCompaction));
+        OnPropertyChanged(nameof(CompactionJobs));
     }
 
     /// <summary>
@@ -172,6 +392,9 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
         {
             AgentRows.Add(CreateRow(agentId, name));
         }
+
+        compactionModelRow = CreateRow(AgentIds.Compaction, CompactionStrings.CompactionSettingsSummaryModel);
+        OnPropertyChanged(nameof(CompactionModelRow));
     }
 
     private AgentDefaultsRowViewModel CreateRow(string agentId, string name) => new(
@@ -190,6 +413,11 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
     /// </summary>
     private string InheritedLabel(string agentId)
     {
+        if (string.Equals(agentId, AgentIds.Compaction, StringComparison.Ordinal))
+        {
+            return CompactionStrings.CompactionSettingsSummaryModelInherit;
+        }
+
         if (!string.Equals(agentId, AgentIds.Worker, StringComparison.Ordinal) && agentDefaults.Get(AgentIds.Worker) is not null)
         {
             return ProviderStrings.ProvidersAgentsInheritWorker(AgentLabel(AgentIds.Worker));

@@ -63,10 +63,15 @@ public sealed class AgentLoopContextUsageTests
             events.Add(evt);
         }
 
-        // One measurement per request, each carrying the counter as it stood after that request: 100 then 100+30.
+        // Every context measurement carries the cumulative usage as it stood: 100 after the first response, unchanged
+        // when the tool result appended after it refreshes the estimate, then 130 after the second response.
+        var measurements = events.OfType<AgentContextMeasured>().ToArray();
         Assert.Equal(
-            [new TokenUsage(100, 10, 90, 0), new TokenUsage(130, 15, 110, 0)],
-            events.OfType<AgentContextMeasured>().Select(measured => measured.Usage));
+            [new TokenUsage(100, 10, 90, 0), new TokenUsage(100, 10, 90, 0), new TokenUsage(130, 15, 110, 0)],
+            measurements.Select(measured => measured.Usage));
+
+        // The refresh before the second request reflects the tool result the first response asked for.
+        Assert.True(measurements[1].ContextTokens > measurements[0].ContextTokens);
 
         // The turn's completion carries the same cumulative figure, so a shell's difference over it is exactly zero.
         Assert.Equal(new TokenUsage(130, 15, 110, 0), events.OfType<AgentTurnCompleted>().Single().Usage);

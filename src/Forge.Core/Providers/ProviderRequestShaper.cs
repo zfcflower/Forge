@@ -1,5 +1,7 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using Forge.Abstractions;
+using Forge.Core.Agents;
 
 namespace Forge.Core.Providers;
 
@@ -21,11 +23,17 @@ internal static class ProviderRequestShaper
     private const string ImageRemoved =
         "[This image was removed to reduce the request size and is no longer visible. Do not make claims about its contents from memory. If needed, retrieve it again with an available tool or ask the user to attach it again.]";
 
+    // Base64, MIME and PDF validation depend only on the immutable block; model, wire and tool-image policy still run
+    // on every call. Weak keys keep the facts only while the block is alive.
+    private static readonly ConditionalWeakTable<ImageBlock, ImageFacts> Images = new();
+    private static readonly ConditionalWeakTable<FileBlock, FileFacts> Files = new();
+
     public static IReadOnlyList<ChatMessage> Shape(
         IReadOnlyList<ChatMessage> messages,
         ModelInputs? inputs,
         Func<string, bool>? wireCarries,
-        bool includeToolImages)
+        bool includeToolImages,
+        MediaLimitBounds? bounds = null)
     {
         ArgumentNullException.ThrowIfNull(messages);
         if (!AnyNeedShaping(messages))
@@ -34,7 +42,7 @@ internal static class ProviderRequestShaper
         }
 
         var unsupported = UnsupportedParts(messages, inputs, wireCarries, includeToolImages);
-        return BoundMedia(unsupported);
+        return BoundMedia(unsupported, bounds);
     }
 
     internal static bool AnyNeedShaping(IReadOnlyList<ChatMessage> messages)
@@ -117,7 +125,7 @@ internal static class ProviderRequestShaper
         return result ?? messages;
     }
 
-    public static IReadOnlyList<ChatMessage> BoundMedia(IReadOnlyList<ChatMessage> messages)
+    public static IReadOnlyList<ChatMessage> BoundMedia(IReadOnlyList<ChatMessage> messages, MediaLimitBounds? bounds = null)
     {
         ArgumentNullException.ThrowIfNull(messages);
         if (!AnyNeedShaping(messages))
@@ -139,14 +147,57 @@ internal static class ProviderRequestShaper
             AudioVideoCountTrigger,
             AudioVideoBytesTarget,
             AudioVideoCountTarget);
-        return BoundPass(
+        current = BoundPass(
             current,
             static kind => kind == ModelInputs.Pdf,
             PdfBytesTrigger,
             int.MaxValue,
             PdfBytesTarget,
             int.MaxValue);
+        if (bounds is null)
+        {
+            return current;
+        }
+
+        for (var index = 0; index < bounds.Counts.Length; index++)
+        {
+            if (bounds.Counts[index] is not { } window)
+            {
+                continue;
+            }
+
+            var kindIndex = index;
+            current = BoundPass(
+                current,
+                kind => MatchesKind(kind, kindIndex),
+                long.MaxValue,
+                window.Trigger,
+                long.MaxValue,
+                window.Target);
+        }
+
+        if (bounds.TotalBytes is { } total)
+        {
+            current = BoundPass(
+                current,
+                static kind => kind is not ModelInputs.None,
+                total.Trigger,
+                int.MaxValue,
+                total.Target,
+                int.MaxValue);
+        }
+
+        return current;
     }
+
+    private static bool MatchesKind(ModelInputs kind, int index) => index switch
+    {
+        0 => kind == ModelInputs.Image,
+        1 => kind == ModelInputs.Pdf,
+        2 => kind == ModelInputs.Video,
+        3 => kind == ModelInputs.Audio,
+        _ => false,
+    };
 
     private static ContentBlock? ReplaceUnsupported(
         ContentBlock block,
@@ -163,7 +214,7 @@ internal static class ProviderRequestShaper
                     ImageBlock image => ReplaceImage(image, inputs, wireCarries, includeToolImages, toolResult: true),
                     _ => null,
                 });
-                return ReferenceEquals(mapped, result.Blocks) ? block : result with { Blocks = mapped };
+                return ReferenceEquals(mapped, result.Blocks) ? null : result with { Blocks = mapped };
             }
 
             case ImageBlock image:
@@ -184,32 +235,26 @@ internal static class ProviderRequestShaper
         bool includeToolImages,
         bool toolResult)
     {
-        var declared = Essence(image.MediaType);
+        var facts = FactsOf(image);
         const string label = "image";
-        if (!IsValidBase64(image.Data))
+        if (!facts.ValidBase64)
         {
             return new TextBlock("ERROR: Cannot read " + label + " (the image data is empty or not valid base64). Inform the user.");
         }
 
-        var detected = DetectImage(image.Data);
+        var detected = facts.Detected;
         if (detected is not null && !detected.StartsWith("image/", StringComparison.Ordinal))
         {
             return new TextBlock("ERROR: Cannot read " + label + " (unsupported image format: " + detected + "). Inform the user.");
         }
 
-        var mime = detected ?? declared;
-        var modality = Modality(mime);
-        if (modality == ModelInputs.None)
-        {
-            modality = ModelInputs.Image;
-        }
-
+        var modality = facts.Kind;
         if (inputs is { } known && (known & modality) == 0)
         {
             return new TextBlock("ERROR: Cannot read " + label + " (this model does not support " + ModalityName(modality) + " input). Inform the user.");
         }
 
-        if (wireCarries is not null && !wireCarries(mime))
+        if (wireCarries is not null && !wireCarries(facts.Mime))
         {
             return new TextBlock("ERROR: Cannot read " + label + " (this provider does not support " + ModalityName(modality) + " input). Inform the user.");
         }
@@ -219,27 +264,26 @@ internal static class ProviderRequestShaper
             return new TextBlock("ERROR: Cannot read image (image input is disabled for this request). Inform the user.");
         }
 
-        return detected is not null && !string.Equals(detected, declared, StringComparison.Ordinal) ? new ImageBlock(detected, image.Data) : null;
+        return detected is not null && !string.Equals(detected, facts.Declared, StringComparison.Ordinal)
+            ? new ImageBlock(detected, image.Data)
+            : null;
     }
 
     private static ContentBlock? ReplaceFile(FileBlock file, ModelInputs? inputs, Func<string, bool>? wireCarries)
     {
-        var declared = Essence(file.MediaType);
-        var modality = Modality(declared);
-        var label = string.IsNullOrWhiteSpace(file.Name)
-            ? ModalityName(modality)
-            : "\"" + file.Name + "\"";
-        if (!IsValidBase64(file.Data))
+        var facts = FactsOf(file);
+        var modality = facts.Kind;
+        if (!facts.HasValidBase64(file))
         {
             var kind = modality == ModelInputs.Pdf ? "PDF" : ModalityName(modality);
-            return new TextBlock("ERROR: Cannot read " + label + " (the " + kind + " data is empty or not valid base64). Inform the user.");
+            return new TextBlock("ERROR: Cannot read " + FileLabel(file, modality) + " (the " + kind + " data is empty or not valid base64). Inform the user.");
         }
 
         if (modality == ModelInputs.None)
         {
-            if (wireCarries is not null && !wireCarries(declared))
+            if (wireCarries is not null && !wireCarries(facts.Declared))
             {
-                return new TextBlock("ERROR: Cannot read " + label + " (this provider does not support attachment input). Inform the user.");
+                return new TextBlock("ERROR: Cannot read " + FileLabel(file, modality) + " (this provider does not support attachment input). Inform the user.");
             }
 
             return null;
@@ -247,24 +291,50 @@ internal static class ProviderRequestShaper
 
         if (inputs is { } known && (known & modality) == 0)
         {
-            return new TextBlock("ERROR: Cannot read " + label + " (this model does not support " + ModalityName(modality) + " input). Inform the user.");
+            return new TextBlock("ERROR: Cannot read " + FileLabel(file, modality) + " (this model does not support " + ModalityName(modality) + " input). Inform the user.");
         }
 
-        if (wireCarries is not null && !wireCarries(declared))
+        if (wireCarries is not null && !wireCarries(facts.Declared))
         {
-            return new TextBlock("ERROR: Cannot read " + label + " (this provider does not support " + ModalityName(modality) + " input). Inform the user.");
+            return new TextBlock("ERROR: Cannot read " + FileLabel(file, modality) + " (this provider does not support " + ModalityName(modality) + " input). Inform the user.");
         }
 
-        if (modality == ModelInputs.Pdf && PdfPassword.NeedsPassword(DecodeBase64(file.Data)))
+        if (modality == ModelInputs.Pdf && facts.NeedsPassword(file))
         {
-            return new TextBlock("ERROR: Cannot read " + label + " (the PDF is password protected). Inform the user and ask for a copy without a password.");
+            return new TextBlock("ERROR: Cannot read " + FileLabel(file, modality) + " (the PDF is password protected). Inform the user and ask for a copy without a password.");
         }
 
         return null;
     }
 
+    private static ImageFacts FactsOf(ImageBlock image) =>
+        Images.GetValue(image, static block => ImageFacts.Read(block));
+
+    private static FileFacts FactsOf(FileBlock file) =>
+        Files.GetValue(file, static block => new FileFacts(block));
+
+    private static string FileLabel(FileBlock file, ModelInputs modality) =>
+        string.IsNullOrWhiteSpace(file.Name)
+            ? ModalityName(modality)
+            : "\"" + file.Name + "\"";
+
     private static byte[] DecodeBase64(string value)
     {
+        var hasWhitespace = false;
+        foreach (var c in value)
+        {
+            if (char.IsWhiteSpace(c))
+            {
+                hasWhitespace = true;
+                break;
+            }
+        }
+
+        if (!hasWhitespace)
+        {
+            return Convert.FromBase64String(value);
+        }
+
         var builder = new StringBuilder(value.Length);
         foreach (var c in value)
         {
@@ -398,7 +468,7 @@ internal static class ProviderRequestShaper
     };
 
     private static ModelInputs KindOfBlock(ContentBlock block) =>
-        block is ImageBlock ? ModelInputs.Image : block is FileBlock file ? Modality(Essence(file.MediaType)) : ModelInputs.None;
+        block is ImageBlock ? ModelInputs.Image : block is FileBlock file ? FactsOf(file).Kind : ModelInputs.None;
 
     private static long SizeOf(ContentBlock block) => block switch
     {
@@ -454,8 +524,12 @@ internal static class ProviderRequestShaper
         return result ?? blocks;
     }
 
-    private static string Essence(string mediaType) =>
-        (mediaType.Split(';', 2)[0] ?? string.Empty).Trim().ToLowerInvariant();
+    private static string Essence(string mediaType)
+    {
+        var separator = mediaType.IndexOf(';');
+        var essence = separator < 0 ? mediaType : mediaType[..separator];
+        return essence.Trim().ToLowerInvariant();
+    }
 
     private static ModelInputs Modality(string essence)
     {
@@ -493,72 +567,31 @@ internal static class ProviderRequestShaper
 
     private static bool IsValidBase64(string value)
     {
-        if (value.Length == 0)
-        {
-            return false;
-        }
-
-        var hasWhitespace = false;
+        var length = 0;
+        var padding = 0;
         foreach (var c in value)
         {
             if (char.IsWhiteSpace(c))
             {
-                hasWhitespace = true;
-                break;
-            }
-        }
-
-        if (!hasWhitespace)
-        {
-            return ValidBase64(value);
-        }
-
-        var builder = new StringBuilder(value.Length);
-        foreach (var c in value)
-        {
-            if (!char.IsWhiteSpace(c))
-            {
-                builder.Append(c);
-            }
-        }
-
-        return ValidBase64(builder.ToString());
-    }
-
-    private static bool ValidBase64(string value)
-    {
-        if (value.Length == 0 || value.Length % 4 != 0)
-        {
-            return false;
-        }
-
-        var padding = 0;
-        for (var index = 0; index < value.Length; index++)
-        {
-            var c = value[index];
-            if (c == '=')
-            {
-                padding++;
-                if (padding > 2)
-                {
-                    return false;
-                }
-
                 continue;
             }
 
-            if (padding > 0)
+            if (c == '=')
+            {
+                if (++padding > 2)
+                {
+                    return false;
+                }
+            }
+            else if (padding > 0 || !(c is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '+' or '/'))
             {
                 return false;
             }
 
-            if (!(c is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '+' or '/'))
-            {
-                return false;
-            }
+            length++;
         }
 
-        return true;
+        return length > 0 && length % 4 == 0;
     }
 
     private static string? DetectImage(string base64)
@@ -662,5 +695,62 @@ internal static class ProviderRequestShaper
         }
 
         return true;
+    }
+
+    private sealed record ImageFacts(bool ValidBase64, string Declared, string? Detected, string Mime, ModelInputs Kind)
+    {
+        public static ImageFacts Read(ImageBlock image)
+        {
+            var declared = Essence(image.MediaType);
+            if (!IsValidBase64(image.Data))
+            {
+                return new ImageFacts(false, declared, null, declared, ModelInputs.None);
+            }
+
+            var detected = DetectImage(image.Data);
+            var mime = detected ?? declared;
+            var modality = Modality(mime);
+            if (modality == ModelInputs.None)
+            {
+                modality = ModelInputs.Image;
+            }
+
+            return new ImageFacts(true, declared, detected, mime, modality);
+        }
+    }
+
+    private sealed class FileFacts
+    {
+        private readonly Lock gate = new();
+        private bool? validBase64;
+        private bool? needsPassword;
+
+        public FileFacts(FileBlock file)
+        {
+            Declared = Essence(file.MediaType);
+            Kind = Modality(Declared);
+        }
+
+        public string Declared { get; }
+
+        public ModelInputs Kind { get; }
+
+        public bool HasValidBase64(FileBlock file)
+        {
+            lock (gate)
+            {
+                validBase64 ??= IsValidBase64(file.Data);
+                return validBase64.Value;
+            }
+        }
+
+        public bool NeedsPassword(FileBlock file)
+        {
+            lock (gate)
+            {
+                needsPassword ??= PdfPassword.NeedsPassword(DecodeBase64(file.Data));
+                return needsPassword.Value;
+            }
+        }
     }
 }

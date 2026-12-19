@@ -220,8 +220,14 @@ public sealed class OlderHistoryReadTests : IDisposable
         public Task<IReadOnlyList<SessionInfo>> ListSessionsAsync(string? workspacePath, CancellationToken ct) =>
             inner.ListSessionsAsync(workspacePath, ct);
 
-        public Task<long> AppendAsync(string sessionId, ChatMessage message, TokenUsage? usage, CancellationToken ct, string? modelKey = null) =>
-            inner.AppendAsync(sessionId, message, usage, ct, modelKey);
+        public Task<long> AppendAsync(
+            string sessionId,
+            ChatMessage message,
+            TokenUsage? usage,
+            CancellationToken ct,
+            string? modelKey = null,
+            int injectedTokens = 0) =>
+            inner.AppendAsync(sessionId, message, usage, ct, modelKey, injectedTokens);
 
         public IAsyncEnumerable<StoredMessage> ReadAsync(string sessionId, long fromSeq, long? toSeq, CancellationToken ct) =>
             inner.ReadAsync(sessionId, fromSeq, toSeq, ct);

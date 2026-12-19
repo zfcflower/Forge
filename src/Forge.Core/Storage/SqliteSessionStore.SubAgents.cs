@@ -51,37 +51,82 @@ public sealed partial class SqliteSessionStore
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            var sessionId = StorageDb.ReadText(reader, 0, "session_id", _databasePath, "a sub-agent state row");
-            var row = $"sub-agent state {sessionId}";
-            var thinking = reader.IsDBNull(5)
-                ? ThinkingEffort.Off
-                : Enum.TryParse<ThinkingEffort>(reader.GetString(5), ignoreCase: true, out var parsed)
-                    ? parsed
-                    : ThinkingEffort.Off;
-            var model = new ModelSettings(
-                StorageDb.ReadText(reader, 3, "model", _databasePath, row),
-                thinking,
-                reader.IsDBNull(8) ? null : (int)reader.GetInt64(8),
-                reader.IsDBNull(4) ? null : reader.GetString(4));
-            var state = new SubAgentState(
-                sessionId,
-                StorageDb.ReadText(reader, 1, "agent_id", _databasePath, row),
-                StorageDb.ReadText(reader, 2, "kind", _databasePath, row),
-                model,
-                reader.IsDBNull(6)
-                    ? null
-                    : StorageDb.ParseCanonicalTimestamp(reader.GetString(6), "finished_at", _databasePath, row))
-            {
-                Reusable = reader.GetInt64(7) != 0,
-            };
-            states.Add(new RestorableSubAgent(
-                state,
-                StorageDb.ReadText(reader, 9, "workspace_path", _databasePath, row),
-                (int)reader.GetInt64(10),
-                StorageDb.ReadText(reader, 11, "owning_session", _databasePath, row)));
+            states.Add(ReadRestorable(reader));
         }
 
         return states;
+    }
+
+    /// <inheritdoc />
+    public async Task<RestorableSubAgent?> FindSubAgentStateAsync(
+        string rootSessionId,
+        string id,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(rootSessionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        await EnsureInitializedAsync().ConfigureAwait(false);
+        await using var connection = await StorageDb.OpenAsync(_connectionString, ct).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        // The whole-tree read cut to the one child an explicit resumeId names, by its agent id or its child session id the
+        // way the model typed it: the tree walk and the columns stay the same, so both reads build the same instance.
+        command.CommandText = """
+            WITH RECURSIVE tree(id, depth) AS (
+                SELECT $root, 0
+                UNION
+                SELECT sessions.id, tree.depth + 1
+                FROM sessions JOIN tree ON sessions.parent_session_id = tree.id
+                WHERE tree.depth < 1024)
+            SELECT state.session_id, state.agent_id, state.kind, state.model, state.provider, state.thinking,
+                   state.finished_at, state.reusable, state.max_output, sessions.workspace_path, tree.depth, $root
+            FROM sub_agent_state state
+            JOIN tree ON tree.id = state.session_id
+            JOIN sessions ON sessions.id = state.session_id
+            WHERE tree.depth > 0
+              AND sessions.status <> 'Deleted'
+              AND (state.agent_id = $id COLLATE NOCASE OR state.session_id = $id COLLATE NOCASE)
+            ORDER BY tree.depth, state.session_id
+            LIMIT 1
+            """;
+        command.Parameters.AddWithValue("$root", rootSessionId);
+        command.Parameters.AddWithValue("$id", id);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadRestorable(reader) : null;
+    }
+
+    /// <summary>
+    /// One row of the state read; the whole-tree and the single-child queries select the same columns in the same order.
+    /// </summary>
+    private RestorableSubAgent ReadRestorable(SqliteDataReader reader)
+    {
+        var sessionId = StorageDb.ReadText(reader, 0, "session_id", _databasePath, "a sub-agent state row");
+        var row = $"sub-agent state {sessionId}";
+        var thinking = reader.IsDBNull(5)
+            ? ThinkingEffort.Off
+            : Enum.TryParse<ThinkingEffort>(reader.GetString(5), ignoreCase: true, out var parsed)
+                ? parsed
+                : ThinkingEffort.Off;
+        var model = new ModelSettings(
+            StorageDb.ReadText(reader, 3, "model", _databasePath, row),
+            thinking,
+            reader.IsDBNull(8) ? null : (int)reader.GetInt64(8),
+            reader.IsDBNull(4) ? null : reader.GetString(4));
+        var state = new SubAgentState(
+            sessionId,
+            StorageDb.ReadText(reader, 1, "agent_id", _databasePath, row),
+            StorageDb.ReadText(reader, 2, "kind", _databasePath, row),
+            model,
+            reader.IsDBNull(6)
+                ? null
+                : StorageDb.ParseCanonicalTimestamp(reader.GetString(6), "finished_at", _databasePath, row))
+        {
+            Reusable = reader.GetInt64(7) != 0,
+        };
+        return new RestorableSubAgent(
+            state,
+            StorageDb.ReadText(reader, 9, "workspace_path", _databasePath, row),
+            (int)reader.GetInt64(10),
+            StorageDb.ReadText(reader, 11, "owning_session", _databasePath, row));
     }
 
     /// <summary>One child's state, upserted by session id: the spawn writes a row without an end, each run end rewrites it.</summary>

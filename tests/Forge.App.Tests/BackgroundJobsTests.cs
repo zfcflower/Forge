@@ -88,8 +88,8 @@ public sealed class BackgroundJobsTests : IDisposable
         Assert.EndsWith("</background-result>", receipt, StringComparison.Ordinal);
         var message = Assert.Single(endpoint.Messages);
         Assert.Equal(MessageKind.Synthetic, message.Kind);
-        Assert.Equal("background", message.Source);
-        Assert.Equal(BackgroundJobKinds.Shell, message.Description);
+        Assert.Equal("shell", message.Source);
+        Assert.Equal("echo hi", message.Description);
     }
 
     [Fact]
@@ -188,7 +188,38 @@ public sealed class BackgroundJobsTests : IDisposable
             Assert.Contains("<background-result kind=\"codemode\" id=\"codemode-1\" state=\"completed\">", receipt, StringComparison.Ordinal);
             Assert.Contains("script result", receipt, StringComparison.Ordinal);
             Assert.EndsWith("</background-result>", receipt, StringComparison.Ordinal);
+            var message = Assert.Single(endpoint.Messages);
+            Assert.Equal("codemode", message.Source);
+            Assert.Equal("Script", message.Description);
         }
+    }
+
+    [Fact]
+    public async Task A_subagent_job_result_is_delivered_to_the_child_session_that_started_it()
+    {
+        var delivered = new TaskCompletionSource<(string SessionId, ChatMessage Message)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var tracker = new BackgroundJobTracker(
+            null,
+            (sessionId, message) =>
+            {
+                delivered.TrySetResult((sessionId, message));
+                return ValueTask.CompletedTask;
+            },
+            store: null,
+            artifacts: null,
+            budget: OutputBudget.Default);
+        var sink = tracker.SinkFor("child-session", "root-session", "Worker-1");
+
+        await sink.StartAsync(
+            BackgroundJobKinds.Shell,
+            "echo child",
+            static _ => Task.FromResult(new BackgroundJobResult(false, "hi")));
+
+        var (sessionId, message) = await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Equal("child-session", sessionId);
+        Assert.Equal(MessageKind.Synthetic, message.Kind);
+        Assert.Equal(SyntheticSources.Shell, message.Source);
+        Assert.Equal("echo child", message.Description);
     }
 
     [Fact]
@@ -277,8 +308,8 @@ public sealed class BackgroundJobsTests : IDisposable
 
             var recovered = Assert.Single(root.History);
             Assert.Equal(MessageKind.Synthetic, recovered.Kind);
-            Assert.Equal("background", recovered.Source);
-            Assert.Equal("shell", recovered.Description);
+            Assert.Equal("shell", recovered.Source);
+            Assert.Equal("echo old", recovered.Description);
             var text = Assert.Single(recovered.Content.OfType<TextBlock>()).Text;
             Assert.StartsWith("<background-result kind=\"shell\" id=\"shell-9\" state=\"cancelled\" command=\"echo old\">", text, StringComparison.Ordinal);
             Assert.Contains("Command cancelled because the app restarted.", text, StringComparison.Ordinal);
@@ -294,11 +325,50 @@ public sealed class BackgroundJobsTests : IDisposable
             var root = await reopened.ResumeRootAsync(row.Id, directory, ct);
             var persisted = Assert.Single(root.History);
             Assert.Equal(MessageKind.Synthetic, persisted.Kind);
-            Assert.Equal("background", persisted.Source);
-            Assert.Equal("shell", persisted.Description);
+            Assert.Equal("shell", persisted.Source);
+            Assert.Equal("echo old", persisted.Description);
             var text = Assert.Single(persisted.Content.OfType<TextBlock>()).Text;
             Assert.Contains("<background-result kind=\"shell\" id=\"shell-9\" state=\"cancelled\" command=\"echo old\">", text, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task Resume_reports_a_child_sessions_stored_job_in_that_child_session_not_the_root()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var root = await store.CreateSessionAsync(directory, "root", ct);
+        var child = await store.CreateAsync(
+            new SessionCreate(directory, "Worker") { ParentSessionId = root.Id, AgentKind = "Worker" },
+            ct);
+        await ((IBackgroundJobStore)store).AddBackgroundJobAsync(
+            new BackgroundJobRecord("shell-2", child.Id, root.Id, "Worker-1", BackgroundJobKinds.Shell, "echo child", DateTimeOffset.UtcNow),
+            ct);
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = static _ => throw new InvalidOperationException("no model is asked here"),
+            Tools = [],
+            Layers = new PromptLayers(BuiltInPrompts.System, null, null),
+            Store = store,
+        });
+
+        var resumed = await host.ResumeRootAsync(root.Id, directory, ct);
+
+        Assert.Empty(resumed.History);
+        Assert.Empty(await ((IBackgroundJobStore)store).ListBackgroundJobsAsync(root.Id, ct));
+        var stored = new List<ChatMessage>();
+        await foreach (var row in store.ReadAsync(child.Id, 1, null, ct))
+        {
+            stored.Add(row.Message);
+        }
+
+        var receipt = Assert.Single(stored);
+        Assert.Equal(MessageKind.Synthetic, receipt.Kind);
+        Assert.Equal(SyntheticSources.Shell, receipt.Source);
+        Assert.Equal("echo child", receipt.Description);
+        var text = Assert.Single(receipt.Content.OfType<TextBlock>()).Text;
+        Assert.StartsWith("<background-result kind=\"shell\" id=\"shell-2\" state=\"cancelled\" command=\"echo child\">", text, StringComparison.Ordinal);
+        Assert.Contains("Command cancelled because the app restarted.", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -337,7 +407,8 @@ public sealed class BackgroundJobsTests : IDisposable
         Assert.True(delivered.TryDequeue(out var receipt));
         Assert.Empty(delivered);
         Assert.Equal(MessageKind.Synthetic, receipt.Kind);
-        Assert.Equal("background", receipt.Source);
+        Assert.Equal("shell", receipt.Source);
+        Assert.Equal("sleep two", receipt.Description);
         var text = string.Concat(receipt.Content.OfType<TextBlock>().Select(static block => block.Text));
         Assert.Contains($"<background-result kind=\"shell\" id=\"{second.Id}\" state=\"completed\" command=\"sleep two\">", text, StringComparison.Ordinal);
         Assert.DoesNotContain(first.Id, text, StringComparison.Ordinal);
@@ -661,8 +732,9 @@ public sealed class BackgroundJobsTests : IDisposable
             ChatMessage message,
             TokenUsage? usage,
             CancellationToken ct,
-            string? modelKey = null) =>
-            sessions.AppendAsync(sessionId, message, usage, ct, modelKey);
+            string? modelKey = null,
+            int injectedTokens = 0) =>
+            sessions.AppendAsync(sessionId, message, usage, ct, modelKey, injectedTokens);
 
         public IAsyncEnumerable<StoredMessage> ReadAsync(string sessionId, long fromSeq, long? toSeq, CancellationToken ct) =>
             sessions.ReadAsync(sessionId, fromSeq, toSeq, ct);

@@ -101,10 +101,43 @@ public sealed record AgentCompactionFailed(string AgentId, CompactionReason Reas
     public string? ErrorType { get; init; }
 
     public string? InputId { get; init; }
+
+    /// <summary>Tokens spent by the failed compaction attempts before they failed, when the provider reported any.</summary>
+    public TokenUsage? Usage { get; init; }
 }
 
 /// <summary>A compaction found in the Running state at startup or interruption: settled as interrupted, never hung.</summary>
 public sealed record AgentCompactionInterrupted(string AgentId, CompactionReason Reason, string? InputId = null) : AgentEvent(AgentId);
+
+/// <summary>
+/// The compacted conversation a host-level compaction hook sees before a compaction request is sent. The hook may return
+/// a supplied summary or native window (skipping the provider call), or null to let compaction call the provider.
+/// </summary>
+public sealed record CompactionHookRequest(
+    string SessionId,
+    string AgentId,
+    CompactionReason Reason,
+    ModelSettings Model,
+    int Budget,
+    int KeepTokens,
+    string SystemPrompt,
+    IReadOnlyList<ToolDefinition> Tools,
+    IReadOnlyList<ChatMessage> Messages,
+    string Prompt);
+
+/// <summary>A summary supplied by a <see cref="CompactionHookRequest"/> hook; <see cref="Usage"/> is billed when present.</summary>
+public sealed record CompactionHookResult(string Summary, string? NativeJson = null, TokenUsage? Usage = null);
+
+/// <summary>A non-overflow compaction failure a host-level retry policy may decide to retry.</summary>
+public sealed record CompactionRetryRequest(
+    string SessionId,
+    string AgentId,
+    CompactionReason Reason,
+    ModelSettings Model,
+    Exception Error);
+
+/// <summary>Whether to resend the same compaction request after <see cref="Delay"/>; a null decision lets the failure stand.</summary>
+public sealed record CompactionRetryDecision(bool Retry, TimeSpan Delay = default);
 
 /// <summary>A background tool job (shell or Code Mode script) started and now outlives its tool call.</summary>
 public sealed record AgentBackgroundJobStarted(string AgentId, string JobId, string Kind, string Description, string SessionId) : AgentEvent(AgentId);
@@ -130,7 +163,18 @@ public sealed record AgentSubAgentStarted(
     DateTimeOffset At,
     string? ProviderId = null,
     ThinkingEffort? Thinking = null,
-    bool FirstTurn = false) : AgentEvent(AgentId);
+    bool FirstTurn = false) : AgentEvent(AgentId)
+{
+    /// <summary>
+    /// The message the run starts from. A synthetic completion notice that resumes a child carries its kind, source and label so
+    /// the UI shows it as a notice instead of a user bubble; normal spawns leave the defaults.
+    /// </summary>
+    public MessageKind MessageKind { get; init; } = MessageKind.Standard;
+
+    public string? Source { get; init; }
+
+    public string? Description { get; init; }
+}
 /// <param name="StreamElapsed">How long the model spent streaming this turn's answers, first output increment to
 /// last, accumulated over every call the turn made (an instance-cumulative counter exactly like
 /// <paramref name="Usage"/>, so the turn's own share is the difference against the turn-start snapshot). Zero for a

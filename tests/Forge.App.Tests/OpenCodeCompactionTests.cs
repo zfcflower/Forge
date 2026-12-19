@@ -434,6 +434,7 @@ public sealed class OpenCodeCompactionTests : IDisposable
     [Theory]
     [InlineData(StopReason.ContentFilter, "Compaction summary was blocked by the provider")]
     [InlineData(StopReason.MaxTokens, "Compaction summary reached the output token limit")]
+    [InlineData(StopReason.Other, "The provider response ended with an unknown finish reason.")]
     public async Task Summary_stop_reasons_fail_compaction_with_their_own_message(StopReason stop, string expected)
     {
         Directory.CreateDirectory(directory);
@@ -454,6 +455,31 @@ public sealed class OpenCodeCompactionTests : IDisposable
         Assert.Equal(CompactionStatus.Failed, record.Status);
         Assert.Equal(expected, record.Error);
     }
+
+    [Fact]
+    public async Task Summary_request_preserves_the_compaction_models_thinking_effort()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "summary thinking", CancellationToken.None);
+        await store.AppendAsync(row.Id, ChatMessage.User("hello"), null, CancellationToken.None);
+        var provider = new ScriptedProvider(request => IsCompactionRequest(request)
+            ? new ScriptedResponse("## Objective\n- thinking summary", new TokenUsage(12, 3))
+            : new ScriptedResponse("unused"));
+        var policy = Policy(window: 200_000) with
+        {
+            SummaryModel = static _ => new ModelSettings("model", ThinkingEffort.High),
+        };
+        using var host = CreateHost(store, provider, policy);
+        var root = await host.ResumeRootAsync(row.Id, directory, CancellationToken.None);
+
+        Assert.NotNull(await host.CompactAsync(root, null, TestContext.Current.CancellationToken));
+
+        var request = Assert.Single(provider.Requests);
+        Assert.True(IsCompactionRequest(request));
+        Assert.Equal(ThinkingEffort.High, request.Model.Thinking);
+    }
+
     [Fact]
     public async Task Provider_content_filter_errors_are_reported_as_blocked_summaries()
     {
@@ -534,6 +560,11 @@ public sealed class OpenCodeCompactionTests : IDisposable
         await store.AppendAsync(row.Id, ChatMessage.User("look"), null, CancellationToken.None);
         await store.AppendAsync(
             row.Id,
+            new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("call-1", "probe", "{}")]),
+            null,
+            CancellationToken.None);
+        await store.AppendAsync(
+            row.Id,
             new ChatMessage(
                 MessageRole.Tool,
                 [new ToolResultBlock("call-1", [new TextBlock("tool text"), new ImageBlock("image/png", "AAAA")])]),
@@ -584,12 +615,11 @@ public sealed class OpenCodeCompactionTests : IDisposable
         Assert.Single(provider.Requests);
     }
     [Theory]
-    [InlineData("same", false)]
-    [InlineData("thinking", true)]
-    [InlineData("agent", true)]
-    public async Task Measured_prompt_anchor_requires_full_thinking_and_agent_key_while_due_stays_provider_scoped(
-        string change,
-        bool includesTail)
+    [InlineData("same")]
+    [InlineData("model")]
+    [InlineData("thinking")]
+    [InlineData("agent")]
+    public async Task A_measured_anchor_requires_the_full_model_thinking_and_agent_key_for_due(string change)
     {
         Directory.CreateDirectory(directory);
         await using var store = new SqliteSessionStore(directory);
@@ -609,6 +639,12 @@ public sealed class OpenCodeCompactionTests : IDisposable
 
         var nextDefinition = change switch
         {
+            "model" => new AgentDefinition(
+                "root",
+                "description",
+                "prompt",
+                new ModelSettings("other-model", ThinkingEffort.High),
+                []),
             "thinking" => new AgentDefinition(
                 "root",
                 "description",
@@ -631,12 +667,23 @@ public sealed class OpenCodeCompactionTests : IDisposable
 
         await Drain(host.RunAsync(root, "second question", TestContext.Current.CancellationToken));
 
-        // OpenCode's due check uses the provider-scoped measured anchor, so all three variants compact; only the sizing
-        // helper behind the summary request checks the full thinking/agent identity and drops the tail when it matches.
-        var summary = Assert.Single(provider.Requests, IsCompactionRequest);
-        var conversation = MessageTexts(summary.Messages.SkipLast(1));
-        Assert.Contains("first answer", conversation, StringComparison.Ordinal);
-        Assert.Equal(includesTail, conversation.Contains("second question", StringComparison.Ordinal));
+        // Only the identical model, thinking and agent identity carries the measured anchor into the due check; after
+        // any of them changes the prompt is reshaped and the estimate starts again without the old measurement.
+        if (change == "same")
+        {
+            var summary = Assert.Single(provider.Requests, IsCompactionRequest);
+            var conversation = MessageTexts(summary.Messages.SkipLast(1));
+            Assert.Contains("first answer", conversation, StringComparison.Ordinal);
+            Assert.DoesNotContain("second question", conversation, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.DoesNotContain(provider.Requests, IsCompactionRequest);
+            var main = Assert.Single(provider.Requests);
+            var conversation = MessageTexts(main.Messages);
+            Assert.Contains("first answer", conversation, StringComparison.Ordinal);
+            Assert.Contains("second question", conversation, StringComparison.Ordinal);
+        }
     }
 
     [Theory]
@@ -708,7 +755,7 @@ public sealed class OpenCodeCompactionTests : IDisposable
     }
 
     [Fact]
-    public async Task Model_switch_within_one_provider_still_uses_its_measured_prompt_for_due()
+    public async Task Model_switch_within_one_provider_ignores_the_previous_models_measured_anchor()
     {
         Directory.CreateDirectory(directory);
         await using var store = new SqliteSessionStore(directory);
@@ -728,9 +775,9 @@ public sealed class OpenCodeCompactionTests : IDisposable
 
         await Drain(host.RunAsync(root, "new question", TestContext.Current.CancellationToken));
 
-        Assert.Contains(provider.Requests, IsCompactionRequest);
-        var record = Assert.Single(await store.GetCompactionsAsync(row.Id, CancellationToken.None));
-        Assert.Equal(CompactionStatus.Completed, record.Status);
+        var request = Assert.Single(provider.Requests);
+        Assert.False(IsCompactionRequest(request));
+        Assert.Empty(await store.GetCompactionsAsync(row.Id, CancellationToken.None));
     }
 
     [Fact]
@@ -789,13 +836,50 @@ public sealed class OpenCodeCompactionTests : IDisposable
         using var host = CreateHost(store, provider, Policy(window: 200_000));
         var root = await host.ResumeRootAsync(row.Id, directory, CancellationToken.None);
         await Drain(host.RunAsync(root, "hello", TestContext.Current.CancellationToken));
+        var sink = new RecordingSink();
 
         await Assert.ThrowsAsync<CompactionFailedException>(
-            () => host.CompactAsync(root, null, TestContext.Current.CancellationToken));
+            () => host.CompactAsync(root, sink, TestContext.Current.CancellationToken));
 
         Assert.Equal(new TokenUsage(134, 22), root.Usage);
         var record = Assert.Single(await store.GetCompactionsAsync(row.Id, CancellationToken.None));
         Assert.Equal(CompactionStatus.Failed, record.Status);
+        // Both the first summary attempt and its nudge spent provider tokens; the failed row and event keep that spend.
+        var spent = new TokenUsage(34, 12);
+        Assert.Equal(spent, record.Usage);
+        var failed = Assert.Single(sink.Events.OfType<AgentCompactionFailed>());
+        Assert.Equal(spent, failed.Usage);
+    }
+
+    [Fact]
+    public async Task Native_manual_compaction_with_nothing_to_compact_fails_before_calling_the_provider()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "native empty", TestContext.Current.CancellationToken);
+        var provider = new CountingNativeProvider();
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+            Store = store,
+            Options = new AgentOptions
+            {
+                DefaultModel = new ModelSettings("model"),
+                NativeCompaction = static _ => true,
+                Compaction = new CompactionPolicy { Auto = true, Background = false, KeepTokens = 15_000 },
+            },
+        });
+        var root = await host.ResumeRootAsync(row.Id, directory, TestContext.Current.CancellationToken);
+
+        var result = await host.CompactAsync(root, null, TestContext.Current.CancellationToken);
+
+        Assert.Null(result);
+        Assert.Equal(0, provider.CompactCalls);
+        var record = Assert.Single(await store.GetCompactionsAsync(row.Id, TestContext.Current.CancellationToken));
+        Assert.Equal(CompactionStatus.Failed, record.Status);
+        Assert.Equal("compaction.unavailable", record.ErrorType);
     }
 
     [Fact]
@@ -924,8 +1008,10 @@ public sealed class OpenCodeCompactionTests : IDisposable
 
         await Drain(host.RunAsync(root, "first question", TestContext.Current.CancellationToken));
         await Drain(host.RunAsync(root, "second question", TestContext.Current.CancellationToken));
-        Assert.Equal(2, store.GetCompactionsCalls);
-        Assert.Equal(1, store.ReadCalls);
+        // Resuming the session already loaded the sanitized state and knows no running compaction row is stale, so turns
+        // read neither compaction rows nor messages again.
+        Assert.Equal(0, store.GetCompactionsCalls);
+        Assert.Equal(0, store.ReadCalls);
 
         store.FailReadsAfterUpdate = true;
         Assert.NotNull(await host.CompactAsync(root, null, TestContext.Current.CancellationToken));
@@ -1157,6 +1243,37 @@ public sealed class OpenCodeCompactionTests : IDisposable
 
         public void Emit(AgentEvent value) => Events.Add(value);
     }
+
+    private sealed class CountingNativeProvider : IChatProvider, INativeCompactionProvider
+    {
+        public int CompactCalls { get; private set; }
+
+        public string Id => "counting-native";
+
+        public bool SupportsNativeCompaction(bool trigger) => !trigger;
+
+        public Task<NativeCompactionResult> CompactNativelyAsync(
+            ChatRequest request,
+            bool trigger,
+            Action<ChatStreamEvent>? onEvent,
+            CancellationToken ct)
+        {
+            CompactCalls++;
+            throw new InvalidOperationException("The provider must not be called when nothing is compactable.");
+        }
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.Yield();
+            ct.ThrowIfCancellationRequested();
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock("unused")]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
+        }
+    }
     /// <summary>A clock whose timers fire only when the test advances it, so idle compaction is deterministic.</summary>
     private sealed class ManualTimeProvider : TimeProvider
     {
@@ -1333,8 +1450,14 @@ public sealed class OpenCodeCompactionTests : IDisposable
         public Task<IReadOnlyList<SessionInfo>> ListSessionsAsync(string? workspacePath, CancellationToken ct) =>
             inner.ListSessionsAsync(workspacePath, ct);
 
-        public Task<long> AppendAsync(string sessionId, ChatMessage message, TokenUsage? usage, CancellationToken ct, string? modelKey = null) =>
-            inner.AppendAsync(sessionId, message, usage, ct, modelKey);
+        public Task<long> AppendAsync(
+            string sessionId,
+            ChatMessage message,
+            TokenUsage? usage,
+            CancellationToken ct,
+            string? modelKey = null,
+            int injectedTokens = 0) =>
+            inner.AppendAsync(sessionId, message, usage, ct, modelKey, injectedTokens);
 
         public IAsyncEnumerable<StoredMessage> ReadAsync(string sessionId, long fromSeq, long? toSeq, CancellationToken ct)
         {
@@ -1359,6 +1482,9 @@ public sealed class OpenCodeCompactionTests : IDisposable
         public Task<long> AppendCompactionAsync(string sessionId, CompactionRecord record, CancellationToken ct) =>
             inner.AppendCompactionAsync(sessionId, record, ct);
 
+        public Task<long> MoveCompactionAsync(string sessionId, long fromSeq, CompactionRecord record, CancellationToken ct) =>
+            inner.MoveCompactionAsync(sessionId, fromSeq, record, ct);
+
         public async Task UpdateCompactionAsync(CompactionRecord record, CancellationToken ct)
         {
             await inner.UpdateCompactionAsync(record, ct);
@@ -1379,6 +1505,9 @@ public sealed class OpenCodeCompactionTests : IDisposable
 
             return inner.GetCompactionsAsync(sessionId, ct);
         }
+
+        public Task<CompactionRecord?> FindCompactionByInputIdAsync(string inputId, CancellationToken ct) =>
+            inner.FindCompactionByInputIdAsync(inputId, ct);
 
         public Task<IReadOnlyList<ToolCallCount>> ToolCallsAsync(string sessionId, CancellationToken ct) =>
             inner.ToolCallsAsync(sessionId, ct);

@@ -57,7 +57,9 @@ internal static class StartupScenarios
                     Run = async cancellationToken =>
                     {
                         var watch = Stopwatch.StartNew();
-                        var load = await TranscriptReplay.ReadAllAsync(store, null, sessionId, cancellationToken).ConfigureAwait(false);
+                        var load = await TranscriptReplay
+                            .ReadPageAsync(store, null, sessionId, long.MaxValue, SessionWorkspaceViewModel.HistoryPageMessages, cancellationToken)
+                            .ConfigureAwait(false);
                         var readMs = watch.Elapsed.TotalMilliseconds;
                         watch.Restart();
                         var (transcript, _) = TranscriptReplay.ReplayPage(load);

@@ -33,6 +33,7 @@ public sealed partial class SqliteSessionStore
     {
         ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(message);
+        StoragePaths.SafeSegment(record.SessionId, nameof(record));
         StoragePaths.SafeSegment(record.OwnerSessionId, nameof(record));
         StoragePaths.SafeSegment(record.Id, nameof(record));
         return await EnqueueAsync(new RecoverBackgroundJobOp(record, message, ct), ct).ConfigureAwait(false);
@@ -148,16 +149,19 @@ public sealed partial class SqliteSessionStore
                 }
             }
 
+            // The receipt belongs to the session that started the job, never the owning root: a child's background
+            // result wakes that child, not the conversation at the top of its tree.
+            var sessionId = record.SessionId;
             var at = DateTimeOffset.UtcNow;
-            var seq = await sequences.NextAsync(connection, transaction, record.OwnerSessionId).ConfigureAwait(false);
-            await InsertMessageAsync(connection, transaction, record.OwnerSessionId, seq, message, null, null, at)
+            var seq = await sequences.NextAsync(connection, transaction, sessionId).ConfigureAwait(false);
+            await InsertMessageAsync(connection, transaction, sessionId, seq, message, null, null, at)
                 .ConfigureAwait(false);
             await using var touch = connection.CreateCommand();
             touch.Transaction = transaction;
             touch.CommandText = "UPDATE sessions SET last_active_at = $at, last_active_ticks = $ticks WHERE id = $id";
             touch.Parameters.AddWithValue("$at", StorageDb.FormatTimestamp(at));
             touch.Parameters.AddWithValue("$ticks", StorageDb.TimestampTicks(at));
-            touch.Parameters.AddWithValue("$id", record.OwnerSessionId);
+            touch.Parameters.AddWithValue("$id", sessionId);
             await touch.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
             return seq;
         }

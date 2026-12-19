@@ -21,25 +21,6 @@ internal static class TranscriptReplay
         IReadOnlyList<TurnMetric> Metrics,
         IReadOnlyList<CompactionRecord> Compactions);
 
-    public static Task<Load> ReadAllAsync(
-        ISessionStore store,
-        ITurnMetricsStore? turnMetrics,
-        string sessionId,
-        CancellationToken ct) =>
-        Task.Run(async () =>
-        {
-            var messages = new List<StoredMessage>();
-            await foreach (var stored in store.ReadAsync(sessionId, 1, null, ct).ConfigureAwait(false))
-            {
-                messages.Add(stored);
-            }
-
-            return new Load(
-                new SessionPage(messages, 0, HasMore: false),
-                await ReadMetricsAsync(turnMetrics, sessionId, ct).ConfigureAwait(false),
-                await store.GetCompactionsAsync(sessionId, ct).ConfigureAwait(false));
-        }, ct);
-
     /// <summary>
     /// Reads one page backwards from the end of the session (<paramref name="beforeSeq"/> = long.MaxValue for the newest page,
     /// otherwise the oldest sequence already shown), off the UI thread, together with the session's metrics rows. The page
@@ -75,11 +56,9 @@ internal static class TranscriptReplay
                     .ConfigureAwait(false),
                 ct)
             .ConfigureAwait(false);
-        IReadOnlyList<CompactionRecord> compactions = page.Messages.Count == 0
-            ? []
-            : (await store.GetCompactionsAsync(sessionId, ct).ConfigureAwait(false))
-                .Where(compaction => compaction.Seq >= page.Messages[0].Seq && compaction.Seq < beforeSeq)
-                .ToArray();
+        var compactions = page.Messages.Count == 0
+            ? (IReadOnlyList<CompactionRecord>)[]
+            : await store.GetCompactionsAsync(sessionId, page.Messages[0].Seq, beforeSeq, ct).ConfigureAwait(false);
         return new Load(page, rows, compactions);
     }
 
@@ -218,6 +197,42 @@ internal static class TranscriptReplay
         IReadOnlyList<TurnMetric> metrics) =>
         Apply(transcript, messages, metrics, []);
 
+    /// <summary>
+    /// The last context size a stored history measured: the newest assistant message carrying usage, its
+    /// <c>InputTokens + OutputTokens</c>, unless a completed compaction came after it (the old reading no longer describes
+    /// the compacted context). Null when the history has no usable measurement yet.
+    /// </summary>
+    public static int? LastMeasuredContextTokens(
+        IReadOnlyList<StoredMessage> messages,
+        IReadOnlyList<CompactionRecord> compactions)
+    {
+        StoredMessage? anchor = null;
+        for (var index = messages.Count - 1; index >= 0; index--)
+        {
+            if (messages[index].Message.Role == MessageRole.Assistant && messages[index].Usage is { InputTokens: > 0 })
+            {
+                anchor = messages[index];
+                break;
+            }
+        }
+
+        if (anchor is null)
+        {
+            return null;
+        }
+
+        foreach (var compaction in compactions)
+        {
+            if (compaction.Status == CompactionStatus.Completed && compaction.Seq > anchor.Seq)
+            {
+                return null;
+            }
+        }
+
+        var usage = anchor.Usage!;
+        return (int)Math.Min(int.MaxValue, (long)usage.InputTokens + usage.OutputTokens);
+    }
+
     public static TokenUsage Apply(
         TranscriptViewModel transcript,
         IReadOnlyList<StoredMessage> messages,
@@ -269,6 +284,8 @@ internal static class TranscriptReplay
         var spanOpeners = new int[ends.Length];
         var rowAt = 0;
         var spanOpened = false;
+        var pendingNotice = false;
+        DateTimeOffset pendingNoticeAt = default;
         // The moment the previous stored message was written. A stored message carries one timestamp for reasoning and answer
         // together, so the reasoning step it opens cannot be told apart from its reply by the message alone: it begins where
         // the previous message ended. Used only when a turn has no stored steps (an older row, or a turn whose metrics never
@@ -298,7 +315,26 @@ internal static class TranscriptReplay
 
             var covered = rowAt < ends.Length ? ends[rowAt] : null;
             var strict = covered is not null && !spanGapped[rowAt];
+            if (pendingNotice)
+            {
+                if (stored.Message.Role is MessageRole.Assistant or MessageRole.Tool)
+                {
+                    transcript.BeginTurn(pendingNoticeAt, closePrevious: true);
+                    pendingNotice = false;
+                }
+                else if (stored.Message.Role == MessageRole.User)
+                {
+                    pendingNotice = false;
+                }
+            }
+
             var outcome = Apply(transcript, stored, covered, strict, ref spanOpened, previousAt);
+            if (outcome == ReplayMessage.NoticeOpened)
+            {
+                pendingNotice = true;
+                pendingNoticeAt = stored.At;
+            }
+
             if (outcome == ReplayMessage.Opened && covered is not null)
             {
                 spanOpeners[rowAt]++;
@@ -311,8 +347,8 @@ internal static class TranscriptReplay
 
             switch (stored.Message.Role)
             {
-                case MessageRole.User when outcome is ReplayMessage.Opened or ReplayMessage.Joined:
-                    turnOpen = true;
+                case MessageRole.User when outcome is ReplayMessage.Opened or ReplayMessage.Joined or ReplayMessage.NoticeOpened:
+                    turnOpen = outcome != ReplayMessage.NoticeOpened;
                     break;
                 case MessageRole.Assistant:
                     turnOpen = stored.Message.Content.OfType<ToolCallBlock>().Any();
@@ -432,7 +468,7 @@ internal static class TranscriptReplay
         }
         else if (record.Status == CompactionStatus.Failed)
         {
-            content.Fail(record.Error ?? string.Empty);
+            content.Fail(record.Error ?? string.Empty, record.Usage);
         }
 
         // A Running row stays in its live shape (title, no summary): it is not a failure yet and must not be hidden from
@@ -456,6 +492,9 @@ internal static class TranscriptReplay
         None,
         Joined,
         Opened,
+
+        /// <summary>A standalone synthetic notice that opens no turn card; a later assistant or tool message opens one.</summary>
+        NoticeOpened,
     }
 
     /// <summary>
@@ -486,6 +525,29 @@ internal static class TranscriptReplay
         switch (message.Role)
         {
             case MessageRole.User:
+                if (message.Kind == MessageKind.Synthetic && SyntheticNotice.TryCreate(message) is { } synthetic)
+                {
+                    if (strict && spanOpened && transcript.Current is not null)
+                    {
+                        transcript.Current.AddSyntheticNotice(synthetic);
+                        return ReplayMessage.Joined;
+                    }
+
+                    if (covered is not null)
+                    {
+                        spanOpened = true;
+                        transcript.AddSyntheticNotice(synthetic);
+                        transcript.BeginTurn(at, closePrevious: true);
+                        return ReplayMessage.Opened;
+                    }
+
+                    // Outside any turn metrics span the notice stands alone: opening a card here would leave an empty
+                    // meta-only turn behind when the synthetic message is the page's last stored row.
+                    transcript.AddSyntheticNotice(synthetic);
+                    transcript.CloseCurrentForNotice(at);
+                    return ReplayMessage.NoticeOpened;
+                }
+
                 if (message.Kind == MessageKind.Shell)
                 {
                     transcript.AddNotice(SessionStrings.SessionShellFinishedText(

@@ -109,23 +109,78 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
     public bool SupportsNativeCompaction(bool trigger) =>
         _inner is INativeCompactionProvider provider && provider.SupportsNativeCompaction(trigger);
 
-    public async Task<NativeCompactionResult> CompactNativelyAsync(ChatRequest request, bool trigger, CancellationToken ct)
+    public async Task<NativeCompactionResult> CompactNativelyAsync(
+        ChatRequest request,
+        bool trigger,
+        Action<ChatStreamEvent>? onEvent,
+        CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(request);
         if (_inner is not INativeCompactionProvider provider)
         {
             throw new ProviderException($"{Id}: native compaction is not supported.", retryable: false);
         }
 
+        var estimated = 0;
         var slept = TimeSpan.Zero;
         for (var attempt = 1; ; attempt++)
         {
             ct.ThrowIfCancellationRequested();
+            var charged = 0;
+            if (_rateLimiter is { } limiter)
+            {
+                var waited = TimeSpan.Zero;
+                var reported = false;
+                while (true)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var decision = limiter.Acquire(_inner.Id, estimated, out var retryAfter, out charged);
+                    if (decision == RateLimitDecision.Estimate)
+                    {
+                        estimated = EstimateTokens(request);
+                        if (estimated > 0)
+                        {
+                            continue;
+                        }
+
+                        break;
+                    }
+
+                    if (decision != RateLimitDecision.Wait)
+                    {
+                        break;
+                    }
+
+                    var need = retryAfter > TimeSpan.Zero ? retryAfter : TimeSpan.FromMilliseconds(1);
+                    if (need > _maxRetryAfter || waited + need > _maxRetryAfter)
+                    {
+                        throw BudgetExhausted(need);
+                    }
+
+                    if (!reported && need >= MinReportedBudgetWait)
+                    {
+                        reported = true;
+                        onEvent?.Invoke(new BudgetWait(need));
+                    }
+
+                    await _delay(need, ct).ConfigureAwait(false);
+                    waited += need;
+                }
+            }
+
             try
             {
-                return await provider.CompactNativelyAsync(request, trigger, ct).ConfigureAwait(false);
+                var result = await provider.CompactNativelyAsync(request, trigger, onEvent, ct).ConfigureAwait(false);
+                Settle(charged, result.Usage, null);
+                return result;
             }
             catch (Exception failure) when (failure is not OutOfMemoryException)
             {
+                if (failure is ProviderException { RateLimit: { } reading })
+                {
+                    _rateLimiter?.Observe(_inner.Id, reading, _time.GetUtcNow());
+                }
+
                 var attempts = Attempts(failure);
                 if (attempt >= attempts || !IsRetryable(failure, ct) || IsQuota(failure))
                 {
@@ -137,6 +192,7 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
                     throw;
                 }
 
+                onEvent?.Invoke(new RetryWait(delay, attempt + 1, attempts, ReasonOf(failure)));
                 await _delay(delay, ct).ConfigureAwait(false);
                 slept += delay;
             }

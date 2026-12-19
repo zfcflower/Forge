@@ -4,6 +4,7 @@ using Forge.App.Agents;
 using Forge.App.Composition;
 using Forge.App.Preferences;
 using Forge.App.Logging;
+using Forge.Core.Agents;
 using Forge.Core.Storage;
 using ZLogger;
 
@@ -41,6 +42,23 @@ internal interface ISessionInstrumentSources
         var input = metadata.InputLimit is > 0 ? metadata.InputLimit : null;
         var context = metadata.ContextWindow is > 0 ? metadata.ContextWindow : null;
         return input is { } limit && context is { } window ? Math.Min(limit, window) : input ?? context;
+    }
+
+    /// <summary>
+    /// The compaction ceiling the gauge fills against: the input window less the configured reserve (or the default
+    /// reserve when no buffer is set). Null when the window is unknown. The app source forwards the composition's
+    /// compaction buffer so the readout and the compactor always name the same ceiling.
+    /// </summary>
+    int? CompactionCeiling(string modelId, string? providerId = null)
+    {
+        var window = CompactionWindow(modelId, providerId);
+        if (window is not > 0)
+        {
+            return null;
+        }
+
+        var ceiling = CompactionPolicy.Ceiling(window, null);
+        return double.IsFinite(ceiling) ? (int)Math.Floor(ceiling) : null;
     }
 
     /// <summary>
@@ -306,6 +324,20 @@ internal sealed class SessionInstrumentSources : ISessionInstrumentSources
 
     public int? CompactionWindow(string modelId, string? providerId = null) =>
         composition.Providers.Catalog.CompactionWindow(modelId, providerId);
+
+    public int? CompactionCeiling(string modelId, string? providerId = null)
+    {
+        var window = CompactionWindow(modelId, providerId);
+        if (window is not > 0)
+        {
+            return null;
+        }
+
+        var settings = composition.CompactionSettings;
+        settings?.Refresh();
+        var ceiling = CompactionPolicy.Ceiling(window, settings?.Current.Buffer);
+        return double.IsFinite(ceiling) ? (int)Math.Floor(ceiling) : null;
+    }
 
     public void OpenInVsCode(string path)
     {

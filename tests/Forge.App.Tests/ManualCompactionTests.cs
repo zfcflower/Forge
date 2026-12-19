@@ -96,6 +96,117 @@ public sealed class ManualCompactionTests : IDisposable
     }
 
     [Fact]
+    public async Task Admission_during_a_blocked_tool_call_checkpoints_the_tool_result_before_the_boundary_and_reloads()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "blocked tool", ct);
+        var tool = new BlockingTool();
+        var provider = new BoundaryProvider();
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [tool],
+            Layers = new PromptLayers(BuiltInPrompts.System, null, null),
+            Store = store,
+            Options = new AgentOptions
+            {
+                DefaultModel = new ModelSettings("model"),
+                Compaction = new CompactionPolicy { Auto = true, Background = false, KeepTokens = 15_000 },
+            },
+        });
+        var root = await host.ResumeRootAsync(row.Id, directory, ct);
+        var sink = new RecordingSink();
+        var turn = Task.Run(async () =>
+        {
+            await foreach (var _ in host.RunAsync(root, "go", ct).ConfigureAwait(false))
+            {
+            }
+        }, CancellationToken.None);
+        await tool.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        var admitted = await host.RequestCompactionAsync(root, sink, "msg_after_tool", "steer", ct);
+        tool.Release();
+        await turn.WaitAsync(TimeSpan.FromSeconds(20), ct);
+        var outcome = await admitted.Completion.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal(CompactionStatus.Completed, outcome.Status);
+
+        var stored = new List<StoredMessage>();
+        await foreach (var message in store.ReadAsync(row.Id, 1, null, ct))
+        {
+            stored.Add(message);
+        }
+
+        var toolSeq = Assert.Single(stored, static message => message.Message.Role == MessageRole.Tool).Seq;
+        var record = Assert.Single(await store.GetCompactionsAsync(row.Id, ct));
+        Assert.True(record.Seq > toolSeq, $"checkpoint seq {record.Seq} must follow the summarized tool result {toolSeq}");
+        var summary = Assert.Single(provider.Requests, IsCompactionRequest);
+        var toolResult = Assert.Single(summary.Messages.SkipLast(1).SelectMany(static message => message.Content).OfType<ToolResultBlock>());
+        Assert.Equal("call-1", toolResult.CallId);
+        Assert.Equal("tool done", string.Concat(toolResult.Blocks.OfType<TextBlock>().Select(static block => block.Text)));
+
+        Assert.Equal(2, root.History.Count);
+        Assert.Contains("<conversation-checkpoint>", MessageText(root.History[0]), StringComparison.Ordinal);
+        Assert.DoesNotContain("tool done", MessageText(root.History[0]), StringComparison.Ordinal);
+        Assert.Equal("done", MessageText(root.History[1]));
+        Assert.DoesNotContain(root.History, static message => message.Role == MessageRole.Tool);
+
+        using var reloadedHost = CreateHost(store, new ScriptedProvider());
+        var reloaded = await reloadedHost.ResumeRootAsync(row.Id, directory, ct);
+        Assert.Equal(2, reloaded.History.Count);
+        Assert.Equal(MessageText(root.History[0]), MessageText(reloaded.History[0]));
+        Assert.Equal("done", MessageText(reloaded.History[1]));
+    }
+
+    [Fact]
+    public async Task Idle_manual_compaction_keeps_a_message_appended_while_the_summary_is_generated()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "concurrent append", ct);
+        await store.AppendAsync(row.Id, ChatMessage.User("old question"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("old answer"), null, ct);
+        var provider = new BlockingCompactionProvider();
+        using var host = CreateHost(store, provider);
+        var root = await host.ResumeRootAsync(row.Id, directory, ct);
+        var sink = new RecordingSink();
+
+        var compacting = host.CompactAsync(root, sink, ct);
+        try
+        {
+            await provider.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            await host.AppendSessionMessageAsync(row.Id, ChatMessage.User("late report"), ct);
+        }
+        finally
+        {
+            provider.Release.TrySetResult();
+        }
+
+        var result = await compacting.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.NotNull(result);
+        var record = Assert.Single(await store.GetCompactionsAsync(row.Id, ct));
+        Assert.Equal(CompactionStatus.Completed, record.Status);
+        var messages = new List<StoredMessage>();
+        await foreach (var message in store.ReadAsync(row.Id, 1, null, ct))
+        {
+            messages.Add(message);
+        }
+
+        var late = Assert.Single(messages, static message => MessageText(message.Message) == "late report");
+        Assert.True(late.Seq > record.Seq, $"late message seq {late.Seq} must stay after checkpoint {record.Seq}");
+        Assert.Equal(2, root.History.Count);
+        Assert.Contains("## Objective\n- late summary", MessageText(root.History[0]), StringComparison.Ordinal);
+        Assert.DoesNotContain("late report", MessageText(root.History[0]), StringComparison.Ordinal);
+        Assert.Equal("late report", MessageText(root.History[1]));
+        Assert.Equal("## Objective\n- late summary", Assert.Single(sink.Events.OfType<AgentCompactionEnded>()).Text);
+
+        using var reloadedHost = CreateHost(store, new ScriptedProvider());
+        var reloaded = await reloadedHost.ResumeRootAsync(row.Id, directory, ct);
+        Assert.Equal(2, reloaded.History.Count);
+        Assert.Equal(MessageText(root.History[0]), MessageText(reloaded.History[0]));
+        Assert.Equal("late report", MessageText(reloaded.History[1]));
+    }
+
+    [Fact]
     public async Task Cancelling_a_pending_manual_compaction_during_a_turn_never_runs_it_and_settles_it_interrupted()
     {
         Directory.CreateDirectory(directory);
@@ -337,6 +448,7 @@ public sealed class ManualCompactionTests : IDisposable
     {
         private readonly Lock gate = new();
         private readonly List<string> kinds = [];
+        private readonly List<ChatRequest> requests = [];
         private int mainCalls;
 
         public string Id => "boundary";
@@ -352,10 +464,26 @@ public sealed class ManualCompactionTests : IDisposable
             }
         }
 
+        public IReadOnlyList<ChatRequest> Requests
+        {
+            get
+            {
+                lock (gate)
+                {
+                    return [.. requests];
+                }
+            }
+        }
+
         public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
             ChatRequest request,
             [EnumeratorCancellation] CancellationToken ct)
         {
+            lock (gate)
+            {
+                requests.Add(request);
+            }
+
             var compaction = IsCompactionRequest(request);
             string kind;
             ChatMessage message;
@@ -411,6 +539,9 @@ public sealed class ManualCompactionTests : IDisposable
                 StopReason.EndTurn);
         }
     }
+
+    private static string MessageText(ChatMessage message) =>
+        string.Concat(message.Content.OfType<TextBlock>().Select(static block => block.Text));
 
     private static bool IsCompactionRequest(ChatRequest request)
     {

@@ -34,7 +34,14 @@ internal sealed partial class SessionWorkspaceViewModel
     /// <para><paramref name="stop"/> is the delivery's own stop token (the root's stop): it has to reach the turn, otherwise the
     /// initiator reads "已停止" while the target keeps working through the answer.</para>
     /// </summary>
-    internal async Task<SessionTurnOutcome?> RunDeliveredTurnAsync(string message, string fromName, CancellationToken stop = default)
+    internal Task<SessionTurnOutcome?> RunDeliveredTurnAsync(string message, string fromName, CancellationToken stop = default) =>
+        RunDeliveredTurnAsync(message, fromName, null, stop);
+
+    internal async Task<SessionTurnOutcome?> RunDeliveredTurnAsync(
+        string message,
+        string fromName,
+        string? fromSessionId,
+        CancellationToken stop = default)
     {
         if (disposed || isReadOnlyView || runtime is null || IsRunning || !IsAutomationIdle)
         {
@@ -46,6 +53,7 @@ internal sealed partial class SessionWorkspaceViewModel
                 message,
                 AgentSessionStrings.AgentSessionDeliveryFromText(fromName),
                 agent: null,
+                fromSessionId is { Length: > 0 } ? SessionReplies.OriginNote(fromSessionId) : null,
                 stop)
             .ConfigureAwait(true);
         var card = Transcript.Current;

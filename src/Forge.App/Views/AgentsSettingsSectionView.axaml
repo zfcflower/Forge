@@ -30,9 +30,20 @@
       <Setter Property="Background" Value="{DynamicResource IconButtonPressedBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
     </Style>
+    <!-- The compaction summary model card shares the grouped card's surface but deliberately does not wear the
+         `group-card` class: the built-in agent cards are counted as one grid by the settings page tests. -->
+    <Style Selector="Border.compaction-model-card">
+      <Setter Property="Background" Value="{DynamicResource GroupCardBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="ClipToBounds" Value="True" />
+    </Style>
   </UserControl.Styles>
-  <!-- The merged `agents` page: sub-agent cap, the review settings, then the conversation (chat) display settings. Every
-       value is a live preference; each block carries a caption saying what the setting changes. -->
+  <!-- The merged `agents` page: sub-agent cap, built-in agent defaults, compaction settings, the review settings, then
+       the conversation (chat) display settings. Every value is a live preference; each block carries a caption saying
+       what the setting changes. -->
   <StackPanel Spacing="6">
 
     <TextBlock Classes="h2" Text="{Binding [agents.groupAgents], Source={x:Static loc:Loc.Instance}}" />
@@ -101,6 +112,138 @@
                Foreground="{DynamicResource StatusErrorBrush}"
                Text="{Binding Defaults.Problem}"
                AutomationProperties.AutomationId="agents-defaults-problem" />
+
+    <!-- Compaction settings: the OpenCode-shaped `compaction` section and its experimental flags. Text fields commit on
+         focus loss and Enter; switches persist immediately. -->
+    <TextBlock Classes="h2" Margin="0,18,0,0" Text="{Binding [compaction.settings.title], Source={x:Static loc:Loc.Instance}}" />
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [compaction.settings.intro], Source={x:Static loc:Loc.Instance}}" />
+
+    <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [compaction.settings.auto], Source={x:Static loc:Loc.Instance}}" />
+      <CheckBox Grid.Column="1"
+                IsChecked="{Binding Defaults.CompactionAuto, Mode=TwoWay}"
+                AutomationProperties.AutomationId="compaction-auto"
+                AutomationProperties.Name="{Binding [compaction.settings.auto], Source={x:Static loc:Loc.Instance}}" />
+    </Grid>
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [compaction.settings.autoHint], Source={x:Static loc:Loc.Instance}}" />
+
+    <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [compaction.settings.background], Source={x:Static loc:Loc.Instance}}" />
+      <CheckBox Grid.Column="1"
+                IsChecked="{Binding Defaults.CompactionBackground, Mode=TwoWay}"
+                AutomationProperties.AutomationId="compaction-background"
+                AutomationProperties.Name="{Binding [compaction.settings.background], Source={x:Static loc:Loc.Instance}}" />
+    </Grid>
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [compaction.settings.backgroundHint], Source={x:Static loc:Loc.Instance}}" />
+
+    <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [compaction.settings.keepTokens], Source={x:Static loc:Loc.Instance}}" />
+      <TextBox Grid.Column="1"
+               Width="120"
+               HorizontalAlignment="Left"
+               Text="{Binding Defaults.CompactionKeepTokensText, Mode=TwoWay}"
+               LostFocus="OnCompactionKeepTokensCommit"
+               KeyDown="OnCompactionKeepTokensKeyDown"
+               AutomationProperties.AutomationId="compaction-keep-tokens"
+               AutomationProperties.Name="{Binding [compaction.settings.keepTokens], Source={x:Static loc:Loc.Instance}}" />
+    </Grid>
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [compaction.settings.keepTokensHint], Source={x:Static loc:Loc.Instance}}" />
+
+    <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [compaction.settings.buffer], Source={x:Static loc:Loc.Instance}}" />
+      <TextBox Grid.Column="1"
+               Width="120"
+               HorizontalAlignment="Left"
+               Text="{Binding Defaults.CompactionBufferText, Mode=TwoWay}"
+               LostFocus="OnCompactionBufferCommit"
+               KeyDown="OnCompactionBufferKeyDown"
+               AutomationProperties.AutomationId="compaction-buffer"
+               AutomationProperties.Name="{Binding [compaction.settings.buffer], Source={x:Static loc:Loc.Instance}}" />
+    </Grid>
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [compaction.settings.bufferHint], Source={x:Static loc:Loc.Instance}}" />
+
+    <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [compaction.settings.idleCompaction], Source={x:Static loc:Loc.Instance}}" />
+      <CheckBox Grid.Column="1"
+                IsChecked="{Binding Defaults.CompactionIdleCompaction, Mode=TwoWay}"
+                AutomationProperties.AutomationId="compaction-idle"
+                AutomationProperties.Name="{Binding [compaction.settings.idleCompaction], Source={x:Static loc:Loc.Instance}}" />
+    </Grid>
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [compaction.settings.idleCompactionHint], Source={x:Static loc:Loc.Instance}}" />
+
+    <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [compaction.settings.compactionJobs], Source={x:Static loc:Loc.Instance}}" />
+      <CheckBox Grid.Column="1"
+                IsChecked="{Binding Defaults.CompactionJobs, Mode=TwoWay}"
+                AutomationProperties.AutomationId="compaction-jobs"
+                AutomationProperties.Name="{Binding [compaction.settings.compactionJobs], Source={x:Static loc:Loc.Instance}}" />
+    </Grid>
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [compaction.settings.compactionJobsHint], Source={x:Static loc:Loc.Instance}}" />
+
+    <TextBlock Classes="caption"
+               IsVisible="{Binding Defaults.HasCompactionProblem}"
+               TextWrapping="Wrap"
+               Foreground="{DynamicResource StatusErrorBrush}"
+               Text="{Binding Defaults.CompactionProblem}"
+               AutomationProperties.AutomationId="compaction-problem" />
+
+    <Grid ColumnDefinitions="200,*" Margin="0,9,0,3">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [compaction.settings.summaryModel], Source={x:Static loc:Loc.Instance}}" />
+      <StackPanel Grid.Column="1" Spacing="3">
+        <Border Classes="compaction-model-card" HorizontalAlignment="Left" MinWidth="260" MaxWidth="360">
+          <Border Classes="group-row">
+            <StackPanel Spacing="8">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                <TextBlock Classes="group-row-title"
+                           Text="{Binding Defaults.CompactionModelRow.Name}"
+                           VerticalAlignment="Center" />
+                <Button Grid.Column="1"
+                        Classes="agent-clear"
+                        IsVisible="{Binding Defaults.CompactionModelRow.IsSet}"
+                        Command="{Binding Defaults.CompactionModelRow.ClearCommand}"
+                        ToolTip.Tip="{Binding [providers.agents.clear], Source={x:Static loc:Loc.Instance}}"
+                        AutomationProperties.AutomationId="agent-clear-compaction"
+                        AutomationProperties.Name="{Binding [providers.agents.clear], Source={x:Static loc:Loc.Instance}}">
+                  <wc:FluentIcon Data="{StaticResource IconClose}" Width="10" Height="10" />
+                </Button>
+              </Grid>
+              <views:ModelPickerView DataContext="{Binding Defaults.CompactionModelRow.Picker}" />
+            </StackPanel>
+          </Border>
+        </Border>
+        <TextBlock Classes="caption"
+                   TextWrapping="Wrap"
+                   Text="{Binding [compaction.settings.summaryModelHint], Source={x:Static loc:Loc.Instance}}" />
+      </StackPanel>
+    </Grid>
 
     <TextBlock Classes="h2" Margin="0,18,0,0" Text="{Binding [agents.groupReview], Source={x:Static loc:Loc.Instance}}" />
     <TextBlock Classes="caption"

@@ -52,7 +52,8 @@ internal static class RuntimeSettingsComposition
             composition.AgentDefaultsStore,
             composition.PromptTemplates,
             static action => Avalonia.Threading.Dispatcher.UIThread.Post(action),
-            preferences);
+            preferences,
+            compactionSettings: composition.CompactionSettings);
 
         SectionViewTemplate.Register<AgentsSettingsSectionViewModel>(static () => new AgentsSettingsSectionView());
         settings.Add(new SettingsSection(

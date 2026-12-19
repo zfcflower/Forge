@@ -851,7 +851,8 @@ public sealed class SessionMessenger : IDisposable
                 report.Kind,
                 report.Status,
                 report.Reason,
-                line);
+                line,
+                running: report.Running);
         }
         catch (ArgumentException)
         {
@@ -864,7 +865,8 @@ public sealed class SessionMessenger : IDisposable
                 report.Status,
                 report.Reason,
                 artifactId is { Length: > 0 } ? line : SessionReplies.Cut(line),
-                artifactId);
+                artifactId,
+                running: report.Running);
         }
     }
 
@@ -948,7 +950,7 @@ public sealed class SessionMessenger : IDisposable
 
         if (await TryDeliverReceiptAsync(
                 delivery.InitiatorSessionId,
-                ChatMessage.Synthetic(receipt, description: "session-reply", source: "session"),
+                ChatMessage.Synthetic(receipt, description: delivery.TargetName, source: SyntheticSources.Session),
                 delivery.TargetSessionId).ConfigureAwait(false))
         {
             return;
@@ -958,7 +960,7 @@ public sealed class SessionMessenger : IDisposable
         {
             await keepReceipt(
                     delivery.InitiatorSessionId,
-                    ChatMessage.Synthetic(receipt, description: "session-reply", source: "session"),
+                    ChatMessage.Synthetic(receipt, description: delivery.TargetName, source: SyntheticSources.Session),
                     CancellationToken.None)
                 .ConfigureAwait(false);
         }

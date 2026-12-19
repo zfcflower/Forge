@@ -23,7 +23,11 @@ public sealed record AgentInterjected(
     IReadOnlyList<ContentBlock> Attachments,
     MessageKind Kind,
     string? Source)
-    : AgentEvent(AgentId);
+    : AgentEvent(AgentId)
+{
+    /// <summary>The synthetic message's short label, when it carries one.</summary>
+    public string? Description { get; init; }
+}
 
 internal sealed class ChannelEventSink(ChannelWriter<AgentEvent> writer) : IAgentEventSink
 {
