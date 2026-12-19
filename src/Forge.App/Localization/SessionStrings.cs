@@ -174,4 +174,28 @@ internal static partial class SessionStrings
     public static LocText SubAgentFollowUpNote(int pending) =>
         SubagentFollowUpNoteText(TextFormat.Number(pending));
 
+    /// <summary>The heading of one synthetic receipt notice: <c>↳ Shell 完成</c>, <c>! Worker 运行中</c>.</summary>
+    public static LocText SyntheticHeading(string mark, LocText actor, LocText status) =>
+        SessionSyntheticHeadingText(mark, actor, status);
+
+    public static LocText SyntheticShellActor() => SessionSyntheticActorShellText();
+
+    public static LocText SyntheticScriptActor() => SessionSyntheticActorScriptText();
+
+    public static LocText SyntheticSubagentActor() => SessionSyntheticActorSubagentText();
+
+    public static LocText SyntheticNoticeActor() => SessionSyntheticActorNoticeText();
+
+    public static LocText SyntheticStatusCompleted() => SessionSyntheticStatusCompletedText();
+
+    public static LocText SyntheticStatusFailed() => SessionSyntheticStatusFailedText();
+
+    public static LocText SyntheticStatusCancelled() => SessionSyntheticStatusCancelledText();
+
+    public static LocText SyntheticStatusRunning() => SessionSyntheticStatusRunningText();
+
+    /// <summary><c>↳ 会话回复 #7 · 来自 Agent会话</c>: the heading of one session-to-session reply receipt.</summary>
+    public static LocText SyntheticSessionReply(string mark, string dispatch, string from) =>
+        SessionSyntheticSessionReplyText(mark, dispatch, LocText.Literal(from));
+
 }

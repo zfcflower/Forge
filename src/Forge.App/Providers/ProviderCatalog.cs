@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.Core.Providers;
@@ -309,6 +311,31 @@ internal sealed class ConnectedProvider
 
         var stored = secrets.Get(Definition.SecretReference);
         return string.IsNullOrWhiteSpace(stored) ? null : stored;
+    }
+
+    /// <summary>
+    /// An opaque identity of the configured credential material, used to scope provider-native compaction windows to the
+    /// account that produced them. Null while no credential material is available.
+    /// </summary>
+    public string? CredentialFingerprint()
+    {
+        var material = Definition.CredentialKind switch
+        {
+            ProviderCredentialKind.ApiKey => ResolveApiKey(),
+            ProviderCredentialKind.GitHubCopilot => secrets.Get(ProviderCredentials.CopilotUserTokenReference(Id)),
+            ProviderCredentialKind.KimiCode => secrets.Get(ProviderCredentials.KimiTokenReference(Id)),
+            ProviderCredentialKind.XAiSubscription => secrets.Get(ProviderCredentials.XAiTokenReference(Id)),
+            ProviderCredentialKind.MetaSubscription => secrets.Get(ProviderCredentials.MetaTokenReference(Id)),
+            ProviderCredentialKind.ChatGptSubscription => secrets.Get(ProviderCredentials.ChatGptTokenReference(Id)),
+            _ => null,
+        };
+        if (string.IsNullOrEmpty(material))
+        {
+            return null;
+        }
+
+        var bytes = Encoding.UTF8.GetBytes(string.Concat(Definition.CredentialKind, "\0", material));
+        return Convert.ToHexString(SHA256.HashData(bytes));
     }
 
     /// <summary>True when the key comes from the environment, which is what the row's summary says.</summary>
@@ -813,6 +840,13 @@ internal sealed class ProviderCatalog
     {
         var metadata = RawMetadataFor(modelId, providerId);
         return metadata.ContextWindow is > 0 ? metadata.ContextWindow : null;
+    }
+
+    /// <summary>The opaque credential identity serving a model, for scoping provider-native compaction windows.</summary>
+    public string? CredentialFingerprint(ModelSettings model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        return Find(model.ProviderId)?.CredentialFingerprint();
     }
 
     /// <summary>

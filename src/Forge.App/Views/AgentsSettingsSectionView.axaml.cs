@@ -27,4 +27,26 @@ internal sealed partial class AgentsSettingsSectionView : UserControl
             _ = Model?.Defaults.CommitDefaultContextWindowAsync();
         }
     }
+
+    /// <summary>The compaction keep-token count and buffer commit on focus loss (and on Enter) like the context window.</summary>
+    private void OnCompactionKeepTokensCommit(object? sender, RoutedEventArgs e) => CommitCompaction();
+
+    private void OnCompactionKeepTokensKeyDown(object? sender, KeyEventArgs e) => CommitCompactionOnEnter(e);
+
+    private void OnCompactionBufferCommit(object? sender, RoutedEventArgs e) => CommitCompaction();
+
+    private void OnCompactionBufferKeyDown(object? sender, KeyEventArgs e) => CommitCompactionOnEnter(e);
+
+    private void CommitCompactionOnEnter(KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        CommitCompaction();
+    }
+
+    private void CommitCompaction() => _ = Model?.Defaults.CommitCompactionAsync();
 }

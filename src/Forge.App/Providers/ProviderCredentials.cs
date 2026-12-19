@@ -1067,9 +1067,13 @@ internal sealed class CredentialedChatProvider : IChatProvider, INativeCompactio
 
     public string Id => providerId;
 
-    public bool SupportsNativeCompaction(bool trigger) => !trigger && supportsNativeCompaction;
+    public bool SupportsNativeCompaction(bool trigger) => supportsNativeCompaction;
 
-    public async Task<NativeCompactionResult> CompactNativelyAsync(ChatRequest request, bool trigger, CancellationToken ct)
+    public async Task<NativeCompactionResult> CompactNativelyAsync(
+        ChatRequest request,
+        bool trigger,
+        Action<ChatStreamEvent>? onEvent,
+        CancellationToken ct)
     {
         if (!SupportsNativeCompaction(trigger))
         {
@@ -1084,7 +1088,7 @@ internal sealed class CredentialedChatProvider : IChatProvider, INativeCompactio
 
         try
         {
-            return await native.CompactNativelyAsync(request, trigger, ct).ConfigureAwait(false);
+            return await native.CompactNativelyAsync(request, trigger, onEvent, ct).ConfigureAwait(false);
         }
         catch (ProviderException exception) when (IsAuthFailure(exception))
         {
@@ -1095,7 +1099,7 @@ internal sealed class CredentialedChatProvider : IChatProvider, INativeCompactio
                 throw new ProviderException($"{providerId}: native compaction is not supported.", retryable: false);
             }
 
-            return await retry.CompactNativelyAsync(request, trigger, ct).ConfigureAwait(false);
+            return await retry.CompactNativelyAsync(request, trigger, onEvent, ct).ConfigureAwait(false);
         }
     }
 

@@ -146,7 +146,8 @@ public sealed class SpawnAgentTool : ITool
 
             kind = kindElement.GetString()!;
             task = taskElement.GetString()!;
-            resumeId = JsonArguments.OptionalText(root, "resumeId");
+            // Trimmed like the other optional strings: an id copied with whitespace around it still names its child.
+            resumeId = JsonArguments.OptionalText(root, "resumeId")?.Trim();
             if (root.TryGetProperty("fresh", out var freshElement) && freshElement.ValueKind != JsonValueKind.Null)
             {
                 if (freshElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))

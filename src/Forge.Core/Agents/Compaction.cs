@@ -23,11 +23,17 @@ internal sealed class SessionCompactionState
         }
     }
 
-    public void Add(long seq, ChatMessage message, TokenUsage? usage, DateTimeOffset at, string? modelKey)
+    public void Add(
+        long seq,
+        ChatMessage message,
+        TokenUsage? usage,
+        DateTimeOffset at,
+        string? modelKey,
+        int injectedTokens = 0)
     {
         lock (gate)
         {
-            entries.Add(new CompactionEntry(seq, message, usage, at, ModelKey: modelKey));
+            entries.Add(new CompactionEntry(seq, message, usage, at, ModelKey: modelKey, InjectedTokens: injectedTokens));
         }
     }
 
@@ -87,7 +93,8 @@ internal sealed record CompactionEntry(
     DateTimeOffset At,
     CompactionRecord? Compaction = null,
     string RecentText = "",
-    string? ModelKey = null)
+    string? ModelKey = null,
+    int InjectedTokens = 0)
 {
     public bool IsCompaction => Compaction is not null;
 }
@@ -228,6 +235,59 @@ internal static class SessionRecentText
 
         return string.Empty;
     }
+
+    /// <summary>Whether a message is a user task input or an automation task (OpenCode's <c>isTaskInput</c>).</summary>
+    public static bool IsTaskInput(ChatMessage? message) =>
+        message is not null
+        && ((message.Kind == MessageKind.Standard && message.Role == MessageRole.User)
+            || (message.Kind == MessageKind.Synthetic
+                && string.Equals(message.Source, SyntheticSources.Automation, StringComparison.Ordinal)));
+
+    /// <summary>
+    /// The newest task inputs whose estimated tokens fit <paramref name="keepTokens"/>, retained verbatim beside a
+    /// trigger-mechanism native checkpoint. A provider-native checkpoint already in history is not a task input.
+    /// </summary>
+    public static List<ChatMessage> RecentTaskInputs(IReadOnlyList<ChatMessage> messages, int keepTokens)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        var kept = new List<ChatMessage>();
+        long total = 0;
+        for (var index = messages.Count - 1; index >= 0; index--)
+        {
+            var message = messages[index];
+            if (!IsTaskInput(message) || HasNativeWindow(message))
+            {
+                continue;
+            }
+
+            var size = CompactionTokens.EstimateMessage(message);
+            if (total + size > keepTokens)
+            {
+                break;
+            }
+
+            total += size;
+            kept.Add(message);
+        }
+
+        kept.Reverse();
+        return kept;
+    }
+
+    private static bool HasNativeWindow(ChatMessage message)
+    {
+        foreach (var block in message.Content)
+        {
+            if (block is NativeCompactionBlock)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+
 
     public static string MessageToText(ChatMessage message)
     {
@@ -630,7 +690,11 @@ internal static class CompactionTokens
     public const int AudioBase64PerToken = 650;
 
     public static int Count(string? text) =>
-        string.IsNullOrEmpty(text) ? 0 : Math.Max(0, (int)Math.Round(text.Length / (double)CharsPerToken, MidpointRounding.AwayFromZero));
+        string.IsNullOrEmpty(text) ? 0 : CountLength(text.Length);
+
+    /// <summary>OpenCode's <c>Token.estimate</c> for an already known length: round(length / 4).</summary>
+    public static int CountLength(long length) =>
+        length <= 0 ? 0 : (int)Math.Min(int.MaxValue, (length + 2) / CharsPerToken);
 
     public static int EstimateMessage(ChatMessage message) => EstimateMessage(message, out _);
 

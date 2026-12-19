@@ -222,7 +222,13 @@ public interface ISessionCatalog
     Task AcknowledgeNoticesAsync(IReadOnlyList<long> noticeIds, CancellationToken ct) => Task.CompletedTask;
 }
 
-public sealed record StoredMessage(long Seq, ChatMessage Message, TokenUsage? Usage, DateTimeOffset At, string? ModelKey = null);
+public sealed record StoredMessage(
+    long Seq,
+    ChatMessage Message,
+    TokenUsage? Usage,
+    DateTimeOffset At,
+    string? ModelKey = null,
+    int InjectedTokens = 0);
 
 /// <summary>
 /// One page of a session's messages read from the end: the messages in order, and how many user messages precede the page -
@@ -264,6 +270,9 @@ public sealed record CompactionRecord(
 
     /// <summary>Structured failure type, e.g. <c>compaction.interrupted</c>; null for a plain failure.</summary>
     public string? ErrorType { get; init; }
+
+    /// <summary>Opaque credential identity that produced a native window; another identity does not replay it.</summary>
+    public string? CredentialId { get; init; }
 }
 
 /// <summary>One search over session titles, user/assistant text and completed compaction summaries.</summary>
@@ -342,7 +351,14 @@ public interface ISessionStore
 
     /// <summary>Appends one message and returns its sequence number (monotonic per session, starting at 1).</summary>
     /// <param name="modelKey">The model that produced an assistant message, when it carries token usage; null otherwise.</param>
-    Task<long> AppendAsync(string sessionId, ChatMessage message, TokenUsage? usage, CancellationToken ct, string? modelKey = null);
+    /// <param name="injectedTokens">The request-time tail's estimated tokens carried in that message's measured prompt; 0 otherwise.</param>
+    Task<long> AppendAsync(
+        string sessionId,
+        ChatMessage message,
+        TokenUsage? usage,
+        CancellationToken ct,
+        string? modelKey = null,
+        int injectedTokens = 0);
     /// <summary>Reads messages with fromSeq &lt;= Seq &lt;= toSeq (toSeq null = to the end), in order.</summary>
     IAsyncEnumerable<StoredMessage> ReadAsync(string sessionId, long fromSeq, long? toSeq, CancellationToken ct);
     Task<long> LastSeqAsync(string sessionId, CancellationToken ct);
@@ -428,9 +444,63 @@ public interface ISessionStore
     Task UpdateCompactionAsync(CompactionRecord record, CancellationToken ct);
 
     /// <summary>
+    /// Moves the compaction row at <paramref name="fromSeq"/> to the next sequence in the session's stream and applies
+    /// <paramref name="record"/> (whose <see cref="CompactionRecord.Seq"/> is ignored). Returns the new sequence. A pending
+    /// manual compaction admitted earlier executes at its boundary after later messages, so its checkpoint must sort after them.
+    /// </summary>
+    Task<long> MoveCompactionAsync(string sessionId, long fromSeq, CompactionRecord record, CancellationToken ct) =>
+        throw new NotSupportedException(nameof(MoveCompactionAsync));
+
+    /// <summary>
     /// All compaction rows of the session, oldest first.
     /// </summary>
     Task<IReadOnlyList<CompactionRecord>> GetCompactionsAsync(string sessionId, CancellationToken ct);
+
+    /// <summary>
+    /// The compaction rows of the session with <paramref name="fromSeq"/> &lt;= <see cref="CompactionRecord.Seq"/> &lt;
+    /// <paramref name="beforeSeq"/>, oldest first. The default reads every row and filters, so an implementer that cannot
+    /// query a range is correct but slow; the SQLite store answers it with one bounded query.
+    /// </summary>
+    async Task<IReadOnlyList<CompactionRecord>> GetCompactionsAsync(
+        string sessionId,
+        long fromSeq,
+        long beforeSeq,
+        CancellationToken ct)
+    {
+        if (beforeSeq <= fromSeq)
+        {
+            return [];
+        }
+
+        var rows = new List<CompactionRecord>();
+        foreach (var row in await GetCompactionsAsync(sessionId, ct).ConfigureAwait(false))
+        {
+            if (row.Seq >= fromSeq && row.Seq < beforeSeq)
+            {
+                rows.Add(row);
+            }
+        }
+
+        return rows;
+    }
+
+    /// <summary>
+    /// The newest completed compaction row of the session, or null when none completed. The default scans every row;
+    /// the SQLite store reads the one row.
+    /// </summary>
+    async Task<CompactionRecord?> GetLatestCompletedCompactionAsync(string sessionId, CancellationToken ct)
+    {
+        var rows = await GetCompactionsAsync(sessionId, ct).ConfigureAwait(false);
+        for (var index = rows.Count - 1; index >= 0; index--)
+        {
+            if (rows[index].Status == CompactionStatus.Completed)
+            {
+                return rows[index];
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>The compaction row that owns <paramref name="inputId"/>, including another session's row when it conflicts.</summary>
     Task<CompactionRecord?> FindCompactionByInputIdAsync(string inputId, CancellationToken ct) =>
@@ -470,6 +540,16 @@ public interface ISubAgentStateStore
 
     /// <summary>Every spawned child below <paramref name="rootSessionId"/>, the descendants of its children included.</summary>
     Task<IReadOnlyList<RestorableSubAgent>> LoadSubAgentStatesAsync(string rootSessionId, CancellationToken ct = default);
+
+    /// <summary>
+    /// The one spawned child below <paramref name="rootSessionId"/> whose agent id or child session id is
+    /// <paramref name="id"/>, matched without regard to case (a model types the id), or null when the tree holds none. The
+    /// single-row read behind an explicit <c>resumeId</c>: it needs the child it names, not the whole tree's rows.
+    /// </summary>
+    Task<RestorableSubAgent?> FindSubAgentStateAsync(
+        string rootSessionId,
+        string id,
+        CancellationToken ct = default);
 }
 
 /// <summary>

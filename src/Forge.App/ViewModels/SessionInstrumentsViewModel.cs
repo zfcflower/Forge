@@ -156,8 +156,8 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     /// <summary>True when the context size <em>and</em> the model's input window W are both known: the gauge then shows a percentage.</summary>
     public bool HasContextWindow => contextTokens is not null && usableTokens is > 0;
 
-    /// <summary>C / W in percent (0-100, rounded); 0 while either is unknown.</summary>
-    public double ContextPercent => ContextRatio is { } ratio ? Math.Round(ratio * 100, 0) : 0;
+    /// <summary>C / ceiling in percent (0-100, rounded half away from zero); 0 while either is unknown.</summary>
+    public double ContextPercent => ContextRatio is { } ratio ? Math.Round(ratio * 100, 0, MidpointRounding.AwayFromZero) : 0;
 
     /// <summary>Normal, warning (within 10 percentage points of the input window below the compaction ceiling) or over (at or past it).</summary>
     public ContextLevel ContextLevel => contextLevel;
@@ -168,7 +168,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
 
     /// <summary>
     /// The fixed-width gauge next to the readout: five identical slanted segments, the filled ones counting up to the rounded
-    /// fraction C / W. Fixed because it is the strip's stable anchor — the numbers beside it change, the gauge does not resize.
+    /// fraction C / ceiling. Fixed because it is the strip's stable anchor — the numbers beside it change, the gauge does not resize.
     /// </summary>
     public IReadOnlyList<ContextSegment> ContextSegments { get; private set; } = BuildSegments(0);
 
@@ -411,8 +411,11 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     private static string QuotaPercent(double value, string format) =>
         (Math.Clamp(value, 0, 1) * 100).ToString(format, CultureInfo.InvariantCulture);
 
-    private double? ContextRatio => contextTokens is { } used && usableTokens is > 0
-        ? Math.Clamp((double)used / usableTokens.Value, 0, 1)
+    /// <summary>The denominator the gauge fills against: the compaction ceiling when known, else the input window.</summary>
+    private int? ContextLimit => triggerTokens is > 0 ? triggerTokens : usableTokens is > 0 ? usableTokens : null;
+
+    private double? ContextRatio => contextTokens is { } used && ContextLimit is { } limit
+        ? Math.Clamp((double)used / limit, 0, 1)
         : null;
 
     private static ContextSegment[] BuildSegments(double ratio)
@@ -428,9 +431,9 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>
-    /// "62k/170k · 36%" next to the gauge: the current context C over the model's input window W (the same window the
-    /// compaction ceiling is a share of). With an unknown window it is the token count alone; before the first request
-    /// reported a size it reads "—", so an unmeasured context is never shown as zero.
+    /// "62k/116k · 54%" next to the gauge: the current context C over the compaction ceiling when known (else the model's
+    /// input window W). With an unknown window it is the token count alone; before any measurement it reads "—", so an
+    /// unmeasured context is never shown as zero.
     /// </summary>
     public string ContextLabel
     {
@@ -442,8 +445,8 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
                 return TextFormat.None;
             }
 
-            return usableTokens is > 0
-                ? InstrumentsStrings.SessionStripUsageContext(Scale(used), Scale(usableTokens.Value), PercentText())
+            return ContextLimit is { } limit
+                ? InstrumentsStrings.SessionStripUsageContext(Scale(used), Scale(limit), PercentText())
                 : InstrumentsStrings.SessionStripContextTokens(Scale(used));
         }
     }
@@ -464,11 +467,19 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
                 return InstrumentsStrings.SessionStripContextTooltipUnknown(Scale(used));
             }
 
-            var trigger = triggerTokens ?? usableTokens.Value;
-            var triggerPercent = Math.Round((double)trigger / usableTokens.Value * 100, 0).ToString("0", CultureInfo.InvariantCulture);
-            return InstrumentsStrings.SessionStripContextTooltip(Scale(used), Scale(usableTokens.Value), PercentText(), Scale(trigger), triggerPercent);
+            var trigger = triggerTokens is > 0 ? triggerTokens.Value : usableTokens.Value;
+            var triggerPercent = RoundPercent((double)trigger / usableTokens.Value);
+            return InstrumentsStrings.SessionStripContextTooltip(
+                Scale(used),
+                Scale(usableTokens.Value),
+                RoundPercent((double)used / usableTokens.Value),
+                Scale(trigger),
+                triggerPercent);
         }
     }
+
+    private static string RoundPercent(double ratio) =>
+        Math.Round(ratio * 100, 0, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture);
 
     private string PercentText() => ContextPercent.ToString("0", CultureInfo.InvariantCulture);
 
@@ -629,10 +640,11 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     private bool OwnsAgent(string id) => string.Equals(id, agentId, StringComparison.Ordinal);
 
     /// <summary>
-    /// The usage a reopened session already spent, summed from its stored messages. The prompt size of its last request is
-    /// not recoverable from that sum, so the context bar stays empty until the next request reports one.
+    /// The usage a reopened session already spent, summed from its stored messages, and the context size its last measured
+    /// response reported (<c>InputTokens + OutputTokens</c>), when the history has one. Without a context reading the bar
+    /// stays empty until the next request reports one.
     /// </summary>
-    public void SeedHistory(TokenUsage total)
+    public void SeedHistory(TokenUsage total, int? contextTokens = null)
     {
         if (total.InputTokens <= 0 && total.OutputTokens <= 0)
         {
@@ -645,6 +657,11 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(CacheReadText));
         OnPropertyChanged(nameof(UsageChipText));
         RaiseUsageSummary();
+        if (contextTokens is > 0)
+        {
+            RefreshContextWindow();
+            SetContext(contextTokens.Value);
+        }
     }
 
 // ---------------------------------------------------------------- the session usage summary
@@ -951,8 +968,32 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         SeedCacheTtl();
         // And so can the model: the hover line's cost and window are priced with the composer's current pick, so a switch
         // re-prices them here instead of waiting for the next turn to report usage.
+        RefreshContextWindow();
         OnPropertyChanged(nameof(UsageTooltip));
         RaiseUsageSummary();
+    }
+
+    /// <summary>
+    /// Re-derives the gauge's window and ceiling for the composer's current model; when a measurement is present the gauge
+    /// re-renders against them. A model with no known window drops back to the token count alone.
+    /// </summary>
+    private void RefreshContextWindow()
+    {
+        var window = sources.CompactionWindow(currentModel(), currentProvider());
+        var nextUsable = window is > 0 ? window : null;
+        var nextTrigger = nextUsable is null ? null : sources.CompactionCeiling(currentModel(), currentProvider());
+        nextTrigger = nextTrigger is > 0 ? nextTrigger : null;
+        if (nextUsable == usableTokens && nextTrigger == triggerTokens)
+        {
+            return;
+        }
+
+        usableTokens = nextUsable;
+        triggerTokens = nextTrigger;
+        if (contextTokens is { } measured)
+        {
+            SetContext(measured);
+        }
     }
 
     /// <summary>An MCP server changed state, possibly on a pool thread; the dot is only read on the UI thread.</summary>

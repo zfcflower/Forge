@@ -266,11 +266,19 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         return EnqueueAsync(new MoveWorkingDirectoryOp(sessionId, directory, message, DateTimeOffset.UtcNow, ct), ct);
     }
 
-    public async Task<long> AppendAsync(string sessionId, ChatMessage message, TokenUsage? usage, CancellationToken ct, string? modelKey = null)
+    public async Task<long> AppendAsync(
+        string sessionId,
+        ChatMessage message,
+        TokenUsage? usage,
+        CancellationToken ct,
+        string? modelKey = null,
+        int injectedTokens = 0)
     {
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
         ArgumentNullException.ThrowIfNull(message);
-        return await EnqueueAsync(new AppendOp(sessionId, message, usage, DateTimeOffset.UtcNow, modelKey, ct), ct).ConfigureAwait(false);
+        return await EnqueueAsync(
+            new AppendOp(sessionId, message, usage, DateTimeOffset.UtcNow, modelKey, injectedTokens, ct),
+            ct).ConfigureAwait(false);
     }
 
     public async IAsyncEnumerable<StoredMessage> ReadAsync(
@@ -284,7 +292,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         await using var connection = await StorageDb.OpenAsync(_connectionString, ct).ConfigureAwait(false);
         await using var command = StorageDb.Command(
             connection,
-            "SELECT seq, content_json, usage_json, at, model_key FROM messages WHERE session_id = $id AND seq >= $from AND seq <= $to ORDER BY seq");
+            "SELECT seq, content_json, usage_json, at, model_key, injected_tokens FROM messages WHERE session_id = $id AND seq >= $from AND seq <= $to ORDER BY seq");
         command.Parameters.AddWithValue("$id", sessionId);
         command.Parameters.AddWithValue("$from", fromSeq);
         command.Parameters.AddWithValue("$to", toSeq ?? long.MaxValue);
@@ -321,8 +329,8 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         await using (var command = StorageDb.Command(
                          connection,
                          """
-                         SELECT seq, content_json, usage_json, at, model_key FROM (
-                             SELECT seq, content_json, usage_json, at, model_key FROM messages
+                         SELECT seq, content_json, usage_json, at, model_key, injected_tokens FROM (
+                             SELECT seq, content_json, usage_json, at, model_key, injected_tokens FROM messages
                              WHERE session_id = $id AND seq < $before ORDER BY seq DESC LIMIT $limit)
                          ORDER BY seq
                          """))
@@ -382,7 +390,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         await using (var command = StorageDb.Command(
                          connection,
                          """
-                         SELECT seq, content_json, usage_json, at, model_key FROM messages
+                         SELECT seq, content_json, usage_json, at, model_key, injected_tokens FROM messages
                          WHERE session_id = $id AND seq < $boundary AND seq >= COALESCE((
                              SELECT MAX(seq) FROM messages
                              WHERE session_id = $id AND seq < $boundary
@@ -457,7 +465,8 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
             _databasePath,
             row);
         var modelKey = reader.IsDBNull(4) ? null : reader.GetString(4);
-        return new StoredMessage(seq, message, usage, at, modelKey);
+        var injectedTokens = reader.IsDBNull(5) ? 0 : reader.GetInt32(5);
+        return new StoredMessage(seq, message, usage, at, modelKey, injectedTokens);
     }
 
     public async Task<long> LastSeqAsync(string sessionId, CancellationToken ct)
@@ -497,6 +506,20 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         }
     }
 
+    public async Task<long> MoveCompactionAsync(string sessionId, long fromSeq, CompactionRecord record, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        ArgumentNullException.ThrowIfNull(record.Summary);
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        ArgumentOutOfRangeException.ThrowIfLessThan(fromSeq, 1);
+        if (!string.Equals(record.SessionId, sessionId, StringComparison.Ordinal))
+        {
+            throw new ArgumentException("The compaction row's session id must match the target session.", nameof(record));
+        }
+
+        return await EnqueueAsync(new MoveCompactionOp(sessionId, fromSeq, record, ct), ct).ConfigureAwait(false);
+    }
+
     /// <summary>All compaction rows of the session, oldest first.</summary>
     public async Task<IReadOnlyList<CompactionRecord>> GetCompactionsAsync(string sessionId, CancellationToken ct)
     {
@@ -507,7 +530,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
             connection,
             """
             SELECT session_id, seq, status, reason, summary, provider, model, keep_seq, error, usage_json,
-                   metadata_json, at, native_json, input_id, error_type, input_delivery
+                   metadata_json, at, native_json, input_id, error_type, input_delivery, credential_id
             FROM session_compactions WHERE session_id = $id ORDER BY seq
             """);
         command.Parameters.AddWithValue("$id", sessionId);
@@ -521,6 +544,59 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         return rows;
     }
 
+    /// <summary>Compaction rows of the session with fromSeq &lt;= seq &lt; beforeSeq, oldest first.</summary>
+    public async Task<IReadOnlyList<CompactionRecord>> GetCompactionsAsync(
+        string sessionId,
+        long fromSeq,
+        long beforeSeq,
+        CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        if (beforeSeq <= fromSeq)
+        {
+            return [];
+        }
+
+        await EnsureInitializedAsync().ConfigureAwait(false);
+        await using var connection = await StorageDb.OpenAsync(_connectionString, ct).ConfigureAwait(false);
+        await using var command = StorageDb.Command(
+            connection,
+            """
+            SELECT session_id, seq, status, reason, summary, provider, model, keep_seq, error, usage_json,
+                   metadata_json, at, native_json, input_id, error_type, input_delivery, credential_id
+            FROM session_compactions WHERE session_id = $id AND seq >= $from AND seq < $before ORDER BY seq
+            """);
+        command.Parameters.AddWithValue("$id", sessionId);
+        command.Parameters.AddWithValue("$from", fromSeq);
+        command.Parameters.AddWithValue("$before", beforeSeq);
+        var rows = new List<CompactionRecord>();
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            rows.Add(ReadCompaction(reader, _databasePath));
+        }
+
+        return rows;
+    }
+
+    /// <summary>The newest completed compaction row of the session, or null when none completed.</summary>
+    public async Task<CompactionRecord?> GetLatestCompletedCompactionAsync(string sessionId, CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        await EnsureInitializedAsync().ConfigureAwait(false);
+        await using var connection = await StorageDb.OpenAsync(_connectionString, ct).ConfigureAwait(false);
+        await using var command = StorageDb.Command(
+            connection,
+            """
+            SELECT session_id, seq, status, reason, summary, provider, model, keep_seq, error, usage_json,
+                   metadata_json, at, native_json, input_id, error_type, input_delivery, credential_id
+            FROM session_compactions WHERE session_id = $id AND status = 'completed' ORDER BY seq DESC LIMIT 1
+            """);
+        command.Parameters.AddWithValue("$id", sessionId);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadCompaction(reader, _databasePath) : null;
+    }
+
     public async Task<CompactionRecord?> FindCompactionByInputIdAsync(string inputId, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(inputId);
@@ -530,7 +606,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
             connection,
             """
             SELECT session_id, seq, status, reason, summary, provider, model, keep_seq, error, usage_json,
-                   metadata_json, at, native_json, input_id, error_type, input_delivery
+                   metadata_json, at, native_json, input_id, error_type, input_delivery, credential_id
             FROM session_compactions WHERE input_id = $input
             """);
         command.Parameters.AddWithValue("$input", inputId);
@@ -562,6 +638,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
             InputId = reader.IsDBNull(13) ? null : reader.GetString(13),
             ErrorType = reader.IsDBNull(14) ? null : reader.GetString(14),
             InputDelivery = reader.IsDBNull(15) ? null : reader.GetString(15),
+            CredentialId = reader.IsDBNull(16) ? null : reader.GetString(16),
         };
     }
 
@@ -974,13 +1051,14 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         ChatMessage message,
         TokenUsage? usage,
         string? modelKey,
-        DateTimeOffset at)
+        DateTimeOffset at,
+        int injectedTokens = 0)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            INSERT INTO messages (session_id, seq, role, content_json, usage_json, model_key, at)
-            VALUES ($id, $seq, $role, $content, $usage, $model, $at)
+            INSERT INTO messages (session_id, seq, role, content_json, usage_json, model_key, injected_tokens, at)
+            VALUES ($id, $seq, $role, $content, $usage, $model, $injected, $at)
             """;
         command.Parameters.AddWithValue("$id", sessionId);
         command.Parameters.AddWithValue("$seq", seq);
@@ -988,6 +1066,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         command.Parameters.AddWithValue("$content", MessageJson.Serialize(message));
         command.Parameters.AddWithValue("$usage", (object?)MessageJson.SerializeUsage(usage) ?? DBNull.Value);
         command.Parameters.AddWithValue("$model", (object?)modelKey ?? DBNull.Value);
+        command.Parameters.AddWithValue("$injected", injectedTokens);
         command.Parameters.AddWithValue("$at", StorageDb.FormatTimestamp(at));
         await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
     }
@@ -1107,12 +1186,22 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         TokenUsage? usage,
         DateTimeOffset at,
         string? modelKey,
+        int injectedTokens,
         CancellationToken ct) : WriteOp<long>(ct)
     {
         protected override async ValueTask<long> ExecuteAsync(SqliteConnection connection, SqliteTransaction transaction, SeqAllocator sequences)
         {
             var seq = await sequences.NextAsync(connection, transaction, sessionId).ConfigureAwait(false);
-            await SqliteSessionStore.InsertMessageAsync(connection, transaction, sessionId, seq, message, usage, modelKey, at).ConfigureAwait(false);
+            await SqliteSessionStore.InsertMessageAsync(
+                connection,
+                transaction,
+                sessionId,
+                seq,
+                message,
+                usage,
+                modelKey,
+                at,
+                injectedTokens).ConfigureAwait(false);
             // A message is activity: the idle-archive sweep must see a session whose turn just started as active, not wait for the reply.
             await using var touch = connection.CreateCommand();
             touch.Transaction = transaction;
@@ -1231,7 +1320,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
                 UPDATE session_compactions
                 SET status = $status, reason = $reason, summary = $summary, provider = $provider, model = $model,
                     keep_seq = $keep, error = $error, usage_json = $usage, metadata_json = $metadata,
-                    native_json = $native, error_type = $errorType
+                    native_json = $native, error_type = $errorType, credential_id = $credential
                 WHERE session_id = $id AND seq = $seq
                 """;
             command.Parameters.AddWithValue("$id", record.SessionId);
@@ -1247,7 +1336,59 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
             command.Parameters.AddWithValue("$metadata", (object?)record.MetadataJson ?? DBNull.Value);
             command.Parameters.AddWithValue("$native", (object?)record.NativeJson ?? DBNull.Value);
             command.Parameters.AddWithValue("$errorType", (object?)record.ErrorType ?? DBNull.Value);
+            command.Parameters.AddWithValue("$credential", (object?)record.CredentialId ?? DBNull.Value);
             return await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
+        }
+    }
+
+    private sealed class MoveCompactionOp(string sessionId, long fromSeq, CompactionRecord record, CancellationToken ct) : WriteOp<long>(ct)
+    {
+        public override bool UsesSavepoint => true;
+
+        protected override async ValueTask<long> ExecuteAsync(SqliteConnection connection, SqliteTransaction transaction, SeqAllocator sequences)
+        {
+            await using (var exists = connection.CreateCommand())
+            {
+                exists.Transaction = transaction;
+                exists.CommandText = "SELECT 1 FROM session_compactions WHERE session_id = $id AND seq = $fromSeq";
+                exists.Parameters.AddWithValue("$id", sessionId);
+                exists.Parameters.AddWithValue("$fromSeq", fromSeq);
+                if (await exists.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false) is null)
+                {
+                    throw new InvalidOperationException($"Compaction row {fromSeq} of session {sessionId} was not found to move.");
+                }
+            }
+
+            var seq = await sequences.NextAsync(connection, transaction, sessionId).ConfigureAwait(false);
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                UPDATE session_compactions
+                SET seq = $newSeq, status = $status, reason = $reason, summary = $summary, provider = $provider, model = $model,
+                    keep_seq = $keep, error = $error, usage_json = $usage, metadata_json = $metadata, native_json = $native,
+                    error_type = $errorType, credential_id = $credential, input_id = $input, input_delivery = $inputDelivery, at = $at
+                WHERE session_id = $id AND seq = $fromSeq
+                """;
+            command.Parameters.AddWithValue("$id", sessionId);
+            command.Parameters.AddWithValue("$fromSeq", fromSeq);
+            command.Parameters.AddWithValue("$newSeq", seq);
+            command.Parameters.AddWithValue("$status", CompactionStatusName(record.Status));
+            command.Parameters.AddWithValue("$reason", CompactionReasonName(record.Reason));
+            command.Parameters.AddWithValue("$summary", record.Summary);
+            command.Parameters.AddWithValue("$provider", (object?)record.ProviderId ?? DBNull.Value);
+            command.Parameters.AddWithValue("$model", (object?)record.Model ?? DBNull.Value);
+            command.Parameters.AddWithValue("$keep", (object?)record.KeepSeq ?? DBNull.Value);
+            command.Parameters.AddWithValue("$error", (object?)record.Error ?? DBNull.Value);
+            command.Parameters.AddWithValue("$usage", (object?)MessageJson.SerializeUsage(record.Usage) ?? DBNull.Value);
+            command.Parameters.AddWithValue("$metadata", (object?)record.MetadataJson ?? DBNull.Value);
+            command.Parameters.AddWithValue("$native", (object?)record.NativeJson ?? DBNull.Value);
+            command.Parameters.AddWithValue("$errorType", (object?)record.ErrorType ?? DBNull.Value);
+            command.Parameters.AddWithValue("$credential", (object?)record.CredentialId ?? DBNull.Value);
+            command.Parameters.AddWithValue("$input", (object?)record.InputId ?? DBNull.Value);
+            command.Parameters.AddWithValue("$inputDelivery", (object?)record.InputDelivery ?? DBNull.Value);
+            command.Parameters.AddWithValue("$at", StorageDb.FormatTimestamp(record.At));
+            await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            return seq;
         }
     }
 
@@ -1261,9 +1402,9 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         command.CommandText = """
             INSERT INTO session_compactions
                 (session_id, seq, status, reason, summary, provider, model, keep_seq, error, usage_json,
-                 metadata_json, at, native_json, input_id, error_type, input_delivery)
+                 metadata_json, at, native_json, input_id, error_type, input_delivery, credential_id)
             VALUES ($id, $seq, $status, $reason, $summary, $provider, $model, $keep, $error, $usage,
-                    $metadata, $at, $native, $input, $errorType, $inputDelivery)
+                    $metadata, $at, $native, $input, $errorType, $inputDelivery, $credential)
             """;
         command.Parameters.AddWithValue("$id", record.SessionId);
         command.Parameters.AddWithValue("$seq", record.Seq);
@@ -1281,6 +1422,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         command.Parameters.AddWithValue("$input", (object?)record.InputId ?? DBNull.Value);
         command.Parameters.AddWithValue("$errorType", (object?)record.ErrorType ?? DBNull.Value);
         command.Parameters.AddWithValue("$inputDelivery", (object?)record.InputDelivery ?? DBNull.Value);
+        command.Parameters.AddWithValue("$credential", (object?)record.CredentialId ?? DBNull.Value);
         await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
     }
 }

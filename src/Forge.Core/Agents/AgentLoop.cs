@@ -246,10 +246,10 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         await ResolveCacheStateAsync(instance, ct).ConfigureAwait(false);
         if (!providerOwned)
         {
-            await SettleStaleCompactionsAsync(instance, sink, ct).ConfigureAwait(false);
+            var compactions = await SettleStaleCompactionsAsync(instance, sink, ct).ConfigureAwait(false);
             if (services.Store is not null)
             {
-                await EnsureCompactionStateAsync(instance, ct).ConfigureAwait(false);
+                await EnsureCompactionStateAsync(instance, compactions, ct).ConfigureAwait(false);
             }
 
             await TryResumeIdleCompactionAsync(instance, tools, sink, ct).ConfigureAwait(false);
@@ -275,6 +275,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         // reminder comes at ten minutes, later ones at least ten minutes apart, for every agent kind.
         var nextElapsedReminder = TimeSpan.FromMinutes(ElapsedReminderMinutes);
         var recentBatches = new Queue<BatchCall[]>(RecentBatchCount + 1);
+        var mediaRecoveries = MaxMediaRecoveries;
 
         // No request cap: a turn runs until the model answers, the user stops it, or the loop sees it going nowhere.
         for (var turn = 0; ; turn++)
@@ -285,8 +286,10 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             // ahead of the ordinary prompt sequence.
             if (!providerOwned)
             {
+                _ = DynamicText(instance);
                 await ProcessManualCompactionsAsync(instance, tools, "steer", ct).ConfigureAwait(false);
                 await PrepareCompactionBeforeRequestAsync(instance, tools, sink, ct).ConfigureAwait(false);
+                ReportContextEstimateIfChanged(instance, tools, sink);
             }
 
             ChatMessage? assistant = null;
@@ -356,16 +359,29 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                     }
                 }
                 catch (Exception exception) when (!providerOwned
-                                                  && !overflowRetried
                                                   && !received
                                                   && !ct.IsCancellationRequested
-                                                  && Providers.ProviderErrors.IsContextOverflow(exception))
+                                                  && ((!overflowRetried && Providers.ProviderErrors.IsContextOverflow(exception))
+                                                      || (mediaRecoveries > 0 && IsMediaRecoveryCandidate(exception))))
                 {
+                    if (mediaRecoveries > 0
+                        && IsMediaRecoveryCandidate(exception)
+                        && TryRecoverMedia(instance, request, exception))
+                    {
+                        mediaRecoveries--;
+                        continue;
+                    }
+
                     // Overflow fallback: the window was misjudged (or unknown). Compact once and resend the same turn once;
                     // when nothing could be compacted, or the resend overflows again, the provider error stands. The resend
                     // cannot double-count streaming time: it only happens while nothing has been observed, so the abandoned
                     // attempt yielded no MessageCompleted and its measurement never landed anywhere - the resent attempt
                     // measures its own stream from its own first increment.
+                    if (overflowRetried || !Providers.ProviderErrors.IsContextOverflow(exception))
+                    {
+                        throw;
+                    }
+
                     overflowRetried = true;
                     if (!await CompactAfterOverflowAsync(instance, tools, sink, exception, ct).ConfigureAwait(false))
                     {
@@ -404,7 +420,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                                 // replacement model's history boundary before touching this instance, so a reload failure
                                 // leaves the provider error standing instead of mutating the live state.
                                 reloaded = await SessionHistory
-                                    .LoadEntriesAsync(store, instance.SessionId, fallback, ct)
+                                    .LoadEntriesAsync(store, instance.SessionId, fallback, ct, CredentialIdFor(fallback))
                                     .ConfigureAwait(false);
                             }
 
@@ -431,7 +447,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                     if (reloaded is not null)
                     {
                         instance.ReplaceHistory(
-                            SessionProjection.ToHistory(reloaded, fallback),
+                            SessionProjection.ToHistory(reloaded, fallback, CredentialIdFor(fallback)),
                             new SessionCompactionState(reloaded));
                     }
 
@@ -742,7 +758,10 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                     at,
                     interjection.Attachments,
                     interjection.Kind,
-                    interjection.Source));
+                    interjection.Source)
+                {
+                    Description = interjection.Description,
+                });
             }
         }
 
@@ -803,6 +822,34 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         : usage.CacheWriteTokens > 0 ? "5m"
         : null;
 
+    private const int MaxMediaRecoveries = 4;
+
+    private static bool IsMediaRecoveryCandidate(Exception exception) =>
+        Providers.ProviderErrors.IsMediaLimit(exception) || FindProviderStatus(exception) == 413;
+
+    private static int? FindProviderStatus(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is ProviderException provider)
+            {
+                return provider.StatusCode;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool TryRecoverMedia(AgentInstance instance, ChatRequest request, Exception exception)
+    {
+        var media = MediaLimits.Measure(request.Messages);
+        var body = exception.Data[Providers.ProviderErrors.ErrorBodyKey] as string;
+        var detail = string.IsNullOrWhiteSpace(body) ? exception.Message : string.Concat(exception.Message, "\n", body);
+        return instance.MediaLimits.RecordFailure(instance.Definition.Model, detail, media.Counts, media.Bytes);
+    }
+
+    private string? CredentialIdFor(ModelSettings model) => services.Options.CredentialId?.Invoke(model);
+
     private ChatRequest BuildRequest(
         AgentInstance instance,
         IReadOnlyList<ToolDefinition> definitions)
@@ -810,8 +857,9 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         // The context carrier and the turn note are added on top of the projected history as two pairs, so the capacity
         // covers every shape a request can take and no request grows the list behind its back.
         var model = instance.Definition.Model;
+        var credentialId = CredentialIdFor(model);
         var history = instance.CompactionState is { } state
-            ? SessionProjection.ToMessages(state.Snapshot(), model)
+            ? SessionProjection.ToMessages(state.Snapshot(), model, 0, credentialId)
             : SessionProjection.ToMessages(instance.SnapshotHistory(), model);
         var messages = new List<ChatMessage>(history.Count + 4);
         messages.AddRange(history);
@@ -822,12 +870,9 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         // full price now and again as a cache write in the next request.
         var cacheThrough = messages.Count >= 1 ? messages.Count - 1 : (int?)null;
         var cacheTtl = ResolveCacheTtl(instance);
-        var dynamicText = DynamicText(instance);
-        if (dynamicText.Length > 0)
-        {
-            messages.Add(new ChatMessage(MessageRole.Assistant, [new TextBlock(ContextCarrier)]));
-            messages.Add(new ChatMessage(MessageRole.User, [new TextBlock(MarkedContext(dynamicText))]));
-        }
+        var dynamicText = instance.RequestDynamicText;
+        AppendRequestTail(messages, dynamicText, instance.TurnNote);
+        instance.LastRequestTailTokens = RequestTailTokens(dynamicText, instance.TurnNote);
 
         // The turn's own instruction, last and as a USER message: Anthropic folds every system message into the system prompt,
         // which is the one prefix a provider caches - a per-turn system note rewrote that prefix at both ends of a mention turn
@@ -837,17 +882,13 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         // same-role messages would otherwise fold the two into one, and anything that changes the note inside the turn would then
         // rewrite that block. The note is also the whole delivery directive - it lists every target with the user's own words - so
         // it has to survive the whole turn anyway, not just until the first successful delivery.
-        if (instance.TurnNote is { Length: > 0 } turnNote)
-        {
-            messages.Add(new ChatMessage(MessageRole.Assistant, [new TextBlock(ContextCarrier)]));
-            messages.Add(new ChatMessage(MessageRole.User, [new TextBlock(MarkedInstruction(turnNote))]));
-        }
 
         var shaped = ProviderRequestShaper.Shape(
             messages,
             services.Options.ModelInputs?.Invoke(model),
             WireCheck(model),
-            SendsToolImages(model));
+            SendsToolImages(model),
+            instance.MediaLimits.Bounds(model));
         return new ChatRequest(
             instance.Prompt.StablePrefix,
             definitions,
@@ -893,6 +934,48 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     private const string InstructionClose = "</forge-instruction>";
 
     private static string MarkedInstruction(string text) => string.Concat(InstructionOpen, "\n", text, "\n", InstructionClose);
+
+    /// <summary>
+    /// Adds the request-time tail the model sees but history never stores: the dynamic context pair (when it has text)
+    /// and the turn note pair (when the turn carries one). <see cref="BuildRequest"/> and the context estimate both use
+    /// this so the estimated tail is the one actually sent.
+    /// </summary>
+    private static void AppendRequestTail(List<ChatMessage> messages, string dynamicText, string? turnNote)
+    {
+        if (dynamicText.Length > 0)
+        {
+            messages.Add(new ChatMessage(MessageRole.Assistant, [new TextBlock(ContextCarrier)]));
+            messages.Add(new ChatMessage(MessageRole.User, [new TextBlock(MarkedContext(dynamicText))]));
+        }
+
+        if (turnNote is { Length: > 0 })
+        {
+            messages.Add(new ChatMessage(MessageRole.Assistant, [new TextBlock(ContextCarrier)]));
+            messages.Add(new ChatMessage(MessageRole.User, [new TextBlock(MarkedInstruction(turnNote))]));
+        }
+    }
+
+    /// <summary>The token estimate of the request-time tail <see cref="AppendRequestTail"/> would add.</summary>
+    private static int RequestTailTokens(string dynamicText, string? turnNote)
+    {
+        if (dynamicText.Length == 0 && string.IsNullOrEmpty(turnNote))
+        {
+            return 0;
+        }
+
+        var tail = new List<ChatMessage>(4);
+        AppendRequestTail(tail, dynamicText, turnNote);
+        long total = 0;
+        foreach (var message in tail)
+        {
+            total += CompactionTokens.EstimateMessage(message);
+        }
+
+        return (int)Math.Min(int.MaxValue, total);
+    }
+
+    private static int RequestTailTokens(AgentInstance instance) =>
+        RequestTailTokens(instance.RequestDynamicText, instance.TurnNote);
 
     /// <summary>
     /// Whether this turn's tool results may carry their images to the model: the user's switch, and a model whose catalogue
@@ -1059,7 +1142,12 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     /// The trailing text of one request: whatever the host adds for that agent id. Nothing here is stored or written to
     /// history: the tail rides one request behind <see cref="ContextCarrier"/> and is gone.
     /// </summary>
-    private string DynamicText(AgentInstance instance) => services.DynamicContext?.Invoke(instance.Id) ?? string.Empty;
+    private string DynamicText(AgentInstance instance)
+    {
+        var text = services.DynamicContext?.Invoke(instance.Id) ?? string.Empty;
+        instance.RequestDynamicText = text;
+        return text;
+    }
 
     /// <summary>The slot-yield a tool may use while it waits on another command in the same workspace (see <see cref="ToolContext.YieldSlot"/>).</summary>
     /// <param name="ct">The turn's token, not a call's: the slot is taken back with it, so cancelling one waiting call cannot leave the agent without its permit.</param>
@@ -2200,10 +2288,13 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         var modelKey = usage is not null && message.Role == MessageRole.Assistant
             ? AnchorKey(instance.Definition.Model, instance.Definition.Name)
             : null;
+        var injectedTokens = usage is not null && message.Role == MessageRole.Assistant
+            ? instance.LastRequestTailTokens
+            : 0;
         var seq = services.Store is null
             ? 0
-            : await services.Store.AppendAsync(instance.SessionId, message, usage, ct, modelKey).ConfigureAwait(false);
-        instance.Add(message, seq, usage, modelKey);
+            : await services.Store.AppendAsync(instance.SessionId, message, usage, ct, modelKey, injectedTokens).ConfigureAwait(false);
+        instance.Add(message, seq, usage, modelKey, injectedTokens);
         return seq;
     }
 

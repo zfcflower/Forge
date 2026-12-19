@@ -90,6 +90,24 @@ public sealed record AgentOptions
     /// </summary>
     public Func<ModelSettings, bool>? NativeCompaction { get; init; }
 
+    /// <summary>
+    /// Opaque credential identity serving a model. A provider-native window replays only while this identity still matches
+    /// the one that produced it; a legacy row with no recorded identity stays replayable.
+    /// </summary>
+    public Func<ModelSettings, string?>? CredentialId { get; init; }
+
+    /// <summary>
+    /// Optional host hook consulted before a compaction request is sent. Returning a result supplies the checkpoint
+    /// without calling the provider; null lets compaction proceed normally.
+    /// </summary>
+    public Func<CompactionHookRequest, CompactionHookResult?>? CompactionHook { get; init; }
+
+    /// <summary>
+    /// Optional host retry policy for a compaction request that failed for a reason other than overflow. A retry resends
+    /// the same request after its delay; null or a false decision lets the failure stand.
+    /// </summary>
+    public Func<CompactionRetryRequest, CompactionRetryDecision?>? CompactionRetry { get; init; }
+
     /// <summary>Whether a provider's wire format can carry a media type for <paramref name="model"/>; null assumes it can.</summary>
     public Func<ModelSettings, string, bool>? WireCarriesMedia { get; init; }
 

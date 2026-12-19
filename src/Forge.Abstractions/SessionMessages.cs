@@ -125,6 +125,13 @@ public static class SessionReplies
     /// <summary>What the receipt calls the message it answers: the <c>session_read</c> call that reads it back.</summary>
     public const string AboutMark = " · 回你投递的: ";
 
+    /// <summary>What the receipt's second line starts with before the report itself.</summary>
+    public const string ReportPrefix = "报告: ";
+
+    /// <summary>One definition of the origin frame OpenCode puts before a prompt another session delivered.</summary>
+    public static string OriginNote(string sessionId) =>
+        $"[From session {sessionId} — respond normally here, do not reply back unless asked]";
+
     public static string Build(
         string dispatchId,
         string fromSession,
@@ -140,7 +147,7 @@ public static class SessionReplies
             .Append(FromMark).Append(Label(Defused(fromSession)))
             .Append(StatusMark).Append(StatusText(status, reason));
         AppendPrompt(text, AboutMark, promptSeq);
-        text.Append(HarnessMarkers.ReminderEnd).Append('\n').Append("报告: ");
+        text.Append(HarnessMarkers.ReminderEnd).Append('\n').Append(ReportPrefix);
         var store = string.IsNullOrWhiteSpace(artifactId) ? null : Label(artifactId, 80);
         var fitted = AppendCapped(text, report);
         if (!fitted && store is null)
@@ -195,12 +202,13 @@ public static class SessionReplies
         SessionReplyStatus status,
         string? reason,
         string report,
-        string? artifactId = null)
+        string? artifactId = null,
+        bool running = false)
     {
         report = Defused(report);
         var text = new System.Text.StringBuilder(160 + Math.Min(report.Length, ReportCharLimit));
         text.Append("<background-result kind=\"subagent\" sessionID=\"").Append(EscapeAttribute(childSessionId))
-            .Append("\" state=\"").Append(StateName(status))
+            .Append("\" state=\"").Append(StateName(status, running))
             .Append("\" description=\"").Append(EscapeAttribute(kind)).Append("\">");
         if (!string.IsNullOrWhiteSpace(reason) && status != SessionReplyStatus.Completed)
         {
@@ -224,13 +232,16 @@ public static class SessionReplies
         return text.ToString();
     }
 
-    private static string StateName(SessionReplyStatus status) => status switch
-    {
-        SessionReplyStatus.Completed => "completed",
-        SessionReplyStatus.Failed => "error",
-        SessionReplyStatus.Stopped => "cancelled",
-        _ => throw new ArgumentOutOfRangeException(nameof(status), status, "A reply status added to the enum must be mapped here explicitly."),
-    };
+    private static string StateName(SessionReplyStatus status, bool running) =>
+        running
+            ? "running"
+            : status switch
+            {
+                SessionReplyStatus.Completed => "completed",
+                SessionReplyStatus.Failed => "error",
+                SessionReplyStatus.Stopped => "cancelled",
+                _ => throw new ArgumentOutOfRangeException(nameof(status), status, "A reply status added to the enum must be mapped here explicitly."),
+            };
 
     private static string EscapeAttribute(string value)
     {

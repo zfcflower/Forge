@@ -787,7 +787,9 @@ public sealed class AgentHost : IDisposable
                 continue;
             }
 
-            if (seq is { } stored)
+            // A child's job row lands in that child's own history, which the restored child reads; only the root's own
+            // jobs are added to the live root here.
+            if (seq is { } stored && string.Equals(record.SessionId, sessionId, StringComparison.Ordinal))
             {
                 root.Add(message, stored);
             }
@@ -845,6 +847,11 @@ public sealed class AgentHost : IDisposable
     private async ValueTask DeliverBackgroundJobResultAsync(string sessionId, ChatMessage message)
     {
         ArgumentNullException.ThrowIfNull(message);
+        if (await scheduler.TryDeliverSyntheticToChildAsync(sessionId, message).ConfigureAwait(false))
+        {
+            return;
+        }
+
         if (await messenger.TryDeliverReceiptAsync(sessionId, message, null).ConfigureAwait(false))
         {
             return;
@@ -863,12 +870,22 @@ public sealed class AgentHost : IDisposable
     {
         ArgumentNullException.ThrowIfNull(report);
         var running = backgroundJobs.RunningLines(report.ChildSessionId, report.ParentSessionId);
+        var nested = scheduler.RunningBackgroundLines(report.ChildSessionId);
+        if (nested.Count > 0)
+        {
+            var combined = new List<string>(running.Count + nested.Count);
+            combined.AddRange(running);
+            combined.AddRange(nested);
+            running = combined;
+        }
+
         if (running.Count > 0)
         {
             var outstanding = "Background work still running:\n" + string.Join('\n', running);
             report = report with
             {
                 Report = string.IsNullOrWhiteSpace(report.Report) ? outstanding : report.Report + "\n\n" + outstanding,
+                Running = true,
             };
         }
 
@@ -878,19 +895,28 @@ public sealed class AgentHost : IDisposable
             return;
         }
 
-        var message = ChatMessage.Synthetic(text, description: report.Kind, source: "subagent");
+        var message = ChatMessage.Synthetic(text, description: report.Kind, source: SyntheticSources.Subagent);
         var root = Volatile.Read(ref rootSession);
-        var isRoot = string.Equals(report.ParentAgentId, "root", StringComparison.Ordinal)
-            || (root is not null && string.Equals(report.ParentSessionId, root.SessionId, StringComparison.Ordinal));
+        // The host's depth-0 agent is not in the scheduler's instances: its turns are driven by the app's session runtime
+        // (the tab's receipt seam), so a report addressed to it routes there. Every other parent is a nested child instance.
+        var parentIsRoot = root is not null
+            && string.Equals(report.ParentSessionId, root.SessionId, StringComparison.Ordinal);
 
         // A session the app has a view of: its own receipt path is the complete one (boundary delivery, transcript card, unread).
-        if (isRoot)
+        if (parentIsRoot)
         {
             if (!await messenger.TryDeliverReceiptAsync(report.ParentSessionId, message, null).ConfigureAwait(false))
             {
                 await AppendMessageToSessionAsync(report.ParentSessionId, message, CancellationToken.None).ConfigureAwait(false);
             }
 
+            return;
+        }
+
+        // The parent is another sub-agent instance (nested delegation): a running one takes it at its next boundary, an idle one
+        // is woken for another round just like a session that went idle with background work.
+        if (await scheduler.TryDeliverSyntheticToChildAsync(report.ParentSessionId, message).ConfigureAwait(false))
+        {
             return;
         }
 
@@ -1112,8 +1138,15 @@ public sealed class AgentHost : IDisposable
         await deliveryGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            root.ReplaceHistory(
-                await SessionHistory.LoadAsync(sessionStore, sessionId, root.Definition.Model, ct).ConfigureAwait(false));
+            var loaded = await SessionHistory.LoadForResumeAsync(
+                    sessionStore,
+                    sessionId,
+                    root.Definition.Model,
+                    ct,
+                    options.CredentialId?.Invoke(root.Definition.Model))
+                .ConfigureAwait(false);
+            root.ReplaceHistory(loaded.History, loaded.State);
+            root.CompactionsSettled = loaded.CompactionsSettled;
             await RecoverBackgroundJobsAsync(root, sessionId, ct).ConfigureAwait(false);
             PublishRoot(root);
         }
@@ -1147,8 +1180,9 @@ public sealed class AgentHost : IDisposable
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // Cancellation is honored while the caller waits, except when the durable row already committed: the loop
-            // has applied that checkpoint and the caller receives its outcome instead of losing a committed result.
-            if (!await CompactionCommittedAsync(instance.SessionId, request.Seq).ConfigureAwait(false))
+            // has applied that checkpoint and the caller receives its outcome instead of losing a committed result. The
+            // row may have been re-sequenced at the execution boundary, so the request id is the stable identity.
+            if (!await CompactionCommittedAsync(instance.SessionId, request.Id).ConfigureAwait(false))
             {
                 throw;
             }
@@ -1164,26 +1198,22 @@ public sealed class AgentHost : IDisposable
         return outcome.Result;
     }
 
-    private async Task<bool> CompactionCommittedAsync(string sessionId, long? seq)
+    private async Task<bool> CompactionCommittedAsync(string sessionId, string inputId)
     {
-        if (store is not { } sessionStore || seq is not { } rowSeq)
+        if (store is not { } sessionStore)
         {
             return false;
         }
 
         try
         {
-            foreach (var record in await sessionStore.GetCompactionsAsync(sessionId, CancellationToken.None).ConfigureAwait(false))
-            {
-                if (record.Seq == rowSeq)
-                {
-                    return record.Status == CompactionStatus.Completed;
-                }
-            }
+            return await sessionStore.FindCompactionByInputIdAsync(inputId, CancellationToken.None).ConfigureAwait(false)
+                       is { Status: CompactionStatus.Completed } record
+                   && string.Equals(record.SessionId, sessionId, StringComparison.Ordinal);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            ForgeLog.Warn("agent.compaction", $"could not check committed row {rowSeq} of session {sessionId}: {exception.Message}");
+            ForgeLog.Warn("agent.compaction", $"could not check committed row {inputId} of session {sessionId}: {exception.Message}");
         }
 
         return false;

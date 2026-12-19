@@ -308,7 +308,80 @@ public sealed class SessionSearchToolsTests : IDisposable
         var result = await store.SearchSessionsAsync(new SessionSearchQuery("walrus", Limit: 5), CancellationToken.None);
 
         var match = Assert.Single(Assert.Single(result.Results!).Matches);
-        Assert.Contains("WALRUS", match.Text, StringComparison.Ordinal);
+        Assert.Equal(
+            "…" + new string('\uD55C', 119) + " WALRUS " + new string('z', 113) + "…",
+            match.Text);
+    }
+
+    [Fact]
+    public async Task Search_snippets_window_ascii_matches_and_collapse_whitespace()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var session = await store.CreateSessionAsync(directory, "snippet ascii", CancellationToken.None);
+        var text = new string('x', 200) + "   BETA\n\nGAMMA " + new string('y', 300);
+        await store.AppendAsync(session.Id, ChatMessage.User(text), null, CancellationToken.None);
+
+        var result = await store.SearchSessionsAsync(new SessionSearchQuery("beta gamma", Limit: 5), CancellationToken.None);
+
+        var match = Assert.Single(Assert.Single(result.Results!).Matches);
+        Assert.Equal(
+            "…" + new string('x', 117) + " BETA GAMMA " + new string('y', 108) + "…",
+            match.Text);
+    }
+
+    [Fact]
+    public async Task Search_snippets_keep_original_offset_for_stable_non_ascii_text()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var session = await store.CreateSessionAsync(directory, "snippet cjk", CancellationToken.None);
+        var text = new string('中', 200) + " needle " + new string('z', 300);
+        await store.AppendAsync(session.Id, ChatMessage.User(text), null, CancellationToken.None);
+
+        var result = await store.SearchSessionsAsync(new SessionSearchQuery("needle", Limit: 5), CancellationToken.None);
+
+        var match = Assert.Single(Assert.Single(result.Results!).Matches);
+        Assert.Equal(
+            "…" + new string('中', 119) + " needle " + new string('z', 113) + "…",
+            match.Text);
+    }
+
+    [Fact]
+    public async Task Search_snippets_keep_utf16_offset_for_supplementary_uppercase_matches()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var session = await store.CreateSessionAsync(directory, "snippet astral", CancellationToken.None);
+        var text = new string('中', 200) + " \U00010400 " + new string('z', 300);
+        await store.AppendAsync(session.Id, ChatMessage.User(text), null, CancellationToken.None);
+
+        var result = await store.SearchSessionsAsync(new SessionSearchQuery("\U00010428", Limit: 5), CancellationToken.None);
+
+        var match = Assert.Single(Assert.Single(result.Results!).Matches);
+        Assert.Equal(
+            "…" + new string('中', 119) + " \U00010400 " + new string('z', 117) + "…",
+            match.Text);
+    }
+
+    [Fact]
+    public async Task Read_tool_reports_deleted_sessions_as_missing()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var session = await store.CreateSessionAsync(directory, "deleted", CancellationToken.None);
+        await store.AppendAsync(session.Id, ChatMessage.User("gone"), null, CancellationToken.None);
+        await store.SetStatusAsync(session.Id, SessionStatus.Deleted, CancellationToken.None);
+
+        Assert.Null(await store.ReadSessionPageAsync(new SessionReadQuery(session.Id), CancellationToken.None));
+        var tool = new SessionReadTool(store);
+        var result = await tool.InvokeAsync(
+            new ToolCall("r1", SessionReadTool.Name, JsonSerializer.Serialize(new { sessionID = session.Id })),
+            new ToolContext(session.Id, directory),
+            CancellationToken.None);
+
+        Assert.True(result.IsError);
+        Assert.Equal($"Session not found: {session.Id}", result.Content);
     }
 
     [Fact]
@@ -349,7 +422,7 @@ public sealed class SessionSearchToolsTests : IDisposable
             var ct = TestContext.Current.CancellationToken;
             await connection.OpenAsync(ct);
             await using var command = connection.CreateCommand();
-            command.CommandText = "DROP TRIGGER session_search_session_insert; DROP TRIGGER session_search_session_update; DROP TRIGGER session_search_session_delete; DROP TRIGGER session_search_message_insert; DROP TRIGGER session_search_message_delete; DROP TRIGGER session_search_compaction_insert; DROP TRIGGER session_search_compaction_update; DROP TRIGGER session_search_compaction_delete; DROP VIEW session_search_source; DROP TABLE session_search; DROP TABLE session_search_document; DROP TABLE session_compactions; ALTER TABLE messages DROP COLUMN model_key; PRAGMA user_version = 25;";
+            command.CommandText = "DROP TRIGGER session_search_session_insert; DROP TRIGGER session_search_session_update; DROP TRIGGER session_search_session_delete; DROP TRIGGER session_search_message_insert; DROP TRIGGER session_search_message_delete; DROP TRIGGER session_search_compaction_insert; DROP TRIGGER session_search_compaction_update; DROP TRIGGER session_search_compaction_delete; DROP VIEW IF EXISTS session_search_source; DROP TABLE session_search; DROP TABLE session_search_document; DROP TABLE session_compactions; ALTER TABLE messages DROP COLUMN model_key; PRAGMA user_version = 25;";
             await command.ExecuteNonQueryAsync(ct);
         }
 

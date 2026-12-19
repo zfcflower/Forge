@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using Forge.Abstractions;
 using Forge.Core.Prompts;
@@ -47,7 +48,14 @@ public sealed record BackgroundChildReport(
     string Kind,
     SessionReplyStatus Status,
     string? Reason,
-    string Report);
+    string Report)
+{
+    /// <summary>
+    /// The child went idle with background work of its own still running: the report's state says <c>running</c> and its body
+    /// lists what is left, and a later report follows once that work finishes.
+    /// </summary>
+    public bool Running { get; init; }
+}
 
 /// <summary>
 /// Owns sub-agent instances: id allocation, the run gate per instance, the depth limit and the control surface
@@ -94,11 +102,34 @@ public sealed class SubAgentScheduler : ISubAgentControl
     private readonly HashSet<long> liveBackgroundRuns = [];
 
     /// <summary>
+    /// Child instances whose run ended and whose report is being shaped and delivered right now, by agent id. A synthetic
+    /// notice arriving in that window queues in <see cref="pendingDuringReport"/> instead of driving a second round ahead of
+    /// the report that round is still owed. Guarded by <see cref="gate"/>.
+    /// </summary>
+    private readonly HashSet<string> reporting = new(StringComparer.Ordinal);
+
+    /// <summary>Notices that arrived while the child's report was being delivered, in arrival order. Guarded by <see cref="gate"/>.</summary>
+    private readonly Dictionary<string, List<ChatMessage>> pendingDuringReport = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The report shaper a background spawn handed in (the Reviewer's verdict parser), kept until the child has no
+    /// outstanding background work of its own so an interim still-running report does not record a verdict early.
+    /// Guarded by <see cref="gate"/>.
+    /// </summary>
+    private readonly Dictionary<string, Func<SubAgentOutcome, ValueTask<string>>> deferredShapeReports = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// Bumped by every stop: one number for all sessions (teardown, a root's whole-tree stop) and one per parent session (an agent
     /// session's own stop). A spawn that read them before its (awaited) preparation can tell afterwards that a stop covering it ran
     /// meanwhile, and ends itself instead of starting a run the stop never saw.
     /// </summary>
     private long backgroundEpochAll;
+
+    /// <summary>
+    /// Bumped by every stop, bounded or whole-tree: a synthetic notice arriving after its child's last run started under an
+    /// older epoch is stored in that child's history instead of automatically waking it for another round.
+    /// </summary>
+    private long wakeEpoch;
 
     private readonly Dictionary<string, long> backgroundEpochs = new(StringComparer.Ordinal);
 
@@ -413,6 +444,29 @@ public sealed class SubAgentScheduler : ISubAgentControl
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
+    /// <summary>One line per background child sub-agent still running for <paramref name="sessionId"/>, for a parent report's
+    /// still-running list.</summary>
+    internal IReadOnlyList<string> RunningBackgroundLines(string sessionId)
+    {
+        List<string>? lines = null;
+        lock (gate)
+        {
+            foreach (var (agentId, run) in backgroundRuns)
+            {
+                if (!string.Equals(run.SessionId, sessionId, StringComparison.Ordinal)
+                    || !instances.TryGetValue(agentId, out var instance)
+                    || (!instance.IsAcquired && instance.Control is null))
+                {
+                    continue;
+                }
+
+                (lines ??= []).Add(string.Concat("- subagent (", instance.Definition.Name, ", sessionID: ", instance.SessionId, ")"));
+            }
+        }
+
+        return lines is null ? [] : lines;
+    }
+
     /// <summary>The direct child of <paramref name="root"/> that <paramref name="from"/> is or descends from; null for the root itself or outside its tree.</summary>
     private static async Task<string?> DirectChildAsync(
         string from,
@@ -517,6 +571,33 @@ public sealed class SubAgentScheduler : ISubAgentControl
         foreach (var candidate in instances.Values)
         {
             if (string.Equals(candidate.SessionId, id, StringComparison.Ordinal))
+            {
+                instance = candidate;
+                return true;
+            }
+        }
+
+        instance = null!;
+        return false;
+    }
+
+    /// <summary>
+    /// Resolves the child a <c>resumeId</c> names, and only that path: the exact agentId, then the exact child sessionID,
+    /// then either id written with other case - a model types the id, and kinds already compare case-insensitively. The
+    /// control surface keeps the exact resolution: an id it half-matched would disagree with the run and finished tables
+    /// it looks up next.
+    /// </summary>
+    private bool TryResolveResumeInstanceLocked(string id, out AgentInstance instance)
+    {
+        if (TryResolveInstanceLocked(id, out instance))
+        {
+            return true;
+        }
+
+        foreach (var candidate in instances.Values)
+        {
+            if (string.Equals(candidate.Id, id, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(candidate.SessionId, id, StringComparison.OrdinalIgnoreCase))
             {
                 instance = candidate;
                 return true;
@@ -708,8 +789,15 @@ public sealed class SubAgentScheduler : ISubAgentControl
             return refusal;
         }
 
-        return await DriveToEndAsync(prepared.Instance!, task, sink, parentId, prepared.Watch, prepared.Reused, ct)
+        var instance = prepared.Instance!;
+        var (outcome, continuation) = await DriveToEndAsync(instance, task, sink, parentId, prepared.Watch, prepared.Reused, reports: false, ct)
             .ConfigureAwait(false);
+        if (continuation is not null)
+        {
+            ScheduleContinuation(instance, continuation, context.SessionId);
+        }
+
+        return outcome;
     }
 
     /// <summary>
@@ -741,6 +829,9 @@ public sealed class SubAgentScheduler : ISubAgentControl
         bool allowAutoReuse = true,
         CancellationToken ct = default)
     {
+        // Normalized before anything here can echo it back: a stop that lands while the spawn is still being prepared answers
+        // with the id this spawn was given, and that id has to read the same as the one the preparation resolves.
+        resumeId = string.IsNullOrWhiteSpace(resumeId) ? null : resumeId.Trim();
         // One event, one route: a background child outlives the turn that started it, so the session that owns it - not that
         // turn's channel - is what its events are for.
         var events = SessionEvents is { } owned ? new SessionOwnedSink(sink, owned) : sink;
@@ -784,6 +875,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
             {
                 backgroundRuns[instance.Id] = new BackgroundRun(context.SessionId, run);
                 liveBackgroundRuns.Add(run);
+                if (shapeReport is not null)
+                {
+                    deferredShapeReports[instance.Id] = shapeReport;
+                }
             }
         }
 
@@ -810,7 +905,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             owner.Stop(id, "the tool call that started it was cancelled");
         }, (this, instance.Id));
 
-        _ = CompleteInBackgroundAsync(instance, task, events, parentId, prepared.Watch, prepared.Reused, context, shapeReport, run, onCompleted);
+        _ = CompleteInBackgroundAsync(instance, task, events, parentId, prepared.Watch, prepared.Reused, context, run, onCompleted);
 
         if (!ct.IsCancellationRequested)
         {
@@ -881,6 +976,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         string[] ids;
         lock (gate)
         {
+            wakeEpoch++;
             if (parentSessionId is null)
             {
                 backgroundEpochAll++;
@@ -943,62 +1039,111 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// instance for the next turn. Shared by the tool's spawn (which never waits) and by the caller that waits for its result - a
     /// step or change review - so both drive and clean up identically.
     /// </summary>
-    private async Task<SubAgentOutcome> DriveToEndAsync(
+    private async Task<(SubAgentOutcome Outcome, ChatMessage? Continuation)> DriveToEndAsync(
         AgentInstance instance,
         string task,
         IAgentEventSink sink,
         string parentId,
         Stopwatch watch,
         bool reused,
+        bool reports,
+        CancellationToken ct) =>
+        await DriveMessageToEndAsync(instance, ChatMessage.User(task), task, sink, parentId, watch, reused, reports, ct)
+            .ConfigureAwait(false);
+
+    /// <summary>
+    /// Drives one child run and reports whether a synthetic interjection that arrived after the run's last boundary must
+    /// become the input of a continuation round. The last leftover is returned unpersisted so the continuation's own loop
+    /// persists it once instead of a duplicate landing in history.
+    /// </summary>
+    private async Task<(SubAgentOutcome Outcome, ChatMessage? Continuation)> DriveMessageToEndAsync(
+        AgentInstance instance,
+        ChatMessage message,
+        string task,
+        IAgentEventSink sink,
+        string parentId,
+        Stopwatch watch,
+        bool reused,
+        bool reports,
         CancellationToken ct)
     {
+        SubAgentOutcome? outcome = null;
+        ChatMessage? continuation = null;
+        ExceptionDispatchInfo? cancelled = null;
         try
         {
-            var outcome = await DriveAsync(instance, ChatMessage.User(task), task, sink, parentId, watch, ct, captureCheckpoint: true).ConfigureAwait(false);
+            var driven = await DriveAsync(instance, message, task, sink, string.IsNullOrEmpty(parentId) ? null : parentId, watch, ct, captureCheckpoint: true).ConfigureAwait(false);
             // A run that finished with no text of its own is a failure the receipt names: the run's own finished event already went
             // out as Completed (the drive itself was ordinary), so the error lives in the outcome the caller reads, not in a
             // re-classified event.
-            if (!outcome.Stopped && !outcome.IsError && string.IsNullOrWhiteSpace(outcome.Text))
+            if (!driven.Stopped && !driven.IsError && string.IsNullOrWhiteSpace(driven.Text))
             {
                 var reason = EndedWithoutText(instance.Id);
                 sink.Emit(new AgentFailed(instance.Id, EndedWithoutTextReason));
-                return new SubAgentOutcome(instance.Id, reason, IsError: true) { Reason = EndedWithoutTextReason };
+                outcome = new SubAgentOutcome(instance.Id, reason, IsError: true) { Reason = EndedWithoutTextReason };
             }
-
-            return reused ? outcome with { Resumed = true } : outcome;
+            else
+            {
+                outcome = reused ? driven with { Resumed = true } : driven;
+            }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException exception)
         {
             // The caller's token was cancelled: that is not the child failing, and the caller (the tool loop) turns it into the
             // "cancelled by the user" result every other tool gets. Swallowing it here would record a review as failed when the
             // user only stopped it.
-            throw;
+            cancelled = ExceptionDispatchInfo.Capture(exception);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            return new SubAgentOutcome(instance.Id, FailedText(instance, exception), IsError: true)
+            outcome = new SubAgentOutcome(instance.Id, FailedText(instance, exception), IsError: true)
             {
                 Reason = exception.Message,
             };
         }
         finally
         {
+            if (reports)
+            {
+                lock (gate)
+                {
+                    reporting.Add(instance.Id);
+                }
+            }
+
             // Order matters: the leftovers are taken while this run still owns the instance (a new turn cannot start under the
             // write), and the gate is released only after they are in the history. A failed leftover write must still release
             // the instance and let the run's report go out.
             try
             {
-                await PersistLeftoverInterjectionsAsync(instance).ConfigureAwait(false);
+                continuation = await TakeFollowUpAsync(instance).ConfigureAwait(false);
+                if (cancelled is not null && continuation is not null)
+                {
+                    if (!await QuietAppendAsync(instance, continuation).ConfigureAwait(false))
+                    {
+                        instance.Interject(continuation);
+                    }
+
+                    continuation = null;
+                }
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
                 ForgeLog.Warn("sub-agent", $"leftover interjections of '{instance.Id}' could not be persisted: {exception.Message}");
+                continuation = null;
             }
             finally
             {
                 instance.Release();
             }
         }
+
+        if (cancelled is not null)
+        {
+            cancelled.Throw();
+        }
+
+        return (outcome!, continuation);
     }
 
     /// <summary>One background child's run: drive it, then say how it ended.</summary>
@@ -1010,10 +1155,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
         Stopwatch watch,
         bool reused,
         ToolContext context,
-        Func<SubAgentOutcome, ValueTask<string>>? shapeReport,
         long run,
         Action? onCompleted)
     {
+        ChatMessage? continuation = null;
         try
         {
             // A background run's token is nobody's: DriveAsync converts a stop into a Stopped outcome, so the only cancellation
@@ -1023,9 +1168,9 @@ public sealed class SubAgentScheduler : ISubAgentControl
             var reported = false;
             try
             {
-                outcome = await DriveToEndAsync(instance, task, sink, parentId, watch, reused, CancellationToken.None)
+                (outcome, continuation) = await DriveToEndAsync(instance, task, sink, parentId, watch, reused, reports: true, CancellationToken.None)
                     .ConfigureAwait(false);
-                await ReportAsync(instance, outcome, parentId, context, shapeReport).ConfigureAwait(false);
+                await ReportAsync(instance, outcome, parentId, context).ConfigureAwait(false);
                 reported = true;
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -1039,7 +1184,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     };
                     try
                     {
-                        await ReportAsync(instance, failed, parentId, context, shapeReport).ConfigureAwait(false);
+                        await ReportAsync(instance, failed, parentId, context).ConfigureAwait(false);
                     }
                     catch (Exception reportException) when (reportException is not OutOfMemoryException)
                     {
@@ -1050,23 +1195,494 @@ public sealed class SubAgentScheduler : ISubAgentControl
         }
         finally
         {
-            // Runs on every path, including a cancellation that never shapes a report: a caller holding a "one at a time" slot
-            // must not be left waiting on a run that is already over.
-            onCompleted?.Invoke();
+            try
+            {
+                // Runs on every path, including a cancellation that never shapes a report: a caller holding a "one at a time" slot
+                // must not be left waiting on a run that is already over.
+                onCompleted?.Invoke();
+            }
+            finally
+            {
+                lock (gate)
+                {
+                    // Its own count goes whatever happened, by its own number: this run's report is over, and no other run can have
+                    // taken this entry over.
+                    liveBackgroundRuns.Remove(run);
+                    // Only this run's own registration goes: the instance is reusable as soon as its run ended (the shaping and delivery
+                    // of the report happen after that), so a second run of the same child may already own the slot - deleting it here
+                    // would take that run out of every stop's reach.
+                    if (backgroundRuns.TryGetValue(instance.Id, out var current) && current.Sequence == run)
+                    {
+                        backgroundRuns.Remove(instance.Id);
+                        backgroundStopPending.Remove(instance.Id);
+                    }
+                }
+
+                // Only after this round's report: notices queued while reporting (and a leftover from this run's end) drive the
+                // child's next round in arrival order instead of overtaking the report that round is still owed.
+                await FinishReportingAsync(instance, continuation, context.SessionId).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Delivers a synthetic completion notice to the sub-agent session that produced it. A running child takes it as an
+    /// interjection at its next tool-batch boundary; an idle child is woken for another round, and when that round ends its
+    /// report goes back to the parent session. A child dropped from the roster is rebuilt from its stored state first; a stop
+    /// that landed since its last run started makes this a quiet history append instead of a new round. False when no stored or
+    /// live child owns the session, so the caller keeps its fallback.
+    /// </summary>
+    internal async Task<bool> TryDeliverSyntheticToChildAsync(string sessionId, ChatMessage message)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentNullException.ThrowIfNull(message);
+
+        AgentInstance? target;
+        lock (gate)
+        {
+            if (backgroundClosed)
+            {
+                return false;
+            }
+
+            target = FindInstanceBySessionLocked(sessionId);
+            if (target is not null && reporting.Contains(target.Id))
+            {
+                QueuePendingLocked(target.Id, message);
+                return true;
+            }
+        }
+
+        target ??= await RestoreDroppedChildAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
+        if (target is null)
+        {
+            return false;
+        }
+
+        var parentSessionId = await ParentSessionOfAsync(target).ConfigureAwait(false);
+        var acquired = false;
+        var wake = false;
+        var run = 0L;
+        lock (gate)
+        {
+            if (backgroundClosed)
+            {
+                return false;
+            }
+
+            var candidate = FindInstanceBySessionLocked(sessionId);
+            if (candidate is null)
+            {
+                return false;
+            }
+
+            target = candidate;
+            if (reporting.Contains(candidate.Id))
+            {
+                QueuePendingLocked(candidate.Id, message);
+                return true;
+            }
+
+            if (candidate.Control is null && candidate.TryAcquire())
+            {
+                acquired = true;
+                if (candidate.BackgroundGeneration == wakeEpoch)
+                {
+                    wake = true;
+                    run = ++backgroundRunSequence;
+                    backgroundRuns[candidate.Id] = new BackgroundRun(parentSessionId, run);
+                    liveBackgroundRuns.Add(run);
+                }
+            }
+        }
+
+        if (!acquired)
+        {
+            target.Interject(message);
+            return true;
+        }
+
+        if (!wake)
+        {
+            var stored = false;
+            try
+            {
+                stored = await QuietAppendAsync(target, message).ConfigureAwait(false);
+            }
+            finally
+            {
+                target.Release();
+            }
+
+            return stored;
+        }
+
+        _ = Task.Run(() => CompleteWakeChildAsync(target, message, parentSessionId, run), CancellationToken.None);
+        return true;
+    }
+
+    private async Task CompleteWakeChildAsync(AgentInstance instance, ChatMessage message, string parentSessionId, long run)
+    {
+        var driven = false;
+        ChatMessage? continuation = null;
+        try
+        {
+            var parentId = ResolveParentAgentId(parentSessionId);
+            IAgentEventSink sink = SessionEvents is { } events ? new SessionOwnedSink(DropSink.Instance, events) : DropSink.Instance;
+            var watch = Stopwatch.StartNew();
+            var context = new ToolContext(parentSessionId, instance.WorkingDirectory, Math.Max(0, instance.Depth - 1));
+            var task = TextOf(message);
+            SubAgentOutcome outcome;
+            try
+            {
+                driven = true;
+                (outcome, continuation) = await DriveMessageToEndAsync(instance, message, task, sink, parentId, watch, reused: false, reports: true, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                outcome = new SubAgentOutcome(instance.Id, FailedText(instance, exception), IsError: true)
+                {
+                    Reason = exception.Message,
+                };
+            }
+
+            await ReportAsync(instance, outcome, parentId, context).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("sub-agent", $"background wake of '{instance.Id}' failed: {exception.Message}");
+        }
+        finally
+        {
+            if (!driven)
+            {
+                instance.Release();
+            }
+
             lock (gate)
             {
-                // Its own count goes whatever happened, by its own number: this run's report is over, and no other run can have
-                // taken this entry over.
                 liveBackgroundRuns.Remove(run);
-                // Only this run's own registration goes: the instance is reusable as soon as its run ended (the shaping and delivery
-                // of the report happen after that), so a second run of the same child may already own the slot - deleting it here
-                // would take that run out of every stop's reach.
                 if (backgroundRuns.TryGetValue(instance.Id, out var current) && current.Sequence == run)
                 {
                     backgroundRuns.Remove(instance.Id);
                     backgroundStopPending.Remove(instance.Id);
                 }
             }
+
+            if (driven)
+            {
+                await FinishReportingAsync(instance, continuation, parentSessionId).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Clears the report-in-flight marker and drives one continuation round for the notices that arrived while the report
+    /// was being delivered (plus any leftover from the run itself), keeping per-child reports in round order. Earlier notices
+    /// of a batch are appended to history and the last becomes the continuation's input.
+    /// </summary>
+    private async Task FinishReportingAsync(AgentInstance instance, ChatMessage? continuation, string parentSessionId)
+    {
+        List<ChatMessage>? messages = null;
+        bool acquired;
+        lock (gate)
+        {
+            reporting.Remove(instance.Id);
+            if (continuation is not null)
+            {
+                (messages ??= []).Add(continuation);
+            }
+
+            if (pendingDuringReport.Remove(instance.Id, out var pending))
+            {
+                (messages ??= []).AddRange(pending);
+            }
+
+            // Taking the gate in the same critical section that drops the reporting marker keeps a notice arriving right
+            // now from starting a wake of its own ahead of the messages collected here.
+            acquired = messages is not null && instance.TryAcquire();
+        }
+
+        if (messages is null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(parentSessionId))
+        {
+            parentSessionId = instance.OwningSession;
+        }
+
+        if (!acquired)
+        {
+            foreach (var message in messages)
+            {
+                instance.Interject(message);
+            }
+
+            return;
+        }
+
+        var wake = false;
+        var run = 0L;
+        lock (gate)
+        {
+            if (!backgroundClosed && instance.BackgroundGeneration == wakeEpoch)
+            {
+                wake = true;
+                run = ++backgroundRunSequence;
+                backgroundRuns[instance.Id] = new BackgroundRun(parentSessionId, run);
+                liveBackgroundRuns.Add(run);
+            }
+        }
+
+        if (!wake)
+        {
+            try
+            {
+                foreach (var message in messages)
+                {
+                    if (!await QuietAppendAsync(instance, message).ConfigureAwait(false))
+                    {
+                        instance.Interject(message);
+                    }
+                }
+            }
+            finally
+            {
+                instance.Release();
+            }
+
+            return;
+        }
+
+        for (var index = 0; index < messages.Count - 1; index++)
+        {
+            if (!await QuietAppendAsync(instance, messages[index]).ConfigureAwait(false))
+            {
+                instance.Interject(messages[index]);
+            }
+        }
+
+        _ = Task.Run(() => CompleteWakeChildAsync(instance, messages[^1], parentSessionId, run), CancellationToken.None);
+    }
+
+    private bool HasOutstandingChildWorkLocked(string sessionId)
+    {
+        foreach (var (agentId, run) in backgroundRuns)
+        {
+            if (string.Equals(run.SessionId, sessionId, StringComparison.Ordinal)
+                && instances.TryGetValue(agentId, out var instance)
+                && (instance.IsAcquired || instance.Control is not null))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void QueuePendingLocked(string instanceId, ChatMessage message)
+    {
+        if (pendingDuringReport.TryGetValue(instanceId, out var pending))
+        {
+            pending.Add(message);
+        }
+        else
+        {
+            pendingDuringReport[instanceId] = [message];
+        }
+    }
+
+    /// <summary>Schedules the next automatic round for a child that just finished one and still has a synthetic input.</summary>
+    private void ScheduleContinuation(AgentInstance instance, ChatMessage message, string parentSessionId)
+    {
+        if (string.IsNullOrEmpty(parentSessionId))
+        {
+            parentSessionId = instance.OwningSession;
+        }
+
+        if (!instance.TryAcquire())
+        {
+            instance.Interject(message);
+            return;
+        }
+
+        var wake = false;
+        var run = 0L;
+        lock (gate)
+        {
+            if (!backgroundClosed && instance.BackgroundGeneration == wakeEpoch)
+            {
+                wake = true;
+                run = ++backgroundRunSequence;
+                backgroundRuns[instance.Id] = new BackgroundRun(parentSessionId, run);
+                liveBackgroundRuns.Add(run);
+            }
+        }
+
+        if (!wake)
+        {
+            _ = PersistQuietlyAndReleaseAsync(instance, message);
+            return;
+        }
+
+        _ = Task.Run(() => CompleteWakeChildAsync(instance, message, parentSessionId, run), CancellationToken.None);
+    }
+
+    private async Task PersistQuietlyAndReleaseAsync(AgentInstance instance, ChatMessage message)
+    {
+        try
+        {
+            if (!await QuietAppendAsync(instance, message).ConfigureAwait(false))
+            {
+                instance.Interject(message);
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("sub-agent", $"synthetic notice of '{instance.SessionId}' could not be persisted: {exception.Message}");
+            instance.Interject(message);
+        }
+        finally
+        {
+            instance.Release();
+        }
+    }
+
+    /// <summary>Appends one synthetic notice to the child's stored and in-memory history without driving a round.</summary>
+    private async Task<bool> QuietAppendAsync(AgentInstance instance, ChatMessage message)
+    {
+        if (store is null)
+        {
+            instance.Add(message, 0);
+            return true;
+        }
+
+        try
+        {
+            var seq = await store.AppendAsync(instance.SessionId, message, null, CancellationToken.None).ConfigureAwait(false);
+            instance.Add(message, seq);
+            return true;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("sub-agent", $"synthetic notice for '{instance.SessionId}' could not be stored: {exception.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>The direct parent session of <paramref name="instance"/>, or its owning session when the row cannot be read.</summary>
+    private async Task<string> ParentSessionOfAsync(AgentInstance instance)
+    {
+        var parent = instance.OwningSession;
+        if (store is null)
+        {
+            return parent;
+        }
+
+        try
+        {
+            return (await store.GetSessionAsync(instance.SessionId, CancellationToken.None).ConfigureAwait(false))?.ParentSessionId ?? parent;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("sub-agent", $"parent of background child '{instance.SessionId}' could not be read: {exception.Message}");
+            return parent;
+        }
+    }
+
+    /// <summary>Rebuilds a child dropped by memory pressure, reuse pruning or a restart when its synthetic notice arrives.</summary>
+    private async Task<AgentInstance?> RestoreDroppedChildAsync(string sessionId, CancellationToken ct)
+    {
+        if (stateStore is null || RootSessionId.Length == 0)
+        {
+            return null;
+        }
+
+        RestorableSubAgent? candidate;
+        try
+        {
+            candidate = await stateStore.FindSubAgentStateAsync(RootSessionId, sessionId, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+        {
+            ForgeLog.Warn("sub-agent", $"state of background child '{sessionId}' could not be read: {exception.Message}");
+            return null;
+        }
+
+        if (candidate is null || !string.Equals(candidate.State.SessionId, sessionId, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var instance = await BuildRestoredInstanceAsync(candidate, requireAssistantContext: false, ct).ConfigureAwait(false);
+        if (instance is null)
+        {
+            return null;
+        }
+
+        lock (gate)
+        {
+            if (backgroundClosed)
+            {
+                return null;
+            }
+
+            if (instances.TryGetValue(candidate.State.AgentId, out var present))
+            {
+                return string.Equals(present.SessionId, sessionId, StringComparison.Ordinal) ? present : null;
+            }
+
+            instances[candidate.State.AgentId] = instance;
+            Account(candidate.State, instance);
+        }
+
+        return instance;
+    }
+
+    private AgentInstance? FindInstanceBySessionLocked(string sessionId)
+    {
+        // Session ids are globally unique and one live instance owns a session, so the first match is the only match.
+        foreach (var candidate in instances.Values)
+        {
+            if (string.Equals(candidate.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private string ResolveParentAgentId(string parentSessionId)
+    {
+        if (RootSessionId.Length > 0 && string.Equals(parentSessionId, RootSessionId, StringComparison.Ordinal))
+        {
+            return RootAgentId;
+        }
+
+        lock (gate)
+        {
+            foreach (var instance in instances.Values)
+            {
+                if (string.Equals(instance.SessionId, parentSessionId, StringComparison.Ordinal))
+                {
+                    return instance.Id;
+                }
+            }
+        }
+
+        return string.Empty;
+    }
+
+    private sealed class DropSink : IAgentEventSink
+    {
+        public static readonly DropSink Instance = new();
+
+        public void Emit(AgentEvent value)
+        {
         }
     }
 
@@ -1075,12 +1691,33 @@ public sealed class SubAgentScheduler : ISubAgentControl
         AgentInstance instance,
         SubAgentOutcome outcome,
         string parentId,
-        ToolContext context,
-        Func<SubAgentOutcome, ValueTask<string>>? shapeReport)
+        ToolContext context)
     {
-        // Shaped first and unconditionally: what the tool records about its child (a review's verdict, the step ledger) is the
-        // tool's business, not the delivery's - a host with no report sink (a bench, a bare test) must still see it happen.
+        // Shaped once per spawn: what the tool records about its child (a review's verdict, the step ledger) is the tool's
+        // business, not the delivery's. While the child still has background work of its own the shaper is kept back: the interim
+        // still-running report must not record an early verdict, and the wake round that finishes that work uses it instead.
         var text = outcome.Text;
+        Func<SubAgentOutcome, ValueTask<string>>? shapeReport = null;
+        bool deferred;
+        lock (gate)
+        {
+            deferred = deferredShapeReports.ContainsKey(instance.Id);
+        }
+
+        if (deferred)
+        {
+            var jobsRunning = HasOutstandingBackgroundWork?.Invoke(instance.SessionId) == true;
+            lock (gate)
+            {
+                if (deferredShapeReports.TryGetValue(instance.Id, out var stored)
+                    && (!(jobsRunning || HasOutstandingChildWorkLocked(instance.SessionId)) || outcome.IsError || outcome.Stopped))
+                {
+                    deferredShapeReports.Remove(instance.Id);
+                    shapeReport = stored;
+                }
+            }
+        }
+
         if (shapeReport is not null)
         {
             try
@@ -1117,6 +1754,47 @@ public sealed class SubAgentScheduler : ISubAgentControl
         {
             ForgeLog.Warn("sub-agent", $"background sub-agent report failed: {exception.Message}");
         }
+    }
+
+    /// <summary>
+    /// Takes the interjections a child run never reached a boundary for. All but the last are persisted into its stored and
+    /// in-memory history; the last is handed back for the continuation round so its own loop persists it once.
+    /// </summary>
+    private async Task<ChatMessage?> TakeFollowUpAsync(AgentInstance instance)
+    {
+        var leftovers = instance.TakeInterjections();
+        if (leftovers.Count == 0)
+        {
+            return null;
+        }
+
+        if (store is null)
+        {
+            for (var index = 0; index < leftovers.Count - 1; index++)
+            {
+                instance.Add(leftovers[index].ToMessage(), 0);
+            }
+
+            return leftovers[^1].ToMessage();
+        }
+
+        for (var index = 0; index < leftovers.Count - 1; index++)
+        {
+            var message = leftovers[index].ToMessage();
+            try
+            {
+                var seq = await store.AppendAsync(instance.SessionId, message, null, CancellationToken.None).ConfigureAwait(false);
+                instance.Add(message, seq);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                instance.ReturnInterjections(leftovers, index);
+                ForgeLog.Warn("sub-agent", $"a leftover interjection could not be stored: {exception.Message}");
+                return null;
+            }
+        }
+
+        return leftovers[^1].ToMessage();
     }
 
     /// <summary>
@@ -1183,6 +1861,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
         ArgumentException.ThrowIfNullOrWhiteSpace(kind);
         ArgumentNullException.ThrowIfNull(task);
 
+        // An id is text a model or an automation wrote, not one this scheduler typed: whitespace around it is nobody's, and a
+        // blank one names no child. Normalizing it here gives every entry the rule the tool already applies.
+        resumeId = string.IsNullOrWhiteSpace(resumeId) ? null : resumeId.Trim();
+
         // Only a session's own root agent (depth 0) delegates; a model-spawned child is the bottom of the tree and holds no
         // spawn tool, and this refusal answers any caller that still reaches the scheduler.
         if (!AgentHost.CanSpawnSubAgent(context.AgentDepth, options.MaxSubAgentDepth))
@@ -1229,36 +1911,14 @@ public sealed class SubAgentScheduler : ISubAgentControl
         {
             if (resumeId is not null)
             {
-                // Lookup, ownership checks, and TryAcquire happen under gate so concurrent expiration pruning cannot
-                // evict the instance between lookup and acquiring its run gate.
-                lock (gate)
+                var (acquired, refusal) = await AcquireResumeAsync(resumeId, owningSession, definition.Name, ct)
+                    .ConfigureAwait(false);
+                if (refusal is not null)
                 {
-                    PruneExpiredModelSubAgentsLocked(options.SubAgentReuseClock.GetUtcNow());
-                    if (!TryResolveInstanceLocked(resumeId, out var existing))
-                    {
-                        return new SubAgentOutcome(resumeId, $"No sub-agent with id '{resumeId}' exists.", IsError: true);
-                    }
-
-                    if (!string.Equals(existing.OwningSession, owningSession, StringComparison.Ordinal))
-                    {
-                        return new SubAgentOutcome(resumeId, $"No sub-agent with id '{resumeId}' exists.", IsError: true);
-                    }
-
-                    if (!string.Equals(existing.Definition.Name, definition.Name, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return new SubAgentOutcome(
-                            resumeId,
-                            $"Sub-agent '{resumeId}' is a {existing.Definition.Name}, not a {definition.Name}.",
-                            IsError: true);
-                    }
-
-                    if (!existing.TryAcquire())
-                    {
-                        return new SubAgentOutcome(resumeId, $"Sub-agent '{resumeId}' is still running.", IsError: true);
-                    }
-
-                    instance = existing;
+                    return refusal;
                 }
+
+                instance = acquired;
             }
 
             if (instance is null && resumeId is null && reuse && allowAutoReuse)
@@ -1271,6 +1931,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     {
                         if (!instances.TryGetValue(candidate.Id, out var current)
                             || !ReferenceEquals(current, candidate)
+                            || reporting.Contains(candidate.Id)
                             || !candidate.TryAcquire())
                         {
                             continue;
@@ -1347,6 +2008,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 if (!string.Equals(instance.Definition.Name, kind, StringComparison.OrdinalIgnoreCase)
                     || !instance.Definition.Model.Equals(model)
                     || instance.IsAcquired
+                    || reporting.Contains(instance.Id)
                     || notReusable.Contains(instance.Id)
                     || !string.Equals(instance.OwningSession, owningSession, StringComparison.Ordinal)
                     || !lastFinishedAt.TryGetValue(instance.Id, out var finishedAt)
@@ -1461,6 +2123,11 @@ public sealed class SubAgentScheduler : ISubAgentControl
         var checkpoint = captureCheckpoint ? SubAgentCheckpoint : null;
         try
         {
+            lock (gate)
+            {
+                instance.BackgroundGeneration = wakeEpoch;
+            }
+
             instance.ResetText();
             run = Attach(instance, sink, ct);
             if (parentId is not null)
@@ -1475,7 +2142,12 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     DateTimeOffset.UtcNow,
                     instance.Definition.Model.ProviderId,
                     instance.Definition.Model.Thinking,
-                    await IsFirstTurnAsync(instance, ct).ConfigureAwait(false)));
+                    await IsFirstTurnAsync(instance, ct).ConfigureAwait(false))
+                {
+                    MessageKind = message.Kind,
+                    Source = message.Source,
+                    Description = message.Description,
+                });
             }
 
             if (checkpoint is not null && (CanMutateWorkspace?.Invoke(instance) ?? false))
@@ -1903,7 +2575,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
     public async Task RestoreAsync(string rootSessionId, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootSessionId);
-        if (stateStore is null || store is not { } sessionStore)
+        if (stateStore is null || store is null)
         {
             return;
         }
@@ -1926,9 +2598,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             if (!state.Reusable
                 || state.FinishedAt is not { } finishedAt
                 || finishedAt > now
-                || now - finishedAt > options.SubAgentReuseWindow
-                || !Catalog.TryGet(state.Kind, out var definition)
-                || definition.ToolNames is not { Count: > 0 })
+                || now - finishedAt > options.SubAgentReuseWindow)
             {
                 continue;
             }
@@ -1941,41 +2611,284 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 }
             }
 
-            definition = definition with { Model = state.Model };
-            try
+            var instance = await BuildRestoredInstanceAsync(candidate, requireAssistantContext: true, ct).ConfigureAwait(false);
+            if (instance is null)
             {
-                var instance = new AgentInstance(
-                    state.AgentId,
-                    definition,
-                    state.SessionId,
-                    Path.GetFullPath(candidate.WorkingDirectory),
-                    candidate.Depth,
-                    composer.Compose(new PromptInput(layers, definition.Prompt)))
-                {
-                    OwningSession = candidate.OwningSession,
-                };
-                var history = await SessionHistory.LoadAsync(sessionStore, state.SessionId, definition.Model, ct).ConfigureAwait(false);
-                if (!HasReusableContext(history))
+                continue;
+            }
+
+            lock (gate)
+            {
+                if (!instances.TryAdd(state.AgentId, instance))
                 {
                     continue;
                 }
 
-                instance.ReplaceHistory(history);
-                lock (gate)
-                {
-                    if (!instances.TryAdd(state.AgentId, instance))
-                    {
-                        continue;
-                    }
+                lastFinishedAt[state.AgentId] = finishedAt;
+                BumpCounterLocked(instance.Definition.Name, state.AgentId);
+            }
+        }
+    }
 
-                    lastFinishedAt[state.AgentId] = finishedAt;
-                    BumpCounterLocked(definition.Name, state.AgentId);
+    /// <summary>
+    /// Resolves the child <paramref name="resumeId"/> names and takes its run gate. The roster is consulted first; a child
+    /// it no longer holds - its reuse window closed, memory pressure dropped its history, a restart never restored it - is
+    /// rebuilt from the store, which is what an id its parent names still continues. Resolution, ownership, kind and
+    /// <see cref="AgentInstance.TryAcquire"/> are decided under one gate, so a concurrent prune or memory trim cannot drop
+    /// the instance between the lookup and its run gate; a rebuilt instance is re-checked against the roster for the same
+    /// reason and read again if it was trimmed while its history was loading.
+    /// </summary>
+    private async Task<(AgentInstance? Instance, SubAgentOutcome? Refusal)> AcquireResumeAsync(
+        string resumeId,
+        string owningSession,
+        string kind,
+        CancellationToken ct)
+    {
+        AgentInstance? existing = null;
+        var restores = 0;
+        while (true)
+        {
+            AgentInstance? acquired = null;
+            SubAgentOutcome? refusal = null;
+            lock (gate)
+            {
+                if (existing is null)
+                {
+                    if (restores == 0)
+                    {
+                        PruneExpiredModelSubAgentsLocked(options.SubAgentReuseClock.GetUtcNow());
+                        if (TryResolveResumeInstanceLocked(resumeId, out var held))
+                        {
+                            existing = held;
+                        }
+                    }
+                }
+                else if (!instances.TryGetValue(existing.Id, out var current) || !ReferenceEquals(current, existing))
+                {
+                    // Trimmed while its history was loading: a run gate is taken on a roster entry, not on a reference.
+                    existing = null;
+                }
+
+                if (existing is not null)
+                {
+                    refusal = ResumeRefusal(resumeId, existing, owningSession, kind);
+                    if (refusal is null)
+                    {
+                        if (existing.TryAcquire())
+                        {
+                            acquired = existing;
+                        }
+                        else
+                        {
+                            refusal = new SubAgentOutcome(resumeId, $"Sub-agent '{resumeId}' is still running.", IsError: true);
+                        }
+                    }
                 }
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+
+            if (refusal is not null)
             {
-                ForgeLog.Warn("sub-agent", $"sub-agent '{state.AgentId}' was not restored: {exception.Message}");
+                return (null, refusal);
             }
+
+            if (acquired is not null)
+            {
+                return (acquired, null);
+            }
+
+            if (restores >= 2)
+            {
+                // The roster keeps dropping it (memory pressure running hot): stop here rather than spin on the store.
+                break;
+            }
+
+            restores++;
+            var restored = await RestoreInstanceAsync(owningSession, resumeId, kind, ct).ConfigureAwait(false);
+            if (restored.Refusal is not null)
+            {
+                return (null, restored.Refusal);
+            }
+
+            if (restored.Instance is null)
+            {
+                break;
+            }
+
+            existing = restored.Instance;
+        }
+
+        return (null, new SubAgentOutcome(resumeId, $"No sub-agent with id '{resumeId}' exists.", IsError: true));
+    }
+
+    /// <summary>The refusals a resolved resume answers before its run gate is taken; null when the child may be run.</summary>
+    private static SubAgentOutcome? ResumeRefusal(string resumeId, AgentInstance existing, string owningSession, string kind)
+    {
+        if (!string.Equals(existing.OwningSession, owningSession, StringComparison.Ordinal))
+        {
+            return new SubAgentOutcome(resumeId, $"No sub-agent with id '{resumeId}' exists.", IsError: true);
+        }
+
+        if (!string.Equals(existing.Definition.Name, kind, StringComparison.OrdinalIgnoreCase))
+        {
+            return new SubAgentOutcome(
+                resumeId,
+                $"Sub-agent '{resumeId}' is a {existing.Definition.Name}, not a {kind}.",
+                IsError: true);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Rebuilds one child by id from the store when the roster no longer holds it - its reuse window closed, memory pressure
+    /// dropped its history, or a restart never restored it - so a <c>resumeId</c> its parent names still continues that
+    /// conversation. Only a child of <paramref name="owningSession"/>'s tree resolves, and the stored row decides the model
+    /// the way a restart restores it. A row of another kind than <paramref name="kind"/> answers as the roster does, without
+    /// the history being read for a restore that is refused anyway. Null instance with no refusal means no such child - an
+    /// id nobody stored, a row with nothing to read back, or an id another conversation already holds.
+    /// </summary>
+    private async Task<(AgentInstance? Instance, SubAgentOutcome? Refusal)> RestoreInstanceAsync(
+        string owningSession,
+        string id,
+        string kind,
+        CancellationToken ct)
+    {
+        if (stateStore is null || string.IsNullOrWhiteSpace(owningSession))
+        {
+            return (null, null);
+        }
+
+        RestorableSubAgent? candidate;
+        try
+        {
+            candidate = await stateStore.FindSubAgentStateAsync(owningSession, id, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            ForgeLog.Warn("sub-agent", $"sub-agent state could not be read: {exception.Message}");
+            return (null, null);
+        }
+
+        if (candidate is null)
+        {
+            return (null, null);
+        }
+
+        var state = candidate.State;
+        if (!Catalog.TryGet(state.Kind, out var stored))
+        {
+            return (null, null);
+        }
+
+        if (!string.Equals(stored.Name, kind, StringComparison.OrdinalIgnoreCase))
+        {
+            return (null, new SubAgentOutcome(id, $"Sub-agent '{id}' is a {stored.Name}, not a {kind}.", IsError: true));
+        }
+
+        var instance = await BuildRestoredInstanceAsync(candidate, requireAssistantContext: false, ct).ConfigureAwait(false);
+        if (instance is null)
+        {
+            return (null, null);
+        }
+
+        lock (gate)
+        {
+            if (instances.TryGetValue(state.AgentId, out var present))
+            {
+                // Another resume won the race, or a fresh child took the id while this row was being read. Only the
+                // conversation the row names may answer for that id: continuing anything else would silently drop it.
+                if (!string.Equals(present.SessionId, state.SessionId, StringComparison.Ordinal))
+                {
+                    return (null, null);
+                }
+
+                Account(state, present);
+                return (present, null);
+            }
+
+            instances[state.AgentId] = instance;
+            Account(state, instance);
+        }
+
+        return (instance, null);
+    }
+
+    /// <summary>
+    /// Brings a restored instance's scheduling state in line with its stored row: the row's own end decides what a later
+    /// plain spawn may pick up - a child dropped under memory pressure or spawned not reusable stays out of the automatic
+    /// pick, one inside its window keeps its place in it - and the id counter moves past the restored id. Called under
+    /// <see cref="gate"/>.
+    /// </summary>
+    private void Account(SubAgentState state, AgentInstance instance)
+    {
+        if (state.FinishedAt is { } finishedAt)
+        {
+            lastFinishedAt.TryAdd(state.AgentId, finishedAt);
+        }
+
+        if (!state.Reusable)
+        {
+            notReusable.Add(state.AgentId);
+        }
+
+        BumpCounterLocked(instance.Definition.Name, state.AgentId);
+    }
+
+    /// <summary>
+    /// Builds one child from its stored state: the model it started with, the directory and depth it ran at, and the
+    /// conversation the store kept. Null when there is nothing to continue - a kind the catalog no longer carries with
+    /// tools, or, where <paramref name="requireAssistantContext"/> asks for it, a history with no assistant output to
+    /// continue from (the automatic restore's gate; an explicitly named id continues even a child that never spoke).
+    /// </summary>
+    private async Task<AgentInstance?> BuildRestoredInstanceAsync(
+        RestorableSubAgent candidate,
+        bool requireAssistantContext,
+        CancellationToken ct)
+    {
+        if (store is not { } sessionStore)
+        {
+            return null;
+        }
+
+        var state = candidate.State;
+        if (!Catalog.TryGet(state.Kind, out var definition) || definition.ToolNames is not { Count: > 0 })
+        {
+            return null;
+        }
+
+        definition = definition with { Model = state.Model };
+        try
+        {
+            var instance = new AgentInstance(
+                state.AgentId,
+                definition,
+                state.SessionId,
+                Path.GetFullPath(candidate.WorkingDirectory),
+                candidate.Depth,
+                composer.Compose(new PromptInput(layers, definition.Prompt)))
+            {
+                OwningSession = candidate.OwningSession,
+            };
+            var loaded = await SessionHistory.LoadForResumeAsync(
+                    sessionStore,
+                    state.SessionId,
+                    definition.Model,
+                    ct,
+                    options.CredentialId?.Invoke(definition.Model))
+                .ConfigureAwait(false);
+            if (requireAssistantContext && !HasReusableContext(loaded.History))
+            {
+                return null;
+            }
+
+            instance.ReplaceHistory(loaded.History, loaded.State);
+            instance.CompactionsSettled = loaded.CompactionsSettled;
+            return instance;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            ForgeLog.Warn("sub-agent", $"sub-agent '{state.AgentId}' was not restored: {exception.Message}");
+            return null;
         }
     }
 

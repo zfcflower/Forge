@@ -12,7 +12,7 @@ namespace Forge.Core.Storage;
 internal static partial class StorageSchema
 {
     /// <summary>Schema version this build writes and reads.</summary>
-    public const int Version = 28;
+    public const int Version = 31;
 
     public const string StatusActive = "Active";
     public const string StatusArchived = "Archived";
@@ -53,6 +53,7 @@ internal static partial class StorageSchema
             content_json TEXT NOT NULL,
             usage_json TEXT,
             model_key TEXT NULL,
+            injected_tokens INTEGER NOT NULL DEFAULT 0,
             at TEXT NOT NULL,
             PRIMARY KEY (session_id, seq)
         ) WITHOUT ROWID;
@@ -73,6 +74,7 @@ internal static partial class StorageSchema
             input_id TEXT NULL,
             error_type TEXT NULL,
             input_delivery TEXT NULL,
+            credential_id TEXT NULL,
             at TEXT NOT NULL,
             PRIMARY KEY (session_id, seq)
         ) WITHOUT ROWID;
@@ -530,6 +532,15 @@ internal static partial class StorageSchema
                 break;
             case 27:
                 await MigrateToV28Async(connection, transaction, ct).ConfigureAwait(false);
+                break;
+            case 28:
+                await MigrateToV29Async(connection, transaction, ct).ConfigureAwait(false);
+                break;
+            case 29:
+                await MigrateToV30Async(connection, transaction, ct).ConfigureAwait(false);
+                break;
+            case 30:
+                await MigrateToV31Async(connection, transaction, ct).ConfigureAwait(false);
                 break;
             default:
                 throw new InvalidOperationException($"No migration from schema {current.ToString(CultureInfo.InvariantCulture)}.");
@@ -994,6 +1005,51 @@ internal static partial class StorageSchema
         CancellationToken ct)
     {
         await AddColumnIfMissingAsync(connection, transaction, "sessions", "working_directory", "TEXT NULL", ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The v29 step: the cross-session search triggers compute each indexed row from the trigger's own row instead of
+    /// querying the source view, and index only standard user/assistant messages. Rebuilds the document table, FTS index,
+    /// triggers and backfilled rows once, so a v28 database also drops the rows the old view indexed for shell,
+    /// location-switched, skill and synthetic messages.
+    /// </summary>
+    private static async Task MigrateToV29Async(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        CancellationToken ct)
+    {
+        await InstallSessionSearchAsync(connection, transaction, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The v30 step: the token estimate of the request-time injected tail the measured assistant prompt carried, so a
+    /// resumed session's context estimate subtracts the same tail it added; existing rows default to 0.
+    /// </summary>
+    private static async Task MigrateToV30Async(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        CancellationToken ct)
+    {
+        await AddColumnIfMissingAsync(
+            connection,
+            transaction,
+            "messages",
+            "injected_tokens",
+            "INTEGER NOT NULL DEFAULT 0",
+            ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The v31 step: the opaque credential identity of a provider-native compaction window, so switching accounts does
+    /// not replay an encrypted window from another credential. Existing rows leave it null and stay replayable.
+    /// </summary>
+    private static async Task MigrateToV31Async(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        CancellationToken ct)
+    {
+        await AddColumnIfMissingAsync(connection, transaction, "session_compactions", "credential_id", "TEXT NULL", ct)
+            .ConfigureAwait(false);
     }
 
     /// <summary>

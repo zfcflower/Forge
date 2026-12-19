@@ -1,0 +1,290 @@
+using Forge.Abstractions;
+using Forge.App.Localization;
+using Forge.App.ViewModels;
+using Forge.Core.Storage;
+using Xunit;
+
+namespace Forge.App.Tests;
+
+/// <summary>
+/// Synthetic replies (background job results, sub-agent reports and session reply receipts) keep OpenCode's notice shape:
+/// a compact actor/outcome line with the model-facing body on hover, never a user bubble carrying raw XML.
+/// </summary>
+public sealed class SyntheticNoticeTests
+{
+    private static readonly DateTimeOffset At = new(2026, 12, 19, 0, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void A_background_shell_result_reads_as_a_shell_notice_with_its_command_and_body()
+    {
+        const string text = """
+            <background-result kind="shell" id="shell-1" state="completed" command="echo hi">
+            hi
+            </background-result>
+            """;
+        var content = SyntheticNotice.TryCreate(text, SyntheticSources.Shell, "echo hi");
+
+        Assert.NotNull(content);
+        Assert.Equal(
+            SessionStrings.SyntheticHeading("↳", SessionStrings.SyntheticShellActor(), SessionStrings.SyntheticStatusCompleted()).Resolve(),
+            content.HeadingText.Resolve());
+        Assert.Equal("echo hi", content.Detail);
+        Assert.Equal("hi", content.Body);
+        Assert.Equal(SyntheticNoticeTone.Completed, content.Tone);
+    }
+
+    [Fact]
+    public void A_failed_script_result_uses_the_error_tone_and_the_job_id()
+    {
+        const string text = """
+            <background-result kind="codemode" id="codemode-1" state="error">
+            boom
+            </background-result>
+            """;
+        var content = SyntheticNotice.TryCreate(text, SyntheticSources.CodeMode, "Code Mode script");
+
+        Assert.NotNull(content);
+        Assert.Equal(
+            SessionStrings.SyntheticHeading("!", SessionStrings.SyntheticScriptActor(), SessionStrings.SyntheticStatusFailed()).Resolve(),
+            content.HeadingText.Resolve());
+        Assert.Equal("codemode-1", content.Detail);
+        Assert.True(content.IsError);
+        Assert.False(content.IsWarning);
+    }
+
+    [Fact]
+    public void A_subagent_still_running_reports_the_running_state_and_keeps_the_outstanding_work_in_its_body()
+    {
+        const string text = """
+            <background-result kind="subagent" sessionID="child-session" state="running" description="Worker">
+            first report
+
+            Background work still running:
+            - shell (shell-1): sleep 10
+            </background-result>
+            """;
+        var content = SyntheticNotice.TryCreate(text, SyntheticSources.Subagent, "Worker");
+
+        Assert.NotNull(content);
+        Assert.Equal(
+            SessionStrings.SyntheticHeading("!", LocText.Literal("Worker"), SessionStrings.SyntheticStatusRunning()).Resolve(),
+            content.HeadingText.Resolve());
+        Assert.Empty(content.Detail);
+        Assert.Contains("Background work still running:", content.Body, StringComparison.Ordinal);
+        Assert.Equal(SyntheticNoticeTone.Info, content.Tone);
+    }
+
+    [Fact]
+    public void A_session_reply_receipt_reads_as_the_dispatch_and_sender_with_the_report_first_line()
+    {
+        var receipt = SessionReplies.Build(
+            "7",
+            "Agent会话",
+            SessionReplyStatus.Failed,
+            "turn stopped",
+            promptSeq: 0,
+            "已补上，构建通过。\n更多细节");
+
+        var content = SyntheticNotice.TryCreate(receipt, SyntheticSources.Session, "Agent会话");
+
+        Assert.NotNull(content);
+        Assert.Equal(SessionStrings.SyntheticSessionReply("!", "7", "Agent会话").Resolve(), content.HeadingText.Resolve());
+        Assert.Equal("已补上，构建通过。", content.Detail);
+        Assert.Contains("更多细节", content.Body, StringComparison.Ordinal);
+        Assert.True(content.IsError);
+    }
+
+    [Fact]
+    public void A_child_report_with_own_background_work_uses_the_running_state()
+    {
+        var text = SessionReplies.BuildChildReport(
+            "child-session",
+            "Worker",
+            SessionReplyStatus.Completed,
+            reason: null,
+            "partial\n\nBackground work still running:\n- shell (shell-1): sleep 10",
+            running: true);
+
+        Assert.Contains("<background-result kind=\"subagent\" sessionID=\"child-session\" state=\"running\" description=\"Worker\">", text, StringComparison.Ordinal);
+
+        var failed = SessionReplies.BuildChildReport(
+            "child-session",
+            "Worker",
+            SessionReplyStatus.Failed,
+            "boom",
+            "partial",
+            running: true);
+        Assert.Contains("<background-result kind=\"subagent\" sessionID=\"child-session\" state=\"running\" description=\"Worker\">", failed, StringComparison.Ordinal);
+        Assert.Contains("stop reason: boom", failed, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_long_shell_command_is_kept_in_the_tooltip_with_the_result_body()
+    {
+        const string command = "dotnet test --project tests/Forge.App.Tests --filter-class Very.Long.Namespace.SomeTests";
+        var text = $"<background-result kind=\"shell\" id=\"shell-1\" state=\"completed\" command=\"{command}\">\nall green\n</background-result>";
+
+        var content = SyntheticNotice.TryCreate(text, SyntheticSources.Shell, command);
+
+        Assert.NotNull(content);
+        Assert.Equal(command, content.Detail);
+        Assert.Contains(command, content.Tooltip, StringComparison.Ordinal);
+        Assert.Contains("all green", content.Tooltip, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_session_reply_detail_decodes_entities_from_the_wire_text()
+    {
+        var receipt = SessionReplies.Build(
+            "3",
+            "Review agent",
+            SessionReplyStatus.Completed,
+            reason: null,
+            promptSeq: 0,
+            "a &amp; b\nsecond line");
+
+        var content = SyntheticNotice.TryCreate(receipt, SyntheticSources.Session, "Review agent");
+
+        Assert.NotNull(content);
+        Assert.Equal("a & b", content.Detail);
+        Assert.Contains("second line", content.Tooltip, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Replaying_a_synthetic_result_draws_a_notice_round_and_not_a_user_bubble()
+    {
+        const string receipt = "<background-result kind=\"shell\" id=\"shell-1\" state=\"completed\" command=\"echo hi\">\nhi\n</background-result>";
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        StoredMessage[] messages =
+        [
+            new(1, ChatMessage.Synthetic(receipt, "echo hi", SyntheticSources.Shell), null, At),
+            new(2, ChatMessage.Assistant("done"), null, At.AddSeconds(1)),
+        ];
+
+        TranscriptReplay.Apply(transcript, messages, []);
+
+        var rows = transcript.Rounds.SelectMany(static round => round.Rows).ToList();
+        var notice = Assert.Single(rows.OfType<SyntheticNoticeViewModel>());
+        Assert.Equal(
+            SessionStrings.SyntheticHeading("↳", SessionStrings.SyntheticShellActor(), SessionStrings.SyntheticStatusCompleted()).Resolve(),
+            notice.Heading);
+        Assert.Equal("echo hi", notice.Detail);
+        Assert.Empty(rows.OfType<UserMessageViewModel>());
+        Assert.Single(rows.OfType<TurnMetaViewModel>());
+        Assert.Single(rows.OfType<TurnTextViewModel>());
+    }
+
+    [Fact]
+    public void A_legacy_background_result_still_parses_its_kind_and_command()
+    {
+        const string text = """
+            <background-result kind="shell" id="shell-7" state="completed" command="echo legacy">
+            legacy
+            </background-result>
+            """;
+
+        var content = SyntheticNotice.TryCreate(text, SyntheticSources.Background, "shell");
+
+        Assert.NotNull(content);
+        Assert.Equal(
+            SessionStrings.SyntheticHeading("↳", SessionStrings.SyntheticShellActor(), SessionStrings.SyntheticStatusCompleted()).Resolve(),
+            content.HeadingText.Resolve());
+        Assert.Equal("echo legacy", content.Detail);
+        Assert.Equal("legacy", content.Body);
+        Assert.Equal(SyntheticNoticeTone.Completed, content.Tone);
+    }
+
+    [Fact]
+    public void An_unknown_state_uses_the_info_tone_and_an_empty_result_has_no_tooltip()
+    {
+        const string text = """
+            <background-result kind="shell" id="shell-3" state="queued" command="echo queued">
+            soon
+            </background-result>
+            """;
+
+        var queued = SyntheticNotice.TryCreate(text, SyntheticSources.Shell, "echo queued");
+        Assert.NotNull(queued);
+        Assert.Equal(SyntheticNoticeTone.Info, queued.Tone);
+        Assert.Contains("echo queued", queued.Tooltip, StringComparison.Ordinal);
+        Assert.Contains("soon", queued.Tooltip, StringComparison.Ordinal);
+
+        var empty = SyntheticNotice.TryCreate(
+            "<background-result kind=\"shell\" id=\"shell-4\" state=\"completed\"></background-result>",
+            SyntheticSources.Shell,
+            description: null);
+        Assert.NotNull(empty);
+        Assert.Null(empty.Tooltip);
+    }
+
+    [Fact]
+    public void A_session_sourced_background_result_parses_as_a_background_result_not_a_reply()
+    {
+        const string text = """
+            <background-result kind="shell" id="shell-5" state="completed" command="echo mixed">
+            mixed
+            </background-result>
+            """;
+
+        var content = SyntheticNotice.TryCreate(text, SyntheticSources.Session, "Review agent");
+
+        Assert.NotNull(content);
+        Assert.Equal(
+            SessionStrings.SyntheticHeading("↳", SessionStrings.SyntheticShellActor(), SessionStrings.SyntheticStatusCompleted()).Resolve(),
+            content.HeadingText.Resolve());
+        Assert.Equal("echo mixed", content.Detail);
+        Assert.Equal("mixed", content.Body);
+    }
+
+    [Fact]
+    public void Replaying_a_synthetic_notice_inside_an_open_turn_stays_on_that_card()
+    {
+        const string receipt = "<background-result kind=\"shell\" id=\"shell-1\" state=\"completed\" command=\"echo hi\">\nhi\n</background-result>";
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        StoredMessage[] messages =
+        [
+            new(1, ChatMessage.User("task"), null, At),
+            new(2, ChatMessage.Synthetic(receipt, "echo hi", SyntheticSources.Shell), null, At.AddSeconds(1)),
+            new(3, ChatMessage.Assistant("done"), null, At.AddSeconds(2)),
+        ];
+        TurnMetric[] metrics =
+        [
+            new("session", 1, At, At.AddSeconds(2), TurnMetricStatus.Completed, "probe", "model", LastSeq: 3),
+        ];
+
+        TranscriptReplay.Apply(transcript, messages, metrics);
+
+        var round = Assert.Single(transcript.Rounds);
+        var notice = Assert.Single(round.Rows.OfType<TurnSyntheticNoticeViewModel>());
+        Assert.Equal("echo hi", notice.Detail);
+        Assert.Empty(round.Rows.OfType<SyntheticNoticeViewModel>());
+        Assert.Single(round.Rows.OfType<UserMessageViewModel>());
+        Assert.Single(round.Rows.OfType<TurnTextViewModel>());
+    }
+
+    [Fact]
+    public void Replaying_a_session_reply_receipt_draws_the_sender_notice_and_its_report()
+    {
+        var receipt = SessionReplies.Build(
+            "3",
+            "Review agent",
+            SessionReplyStatus.Completed,
+            reason: null,
+            promptSeq: 0,
+            "review found nothing");
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        StoredMessage[] messages =
+        [
+            new(1, ChatMessage.Synthetic(receipt, "Review agent", SyntheticSources.Session), null, At),
+        ];
+
+        TranscriptReplay.Apply(transcript, messages, []);
+
+        var row = Assert.Single(transcript.Rounds.SelectMany(static round => round.Rows).OfType<SyntheticNoticeViewModel>());
+        Assert.Equal(SessionStrings.SyntheticSessionReply("↳", "3", "Review agent").Resolve(), row.Heading);
+        Assert.Equal("review found nothing", row.Detail);
+        Assert.Empty(transcript.Rounds.SelectMany(static round => round.Rows).OfType<UserMessageViewModel>());
+        Assert.Empty(transcript.Rounds.SelectMany(static round => round.Rows).OfType<TurnMetaViewModel>());
+        Assert.Null(transcript.Current);
+    }
+}

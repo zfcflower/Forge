@@ -111,21 +111,22 @@ public sealed class AgentLoopReplyTimingTests : IDisposable
             {
                 if (index == 1)
                 {
-                    answered.Interject(ChatMessage.Synthetic(receipt, description: "shell", source: "background"));
+                    answered.Interject(ChatMessage.Synthetic(receipt, description: "echo hi", source: SyntheticSources.Shell));
                 }
             },
             new ProbeTool());
 
         var stored = Assert.Single(root.History, static message => message.Kind == MessageKind.Synthetic);
         Assert.Equal(MessageKind.Synthetic, stored.Kind);
-        Assert.Equal("background", stored.Source);
-        Assert.Equal("shell", stored.Description);
+        Assert.Equal("shell", stored.Source);
+        Assert.Equal("echo hi", stored.Description);
         Assert.Contains(receipt, stored.Content.OfType<TextBlock>().Single().Text, StringComparison.Ordinal);
         Assert.Equal(2, provider.Calls);
-        Assert.Contains(provider.Requests[1].Messages, static message => message.Kind == MessageKind.Synthetic && message.Source == "background");
+        Assert.Contains(provider.Requests[1].Messages, static message => message.Kind == MessageKind.Synthetic && message.Source == "shell");
         var interjected = Assert.Single(events.OfType<AgentInterjected>());
         Assert.Equal(MessageKind.Synthetic, interjected.Kind);
-        Assert.Equal("background", interjected.Source);
+        Assert.Equal("shell", interjected.Source);
+        Assert.Equal("echo hi", interjected.Description);
     }
 
     /// <summary>Every user message the request carries after the model's own last answer, joined into one list of texts.</summary>
@@ -280,10 +281,11 @@ public sealed class AgentLoopReplyTimingTests : IDisposable
             ChatMessage message,
             TokenUsage? usage,
             CancellationToken ct,
-            string? modelKey = null) =>
+            string? modelKey = null,
+            int injectedTokens = 0) =>
             shouldFail(message)
                 ? Task.FromException<long>(new IOException("disk full"))
-                : inner.AppendAsync(sessionId, message, usage, ct, modelKey);
+                : inner.AppendAsync(sessionId, message, usage, ct, modelKey, injectedTokens);
 
         public IAsyncEnumerable<StoredMessage> ReadAsync(string sessionId, long fromSeq, long? toSeq, CancellationToken ct) =>
             inner.ReadAsync(sessionId, fromSeq, toSeq, ct);

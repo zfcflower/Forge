@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Forge.Abstractions;
 using Forge.App.Agents;
+using Forge.App.Localization;
 using Forge.App.Providers;
 using Forge.App.ViewModels;
 using Forge.Core.Providers;
@@ -76,13 +77,55 @@ public sealed class ReceiptDeliveryTests : IDisposable
     });
 
     [Fact]
+    public Task A_synthetic_receipt_runs_a_turn_from_a_notice_row_instead_of_a_user_bubble() => SharedUi.RunAsync(async () =>
+    {
+        var (store, tab) = await SessionAsync();
+        try
+        {
+            var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.TurnCompleted += _ => ended.TrySetResult();
+            var receipt = SessionReplies.Build(
+                "7",
+                "Review agent",
+                SessionReplyStatus.Completed,
+                reason: null,
+                promptSeq: 0,
+                report: "all good");
+
+            var delivered = await MainWindowViewModel.DeliverReceiptAsync(
+                tab.SessionId,
+                ChatMessage.Synthetic(receipt, "Review agent", SyntheticSources.Session),
+                fromSessionId: "session-review",
+                find: _ => tab,
+                findOrOpen: _ => Task.FromResult<SessionWorkspaceViewModel?>(tab),
+                delivered: static _ => { },
+                keepInStore: static () => throw new InvalidOperationException("a tab took the receipt"));
+
+            Assert.True(delivered);
+            await ended.Task.WaitAsync(TimeSpan.FromMinutes(1));
+            var rows = tab.Transcript.Rounds.SelectMany(static round => round.Rows).ToList();
+            var notice = Assert.Single(rows.OfType<SyntheticNoticeViewModel>());
+            Assert.Equal(SessionStrings.SyntheticSessionReply("↳", "7", "Review agent").Resolve(), notice.Heading);
+            Assert.DoesNotContain(rows.OfType<UserMessageViewModel>(), static row => row.Text.Contains("会话回复", StringComparison.Ordinal));
+        }
+        finally
+        {
+            tab.Dispose();
+            store.Dispose();
+        }
+    });
+
+    [Fact]
     public Task A_receipt_with_nothing_to_open_stays_a_store_row() => SharedUi.RunAsync(async () =>
     {
         var (store, tab) = await SessionAsync();
         try
         {
             var opened = false;
-            var receipt = ChatMessage.Synthetic("「会话回复」子 Agent 的报告", description: "subagent", source: "subagent");
+            var receipt = ChatMessage.Synthetic(
+                SessionReplies.BuildChildReport("child-1", "Worker", SessionReplyStatus.Completed, reason: null, "stored report"),
+                description: "Worker",
+                source: SyntheticSources.Subagent);
             var delivered = await MainWindowViewModel.DeliverReceiptAsync(
                 tab.SessionId,
                 receipt,
@@ -106,11 +149,11 @@ public sealed class ReceiptDeliveryTests : IDisposable
             var userRows = stored.Where(static message => message.Role == MessageRole.User).ToArray();
             var storedReceipt = Assert.Single(userRows);
             Assert.Equal(MessageKind.Synthetic, storedReceipt.Kind);
-            Assert.Equal("subagent", storedReceipt.Source);
-            Assert.Equal("subagent", storedReceipt.Description);
+            Assert.Equal(SyntheticSources.Subagent, storedReceipt.Source);
+            Assert.Equal("Worker", storedReceipt.Description);
             Assert.Contains(
                 storedReceipt.Content.OfType<TextBlock>(),
-                static block => block.Text.Contains("子 Agent 的报告", StringComparison.Ordinal));
+                static block => block.Text.Contains("stored report", StringComparison.Ordinal));
         }
         finally
         {
@@ -140,9 +183,13 @@ public sealed class ReceiptDeliveryTests : IDisposable
             Assert.True(tab.IsRunning);
 
             var keptRows = 0;
+            var receipt = ChatMessage.Synthetic(
+                SessionReplies.BuildChildReport("child-1", "Worker", SessionReplyStatus.Completed, reason: null, "running report"),
+                description: "Worker",
+                source: SyntheticSources.Subagent);
             var delivered = await MainWindowViewModel.DeliverReceiptAsync(
                 tab.SessionId,
-                ChatMessage.Synthetic("「会话回复」子 Agent 的报告", description: "subagent", source: "subagent"),
+                receipt,
                 fromSessionId: "session-child",
                 find: _ => tab,
                 findOrOpen: _ => Task.FromResult<SessionWorkspaceViewModel?>(tab),
@@ -164,13 +211,18 @@ public sealed class ReceiptDeliveryTests : IDisposable
             // One turn, and its second request is where the model read the receipt. The request's tail (the shell's own
             // notice) sits after it, so the assertion does not lean on the receipt being the last message.
             Assert.Equal(1, Volatile.Read(ref turns));
+            var notice = Assert.Single(
+                tab.Transcript.Rounds.SelectMany(static round => round.Rows).OfType<TurnSyntheticNoticeViewModel>());
+            Assert.Equal(
+                SessionStrings.SyntheticHeading("↳", LocText.Literal("Worker"), SessionStrings.SyntheticStatusCompleted()).Resolve(),
+                notice.Heading);
             lock (provider.Captured)
             {
                 Assert.Equal(2, provider.Captured.Count);
-                var read = Assert.Single(provider.Captured[1], static message => Speaks(message, "子 Agent 的报告"));
+                var read = Assert.Single(provider.Captured[1], static message => Speaks(message, "running report"));
                 Assert.Equal(MessageKind.Synthetic, read.Kind);
-                Assert.Equal("subagent", read.Source);
-                Assert.Equal("subagent", read.Description);
+                Assert.Equal(SyntheticSources.Subagent, read.Source);
+                Assert.Equal("Worker", read.Description);
             }
 
             Assert.Empty(tab.Queued);

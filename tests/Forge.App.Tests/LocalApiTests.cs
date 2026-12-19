@@ -3,8 +3,11 @@ using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using Avalonia.Threading;
 using Forge.Abstractions;
 using Forge.App.Agents;
+using Forge.App.Localization;
+using Forge.App.Providers;
 using Forge.App.Services;
 using Forge.App.ViewModels;
 using Forge.Core.Agents;
@@ -445,6 +448,270 @@ public sealed class LocalApiTests
             id => null,
             ct);
         Assert.Equal(409, refused.Status);
+    }
+
+    [Fact]
+    public Task Api_compaction_marks_open_tab_busy_blocks_reload_and_clears_when_finished() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var directory = TempDirectories.Create("forge-local-api-busy-");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            await using var store = new SqliteSessionStore(directory);
+            var root = await store.CreateSessionAsync(directory, "api busy", ct);
+            await store.AppendAsync(root.Id, ChatMessage.User("question"), null, ct);
+            await store.AppendAsync(root.Id, ChatMessage.Assistant("answer"), null, ct);
+            var provider = new GatedCompactionProvider();
+            using var http = new HttpClient();
+            var runtime = new SessionRuntime(
+                new AgentRuntimeServices(
+                    ProviderFactory: _ => provider,
+                    HostClient: null,
+                    Store: store,
+                    Catalog: store,
+                    Todos: TempDirectories.Todos(directory),
+                    Model: new ModelSettings("test-model")),
+                root);
+            using var tab = new SessionWorkspaceViewModel(
+                root,
+                runtime,
+                checkpoints: null,
+                store,
+                new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+            {
+                AutoResumeDelay = TimeSpan.FromMinutes(5),
+            };
+            try
+            {
+                var response = await MainWindowViewModel.CompactSessionFromApiAsync(
+                    root.Id,
+                    "msg_api_busy",
+                    "steer",
+                    unavailable: false,
+                    token => store.GetSessionAsync(root.Id, token),
+                    _ => runtime,
+                    id => id == root.Id ? tab.OnAgentEvent : null,
+                    ct);
+                Assert.Equal(200, response.Status);
+                await provider.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+                Assert.True(runtime.IsCompacting);
+                Assert.True(tab.IsCompacting);
+                Assert.False(tab.IsAutomationIdle);
+                Assert.Contains(HandoverStrings.LifecycleHandoverBusyCompacting, tab.BusyReasons());
+                tab.Draft = "queued after compaction";
+                Assert.False(tab.CanSendNow);
+                Assert.False(tab.SendCommand.CanExecute(null));
+                Assert.True(tab.CanStop);
+                Assert.True(tab.CancelCommand.CanExecute(null));
+                Assert.False(tab.CanCompactNow);
+                Assert.False(runtime.CanHotReload);
+                Assert.False(runtime.HotReloadPrompts());
+
+                var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                tab.PropertyChanged += (_, args) =>
+                {
+                    if (args.PropertyName == nameof(SessionWorkspaceViewModel.IsCompacting) && !tab.IsCompacting)
+                    {
+                        settled.TrySetResult();
+                    }
+                };
+                provider.ReleaseCompaction();
+                await settled.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                for (var pass = 0; pass < 3; pass++)
+                {
+                    Dispatcher.UIThread.RunJobs();
+                }
+
+                Assert.False(runtime.IsCompacting);
+                Assert.False(tab.IsCompacting);
+                Assert.True(tab.IsAutomationIdle);
+                Assert.True(tab.CanSendNow);
+                Assert.False(tab.CanStop);
+                Assert.True(runtime.CanHotReload);
+                var row = Assert.Single(tab.Transcript.FlatRows().OfType<CompactionItemViewModel>());
+                Assert.Equal("## Objective\n- api busy summary", row.Content.Summary);
+                Assert.Equal(CompactionStatus.Completed, Assert.Single(await store.GetCompactionsAsync(root.Id, ct)).Status);
+            }
+            finally
+            {
+                provider.ReleaseCompaction();
+                tab.Dispose();
+                runtime.Dispose();
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            TempDirectories.Delete(directory);
+        }
+    });
+
+    [Fact]
+    public Task Api_compaction_during_active_turn_returns_without_waiting_for_the_turn() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var directory = TempDirectories.Create("forge-local-api-turn-");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            await using var store = new SqliteSessionStore(directory);
+            var root = await store.CreateSessionAsync(directory, "api during turn", ct);
+            var provider = new TurnGateCompactionProvider();
+            using var http = new HttpClient();
+            var runtime = new SessionRuntime(
+                new AgentRuntimeServices(
+                    ProviderFactory: _ => provider,
+                    HostClient: null,
+                    Store: store,
+                    Catalog: store,
+                    Todos: TempDirectories.Todos(directory),
+                    Model: new ModelSettings("test-model")),
+                root);
+            using var tab = new SessionWorkspaceViewModel(
+                root,
+                runtime,
+                checkpoints: null,
+                store,
+                new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+            {
+                AutoResumeDelay = TimeSpan.FromMinutes(5),
+            };
+            var compacted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnCompactionChanged()
+            {
+                if (!runtime.IsCompacting)
+                {
+                    compacted.TrySetResult();
+                }
+            }
+
+            runtime.CompactionChanged += OnCompactionChanged;
+            var turnCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.TurnCompleted += _ => turnCompleted.TrySetResult();
+            try
+            {
+                tab.Draft = "first question";
+                tab.SendCommand.Execute(null);
+                await provider.TurnEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                Assert.True(tab.IsRunning);
+
+                var response = await MainWindowViewModel.CompactSessionFromApiAsync(
+                        root.Id,
+                        "msg_during_turn",
+                        "steer",
+                        unavailable: false,
+                        token => store.GetSessionAsync(root.Id, token),
+                        _ => runtime,
+                        id => id == root.Id ? tab.OnAgentEvent : null,
+                        ct)
+                    .WaitAsync(TimeSpan.FromSeconds(10), ct);
+                Assert.Equal(200, response.Status);
+                Assert.True(runtime.IsCompacting);
+                Assert.True(tab.IsRunning);
+
+                provider.ReleaseTurn();
+                await turnCompleted.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                await compacted.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                for (var pass = 0; pass < 3; pass++)
+                {
+                    Dispatcher.UIThread.RunJobs();
+                }
+
+                Assert.False(runtime.IsCompacting);
+                Assert.False(tab.IsRunning);
+                Assert.True(tab.IsAutomationIdle);
+                var record = Assert.Single(await store.GetCompactionsAsync(root.Id, ct));
+                Assert.Equal(CompactionStatus.Completed, record.Status);
+                Assert.Equal("msg_during_turn", record.InputId);
+                Assert.Equal("## Objective\n- turn api summary", record.Summary);
+            }
+            finally
+            {
+                runtime.CompactionChanged -= OnCompactionChanged;
+                provider.ReleaseTurn();
+                tab.Dispose();
+                runtime.Dispose();
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            TempDirectories.Delete(directory);
+        }
+    });
+
+    private static bool IsCompactionRequest(ChatRequest request) =>
+        request.Messages.Any(static message => message.Role == MessageRole.User
+            && message.Content.OfType<TextBlock>().Any(static block =>
+                block.Text.Contains("Summarize only what the user and the assistant said", StringComparison.Ordinal)));
+
+    private sealed class GatedCompactionProvider : IChatProvider
+    {
+        private readonly TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public string Id => "gated-compaction";
+
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void ReleaseCompaction() => release.TrySetResult();
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            if (IsCompactionRequest(request))
+            {
+                Entered.TrySetResult();
+                await release.Task.WaitAsync(ct).ConfigureAwait(false);
+                yield return new MessageCompleted(
+                    new ChatMessage(MessageRole.Assistant, [new TextBlock("## Objective\n- api busy summary")]),
+                    new TokenUsage(20, 5),
+                    StopReason.EndTurn);
+                yield break;
+            }
+
+            await Task.Yield();
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock("answer")]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
+        }
+    }
+
+    private sealed class TurnGateCompactionProvider : IChatProvider
+    {
+        private readonly TaskCompletionSource releaseTurn = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public string Id => "turn-gate-compaction";
+
+        public TaskCompletionSource TurnEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void ReleaseTurn() => releaseTurn.TrySetResult();
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            if (IsCompactionRequest(request))
+            {
+                await Task.Yield();
+                ct.ThrowIfCancellationRequested();
+                yield return new MessageCompleted(
+                    new ChatMessage(MessageRole.Assistant, [new TextBlock("## Objective\n- turn api summary")]),
+                    new TokenUsage(31, 7),
+                    StopReason.EndTurn);
+                yield break;
+            }
+
+            TurnEntered.TrySetResult();
+            await releaseTurn.Task.WaitAsync(ct).ConfigureAwait(false);
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock("first answer")]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
+        }
     }
 
     private sealed class CompactionProvider : IChatProvider

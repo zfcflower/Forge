@@ -52,6 +52,9 @@ public sealed record ChatRequest(
     /// setting back on changes only what the model sees next.
     /// </summary>
     public bool IncludeToolImages { get; init; } = true;
+
+    /// <summary>Recent user-message tokens to retain when the provider performs trigger-based native compaction.</summary>
+    public int? NativeKeepTokens { get; init; }
 }
 
 public enum StopReason { EndTurn, ToolUse, MaxTokens, ContentFilter, Other }
@@ -239,8 +242,15 @@ public interface INativeCompactionProvider
     /// <summary>Whether this route supports native compaction by the trigger or endpoint mechanism.</summary>
     bool SupportsNativeCompaction(bool trigger);
 
-    /// <summary>Runs one native compaction request against the provider's own endpoint or trigger.</summary>
-    Task<NativeCompactionResult> CompactNativelyAsync(ChatRequest request, bool trigger, CancellationToken ct);
+    /// <summary>
+    /// Runs one native compaction request against the provider's own endpoint or trigger. <paramref name="onEvent"/>
+    /// receives the retrying layer's wait notifications (<see cref="BudgetWait"/>, <see cref="RetryWait"/>) before it sleeps.
+    /// </summary>
+    Task<NativeCompactionResult> CompactNativelyAsync(
+        ChatRequest request,
+        bool trigger,
+        Action<ChatStreamEvent>? onEvent,
+        CancellationToken ct);
 }
 
 public interface IChatProvider

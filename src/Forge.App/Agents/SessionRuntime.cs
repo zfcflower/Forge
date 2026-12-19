@@ -367,6 +367,9 @@ internal sealed record AgentRuntimeServices(
     /// <summary>Whether a model's route compacts natively (<c>compaction.type = native</c>), read per model.</summary>
     public Func<ModelSettings, bool>? NativeCompaction { get; set; }
 
+    /// <summary>Opaque credential identity serving a model, used to scope provider-native compaction windows.</summary>
+    public Func<ModelSettings, string?>? CredentialId { get; set; }
+
     /// <summary>Whether a provider's wire format carries a media type for a model, read per request.</summary>
     public Func<ModelSettings, string, bool>? WireCarriesMedia { get; set; }
 
@@ -421,6 +424,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     private AgentInstance? root;
     private AgentInstance? activeRoot;
     private TaskCompletionSource? rootReleased;
+    private readonly List<CompactionOperation> compactionOperations = [];
     private RootCounters turnBaseline = RootCounters.None;
 
     /// <summary>
@@ -1530,10 +1534,104 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     // --- compaction ---
     private bool rootIsCompacting;
 
+    /// <summary>True while a runtime-admitted compaction (manual UI or local API, pending or draining) has not settled.</summary>
+    public bool IsCompacting
+    {
+        get
+        {
+            lock (gate)
+            {
+                return compactionOperations.Count > 0;
+            }
+        }
+    }
+
+    /// <summary>Raised (on any thread) when a compaction operation starts or settles.</summary>
+    public event Action? CompactionChanged;
+
+    private CompactionOperation BeginCompaction(CancellationToken caller)
+    {
+        CompactionOperation operation;
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            operation = new CompactionOperation(this, caller);
+            compactionOperations.Add(operation);
+        }
+
+        CompactionChanged?.Invoke();
+        return operation;
+    }
+
+    private void EndCompaction(CompactionOperation operation)
+    {
+        bool removed;
+        lock (gate)
+        {
+            removed = compactionOperations.Remove(operation);
+        }
+
+        if (removed)
+        {
+            CompactionChanged?.Invoke();
+        }
+    }
+
+    /// <summary>Cancels every active runtime-admitted compaction (the tab's Stop button); each settles as interrupted.</summary>
+    public void CancelCompaction()
+    {
+        CompactionOperation[] active;
+        lock (gate)
+        {
+            active = [.. compactionOperations];
+        }
+
+        foreach (var operation in active)
+        {
+            operation.Cancel();
+        }
+    }
+
+    private sealed class CompactionOperation(SessionRuntime owner, CancellationToken caller) : IDisposable
+    {
+        private readonly CancellationTokenSource cancellation = caller.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(caller)
+            : new CancellationTokenSource();
+        private int disposed;
+
+        public SessionRuntime Owner => owner;
+
+        public CancellationToken Token => cancellation.Token;
+
+        public void Cancel()
+        {
+            try
+            {
+                cancellation.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The request settled and disposed its cancellation before this late Stop reached it.
+            }
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) != 0)
+            {
+                return;
+            }
+
+            cancellation.Dispose();
+        }
+    }
+
     /// <summary>
     /// Admits one idempotent manual compaction request for the session's root agent (the HTTP compact endpoint and
     /// callers that want the queued item before it finishes). The request runs between steps of a running turn, or
-    /// immediately on the idle loop drain.
+    /// immediately on the idle loop drain. The operation stays marked compacting until its completion settles; the
+    /// admission itself never takes <c>activeRoot</c> so a request during a running turn returns without waiting for
+    /// that turn to end.
     /// </summary>
     public async Task<ManualCompactionRequest> RequestCompactionAsync(
         string? inputId,
@@ -1541,9 +1639,39 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         Action<AgentEvent>? sink,
         CancellationToken ct)
     {
-        var (agentHost, agent) = await Task.Run(() => ResolveAsync(), ct).ConfigureAwait(false);
-        IAgentEventSink forwarding = sink is null ? NullAgentEventSink.Instance : new ForwardingSink(sink);
-        return await agentHost.RequestCompactionAsync(agent, forwarding, inputId, delivery, ct).ConfigureAwait(false);
+        var operation = BeginCompaction(ct);
+        try
+        {
+            var token = operation.Token;
+            var (agentHost, agent) = await Task.Run(() => ResolveAsync(), token).ConfigureAwait(false);
+            IAgentEventSink forwarding = sink is null ? NullAgentEventSink.Instance : new ForwardingSink(sink);
+            var request = await agentHost.RequestCompactionAsync(agent, forwarding, inputId, delivery, token).ConfigureAwait(false);
+            if (request.Completion.IsCompleted)
+            {
+                EndCompaction(operation);
+                operation.Dispose();
+                return request;
+            }
+
+            _ = request.Completion.ContinueWith(
+                static (_, state) =>
+                {
+                    var finished = (CompactionOperation)state!;
+                    finished.Owner.EndCompaction(finished);
+                    finished.Dispose();
+                },
+                operation,
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            return request;
+        }
+        catch
+        {
+            EndCompaction(operation);
+            operation.Dispose();
+            throw;
+        }
     }
 
     private sealed class NullAgentEventSink : IAgentEventSink
@@ -1560,54 +1688,67 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// automatic-compaction switch and summarizes the stored context into a checkpoint. Returns null when nothing was
     /// compacted. During a running turn the request is queued into the loop and runs between model steps; otherwise it
     /// waits for the root slot and runs immediately. Throws <see cref="ObjectDisposedException"/>, cancellation, or
-    /// <see cref="CompactionFailedException"/> when no usable summary came back.
+    /// <see cref="CompactionFailedException"/> when no usable summary came back. The operation stays marked compacting
+    /// until its completion settles, including while queued behind a running turn.
     /// </summary>
     public async Task<CompactionResult?> CompactNowAsync(Action<AgentEvent> sink, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(sink);
-        var (agentHost, agent) = await Task.Run(() => ResolveAsync(), ct).ConfigureAwait(false);
-        IAgentEventSink forwarding = new ForwardingSink(sink);
-        bool turnActive;
-        lock (gate)
-        {
-            turnActive = activeRoot is not null && !rootIsCompacting;
-        }
-
-        if (turnActive)
-        {
-            var request = await agentHost
-                .RequestCompactionAsync(agent, forwarding, inputId: null, delivery: "steer", ct)
-                .ConfigureAwait(false);
-            return await AwaitCompactionAsync(request, ct).ConfigureAwait(false);
-        }
-
-        await AcquireActiveRootAsync(agent, ct).ConfigureAwait(false);
-        lock (gate)
-        {
-            rootIsCompacting = true;
-        }
-
+        var operation = BeginCompaction(ct);
         try
         {
-            var request = await agentHost
-                .RequestCompactionAsync(agent, forwarding, inputId: null, delivery: "steer", ct)
-                .ConfigureAwait(false);
-            return await AwaitCompactionAsync(request, ct).ConfigureAwait(false);
+            var token = operation.Token;
+            var (agentHost, agent) = await Task.Run(() => ResolveAsync(), token).ConfigureAwait(false);
+            IAgentEventSink forwarding = new ForwardingSink(sink);
+            bool turnActive;
+            lock (gate)
+            {
+                turnActive = activeRoot is not null && !rootIsCompacting;
+            }
+
+            if (turnActive)
+            {
+                var request = await agentHost
+                    .RequestCompactionAsync(agent, forwarding, inputId: null, delivery: "steer", token)
+                    .ConfigureAwait(false);
+                return await AwaitCompactionAsync(request).ConfigureAwait(false);
+            }
+
+            await AcquireActiveRootAsync(agent, token).ConfigureAwait(false);
+            lock (gate)
+            {
+                rootIsCompacting = true;
+            }
+
+            try
+            {
+                var request = await agentHost
+                    .RequestCompactionAsync(agent, forwarding, inputId: null, delivery: "steer", token)
+                    .ConfigureAwait(false);
+                return await AwaitCompactionAsync(request).ConfigureAwait(false);
+            }
+            finally
+            {
+                lock (gate)
+                {
+                    rootIsCompacting = false;
+                }
+
+                ReleaseActiveRoot(agent);
+            }
         }
         finally
         {
-            lock (gate)
-            {
-                rootIsCompacting = false;
-            }
-
-            ReleaseActiveRoot(agent);
+            EndCompaction(operation);
+            operation.Dispose();
         }
     }
 
-    private static async Task<CompactionResult?> AwaitCompactionAsync(ManualCompactionRequest request, CancellationToken ct)
+    private static async Task<CompactionResult?> AwaitCompactionAsync(ManualCompactionRequest request)
     {
-        var outcome = await request.Completion.WaitAsync(ct).ConfigureAwait(false);
+        // Wait for the request's own settlement instead of racing the caller token: the pending compaction is bound to that
+        // token, so cancellation settles it as interrupted (the durable row and the failed/interrupted event included).
+        var outcome = await request.Completion.ConfigureAwait(false);
         if (outcome.Status == CompactionStatus.Failed && outcome.ErrorType != "compaction.unavailable")
         {
             throw new CompactionFailedException(outcome.Error ?? "Compaction failed", errorType: outcome.ErrorType);
@@ -1909,7 +2050,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// this holds no surface is published - a change waits for the next turn start. Caller holds <see cref="gate"/>.
     /// </summary>
     private bool ToolSurfaceBusy(AgentHost target) =>
-        activeRoot is not null || Volatile.Read(ref outsideChildren) > 0 || target.HasLiveSubAgents;
+        activeRoot is not null || compactionOperations.Count > 0 || Volatile.Read(ref outsideChildren) > 0 || target.HasLiveSubAgents;
 
     /// <summary>
     /// Publishes the external tool surface a busy host deferred (<see cref="OnToolsChanged"/>), when something is pending and
@@ -2446,6 +2587,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                     SendToolImagesToModel = services.SendToolImages ?? (static () => true),
                     ModelInputs = services.ModelInputs,
                     NativeCompaction = services.NativeCompaction,
+                    CredentialId = services.CredentialId,
                     WireCarriesMedia = services.WireCarriesMedia,
                 },
             });
@@ -2515,6 +2657,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             if (disposed
                 || host is null
                 || activeRoot is not null
+                || compactionOperations.Count > 0
                 || Volatile.Read(ref outsideChildren) > 0
                 || host.HasLiveSubAgents
                 || host.HasOutstandingBackgroundJobs)
@@ -2553,6 +2696,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 return !disposed
                        && host is not null
                        && activeRoot is null
+                       && compactionOperations.Count == 0
                        && Volatile.Read(ref outsideChildren) == 0
                        && !host.HasLiveSubAgents
                        && !host.HasOutstandingBackgroundJobs;
@@ -3237,21 +3381,55 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         return new AcpProvider(provider.Id, acpChannel);
     }
 
+    private const int AcpSummaryMessages = 24;
+    internal const int AcpSummaryChars = 4000;
+    private const int AcpSummaryTailPageSize = 64;
+    private const int AcpSummaryTailPages = 4;
+    private const string AcpSummaryHeader =
+        "Earlier in this Forge session (bounded summary of the transcript before this message; the rest is in Forge's own transcript):";
+
     /// <summary>
     /// Forge's bounded transcript summary, prefixed to the first prompt of an agent session that was started fresh where a
     /// continuation could not be used: the agent's own context copy is gone and Forge's messages are the only
     /// record of what came before. It summarizes only completed text (assistant replies and tool results), newest last, and
     /// stops at <see cref="AcpSummaryChars"/> characters; null when there is nothing to summarize.
     /// </summary>
-    private async Task<string?> AcpTranscriptSummaryAsync(CancellationToken ct)
+    private async Task<string?> AcpTranscriptSummaryAsync(CancellationToken ct) =>
+        await BuildAcpTranscriptSummaryAsync(services.Store, SessionId, ct).ConfigureAwait(false);
+
+    /// <summary>
+    /// Builds the ACP transcript summary from the session's store: it reads only a bounded tail of messages (never the whole
+    /// history), takes the newest completed text, and folds the latest completed compaction's summary into the same
+    /// character budget. Messages before that checkpoint are represented by its summary instead of being read again.
+    /// </summary>
+    internal static async Task<string?> BuildAcpTranscriptSummaryAsync(
+        ISessionStore store,
+        string sessionId,
+        CancellationToken ct)
     {
-        const int maxMessages = 24;
-        const int maxChars = 4000;
-        var recent = new Queue<string>(maxMessages);
-        try
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        var compaction = await store.GetLatestCompletedCompactionAsync(sessionId, ct).ConfigureAwait(false);
+        var checkpoint = compaction is { Summary.Length: > 0 } ? compaction.Summary : null;
+        var fromSeq = checkpoint is not null ? compaction!.Seq + 1 : 1;
+        var newestFirst = new List<string>(AcpSummaryMessages);
+        long beforeSeq = long.MaxValue;
+        for (var pages = 0; pages < AcpSummaryTailPages && beforeSeq > fromSeq && newestFirst.Count < AcpSummaryMessages; pages++)
         {
-            await foreach (var stored in services.Store.ReadAsync(SessionId, 1, null, ct).ConfigureAwait(false))
+            var page = await store.ReadTailAsync(sessionId, beforeSeq, AcpSummaryTailPageSize, ct).ConfigureAwait(false);
+            if (page.Messages.Count == 0)
             {
+                break;
+            }
+
+            for (var index = page.Messages.Count - 1; index >= 0; index--)
+            {
+                var stored = page.Messages[index];
+                if (stored.Seq < fromSeq)
+                {
+                    break;
+                }
+
                 var text = new System.Text.StringBuilder();
                 foreach (var block in stored.Message.Content)
                 {
@@ -3278,38 +3456,36 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                     MessageRole.Tool => "tool",
                     _ => "note",
                 };
-                if (recent.Count == maxMessages)
+                newestFirst.Add(string.Concat(role, ": ", text));
+                if (newestFirst.Count == AcpSummaryMessages)
                 {
-                    recent.Dequeue();
+                    break;
                 }
-
-                recent.Enqueue($"{role}: {text}");
             }
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
-        {
-            return null;
-        }
 
-        if (recent.Count == 0)
-        {
-            return null;
-        }
-
-        // The last entry is the user message this turn is about to send; drop it so the summary is what came before.
-        var entries = recent.ToArray();
-        var count = entries.Length > 1 ? entries.Length - 1 : 0;
-        var builder = new System.Text.StringBuilder();
-        builder.Append("Earlier in this Forge session (bounded summary of the transcript before this message; the rest is in Forge's own transcript):");
-        for (var index = count - 1; index >= 0; index--)
-        {
-            var candidate = entries[index];
-            if (candidate.Length > maxChars / 2)
+            var oldest = page.Messages[0].Seq;
+            if (!page.HasMore || oldest <= fromSeq)
             {
-                candidate = candidate[..(maxChars / 2)] + "…";
+                break;
             }
 
-            if (builder.Length + candidate.Length + 1 > maxChars)
+            beforeSeq = oldest;
+        }
+
+        // The first entry is the newest text - the user message this turn is about to send; drop it so the summary is what
+        // came before. No compaction and no older text leaves nothing to summarize.
+        var checkpointLine = checkpoint is null ? null : ClipAcpCandidate(string.Concat("summary: ", checkpoint));
+        if (newestFirst.Count <= 1 && checkpointLine is null)
+        {
+            return null;
+        }
+
+        var builder = new System.Text.StringBuilder(AcpSummaryHeader);
+        var recentBudget = AcpSummaryChars - (checkpointLine is { Length: > 0 } line ? line.Length + 1 : 0);
+        for (var index = 1; index < newestFirst.Count; index++)
+        {
+            var candidate = ClipAcpCandidate(newestFirst[index]);
+            if (builder.Length + candidate.Length + 1 > recentBudget)
             {
                 break;
             }
@@ -3317,8 +3493,18 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             builder.Append('\n').Append(candidate);
         }
 
-        return builder.Length > 0 && count > 0 ? builder.ToString() : null;
+        if (checkpointLine is not null)
+        {
+            builder.Append('\n').Append(checkpointLine);
+        }
+
+        return builder.Length > AcpSummaryHeader.Length ? builder.ToString() : null;
     }
+
+    private static string ClipAcpCandidate(string candidate) =>
+        candidate.Length > AcpSummaryChars / 2
+            ? string.Concat(candidate.AsSpan(0, AcpSummaryChars / 2), "…")
+            : candidate;
 
     /// <summary>
     /// The host's currently published tool registry: a new instance exactly when a new tool set was published, so its identity
@@ -3345,6 +3531,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         AgentHost? builtToRelease;
         AcpChannel? acpToRelease;
         TaskCompletionSource? released;
+        CompactionOperation[] compactions;
         // A spawned child outlives the turn that started it, so dropping the host is not enough to end it: it is asked to
         // stop here, before the store and the tool router this runtime shares are released under it.
         if (CloseBackgroundChildren("the session is closing") > 0)
@@ -3363,6 +3550,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             host = null;
             root = null;
             activeRoot = null;
+            compactions = [.. compactionOperations];
+            compactionOperations.Clear();
             released = rootReleased;
             rootReleased = null;
             promptWatcher?.Dispose();
@@ -3379,6 +3568,11 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         }
 
         released?.TrySetResult();
+        foreach (var compaction in compactions)
+        {
+            compaction.Cancel();
+        }
+
         services.ToolRouter?.Unregister(SessionId, this);
         foreach (var alias in aliases)
         {
@@ -3404,6 +3598,11 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         // The ACP conversation goes with the session too: its child process tree is killed and the provider's occupancy claim
         // is dropped.
         acpToRelease?.Shutdown();
+
+        foreach (var compaction in compactions)
+        {
+            compaction.Dispose();
+        }
 
         // The session's own temporary folder goes with it: what a compiler or a package manager left there is exactly what
         // nobody will read again. Best effort - a child that still holds a file keeps the folder alive, and the housekeeping

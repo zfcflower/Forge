@@ -56,9 +56,9 @@ public sealed class ResponsesNativeCompactionTests : IDisposable
             [ChatMessage.User("hello")],
             new ModelSettings("gpt-5.4"));
         Assert.True(provider.SupportsNativeCompaction(trigger: false));
-        Assert.False(provider.SupportsNativeCompaction(trigger: true));
+        Assert.True(provider.SupportsNativeCompaction(trigger: true));
 
-        var result = await provider.CompactNativelyAsync(request, trigger: false, ct);
+        var result = await provider.CompactNativelyAsync(request, trigger: false, onEvent: null, ct);
 
         Assert.Equal(new Uri("https://api.example/v1/responses/compact"), handler.LastUri);
         Assert.Equal(HttpMethod.Post, handler.LastMethod);
@@ -80,6 +80,210 @@ public sealed class ResponsesNativeCompactionTests : IDisposable
         Assert.Equal("compact_1", result.ResponseId);
     }
 
+    [Fact]
+    public async Task Core_prefers_trigger_compaction_when_the_provider_supports_both_mechanisms()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "native trigger core", ct);
+        await store.AppendAsync(row.Id, ChatMessage.User("earlier question"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("earlier answer"), null, ct);
+        var provider = new RecordingTriggerProvider();
+        using var host = CreateHost(store, provider);
+        var root = await host.ResumeRootAsync(row.Id, directory, ct);
+
+        var result = await host.CompactAsync(root, null, ct);
+
+        Assert.NotNull(result);
+        Assert.True(provider.LastTrigger);
+        Assert.NotNull(provider.LastRequest);
+        Assert.Equal(15_000, provider.LastRequest!.NativeKeepTokens);
+        Assert.Contains(provider.LastRequest.Messages, message => message.Content.OfType<TextBlock>().Any(block => block.Text == "earlier answer"));
+        var record = Assert.Single(await store.GetCompactionsAsync(row.Id, ct));
+        Assert.Equal(CompactionStatus.Completed, record.Status);
+        Assert.Contains("trigger_window", record.NativeJson!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Retrying_native_compaction_forwards_retry_waits_to_agent_events()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "native wait events", ct);
+        await store.AppendAsync(row.Id, ChatMessage.User("earlier question"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("earlier answer"), null, ct);
+        var inner = new FlakyNativeProvider(failures: 1);
+        var provider = new RetryingChatProvider(
+            inner,
+            rateLimiter: null,
+            delayAsync: static (_, _) => ValueTask.CompletedTask,
+            jitter: static ceiling => ceiling);
+        using var host = CreateHost(store, provider);
+        var root = await host.ResumeRootAsync(row.Id, directory, ct);
+        var sink = new RecordingSink();
+
+        var result = await host.CompactAsync(root, sink, ct);
+
+        Assert.NotNull(result);
+        Assert.Equal(2, inner.CompactCalls);
+        var retry = Assert.Single(sink.Events.OfType<AgentRetryWait>());
+        Assert.Equal(2, retry.Attempt);
+        Assert.Equal(3, retry.Total);
+        Assert.Equal(inner.Id, retry.ProviderId);
+    }
+
+    [Fact]
+    public async Task Summary_compaction_forwards_budget_and_retry_waits_to_the_sink()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "summary wait events", ct);
+        await store.AppendAsync(row.Id, ChatMessage.User("question"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("answer"), null, ct);
+        var provider = new WaitThenSummaryProvider();
+        using var host = CreateHost(store, provider, native: false);
+        var root = await host.ResumeRootAsync(row.Id, directory, ct);
+        var sink = new RecordingSink();
+
+        var result = await host.CompactAsync(root, sink, ct);
+
+        Assert.NotNull(result);
+        var budget = Assert.Single(sink.Events.OfType<AgentBudgetWait>());
+        Assert.Equal(provider.Id, budget.ProviderId);
+        Assert.Equal(TimeSpan.FromSeconds(4), budget.Wait);
+        var retry = Assert.Single(sink.Events.OfType<AgentRetryWait>());
+        Assert.Equal(provider.Id, retry.ProviderId);
+        Assert.Equal(2, retry.Attempt);
+        Assert.Equal(3, retry.Total);
+        Assert.Equal(TimeSpan.FromSeconds(1), retry.Delay);
+        Assert.Equal(RetryReason.Overloaded, retry.Reason);
+        Assert.Equal("## Objective\n- waited", Assert.Single(sink.Events.OfType<AgentCompactionEnded>()).Text);
+    }
+
+    [Fact]
+    public async Task Responses_trigger_compaction_streams_a_compaction_trigger_and_keeps_retained_user_messages_beside_the_checkpoint()
+    {
+        const string completed =
+            """
+            event: response.output_item.added
+            data: {"type":"response.output_item.added","output_index":0,"item":{"type":"compaction","id":"cmp_1","encrypted_content":"opaque"}}
+
+            event: response.completed
+            data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[{"type":"compaction","id":"cmp_1","encrypted_content":"opaque"}],"usage":{"input_tokens":20,"output_tokens":4}}}
+
+            """;
+        var handler = new Handler(completed, "text/event-stream");
+        var provider = new OpenAiResponsesProvider(
+            new ProviderConfig("resp-native", "openai-responses", "https://api.example/v1", "k"),
+            new HttpClient(handler));
+        var request = new ChatRequest(
+            "system prompt",
+            [],
+            [
+                ChatMessage.User("older question that is far longer than the token budget allows to keep beside the checkpoint"),
+                ChatMessage.Assistant("older answer"),
+                ChatMessage.User("<conversation-checkpoint>old summary</conversation-checkpoint>") with
+                {
+                    Kind = MessageKind.Synthetic,
+                    Source = "compaction",
+                },
+                ChatMessage.User("kept question"),
+                ChatMessage.Shell("ls", "out"),
+                ChatMessage.Synthetic("automation task", source: SyntheticSources.Automation),
+                ChatMessage.User("last user"),
+            ],
+            new ModelSettings("gpt-5.4"))
+        {
+            CacheRoutingKey = "root",
+            NativeKeepTokens = 20,
+        };
+
+        var result = await provider.CompactNativelyAsync(request, trigger: true, onEvent: null, ct);
+
+        Assert.Equal(new Uri("https://api.example/v1/responses"), handler.LastUri);
+        Assert.Equal(HttpMethod.Post, handler.LastMethod);
+        using (var body = JsonDocument.Parse(handler.LastBody!))
+        {
+            var root = body.RootElement;
+            Assert.True(root.GetProperty("stream").GetBoolean());
+            Assert.False(root.GetProperty("store").GetBoolean());
+            var input = root.GetProperty("input").EnumerateArray().ToList();
+            Assert.Equal("compaction_trigger", input[^1].GetProperty("type").GetString());
+            Assert.Contains(input, static item => item.TryGetProperty("content", out var content)
+                && content[0].TryGetProperty("text", out var text)
+                && text.GetString() == "last user");
+        }
+
+        using (var window = JsonDocument.Parse(result.WindowJson))
+        {
+            var items = window.RootElement.EnumerateArray().ToList();
+            Assert.Equal(4, items.Count);
+            Assert.Equal("kept question", RetainedText(items[0]));
+            Assert.Equal("automation task", RetainedText(items[1]));
+            Assert.Equal("last user", RetainedText(items[2]));
+            Assert.Equal("compaction", items[3].GetProperty("type").GetString());
+            Assert.Equal("cmp_1", items[3].GetProperty("id").GetString());
+            Assert.Equal("opaque", items[3].GetProperty("encrypted_content").GetString());
+        }
+
+        Assert.Equal(new TokenUsage(20, 4), result.Usage);
+        Assert.Equal("resp_1", result.ResponseId);
+
+        static string RetainedText(JsonElement item)
+        {
+            Assert.Equal("message", item.GetProperty("type").GetString());
+            Assert.Equal("user", item.GetProperty("role").GetString());
+            return item.GetProperty("content")[0].GetProperty("text").GetString()!;
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":1}}}""")]
+    [InlineData("""{"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[{"type":"compaction","id":"cmp_1"}],"usage":{"input_tokens":1,"output_tokens":1}}}""")]
+    [InlineData("""{"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[{"type":"compaction","id":"cmp_1","encrypted_content":"a"},{"type":"compaction","id":"cmp_2","encrypted_content":"b"}],"usage":{"input_tokens":1,"output_tokens":1}}}""")]
+    [InlineData("""{"type":"response.completed","response":{"id":"","status":"completed","output":[{"type":"compaction","id":"cmp_1","encrypted_content":"a"}],"usage":{"input_tokens":1,"output_tokens":1}}}""")]
+    [InlineData("""{"type":"response.completed","response":{"id":"resp_1","status":"failed","output":[{"type":"compaction","id":"cmp_1","encrypted_content":"a"}],"usage":{"input_tokens":1,"output_tokens":1}}}""")]
+    public async Task Invalid_trigger_compaction_responses_are_rejected(string completedData)
+    {
+        var sse = "event: response.completed\ndata: " + completedData + "\n\n";
+        var handler = new Handler(sse, "text/event-stream");
+        var provider = new OpenAiResponsesProvider(
+            new ProviderConfig("resp-native", "openai-responses", "https://api.example/v1", "k"),
+            new HttpClient(handler));
+        var request = new ChatRequest("sys", [], [ChatMessage.User("hi")], new ModelSettings("gpt-5.4"));
+
+        await Assert.ThrowsAsync<ProviderException>(
+            () => provider.CompactNativelyAsync(request, trigger: true, onEvent: null, ct));
+    }
+
+    [Fact]
+    public async Task Retrying_native_compaction_announces_retry_waits_to_the_event_sink()
+    {
+        var inner = new FlakyNativeProvider(failures: 1);
+        var delays = new List<TimeSpan>();
+        var waits = new List<ChatStreamEvent>();
+        var provider = new RetryingChatProvider(
+            inner,
+            rateLimiter: null,
+            delayAsync: (delay, _) =>
+            {
+                delays.Add(delay);
+                return ValueTask.CompletedTask;
+            },
+            jitter: static ceiling => ceiling);
+        var request = new ChatRequest("sys", [], [ChatMessage.User("hi")], new ModelSettings("gpt-5.4"));
+
+        var result = await provider.CompactNativelyAsync(request, trigger: true, chunk => waits.Add(chunk), ct);
+
+        Assert.Equal(1_500, result.Usage.InputTokens);
+        Assert.Equal(2, inner.CompactCalls);
+        var retry = Assert.IsType<RetryWait>(Assert.Single(waits));
+        Assert.Equal(delays[0], retry.Delay);
+        Assert.Equal(2, retry.Attempt);
+        Assert.Equal(3, retry.Total);
+        Assert.Equal(RetryReason.Server, retry.Reason);
+    }
+
     [Theory]
     [InlineData("""{"object":"response.compaction","output":[]}""")]
     [InlineData("""{"object":"response.compaction","output":[{"type":"message","role":"user","content":[]}]}""")]
@@ -93,7 +297,7 @@ public sealed class ResponsesNativeCompactionTests : IDisposable
             new HttpClient(handler));
         var request = new ChatRequest("sys", [], [ChatMessage.User("hi")], new ModelSettings("gpt-5.4"));
 
-        await Assert.ThrowsAsync<ProviderException>(() => provider.CompactNativelyAsync(request, trigger: false, ct));
+        await Assert.ThrowsAsync<ProviderException>(() => provider.CompactNativelyAsync(request, trigger: false, onEvent: null, ct));
     }
 
     [Fact]
@@ -326,7 +530,7 @@ public sealed class ResponsesNativeCompactionTests : IDisposable
         Assert.False(reloaded.Overrides["summary-model"].NativeCompaction);
     }
 
-    private static AgentHost CreateHost(ISessionStore store, NativeProvider provider, int? window = null) =>
+    private static AgentHost CreateHost(ISessionStore store, IChatProvider provider, int? window = null, bool native = true) =>
         new(new AgentHostOptions
         {
             Providers = _ => provider,
@@ -336,7 +540,7 @@ public sealed class ResponsesNativeCompactionTests : IDisposable
             Options = new AgentOptions
             {
                 DefaultModel = new ModelSettings("gpt-5.4", ProviderId: "native"),
-                NativeCompaction = static _ => true,
+                NativeCompaction = native ? static _ => true : null,
                 Compaction = new CompactionPolicy
                 {
                     Auto = true,
@@ -374,6 +578,105 @@ public sealed class ResponsesNativeCompactionTests : IDisposable
         }
     }
 
+    private sealed class RecordingSink : IAgentEventSink
+    {
+        public List<AgentEvent> Events { get; } = [];
+
+        public void Emit(AgentEvent value) => Events.Add(value);
+    }
+
+    private sealed class RecordingTriggerProvider : IChatProvider, INativeCompactionProvider
+    {
+        public string Id => "native-trigger";
+
+        public bool LastTrigger { get; private set; }
+
+        public ChatRequest? LastRequest { get; private set; }
+
+        public bool SupportsNativeCompaction(bool trigger) => true;
+
+        public Task<NativeCompactionResult> CompactNativelyAsync(
+            ChatRequest request,
+            bool trigger,
+            Action<ChatStreamEvent>? onEvent,
+            CancellationToken ct)
+        {
+            LastTrigger = trigger;
+            LastRequest = request;
+            return Task.FromResult(new NativeCompactionResult(
+                """[{"type":"compaction","encrypted_content":"trigger_window"}]""",
+                IsReplacement: true,
+                new TokenUsage(10, 2),
+                "resp_trigger"));
+        }
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            yield break;
+        }
+    }
+
+    /// <summary>A summary provider that reports one local budget wait and one endpoint retry wait before its answer.</summary>
+    private sealed class WaitThenSummaryProvider : IChatProvider
+    {
+        public string Id => "wait-summary";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            yield return new BudgetWait(TimeSpan.FromSeconds(4));
+            yield return new RetryWait(TimeSpan.FromSeconds(1), 2, 3, RetryReason.Overloaded);
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock("## Objective\n- waited")]),
+                new TokenUsage(20, 6),
+                StopReason.EndTurn);
+        }
+    }
+
+    /// <summary>A native provider that fails its first compaction call with a retryable server error.</summary>
+    private sealed class FlakyNativeProvider(int failures) : IChatProvider, INativeCompactionProvider
+    {
+        private int calls;
+
+        public string Id => "native-flaky";
+
+        public int CompactCalls => Volatile.Read(ref calls);
+
+        public bool SupportsNativeCompaction(bool trigger) => true;
+
+        public Task<NativeCompactionResult> CompactNativelyAsync(
+            ChatRequest request,
+            bool trigger,
+            Action<ChatStreamEvent>? onEvent,
+            CancellationToken ct)
+        {
+            var call = Interlocked.Increment(ref calls);
+            if (call <= failures)
+            {
+                throw new ProviderException("flaky compaction", retryable: true, statusCode: 503);
+            }
+
+            return Task.FromResult(new NativeCompactionResult(
+                """[{"type":"compaction","encrypted_content":"ok"}]""",
+                IsReplacement: true,
+                new TokenUsage(1_500, 20),
+                "resp_ok"));
+        }
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            yield break;
+        }
+    }
+
     private sealed class NativeProvider(TokenUsage? firstUsage = null, TokenUsage? laterUsage = null) : IChatProvider, INativeCompactionProvider
     {
         private readonly Lock gate = new();
@@ -400,7 +703,11 @@ public sealed class ResponsesNativeCompactionTests : IDisposable
 
         public bool SupportsNativeCompaction(bool trigger) => !trigger;
 
-        public Task<NativeCompactionResult> CompactNativelyAsync(ChatRequest request, bool trigger, CancellationToken ct)
+        public Task<NativeCompactionResult> CompactNativelyAsync(
+            ChatRequest request,
+            bool trigger,
+            Action<ChatStreamEvent>? onEvent,
+            CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             Interlocked.Increment(ref compactCalls);

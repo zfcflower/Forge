@@ -250,7 +250,8 @@ internal sealed class BackgroundJobTracker : IDisposable
         var text = RenderReceipt(job, snapshot);
         try
         {
-            await deliver(job.OwnerSessionId, ChatMessage.Synthetic(text, description: job.Kind, source: "background")).ConfigureAwait(false);
+            await deliver(job.SessionId, ChatMessage.Synthetic(text, description: SyntheticDescription(job.Record), source: job.Kind))
+                .ConfigureAwait(false);
             return true;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -467,8 +468,12 @@ internal sealed class BackgroundJobTracker : IDisposable
             ? "Command cancelled because the app restarted."
             : "Script cancelled because the app restarted.";
         var text = RenderReceipt(record.Kind, record.Id, record.Description, "cancelled", body);
-        return ChatMessage.Synthetic(text, description: record.Kind, source: "background");
+        return ChatMessage.Synthetic(text, description: SyntheticDescription(record), source: record.Kind);
     }
+
+    /// <summary>OpenCode's synthetic labels: a shell result carries its command, a script result the word Script.</summary>
+    private static string SyntheticDescription(BackgroundJobRecord record) =>
+        record.Kind == BackgroundJobKinds.CodeMode ? "Script" : record.Description;
 
     private static string RenderReceipt(string kind, string id, string? commandDescription, string state, string? body)
     {

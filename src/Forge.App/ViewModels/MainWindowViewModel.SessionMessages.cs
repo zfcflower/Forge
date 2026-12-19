@@ -66,7 +66,7 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
     /// <summary>The busy reading itself; UI thread only (<see cref="IsBusy"/> is its only caller).</summary>
     private bool IsBusyOnUiThread(string sessionId) =>
         sessions.TryGetValue(sessionId, out var session)
-        && (session.IsRunning || session.HasQueued || session.HasPendingComposer);
+        && (session.IsRunning || session.IsCompacting || session.HasQueued || session.HasPendingComposer);
 
     /// <summary>
     /// One delivered turn, run inside the target session's own tab. Null means the tab is not open (the caller then reports
@@ -138,7 +138,7 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
         // From here to the signal grab below, nothing yields the UI thread (a busy tab is found in the dictionary and the
         // busy look returns before its first await), and every busy source runs on this same thread: a transition between
         // the look and the grab cannot slip past unobserved, which is what keeps the wake-up from getting lost.
-        var outcome = await session.RunDeliveredTurnAsync(request.Message, request.FromName, stop).ConfigureAwait(true);
+        var outcome = await session.RunDeliveredTurnAsync(request.Message, request.FromName, request.FromSessionId, stop).ConfigureAwait(true);
         return (true, outcome, outcome is null ? session.IdleSignal : null);
     }
 

@@ -1158,6 +1158,69 @@
   <data name="compaction.row.usage" feature="compaction" xml:space="preserve">
     <value>{0} in · {1} out</value>
   </data>
+  <data name="compaction.manual.interrupted" feature="compaction" xml:space="preserve">
+    <value>Compaction was interrupted</value>
+  </data>
+  <data name="compaction.settings.title" feature="compaction" xml:space="preserve">
+    <value>Compaction</value>
+  </data>
+  <data name="compaction.settings.intro" feature="compaction" xml:space="preserve">
+    <value>Controls when older context is summarized into a checkpoint. Changes reach a running session from its next turn.</value>
+  </data>
+  <data name="compaction.settings.auto" feature="compaction" xml:space="preserve">
+    <value>Compact automatically</value>
+  </data>
+  <data name="compaction.settings.autoHint" feature="compaction" xml:space="preserve">
+    <value>On (default): when a conversation approaches the model's context ceiling, Forge summarizes older context into a checkpoint. Off: automatic compaction is skipped; /compact still works.</value>
+  </data>
+  <data name="compaction.settings.background" feature="compaction" xml:space="preserve">
+    <value>Prepare summaries in the background</value>
+  </data>
+  <data name="compaction.settings.backgroundHint" feature="compaction" xml:space="preserve">
+    <value>On (default): Forge may prepare a summary in the background before the context ceiling is reached so compaction can finish sooner. Off: summaries are only written when compaction actually runs.</value>
+  </data>
+  <data name="compaction.settings.keepTokens" feature="compaction" xml:space="preserve">
+    <value>Recent tokens kept verbatim</value>
+  </data>
+  <data name="compaction.settings.keepTokensHint" feature="compaction" xml:space="preserve">
+    <value>How many of the newest tokens stay unsummarized after compaction (a non-negative whole number; default 15000).</value>
+  </data>
+  <data name="compaction.settings.keepTokensInvalid" feature="compaction" xml:space="preserve">
+    <value>The kept token count must be a non-negative whole number.</value>
+  </data>
+  <data name="compaction.settings.buffer" feature="compaction" xml:space="preserve">
+    <value>Context headroom</value>
+  </data>
+  <data name="compaction.settings.bufferHint" feature="compaction" xml:space="preserve">
+    <value>Share of the model's input window (1%–99%, for example 15%) or an absolute token count kept free below the ceiling before automatic compaction starts. Leave empty for the default 15% reserve (at least 16000 tokens when the window allows).</value>
+  </data>
+  <data name="compaction.settings.bufferInvalid" feature="compaction" xml:space="preserve">
+    <value>Enter a percentage between 1% and 99% (such as 15%), a non-negative token count, or leave it empty for the default reserve.</value>
+  </data>
+  <data name="compaction.settings.idleCompaction" feature="compaction" xml:space="preserve">
+    <value>Prepare summaries while idle (experimental)</value>
+  </data>
+  <data name="compaction.settings.idleCompactionHint" feature="compaction" xml:space="preserve">
+    <value>Opt-in experimental flag (idle_compaction; off on every build): prepares a summary for an idle large session before its prompt cache expires.</value>
+  </data>
+  <data name="compaction.settings.compactionJobs" feature="compaction" xml:space="preserve">
+    <value>Include agents and jobs in checkpoints (experimental)</value>
+  </data>
+  <data name="compaction.settings.compactionJobsHint" feature="compaction" xml:space="preserve">
+    <value>Experimental flag (compaction_jobs; on by default in Debug builds, off in Release builds): lists direct sub-agents and background jobs in the checkpoint.</value>
+  </data>
+  <data name="compaction.settings.saveFailed" feature="compaction" xml:space="preserve">
+    <value>Could not write settings.json: {0}</value>
+  </data>
+  <data name="compaction.settings.summaryModel" feature="compaction" xml:space="preserve">
+    <value>Compaction summary model</value>
+  </data>
+  <data name="compaction.settings.summaryModelHint" feature="compaction" xml:space="preserve">
+    <value>Model that writes compaction summaries. Leave unset to use the session's own model.</value>
+  </data>
+  <data name="compaction.settings.summaryModelInherit" feature="compaction" xml:space="preserve">
+    <value>Use session model</value>
+  </data>
   <data name="session.history.name" feature="composerHistory" xml:space="preserve">
     <value>Chat history</value>
   </data>
@@ -2358,6 +2421,9 @@ Try again once it is idle.</value>
   </data>
   <data name="lifecycle.handover.busy.turn" feature="handover" xml:space="preserve">
     <value>A turn is running</value>
+  </data>
+  <data name="lifecycle.handover.busy.compacting" feature="handover" xml:space="preserve">
+    <value>A compaction is running</value>
   </data>
   <data name="lifecycle.handover.busy.subAgents" feature="handover" xml:space="preserve">
     <value>Sub-agents are running or waiting</value>
@@ -8661,5 +8727,35 @@ This folder is not a git repository. Run git init here?</value>
   </data>
   <data name="turn.changedFiles" feature="turn" xml:space="preserve">
     <value>Changed files</value>
+  </data>
+  <data name="session.synthetic.heading" feature="session" xml:space="preserve">
+    <value>{0} {1} {2}</value>
+  </data>
+  <data name="session.synthetic.actor.shell" feature="session" xml:space="preserve">
+    <value>Shell</value>
+  </data>
+  <data name="session.synthetic.actor.script" feature="session" xml:space="preserve">
+    <value>Script</value>
+  </data>
+  <data name="session.synthetic.actor.subagent" feature="session" xml:space="preserve">
+    <value>Subagent</value>
+  </data>
+  <data name="session.synthetic.actor.notice" feature="session" xml:space="preserve">
+    <value>Notice</value>
+  </data>
+  <data name="session.synthetic.status.completed" feature="session" xml:space="preserve">
+    <value>finished</value>
+  </data>
+  <data name="session.synthetic.status.failed" feature="session" xml:space="preserve">
+    <value>failed</value>
+  </data>
+  <data name="session.synthetic.status.cancelled" feature="session" xml:space="preserve">
+    <value>cancelled</value>
+  </data>
+  <data name="session.synthetic.status.running" feature="session" xml:space="preserve">
+    <value>running</value>
+  </data>
+  <data name="session.synthetic.sessionReply" feature="session" xml:space="preserve">
+    <value>{0} Session reply #{1} · from {2}</value>
   </data>
 </root>

@@ -36,8 +36,8 @@ public interface IBackgroundJobStore
     Task RemoveBackgroundJobAsync(BackgroundJobRecord record, CancellationToken ct);
 
     /// <summary>
-    /// Atomically appends the restart-cancelled receipt to the owner session and removes the stored record. Returns the
-    /// message's sequence, or null when the record was already recovered by another resume.
+    /// Atomically appends the restart-cancelled receipt to the session that started the job and removes the stored record.
+    /// Returns the message's sequence, or null when the record was already recovered by another resume.
     /// </summary>
     Task<long?> RecoverBackgroundJobAsync(BackgroundJobRecord record, ChatMessage message, CancellationToken ct);
 

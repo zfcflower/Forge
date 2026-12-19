@@ -456,7 +456,7 @@ public sealed class ReviewRunner
                 changeSet,
                 started.AgentId,
                 started.ChildSessionId,
-                Resumed: request.ResumeId is not null || started.Reused);
+                Resumed: !string.IsNullOrWhiteSpace(request.ResumeId) || started.Reused);
         }
         finally
         {

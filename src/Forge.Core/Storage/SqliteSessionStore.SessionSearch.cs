@@ -8,8 +8,6 @@ namespace Forge.Core.Storage;
 
 public sealed partial class SqliteSessionStore
 {
-    private const int MaxSearchTextChars = 65000;
-
     public async Task<SessionSearchResult> SearchSessionsAsync(SessionSearchQuery query, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -297,7 +295,7 @@ public sealed partial class SqliteSessionStore
         CancellationToken ct)
     {
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT {SessionColumns} FROM sessions WHERE id = $id";
+        command.CommandText = $"SELECT {SessionColumns} FROM sessions WHERE id = $id AND status <> 'Deleted'";
         command.Parameters.AddWithValue("$id", sessionId);
         await using var reader = await ExecuteSessionReadAsync(command, ct).ConfigureAwait(false);
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadSession(reader, sessionId) : null;
@@ -405,24 +403,39 @@ public sealed partial class SqliteSessionStore
         var visible = full
             ? "m.role IN ('user', 'assistant', 'tool', 'system')"
             : "m.role IN ('user', 'assistant', 'tool')";
-        var seqFilter = anchorSeq is null ? string.Empty : older ? "WHERE seq < $seq" : "WHERE seq > $seq";
+        var messageSeqFilter = anchorSeq is null ? string.Empty : older ? " AND m.seq < $seq" : " AND m.seq > $seq";
+        var compactionSeqFilter = anchorSeq is null ? string.Empty : older ? " AND c.seq < $seq" : " AND c.seq > $seq";
         var order = older ? "DESC" : "ASC";
         await using var command = connection.CreateCommand();
+        // Each branch walks its primary key in page order and stops at the page window; the outer sort then sees at
+        // most two pages instead of materializing every row between the anchor and either end of the session.
         command.CommandText = $"""
             SELECT kind, seq, type, content_json, usage_json, at, summary, error, provider, model, keep_seq, reason, status,
                    native_json, input_id, error_type, input_delivery
             FROM (
-                SELECT 'm' AS kind, m.seq AS seq, m.role AS type, m.content_json AS content_json, m.usage_json AS usage_json,
-                       m.at AS at, NULL AS summary, NULL AS error, NULL AS provider, NULL AS model, NULL AS keep_seq,
-                       NULL AS reason, NULL AS status, NULL AS native_json, NULL AS input_id, NULL AS error_type,
-                       NULL AS input_delivery
-                FROM messages m WHERE m.session_id = $id AND {visible}
+                SELECT * FROM (
+                    SELECT 'm' AS kind, m.seq AS seq, m.role AS type, m.content_json AS content_json,
+                           m.usage_json AS usage_json, m.at AS at, NULL AS summary, NULL AS error, NULL AS provider,
+                           NULL AS model, NULL AS keep_seq, NULL AS reason, NULL AS status, NULL AS native_json,
+                           NULL AS input_id, NULL AS error_type, NULL AS input_delivery
+                    FROM messages m
+                    WHERE m.session_id = $id AND {visible}{messageSeqFilter}
+                    ORDER BY m.seq {order}
+                    LIMIT $limit
+                )
                 UNION ALL
-                SELECT 'c', c.seq, 'compaction', NULL, c.usage_json, c.at, c.summary, c.error, c.provider, c.model,
-                       c.keep_seq, c.reason, c.status, c.native_json, c.input_id, c.error_type, c.input_delivery
-                FROM session_compactions c WHERE c.session_id = $id
+                SELECT * FROM (
+                    SELECT 'c' AS kind, c.seq AS seq, 'compaction' AS type, NULL AS content_json,
+                           c.usage_json AS usage_json, c.at AS at, c.summary AS summary, c.error AS error,
+                           c.provider AS provider, c.model AS model, c.keep_seq AS keep_seq, c.reason AS reason,
+                           c.status AS status, c.native_json AS native_json, c.input_id AS input_id,
+                           c.error_type AS error_type, c.input_delivery AS input_delivery
+                    FROM session_compactions c
+                    WHERE c.session_id = $id{compactionSeqFilter}
+                    ORDER BY c.seq {order}
+                    LIMIT $limit
+                )
             )
-            {seqFilter}
             ORDER BY seq {order}
             LIMIT $limit
             """;
@@ -475,7 +488,15 @@ public sealed partial class SqliteSessionStore
         }
 
         var message = MessageJson.Deserialize(reader.GetString(3));
-        return new SessionReadRow(SessionMessageIds.ForMessage(seq), type, at, Message: message, Seq: seq);
+        var rowType = message.Kind switch
+        {
+            MessageKind.Synthetic => "synthetic",
+            MessageKind.Skill => "skill",
+            MessageKind.Shell => "shell",
+            MessageKind.LocationSwitched => "location-switched",
+            _ => type,
+        };
+        return new SessionReadRow(SessionMessageIds.ForMessage(seq), rowType, at, Message: message, Seq: seq);
     }
 
     private static string NormalizeDirectory(string directory)
@@ -493,7 +514,7 @@ public sealed partial class SqliteSessionStore
         foreach (var raw in query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
         {
             var cleaned = raw.Replace("\"", string.Empty, StringComparison.Ordinal);
-            if (!cleaned.Any(char.IsLetterOrDigit))
+            if (!HasLetterOrDigit(cleaned))
             {
                 continue;
             }
@@ -504,9 +525,27 @@ public sealed partial class SqliteSessionStore
         return terms.Count > 0 ? string.Join(" OR ", terms) : null;
     }
 
+    private static bool HasLetterOrDigit(string value)
+    {
+        foreach (var rune in value.EnumerateRunes())
+        {
+            if (Rune.IsLetterOrDigit(rune))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static string FoldText(string value)
     {
         if (string.IsNullOrEmpty(value))
+        {
+            return value;
+        }
+
+        if (Ascii.IsValid(value))
         {
             return value;
         }
@@ -516,11 +555,16 @@ public sealed partial class SqliteSessionStore
         {
             if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
             {
-                builder.Append(ch);
+                builder.Append(ch switch
+                {
+                    'đ' => 'd',
+                    'Đ' => 'D',
+                    _ => ch,
+                });
             }
         }
 
-        return builder.ToString().Replace('đ', 'd').Replace('Đ', 'D');
+        return builder.ToString();
     }
 
     private static List<string> SnippetTerms(string query)
@@ -528,11 +572,13 @@ public sealed partial class SqliteSessionStore
         var normalized = FoldText(query).ToLowerInvariant();
         var terms = new List<string>();
         var builder = new StringBuilder();
-        foreach (var ch in normalized)
+        Span<char> buffer = stackalloc char[2];
+        foreach (var rune in normalized.EnumerateRunes())
         {
-            if (char.IsLetterOrDigit(ch))
+            if (Rune.IsLetterOrDigit(rune))
             {
-                builder.Append(ch);
+                var written = rune.EncodeToUtf16(buffer);
+                builder.Append(buffer[..written]);
                 continue;
             }
 
@@ -568,8 +614,43 @@ public sealed partial class SqliteSessionStore
             return string.Empty;
         }
 
+        var origin = terms.Count > 0 ? FindSnippetOrigin(text, terms) : 0;
+        var start = Math.Max(0, origin - 120);
+        var end = Math.Min(text.Length, origin + 120);
+        var body = Regex.Replace(text[start..end], "\\s+", " ").Trim();
+        return (start > 0 ? "…" : string.Empty) + body + (end < text.Length ? "…" : string.Empty);
+    }
+
+    private static int FindSnippetOrigin(string text, IReadOnlyList<string> terms)
+    {
+        var allAscii = Ascii.IsValid(text);
+        if (allAscii)
+        {
+            foreach (var term in terms)
+            {
+                if (!Ascii.IsValid(term))
+                {
+                    allAscii = false;
+                    break;
+                }
+            }
+        }
+
         var origin = -1;
-        if (terms.Count > 0)
+        if (allAscii)
+        {
+            // ASCII folds by lowercasing alone, so every normalized index is its own original offset.
+            var haystack = text.AsSpan();
+            foreach (var term in terms)
+            {
+                var index = haystack.IndexOf(term.AsSpan(), StringComparison.OrdinalIgnoreCase);
+                if (index >= 0 && (origin < 0 || index < origin))
+                {
+                    origin = index;
+                }
+            }
+        }
+        else
         {
             var (normalized, origins) = FoldTextWithOrigins(text);
             foreach (var term in terms)
@@ -580,42 +661,102 @@ public sealed partial class SqliteSessionStore
                     continue;
                 }
 
-                var position = origins[index];
+                var position = origins is null ? index : origins[index];
                 if (origin < 0 || position < origin)
                 {
                     origin = position;
                 }
             }
-
-            if (origin < 0)
-            {
-                origin = 0;
-            }
         }
 
-        var start = Math.Max(0, (origin < 0 ? 0 : origin) - 120);
-        var end = Math.Min(text.Length, (origin < 0 ? 0 : origin) + 120);
-        var body = Regex.Replace(text[start..end], "\\s+", " ").Trim();
-        return (start > 0 ? "…" : string.Empty) + body + (end < text.Length ? "…" : string.Empty);
+        return origin < 0 ? 0 : origin;
     }
 
-    private static (string Text, List<int> Origins) FoldTextWithOrigins(string value)
+    /// <summary>
+    /// Folds <paramref name="value"/> for snippet matching; <c>Origins</c> is null when every folded character keeps its
+    /// original index (one character per text element).
+    /// </summary>
+    private static (string Text, List<int>? Origins) FoldTextWithOrigins(string value)
     {
-        var builder = new StringBuilder(value.Length);
-        var origins = new List<int>(value.Length);
-        var elements = StringInfo.GetTextElementEnumerator(value);
-        while (elements.MoveNext())
+        if (IsStableFold(value))
         {
-            var start = elements.ElementIndex;
-            var folded = FoldText(elements.GetTextElement()).ToLowerInvariant();
-            foreach (var ch in folded)
+            List<int>? origins = null;
+            for (var index = 0; index < value.Length;)
             {
-                builder.Append(ch);
-                origins.Add(start);
+                var length = StringInfo.GetNextTextElementLength(value.AsSpan(index));
+                if (origins is null && length == 1)
+                {
+                    index++;
+                    continue;
+                }
+
+                if (origins is null)
+                {
+                    origins = new List<int>(value.Length);
+                    for (var prior = 0; prior < index; prior++)
+                    {
+                        origins.Add(prior);
+                    }
+                }
+
+                for (var offset = 0; offset < length; offset++)
+                {
+                    origins.Add(index);
+                }
+
+                index += length;
+            }
+
+            return (value, origins);
+        }
+
+        var builder = new StringBuilder(value.Length);
+        var foldedOrigins = new List<int>(value.Length);
+        for (var index = 0; index < value.Length;)
+        {
+            var start = index;
+            var length = StringInfo.GetNextTextElementLength(value.AsSpan(index));
+            if (length == 1 && char.IsAscii(value[index]))
+            {
+                var ch = value[index];
+                builder.Append(ch is >= 'A' and <= 'Z' ? (char)(ch + ('a' - 'A')) : ch);
+                foldedOrigins.Add(start);
+            }
+            else
+            {
+                var folded = FoldText(value.Substring(start, length)).ToLowerInvariant();
+                foreach (var ch in folded)
+                {
+                    builder.Append(ch);
+                    foldedOrigins.Add(start);
+                }
+            }
+
+            index += length;
+        }
+
+        return (builder.ToString(), foldedOrigins);
+    }
+
+    private static bool IsStableFold(string value)
+    {
+        if (!value.IsNormalized(NormalizationForm.FormD))
+        {
+            return false;
+        }
+
+        foreach (var ch in value)
+        {
+            if (char.IsSurrogate(ch)
+                || CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark
+                || ch is 'đ' or 'Đ'
+                || char.ToLowerInvariant(ch) != ch)
+            {
+                return false;
             }
         }
 
-        return (builder.ToString(), origins);
+        return true;
     }
 
     private DateTimeOffset ParseTimestamp(string value, string row) =>

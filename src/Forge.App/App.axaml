@@ -335,6 +335,30 @@
       </Grid>
     </DataTemplate>
 
+    <!-- A synthetic reply (background job result, sub-agent report, session reply receipt): one quiet OpenCode-style notice
+         row naming the actor and state, with the full model-facing body on hover instead of a user bubble with raw XML. -->
+    <DataTemplate DataType="vm:SyntheticNoticeViewModel" x:DataType="vm:SyntheticNoticeViewModel">
+      <Border Classes="synthetic-notice"
+              Classes.error="{Binding IsError}"
+              Classes.warning="{Binding IsWarning}"
+              Margin="0,4,0,6"
+              ToolTip.Tip="{Binding Tooltip}">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+          <TextBlock Grid.Column="0"
+                     Classes="caption synthetic-heading"
+                     Text="{Binding Heading}"
+                     TextTrimming="CharacterEllipsis"
+                     VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1"
+                     Classes="caption"
+                     IsVisible="{Binding HasDetail}"
+                     Text="{Binding Detail}"
+                     TextTrimming="CharacterEllipsis"
+                     VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+    </DataTemplate>
+
     <!-- A standalone compaction row: its own round between turns, like OpenCode's compaction message. -->
     <DataTemplate DataType="vm:CompactionItemViewModel" x:DataType="vm:CompactionItemViewModel">
       <Grid>
@@ -456,6 +480,31 @@
                like the message bubble it stands for; every other note stays a muted caption. -->
           <TextBlock Classes="caption" Classes.user="{Binding FromUser}" Text="{Binding Text}" TextWrapping="Wrap"
                      ToolTip.Tip="{Binding FullText}" />
+        </Border>
+      </Grid>
+    </DataTemplate>
+
+    <DataTemplate DataType="vm:TurnSyntheticNoticeViewModel" x:DataType="vm:TurnSyntheticNoticeViewModel">
+      <Grid>
+        <Border Classes="rail" />
+        <Border Classes="synthetic-notice"
+                Classes.error="{Binding IsError}"
+                Classes.warning="{Binding IsWarning}"
+                Margin="17,2,0,4"
+                ToolTip.Tip="{Binding Tooltip}">
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+            <TextBlock Grid.Column="0"
+                       Classes="caption synthetic-heading"
+                       Text="{Binding Heading}"
+                       TextTrimming="CharacterEllipsis"
+                       VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1"
+                       Classes="caption"
+                       IsVisible="{Binding HasDetail}"
+                       Text="{Binding Detail}"
+                       TextTrimming="CharacterEllipsis"
+                       VerticalAlignment="Center" />
+          </Grid>
         </Border>
       </Grid>
     </DataTemplate>

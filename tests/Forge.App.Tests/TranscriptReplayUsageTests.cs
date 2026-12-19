@@ -39,4 +39,31 @@ public sealed class TranscriptReplayUsageTests
         Assert.Equal(142, total.CacheWriteTokens);
         Assert.Equal(50, total.CacheWrite1hTokens);
     }
+
+    [Fact]
+    public void The_reopened_context_reading_is_the_newest_measured_assistant_until_a_completed_compaction()
+    {
+        var messages = new List<StoredMessage>
+        {
+            new(1, ChatMessage.User("hi"), null, At),
+            new(2, ChatMessage.Assistant("first"), new TokenUsage(1_000, 100, 900, 0, 0), At),
+            new(3, ChatMessage.User("more"), null, At),
+            new(4, ChatMessage.Assistant("second"), new TokenUsage(2_000, 200, 1_800, 0, 0), At),
+        };
+
+        Assert.Equal(2_200, TranscriptReplay.LastMeasuredContextTokens(messages, []));
+
+        var completed = new CompactionRecord(
+            "session",
+            5,
+            CompactionStatus.Completed,
+            CompactionReason.Auto,
+            "summary",
+            At: At);
+        Assert.Null(TranscriptReplay.LastMeasuredContextTokens(messages, [completed]));
+
+        // A failed compaction kept nothing compacted, so the previous measured reading still describes this context.
+        Assert.Equal(2_200, TranscriptReplay.LastMeasuredContextTokens(messages, [completed with { Status = CompactionStatus.Failed }]));
+        Assert.Null(TranscriptReplay.LastMeasuredContextTokens([new(1, ChatMessage.User("hi"), null, At)], []));
+    }
 }
