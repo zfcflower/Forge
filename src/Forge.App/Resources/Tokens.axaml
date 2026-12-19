@@ -344,8 +344,8 @@
       <SolidColorBrush x:Key="SegmentWebBrush" Color="#16818D" />
       <SolidColorBrush x:Key="SegmentWebEdgeBrush" Color="#1F676F" />
       <SolidColorBrush x:Key="SegmentWebInkBrush" Color="#FFFFFF" />
-      <SolidColorBrush x:Key="SegmentGitBrush" Color="#D83A21" />
-      <SolidColorBrush x:Key="SegmentGitEdgeBrush" Color="#A23D2E" />
+      <SolidColorBrush x:Key="SegmentGitBrush" Color="#C5510F" />
+      <SolidColorBrush x:Key="SegmentGitEdgeBrush" Color="#9E420F" />
       <SolidColorBrush x:Key="SegmentGitInkBrush" Color="#FFFFFF" />
       <SolidColorBrush x:Key="SegmentSessionBrush" Color="#9C6C18" />
       <SolidColorBrush x:Key="SegmentSessionEdgeBrush" Color="#785922" />
@@ -625,8 +625,8 @@
       <SolidColorBrush x:Key="SegmentWebBrush" Color="#16818D" />
       <SolidColorBrush x:Key="SegmentWebEdgeBrush" Color="#1F676F" />
       <SolidColorBrush x:Key="SegmentWebInkBrush" Color="#FFFFFF" />
-      <SolidColorBrush x:Key="SegmentGitBrush" Color="#D83A21" />
-      <SolidColorBrush x:Key="SegmentGitEdgeBrush" Color="#A23D2E" />
+      <SolidColorBrush x:Key="SegmentGitBrush" Color="#C5510F" />
+      <SolidColorBrush x:Key="SegmentGitEdgeBrush" Color="#9E420F" />
       <SolidColorBrush x:Key="SegmentGitInkBrush" Color="#FFFFFF" />
       <SolidColorBrush x:Key="SegmentSessionBrush" Color="#9C6C18" />
       <SolidColorBrush x:Key="SegmentSessionEdgeBrush" Color="#785922" />
