@@ -198,6 +198,7 @@ public sealed class SubAgentMemoryTrimTests
             string ownId = string.Empty;
             string ownSessionId = string.Empty;
             string laterId = string.Empty;
+            string laterSessionId = string.Empty;
             string foreignId = string.Empty;
             string foreignSessionId = string.Empty;
 
@@ -224,9 +225,11 @@ public sealed class SubAgentMemoryTrimTests
                 ownSessionId = ownInstance.SessionId;
 
                 clock.Now += TimeSpan.FromMinutes(30);
+                // A task sharing no path and fewer than two terms with BadgeTask: below the reuse threshold, so this
+                // really is a second, independent child and not an auto-reused Worker-1.
                 var later = await scheduler.SpawnAsync(
                     "Worker",
-                    "Check src/Forge.App/Views/SubAgentView.axaml badge centring again.",
+                    "List printer queue jobs and summarize failed jobs.",
                     resumeId: null,
                     new ToolContext(rootId, directory, 0),
                     new IgnoreSink(),
@@ -235,6 +238,9 @@ public sealed class SubAgentMemoryTrimTests
                     reuse: true);
                 Assert.False(later.IsError, later.Text);
                 laterId = later.AgentId;
+                Assert.NotEqual(ownId, laterId);
+                Assert.True(scheduler.TryGetInstance(laterId, out var laterInstance));
+                laterSessionId = laterInstance.SessionId;
                 await store.DisposeAsync();
             }
 
@@ -303,6 +309,8 @@ public sealed class SubAgentMemoryTrimTests
                     Assert.NotNull(permit);
                     using var root = AgentScope.Enter(NoOpAgentEventSink.Instance, "root", permit!);
                     Assert.Equal(SubAgentControlResult.AlreadyFinished, rebuilt.ModelControl.Stop(laterId, null));
+                    Assert.Equal(SubAgentControlResult.AlreadyFinished, rebuilt.ModelControl.Steer(laterSessionId, "next"));
+                    Assert.Equal(SubAgentControlResult.AlreadyFinished, rebuilt.ModelControl.Stop(laterSessionId, null));
                     Assert.Equal(SubAgentControlResult.AlreadyFinished, rebuilt.ModelControl.Stop(ownId, null));
                     Assert.Equal(SubAgentControlResult.NotFound, rebuilt.ModelControl.Stop(foreignId, null));
                 }
@@ -312,6 +320,7 @@ public sealed class SubAgentMemoryTrimTests
                     Assert.NotNull(permit);
                     using var stranger = AgentScope.Enter(NoOpAgentEventSink.Instance, "stranger", permit!);
                     Assert.Equal(SubAgentControlResult.NotFound, rebuilt.ModelControl.Stop(laterId, null));
+                    Assert.Equal(SubAgentControlResult.NotFound, rebuilt.ModelControl.Stop(laterSessionId, null));
                 }
 
                 await reopened.DisposeAsync();
