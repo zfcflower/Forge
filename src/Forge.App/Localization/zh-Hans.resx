@@ -5391,10 +5391,10 @@
     <value>常规工作区尚未注册。</value>
   </data>
   <data name="project.newSession" feature="project" xml:space="preserve">
-    <value>新根会话…</value>
+    <value>新建会话…</value>
   </data>
   <data name="project.newSessionTooltip" feature="project" xml:space="preserve">
-    <value>新建根会话</value>
+    <value>新建会话</value>
   </data>
   <data name="project.rename" feature="project" xml:space="preserve">
     <value>重命名</value>

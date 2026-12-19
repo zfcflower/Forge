@@ -76,7 +76,12 @@ public sealed class SubAgentScheduler : ISubAgentControl
     private readonly AgentOptions options;
     private readonly Dictionary<string, AgentInstance> instances = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SubAgentRun> runs = new(StringComparer.Ordinal);
-    private readonly HashSet<string> finished = new(StringComparer.Ordinal);
+    /// <summary>
+    /// Ended child ids (the agent id and the child session id) and the owning session whose tree may hear "already finished":
+    /// the id of a child whose idle instance was dropped still answers <see cref="SubAgentControlResult.AlreadyFinished"/> to
+    /// its own tree, and keeps answering <see cref="SubAgentControlResult.NotFound"/> to everyone else.
+    /// </summary>
+    private readonly Dictionary<string, string> finished = new(StringComparer.Ordinal);
 
     /// <summary>
     /// The background runs (<see cref="StartBackgroundAsync"/>) still in flight, by agent id, with the parent session each was
@@ -645,20 +650,20 @@ public sealed class SubAgentScheduler : ISubAgentControl
                         && previous.lastFinishedAt.TryGetValue(id, out var expiredAt)
                         && now - expiredAt > options.SubAgentReuseWindow)
                     {
-                        if (previous.finished.Contains(id))
+                        if (previous.finished.TryGetValue(id, out var expiredOwner))
                         {
-                            finished.Add(id);
-                            finished.Add(instance.SessionId);
+                            finished[id] = expiredOwner;
+                            finished[instance.SessionId] = expiredOwner;
                         }
 
                         continue;
                     }
 
                     instances[id] = instance;
-                    if (previous.finished.Contains(id))
+                    if (previous.finished.TryGetValue(id, out var owner))
                     {
-                        finished.Add(id);
-                        finished.Add(instance.SessionId);
+                        finished[id] = owner;
+                        finished[instance.SessionId] = owner;
                     }
 
                     if (previous.lastFinishedAt.TryGetValue(id, out var finishedAt))
@@ -678,11 +683,11 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 }
 
                 // Carry compact finished markers for ids already pruned earlier in the replaced scheduler.
-                foreach (var id in previous.finished)
+                foreach (var (id, owner) in previous.finished)
                 {
                     if (!previous.instances.ContainsKey(id))
                     {
-                        finished.Add(id);
+                        finished[id] = owner;
                     }
                 }
 
@@ -762,7 +767,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
         lock (gate)
         {
-            return finished.Contains(agentId) ? SubAgentControlResult.AlreadyFinished : SubAgentControlResult.NotFound;
+            return finished.ContainsKey(agentId) ? SubAgentControlResult.AlreadyFinished : SubAgentControlResult.NotFound;
         }
     }
 
@@ -2315,8 +2320,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 instances.Remove(id);
                 lastFinishedAt.Remove(id);
                 notReusable.Remove(id);
-                finished.Add(id);
-                finished.Add(instance.SessionId);
+                finished[id] = instance.OwningSession;
+                finished[instance.SessionId] = instance.OwningSession;
             }
         }
 
@@ -2426,8 +2431,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
             if (runs.TryGetValue(instance.Id, out var current) && ReferenceEquals(current, run))
             {
                 runs.Remove(instance.Id);
-                finished.Add(instance.Id);
-                finished.Add(instance.SessionId);
+                finished[instance.Id] = instance.OwningSession;
+                finished[instance.SessionId] = instance.OwningSession;
             }
         }
     }
@@ -2970,13 +2975,28 @@ public sealed class SubAgentScheduler : ISubAgentControl
         /// Whether the model's own tools may reach <paramref name="agentId"/>: a model's child in the caller's own tree. A
         /// user-driven session, and anything another conversation derived, answers like an unknown id. The caller is the run
         /// on this execution context - every tool the model calls runs inside one (see <see cref="AgentScope"/>).
+        /// An ended child whose idle instance was dropped is gone from <see cref="instances"/>, so its id is resolved through
+        /// the finished table with the same owning-session comparison: its own tree still hears "already finished", and
+        /// every other caller still hears "unknown".
         /// </summary>
-        private bool Reach(string agentId) =>
-            AgentScope.Current is { } scope
-            && scheduler.TryGetInstance(agentId, out var target)
-            && string.Equals(
-                target.OwningSession,
-                scheduler.OwningSessionOrNull(scope.AgentId, callerSessionId: null),
-                StringComparison.Ordinal);
+        private bool Reach(string agentId)
+        {
+            if (AgentScope.Current is not { } scope
+                || scheduler.OwningSessionOrNull(scope.AgentId, callerSessionId: null) is not { } owningSession)
+            {
+                return false;
+            }
+
+            if (scheduler.TryGetInstance(agentId, out var target))
+            {
+                return string.Equals(target.OwningSession, owningSession, StringComparison.Ordinal);
+            }
+
+            lock (scheduler.gate)
+            {
+                return scheduler.finished.TryGetValue(agentId, out var finishedOwner)
+                    && string.Equals(finishedOwner, owningSession, StringComparison.Ordinal);
+            }
+        }
     }
 }
