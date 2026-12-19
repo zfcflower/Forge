@@ -23,8 +23,8 @@
       },
       "System.IO.Hashing": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "bu1jJucgnXHL1SYdQhNoIc996eWpeq8VibqDpXvd2k31/jpSpBCJHk+ABh78tI0OuUcPtMv0ZX9apZS0h70P8w=="
+        "resolved": "11.0.1",
+        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv+FDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
       },
       "Utf8StringInterpolation": {
         "type": "Transitive",
@@ -52,7 +52,7 @@
         "type": "Project",
         "dependencies": {
           "Forge.Abstractions": "[0.0.3, )",
-          "System.IO.Hashing": "[10.*, )"
+          "System.IO.Hashing": "[11.0.1, )"
         }
       }
     }
