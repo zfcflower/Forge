@@ -223,7 +223,7 @@
     <!-- User message: a timeline node with a bubble on the text column's left edge, in line with the reply cards below. -->
     <DataTemplate DataType="vm:UserMessageViewModel" x:DataType="vm:UserMessageViewModel">
       <Grid RowDefinitions="Auto,10">
-        <StackPanel Grid.Row="0" Margin="0,4,0,0" HorizontalAlignment="Left" Spacing="2">
+        <StackPanel Grid.Row="0" Classes="user-message" Margin="0,4,0,0" HorizontalAlignment="Left" Spacing="2">
         <!-- Attached images: small thumbnails above the bubble, aligned with it. -->
         <ItemsControl ItemsSource="{Binding Images}"
                       IsVisible="{Binding HasImages}"
@@ -303,6 +303,8 @@
                                    Foreground="{DynamicResource TextPrimaryBrush}" />
           </ScrollViewer>
         </views:SelectableCard>
+        <!-- Hover actions under the bubble, matching OpenCode's prompt footer: Copy, Fork from here and Undo / Revert to here. -->
+        <views:UserMessageActions Classes="user-actions" IsVisible="{Binding HasActions}" />
         <!-- The row itself is hidden when there is no mark: a visible-but-empty child would still claim the stack's 2px
              spacing, and that gap is exactly what would break the rail between the bubble and the process block. -->
         <StackPanel Orientation="Horizontal"

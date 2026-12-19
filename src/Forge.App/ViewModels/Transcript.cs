@@ -67,25 +67,37 @@ internal sealed class TranscriptRoundViewModel : TranscriptItemViewModel
 /// </summary>
 internal sealed class UserMessageViewModel : TranscriptItemViewModel
 {
+    private static readonly TimeSpan CopyFeedbackDuration = TimeSpan.FromSeconds(2);
+    private bool isCopied;
+    private CancellationTokenSource? copiedReset;
+    private AsyncRelayCommand? forkCommand;
+    private AsyncRelayCommand? revertCommand;
+
     public UserMessageViewModel(
         string text,
         DateTimeOffset at,
         IReadOnlyList<ContentBlock>? attachments = null,
         int? round = null,
         TimeSpan? gapSincePrevious = null,
-        string? workspace = null)
+        string? workspace = null,
+        long seq = 0)
     {
         Text = text;
         At = at;
         Time = TextFormat.Clock(at);
         Round = round;
         GapSincePrevious = gapSincePrevious;
+        Seq = seq;
+        Attachments = attachments?.ToArray() ?? [];
         (Images, Files) = MessageAttachmentTiles.Build(attachments, workspace);
     }
 
     public string Text { get; }
 
     public bool HasText => Text.Length > 0;
+
+    /// <summary>The attachments the message carried, in the composer's own form, so a fork or a rewind can put them back.</summary>
+    public IReadOnlyList<ContentBlock> Attachments { get; }
 
     /// <summary>The images the message carried, as thumbnails; empty for a text-only message.</summary>
     public IReadOnlyList<MessageImageViewModel> Images { get; }
@@ -98,6 +110,106 @@ internal sealed class UserMessageViewModel : TranscriptItemViewModel
     public bool HasFiles => Files.Count > 0;
 
     public string Time { get; }
+
+    /// <summary>The stored sequence number of this prompt (0 while a live turn has not persisted it yet).</summary>
+    internal long Seq { get; private set; }
+
+    /// <summary>The transcript that shows this message; null for a row built outside one (tests, attachments).</summary>
+    internal TranscriptViewModel? Transcript { get; set; }
+
+    internal void SetSeq(long seq)
+    {
+        if (Seq == seq)
+        {
+            return;
+        }
+
+        Seq = seq;
+        RefreshActions();
+    }
+
+    public bool ShowsActions => Transcript?.SupportsUserActions == true;
+
+    public bool CanCopy => HasText;
+
+    public bool CanFork => ShowsActions && Seq > 0 && Transcript?.CanForkMessage?.Invoke(this) == true;
+
+    public bool CanRevert => ShowsActions && Seq > 0 && Transcript?.CanRevertMessage?.Invoke(this) == true;
+
+    public bool HasActions => ShowsActions && (CanCopy || CanFork || CanRevert);
+
+    public bool IsLatestPrompt => Transcript?.IsLatestUserMessage(this) == true;
+
+    public string CopyLabel => isCopied ? SessionStrings.SessionMessageCopied : SessionStrings.SessionMessageCopy;
+
+    public string ForkLabel => SessionStrings.SessionMessageFork;
+
+    public string RevertLabel => IsLatestPrompt ? SessionStrings.SessionMessageUndo : SessionStrings.SessionMessageRevert;
+
+    public bool IsCopied => isCopied;
+
+    public AsyncRelayCommand ForkCommand => forkCommand ??= new AsyncRelayCommand(
+        _ => Transcript?.ForkMessage?.Invoke(this) ?? Task.CompletedTask,
+        () => CanFork);
+
+    public AsyncRelayCommand RevertCommand => revertCommand ??= new AsyncRelayCommand(
+        _ => Transcript?.RevertMessage?.Invoke(this) ?? Task.CompletedTask,
+        () => CanRevert);
+
+    internal void RefreshActions()
+    {
+        OnPropertyChanged(nameof(ShowsActions));
+        OnPropertyChanged(nameof(CanCopy));
+        OnPropertyChanged(nameof(CanFork));
+        OnPropertyChanged(nameof(CanRevert));
+        OnPropertyChanged(nameof(HasActions));
+        OnPropertyChanged(nameof(IsLatestPrompt));
+        OnPropertyChanged(nameof(RevertLabel));
+        forkCommand?.NotifyCanExecuteChanged();
+        revertCommand?.NotifyCanExecuteChanged();
+    }
+
+    internal void MarkCopied()
+    {
+        copiedReset?.Cancel();
+        var reset = new CancellationTokenSource();
+        copiedReset = reset;
+        if (!isCopied)
+        {
+            isCopied = true;
+            OnPropertyChanged(nameof(IsCopied));
+            OnPropertyChanged(nameof(CopyLabel));
+        }
+
+        _ = ResetCopiedAsync(reset);
+    }
+
+    private async Task ResetCopiedAsync(CancellationTokenSource reset)
+    {
+        try
+        {
+            await Task.Delay(CopyFeedbackDuration, reset.Token).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        finally
+        {
+            if (ReferenceEquals(copiedReset, reset))
+            {
+                copiedReset = null;
+                if (isCopied)
+                {
+                    isCopied = false;
+                    OnPropertyChanged(nameof(IsCopied));
+                    OnPropertyChanged(nameof(CopyLabel));
+                }
+            }
+
+            reset.Dispose();
+        }
+    }
 
     /// <summary>When the message was written: the history flyout reads it for the row's relative age.</summary>
     public DateTimeOffset At { get; }
@@ -152,6 +264,9 @@ internal sealed class UserMessageViewModel : TranscriptItemViewModel
     public override void RefreshText()
     {
         OnPropertyChanged(nameof(RoundText));
+        OnPropertyChanged(nameof(CopyLabel));
+        OnPropertyChanged(nameof(ForkLabel));
+        OnPropertyChanged(nameof(RevertLabel));
         foreach (var file in Files)
         {
             file.RefreshText();
@@ -828,6 +943,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     private TimeSpan? lastElapsed;
     private bool isExpanded = true;
     private bool isRunning = true;
+    private bool isStopping;
     private int inputTokens;
     private int outputTokens;
     private int cacheReadTokens;
@@ -903,11 +1019,40 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     /// <summary>The "what happens next" row of a running turn; created on first use.</summary>
     internal TurnWorkingViewModel WorkingRow => workingRow ??= new TurnWorkingViewModel(this);
 
+    /// <summary>Whether Stop was pressed and the turn has not confirmed its end yet: its working row and live line are gone.</summary>
+    internal bool IsStopping => isStopping;
+
     /// <summary>
     /// Whether the turn is running but has nothing in flight to show. The working row speaks then: it is the difference
     /// between "the agent is thinking" and "the case is closed", which an empty transcript would otherwise leave to the clock.
     /// </summary>
-    public bool IsWorking => isRunning && !IsProducing;
+    public bool IsWorking => isRunning && !isStopping && !IsProducing;
+
+    /// <summary>Stop was pressed: the working row and the live line leave in the same frame.</summary>
+    internal void MarkStopping()
+    {
+        if (isStopping || !isRunning)
+        {
+            return;
+        }
+
+        isStopping = true;
+        metaRow?.Refresh();
+        NotifyWorking();
+    }
+
+    /// <summary>A stop the server did not confirm puts the running turn back on screen.</summary>
+    internal void ClearStopping()
+    {
+        if (!isStopping)
+        {
+            return;
+        }
+
+        isStopping = false;
+        metaRow?.Refresh();
+        NotifyWorking();
+    }
 
     /// <summary>The last bar the turn opened, or null: the one whose header carries what the turn is doing right now.</summary>
     internal TurnBarViewModel? LastBar => bars.Count > 0 ? bars[^1] : null;
@@ -1890,6 +2035,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         openText?.MarkFinal();
         openText = null;
         SealThinking(at);
+        isStopping = false;
         lastElapsed = elapsed;
         IsRunning = false;
         footnote = error ?? default;
@@ -2205,6 +2351,15 @@ internal static class TurnDividerText
 }
 
 /// <summary>
+/// The turns a rewind took off the tail of a transcript, the round that preceded them (identity, so a prepended older page
+/// cannot move them) and where they sat as a fallback, so an undone rewind can put them back in place.
+/// </summary>
+internal sealed record RemovedTranscriptRounds(
+    int RoundIndex,
+    TranscriptRoundViewModel? PreviousRound,
+    IReadOnlyList<TranscriptRoundViewModel> Rounds);
+
+/// <summary>
 /// The ordered transcript of one agent (the main session or one sub-agent). Streaming text is merged on the worker thread
 /// into a pending buffer; the session's frame coalescer drains it on the UI thread.
 /// </summary>
@@ -2397,6 +2552,184 @@ internal sealed class TranscriptViewModel : ObservableObject
     /// <summary>Runs the continue; owns its own failures like <see cref="RetryTurn"/>.</summary>
     internal Func<TurnCardViewModel, Task>? ResumeTurn { get; set; }
 
+    /// <summary>
+    /// Whether user bubbles in this transcript offer the hover actions. Main-session tabs do; a sub-agent transcript has
+    /// neither fork nor rewind to offer.
+    /// </summary>
+    internal bool SupportsUserActions { get; set; }
+
+    /// <summary>Whether this user message may be forked from in its current session.</summary>
+    internal Func<UserMessageViewModel, bool>? CanForkMessage { get; set; }
+
+    /// <summary>Whether this user message may be rewound to in its current session.</summary>
+    internal Func<UserMessageViewModel, bool>? CanRevertMessage { get; set; }
+
+    /// <summary>Forks the session before this message; owns its own failures.</summary>
+    internal Func<UserMessageViewModel, Task>? ForkMessage { get; set; }
+
+    /// <summary>Rewinds the session to this message; owns its own failures.</summary>
+    internal Func<UserMessageViewModel, Task>? RevertMessage { get; set; }
+
+    /// <summary>Whether <paramref name="message"/> is the newest visible user message: its rewind reads Undo rather than Revert to here.</summary>
+    internal bool IsLatestUserMessage(UserMessageViewModel message)
+    {
+        for (var roundIndex = rounds.Count - 1; roundIndex >= 0; roundIndex--)
+        {
+            var rows = rounds[roundIndex].Rows;
+            for (var rowIndex = rows.Count - 1; rowIndex >= 0; rowIndex--)
+            {
+                if (rows[rowIndex] is UserMessageViewModel candidate)
+                {
+                    return ReferenceEquals(candidate, message);
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Re-raises every user bubble's action state after the session or the list changed.</summary>
+    internal void RefreshUserActions()
+    {
+        if (!SupportsUserActions)
+        {
+            return;
+        }
+
+        foreach (var round in rounds)
+        {
+            foreach (var row in round.Rows)
+            {
+                if (row is UserMessageViewModel message)
+                {
+                    message.RefreshActions();
+                }
+            }
+        }
+    }
+
+    /// <summary>Whether <paramref name="message"/> is one of the rows currently in the transcript.</summary>
+    internal bool ContainsUserMessage(UserMessageViewModel message)
+    {
+        foreach (var round in rounds)
+        {
+            if (round.Rows.Contains(message))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Takes the message's round and every later round off the transcript, answering what was removed.</summary>
+    internal RemovedTranscriptRounds? TakeRoundsFrom(UserMessageViewModel message)
+    {
+        var index = -1;
+        for (var roundIndex = 0; roundIndex < rounds.Count; roundIndex++)
+        {
+            if (rounds[roundIndex].Rows.Contains(message))
+            {
+                index = roundIndex;
+                break;
+            }
+        }
+
+        if (index < 0)
+        {
+            return null;
+        }
+
+        var removed = rounds.Skip(index).ToArray();
+        var previous = index > 0 ? rounds[index - 1] : null;
+        rounds.RemoveRange(index, removed.Length);
+        RebuildItems();
+        RefreshAfterRoundMutation();
+        return new RemovedTranscriptRounds(index, previous, removed);
+    }
+
+    /// <summary>Puts back rounds removed by <see cref="TakeRoundsFrom"/>, in their original place.</summary>
+    internal void RestoreRounds(RemovedTranscriptRounds removed)
+    {
+        if (removed.Rounds.Count == 0)
+        {
+            return;
+        }
+
+        int index;
+        if (removed.PreviousRound is { } previous)
+        {
+            var at = rounds.IndexOf(previous);
+            index = at >= 0 ? at + 1 : Math.Clamp(removed.RoundIndex, 0, rounds.Count);
+        }
+        else
+        {
+            index = 0;
+        }
+
+        rounds.InsertRange(index, removed.Rounds);
+        RebuildItems();
+        RefreshAfterRoundMutation();
+    }
+
+    private void RebuildItems()
+    {
+        // Keep the same top-level shape the incremental builders keep: the round's own rows that are not blocks of its
+        // turn card, then the card itself (its blocks live in the round and reach the list through the card).
+        items.Clear();
+        foreach (var round in rounds)
+        {
+            foreach (var row in round.Rows)
+            {
+                if (row is TranscriptItemViewModel item && row is not TurnBlockViewModel)
+                {
+                    items.Add(item);
+                }
+            }
+
+            if (round.Card is { } card)
+            {
+                items.Add(card);
+            }
+        }
+    }
+
+    private void RefreshAfterRoundMutation()
+    {
+        TurnCardViewModel? lastCard = null;
+        UserMessageViewModel? lastUser = null;
+        for (var roundIndex = rounds.Count - 1; roundIndex >= 0; roundIndex--)
+        {
+            var round = rounds[roundIndex];
+            lastCard ??= round.Card;
+            if (lastUser is null)
+            {
+                foreach (var row in round.Rows)
+                {
+                    if (row is UserMessageViewModel message)
+                    {
+                        lastUser = message;
+                    }
+                }
+            }
+
+            if (lastCard is not null && lastUser is not null)
+            {
+                break;
+            }
+        }
+
+        current = lastCard;
+        lastRound = lastCard;
+        round = lastCard?.Round ?? lastUser?.Round ?? 0;
+        lastUserAt = lastUser?.At;
+        pendingRound = null;
+        pendingUserMessage = null;
+        OnPropertyChanged(nameof(IsEmpty));
+        RoundHeaderChanged();
+        RefreshUserActions();
+    }
+
     /// <summary>Only the newest turn is retryable: once a later turn exists the user has already moved on past it.</summary>
     internal bool CanRetry(TurnCardViewModel card) =>
         ReferenceEquals(card, current) && CanRetryTurn?.Invoke(card) == true;
@@ -2463,7 +2796,11 @@ internal sealed class TranscriptViewModel : ObservableObject
     /// </summary>
     public Func<TokenUsage, string?, string?, string?>? ResolveCost { get; set; }
 
-    public UserMessageViewModel AddUserMessage(string text, DateTimeOffset at, IReadOnlyList<ContentBlock>? attachments = null)
+    public UserMessageViewModel AddUserMessage(
+        string text,
+        DateTimeOffset at,
+        IReadOnlyList<ContentBlock>? attachments = null,
+        long seq = 0)
     {
         // Only main-session transcripts number rounds: a sub-agent transcript has no user-turn concept and its user
         // messages (a replayed stored task) stay exactly as before. The round number is peeked, not issued: the card
@@ -2473,7 +2810,7 @@ internal sealed class TranscriptViewModel : ObservableObject
         UserMessageViewModel message;
         if (CollapseOlderTurns)
         {
-            message = new UserMessageViewModel(text, at, attachments, workspace: Workspace);
+            message = new UserMessageViewModel(text, at, attachments, workspace: Workspace, seq: seq);
         }
         else
         {
@@ -2494,8 +2831,10 @@ internal sealed class TranscriptViewModel : ObservableObject
                 lastUserAt = at;
             }
 
-            message = new UserMessageViewModel(text, at, attachments, round + 1, gap, Workspace);
+            message = new UserMessageViewModel(text, at, attachments, round + 1, gap, Workspace, seq);
         }
+
+        message.Transcript = this;
 
         // Kept as the turn's opener in both transcript shapes: the card the next BeginTurn opens hangs itself on it (a
         // sub-agent's model line reads it, and the turn's block rows are anchored after it).
@@ -2512,6 +2851,7 @@ internal sealed class TranscriptViewModel : ObservableObject
         pendingRound = host;
 
         OnPropertyChanged(nameof(IsEmpty));
+        RefreshUserActions();
         return message;
     }
 

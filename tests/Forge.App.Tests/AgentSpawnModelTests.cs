@@ -58,7 +58,7 @@ public sealed class AgentSpawnModelTests
         "reviews a change",
         "prompt",
         new ModelSettings("default-model", ThinkingEffort.Low),
-        ["read"]);
+        ToolPermissions.FromAllowList(["read"]));
 
     private static AgentHost Host(ScriptedProvider provider, Func<SpawnModelRequest, SpawnModelChoice>? spawnModels) =>
         new(new AgentHostOptions
@@ -173,26 +173,25 @@ public sealed class AgentSpawnModelTests
         var provider = new ScriptedProvider(
             new Reply(
                 ToolName: "spawn_agent",
-                Arguments: """{"kind":"Loose","task":"review this","model":"kimi-k2"}"""),
+                Arguments: """{"kind":"UnknownKind","task":"review this","model":"kimi-k2"}"""),
             new Reply(Text: "done"));
-        var loose = new AgentDefinition("Loose", "a kind nobody may spawn", "p", new ModelSettings("default-model"), null);
         var host = new AgentHost(new AgentHostOptions
         {
             Providers = _ => provider,
             Tools = [],
             Layers = new PromptLayers("sys", null, null),
-            Agents = [loose],
+            Agents = [],
             Options = new AgentOptions { DefaultModel = new ModelSettings("root-model") },
             SpawnModels = _ => SpawnModelChoice.Resolved(new ModelSettings("kimi-k2", ThinkingEffort.High, null, "probe")),
         });
-        var root = host.CreateRoot("session-spawn-loose", Directory.GetCurrentDirectory());
+        var root = host.CreateRoot("session-spawn-unknown", Directory.GetCurrentDirectory());
 
         var events = await RunAsync(host, root);
 
-        // The tools-list gate refuses before any instance exists, so the receipt must not claim a child ran on that model.
+        // The unknown-kind refusal happens before any instance exists, so the receipt must not claim a child ran on that model.
         var result = Assert.Single(events.OfType<AgentToolFinished>()).Result;
         Assert.True(result.IsError);
-        Assert.Contains("no usable `tools` list", result.Text);
+        Assert.Contains("Unknown agent kind 'UnknownKind'", result.Text);
         Assert.DoesNotContain("[--- model:", result.Text);
         Assert.Empty(events.OfType<AgentSubAgentStarted>());
         Assert.Equal(2, provider.Requests.Count);

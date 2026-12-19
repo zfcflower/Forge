@@ -14,7 +14,7 @@ internal static class AcpJson
         && value.ValueKind == JsonValueKind.String
             ? value.GetString()
             : null;
-
+   
     public static double? GetDouble(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object
         && element.TryGetProperty(name, out var value)
@@ -55,6 +55,8 @@ internal static class AcpJson
         {
             return false;
         }
+
+        value = default;
 
         value = found;
         return true;

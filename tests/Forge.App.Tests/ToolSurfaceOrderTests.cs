@@ -21,7 +21,7 @@ public sealed class ToolSurfaceOrderTests
         surface.ReplaceExternal(new FileTools().All, [], []);
 
         Assert.Equal(
-            ["read", "write", "edit", "ls", "find", "grep", "copy", "move", "delete", "shell"],
+            ["read", "write", "edit", "patch", "ls", "find", "grep", "copy", "move", "delete", "shell"],
             surface.Tools.Definitions.Select(definition => definition.Name));
     }
 

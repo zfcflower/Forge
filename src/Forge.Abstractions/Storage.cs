@@ -79,6 +79,9 @@ public sealed record SessionCreate(string WorkspacePath, string Title)
 
     public string? Branch { get; init; }
 
+    /// <summary>Working directory chosen for the session (<c>/cd</c>); null means <see cref="WorkspacePath"/>.</summary>
+    public string? WorkingDirectory { get; init; }
+
     public string? ParentSessionId { get; init; }
 
     public string? AgentKind { get; init; }
@@ -513,6 +516,27 @@ public interface ISessionStore
     /// </summary>
     Task<IReadOnlyList<ToolCallCount>> ToolCallsAsync(string sessionId, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<ToolCallCount>>([]);
+}
+
+/// <summary>
+/// History-level session operations beyond append: forking the settled history strictly before a message into a fresh session,
+/// and removing a suffix of a session when a rewind is committed.
+/// </summary>
+public interface ISessionHistoryStore
+{
+    /// <summary>
+    /// Copies the stored messages, compactions and per-turn metadata of <paramref name="sourceSessionId"/> strictly before
+    /// <paramref name="beforeSeq"/> into the empty <paramref name="targetSessionId"/>. A value of <see cref="long.MaxValue"/>
+    /// copies the whole session. Message and compaction sequence numbers and timestamps are kept; compaction request ids are
+    /// cleared because they are idempotency keys of the source session. False when either session does not exist.
+    /// </summary>
+    Task<bool> CopyHistoryBeforeAsync(string sourceSessionId, string targetSessionId, long beforeSeq, CancellationToken ct);
+
+    /// <summary>
+    /// Deletes the messages and compactions at or after <paramref name="fromSeq"/>, together with the turn metrics and turn
+    /// checkpoints of <paramref name="fromTurn"/> and later. False when the session does not exist.
+    /// </summary>
+    Task<bool> DeleteFromAsync(string sessionId, long fromSeq, int fromTurn, CancellationToken ct);
 }
 
 /// <summary>

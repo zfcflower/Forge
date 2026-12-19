@@ -12,16 +12,16 @@ internal static class ToolResultBlocks
     /// <summary>Text between two text blocks of one result when they are flattened.</summary>
     private const char TextSeparator = '\n';
 
-    /// <summary>Only text and images can be part of a tool result; anything else is a programming error at the producer.</summary>
+    /// <summary>Text, image and file blocks only; anything else is a programming error at the producer.</summary>
     public static IReadOnlyList<ContentBlock> Validate(IReadOnlyList<ContentBlock> blocks)
     {
         ArgumentNullException.ThrowIfNull(blocks);
         foreach (var block in blocks)
         {
-            if (block is not (TextBlock or ImageBlock))
+            if (block is not (TextBlock or ImageBlock or FileBlock))
             {
                 throw new ArgumentException(
-                    $"A tool result holds text and image blocks only, not '{block?.GetType().Name ?? "null"}'.",
+                    $"A tool result holds text, image and file blocks only, not '{block?.GetType().Name ?? "null"}'.",
                     nameof(blocks));
             }
         }
@@ -58,6 +58,7 @@ internal static class ToolResultBlocks
             {
                 TextBlock text => text.Text,
                 ImageBlock image => ContentPlaceholders.ImagePlaceholder(image),
+                FileBlock file => ContentPlaceholders.FilePlaceholder(file),
                 _ => string.Empty,
             });
         }

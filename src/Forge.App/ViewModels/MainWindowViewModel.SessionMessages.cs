@@ -66,7 +66,7 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
     /// <summary>The busy reading itself; UI thread only (<see cref="IsBusy"/> is its only caller).</summary>
     private bool IsBusyOnUiThread(string sessionId) =>
         sessions.TryGetValue(sessionId, out var session)
-        && (session.IsRunning || session.IsCompacting || session.HasQueued || session.HasPendingComposer);
+        && (session.HasActiveTurn || session.IsRewinding || session.IsCompacting || session.HasQueued || session.HasPendingComposer);
 
     /// <summary>
     /// One delivered turn, run inside the target session's own tab. Null means the tab is not open (the caller then reports

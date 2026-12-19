@@ -441,7 +441,7 @@ public sealed class SubAgentBackgroundWakeTests : IDisposable
 
     private static SubAgentScheduler Scheduler(SqliteSessionStore store, string rootId, TimeProvider clock, int maxDepth) =>
         new(
-            new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ["read"])]),
+            new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))]),
             new PromptLayers("sys", null, null),
             new PromptComposer(),
             store,

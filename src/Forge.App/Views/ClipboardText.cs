@@ -12,23 +12,25 @@ namespace Forge.App.Views;
 /// </summary>
 internal static class ClipboardText
 {
-    public static void Copy(Control origin, string text)
-    {
-        if (text.Length > 0 && TopLevel.GetTopLevel(origin)?.Clipboard is { } clipboard)
-        {
-            _ = CopyAsync(clipboard, text);
-        }
-    }
+    public static void Copy(Control origin, string text) => _ = CopyAsync(origin, text);
 
-    private static async Task CopyAsync(IClipboard clipboard, string text)
+    /// <summary>Copies <paramref name="text"/> and answers true only when the platform accepted it.</summary>
+    public static async Task<bool> CopyAsync(Control origin, string text)
     {
+        if (text.Length == 0 || TopLevel.GetTopLevel(origin)?.Clipboard is not { } clipboard)
+        {
+            return false;
+        }
+
         try
         {
             await clipboard.SetTextAsync(text).ConfigureAwait(true);
+            return true;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             AppLogs.Session.ZLogWarning($"copy failed: {exception.Message}");
+            return false;
         }
     }
 }

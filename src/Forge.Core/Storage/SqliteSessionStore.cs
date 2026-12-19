@@ -16,7 +16,7 @@ namespace Forge.Core.Storage;
 /// The same file is the session catalog: project/worktree bindings, parent links, archive state and
 /// activity are columns of the <c>sessions</c> row, so there is no second place to keep in sync.
 /// </summary>
-public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchStore, ISessionCatalog, ISubAgentStateStore, IProviderSessionStore, IBackgroundJobStore, IAsyncDisposable, IDisposable
+public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog, ISessionHistoryStore, ISessionSearchStore, ISubAgentStateStore, IProviderSessionStore, IBackgroundJobStore, IAsyncDisposable, IDisposable
 {
     private const int WriterBatchLimit = 128;
     private const int WriterQueueCapacity = 4096;

@@ -1077,7 +1077,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         // model simply never sees the tool.
         foreach (var kind in Forge.Core.Prompts.BuiltInAgents.All)
         {
-            var tools = kind.ToolNames;
+            var tools = kind.Permissions?.AllowList;
             Assert.NotNull(tools);
             Assert.All(CodeToolNames.All, name => Assert.Contains(name, tools));
         }

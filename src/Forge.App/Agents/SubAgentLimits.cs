@@ -2,7 +2,7 @@ namespace Forge.App.Agents;
 
 /// <summary>
 /// The sub-agent dial of the <c>agents</c> settings section: how many agents of one session's spawn tree may run at
-/// once. Whether spawning is offered at all is the tools allow-list's call (<c>spawn_agent</c>), not a dial here. Handed to <see cref="SessionRuntime"/> through
+/// once. Whether spawning is offered at all is the permission policy's call (<c>spawn_agent</c>), not a dial here. Handed to <see cref="SessionRuntime"/> through
 /// <see cref="AgentRuntimeServices.SubAgents"/> as a factory, so a value from the live settings reaches a running session
 /// at its next turn instead of the next launch.
 /// </summary>

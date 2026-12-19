@@ -184,13 +184,17 @@ public class CompactionBudgetTests
             Forge.App.Agents.CompactionSettingsStore.Parse((JsonObject)JsonNode.Parse(json)!, flags);
 
         Assert.Equal(Forge.App.Agents.CompactionSettings.Default, Parse("{}"));
-        var configured = Parse("""{"experimental":{"idle_compaction":true,"compaction_jobs":true}}""");
+        var configured = Parse("""{"experimental":{"idle_compaction":true,"compaction_jobs":true,"full_codemode":true}}""");
         Assert.True(configured.IdleCompaction);
         Assert.True(configured.CompactionJobs);
+        Assert.True(configured.FullCodeMode);
 
         // all_flags turns on regular flags only: idle_compaction is opt-in on every build.
         Assert.True(Parse("""{"experimental":{"all_flags":true}}""").CompactionJobs);
+        Assert.True(Parse("""{"experimental":{"all_flags":true}}""").FullCodeMode);
         Assert.False(Parse("""{"experimental":{"all_flags":true}}""").IdleCompaction);
+        Assert.Equal(Forge.App.Agents.CompactionSettings.DefaultFullCodeMode, Parse("""{}""").FullCodeMode);
+        Assert.False(Parse("""{"experimental":{"full_codemode":false}}""").FullCodeMode);
 
         // Per-flag config wins over all_flags; false leaves the build default rather than disabling.
         var explicitFlags = Parse("""{"experimental":{"all_flags":true,"compaction_jobs":false,"idle_compaction":true}}""");
@@ -209,6 +213,10 @@ public class CompactionBudgetTests
         Assert.True(Parse("""{}""", "all").CompactionJobs);
         Assert.False(Parse("""{}""", "all,-compaction_jobs").CompactionJobs);
         Assert.False(Parse("""{}""", "all").IdleCompaction);
+        Assert.True(Parse("""{}""", "full_codemode").FullCodeMode);
+        Assert.True(Parse("""{}""", "all").FullCodeMode);
+        Assert.False(Parse("""{"experimental":{"full_codemode":true}}""", "-full_codemode").FullCodeMode);
+        Assert.False(Parse("""{"experimental":{"all_flags":true}}""", "-full_codemode").FullCodeMode);
     }
 
     [Fact]
@@ -321,6 +329,62 @@ public class CompactionBudgetTests
         Assert.Equal(6_000, CompactionTokens.EstimateBlock(new FileBlock("video/mp4", new string('a', 3_000_000))));
         Assert.Equal(1_000, CompactionTokens.EstimateBlock(new FileBlock("audio/mpeg", new string('a', 650_000))));
         Assert.Equal(0, CompactionTokens.EstimateBlock(new FileBlock("application/octet-stream", "AAAA")));
+        Assert.Equal(
+            2 + 1_500 + 2_000,
+            CompactionTokens.EstimateBlock(new NativeCompactionBlock(
+                "openai-responses",
+                """[{"type":"message","role":"user","content":[{"type":"input_text","text":"12345678"},{"type":"input_image","image_url":"data:image/png;base64,AAAA"},{"type":"input_file","file_data":"data:application/pdf;base64,AAAA"}]},{"type":"compaction","encrypted_content":"opaque"}]""")));
+    }
+
+    [Fact]
+    public void Recent_user_messages_keep_only_task_inputs_within_budget_and_shape_unsupported_media()
+    {
+        var messages = new[]
+        {
+            ChatMessage.User("older"),
+            ChatMessage.Assistant("ignored answer"),
+            ChatMessage.Skill("review", "skill body"),
+            ChatMessage.Synthetic("automation task", source: SyntheticSources.Automation),
+            ChatMessage.User("newest"),
+        };
+
+        var kept = SessionRecentText.RecentUserMessages(messages, keepTokens: 5, ModelInputs.Text, wireCarries: null);
+
+        // The newest input fits (2 tokens); adding the automation task (4) exceeds 5, so only the newest task input stays.
+        Assert.Equal("newest", Assert.IsType<TextBlock>(Assert.Single(Assert.Single(kept).Content)).Text);
+
+        var media = new ChatMessage(MessageRole.User, [new TextBlock("newest"), new ImageBlock("image/png", "AAAA")]);
+        var shaped = SessionRecentText.RecentUserMessages([media], keepTokens: 100, ModelInputs.Text, wireCarries: null);
+        var content = Assert.Single(shaped).Content;
+        Assert.Equal("newest", Assert.IsType<TextBlock>(content[0]).Text);
+        Assert.Contains(
+            "ERROR: Cannot read image (this model does not support image input). Inform the user.",
+            Assert.IsType<TextBlock>(content[1]).Text,
+            StringComparison.Ordinal);
+
+        // A single newest input larger than the whole budget is dropped with everything older, as oldestToDrop does.
+        Assert.Empty(SessionRecentText.RecentUserMessages(messages, keepTokens: 1, ModelInputs.Text, wireCarries: null));
+    }
+
+    [Fact]
+    public void Cache_ttl_durations_follow_opencode_and_fall_back_to_five_minutes()
+    {
+        Assert.True(CompactionPolicy.IsCacheTtl("500ms"));
+        Assert.True(CompactionPolicy.IsCacheTtl("30m"));
+        Assert.True(CompactionPolicy.IsCacheTtl("12h"));
+        Assert.True(CompactionPolicy.IsCacheTtl("1d"));
+        Assert.False(CompactionPolicy.IsCacheTtl("auto"));
+        Assert.False(CompactionPolicy.IsCacheTtl("5"));
+        Assert.False(CompactionPolicy.IsCacheTtl("5M"));
+        Assert.False(CompactionPolicy.IsCacheTtl("-5m"));
+        Assert.Equal(500L, CompactionPolicy.CacheLifetimeMs("500ms"));
+        Assert.Equal(30L * 60_000, CompactionPolicy.CacheLifetimeMs("30m"));
+        Assert.Equal(12L * 3_600_000, CompactionPolicy.CacheLifetimeMs("12h"));
+        Assert.Equal(86_400_000L, CompactionPolicy.CacheLifetimeMs("1d"));
+        Assert.Equal(30L * 86_400_000, CompactionPolicy.CacheLifetimeMs("30d"));
+        Assert.Equal(300_000L, CompactionPolicy.CacheLifetimeMs(null));
+        Assert.Equal(300_000L, CompactionPolicy.CacheLifetimeMs("auto"));
+        Assert.Equal(long.MaxValue, CompactionPolicy.CacheLifetimeMs("999999999999d"));
     }
 
     [Fact]
@@ -328,16 +392,32 @@ public class CompactionBudgetTests
     {
         var image = new ChatMessage(
             MessageRole.User,
-            [new TextBlock("Look"), new ImageBlock("image/png", "AAAA"), new FileBlock("application/pdf", "AAAA", "spec.pdf")]);
+            [new TextBlock("Look"), new ImageBlock("image/png", "AAAA") { Name = "photo.png" }, new FileBlock("application/pdf", "AAAA", "spec.pdf")]);
         Assert.Equal(
-            "[User]: Look\n[Attached image/png: inline attachment]\n[Attached application/pdf: spec.pdf]",
+            "[User]: Look\n[Attached image/png: photo.png]\n[Attached application/pdf: spec.pdf]",
             SessionRecentText.MessageToText(image));
+
+        var unnamed = new ChatMessage(
+            MessageRole.User,
+            [new ImageBlock("image/png", "AAAA"), new FileBlock("application/pdf", "AAAA")]);
+        Assert.Equal(
+            "[User]: \n[Attached image/png: inline attachment]\n[Attached application/pdf: inline attachment]",
+            SessionRecentText.MessageToText(unnamed));
 
         var call = new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "read", "{\"path\":\"a\"}")]);
         Assert.Equal("[Assistant tool call]: read({\"path\":\"a\"})", SessionRecentText.MessageToText(call));
 
-        var result = new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", "ok")]);
-        Assert.Equal("[Tool result]: ok", SessionRecentText.MessageToText(result));
+        var result = new ChatMessage(
+            MessageRole.Tool,
+            [new ToolResultBlock("c1", [new TextBlock("ok"), new ImageBlock("image/png", "AAAA") { Name = "shot.png" }])]);
+        Assert.Equal(
+            "[Tool result]: ok\n[Attached image/png: shot.png]",
+            SessionRecentText.MessageToText(result));
+        Assert.Equal(
+            "[Tool result]: ok\n[Attached image/png]",
+            SessionRecentText.MessageToText(new ChatMessage(
+                MessageRole.Tool,
+                [new ToolResultBlock("c1", [new TextBlock("ok"), new ImageBlock("image/png", "AAAA")])])));
 
         var longText = new string('x', 1_250);
         Assert.Equal(
@@ -397,7 +477,8 @@ public class CompactionBudgetTests
                 KeepTokens: 4096,
                 Buffer: new CompactionBuffer { Percent = 12.5 },
                 IdleCompaction: true,
-                CompactionJobs: true);
+                CompactionJobs: true,
+                FullCodeMode: true);
 
             store.Save(saved);
 
@@ -415,6 +496,7 @@ public class CompactionBudgetTests
             Assert.Equal("keep", experimental.GetProperty("future_flag").GetString());
             Assert.True(experimental.GetProperty("idle_compaction").GetBoolean());
             Assert.True(experimental.GetProperty("compaction_jobs").GetBoolean());
+            Assert.True(experimental.GetProperty("full_codemode").GetBoolean());
             var compaction = root.GetProperty("compaction");
             Assert.True(compaction.GetProperty("auto").GetBoolean());
             Assert.False(compaction.GetProperty("background").GetBoolean());

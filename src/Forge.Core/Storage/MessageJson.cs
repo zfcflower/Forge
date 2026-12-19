@@ -361,6 +361,11 @@ public static class MessageJson
                 writer.WriteString(TypeKey, "image");
                 writer.WriteString("media_type", image.MediaType);
                 writer.WriteString("data", image.Data);
+                if (!string.IsNullOrEmpty(image.Name))
+                {
+                    writer.WriteString("name", image.Name);
+                }
+
                 break;
             case FileBlock file:
                 writer.WriteString(TypeKey, "file");
@@ -419,7 +424,10 @@ public static class MessageJson
                 RequiredString(block, "description"u8),
                 OptionalLong(block, "size_bytes"u8));
         if (type.ValueEquals("image"u8))
-            return new ImageBlock(RequiredString(block, "media_type"u8), RequiredString(block, "data"u8));
+            return new ImageBlock(RequiredString(block, "media_type"u8), RequiredString(block, "data"u8))
+            {
+                Name = OptionalString(block, "name"u8),
+            };
         if (type.ValueEquals("file"u8))
             return new FileBlock(
                 RequiredString(block, "media_type"u8),
@@ -447,9 +455,9 @@ public static class MessageJson
         foreach (var inner in blocks.EnumerateArray())
         {
             var read = ReadBlock(inner);
-            if (read is not (TextBlock or ImageBlock))
+            if (read is not (TextBlock or ImageBlock or FileBlock))
             {
-                throw new JsonException("A tool result holds text and image blocks only.");
+                throw new JsonException("A tool result holds text, image and file blocks only.");
             }
 
             content.Add(read);

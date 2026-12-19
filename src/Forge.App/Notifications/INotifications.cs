@@ -34,4 +34,9 @@ internal interface INotifications
         string? key = null,
         NotificationAction? action = null,
         CancellationToken ct = default);
+
+    /// <summary>Dismisses the toast carrying <paramref name="key"/>; a host without toasts does nothing.</summary>
+    void Dismiss(string key)
+    {
+    }
 }

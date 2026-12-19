@@ -19,7 +19,7 @@ namespace Forge.App.Agents;
 /// The list can only ever <b>narrow</b>: which tools scripts may call at all is decided in code
 /// (<see cref="CodeModeTools"/>). Every inner call still goes through the session's approval path. A blank list therefore
 /// means "every candidate", never "add one"; a candidate the list leaves out is offered as a direct tool instead (the
-/// placement follows the list, see <c>SessionRuntime.ScriptOnlyNames</c>).
+/// placement follows the list, see <see cref="ToolRegistry.Select"/> and <c>SessionRuntime</c>).
 /// </para>
 /// </summary>
 internal sealed record CodeModeSettings(

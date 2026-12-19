@@ -187,8 +187,8 @@ public sealed class ToolCatalogTests : IDisposable
     /// <summary>
     /// A script may call only the tools its agent holds <em>and</em> that belong to the script surface; everything else is
     /// never callable. That set is one constant, and this holds it to the catalog and to the codemode skill: every Core
-    /// built-in (plus <c>skill</c> and <c>models</c>, which are added outside it) is in the set and named in the skill, so a
-    /// harness tool added to the catalog cannot go unclassified.
+    /// built-in (plus <c>skill</c>, which is added outside it) is in the set and named in the skill, so a harness tool added
+    /// to the catalog cannot go unclassified.
     /// <para>The description no longer renders the set - one sentence names its categories, because a role's own list is what a
     /// model acts on and the enumeration was half tools the agent does not even hold - so the description is not checked here.</para>
     /// </summary>
@@ -198,7 +198,7 @@ public sealed class ToolCatalogTests : IDisposable
         var skill = File.ReadAllText(Path.Combine(
             RepositoryRoot(), "src", "Forge.App", "Skills", "BuiltIn", "codemode", "SKILL.md"));
 
-        var expected = ToolCatalog.CoreNames.Concat(["skill", "models"]).ToHashSet(StringComparer.Ordinal);
+        var expected = ToolCatalog.CoreNames.Concat(["skill"]).ToHashSet(StringComparer.Ordinal);
         Assert.Equal(expected.Order(StringComparer.Ordinal), RunCodeDescription.NeverCallable.Order(StringComparer.Ordinal));
 
         foreach (var name in RunCodeDescription.NeverCallable)

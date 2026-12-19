@@ -386,7 +386,7 @@ public abstract class HttpChatProvider : IChatProvider
 
         try
         {
-            var level = body.Length > FastGzipThreshold ? CompressionLevel.Fastest : CompressionLevel.Optimal;
+            var level = body.Utf16Length(FastGzipThreshold) > FastGzipThreshold ? CompressionLevel.Fastest : CompressionLevel.Optimal;
             return (await body.GzipAsync(level, ct).ConfigureAwait(false), true);
         }
         catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))

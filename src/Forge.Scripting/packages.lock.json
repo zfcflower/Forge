@@ -4,7 +4,7 @@
     "net11.0": {
       "Microsoft.CodeAnalysis.CSharp": {
         "type": "Direct",
-        "requested": "[5.*, )",
+        "requested": "[5.12.0, )",
         "resolved": "5.12.0",
         "contentHash": "6W6vBcpQFjlxog+KUGNM2fFy+XA2StC1PtnkEkechk68vFy3a28tGjEdnoA7NrxhMdr8a+zh/AmiUtBAmdkQPg==",
         "dependencies": {
@@ -14,7 +14,7 @@
       },
       "Microsoft.CodeAnalysis.CSharp.Scripting": {
         "type": "Direct",
-        "requested": "[5.*, )",
+        "requested": "[5.12.0, )",
         "resolved": "5.12.0",
         "contentHash": "OuIiuBReOEp9pt6xWItM0tM6RDWigemmDkcV2yEzx6YMoWxfaogSpZUZQRciGAYA6H+KR4ZnTEZPc0YiyGVCSA==",
         "dependencies": {
@@ -26,8 +26,8 @@
       },
       "MessagePack": {
         "type": "Transitive",
-        "resolved": "4.0.0",
-        "contentHash": "19yf1A4OnyYMhcen5HCf5dK9nSmLgblyNt2QHDfVhugev99CnH7aC3/CZAxxGMqckSTZPHktQfhI1JzVja71ag==",
+        "resolved": "4.1.1",
+        "contentHash": "K3Nf2mwp+yeFfZpmKrCMiJqrdMIUGrIxp0HwzO7JOfkWz4uxel4A3cczaZP5VOUUFVxmKyfOiwCzaQwQqEl5kw==",
         "dependencies": {
           "SerializerFoundation": "1.4.2"
         }
@@ -102,7 +102,7 @@
       "forge.plugin.sdk": {
         "type": "Project",
         "dependencies": {
-          "MessagePack": "[4.0.0, )"
+          "MessagePack": "[4.1.1, )"
         }
       },
       "forge.scriptruntime": {
@@ -110,7 +110,7 @@
         "dependencies": {
           "Forge.Abstractions": "[0.0.3, )",
           "Forge.Plugin.Sdk": "[3.0.0, )",
-          "MessagePack": "[4.0.0, )"
+          "MessagePack": "[4.1.1, )"
         }
       }
     }

@@ -2,24 +2,25 @@
 name: codemode
 description: >-
   Use when one `run_code` script replaces multi-step tool chains (loops, filtering, aggregates, fan-outs,
-  edit-then-build) or calls script-only tools (`web_search`, `git_fetch`, MCP, plugins). Keep single calls direct;
+  edit-then-build) or calls tools not offered directly (`copy`, `move`, `delete`, `spec_*`, `repo_map`, code-intelligence,
+  `git_status`/`git_log`/`git_fetch`/`git_branch`/`git_sync`, `models`, MCP, plugins). Keep single calls to direct tools direct;
   use `csharp-file-apps` for standalone programs. Requires `run_code`.
 ---
 
 # CodeMode (`run_code`)
 
-`run_code` runs one C# script in a separate process and returns its final value once. Use it for **control flow across dependent tool calls** (loops, branches, filtering, aggregation) and for **script-only tools** (`copy`, `move`, `delete`, `spec_graph`, `spec_search`, `spec_validate`, `web_search`, `git_fetch`, MCP, and plugin tools).
+`run_code` runs one C# script in a separate process and returns its final value once. Use it for **control flow across dependent tool calls** (loops, branches, filtering, aggregation) and for **tools not offered directly** (`copy`, `move`, `delete`, `spec_*`, `repo_map`, code-intelligence, `git_status`/`git_log`/`git_fetch`/`git_branch`/`git_sync`, `models`, MCP, plugins, review comments).
 
-Placement rule:
-- **Always direct** (and also callable inside `run_code` for chains/batches): the ordinary file and shell tools (`read`, `write`, `edit`, `ls`, `find`, `grep`, `shell`), `repo_map`, the 5 code-intelligence tools (`file_outline`, `find_symbol`, `hover`, `goto_definition`, `find_references`), the direct spec tools (`spec_get`, `spec_edit`), `web_fetch`, `git_status`, and `git_log`. Keep a single isolated call direct.
-- **Script-only when `run_code` is active**: `copy`, `move`, `delete`, `spec_graph`, `spec_search`, `spec_validate`, `web_search`, `git_fetch`, MCP tools, and plugin tools (unless explicitly exposed direct in settings).
+Placement rule (OpenCode's `codemode` default: every tool is in the script catalog unless it opts out as direct-only):
+- **Direct** (also callable inside `run_code` for chains/batches): the ordinary file and shell tools (`read`, `write`, `edit`, `patch`, `ls`, `find`, `grep`, `shell`), `web_fetch`, `web_search`, the harness tools, root conversation tools, `git_diff`, `git_commit`, `extension`, and `mcp_tool_search`. Keep a single isolated call direct.
+- **Script-only when `run_code` is active**: `copy`, `move`, `delete`, `repo_map`, the 5 code-intelligence tools (`file_outline`, `find_symbol`, `hover`, `goto_definition`, `find_references`), all spec tools (`spec_get`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`), `git_status`, `git_log`, `git_fetch`, `git_branch`, `git_sync`, `models`, MCP tools, plugin tools, and review-comment tools. OpenCode's `full_codemode` flag additionally moves `read`/`write`/`edit`/`patch`/`shell`/`web_search` into the script catalog and hides `find`/`grep`/`web_fetch`.
 
 ## Layer choice
 
 | Need | Use |
 |---|---|
-| Single isolated call (ordinary file/shell, `repo_map`, code-intelligence, `spec_get`/`spec_edit`, `web_fetch`, `git_status`, `git_log`) | The direct tool; a one-call script only adds a compile |
-| `copy`, `move`, `delete`, `spec_graph`, `spec_search`, `spec_validate`, `web_search`, or `git_fetch` | `run_code` (script-only when `run_code` is active; settings can expose it direct) |
+| Single isolated call to a direct tool (`read`, `write`, `edit`, `patch`, `shell`, `grep`, `find`, `ls`, `web_fetch`, `web_search`, `git_diff`) | The direct tool; a one-call script only adds a compile |
+| `copy`, `move`, `delete`, `repo_map`, code-intelligence, spec tools, `git_status`/`git_log`/`git_fetch`/`git_branch`/`git_sync`, `models`, review comments | `run_code` (script-only when `run_code` is active) |
 | MCP or plugin tool | One-line `run_code` (`(await Tools.CallAsync("name", new { … })).ValueOrThrow()`) — no direct form unless settings expose it |
 | Dependent chain (search → read hits → edit → build) | One `run_code` script returning only what decides the next step |
 | Fact computed across many files | One `run_code` script returning the compact answer with `path:line` |
@@ -29,15 +30,15 @@ Scripts have no direct filesystem, process, or network APIs — every effect goe
 
 ## Script surface
 
-Callable: **only tools your agent holds AND on the script surface** (file/shell tools, `repo_map`, code-intelligence tools `file_outline`/`find_symbol`/`hover`/`goto_definition`/`find_references`, spec tools `spec_get`/`spec_graph`/`spec_search`/`spec_edit`/`spec_validate`, web, read-only git except `git_diff`, MCP, and plugin tools). `Tools.Names` is authoritative — calling anything outside it returns `IsSuccess == false` (`Describe` on it throws).
+Callable: **only tools your agent holds AND on the script surface** (every workspace tool except the never-callable set below: file/shell writers and direct tools for chains, `repo_map`, code-intelligence, spec tools, web, git reads and branch/sync/fetch except `git_diff`/`git_commit`, `models`, review comments, MCP, and plugin tools). `Tools.Names` is authoritative — calling anything outside it returns `IsSuccess == false` (`Describe` on it throws).
 
 Never callable inside `run_code` (always call directly if held):
-- Harness tools: `run_code`, `read_artifact`, `session_read`, `session_search`, `ask_user`, `todo`, `set_title`, `skill`, `models`, `spawn_agent`, `subagent`, `message_session`, `wait`, `cancel`
-- `mcp_tool_search`, `git_diff`, git write tools, the review-comment tools, and the `extension` tool.
+- Harness tools: `run_code`, `read_artifact`, `session_read`, `session_search`, `ask_user`, `todo`, `set_title`, `skill`, `spawn_agent`, `subagent`, `message_session`, `wait`, `cancel`
+- `mcp_tool_search`, `git_diff`, `git_commit`, and the `extension` tool.
 
 See `run_code`'s tool description for live limits. Quick notes:
 - **One call verb — `Tools.CallAsync`** (two overloads: a typed request, or `name` + args object). It returns `ValueTask<ToolResult>`; tool failures never throw — they come back as a `ToolResult` with `IsSuccess == false` and `Error` set (only cancellation / budget throws). **A `ToolResult` has exactly four members**: `IsSuccess` (bool), `Value` (the tool's text on success, null on failure), `Error` (the failure reason, non-null on failure), `ValueOrThrow()` (returns `Value`, or throws `ToolCallException` on failure) — read the text through `Value` or `ValueOrThrow()`, write `Value ?? fallback` when a default is wanted, and parse JSON text with `ParseJson<T>`.
-- **Built-in tools (26) — strongly typed, compile-checked, validated locally, no hand-written JSON**: `Tools.CallAsync(new <PascalCase>Request(...))`. The request type is `PascalCase(tool name) + "Request"` (`read` → `ReadRequest`, `spec_get` → `SpecGetRequest`), and its constructor parameters are that tool's schema property names in schema order — `Tools.Describe("read")` is the exact schema; e.g. `new ReadRequest("a.cs", offset: 1, limit: 50)`. `CopyRequest`/`MoveRequest`/`DeleteRequest` take `string` or `string[]`/`List<string>` for the paths. Requests exist for all 26 built-ins (file/shell 10, `repo_map`, `web_fetch`/`web_search`, `git_status`/`git_log`/`git_fetch`, the 5 code-intelligence tools, `spec_get`/`spec_graph`/`spec_search`/`spec_edit`/`spec_validate`).
+- **Built-in tools (27) — strongly typed, compile-checked, validated locally, no hand-written JSON**: `Tools.CallAsync(new <PascalCase>Request(...))`. The request type is `PascalCase(tool name) + "Request"` (`read` → `ReadRequest`, `spec_get` → `SpecGetRequest`, `patch` → `PatchRequest`), and its constructor parameters are that tool's schema property names in schema order — `Tools.Describe("read")` is the exact schema; e.g. `new ReadRequest("a.cs", offset: 1, limit: 50)`. `CopyRequest`/`MoveRequest`/`DeleteRequest` take `string` or `string[]`/`List<string>` for the paths. Requests exist for all 27 built-ins (file/shell 11, `repo_map`, `web_fetch`/`web_search`, `git_status`/`git_log`/`git_fetch`, the 5 code-intelligence tools, `spec_get`/`spec_graph`/`spec_search`/`spec_edit`/`spec_validate`).
 - **Dynamic / MCP / Plugin tools**: `var schema = Tools.Describe("tool_name");` (**sync, no `await`**) inspects the schema/args; `(await Tools.CallAsync("name", new { ... })).ValueOrThrow()` calls it (omit args for `{}`); JSON results via `var dto = ParseJson<MyDto>(raw);` (**sync, no `await`**).
 - **Parallel batches**: `await Tools.WhenAll(calls)` where every call is a `ValueTask<ToolResult>` from `Tools.CallAsync` (typed or dynamic) — `var res = await Tools.WhenAll(paths.Select(p => Tools.CallAsync(new ReadRequest(p))));` returns `ToolResult[]`, `res[i]` belongs to input `i`, and a failed item stays as its own `ToolResult` instead of dropping siblings (`ValueTask` works with `Tools.WhenAll`, never `Task.WhenAll` on tool calls). Start every call before awaiting the batch; `await` inside `foreach` is serial.
 - **Sync members (plain values — never `await`, no `Async`/`Sync` suffix)**: `IReadOnlyList<string> Tools.Names`, `string Tools.Describe(name)`, `T ParseJson<T>(s)` / `JsonElement ParseJson(s)`, `void Log(value)` / `void Log(ToolResult result)`, `ValueOrThrow`, `Cancellation.ThrowIfCancellationRequested()`.

@@ -10,8 +10,8 @@ namespace Forge.HostClient;
 /// <summary>
 /// <c>run_code</c> as the main program exposes it: AOT-safe proxy that validates the arguments locally and sends
 /// one <c>code.execute</c> request to the Extension Host, which owns compilation, the script worker and its
-/// lifetime. The stable description is built from the budgets alone - never from the tool set - so two turns with the
-/// same budgets send identical bytes even when tools were added or removed.
+/// lifetime. The base description is built from the budgets alone, so it stays byte-identical while tools change; the
+/// selected registry appends OpenCode's compact per-agent script catalog when the request offers hidden script tools.
 /// </summary>
 internal sealed class RunCodeProxyTool : ITool
 {
@@ -333,10 +333,10 @@ internal static class RunCodeToolSurface
         held is not null && held.TryGet(name, out _);
 }
 
-/// <summary>Builds <c>run_code</c>'s description: the script surface and the enforced budgets. The callable tool names,
-/// descriptions and schemas are deliberately <b>not</b> inlined: the model asks the script for them through
-/// <c>Tools.Names</c> and <c>Tools.Describe</c>. The text depends only on the budgets, so it stays byte-identical while the
-/// tool set changes (MCP, plugins, switched-off tools) and does not invalidate the prompt cache.</summary>
+/// <summary>Builds <c>run_code</c>'s base description: the script surface and the enforced budgets. Tool schemas are not
+/// inlined; a script reads the callable names and schemas through <c>Tools.Names</c> and <c>Tools.Describe</c>, while the
+/// selected registry appends a compact catalog of the script-only tools for that agent. The base text depends only on the
+/// budgets, so it stays byte-identical while the tool set changes (MCP, plugins, switched-off tools).</summary>
 internal static class RunCodeDescription
 {
     /// <summary>Tools a script can never call, whatever the agent holds: the harness's own tools - the session, the agent
@@ -345,7 +345,7 @@ internal static class RunCodeDescription
     internal static readonly string[] NeverCallable =
     [
         "run_code", "read_artifact", "session_read", "session_search",
-        "ask_user", "todo", "set_title", "skill", "models", "spawn_agent",
+        "ask_user", "todo", "set_title", "skill", "spawn_agent",
         "subagent", "message_session", "wait", "cancel",
     ];
 
@@ -354,7 +354,7 @@ internal static class RunCodeDescription
         ArgumentNullException.ThrowIfNull(execution);
         var text = new StringBuilder(1280);
         text.Append("Run a C# 15/.NET 11 top-level script (`await`/`var`/`return`; last expression is the result) in an isolated sandbox: no direct file/network/process/reflection/`Environment`/`Console`/`Thread`/unsafe/`#r`/`#load`; supports LINQ, collections, `System.Text.Json`, `Regex`, `Path`/`Uri` and local types.\n")
-            .Append("Use for multi-call chains (loops, filtering, aggregates, edit-then-build) or script-only tools (`copy`, `move`, `delete`, `spec_graph`, `spec_search`, `spec_validate`, `web_search`, `git_fetch`, MCP, plugins); keep single calls direct. Full API, landmines and recipes: skill `codemode`; standalone programs: skill `csharp-file-apps`.\n\n")
+            .Append("Use for multi-call chains (loops, filtering, aggregates, edit-then-build) or for tools not offered directly (`spec_*`, `repo_map`, code-intelligence, `git_status`/`git_log`/`git_fetch`/`git_branch`/`git_sync`, `copy`/`move`/`delete`, `models`, MCP, plugins, review comments); direct tools (`read`, `write`, `edit`, `shell`, `grep`, `find`, `ls`, `web_fetch`, `web_search`, `patch`, `git_diff`) can still be called inside a script for chains. Call `Tools.Names` first when unsure what this agent holds. Full API, landmines and recipes: skill `codemode`; standalone programs: skill `csharp-file-apps`.\n\n")
             .Append("Async API (must `await`; only `Tools.CallAsync` and `Tools.WhenAll` need `await`):\n")
             .Append("- `Tools.CallAsync(new <PascalCase>Request(...))`: built-in tools; request type = PascalCase(tool) + `Request`, constructor args = schema names in order (`ReadRequest(\"a.cs\", offset: 1, limit: 50)`; `copy`/`move`/`delete` take `string`, `string[]`, or `List<string>`); callability is checked at call time (`Tools.Names` is authoritative).\n")
             .Append("- `Tools.CallAsync(\"name\", new { arg = 1 })`: dynamic/MCP/plugin calls (omit args for `{}`); argument names from `Tools.Describe(name)` — never assume a casing.\n")
@@ -372,7 +372,7 @@ internal static class RunCodeDescription
             .Append(" chars; output spills past session budget, cap ")
             .Append(execution.MaxResultChars.ToString(CultureInfo.InvariantCulture))
             .Append(" chars (`read_artifact`).\n")
-            .Append("Boundaries: appends `[--- calls N total ... ---]`/`[--- changed N files ---]`; no nesting; excludes harness tools, `mcp_tool_search`, `git_diff`, git write, review-comment and extension-authoring tools.\n");
+            .Append("Boundaries: appends `[--- calls N total ... ---]`/`[--- changed N files ---]`; no nesting; excludes harness tools, `mcp_tool_search`, `git_diff`, `git_commit` and extension-authoring tools.\n");
         return text.ToString();
     }
 

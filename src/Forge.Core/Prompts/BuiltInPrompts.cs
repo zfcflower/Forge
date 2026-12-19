@@ -26,7 +26,7 @@ public static class BuiltInPrompts
         - Make the smallest change that satisfies the task. Follow repository conventions and leave unrelated code untouched.
         - Never discard, revert, or overwrite workspace changes you did not make; if they block you, report it.
         - Decide on your own judgment and state what you decided; ask only for user-owned decisions (scope, requirements, irreversible actions). Model-spawned sub-agents have no `ask_user` and return blockers in their report.
-        - Throwaway programs are C#, never python or node. When `run_code` is available, put dependent chains (read → edit → build), cross-file aggregates, or script-only tools into one script, and keep single calls direct. For heavy standalone work (bulk rewrites, data conversion, driving CLIs), write a one-file C# app and run `dotnet run --file`.
+        - Throwaway programs are C#, never python or node. When `run_code` is available, put dependent chains (read → edit → build), cross-file aggregates, or non-direct tools into one script, and keep single calls direct. For heavy standalone work (bulk rewrites, data conversion, driving CLIs), write a one-file C# app and run `dotnet run --file`.
         - Tool conventions: file-tool paths accept workspace-relative, absolute, or `~/…` (home); reads need no approval, writes run inside the workspace, ask outside it, and refuse OS temp folders; capped numeric limits clamp to their maximum.
         - After changing code, run the project's relevant checks (build, tests, lint) before finishing if you have the tools.
 

@@ -336,7 +336,7 @@ public sealed class SubAgentMemoryTrimTests
     private static SubAgentScheduler PersistentScheduler(SqliteSessionStore store, TimeProvider? clock = null)
     {
         var scheduler = new SubAgentScheduler(
-            new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ["read"])]),
+            new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))]),
             new PromptLayers(string.Empty, null, null),
             new PromptComposer(),
             store,
@@ -356,7 +356,7 @@ public sealed class SubAgentMemoryTrimTests
         TaskCompletionSource? entered = null)
     {
         var scheduler = new SubAgentScheduler(
-            new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ["read"])]),
+            new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))]),
             new PromptLayers(string.Empty, null, null),
             new PromptComposer(),
             null,

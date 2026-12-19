@@ -45,7 +45,7 @@ public sealed class ScriptCandidateTests
             new StubTool("shell", ToolSideEffect.Execute),
         ];
 
-        var candidates = CodeModeTools.Collect([], fileTools, [], [], []);
+        var candidates = CodeModeTools.Collect(fileTools);
 
         Assert.Equal(
             ["read", "ls", "find", "grep", "write", "edit", "copy", "move", "delete", "shell"],
@@ -63,7 +63,9 @@ public sealed class ScriptCandidateTests
         var pluginEdit = new StubTool("edit", ToolSideEffect.Write);
 
         var candidates = CodeModeTools.Collect(
-            [pluginEdit], [builtInEdit], [], [], [], new HashSet<string>(["edit"], StringComparer.Ordinal));
+            [pluginEdit, builtInEdit],
+            [pluginEdit],
+            new HashSet<string>(["edit"], StringComparer.Ordinal));
 
         Assert.Same(builtInEdit, Assert.Single(candidates));
     }

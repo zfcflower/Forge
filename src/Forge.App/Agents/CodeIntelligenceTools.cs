@@ -46,7 +46,7 @@ internal static class CodeIntelligenceTools
 
     /// <summary>
     /// The tools' names, in the order <see cref="Create"/> builds them. One list, because the <c>tools</c> page and the
-    /// built-in agent whitelists have to name the same five: a copy left behind in either would drop a tool from one reader
+    /// built-in agent permissions have to name the same five: a copy left behind in either would drop a tool from one reader
     /// only, and nothing counts them.
     /// </summary>
     public static IReadOnlyList<string> Names => [.. CodeToolNames.All];

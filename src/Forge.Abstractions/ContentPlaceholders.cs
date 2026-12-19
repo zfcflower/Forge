@@ -4,15 +4,16 @@ namespace Forge.Abstractions;
 
 /// <summary>
 /// The text that stands in for a binary block anywhere text is wanted (search, summaries, retrieval, the flattened text of a
-/// tool result): <c>[image: image/png, 123 KB]</c>. Never the base64 itself.
+/// tool result): <c>[image: image/png, 123 KB]</c>, or the block's name when known. Never the base64 itself.
 /// </summary>
 public static class ContentPlaceholders
 {
-    /// <summary><c>[image: image/png, 123 KB]</c>: the media type and the decoded size, at least one KB.</summary>
+    /// <summary><c>[image: photo.png, 123 KB]</c>, or the media type when the image has no name.</summary>
     public static string ImagePlaceholder(ImageBlock image)
     {
         ArgumentNullException.ThrowIfNull(image);
-        return string.Concat("[image: ", image.MediaType, ", ", Kilobytes(image.Data), " KB]");
+        var label = string.IsNullOrWhiteSpace(image.Name) ? image.MediaType : image.Name;
+        return string.Concat("[image: ", label, ", ", Kilobytes(image.Data), " KB]");
     }
 
     /// <summary><c>[file: report.pdf, 123 KB]</c>, or the media type when the file has no name.</summary>

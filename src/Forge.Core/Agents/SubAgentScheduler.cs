@@ -715,46 +715,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
     public SubAgentControlResult Stop(string agentId, string? reason) =>
         TryGetRun(agentId, out var run) ? run.Stop(reason) : Missing(agentId);
 
-    /// <summary>
-    /// Why an agent without a <c>tools</c> list is not started: it would receive every tool, which is rarely what its author meant,
-    /// and a sub-agent sees the whole tool array as its cacheable prefix. The text tells the model what to ask the user and how the
-    /// fix reaches the session (kinds are a per-host snapshot, so an edited file applies from the next session start or after a hot reload).
-    /// </summary>
-    internal static string MissingToolsMessage(string name) =>
-        $"Agent '{name}' declares no usable `tools` list (missing or empty), so it was not started: without one it would get every tool. "
-        + "Ask the user (ask_user) which role it should have, then add a `tools:` line to the frontmatter of its agent file "
-        + "(`<workspace>/.forge/agents/<name>.md` you can edit; a file under `~/.forge/agents/` is outside the workspace, so give the user "
-        + "the exact line to add). Suggested lists, the built-in kinds' own: " + SuggestedToolLists + ". "
-        + "Agent files are read when a session starts, so the change applies from the next session, or from the next message once the user presses the reload-prompts button in the title bar. "
-        + "An agent contributed by a plugin cannot be edited here. For this task use a built-in kind: Scout, Plan, Worker or Reviewer.";
-
-    /// <summary>
-    /// The suggestion is the built-in kinds' own lists, so it cannot drift from them (a hand-written copy once left
-    /// run_code out, and a role written from it never got the tool).
-    /// </summary>
-    private static readonly string SuggestedToolLists = string.Join(
-        "; ",
-        BuiltInAgents.All.Select(static kind => kind.Name + ": " + string.Join(", ", kind.ToolNames ?? [])));
-
-    /// <summary>
-    /// A child is meant to stay within its parent's tools, but this is not enforced (the child's own definition decides).
-    /// When a sub-agent parent's declared list lacks tools the child declares, say so to the user instead of staying silent.
-    /// A root agent's surface is not known here, so only a parent that is itself a sub-agent is compared.
-    /// </summary>
-    private void WarnWhenBroaderThanParent(AgentDefinition child, string parentId, IAgentEventSink sink)
-    {
-        if (!TryGetInstance(parentId, out var parent) || parent.Definition.ToolNames is not { Count: > 0 } allowed)
-        {
-            return;
-        }
-
-        var beyond = child.ToolNames!.Where(name => !allowed.Contains(name, StringComparer.OrdinalIgnoreCase)).ToArray();
-        if (beyond.Length > 0)
-        {
-            sink.Emit(new AgentNotice(parentId, $"Sub-agent '{child.Name}' has tools its parent '{parent.Definition.Name}' does not declare: {string.Join(", ", beyond)}."));
-        }
-    }
-
     private SubAgentControlResult Missing(string agentId)
     {
         if (string.IsNullOrWhiteSpace(agentId))
@@ -1882,11 +1842,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
             return new SubAgentOutcome(resumeId ?? string.Empty, $"Unknown agent kind '{kind}'.", IsError: true);
         }
 
-        if (definition.ToolNames is not { Count: > 0 })
-        {
-            return new SubAgentOutcome(resumeId ?? string.Empty, MissingToolsMessage(definition.Name), IsError: true);
-        }
-
         if (model is not null)
         {
             // A resume continues an instance that already carries its model: changing it would swap the prefix under a
@@ -1901,8 +1856,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
             definition = definition with { Model = model };
         }
-
-        WarnWhenBroaderThanParent(definition, parentId, sink);
 
         AgentInstance? instance = null;
         var reused = false;
@@ -2865,7 +2818,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         }
 
         var state = candidate.State;
-        if (!Catalog.TryGet(state.Kind, out var definition) || definition.ToolNames is not { Count: > 0 })
+        if (!Catalog.TryGet(state.Kind, out var definition))
         {
             return null;
         }

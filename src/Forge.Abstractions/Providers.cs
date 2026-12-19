@@ -53,8 +53,14 @@ public sealed record ChatRequest(
     /// </summary>
     public bool IncludeToolImages { get; init; } = true;
 
-    /// <summary>Recent user-message tokens to retain when the provider performs trigger-based native compaction.</summary>
-    public int? NativeKeepTokens { get; init; }
+    /// <summary>Recent user messages (already filtered, shaped and bounded) to retain before a trigger-based native checkpoint.</summary>
+    public IReadOnlyList<ChatMessage>? NativeRetainedMessages { get; init; }
+
+    /// <summary>
+    /// When true, the caller runs the retry policy for this request (compaction's own retry loop): the provider retry
+    /// middleware makes one attempt and surfaces the failure, while still charging the provider budget as usual.
+    /// </summary>
+    public bool CallerHandlesRetries { get; init; }
 }
 
 public enum StopReason { EndTurn, ToolUse, MaxTokens, ContentFilter, Other }
@@ -105,6 +111,12 @@ public sealed record RetryWait(TimeSpan Delay, int Attempt, int Total, RetryReas
 public sealed record MessageCompleted(ChatMessage Message, TokenUsage Usage, StopReason Stop) : ChatStreamEvent
 {
     public ProviderRateLimit? RateLimit { get; init; }
+
+    /// <summary>
+    /// The lifetime the provider reported writing its prompt cache with (<c>5m</c>, <c>1h</c>, <c>30m</c>, <c>12h</c>),
+    /// or null when the response reported none. Used by idle compaction exactly as OpenCode's usage cache signal.
+    /// </summary>
+    public string? CacheTtl { get; init; }
 
     /// <summary>
     /// Something the user should know about <em>how</em> this answer was obtained rather than what it says — the request had to

@@ -4,9 +4,6 @@ namespace Forge.App.Localization;
 
 internal static partial class CompactionStrings
 {
-    /// <summary>Transcript notice: nothing could be compacted.</summary>
-    public static LocText Nothing() => CompactionManualNothingText();
-
     public static LocText Failed(string message) => CompactionManualFailedText(message);
 
     /// <summary>The interruption sentence a cancelled manual compaction reports.</summary>

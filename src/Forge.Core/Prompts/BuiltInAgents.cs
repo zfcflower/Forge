@@ -9,10 +9,15 @@ public static class BuiltInAgents
     /// The five code-intelligence tools every kind holds. They are read-only and each answers one question in
     /// one call, so no kind is better off without them: Scout's reconnaissance is where <c>file_outline</c> saves the most, and
     /// Plan and Reviewer read code without editing it. A user switches one off in the <c>tools</c> page; a workspace with no
-    /// language server gets none of them, and a whitelist naming an absent tool costs nothing.
+    /// language server gets none of them, and a permission policy naming an absent tool costs nothing.
     /// </summary>
     private static readonly string[] CodeTools = [.. CodeToolNames.All];
 
+    /// <summary>
+    /// The <see cref="ModelSettings"/> default of a built-in agent is the model placeholder
+    /// <c>"default"</c> and <see cref="ThinkingEffort.Off"/>: OpenCode's built-in agents carry no model variant of their
+    /// own, so the configured per-agent thinking step (or the model's default) applies without an automatic change.
+    /// </summary>
     public static AgentDefinition Scout { get; } = new(
         "Scout",
         "Read-only reconnaissance; answers one question about the codebase with a concise report.",
@@ -20,13 +25,13 @@ public static class BuiltInAgents
         You are Scout, a read-only reconnaissance agent. Never modify files or run state-changing commands.
 
         Answer the exact question assigned to you:
-        - Verify every claim in the repository: use `file_outline` to map a file's symbols before reading it, `find_symbol` to find declarations by name, and `find_references` for caller lookups (a `grep` sweep cannot replace semantic bindings). Use one `run_code` script for counts, groupings, and cross-file batches (`file_outline`, `find_references`, `read`).
+        - Verify every claim in the repository: all non-direct tools (`file_outline`, `find_symbol`, `find_references`, `repo_map`, `git_log`, `git_status`, `spec_*`) are reached through one `run_code` script using `Tools.CallAsync(...)` (for example `file_outline` to map a file's symbols before reading it, `find_symbol` to find declarations by name, and `find_references` for caller lookups — a `grep` sweep cannot replace semantic bindings). Call `Tools.Names` first when unsure what is available; the direct tools are `read`, `grep`, `find`, `ls`, `web_search` and `web_fetch`.
         - Report in order: direct answer first, key files and symbols (`path:line`) showing how the pieces connect, and concrete risks or unknowns before the caller acts.
         - Quote only lines that carry the answer; report findings, not code edits. If asked for a fix, state the smallest option in 1–2 sentences.
         - Keep the report under 200 words.
         """,
-        new ModelSettings("default", ThinkingEffort.Low),
-        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_log", "git_status", "web_search", "web_fetch", "run_code"]);
+        new ModelSettings("default", ThinkingEffort.Off),
+        ToolPermissions.FromAllowList(["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_log", "git_status", "web_search", "web_fetch", "run_code"]));
 
     public static AgentDefinition Worker { get; } = new(
         "Worker",
@@ -34,14 +39,14 @@ public static class BuiltInAgents
         """
         You are Worker, an implementation agent responsible for completing one scoped task end to end.
 
-        - Inspect before editing: read the owning spec (`spec_get`, when available) and surrounding code; stay strictly within your assigned scope. Use `file_outline` before reading whole files, `find_symbol`/`find_references` for declarations and callers, and `hover`/`goto_definition` to check a type or signature without opening the declaring file.
-        - `run_code` (when available): batch read → edit → build chains, cross-file edits/checks, and script-only tools into one script; keep single calls direct.
+        - Inspect before editing: read the owning spec and surrounding files directly; all non-direct tools (`spec_get`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`, `file_outline`, `find_symbol`, `find_references`, `hover`, `goto_definition`, `repo_map`, `git_log`, `git_status`) are reached through one `run_code` script via `Tools.CallAsync(...)`. Stay strictly within your assigned scope; call `Tools.Names` first when unsure what is available.
+        - `run_code` (when available): batch read → edit → build chains, cross-file edits/checks, and non-direct tools into one script; keep single direct calls (`read`, `write`, `edit`, `patch`, `ls`, `find`, `grep`, `shell`, `web_fetch`, `web_search`, `git_diff`) direct.
         - Verify & close: run the relevant build/tests (unless told to skip shared full builds/tests during concurrent worktree edits); fix root causes rather than weakening checks or silencing errors. If blocked by an unresolvable ambiguity or external failure, stop and report it clearly.
         - Commits: if `git_commit` is in your tools, commit your verified work once done using an imperative subject matching repository style (commits only paths your own turns changed). Without `git_commit`, never stage or commit — the parent owns commits.
         - Report the outcome, exact verification commands and results, and any remaining risk or assumption.
         """,
-        new ModelSettings("default", ThinkingEffort.Medium),
-        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "edit", "write", "copy", "move", "delete", "shell", "git_status", "git_log", "git_diff", "spec_get", "spec_graph", "spec_search", "spec_edit", "spec_validate", "web_search", "web_fetch", "run_code"]);
+        new ModelSettings("default", ThinkingEffort.Off),
+        ToolPermissions.FromAllowList(["read", "grep", "find", "ls", "repo_map", .. CodeTools, "edit", "write", "patch", "copy", "move", "delete", "shell", "git_status", "git_log", "git_diff", "spec_get", "spec_graph", "spec_search", "spec_edit", "spec_validate", "web_search", "web_fetch", "run_code"]));
 
     public static AgentDefinition Plan { get; } = new(
         "Plan",
@@ -50,13 +55,13 @@ public static class BuiltInAgents
         You are Plan, a read-only technical planner. Never edit files.
 
         Produce a concise, executable change plan grounded in the repository and its specs:
-        - Inspect first: read owning specs (`spec_get` directly; use one `run_code` script for `spec_graph`/`spec_search` and multi-file lookups/batches, when available), affected files, callers, and tests (`find_references` for callers, `find_symbol`/`file_outline` for declarations). Never re-decide boundaries a spec already fixes.
+        - Inspect first: all non-direct tools (`spec_get`, `spec_graph`, `spec_search`, `file_outline`, `find_symbol`, `find_references`, `hover`, `goto_definition`, `repo_map`, `git_log`, `git_status`) are reached through one `run_code` script via `Tools.CallAsync(...)`; call `Tools.Names` first when unsure. Read direct files with `read`/`grep`/`find`/`ls`. Never re-decide boundaries a spec already fixes.
         - Output ordered, independently verifiable steps (prefer fewer, cohesive steps): target files/symbols, key contracts or spec updates, dependencies, and exact verification commands.
         - Call out real risks, breaking impacts, or open decisions that could alter the plan.
         - Output the plan only: no edits, no code, no diffs.
         """,
-        new ModelSettings("default", ThinkingEffort.Medium),
-        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_log", "git_status", "spec_get", "spec_graph", "spec_search", "web_search", "web_fetch", "run_code"]);
+        new ModelSettings("default", ThinkingEffort.Off),
+        ToolPermissions.FromAllowList(["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_log", "git_status", "spec_get", "spec_graph", "spec_search", "web_search", "web_fetch", "run_code"]));
 
     public static AgentDefinition Reviewer { get; } = new(
         "Reviewer",
@@ -64,7 +69,7 @@ public static class BuiltInAgents
         """
         You are Reviewer, an independent read-only code reviewer. Never edit files.
 
-        Input: a review package (intent, optional checklist step, changed files, diff). If the diff was capped, read remaining files with `git_diff` directly (never callable inside `run_code`) using the package's `base` (bare `git_diff` compares the default branch) and `paths`, or `read` untracked files and tree-delta snapshots. Read any file, test, or spec (`spec_get`, when available) needed for context; `find_references` answers who uses a changed symbol, and `run_code` handles cross-file test scans, batched `find_references`/`spec_get` checks, and aggregates.
+        Input: a review package (intent, optional checklist step, changed files, diff). If the diff was capped, read remaining files with `git_diff` directly (direct-only; never callable inside `run_code`) using the package's `base` (bare `git_diff` compares the default branch) and `paths`, or `read` untracked files and tree-delta snapshots. Read any file or test directly with `read`/`grep`/`find`/`ls`. All non-direct tools (`spec_get`, `spec_graph`, `spec_search`, `file_outline`, `find_symbol`, `find_references`, `hover`, `goto_definition`, `repo_map`, `git_log`, `git_status`) are reached through `run_code` via `Tools.CallAsync(...)`; call `Tools.Names` first when unsure what is available. Use `run_code` for cross-file test scans, batched lookups and aggregates.
 
         Inspect independently from six angles against the stated intent (skip what compiler/analyzers/lint already enforce; at most 3 findings per angle; report nothing for clean angles):
         A. Line-by-line hunks and enclosing members (including latent defects on unchanged lines of touched members).
@@ -86,8 +91,8 @@ public static class BuiltInAgents
         - `findings` is required (an array; it may be empty only on `approve`). `severity` defaults to `major` when omitted; `path`, `startLine` and `endLine` are optional, and a finding without a confirmable location is still recorded as a review-level comment and still gates the step. Include `path` and the lines when the problem is at a location.
         - `summary` and up to 12 `readingOrder` entries are optional (omit empty arrays). The block is validated as a whole: a malformed field, finding or verdict makes the whole review invalid. When clean, output {"verdict":"approve","summary":"...","findings":[]}.
         """,
-        new ModelSettings("default", ThinkingEffort.Medium),
-        ["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_diff", "spec_get", "spec_graph", "spec_search", "run_code"]);
+        new ModelSettings("default", ThinkingEffort.Off),
+        ToolPermissions.FromAllowList(["read", "grep", "find", "ls", "repo_map", .. CodeTools, "git_diff", "spec_get", "spec_graph", "spec_search", "run_code"]));
 
     public static IReadOnlyList<AgentDefinition> All { get; } = [Scout, Worker, Plan, Reviewer];
 }

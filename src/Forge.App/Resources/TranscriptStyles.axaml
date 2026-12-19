@@ -1,6 +1,7 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="using:Forge.App.Views"
+        xmlns:wc="using:Forge.App.Workbench.Controls"
         x:Class="Forge.App.Resources.TranscriptStyles">
 
   <!-- 转录专用的类样式：用户气泡/回复卡/抽屉卡、引导线与节点、轮次状态药丸、旁白淡出、合并行按钮。
@@ -63,6 +64,37 @@
     <Setter Property="BorderBrush" Value="{DynamicResource BrandTintBorderBrush}" />
     <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
     <Setter Property="HorizontalAlignment" Value="Left" />
+  </Style>
+
+  <!-- User bubble hover actions: under the bubble, hidden until the bubble or the action row itself is hovered (the row is
+       part of the same bubble block, so moving onto a button keeps it open). The buttons are the 20px ghost-muted icon tier
+       OpenCode's prompt footer uses. -->
+  <Style Selector="views|UserMessageActions.user-actions">
+    <Setter Property="Opacity" Value="0" />
+    <Setter Property="IsHitTestVisible" Value="False" />
+  </Style>
+
+  <Style Selector="StackPanel.user-message:pointerover views|UserMessageActions.user-actions">
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="IsHitTestVisible" Value="True" />
+  </Style>
+
+  <Style Selector="Button.message-action">
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Width" Value="20" />
+    <Setter Property="Height" Value="20" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+
+  <Style Selector="Button.message-action wc|FluentIcon">
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+
+  <Style Selector="Button.message-action:pointerover wc|FluentIcon">
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
   </Style>
 
   <!-- The turn's one state pill: the meta line above the process block and the drawer's header both wear it, so a step's state

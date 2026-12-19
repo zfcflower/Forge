@@ -10,7 +10,7 @@ namespace Forge.IO.Tools;
 /// holds does runs, and its result carries a note naming that tool: guidance costs no turn, a refusal costs one (and inside
 /// <c>run_code</c> it ends the whole script).
 /// <para>Writing files through the shell's file writers (<c>tee</c>, <c>Set-Content</c>, <c>sed -i</c>, ...) needs
-/// <c>write</c>/<c>edit</c>; copy/move/delete commands are never refused. Changing the repository needs a git tool, and never
+/// <c>write</c>/<c>edit</c>/<c>patch</c>; copy/move/delete commands are never refused. Changing the repository needs a git tool, and never
 /// the branch switches and pull/push/rebase/merge the git tools own. Changing a pull request or CI through <c>gh</c> is refused
 /// for every caller: Forge has no tool that does it, so the shell does not become the way around that (reading stays open).</para>
 /// <para><see cref="IsReadOnly"/> separately tells a line that only reads, which is approved like the read tools.</para>
@@ -419,12 +419,18 @@ internal static class ShellPolicy
                 owner = "find";
             }
 
-            return Holds(tools, owner) ? (null, owner) : (WriteOwners.Contains(owner) ? Lacks(command.Name, owner) : null, null);
+            return Holds(tools, owner)
+                ? (null, owner)
+                : WriteOwners.Contains(owner)
+                    ? (Holds(tools, "patch") ? (null, "patch") : (Lacks(command.Name, owner), null))
+                    : (null, null);
         }
 
         if (command.Name == "sed" && IsInPlaceSed(command.Arguments))
         {
-            return Holds(tools, "edit") ? (null, "edit") : (Lacks("sed -i", "edit"), null);
+            return Holds(tools, "edit") ? (null, "edit")
+                : Holds(tools, "patch") ? (null, "patch")
+                : (Lacks("sed -i", "edit"), null);
         }
 
         // The network is open to every caller, receiving and sending alike (forge-app "全局档位与调用边界"): a fetch beyond

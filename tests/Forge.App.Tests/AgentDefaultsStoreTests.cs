@@ -150,15 +150,15 @@ public sealed class AgentDefaultsStoreTests : IDisposable
     }
 
     [Fact]
-    public void A_sub_agent_model_missing_from_the_providers_list_falls_back_to_the_default_above_the_floor()
+    public void A_sub_agent_model_missing_from_the_providers_list_falls_back_keeping_the_configured_step()
     {
         var store = Store("""{"agents":{"scout":{"providerId":"opencode","model":"ghost-1","thinking":"low"}}}""");
         var catalog = fixture.Create("opencode", new FixtureProvider("opencode", "OPENCODE", ["claude-sonnet-4-5"]));
 
         var resolved = store.ResolveSubAgent("scout", catalog);
 
-        // claude-sonnet-4-5 accepts Off..High: the configured low is listed as a step, the fallback raises it to medium.
-        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Medium, null, "opencode"), resolved);
+        // claude-sonnet-4-5 accepts Off..High: the configured low carries over unchanged.
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Low, null, "opencode"), resolved);
     }
 
     [Fact]
@@ -173,7 +173,7 @@ public sealed class AgentDefaultsStoreTests : IDisposable
     }
 
     [Fact]
-    public void An_inherited_sub_agent_is_raised_to_its_kinds_floor_and_the_reviewer_to_high()
+    public void An_inherited_sub_agent_keeps_the_inherited_step_without_a_kind_floor()
     {
         var store = Store("""{"agents":{"worker":{"providerId":"opencode","model":"claude-sonnet-4-5","thinking":"low"}}}""");
         var catalog = fixture.Create("opencode", new FixtureProvider("opencode", "OPENCODE", ["claude-sonnet-4-5"]));
@@ -181,12 +181,12 @@ public sealed class AgentDefaultsStoreTests : IDisposable
         var scout = store.ResolveSubAgent("scout", catalog);
         var reviewer = store.ResolveSubAgent("reviewer", catalog);
 
-        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Medium, null, "opencode"), scout);
-        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.High, null, "opencode"), reviewer);
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Low, null, "opencode"), scout);
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Low, null, "opencode"), reviewer);
     }
 
     [Fact]
-    public void The_request_time_fallback_takes_the_kinds_floor_from_the_failing_providers_default()
+    public void The_request_time_fallback_keeps_the_failing_step_clamped_to_the_new_model()
     {
         var store = Store("{}");
         var catalog = fixture.Create(
@@ -194,10 +194,10 @@ public sealed class AgentDefaultsStoreTests : IDisposable
             new FixtureProvider("opencode", "OPENCODE", ["claude-sonnet-4-5", "kimi-k2"]));
         var failing = new ModelSettings("ghost-1", ThinkingEffort.Low, ProviderId: "opencode");
 
-        var worker = store.FallbackFor(reviewer: false, failing, catalog);
-        var reviewer = store.FallbackFor(reviewer: true, failing, catalog);
+        var worker = store.FallbackFor(failing, catalog);
+        var reviewer = store.FallbackFor(failing with { Thinking = ThinkingEffort.High }, catalog);
 
-        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Medium, null, "opencode"), worker);
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Low, null, "opencode"), worker);
         Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.High, null, "opencode"), reviewer);
     }
 
@@ -209,7 +209,7 @@ public sealed class AgentDefaultsStoreTests : IDisposable
         var failing = new ModelSettings("glm-5.3", ThinkingEffort.Low, ProviderId: "opencode");
 
         // The provider's default model and its first listed model are the failing one: no replacement exists.
-        Assert.Null(store.FallbackFor(reviewer: false, failing, catalog));
+        Assert.Null(store.FallbackFor(failing, catalog));
     }
 
     [Fact]
@@ -238,11 +238,11 @@ public sealed class AgentDefaultsStoreTests : IDisposable
             new FixtureProvider("opencode", "OPENCODE", ["glm-5.3"]));
         var failing = new ModelSettings("glm-5.3", ThinkingEffort.Low, ProviderId: "opencode");
 
-        var worker = store.FallbackFor(reviewer: false, failing, catalog);
-        var reviewer = store.FallbackFor(reviewer: true, failing, catalog);
+        var worker = store.FallbackFor(failing, catalog);
+        var reviewer = store.FallbackFor(failing with { Thinking = ThinkingEffort.High }, catalog);
 
         // opencode's default is the model that just failed: the pick moves to the first eligible provider, skipping the ACP one.
-        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Medium, null, "backup"), worker);
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Low, null, "backup"), worker);
         Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.High, null, "backup"), reviewer);
     }
 
@@ -253,9 +253,9 @@ public sealed class AgentDefaultsStoreTests : IDisposable
         var catalog = fixture.Create("opencode", new FixtureProvider("opencode", "OPENCODE", ["claude-sonnet-4-5"]));
         var failing = new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Low, ProviderId: "removed");
 
-        var worker = store.FallbackFor(reviewer: false, failing, catalog);
+        var worker = store.FallbackFor(failing, catalog);
 
         // The failed identity was "removed" + the model: the same model id on a connected provider is a different ModelKey.
-        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Medium, null, "opencode"), worker);
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Low, null, "opencode"), worker);
     }
 }

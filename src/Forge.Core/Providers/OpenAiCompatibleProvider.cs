@@ -598,7 +598,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
     private static void WriteToolResults(
         Utf8JsonWriter writer, IReadOnlyList<ChatMessage> messages, int start, int end, bool includeToolImages)
     {
-        var carriesImages = false;
+        var carriesMedia = false;
         for (var i = start; i <= end; i++)
         {
             var blocks = messages[i].Content;
@@ -614,11 +614,21 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
                 writer.WriteString("tool_call_id"u8, result.CallId);
                 ProviderJson.WriteLongString(writer, "content"u8, result.Content);
                 writer.WriteEndObject();
-                carriesImages |= result.HasImages;
+                if (!carriesMedia)
+                {
+                    foreach (var block in result.Blocks)
+                    {
+                        if (block is ImageBlock or FileBlock)
+                        {
+                            carriesMedia = true;
+                            break;
+                        }
+                    }
+                }
             }
         }
 
-        if (includeToolImages && carriesImages)
+        if (includeToolImages && carriesMedia)
         {
             WriteToolImagesTurn(writer, messages, start, end);
         }
@@ -630,10 +640,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         writer.WriteStartObject();
         writer.WriteString("role", "user");
         writer.WriteStartArray("content");
-        writer.WriteStartObject();
-        writer.WriteString("type", "text");
-        writer.WriteString("text", ToolImagesFollowUp);
-        writer.WriteEndObject();
+        WriteTextPart(writer, ToolImagesFollowUp);
         for (var i = start; i <= end; i++)
         {
             var blocks = messages[i].Content;
@@ -648,13 +655,35 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
                 {
                     if (block is ImageBlock image)
                     {
+                        if (!string.IsNullOrEmpty(image.Name))
+                        {
+                            WriteTextPart(writer, image.Name);
+                        }
+
                         WriteImagePart(writer, image);
+                    }
+                    else if (block is FileBlock file)
+                    {
+                        if (!ProviderAttachments.IsPdf(file.MediaType) && !string.IsNullOrEmpty(file.Name))
+                        {
+                            WriteTextPart(writer, file.Name);
+                        }
+
+                        WriteFile(writer, file);
                     }
                 }
             }
         }
 
         writer.WriteEndArray();
+        writer.WriteEndObject();
+    }
+
+    private static void WriteTextPart(Utf8JsonWriter writer, string text)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("type"u8, "text"u8);
+        ProviderJson.WriteLongString(writer, "text"u8, text);
         writer.WriteEndObject();
     }
 
@@ -707,6 +736,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         var thinking = new StringBuilder();
         var calls = new List<ToolCallState?>();
         var usage = TokenUsage.Empty;
+        string? cacheTtl = null;
         string? finishReason = null;
         var completed = false;
 
@@ -755,7 +785,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
 
                 if (root.TryGetProperty("usage"u8, out var usageElement) && usageElement.ValueKind == JsonValueKind.Object)
                 {
-                    usage = ReadUsage(usageElement, usage);
+                    (usage, cacheTtl) = ReadUsage(usageElement, usage, cacheTtl);
                 }
 
                 if (!root.TryGetProperty("choices"u8, out var choices))
@@ -865,6 +895,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
             // First output increment to stream end; zero when the stream produced no increment. There is no "unknown":
             // a completion without this measurement is an adapter defect, never a wall-clock fallback.
             StreamElapsed = streamStart == 0 ? TimeSpan.Zero : Time.GetElapsedTime(streamStart, streamEnd),
+            CacheTtl = cacheTtl,
         };
     }
 
@@ -936,7 +967,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
     /// <c>prompt_cache_hit_tokens</c> (cache read) and <c>prompt_cache_miss_tokens</c> (uncached input) instead; when a
     /// <c>cached_tokens</c> field is present as well, it wins.
     /// </summary>
-    private static TokenUsage ReadUsage(JsonElement usage, TokenUsage previous)
+    private static (TokenUsage Usage, string? CacheTtl) ReadUsage(JsonElement usage, TokenUsage previous, string? previousCacheTtl)
     {
         var hit = ProviderJson.Int(usage, "prompt_cache_hit_tokens");
         var miss = ProviderJson.Int(usage, "prompt_cache_miss_tokens");
@@ -958,7 +989,36 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
             _ => hit ?? previous.CacheReadTokens,
         };
 
-        return new TokenUsage(input, output, cacheRead, previous.CacheWriteTokens);
+        return (new TokenUsage(input, output, cacheRead, previous.CacheWriteTokens), CacheTtlOf(usage) ?? previousCacheTtl);
+    }
+
+    private static string? CacheTtlOf(JsonElement usage)
+    {
+        JsonElement details;
+        if (usage.TryGetProperty("input_tokens_details", out var inputDetails) && inputDetails.ValueKind == JsonValueKind.Object)
+        {
+            details = inputDetails;
+        }
+        else if (usage.TryGetProperty("prompt_tokens_details", out var promptDetails) && promptDetails.ValueKind == JsonValueKind.Object)
+        {
+            details = promptDetails;
+        }
+        else
+        {
+            return null;
+        }
+
+        if (!details.TryGetProperty("cache_write_tokens_details", out var writes) || writes.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        if ((ProviderJson.Int(writes, "ttl_30m_tokens") ?? 0) > 0)
+        {
+            return "30m";
+        }
+
+        return (ProviderJson.Int(writes, "ttl_12h_tokens") ?? 0) > 0 ? "12h" : null;
     }
 
     private static StopReason MapStopReason(string? finishReason, List<ContentBlock> blocks) => finishReason switch

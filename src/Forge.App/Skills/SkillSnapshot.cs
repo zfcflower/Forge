@@ -72,16 +72,16 @@ internal sealed class SkillSnapshot
             return definition;
         }
 
-        var tools = definition.ToolNames;
-        if (tools is not null && !tools.Contains(SkillTool.Name, StringComparer.Ordinal))
+        var permissions = definition.Permissions;
+        if (permissions is not null && permissions.IsDenied(ToolPermissions.PermissionAction(SkillTool.Name)))
         {
-            tools = [.. tools, SkillTool.Name];
+            permissions = permissions.WithAllow(SkillTool.Name);
         }
 
         index = OrchestrationPrompt.KindIndex(set);
         return definition with
         {
-            ToolNames = tools,
+            Permissions = permissions,
             Prompt = definition.Prompt.Length == 0 ? index.Text : definition.Prompt + "\n\n" + index.Text,
         };
     }

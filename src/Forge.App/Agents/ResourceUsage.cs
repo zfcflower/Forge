@@ -137,7 +137,7 @@ internal static class ResourceUsageBuilder
 {
     /// <summary>
     /// Sizes the tools one agent holds: <paramref name="offered"/> is what its next request carries (already filtered by the
-    /// agent's allow-list, depth and the user's switches), <paramref name="scripted"/> the ones it holds but reaches only inside
+    /// agent's permissions, model, depth and the user's switches), <paramref name="scripted"/> the ones it holds but reaches only inside
     /// <c>run_code</c> (see <c>ToolRegistry.Scripted</c>): those cost no context and are listed with a zero size so the window
     /// still shows what the agent holds. <paramref name="descriptors"/> says where each one belongs (a built-in group, a
     /// plugin, or an MCP server); a tool with no descriptor is not counted, because nothing says what it is. MCP tools are

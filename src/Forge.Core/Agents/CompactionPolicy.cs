@@ -64,7 +64,7 @@ public readonly partial record struct CompactionBuffer
 /// model's input window (at least 16 000 tokens when the window is large enough). The ceiling is the line the conversation
 /// has to reach before automatic compaction starts; an unknown window never triggers automatic compaction.
 /// </summary>
-public sealed record CompactionPolicy
+public sealed partial record CompactionPolicy
 {
     public const bool DefaultAuto = true;
     public const bool DefaultBackground = true;
@@ -77,6 +77,43 @@ public sealed record CompactionPolicy
     public const int MinOutputLimit = 1_024;
     public const int SummaryOutputFloor = 32_000;
     public const double EstimateError = 0.15;
+    public const int CacheLifetimeDefaultMs = 5 * 60_000;
+
+    /// <summary>Whether <paramref name="ttl"/> is a prompt-cache lifetime such as <c>5m</c>, <c>30m</c>, <c>1h</c> or <c>12h</c>.</summary>
+    public static bool IsCacheTtl(string? ttl) => ttl is not null && CacheTtlPattern().IsMatch(ttl);
+
+    /// <summary>Milliseconds an OpenCode cache lifetime such as <c>"5m"</c> or <c>"1h"</c> lives; default five minutes when absent or malformed.</summary>
+    public static long CacheLifetimeMs(string? ttl)
+    {
+        if (ttl is null || !CacheTtlPattern().IsMatch(ttl))
+        {
+            return CacheLifetimeDefaultMs;
+        }
+
+        var unitStart = ttl.Length - 1;
+        while (unitStart > 0 && char.IsLetter(ttl[unitStart - 1]))
+        {
+            unitStart--;
+        }
+
+        if (!long.TryParse(ttl[..unitStart], NumberStyles.None, CultureInfo.InvariantCulture, out var value))
+        {
+            return CacheLifetimeDefaultMs;
+        }
+
+        var multiplier = ttl[unitStart..] switch
+        {
+            "ms" => 1L,
+            "s" => 1_000L,
+            "m" => 60_000L,
+            "h" => 3_600_000L,
+            _ => 86_400_000L,
+        };
+        return value > long.MaxValue / multiplier ? long.MaxValue : value * multiplier;
+    }
+
+    [GeneratedRegex(@"^[0-9]+(?:ms|s|m|h|d)$", RegexOptions.CultureInvariant)]
+    private static partial Regex CacheTtlPattern();
 
     public bool Auto { get; init; } = DefaultAuto;
 

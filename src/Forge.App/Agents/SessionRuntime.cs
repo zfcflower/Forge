@@ -58,7 +58,7 @@ internal sealed record AgentRuntimeServices(
 
     /// <summary>
     /// Sub-agent and review defaults resolved from settings.json: the chain of
-    /// <see cref="AgentDefaults"/> plus the unavailable-model fallback and the thinking floor. Null when the runtime has no
+    /// <see cref="AgentDefaults"/> plus the unavailable-model fallback. Null when the runtime has no
     /// store, like <see cref="AgentDefaults"/>.
     /// </summary>
     public Func<string, ModelSettings?>? SubAgentDefaults { get; set; }
@@ -233,14 +233,16 @@ internal sealed record AgentRuntimeServices(
     public IProjectRegistry? Projects { get; set; }
 
     /// <summary>
-    /// The workspace file and shell tools (<c>read</c>, <c>write</c>, <c>edit</c>, <c>ls</c>, <c>find</c>, <c>grep</c>,
-    /// <c>shell</c>) from <c>Forge.IO</c>. Stateless across sessions: every call takes the session's worktree from its
-    /// <see cref="ToolContext"/>. Empty without the composition root, where an agent therefore cannot touch files at all. The read-only
-    /// ones pass through the policy's read-only rule; <c>write</c>/<c>edit</c>/<c>copy</c>/<c>move</c>/<c>delete</c> and <c>shell</c>
-    /// (as <see cref="ToolSideEffect.Execute"/>) answer their own scope, so a call that names a path outside the workspace asks
-    /// once and one that stays inside needs no card. All ten are the file half of a <c>run_code</c> script's tool surface
-    /// (full Code Mode): a script may call every one its own agent holds, and each inner call goes through the same
-    /// approval path a direct call does, so reaching a writer or <c>shell</c> from a script grants nothing new.
+    /// The workspace file and shell tools (<c>read</c>, <c>write</c>, <c>edit</c>, <c>patch</c>, <c>ls</c>, <c>find</c>,
+    /// <c>grep</c>, <c>copy</c>, <c>move</c>, <c>delete</c>, <c>shell</c>) from <c>Forge.IO</c>. Stateless across
+    /// sessions: every call takes the session's worktree from its <see cref="ToolContext"/>. Empty without the composition
+    /// root, where an agent therefore cannot touch files at all. The read-only ones pass through the policy's read-only
+    /// rule; <c>write</c>/<c>edit</c>/<c>patch</c>/<c>copy</c>/<c>move</c>/<c>delete</c> and <c>shell</c> (as
+    /// <see cref="ToolSideEffect.Execute"/>) answer their own scope, so a call that names a path outside the workspace asks
+    /// once and one that stays inside needs no card. All eleven are candidates for a <c>run_code</c> script's tool
+    /// surface: direct-only ones (see <see cref="Forge.Core.Agents.ToolExposure"/>) stay offered directly and remain
+    /// callable inside scripts for chains, while the rest move into the script catalog when <c>run_code</c> is active;
+    /// each inner call goes through the same approval path a direct call does.
     /// </summary>
     public IReadOnlyList<ITool> FileTools { get; set; } = [];
 
@@ -249,9 +251,9 @@ internal sealed record AgentRuntimeServices(
     /// answer. Offered to every session that has file tools and — unlike the five language-server tools — needs no server to
     /// answer, because it reads the filesystem through the same walker and ignore rule as <c>ls</c>/<c>find</c>. Null when the
     /// runtime was assembled without the composition root, which then has no map to offer.
-    /// <para>Kept apart from <see cref="FileTools"/> because that list is the ten-tool contract the prompt whitelist and
-    /// <c>run_code</c>'s script surface name exactly; a map that ends the step adds a tenth-and-a-half name there without
-    /// being a file operation. It is offered directly like the other reads that end a step.</para>
+    /// <para>Kept apart from <see cref="FileTools"/> because that list is the fixed workspace file/shell contract the
+    /// prompt permissions and <c>run_code</c>'s script surface name; the map is a separate read that uses the policy's
+    /// non-direct placement rule (see <see cref="Forge.Core.Agents.ToolExposure"/>).</para>
     /// </summary>
     public ITool? RepoMap { get; set; }
 
@@ -367,6 +369,12 @@ internal sealed record AgentRuntimeServices(
     /// <summary>Whether a model's route compacts natively (<c>compaction.type = native</c>), read per model.</summary>
     public Func<ModelSettings, bool>? NativeCompaction { get; set; }
 
+    /// <summary>Host hook consulted before a compaction request is sent (OpenCode's <c>session.compaction</c>); null when none.</summary>
+    public Func<CompactionHookRequest, CompactionHookResult?>? CompactionHook { get; set; }
+
+    /// <summary>Host override for compaction retry decisions (OpenCode's <c>session.retry</c>); null uses the built-in ModelRetry policy.</summary>
+    public Func<CompactionRetryRequest, CompactionRetryDecision?>? CompactionRetry { get; set; }
+
     /// <summary>Opaque credential identity serving a model, used to scope provider-native compaction windows.</summary>
     public Func<ModelSettings, string?>? CredentialId { get; set; }
 
@@ -474,6 +482,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// <summary>The enabled skills the composer offers before the first host build exists (see <see cref="ComposerSkills"/>).</summary>
     private IReadOnlyList<Services.SlashEntry>? preHostSkills;
     private bool rootStale;
+    private bool rootReloadPending;
     private List<Interjection>? undelivered;
     private SessionApprovalHandler? approvalHandler;
     private SessionQuestionHandler? questionHandler;
@@ -520,6 +529,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// <summary>Children started outside a turn (<see cref="SpawnChildAsync"/>) that are still running; they hold the host like a turn does.</summary>
     private int outsideChildren;
     private CompactionSettings? appliedCompaction;
+    private string? appliedCodeModeVisibility;
     // Built eagerly / published once: the turn thread (RefreshMcpTools) and a tool thread (the search callback) both reach them,
     // and a second exposure instance created by a race would silently drop the pins the other one holds.
     private readonly McpToolExposure mcpExposure = new();
@@ -855,6 +865,12 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             if (ReferenceEquals(activeRoot, agent))
             {
                 activeRoot = null;
+                if (rootReloadPending)
+                {
+                    rootStale = true;
+                    rootReloadPending = false;
+                }
+
                 released = rootReleased;
                 rootReleased = null;
             }
@@ -963,8 +979,26 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         // A host that is still starting decides where the work tools are offered: wait for it briefly, so the turn's first
         // request is sent with the surface it will keep instead of switching (and breaking the prompt cache) mid-turn.
         await WaitForScriptHostAsync(ct).ConfigureAwait(false);
-        var (agentHost, agent) = await Task.Run(() => ResolveAsync(), ct).ConfigureAwait(false);
-        await AcquireActiveRootAsync(agent, ct).ConfigureAwait(false);
+        AgentHost agentHost;
+        AgentInstance agent;
+        while (true)
+        {
+            (agentHost, agent) = await Task.Run(() => ResolveAsync(), ct).ConfigureAwait(false);
+            await AcquireActiveRootAsync(agent, ct).ConfigureAwait(false);
+            bool stale;
+            lock (gate)
+            {
+                stale = rootStale || rootReloadPending;
+            }
+
+            if (!stale)
+            {
+                break;
+            }
+
+            ReleaseActiveRoot(agent);
+        }
+
         var (baselineUsage, baselineStream) = agent.ReadCounters();
         agent.TurnNote = turnNote;
         agent.ReceiptTurn = receiptTurn;
@@ -1009,6 +1043,12 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 if (ReferenceEquals(activeRoot, agent))
                 {
                     activeRoot = null;
+                    if (rootReloadPending)
+                    {
+                        rootStale = true;
+                        rootReloadPending = false;
+                    }
+
                     released = rootReleased;
                     rootReleased = null;
                 }
@@ -1369,6 +1409,38 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         }
     }
 
+    /// <summary>
+    /// Marks the root's in-memory context stale so the next turn rebuilds it from the store, after a committed rewind deleted
+    /// the tail the old context still held. False when no host was built yet (the first build reads the store anyway) or a
+    /// turn still holds the root.
+    /// </summary>
+    internal bool ReloadRootFromStore()
+    {
+        lock (gate)
+        {
+            if (disposed)
+            {
+                return false;
+            }
+
+            if (host is null)
+            {
+                // The first build resumes the root from the store anyway.
+                return true;
+            }
+
+            if (activeRoot is not null)
+            {
+                // A running turn/compaction keeps its instance; the next acquire rebuilds from the truncated store.
+                rootReloadPending = true;
+                return true;
+            }
+
+            rootStale = true;
+            return true;
+        }
+    }
+
     /// <summary>Sets <see cref="RootDefinition"/> and the live model selection; false when both are unchanged.</summary>
     public bool SetRootDefinition(AgentDefinition? definition, ModelSettings selectedModel)
     {
@@ -1397,7 +1469,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             ? left is null && right is null
             : string.Equals(left.Name, right.Name, StringComparison.Ordinal) && left.Model == right.Model &&
               string.Equals(left.Prompt, right.Prompt, StringComparison.Ordinal) &&
-              ReferenceEquals(left.ToolNames, right.ToolNames);
+              Equals(left.Permissions, right.Permissions);
 
     /// <summary>
     /// The root definition with the orchestration block appended to its role text. Only the root gets it: a sub-agent is
@@ -1749,7 +1821,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         // Wait for the request's own settlement instead of racing the caller token: the pending compaction is bound to that
         // token, so cancellation settles it as interrupted (the durable row and the failed/interrupted event included).
         var outcome = await request.Completion.ConfigureAwait(false);
-        if (outcome.Status == CompactionStatus.Failed && outcome.ErrorType != "compaction.unavailable")
+        if (outcome.Status == CompactionStatus.Failed)
         {
             throw new CompactionFailedException(outcome.Error ?? "Compaction failed", errorType: outcome.ErrorType);
         }
@@ -1960,7 +2032,9 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             RefreshWebTools(host);
             RefreshMcpTools(host);
             ApplyCompaction(host);
+            ApplyCodeModeVisibility(host);
             rootStale = !SameDefinition(rootDefinition, definition);
+            rootReloadPending = false;
 
             // Subscribed here rather than in Build: a registration that arrives before the host field is set would otherwise
             // be handed to nothing, and the loop built afterwards already reads the current surface.
@@ -2000,8 +2074,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             ApplyStaleTools(host);
             RefreshWebTools(host);
             RefreshMcpTools(host);
-            RefreshPlacement(host);
             ApplyCompaction(host);
+            ApplyCodeModeVisibility(host);
             if (subAgentsRestore is null)
             {
                 return (host, root);
@@ -2075,8 +2149,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     }
 
     /// <summary>
-    /// Re-applies the user's tool switches. Whether the model may start a child is the allow-list's call (<c>spawn_agent</c>)
-    /// and the depth limit's, nothing else; the review arguments follow their own entry. Publishes a new tool set only when a
+    /// Re-applies the user's tool switches. Whether the model may start a child is the permission policy's call
+    /// (<c>spawn_agent</c>) and the depth limit's, nothing else; the review arguments follow their own entry. Publishes a new tool set only when a
     /// switch moved; a host with something running keeps its set until the next turn start, which calls this again.
     /// </summary>
     private void ApplyDisabledTools(AgentHost target)
@@ -2388,11 +2462,11 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         return null;
     }
 
-    /// <summary>The provider's explicit cache lifetime, or null when it is unknown/auto (OpenCode's absent cache.ttl).</summary>
+    /// <summary>The provider's explicit cache lifetime, or null when it is unknown/auto/malformed (OpenCode's absent cache.ttl).</summary>
     private string? CompactionCacheTtl(ModelSettings model)
     {
         var ttl = services.PromptCacheTtl?.Invoke(model.ProviderId);
-        return ttl is "5m" or "1h" ? ttl : null;
+        return CompactionPolicy.IsCacheTtl(ttl) ? ttl : null;
     }
 
     /// <summary>
@@ -2409,7 +2483,25 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
         target.SetCompactionPolicy(
             settings.ToPolicy(services.ContextWindow, services.MaxOutputTokens, CompactionCacheTtl, services.SummaryModel, services.ContextLimit));
+        target.SetFullCodeMode(settings.FullCodeMode);
         appliedCompaction = settings;
+    }
+
+    /// <summary>
+    /// Republishes the external tool surface when the user's script visible-tools list changed: placement (direct schema
+    /// vs <c>run_code</c> catalog) reads the live list, so the cached per-agent selection has to be rebuilt. A host with a
+    /// running turn keeps its surface until the next turn start, which calls this again.
+    /// </summary>
+    private void ApplyCodeModeVisibility(AgentHost target)
+    {
+        var key = string.Join('\0', CurrentCodeMode().VisibleTools);
+        if (string.Equals(key, appliedCodeModeVisibility, StringComparison.Ordinal) || ToolSurfaceBusy(target))
+        {
+            return;
+        }
+
+        appliedCodeModeVisibility = key;
+        target.ReplaceExternalTools(CollectExternalTools());
     }
 
     /// <summary>Whether this session belongs to the General project. Decided once per host build; a lookup failure keeps the git tools.</summary>
@@ -2589,10 +2681,15 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                     NativeCompaction = services.NativeCompaction,
                     CredentialId = services.CredentialId,
                     WireCarriesMedia = services.WireCarriesMedia,
+                    CompactionHook = services.CompactionHook,
+                    CompactionRetry = services.CompactionRetry,
+                    FullCodeMode = compaction.FullCodeMode,
+                    ScriptToolVisible = name => CurrentCodeMode().Allows(name),
                 },
             });
         appliedCompaction = compaction;
         appliedMaxParallel = subAgents.MaxParallel;
+        appliedCodeModeVisibility = string.Join('\0', CurrentCodeMode().VisibleTools);
 
         // A reload rebuilds the host for the same session: the kinds and the prompt layers are new, but the sub-agents that
         // are still alive belong to the conversation, not to the host that spawned them (forge-core "子 Agent 复用").
@@ -2780,8 +2877,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// <c>settings.json</c> defaults substituted for the placeholder <c>ModelSettings("default", ...)</c>. An agent whose file
     /// sets an explicit model keeps it. The substituted <see cref="ModelSettings"/> carries the entry's provider id, so an
     /// agent pinned to another provider is routed there by the host's provider factory. These are the sub-agent and review
-    /// kinds, so the substitution is the sub-agent resolution (the unavailable-model fallback and the
-    /// thinking floor); without the defaults store the snapshot's definitions are used as they are.
+    /// kinds, so the substitution is the sub-agent resolution (the unavailable-model fallback); without the defaults store
+    /// the snapshot's definitions are used as they are.
     /// </summary>
     private IReadOnlyList<AgentDefinition> ResolveAgentDefaults(PromptTemplateSet templates)
     {
@@ -2940,14 +3037,13 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// approval wiring exists, the extension tool, then the git tools. Recomputed on every registration change so a hot reload reaches
     /// the loop before its next model request.
     /// <para>
-    /// The <c>run_code</c> proxy gets its own registry, collected in the same pass (wave W14): the extension host's plugin
-    /// tools (whole, write and execute ones included, minus names the session already owns) plus the file and shell tools (the
-    /// writable ones included), the web tools, the read-only git tools (except <c>git_diff</c>) and the MCP adapters (see
-    /// <see cref="CodeModeTools"/>). The git write tools and the extension authoring tools stay out
-    /// of that registry entirely, so the script cannot even name them; an inner call still goes through the session's
-    /// approval path.
-    /// (<c>readOnlyTools</c>) restricted to the adapters this turn offers; the MCP search tool is not an adapter and is left
-    /// out (a script has no prompt budget to save). The registry also honours the user's tool switches live.
+    /// The <c>run_code</c> proxy gets its own registry, collected in the same pass: the extension host's plugin tools
+    /// (minus names the session already owns and reserved built-in names), the file and shell tools, web tools, git tools
+    /// except <c>git_diff</c>/<c>git_commit</c>, spec/code-intelligence/repo-map tools, review-comment tools, models and
+    /// the MCP adapters (see <see cref="CodeModeTools"/>). Harness tools and extension authoring stay out of that registry
+    /// so the script cannot even name them; every inner call still goes through the session's approval path. The registry
+    /// also honours the user's tool switches live. The proxy is registered only while the host is running and the user has
+    /// not switched <c>run_code</c> off; without it, every held tool is offered directly.
     /// </para>
     /// </summary>
     private ExternalTools CollectExternalTools()
@@ -3037,7 +3133,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
         // Last, so every tool above keeps its name when an MCP server advertises the same one (AppendMcpTools drops the MCP
         // copy), and because the selection is the only part of this list that changes on its own.
-        var mcpTools = new List<ITool>();
         if (services.Mcp is { } mcp)
         {
             var mcpStart = tools.Count;
@@ -3046,105 +3141,33 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             {
                 outside.Add(tools[index]);
             }
-
-            foreach (var tool in tools)
-            {
-                if (tool is McpToolAdapter)
-                {
-                    mcpTools.Add(tool);
-                }
-            }
         }
 
-        // The script surface is decided in one place, from the same sources this list is built from (see CodeModeTools).
-        IReadOnlyList<ITool> gitTools = services.Git is { } gitForScripts && gitToolsOn ? gitForScripts.All : [];
-        var scriptTools = CodeModeTools.Collect(
-            plugins,
-            services.FileTools,
-            web,
-            gitTools,
-            mcpTools,
-            ReservedScriptNames(web),
-            services.RepoMap,
-            codeToolsList,
-            specTools);
+        // The script surface is the set of held tools that are not direct-only under the same OpenCode placement policy
+        // the agent registry applies; reserved-name plugins are left out so an inner call cannot shadow a built-in.
+        var scriptTools = CodeModeTools.Collect(tools, plugins, ReservedScriptNames(web));
 
         // A script needs something to call: with nothing to fan out over, run_code would be a prompt line that can only
         // compute. Its own surface is not part of the loop's tools, only the proxy holds it.
         CodeModeToolRegistry? surface = null;
-        if (services.HostClient is { } hostClient && scriptTools.Count > 0)
+        if (services.HostClient is { } hostClient && ScriptsReachable && scriptTools.Count > 0)
         {
             surface = new CodeModeToolRegistry(scriptTools, CurrentCodeMode, services.DisabledTools);
             conditional.Add(hostClient.CreateRunCodeTool(surface, RunCodeOptions()));
         }
 
         LogCodeModeSurface(scriptTools, surface);
-        IReadOnlyList<ITool> candidates = surface is null ? [] : scriptTools;
-        var scriptOnly = ScriptOnlyNames(candidates);
-        Volatile.Write(ref scriptCandidates, candidates);
-        Volatile.Write(ref publishedScriptOnly, scriptOnly);
-        return new ExternalTools(fixedTools, conditional, outside) { ScriptOnly = scriptOnly };
-    }
-
-    /// <summary>The script candidates of the last collection (empty without <c>run_code</c>) and the script-only names it
-    /// published, so a turn can tell whether the visible-tool list or the host's state moved the placement since.</summary>
-    private IReadOnlyList<ITool> scriptCandidates = [];
-
-    private IReadOnlySet<string> publishedScriptOnly = new HashSet<string>(StringComparer.Ordinal);
-
-    /// <summary>
-    /// The tools an agent holding <c>run_code</c> reaches only through scripts: every script candidate the visible-tool list
-    /// admits, except the direct surface (<see cref="CodeModeTools.IsAlwaysDirect"/>: the ordinary file and shell tools,
-    /// the reads that end the step in one call, <c>repo_map</c>, the code-intelligence tools and the direct spec tools
-    /// <c>spec_get</c>/<c>spec_edit</c>) - a step of its own is a direct call. Empty while scripts cannot run - the host
-    /// starting, failed or absent, or run_code switched off - so the surface is then exactly the direct one.
-    /// </summary>
-    private IReadOnlySet<string> ScriptOnlyNames(IReadOnlyList<ITool> candidates)
-    {
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        if (!ScriptsReachable || candidates.Count == 0)
-        {
-            return names;
-        }
-
-        var settings = CurrentCodeMode();
-        foreach (var tool in candidates)
-        {
-            var name = tool.Definition.Name;
-            if (!CodeModeTools.IsAlwaysDirect(name, services.SpecTools.All) && settings.Allows(name))
-            {
-                names.Add(name);
-            }
-        }
-
-        return names;
+        return new ExternalTools(fixedTools, conditional, outside);
     }
 
     /// <summary>
-    /// Scripts can run (the extension host is connected) and the user has not switched <c>run_code</c> off: only then is a
-    /// tool offered in scripts alone. Every other state publishes the direct surface.
+    /// Scripts can run (the extension host is connected) and the user has not switched <c>run_code</c> off: only then are
+    /// the script catalog tools hidden from the direct schema (when an agent holds <c>run_code</c>). Every other state
+    /// offers the direct surface.
     /// </summary>
     private bool ScriptsReachable =>
         services.HostClient is { Status: HostStatus.Running }
         && !(services.DisabledTools is { } disabled && ToolCatalog.EffectiveDisabled(disabled()).Contains(ToolCatalog.RunCode));
-
-    /// <summary>
-    /// Republishes when the placement the current settings and host state call for differs from the published one (the
-    /// visible-tool list is read live, so a narrowed list moves a tool back to the direct surface on the next turn). A host
-    /// with something running keeps its surface until the next turn start, which calls this again.
-    /// </summary>
-    private void RefreshPlacement(AgentHost target)
-    {
-        if (ToolSurfaceBusy(target))
-        {
-            return;
-        }
-
-        if (!ScriptOnlyNames(Volatile.Read(ref scriptCandidates)).SetEquals(Volatile.Read(ref publishedScriptOnly)))
-        {
-            target.ReplaceExternalTools(CollectExternalTools());
-        }
-    }
 
     /// <summary>The last surface diagnostic written, so a republish that changes nothing stays silent.</summary>
     private string? codeModeDiagnostic;

@@ -66,5 +66,5 @@ public sealed class AgentModelRefreshTests
     }
 
     private static AgentDefinition Kind(string name, string model, ThinkingEffort thinking = ThinkingEffort.Off) =>
-        new(name, "d", "p", new ModelSettings(model, thinking), ["read"]);
+        new(name, "d", "p", new ModelSettings(model, thinking), ToolPermissions.FromAllowList(["read"]));
 }

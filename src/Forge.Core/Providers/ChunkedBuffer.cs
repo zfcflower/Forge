@@ -29,6 +29,50 @@ internal sealed class ChunkedBuffer : IBufferWriter<byte>
     /// <summary>The bytes written so far.</summary>
     public long Length { get; private set; }
 
+    /// <summary>
+    /// The number of UTF-16 code units the written UTF-8 bytes decode to, without decoding: JavaScript's
+    /// <c>string.length</c> for the same JSON, which OpenCode compares against its 2 MB fast-gzip threshold. The buffer
+    /// always holds valid UTF-8 (a <see cref="System.Text.Json.Utf8JsonWriter"/> wrote it). Stops as soon as the count
+    /// is above <paramref name="stopAfter"/>, which is all a caller testing a threshold needs.
+    /// </summary>
+    public long Utf16Length(long stopAfter = long.MaxValue)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(stopAfter);
+        long units = 0;
+        for (var i = 0; i < full.Count; i++)
+        {
+            if (CountUtf16(full[i].Chunk.AsSpan(0, full[i].Used), ref units, stopAfter))
+            {
+                return units;
+            }
+        }
+
+        if (used > 0)
+        {
+            CountUtf16(current.AsSpan(0, used), ref units, stopAfter);
+        }
+
+        return units;
+
+        static bool CountUtf16(ReadOnlySpan<byte> span, ref long count, long stopAfter)
+        {
+            foreach (var value in span)
+            {
+                // Continuation bytes are not code points; a 4-byte UTF-8 sequence is a surrogate pair (two units).
+                if ((value & 0xC0) != 0x80)
+                {
+                    count += value >= 0xF0 ? 2 : 1;
+                    if (count > stopAfter)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+    }
+
     public void Advance(int count)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);

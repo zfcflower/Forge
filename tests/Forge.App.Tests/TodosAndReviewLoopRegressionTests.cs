@@ -56,8 +56,8 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
             .. reviewTools,
         ]);
 
-        var root = registry.Select(null, canSpawn: true, subAgentTools: [], isRoot: true);
-        var modelChild = registry.Select(["read"], canSpawn: false, subAgentTools: [], isRoot: false);
+        var root = registry.Select(permissions: null, model: null, canSpawn: true, isRoot: true);
+        var modelChild = registry.Select(ToolPermissions.FromAllowList(["read"]), model: null, canSpawn: false, isRoot: false);
 
         Assert.Contains("review_comments", root.Tools.Select(static t => t.Definition.Name));
         Assert.Contains("review_comment_resolve", root.Tools.Select(static t => t.Definition.Name));
@@ -839,7 +839,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
     private static SubAgentScheduler Scheduler(TaskCompletionSource<string> reply, Action<string>? onPrompt = null)
     {
         var scheduler = new SubAgentScheduler(
-            new AgentCatalog([new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ["read"])]),
+            new AgentCatalog([new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))]),
             new PromptLayers(string.Empty, null, null),
             new PromptComposer(),
             null,

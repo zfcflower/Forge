@@ -41,7 +41,7 @@ public sealed record AgentHostOptions
     /// Answers the replacement model for a model-spawned sub-agent or a review whose request failed because its configured
     /// model is unavailable (forge-core-loop「轮内模型回退」). Core has no model catalogue, so it hands over the instance's
     /// current definition - name for the kind, <see cref="AgentDefinition.Model"/> for the model that just failed - and the
-    /// app decides the fallback model and its thinking floor. Null = no fallback: the provider error stands.
+    /// app decides the fallback model and the clamped thinking step. Null = no fallback: the provider error stands.
     /// </summary>
     public Func<AgentDefinition, ModelSettings?>? ModelFallback { get; init; }
 
@@ -422,7 +422,6 @@ public sealed class AgentHost : IDisposable
             SessionCatalogs.From(options.Store),
             options.Artifacts,
             this.options,
-            SubAgentTools.Names,
             options.DynamicContext,
             options.CacheDiagnostics,
             options.WorkingTree,
@@ -997,17 +996,26 @@ public sealed class AgentHost : IDisposable
     public (IReadOnlyList<ITool> BuiltIns, IReadOnlyList<ITool> External) AllTools => (toolSurface.BuiltIns, toolSurface.External);
 
     /// <summary>
-    /// The tool registry one agent of this tree would be sent: its definition's allow-list and the depth it sits at decide
-    /// what survives (see <see cref="ToolRegistry.Select"/>). These rules live here only, so a caller that has to *describe*
+    /// The tool registry one agent of this tree would be sent: its permission policy, model and depth decide what
+    /// survives (see <see cref="ToolRegistry.Select"/>). These rules live here only, so a caller that has to *describe*
     /// an agent's tool surface (the resource window) reads the answer the next request will carry, and needs no live
     /// instance - a definition and a depth are enough.
     /// </summary>
     public ToolRegistry SelectTools(AgentDefinition? definition, int depth) =>
         toolSurface.Tools.Select(
-            definition?.ToolNames,
+            definition?.Permissions,
+            definition?.Model ?? options.DefaultModel,
             CanSpawnSubAgent(depth, options.MaxSubAgentDepth),
-            SubAgentTools.Names,
-            depth == 0);
+            depth == 0,
+            loop.FullCodeMode,
+            options.ScriptToolVisible);
+
+    /// <summary>
+    /// Replaces the experimental <c>full_codemode</c> flag for this host. Every later selection (including a running
+    /// turn's next request) reads the new value; the tool selection cache treats a flag change as a cache miss and
+    /// re-selects.
+    /// </summary>
+    public void SetFullCodeMode(bool enabled) => loop.FullCodeMode = enabled;
 
     /// <summary>
     /// Whether an agent at <paramref name="depth"/> may delegate: only a session's own top agent does - the root's (depth 0)
@@ -1190,7 +1198,7 @@ public sealed class AgentHost : IDisposable
             outcome = await request.Completion.ConfigureAwait(false);
         }
 
-        if (outcome.Status == CompactionStatus.Failed && outcome.ErrorType != "compaction.unavailable")
+        if (outcome.Status == CompactionStatus.Failed)
         {
             throw new CompactionFailedException(outcome.Error ?? "Compaction failed", errorType: outcome.ErrorType);
         }

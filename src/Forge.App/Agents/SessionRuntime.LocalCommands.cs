@@ -36,7 +36,7 @@ internal sealed partial class SessionRuntime
 
     /// <summary>
     /// Executes a command the user typed in the composer with the session's shell tool (the user's explicit action bypasses
-    /// the model's tool whitelist, like the terminal), then stores the result as a <see cref="MessageKind.Shell"/> message so
+    /// the model's permissions, like the terminal), then stores the result as a <see cref="MessageKind.Shell"/> message so
     /// the next turn reads it as context and a reopened transcript replays it. The host's root is marked stale so the next
     /// turn resumes from the store and sees the new row.
     /// </summary>

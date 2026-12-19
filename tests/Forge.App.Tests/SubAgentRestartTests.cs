@@ -190,7 +190,7 @@ public sealed class SubAgentRestartTests : IDisposable
     private static SubAgentScheduler Scheduler(ISessionStore store, TimeProvider clock)
     {
         var scheduler = new SubAgentScheduler(
-            new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m", ThinkingEffort.High, 4096), ["read"])]),
+            new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m", ThinkingEffort.High, 4096), ToolPermissions.FromAllowList(["read"]))]),
             new PromptLayers(string.Empty, null, null),
             new PromptComposer(),
             store,

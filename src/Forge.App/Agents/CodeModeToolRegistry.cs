@@ -4,12 +4,12 @@ namespace Forge.App.Agents;
 
 /// <summary>
 /// The tool registry a <c>run_code</c> script resolves its inner calls against (wave W14). It is a snapshot of the
-/// <b>candidates</b> — the tools the session may offer a script at all, decided once when the session's external tools were
+/// <b>candidates</b> — the tools the session may offer a script at all, decided when the session's external tools were
 /// collected — plus a live filter: the <c>tools</c> section's visible-tool list is read on every resolution, so narrowing
-/// the list applies to the next inner call and to the next description build without republishing the external set (which
-/// would drop the prompt cache for a change that touches no tool definition). The user's own tool switches
-/// (<c>toolsDisabled</c>, <see cref="ToolCatalog.EffectiveDisabled"/>) are read live the same way: a tool the user switched
-/// off is neither listed to a script nor callable by one.
+/// the list applies to the next inner call and to the next description build; the placement between direct schema and
+/// script catalog follows the same list and is republished at the next turn start (<c>SessionRuntime</c>). The user's own
+/// tool switches (<c>toolsDisabled</c>, <see cref="ToolCatalog.EffectiveDisabled"/>) are read live the same way: a tool
+/// the user switched off is neither listed to a script nor callable by one.
 /// <para>
 /// The candidate set is the security boundary and lives in code (<see cref="SessionRuntime"/>, <see cref="CodeModeTools"/>):
 /// the plugin tools the extension host registered plus the file and shell tools, web, the read-only git tools (not

@@ -446,6 +446,7 @@ public sealed class AnthropicProvider : HttpChatProvider
                 writer.WriteString("media_type"u8, ProviderAttachments.Pdf);
                 ProviderJson.WriteLongString(writer, "data"u8, file.Data);
                 writer.WriteEndObject();
+                WriteDocumentTitle(writer, file);
                 break;
             case FileBlock file:
                 throw ProviderAttachments.Unsupported(ProviderFactory.AnthropicKind, file);
@@ -469,7 +470,17 @@ public sealed class AnthropicProvider : HttpChatProvider
     /// </summary>
     private static void WriteToolResultContent(Utf8JsonWriter writer, ToolResultBlock result, bool includeToolImages)
     {
-        if (!includeToolImages || !result.HasImages)
+        var hasMedia = false;
+        foreach (var block in result.Blocks)
+        {
+            if (block is ImageBlock or FileBlock)
+            {
+                hasMedia = true;
+                break;
+            }
+        }
+
+        if (!includeToolImages || !hasMedia)
         {
             ProviderJson.WriteLongString(writer, "content"u8, result.Content);
             return;
@@ -486,14 +497,27 @@ public sealed class AnthropicProvider : HttpChatProvider
 
         foreach (var block in result.Blocks)
         {
-            if (block is not ImageBlock image)
+            switch (block)
             {
-                continue;
+                case ImageBlock image:
+                    writer.WriteStartObject();
+                    WriteImageProperties(writer, image);
+                    writer.WriteEndObject();
+                    break;
+                case FileBlock file when ProviderAttachments.IsPdf(file.MediaType):
+                    writer.WriteStartObject();
+                    writer.WriteString("type"u8, "document"u8);
+                    writer.WriteStartObject("source"u8);
+                    writer.WriteString("type"u8, "base64"u8);
+                    writer.WriteString("media_type"u8, ProviderAttachments.Pdf);
+                    ProviderJson.WriteLongString(writer, "data"u8, file.Data);
+                    writer.WriteEndObject();
+                    WriteDocumentTitle(writer, file);
+                    writer.WriteEndObject();
+                    break;
+                case FileBlock file:
+                    throw ProviderAttachments.Unsupported(ProviderFactory.AnthropicKind, file);
             }
-
-            writer.WriteStartObject();
-            WriteImageProperties(writer, image);
-            writer.WriteEndObject();
         }
 
         writer.WriteEndArray();
@@ -511,6 +535,14 @@ public sealed class AnthropicProvider : HttpChatProvider
         writer.WriteString("media_type"u8, image.MediaType);
         ProviderJson.WriteLongString(writer, "data"u8, image.Data);
         writer.WriteEndObject();
+    }
+
+    private static void WriteDocumentTitle(Utf8JsonWriter writer, FileBlock file)
+    {
+        if (!string.IsNullOrEmpty(file.Name))
+        {
+            writer.WriteString("title"u8, file.Name);
+        }
     }
 
     /// <summary>
@@ -782,6 +814,7 @@ public sealed class AnthropicProvider : HttpChatProvider
             // First output increment to stream end; zero when the stream produced no increment. There is no "unknown":
             // a completion without this measurement is an adapter defect, never a wall-clock fallback.
             StreamElapsed = streamStart == 0 ? TimeSpan.Zero : Time.GetElapsedTime(streamStart, streamEnd),
+            CacheTtl = usage.CacheTtl(),
         };
     }
 
@@ -845,6 +878,7 @@ public sealed class AnthropicProvider : HttpChatProvider
         private int _cacheRead;
         private int _cacheWrite;
         private int _cacheWrite1h;
+        private int _cacheWrite5m;
 
         public void Merge(JsonElement usage)
         {
@@ -860,9 +894,12 @@ public sealed class AnthropicProvider : HttpChatProvider
             if (usage.TryGetProperty("cache_creation", out var split) && split.ValueKind == JsonValueKind.Object)
             {
                 _cacheWrite1h = ProviderJson.Int(split, "ephemeral_1h_input_tokens") ?? _cacheWrite1h;
+                _cacheWrite5m = ProviderJson.Int(split, "ephemeral_5m_input_tokens") ?? _cacheWrite5m;
             }
         }
 
         public TokenUsage ToTokenUsage() => new(_input + _cacheRead + _cacheWrite, _output, _cacheRead, _cacheWrite, _cacheWrite1h);
+
+        public string? CacheTtl() => _cacheWrite1h > 0 ? "1h" : _cacheWrite5m > 0 ? "5m" : null;
     }
 }

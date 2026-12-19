@@ -43,7 +43,7 @@ internal sealed partial class SessionWorkspaceViewModel
         string? fromSessionId,
         CancellationToken stop = default)
     {
-        if (disposed || isReadOnlyView || runtime is null || IsRunning || !IsAutomationIdle)
+        if (disposed || isReadOnlyView || runtime is null || HasActiveTurn || !IsAutomationIdle)
         {
             return null;
         }
@@ -131,6 +131,9 @@ internal sealed record StampedInterjection(AgentInterjected Interjection, TurnCa
 /// turn started cannot move an idle compaction into the next turn's card (the persisted sequence places it between turns).
 /// </summary>
 internal sealed record StampedCompaction(AgentEvent Event, TurnCardViewModel? Card) : AgentEvent(Event.AgentId);
+
+/// <summary>The stored position of a turn's input, bound to the user bubble that turn opened on the producer's thread.</summary>
+internal sealed record StampedUserPersisted(AgentUserMessagePersisted Event, UserMessageViewModel? Message) : AgentEvent(Event.AgentId);
 
 /// <summary>
 /// An agent event plus the moment its agent produced it. The coalescer batches events produced over seconds into one

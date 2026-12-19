@@ -96,6 +96,24 @@ public sealed class ProviderBodyTests : IDisposable
         Assert.Equal("deepseek-v4.1-flash", document.RootElement.GetProperty("model").GetString());
     }
 
+    [Fact]
+    public void Chunked_buffer_counts_utf16_code_units_the_way_javascript_string_length_does()
+    {
+        const string sample = "aé中😀";
+        var small = new ChunkedBuffer();
+        small.Write(System.Text.Encoding.UTF8.GetBytes(sample));
+        Assert.Equal(sample.Length, small.Utf16Length());
+        Assert.True(small.Utf16Length(sample.Length - 1) > sample.Length - 1);
+        Assert.Equal(sample.Length, small.Utf16Length(sample.Length));
+
+        // Cross the 80 KiB chunk boundary to exercise the segmented walk and surrogate pairs.
+        var large = string.Concat(Enumerable.Repeat(sample, 50_000));
+        var buffer = new ChunkedBuffer();
+        buffer.Write(System.Text.Encoding.UTF8.GetBytes(large));
+        Assert.True(buffer.Length > 80 * 1024);
+        Assert.Equal(large.Length, buffer.Utf16Length());
+    }
+
     [Theory]
     [InlineData("opencode-go", "https://opencode.ai/inference/go/openai/v1", null, true)]
     [InlineData("opencode", "https://api.opencode.ai/v1", null, true)]

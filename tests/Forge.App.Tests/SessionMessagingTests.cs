@@ -175,7 +175,7 @@ public sealed class SessionMessagingTests : IDisposable
         });
 
         var root = host.SelectTools(null, depth: 0);
-        var childTools = new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ["read"]);
+        var childTools = new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]));
         var child = host.SelectTools(childTools, depth: 1);
         Assert.Contains(MessageSessionTool.Name, root.Definitions.Select(static definition => definition.Name));
         Assert.DoesNotContain(MessageSessionTool.Name, child.Definitions.Select(static definition => definition.Name));

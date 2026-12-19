@@ -276,8 +276,8 @@ public sealed class ScriptBuiltInCallsTests
                 static type => (string)type.GetProperty(nameof(IScriptToolRequest.ToolName), BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!,
                 StringComparer.Ordinal);
 
-        Assert.Equal(26, tools.Count);
-        Assert.Equal(26, requestTypes.Count);
+        Assert.Equal(27, tools.Count);
+        Assert.Equal(27, requestTypes.Count);
 
         var gaps = new List<string>();
         foreach (var (name, tool) in tools)

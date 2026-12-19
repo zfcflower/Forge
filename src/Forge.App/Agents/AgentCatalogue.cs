@@ -72,11 +72,11 @@ internal static class AgentCatalogue
     }
 
     /// <summary>
-    /// Why a kind cannot serve as a session root agent: it has to name its tools (an unrestricted agent could touch git),
-    /// and that list may hold no root-only tool. Null when it can.
+    /// Why a kind cannot serve as a session root agent: an explicit allow-list may hold no root-only tool. Null when it
+    /// can; an unrestricted agent is eligible, as OpenCode's default agent is.
     /// </summary>
     public static string? UnavailableReason(AgentDefinition definition) =>
-        definition.ToolNames is not { Count: > 0 } ? AgentSessionStrings.AgentSessionAgentNoTools
-        : definition.ToolNames.Any(IsRootOnlyTool) ? AgentSessionStrings.AgentSessionAgentRootOnlyTools
-        : null;
+        definition.Permissions?.AllowList is { } names && names.Any(IsRootOnlyTool)
+            ? AgentSessionStrings.AgentSessionAgentRootOnlyTools
+            : null;
 }

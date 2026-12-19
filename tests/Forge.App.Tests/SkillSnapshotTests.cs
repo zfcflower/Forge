@@ -84,7 +84,7 @@ public sealed class SkillSnapshotTests : IDisposable
 
         var worker = snapshot.Decorate(BuiltInAgents.Worker);
 
-        Assert.Contains("skill", worker.ToolNames!);
+        Assert.Contains("skill", worker.Permissions!.AllowList!);
         Assert.Contains("- codemode — ", worker.Prompt, StringComparison.Ordinal);
         Assert.Contains("- csharp-file-apps — ", worker.Prompt, StringComparison.Ordinal);
         Assert.DoesNotContain("workflow-routing", worker.Prompt, StringComparison.Ordinal);

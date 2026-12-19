@@ -109,7 +109,7 @@ internal static class FileAttachmentRules
     /// <summary>The largest file of <paramref name="kind"/> accepted (images: before scaling, see <see cref="ImageAttachmentRules"/>).</summary>
     public static long MaxBytes(AttachmentKind kind) => kind switch
     {
-        AttachmentKind.Image => ImageAttachmentRules.MaxEncodedBytes * 16L,
+        AttachmentKind.Image => ImageAttachmentRules.MaxBase64Bytes * 16L,
         AttachmentKind.Pdf => MaxPdfBytes,
         AttachmentKind.Audio => MaxAudioBytes,
         AttachmentKind.Video => MaxVideoBytes,
