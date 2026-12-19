@@ -139,6 +139,42 @@ internal static class ProviderJson
         return builder is not null ? builder.ToString() : first;
     }
 
+    /// <summary>
+    /// Fails loudly when a request carries a provider-native compaction window to a wire format that cannot replay it.
+    /// Extracting only the text blocks would silently omit the checkpoint and let the next request run without its context.
+    /// </summary>
+    internal static void RejectNativeCompaction(IReadOnlyList<ChatMessage> messages, string providerKind)
+    {
+        foreach (var message in messages)
+        {
+            foreach (var block in message.Content)
+            {
+                if (block is NativeCompactionBlock window)
+                {
+                    throw new ProviderException(
+                        $"{providerKind}: cannot replay native compaction window format '{window.Format}'; use the model/provider that produced it or compact again.",
+                        retryable: false);
+                }
+            }
+        }
+    }
+
+    internal static bool HasNativeCompaction(IReadOnlyList<ChatMessage> messages)
+    {
+        foreach (var message in messages)
+        {
+            foreach (var block in message.Content)
+            {
+                if (block is NativeCompactionBlock)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Whether any message in the range carries an image or a file, which needs the content-array form.</summary>
     internal static bool HasMedia(IReadOnlyList<ChatMessage> messages, int start, int end)
     {

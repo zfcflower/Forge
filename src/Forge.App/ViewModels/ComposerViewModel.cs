@@ -4,6 +4,7 @@ using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.Composition;
 using Forge.App.Localization;
+using Forge.App.Logging;
 using Forge.App.Notifications;
 using Forge.App.Preferences;
 using Forge.App.Providers;
@@ -15,6 +16,7 @@ using Forge.App.Prompts;
 using Forge.Core.Prompts;
 using Forge.Core.Prompts.Templates;
 using Forge.Workspace;
+using ZLogger;
 
 namespace Forge.App.ViewModels;
 
@@ -95,6 +97,9 @@ internal sealed class QueuedMessageViewModel : ObservableObject
         Orchestration = prompt.Orchestration;
         Mentions = prompt.Mentions;
         Receipt = prompt.Receipt;
+        Skill = prompt.Skill;
+        SyntheticSource = prompt.SyntheticSource;
+        SyntheticDescription = prompt.SyntheticDescription;
     }
 
     public string Text { get; }
@@ -115,7 +120,23 @@ internal sealed class QueuedMessageViewModel : ObservableObject
     public bool HasFiles => Files.Count > 0;
 
     /// <summary>The message as it will be sent, its session mentions included.</summary>
-    public ComposerPrompt Prompt => new(Text, Attachments, Orchestration) { Mentions = Mentions, Receipt = Receipt };
+    public ComposerPrompt Prompt => new(Text, Attachments, Orchestration)
+    {
+        Mentions = Mentions,
+        Receipt = Receipt,
+        Skill = Skill,
+        SyntheticSource = SyntheticSource,
+        SyntheticDescription = SyntheticDescription,
+    };
+
+    /// <summary>The skill activation this message carries, or null for an ordinary message.</summary>
+    public SkillInvocation? Skill { get; init; }
+
+    /// <summary>The synthetic message source (background/subagent/session) this queued message carries; null for user text.</summary>
+    public string? SyntheticSource { get; init; }
+
+    /// <summary>The synthetic message's short label, kept when the message runs as its own turn.</summary>
+    public string? SyntheticDescription { get; init; }
 
     /// <summary>
     /// The message is a receipt another session left here: the turn it starts answers it and never delivers further (the
@@ -174,6 +195,15 @@ internal sealed record ComposerPrompt(string Text, IReadOnlyList<ContentBlock> A
 
     /// <summary>Whether this message is a receipt another session left here (see <see cref="QueuedMessageViewModel.Receipt"/>).</summary>
     public bool Receipt { get; init; }
+
+    /// <summary>The skill activation this message carries, or null for an ordinary message.</summary>
+    public SkillInvocation? Skill { get; init; }
+
+    /// <summary>The synthetic message source (background/subagent/session) this prompt carries; null for user text.</summary>
+    public string? SyntheticSource { get; init; }
+
+    /// <summary>The synthetic message's short label.</summary>
+    public string? SyntheticDescription { get; init; }
 }
 
 /// <summary>
@@ -219,6 +249,12 @@ internal sealed class ComposerSuggestionItem : ObservableObject
     /// </summary>
     public string? SessionId { get; init; }
 
+    /// <summary>True for an agent row of the <c>/</c> picker: picking it switches the session's agent.</summary>
+    public bool IsAgent { get; init; }
+
+    /// <summary>For an agent row: the agent kind's name; null for the default main agent.</summary>
+    public string? AgentName { get; init; }
+
     public string Title { get; }
 
     public string Detail { get; }
@@ -253,10 +289,10 @@ internal sealed class ComposerSuggestionItem : ObservableObject
 /// </summary>
 internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
 {
-    private readonly Action<AgentDefinition?> apply;
+    private readonly Action<AgentDefinition?, ModelSettings> apply;
     private readonly ComposerPreferences preferences;
     private readonly AppPreferences? appPreferences;
-    private readonly string workspace;
+    private string workspace;
     private readonly ProviderServices services;
 
     /// <summary>The <c>settings.json</c> default of one agent kind, the store the session's hosts resolve their kinds with; null leaves the template's own model.</summary>
@@ -269,14 +305,17 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     private readonly Func<PromptTemplateSet> templateSource;
     private PromptTemplateSet? templates;
 
-    /// <summary>The tab is an agent session; see <see cref="IsAgentSession"/>.</summary>
-    private bool agentSession;
+    /// <summary>The numbered start of the built-in command entries</summary>
+    /// <summary>The agent kind the root runs; null is the default main agent.</summary>
+    private AgentDefinition? agentKind;
+
     private List<ComposerOrchestrationOption>? orchestrations;
     private ComposerOrchestrationOption? selectedOrchestration;
 
     private IReadOnlyList<SlashEntry>? skills;
     private IReadOnlyList<string>? files;
     private Task? filesLoading;
+    private int workspaceGeneration;
     private ComposerToken token = ComposerToken.None;
 
     /// <summary>The sessions the <c>@</c> picker offers (the root's agent sessions, or the root of an agent-session tab).</summary>
@@ -297,7 +336,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
 
     public ComposerViewModel(
         ProviderServices providers,
-        Action<AgentDefinition?> apply,
+        Action<AgentDefinition?, ModelSettings> apply,
         ComposerPreferences preferences,
         string workspace,
         Func<CancellationToken, Task<IReadOnlyList<string>>>? fileSource = null,
@@ -348,8 +387,10 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             allowAcp: allowAcp,
             refreshStarted: () =>
             {
+                workspaceGeneration++;
                 skills = null;
                 files = null;
+                filesLoading = null;
                 if (orchestrations is not null)
                 {
                     // The skills may have changed on disk: rescan (off the UI thread) and keep the current pick where it still exists.
@@ -399,30 +440,8 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         Picker.Dispose();
     }
 
-    /// <summary>
-    /// The tab is an agent session (forge-app "Agent 会话": the kind is picked when it is created and never changes here): the
-    /// orchestration chip is gone (every message runs directly), and a skill whose <c>allowed-tools</c> need a git write is
-    /// greyed. Set once by the view that hosts the session.
-    /// </summary>
-    public bool IsAgentSession
-    {
-        get => agentSession;
-        set
-        {
-            if (agentSession == value)
-            {
-                return;
-            }
-
-            agentSession = value;
-            OnPropertyChanged();
-            // A '/' popup already open on this tab lists rows that just became greyed.
-            if (IsSuggestionOpen)
-            {
-                UpdateSuggestions(lastText, lastCaret);
-            }
-        }
-    }
+    /// <summary>The kind of agent the session's root runs: null for the default main agent.</summary>
+    public string? ActiveAgentName => agentKind?.Name;
 
     /// <summary>Auto, Direct and the built-in workflow skills: how the next message is orchestrated.</summary>
     public IReadOnlyList<ComposerOrchestrationOption> Orchestrations
@@ -468,12 +487,6 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     /// <summary>The choice for the message being sent now; the selection goes back to Auto.</summary>
     public OrchestrationChoice TakeOrchestration()
     {
-        // An agent-session tab has no orchestration to pick (the chip is hidden): every message it sends runs directly.
-        if (agentSession)
-        {
-            return OrchestrationChoice.Direct;
-        }
-
         if (selectedOrchestration is not { } current)
         {
             return OrchestrationChoice.Auto;
@@ -496,17 +509,20 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         }
 
         // Auto and Direct need nothing from disk, so the popup opens at once; the skills folder scan (disk) follows off the
-        // UI thread and adds the workflow rows when it is done. An agent-session tab never picks one, so it does not scan.
+        // UI thread and adds the workflow rows when it is done.
         InstallOrchestrations([]);
-        if (!agentSession)
-        {
-            _ = LoadWorkflowsAsync();
-        }
+        _ = LoadWorkflowsAsync();
     }
 
     private async Task LoadWorkflowsAsync()
     {
+        var generation = workspaceGeneration;
         var found = await Task.Run(LoadSkills).ConfigureAwait(true);
+        if (generation != workspaceGeneration)
+        {
+            return;
+        }
+
         var workflows = new List<ComposerOrchestrationOption>();
         // Every skill that declares `workflow: true` (FORGE's own and the user's or workspace's); the router and the
         // plan panel's todos rule do not, and a router a user copied over does not become a pick.
@@ -616,6 +632,26 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     /// </summary>
     internal void InvalidateSkills() => skills = null;
 
+    /// <summary>Follows a session whose working directory changed (<c>/cd</c>); cached picker data belongs to the old directory.</summary>
+    internal void UpdateWorkspace(string workingDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+        if (string.Equals(workspace, workingDirectory, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        workspace = workingDirectory;
+        workspaceGeneration++;
+        templates = null;
+        skills = null;
+        files = null;
+        filesLoading = null;
+        orchestrations = null;
+        selectedOrchestration = null;
+        CloseSuggestions();
+    }
+
     internal Task RefreshAsync(CancellationToken cancellationToken) => Picker.RefreshAsync(cancellationToken);
 
     /// <summary>
@@ -654,6 +690,11 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             return null;
         }
 
+        if (agentKind is { } kind)
+        {
+            return kind with { Model = SelectedModel };
+        }
+
         if (string.Equals(Picker.Model, provider.DefaultModel, StringComparison.Ordinal) &&
             Picker.Effort == provider.Definition.Thinking &&
             string.Equals(provider.Id, catalog.Default?.Id, StringComparison.Ordinal))
@@ -661,8 +702,6 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             return null;
         }
 
-        // No kind here: a root session always runs the main agent (settings.json's `main` entry supplies the default model),
-        // and an agent session's kind is fixed when the tab is created. The chip only moves the model, the effort and the provider.
         return new AgentDefinition("Root", "Main coding agent.", string.Empty, SelectedModel);
     }
 
@@ -711,15 +750,25 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
                 skills ??= LoadSkills();
                 foreach (var entry in ComposerSuggestions.FilterSlash(SlashEntries(), token.Query))
                 {
-                    // An agent-session tab has no git write: a skill whose `allowed-tools` need one is greyed here, so the
-                    // reason shows up before a workflow is run halfway into a tool the session does not have.
-                    var needsRootSession = agentSession && entry.RequiresUnavailable(hasGitWrite: false);
+                    if (entry.IsAgent)
+                    {
+                        items.Add(new ComposerSuggestionItem(
+                            entry.Name,
+                            "/" + entry.Name,
+                            entry.Description,
+                            SessionStrings.SessionComposerAgent)
+                        {
+                            IsAgent = true,
+                            AgentName = entry.AgentName,
+                        });
+                        continue;
+                    }
+
                     items.Add(new ComposerSuggestionItem(
                         entry.Name,
                         "/" + entry.Name,
                         entry.Description,
-                        entry.IsSkill ? SessionStrings.SessionComposerSkill : SessionStrings.SessionComposerCommand,
-                        needsRootSession ? AgentSessionStrings.Keys.AgentSessionSkillNeedsRoot : string.Empty));
+                        entry.IsSkill ? SessionStrings.SessionComposerSkill : SessionStrings.SessionComposerCommand));
                 }
 
                 break;
@@ -820,19 +869,80 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             return null;
         }
 
-        var result = ComposerSuggestions.Apply(lastText, token, item.Value);
-        if (item.SessionId is { Length: > 0 } sessionId)
+        (string Text, int Caret) result;
+        if (item.IsAgent)
         {
-            // Only a row picked here becomes a mention: the token it inserts is plain text, and the record is what the session
-            // turns into the turn's delivery note.
-            pickedMentions.RemoveAll(mention => string.Equals(mention.SessionId, sessionId, StringComparison.Ordinal));
-            pickedMentions.Add(new SessionMention(sessionId, item.Title, "@" + item.Value));
-            OnPropertyChanged(nameof(PickedMentionCount));
+            SwitchAgent(item.AgentName);
+            result = ComposerSuggestions.RemoveToken(lastText, token);
+        }
+        else
+        {
+            result = ComposerSuggestions.Apply(lastText, token, item.Value);
+            if (item.SessionId is { Length: > 0 } sessionId)
+            {
+                // Only a row picked here becomes a mention: the token it inserts is plain text, and the record is what the session
+                // turns into the turn's delivery note.
+                pickedMentions.RemoveAll(mention => string.Equals(mention.SessionId, sessionId, StringComparison.Ordinal));
+                pickedMentions.Add(new SessionMention(sessionId, item.Title, "@" + item.Value));
+                OnPropertyChanged(nameof(PickedMentionCount));
+            }
         }
 
         CloseSuggestions();
         return result;
     }
+
+    /// <summary>
+    /// Switches the root agent kind to <paramref name="name"/> (null or empty restores the default main agent). An agent's
+    /// configured model moves the model chip with it; the choice reaches the session through <see cref="Apply"/>.
+    /// </summary>
+    internal void SwitchAgent(string? name)
+    {
+        var agents = AvailableAgents();
+        AgentDefinition? next = string.IsNullOrWhiteSpace(name)
+            ? null
+            : AgentCatalogue.Find(agents, name);
+        if (next is null && !string.IsNullOrWhiteSpace(name))
+        {
+            return;
+        }
+
+        agentKind = next;
+        if (next is not null)
+        {
+            FollowKindModel(next);
+        }
+        else if (agentDefaults?.Invoke(AgentIds.Main) is { } main && !string.IsNullOrWhiteSpace(main.Model))
+        {
+            FollowKindModel(new AgentDefinition("Main", string.Empty, string.Empty, main));
+        }
+
+        OnPropertyChanged(nameof(ActiveAgentName));
+        Apply();
+    }
+
+    /// <summary>Restores the kind a stored main session was left on without requiring the slash picker's template read.</summary>
+    internal void RestoreAgentKind(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            agentKind = null;
+            OnPropertyChanged(nameof(ActiveAgentName));
+            return;
+        }
+
+        var found = AgentCatalogue.Find(AvailableAgents(), name);
+        if (found is null)
+        {
+            return;
+        }
+
+        SwitchAgent(found.Name);
+    }
+
+    /// <summary>The agent kinds offered by the <c>/</c> picker (built-ins and user agents), with their configured models.</summary>
+    internal IReadOnlyList<AgentDefinition> AvailableAgents() =>
+        AgentCatalogue.Resolve(ResolveTemplates(), agentDefaults);
 
     /// <summary>How many session mentions the draft carries (the input area hints at them until they are sent).</summary>
     public int PickedMentionCount => pickedMentions.Count;
@@ -932,17 +1042,67 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         return ResolveTemplates().TryExpandCommand(text, out var expanded) ? expanded : text;
     }
 
-    /// <summary>Commands first, then skills; a skill sharing a command's name is hidden.</summary>
+    /// <summary>
+    /// Resolves <c>/skill-name args</c> to the skill's full <c>SKILL.md</c> text; null when the slash name is a command,
+    /// an agent, an unknown name or ordinary text. The lookup is the picker's own list, so a skill shadowed by a same-named
+    /// command or agent cannot be invoked this way.
+    /// </summary>
+    internal SkillInvocation? MatchSkillInvocation(string text)
+    {
+        if (!ComposerSuggestions.TryReadCommand(text, out var name, out var arguments))
+        {
+            return null;
+        }
+
+        skills ??= LoadSkills();
+        foreach (var entry in SlashEntries())
+        {
+            if (!entry.IsSkill || !string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (entry.Path.Length == 0)
+            {
+                AppLogs.Session.ZLogWarning($"skill '{entry.Name}' has no file to read; sending the draft as ordinary text");
+                return null;
+            }
+
+            string body;
+            try
+            {
+                body = File.ReadAllText(entry.Path);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                AppLogs.Session.ZLogWarning($"skill '{entry.Name}' could not be read; sending the draft as ordinary text: {exception.Message}");
+                return null;
+            }
+
+            return new SkillInvocation(entry.Name, body, arguments, text.Trim());
+        }
+
+        return null;
+    }
+
+    /// <summary>Commands first, then skills; a skill sharing a command's name is hidden. Agent kinds are listed among them.</summary>
     private List<SlashEntry> SlashEntries()
     {
         var commands = ResolveTemplates().Commands;
-        var entries = new List<SlashEntry>(commands.Count + (skills?.Count ?? 0) + 1);
+        var agents = AvailableAgents();
+        var entries = new List<SlashEntry>(commands.Count + agents.Count + (skills?.Count ?? 0) + 4);
         var names = new HashSet<string>(StringComparer.Ordinal);
 
-        // Built-in: /compact is handled by the session (manual compaction), never sent; it shadows a same-named template.
+        // Built-ins: /compact, /cd and /shell are handled by the session, never sent; they shadow same-named templates.
         const string compact = "compact";
+        const string cd = "cd";
+        const string shell = "shell";
         names.Add(compact);
+        names.Add(cd);
+        names.Add(shell);
         entries.Add(new SlashEntry(compact, CompactionStrings.CompactionCommandDescription, IsSkill: false));
+        entries.Add(new SlashEntry(cd, SessionStrings.SessionComposerCommandCd, IsSkill: false));
+        entries.Add(new SlashEntry(shell, SessionStrings.SessionComposerCommandShell, IsSkill: false));
         foreach (var command in commands)
         {
             if (!names.Add(command.Name))
@@ -954,6 +1114,20 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
                 ? command.Description
                 : command.ArgumentHint + "  " + command.Description;
             entries.Add(new SlashEntry(command.Name, description, IsSkill: false));
+        }
+
+        // Agents switch the current main session's root agent; a default entry returns it to the main agent.
+        if (names.Add("main"))
+        {
+            entries.Add(new SlashEntry("main", SessionStrings.SessionComposerAgentMainDescription, IsSkill: false, IsAgent: true, AgentName: null));
+        }
+
+        foreach (var agent in agents)
+        {
+            if (names.Add(agent.Name))
+            {
+                entries.Add(new SlashEntry(agent.Name, agent.Description, IsSkill: false, IsAgent: true, AgentName: agent.Name));
+            }
         }
 
         foreach (var skill in skills ?? [])
@@ -1008,6 +1182,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
 
     private async Task LoadFilesAsync()
     {
+        var generation = workspaceGeneration;
         IReadOnlyList<string> loaded;
         try
         {
@@ -1017,6 +1192,11 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
                                               ArgumentException or GitException)
         {
             loaded = [];
+        }
+
+        if (generation != workspaceGeneration)
+        {
+            return;
         }
 
         files = loaded;
@@ -1054,18 +1234,19 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         }
 
         var configured = kind.Model;
-        if (string.IsNullOrWhiteSpace(configured.Model) ||
-            string.Equals(configured.Model, AgentCatalogue.ConfiguredModelPlaceholder, StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(configured.Model) &&
+            !string.Equals(configured.Model, AgentCatalogue.ConfiguredModelPlaceholder, StringComparison.OrdinalIgnoreCase))
         {
-            return;
+            // The resolved default names the provider its settings entry pins, and the host routes the request by it, so the chip
+            // follows that provider instead of whichever connected provider happens to list the model first.
+            var provider = configured.ProviderId is { Length: > 0 } pinned && catalog.Find(pinned) is not null
+                ? pinned
+                : Picker.ResolveProviderFor(configured.Model) ?? Picker.ProviderId;
+            Picker.SwitchModel(configured.Model, provider);
         }
 
-        // The resolved default names the provider its settings entry pins, and the host routes the request by it, so the chip
-        // follows that provider instead of whichever connected provider happens to list the model first.
-        var provider = configured.ProviderId is { Length: > 0 } pinned && catalog.Find(pinned) is not null
-            ? pinned
-            : Picker.ResolveProviderFor(configured.Model) ?? Picker.ProviderId;
-        Picker.SwitchModel(configured.Model, provider);
+        // The kind's configured reasoning step moves with its model, clamped to what the model accepts.
+        Effort = configured.Thinking;
     }
 
     /// <summary>
@@ -1132,5 +1313,5 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         }
     }
 
-    private void Apply() => apply(CurrentDefinition());
+    private void Apply() => apply(CurrentDefinition(), SelectedModel);
 }

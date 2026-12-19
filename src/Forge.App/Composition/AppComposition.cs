@@ -331,12 +331,6 @@ internal sealed class AppComposition : IAsyncDisposable
     /// <summary>Where a session may commit and over which paths: the one answer the step committer, the gate and the git tools read.</summary>
     public ISessionCommitScopeSource CommitScopes { get; private set; } = null!;
 
-    /// <summary>
-    /// The handover sequence (lifecycle 6.2) over the real store, git, step committer, provider and review store; set by
-    /// <see cref="Create"/>. Settable so the handover can run against substitutes.
-    /// </summary>
-    internal HandoverFlow Handover { get; set; } = null!;
-
     /// <summary>The parallel fork (lifecycle 6.5) over the real store, git, step committer and provider; set by <see cref="Create"/>.</summary>
     internal ForkFlow Fork { get; set; } = null!;
 
@@ -743,6 +737,25 @@ internal sealed class AppComposition : IAsyncDisposable
         // "may take images", the same rule the composer applies to a user attachment.
         runtimeServices.ModelInputs = model =>
             providers.Catalog.MetadataFor(model.Model, model.ProviderId).Capabilities?.Inputs;
+        runtimeServices.NativeCompaction = model =>
+            providers.Catalog.MetadataFor(model.Model, model.ProviderId).NativeCompaction == true;
+        runtimeServices.WireCarriesMedia = (model, mediaType) =>
+        {
+            var provider = providers.Catalog.Find(model.ProviderId) ?? providers.Catalog.Default;
+            if (provider is null || provider.Protocol == ProviderProtocol.Acp)
+            {
+                return true;
+            }
+
+            if (string.Equals(provider.Definition.PresetId, ProviderPresets.XAiId, StringComparison.OrdinalIgnoreCase)
+                && ProviderAttachments.KindOf(mediaType) == ModelInputs.Image)
+            {
+                // xAI rejects images outside png/jpeg/webp with invalid_image, which would fail every later turn too.
+                return mediaType.ToLowerInvariant() is "image/png" or "image/jpeg" or "image/webp";
+            }
+
+            return ProviderAttachments.CanCarry(provider.Protocol, mediaType);
+        };
         runtimeServices.SendToolImages = () => preferences.Current.ChatToolImagesToModel;
         // The hidden compaction agent's model is an explicit agents.compaction entry; absent or unavailable uses the session
         // model. Resolved on each compaction so a saved entry applies without rebuilding the host.
@@ -904,28 +917,16 @@ internal sealed class AppComposition : IAsyncDisposable
         composition.CommitScopes = commitScopes;
         composition.Gh = gh;
         var reviews = workspace?.Reviews;
-        composition.Handover = new HandoverFlow(
-            sessions,
-            sessions,
-            new HandoverGit(git, stepCommitter),
-            (history, tree, ct) => composition.SummarizeHandoverAsync(history, tree, ct),
-            reviews is null
-                ? null
-                : async (directory, from, to, ct) => await reviews.CopySessionAsync(directory, from, to, ct).ConfigureAwait(false),
-            (directory, from, to, ct) =>
-                SessionCommitScopeSource.CarryBaselineAsync(commitScopes, turnCheckpoints, git, directory, from, to, ct));
-        composition.Fork = new ForkFlow(sessions, new ForkGit(git, stepCommitter, worktrees));
+        composition.Fork = new ForkFlow(sessions, new ForkGit(git, worktrees));
         composition.Merge = new MergeFlow(new MergeGit(git));
         var purgeReviews = reviews ?? new ReviewStore(paths.ReviewsDirectory);
         composition.purgeReviews = purgeReviews;
         composition.modelCatalogRefresh = modelCatalogRefresh;
-        var purgeComposer = new SessionComposerStore(uiState);
         composition.PurgeCleanup = new PurgeCleanup(
             new PurgeCleanupJournal(Path.Combine(paths.UserDataDirectory, "purge-pending.txt")),
             (record, ct) => PurgeSessionFilesAsync(
                 artifacts,
                 purgeReviews,
-                purgeComposer,
                 (target, token) => composition.Trash.MoveToTrashAsync(target, token),
                 record,
                 ct),
@@ -1012,7 +1013,6 @@ internal sealed class AppComposition : IAsyncDisposable
     internal static async Task PurgeSessionFilesAsync(
         IArtifactStore artifacts,
         ReviewStore reviews,
-        SessionComposerStore composer,
         Func<string, CancellationToken, Task> moveToTrash,
         PurgeCleanupRecord record,
         CancellationToken ct)
@@ -1034,16 +1034,6 @@ internal sealed class AppComposition : IAsyncDisposable
         try
         {
             await reviews.DeleteSessionAsync(sessionId, ct).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            (failures ??= []).Add(exception);
-        }
-
-        ct.ThrowIfCancellationRequested();
-        try
-        {
-            await composer.DeleteAsync(sessionId, ct).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -1146,25 +1136,6 @@ internal sealed class AppComposition : IAsyncDisposable
         }
     }
 
-    /// <summary>
-    /// The handover summary over the provider configured right now (a reload in settings applies to the next handover), with
-    /// that provider's default model. No provider configured is a summary failure the dialog reports.
-    /// </summary>
-    private Task<string> SummarizeHandoverAsync(IReadOnlyList<ChatMessage> history, string? tree, CancellationToken ct)
-    {
-        if (Providers.Catalog.Default is not { } provider)
-        {
-            throw new HandoverSummaryException(Providers.StatusText.Resolve());
-        }
-
-        return HandoverSummary.GenerateAsync(
-            provider.CreateProvider(httpClient),
-            provider.Definition.DefaultModelSettings,
-            history,
-            tree,
-            ct,
-            PromptTemplates.Resolve(workspace: null).FindSlot(PromptSlotIds.HandoverSummary));
-    }
     /// <summary>
     /// Shuts the graph down in reverse construction order. The host client kills and waits for the child process tree
     /// here, and the shell never held a writable approval connection that could outlive it.

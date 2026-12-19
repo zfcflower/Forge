@@ -264,41 +264,27 @@ internal sealed partial class MainWindowViewModel
     {
         var catalog = composition.Catalog;
         var archived = new List<SessionInfo>();
-        while (true)
+        IReadOnlyList<SessionInfo> live;
+        try
         {
-            SessionInfo? next;
+            live = await BackgroundRead.RunAsync(
+                    token => catalog.QueryAsync(new SessionQuery { Status = SessionStatus.Active }, CancellationToken.None),
+                    CancellationToken.None)
+                .ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return (archived, exception.Message);
+        }
+
+        foreach (var next in live.Where(session => RemovalFlow.SameDirectory(RemovalFlow.DirectoryOf(session), directory)).ToArray())
+        {
             try
             {
-                IReadOnlyList<SessionInfo> live = await BackgroundRead.RunAsync(
-                        token => catalog.QueryAsync(new SessionQuery { Status = SessionStatus.Active }, token),
+                await BackgroundRead.RunAsync(
+                        token => catalog.SetStatusAsync(next.Id, SessionStatus.Archived, token),
                         CancellationToken.None)
                     .ConfigureAwait(true);
-                next = live.FirstOrDefault(session => RemovalFlow.SameDirectory(RemovalFlow.DirectoryOf(session), directory));
-            }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
-            {
-                return (archived, exception.Message);
-            }
-
-            if (next is null)
-            {
-                return (archived, null);
-            }
-
-            try
-            {
-                // A root is archived through the handover, so its successor is promoted in the same transaction; an agent
-                // session (one whose root is already archived) is archived on its own.
-                if (next.ParentSessionId is null)
-                {
-                    await BackgroundRead.RunAsync(token => catalog.ArchiveAndPromoteAsync(next.Id, null, token), CancellationToken.None)
-                        .ConfigureAwait(true);
-                }
-                else
-                {
-                    await BackgroundRead.RunAsync(token => catalog.SetStatusAsync(next.Id, SessionStatus.Archived, token), CancellationToken.None)
-                        .ConfigureAwait(true);
-                }
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
@@ -308,8 +294,9 @@ internal sealed partial class MainWindowViewModel
             archived.Add(next);
             OnSessionArchived(next.Id);
         }
-    }
 
+        return (archived, null);
+    }
     /// <summary>
     /// "Restore session…" (7.4) of a history session, archived or removed: a missing directory is rebuilt first (a worktree
     /// from its branch, a scratch folder empty), then the session goes back through <see cref="ISessionCatalog.ActivateAsync"/>:
@@ -339,8 +326,6 @@ internal sealed partial class MainWindowViewModel
             return;
         }
 
-        // The parent a promoted agent session leaves behind: its tab (a read-only history tab) closes with the promotion.
-        var previousParentId = current.ParentSessionId;
 
         var directory = RemovalFlow.DirectoryOf(current);
         var (rebuilt, rebuildError) = await RebuildHeldAsync(current, project, directory).ConfigureAwait(true);
@@ -376,30 +361,7 @@ internal sealed partial class MainWindowViewModel
         var after = await BackgroundRead.RunAsync(token => store.GetSessionAsync(current.Id, token), CancellationToken.None).ConfigureAwait(true);
         if (after is { Status: SessionStatus.Active })
         {
-            if (after.ParentSessionId is null && previousParentId is { Length: > 0 } demoted)
-            {
-                // The restore promoted an agent session: the root it hung under is an agent of it now, so the branch's
-                // tabs take the roles the store holds.
-                await HandOverBranchAsync(demoted, after.Id, keepDemotedTab: false, activateId: after.Id, promotedChangedRole: true, ct)
-                    .ConfigureAwait(true);
-            }
-            else
-            {
-                if (after.ParentSessionId is { } holderId)
-                {
-                    // It rejoined the branch as an agent session of the active root: the agent family the store moved with
-                    // it follows to that root, in place, and its own tab takes the role its row holds now.
-                    await RehomeAgentTabsAsync(holderId, ct).ConfigureAwait(true);
-                    if (previousParentId is null)
-                    {
-                        // It was a root and is an agent session now: the same cache cost a demotion pays.
-                        NotifyRoleChanged(after.Id, after.Title, becameRoot: false);
-                    }
-                }
-
-                await OpenSessionByIdAsync(after.Id, CancellationToken.None).ConfigureAwait(true);
-            }
-
+            await OpenSessionByIdAsync(after.Id, CancellationToken.None).ConfigureAwait(true);
             if (rebuilt && project.Kind == ProjectKind.Repository)
             {
                 await NotifyOrReportAsync(title, RemovalStrings.LifecycleRestoreRebuiltWorktree(directory)).ConfigureAwait(true);

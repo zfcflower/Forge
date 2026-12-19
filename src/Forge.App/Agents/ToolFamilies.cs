@@ -86,6 +86,8 @@ internal static class ToolFamilies
         ["set_title"] = StepFamily.Session,
         ["skill"] = StepFamily.Session,
         [SessionReplies.ToolName] = StepFamily.Session,
+        [WaitTool.Name] = StepFamily.Session,
+        [CancelTool.Name] = StepFamily.Session,
 
         // Delegation and the tools a parent answers with.
         ["spawn_agent"] = StepFamily.Agents,

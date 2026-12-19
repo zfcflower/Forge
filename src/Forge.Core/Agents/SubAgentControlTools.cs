@@ -23,13 +23,13 @@ public sealed class SubAgentControlTool : ITool
     public const string StopAction = "stop";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"action":{"type":"string","enum":["steer","follow_up","stop"],"description":"steer: redirect a running sub-agent at its next tool-batch boundary; follow_up: queue an instruction after its current task; stop: end it and return its partial output."},"agentId":{"type":"string","description":"Sub-agent id from spawn_agent."},"instruction":{"type":"string","description":"Required for steer and follow_up: the redirect or follow-up instruction."},"reason":{"type":"string","description":"Optional for stop: stop reason included with partial output."}},"required":["action","agentId"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"action":{"type":"string","enum":["steer","follow_up","stop"],"description":"steer: redirect a running sub-agent at its next tool-batch boundary; follow_up: queue an instruction after its current task; stop: end it and return its partial output."},"agentId":{"type":"string","description":"Sub-agent id from spawn_agent, or its sessionID from the background-result report."},"instruction":{"type":"string","description":"Required for steer and follow_up: the redirect or follow-up instruction."},"reason":{"type":"string","description":"Optional for stop: stop reason included with partial output."}},"required":["action","agentId"],"additionalProperties":false}""";
 
     private const string Description =
-        "Control a sub-agent started by `spawn_agent` using its agentId: `action: \"steer\"` redirects a running sub-agent at its next "
+        "Control a sub-agent started by `spawn_agent` using its agentId (or the sessionID from its `<background-result>` report): `action: \"steer\"` redirects a running sub-agent at its next "
         + "tool-batch boundary (skips remaining calls in the current batch), or appends to a queued sub-agent's task; `\"follow_up\"` "
         + "queues an instruction to run after its current task while keeping its context; `\"stop\"` ends a running or queued sub-agent "
-        + "without affecting caller or siblings and returns its partial output later as a session-reply. Requires `instruction` for "
+        + "without affecting caller or siblings and returns its partial output later as a `<background-result kind=\"subagent\">` message. Requires `instruction` for "
         + "steer/follow_up; optional `reason` for stop.";
 
     private readonly ISubAgentControl control;

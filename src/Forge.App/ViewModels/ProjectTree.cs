@@ -22,10 +22,7 @@ internal enum TreeNodeKind
     History,
     Session,
     MainAgent,
-    SubAgent,
-
-    /// <summary>A user-driven child session of a root session (an agent session): a session row, not a sub-agent row.</summary>
-    AgentSession,
+    SubAgent
 }
 
 /// <summary>
@@ -403,7 +400,7 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     public bool ShowsRunningDot { get; private set; }
 
     /// <summary>True for the rows that draw a run mark - session rows and agent rows; the grouping rows over them do not.</summary>
-    private bool ShowsRunMark => IsAgent || Kind is TreeNodeKind.Session or TreeNodeKind.AgentSession;
+    private bool ShowsRunMark => IsAgent || Kind is TreeNodeKind.Session;
 
     /// <summary>
     /// Re-reads <see cref="ShowsRunningDot"/> from this row and its whole subtree (bottom-up), and answers whether anything here
@@ -714,9 +711,7 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     {
         (OpenCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
         (NewSessionCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
-        (NewAgentSessionCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
         (ArchiveCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
-        (PromoteCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
         (RenameCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
         (RevealCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
         (RemoveCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
@@ -1027,16 +1022,13 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     public Func<string, string, CancellationToken, Task>? OpenSubAgent { get; set; }
 
     /// <summary>"New agent session" of a worktree row: opens a draft agent tab under the row's active root session.</summary>
-    public Func<SessionInfo, AgentDefinition, CancellationToken, Task>? NewAgentSession { get; set; }
 
     /// <summary>
     /// The agent kinds a workspace offers, with <c>settings.json</c>'s model per kind: the rows of the "new agent session"
     /// submenu. Set by the shell; without it the submenu is empty and the entry stays closed.
     /// </summary>
-    public Func<string, IReadOnlyList<AgentDefinition>>? AgentKinds { get; set; }
 
     /// <summary>Opens (or brings forward) the tab of an agent-session row by its child session id.</summary>
-    public Func<string, CancellationToken, Task>? OpenAgentSession { get; set; }
 
     /// <summary>Whether a session has a reply the user has not looked at; read when a row is applied (UI thread).</summary>
     public Func<string, bool>? IsSessionUnread { get; set; }
@@ -1057,7 +1049,6 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     /// Called when an archive or a promotion handed a workspace to <c>promoted</c> (the second argument) and the archived
     /// root is the first: the shell re-homes the agent-session tabs the store moved under the new root.
     /// </summary>
-    public Action<string, SessionInfo>? SessionPromoted { get; set; }
     public Func<string, Task<bool>>? ArchiveGuard { get; set; }
 
     /// <summary>Runs the parallel fork dialog (6.5) for a source workspace with the given default context; set by the shell.</summary>
@@ -1086,6 +1077,9 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
     /// <summary>In-memory merge-conflict flag by directory, refreshed before every tree rebuild.</summary>
     public Func<string, bool>? IsWorkspaceConflicted { get; set; }
+
+    /// <summary>True when any live tab of the directory is busy or handing over (several main sessions may share one worktree).</summary>
+    public Func<string, bool>? IsWorkspaceBusy { get; set; }
 
     /// <summary>True when the session is busy or handing over (its open tab's flags); in memory only.</summary>
     public Func<string, bool>? IsSessionBusy { get; set; }
@@ -1225,15 +1219,13 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         var running = RunningSessionIds();
         foreach (var node in Enumerate(Sections).ToArray())
         {
-            if (node.Kind is not (TreeNodeKind.Session or TreeNodeKind.AgentSession) || node.SessionId.Length == 0)
+            if (node.Kind is not (TreeNodeKind.Session) || node.SessionId.Length == 0)
             {
                 continue;
             }
 
             var snapshot = provider(node.SessionId);
-            var rows = node.Kind == TreeNodeKind.AgentSession
-                ? PlanAgentSessionChildren(storedChildren, node.SessionId, running, snapshot)
-                : snapshot.Count > 0
+            var rows = snapshot.Count > 0
                     ? PlanSessionAgents(snapshot, node.SessionId)
                     : PlanStoredAgents(storedChildren, node.SessionId, node.SessionId, running);
 
@@ -1250,7 +1242,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         var changed = false;
         foreach (var node in Enumerate(Sections))
         {
-            if (node.Kind is TreeNodeKind.Session or TreeNodeKind.AgentSession
+            if (node.Kind is TreeNodeKind.Session
                 && string.Equals(node.SessionId, sessionId, StringComparison.Ordinal)
                 && node.IsRunning != isRunning)
             {
@@ -1275,7 +1267,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     {
         foreach (var node in Enumerate(Sections))
         {
-            if (node.Kind is TreeNodeKind.Session or TreeNodeKind.AgentSession
+            if (node.Kind is TreeNodeKind.Session
                 && string.Equals(node.SessionId, sessionId, StringComparison.Ordinal))
             {
                 node.HasQuestion = isAsking;
@@ -1292,7 +1284,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     {
         foreach (var node in Enumerate(Sections))
         {
-            if (node.Kind is TreeNodeKind.Session or TreeNodeKind.AgentSession
+            if (node.Kind is TreeNodeKind.Session
                 && string.Equals(node.SessionId, sessionId, StringComparison.Ordinal))
             {
                 node.IsUnread = unread;
@@ -1308,7 +1300,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     {
         foreach (var node in Enumerate(Sections))
         {
-            if (node.Kind is TreeNodeKind.Session or TreeNodeKind.AgentSession
+            if (node.Kind is TreeNodeKind.Session
                 && string.Equals(node.SessionId, sessionId, StringComparison.Ordinal))
             {
                 node.Title = title;
@@ -1331,7 +1323,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         var key = default(string);
         foreach (var node in Enumerate(Sections))
         {
-            if (node.Kind is TreeNodeKind.Session or TreeNodeKind.AgentSession)
+            if (node.Kind is TreeNodeKind.Session)
             {
                 node.IsActiveSession = string.Equals(node.SessionId, activeSessionId, StringComparison.Ordinal);
                 node.RefreshGlyph();
@@ -1378,38 +1370,8 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         }
     }
 
-    /// <summary>
-    /// Archives a root session: it leaves the worktree list and shows up under "历史". The workspace is handed to the root's
-    /// newest agent session in the same write, which becomes the new root (and is named in the status line, so a promotion
-    /// the user did not ask for by name is not silent).
-    /// </summary>
+    /// <summary>Archives one session: it leaves the active rows and shows up under history.</summary>
     public async Task ArchiveRootAsync(string sessionId, CancellationToken ct)
-    {
-        if (ArchiveGuard is { } guard && !await guard(sessionId).ConfigureAwait(true))
-        {
-            return;
-        }
-
-        var promoted = await BackgroundRead.RunAsync(token => catalog.ArchiveAndPromoteAsync(sessionId, null, token), ct)
-            .ConfigureAwait(true);
-        if (promoted is null)
-        {
-            SessionArchived?.Invoke(sessionId);
-        }
-        else
-        {
-            SessionPromoted?.Invoke(sessionId, promoted);
-        }
-
-        SetStatus(promoted is null ? default : LocText.Literal(ProjectStrings.ProjectPromotedToMain(promoted.Title)));
-        await RefreshAsync(ct, reuseStaleGitReads: true).ConfigureAwait(true);
-    }
-
-    /// <summary>
-    /// Archives one agent session: only that row becomes read-only and moves into the branch's history; its root and its
-    /// siblings are untouched.
-    /// </summary>
-    public async Task ArchiveAgentSessionAsync(string sessionId, CancellationToken ct)
     {
         if (ArchiveGuard is { } guard && !await guard(sessionId).ConfigureAwait(true))
         {
@@ -1421,32 +1383,6 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         SessionArchived?.Invoke(sessionId);
         await RefreshAsync(ct, reuseStaleGitReads: true).ConfigureAwait(true);
     }
-
-    /// <summary>
-    /// "Promote to main session…" of an agent-session row: the workspace's root is archived and demoted to an archived agent
-    /// session of this one, which becomes the root (one transaction, forge-core <c>ArchiveAndPromoteAsync</c>).
-    /// </summary>
-    public async Task PromoteAsync(string rootSessionId, string agentSessionId, CancellationToken ct)
-    {
-        if (ArchiveGuard is { } guard && !await guard(rootSessionId).ConfigureAwait(true))
-        {
-            return;
-        }
-
-        var promoted = await BackgroundRead.RunAsync(token => catalog.ArchiveAndPromoteAsync(rootSessionId, agentSessionId, token), ct)
-            .ConfigureAwait(true);
-        if (promoted is null)
-        {
-            SessionArchived?.Invoke(rootSessionId);
-        }
-        else
-        {
-            SessionPromoted?.Invoke(rootSessionId, promoted);
-        }
-
-        await RefreshAsync(ct, reuseStaleGitReads: true).ConfigureAwait(true);
-    }
-
     public async Task RenameAsync(string sessionId, string title, CancellationToken ct)
     {
         await BackgroundRead.RunAsync(token => catalog.RenameAsync(sessionId, title, token), ct).ConfigureAwait(true);
@@ -1472,15 +1408,9 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             // The root HEADs and the menus' workspace reads are independent: they run side by side, not one after the other.
             var headsRead = ReadProjectHeadsAsync(all, reuseStaleGitReads, ct);
             var gitRead = ReadMenuGitStateAsync(all, roots, reuseStaleGitReads, ct);
-            // The "new agent session" submenus read the prompt-template files: on the pool, with the other reads, so that
-            // building a row's menu (below, on this thread) never touches the disk.
-            var kindsRead = scope == TreeScope.General
-                ? Task.FromResult(EmptyAgentKinds)
-                : BackgroundRead.RunAsync(_ => Task.FromResult(ReadAgentKinds(roots)), ct);
-            await Task.WhenAll(headsRead, gitRead, kindsRead).ConfigureAwait(true);
+            await Task.WhenAll(headsRead, gitRead).ConfigureAwait(true);
             var heads = await headsRead.ConfigureAwait(true);
             var git = await gitRead.ConfigureAwait(true);
-            agentKinds = await kindsRead.ConfigureAwait(true);
             plainProjects = scope == TreeScope.General ? EmptyRemoteless : PlainProjectsOf(all, heads.Heads);
             remotelessProjects = scope == TreeScope.General
                 ? EmptyRemoteless
@@ -1978,37 +1908,32 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             .FirstOrDefault();
 
     private static SessionInfo? ActiveRootOf(IEnumerable<SessionInfo> sessions) =>
-        sessions.FirstOrDefault(static s => s.ParentSessionId is null && s.Status == SessionStatus.Active);
+        sessions
+            .Where(static s => s.ParentSessionId is null && s.Status == SessionStatus.Active)
+            .OrderByDescending(static s => s.LastActiveAt)
+            .FirstOrDefault();
 
     /// <summary>
     /// One session row plus the agent sessions that run beside it: an agent session shares its root's workspace and branch, so
     /// it stands at the same level (its own row), not under the root's. Only the live ones are here; the archived and removed
     /// sessions of the branch are what <see cref="PlanHistory"/> lists.
     /// </summary>
+    private static List<TreeNodePlan> SessionChildren(
+        string sessionId,
+        ILookup<string, SessionInfo> storedChildren,
+        HashSet<string> running,
+        IReadOnlyDictionary<string, IReadOnlyList<AgentNodeSnapshot>> agents) =>
+        agents.TryGetValue(sessionId, out var snapshot) && snapshot.Count > 0
+            ? PlanSessionAgents(snapshot, sessionId)
+            : PlanStoredAgents(storedChildren, sessionId, sessionId, running);
+
     private static List<TreeNodePlan> SessionRows(
         SessionInfo session,
         ILookup<string, SessionInfo> storedChildren,
         HashSet<string> running,
         IReadOnlyDictionary<string, IReadOnlyList<AgentNodeSnapshot>> agents,
-        ProjectInfo? project)
-    {
-        var rows = new List<TreeNodePlan>(2) { PlanSession(session, storedChildren, running, agents, project) };
-        foreach (var plan in PlanAgentSessions(storedChildren, session.Id, running, agents, project))
-        {
-            if (plan.Session?.Status == SessionStatus.Active)
-            {
-                rows.Add(plan);
-            }
-        }
-
-        return rows;
-    }
-
-    /// <summary>
-    /// The branch's "history" group, or no row at all when it has nothing to list. Its rows are the archived / removed root
-    /// sessions of the branch and the archived / removed agent sessions of it: an archived root stands beside its whole agent
-    /// family, an active root contributes only the agent sessions that left Active themselves.
-    /// </summary>
+        ProjectInfo? project) =>
+        [PlanSession(session, storedChildren, running, agents, project)];
     private static List<TreeNodePlan> PlanHistory(
         ProjectInfo project,
         string worktreePath,
@@ -2018,31 +1943,20 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         IReadOnlyDictionary<string, IReadOnlyList<AgentNodeSnapshot>> agents)
     {
         var rows = new List<TreeNodePlan>();
-        foreach (var session in sessions.OrderBy(static s => s.Status == SessionStatus.Deleted ? 1 : 0))
+        foreach (var session in sessions
+                     .Where(static s => s.ParentSessionId is null && s.Status != SessionStatus.Active)
+                     .OrderBy(static s => s.Status == SessionStatus.Deleted ? 1 : 0))
         {
-            if (session.Status != SessionStatus.Active)
-            {
-                rows.Add(PlanSession(session, storedChildren, running, agents, project));
-                rows.AddRange(PlanAgentSessions(storedChildren, session.Id, running, agents, project));
-                continue;
-            }
-
-            foreach (var plan in PlanAgentSessions(storedChildren, session.Id, running, agents, project))
-            {
-                if (plan.Session?.Status != SessionStatus.Active)
-                {
-                    rows.Add(plan);
-                }
-            }
+            rows.Add(PlanSession(session, storedChildren, running, agents, project));
         }
 
         return rows.Count == 0
-            ? [] :
-            [
+            ? []
+            : [
                 new TreeNodePlan(
                     TreeNodeKind.History,
                     "history:" + project.Id + "|" + worktreePath,
-                    string.Empty, // the row formats its label from HistoryCount in the current language
+                    string.Empty,
                     string.Empty,
                     false,
                     project,
@@ -2056,8 +1970,6 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                 },
             ];
     }
-
-    /// <param name="project">The session's project: the source of its fork entry (a repository) and of its removal entries.</param>
     private static TreeNodePlan PlanSession(
         SessionInfo session,
         ILookup<string, SessionInfo> storedChildren,
@@ -2091,82 +2003,6 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             : Directory.Exists(session.WorktreePath ?? session.WorkspacePath) ? TreeRowMark.Removed : TreeRowMark.DirectoryRecycled;
 
     /// <summary>Whether a stored child session is one the user opened under its root (an agent session) rather than a model spawn.</summary>
-    internal static bool IsAgentSession(SessionInfo session) =>
-        AgentSessionKinds.IsUserDriven(session.ChildDriver);
-
-    /// <summary>
-    /// The rows under a session: the agents the model spawned (the live roster when the session is loaded, the store's parent
-    /// links when it is not). The agent sessions the user opened under it are not here: they stand beside it, see
-    /// <see cref="SessionRows"/>.
-    /// </summary>
-    private static List<TreeNodePlan> SessionChildren(
-        string sessionId,
-        ILookup<string, SessionInfo> storedChildren,
-        HashSet<string> running,
-        IReadOnlyDictionary<string, IReadOnlyList<AgentNodeSnapshot>> agents) =>
-        agents.TryGetValue(sessionId, out var snapshot) && snapshot.Count > 0
-            ? PlanSessionAgents(snapshot, sessionId)
-            : PlanStoredAgents(storedChildren, sessionId, sessionId, running);
-
-    /// <summary>
-    /// The agent rows under an agent session: its own live roster when its tab is open, the store's parent links when it is
-    /// not - the same rule as a root session's children.
-    /// </summary>
-    internal static List<TreeNodePlan> PlanAgentSessionChildren(
-        ILookup<string, SessionInfo> storedChildren,
-        string agentSessionId,
-        HashSet<string> running,
-        IReadOnlyList<AgentNodeSnapshot> snapshot) =>
-        snapshot.Count > 0
-            ? PlanSessionAgents(snapshot, agentSessionId)
-            : PlanStoredAgents(storedChildren, agentSessionId, agentSessionId, running);
-
-    /// <summary>
-    /// The agent-session rows of a root session: the user-driven child sessions of it, drawn as sessions (a comment-mention icon
-    /// and the child's own name) instead of as sub-agent rows. The plan keeps the child's parent link, which is what its
-    /// "promote to main session" entry needs.
-    /// </summary>
-    private static List<TreeNodePlan> PlanAgentSessions(
-        ILookup<string, SessionInfo> children,
-        string parentSessionId,
-        HashSet<string> running,
-        IReadOnlyDictionary<string, IReadOnlyList<AgentNodeSnapshot>> agents,
-        ProjectInfo? project)
-    {
-        var plans = new List<TreeNodePlan>();
-        foreach (var child in children[parentSessionId])
-        {
-            if (!IsAgentSession(child))
-            {
-                continue;
-            }
-
-            plans.Add(new TreeNodePlan(
-                TreeNodeKind.AgentSession,
-                "agent-session:" + child.Id,
-                child.Title,
-                string.Empty,
-                running.Contains(child.Id),
-                project,
-                child,
-                child.WorktreePath ?? child.WorkspacePath,
-                child.Branch,
-                false,
-                PlanAgentSessionChildren(
-                    children,
-                    child.Id,
-                    running,
-                    agents.TryGetValue(child.Id, out var snapshot) ? snapshot : []))
-            {
-                IsArchived = child.Status == SessionStatus.Archived,
-                RowMark = RemovedMark(child),
-                AgentSessionId = parentSessionId,
-            });
-        }
-
-        return plans;
-    }
-
     /// <summary>
     /// The rows under a session that is not loaded in this run: its sub-agent sessions come straight from the store, by the
     /// parent link, so a restarted window still shows the agent rows (and the chevron that expands them). The run state lives
@@ -2182,12 +2018,6 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         var plans = new List<TreeNodePlan>();
         foreach (var child in children[parentSessionId])
         {
-            if (IsAgentSession(child))
-            {
-                // A session the user opened under this one is a session row of its own, planned by PlanAgentSessions.
-                continue;
-            }
-
             // A stored child's live id died with the process that issued it and can never be resumed, so the kind alone names
             // it - the same word its tab shows (SubAgentViewModel.DisplayName). A name its own model wrote is the exception:
             // the store kept it with its source, and it outlives the id that prompted it.
@@ -2395,7 +2225,6 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         TreeNodeKind.Worktree when plan.IsMainCheckout => TreeIcons.MainCheckout,
         TreeNodeKind.Worktree => TreeIcons.Worktree,
         TreeNodeKind.History => TreeIcons.History,
-        TreeNodeKind.AgentSession => TreeIcons.CommentMention,
         // A model-spawned sub-agent never delegates, so its row wears the lock; the agent session's own main agent
         // still delegates and keeps the conversation-and-return glyph.
         TreeNodeKind.MainAgent => TreeIcons.ChatArrowBackDown,
@@ -2411,7 +2240,6 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     private static Geometry? ActiveIconOf(TreeNodePlan plan) => plan.Kind switch
     {
         TreeNodeKind.Session => TreeIcons.BubbleFilled,
-        TreeNodeKind.AgentSession => TreeIcons.CommentMentionFilled,
         TreeNodeKind.MainAgent => TreeIcons.ChatArrowBackDownFilled,
         TreeNodeKind.SubAgent => TreeIcons.ChatLockFilled,
         _ => null,
@@ -2428,15 +2256,14 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         node.RowMark = plan.RowMark;
         node.StatusText = plan.StatusText;
         // Replaced with every rebuild: a reused row must not keep the command of a plan that had an active root session.
-        node.SetNewAgentSessionCommand(null);
         // A session row (a root's or an agent session's) carries the mark while it has a reply the user has not seen: an
         // ended agent-session turn and a receipt another session delivered to a root raise the same one.
-        node.IsUnread = plan.Kind is TreeNodeKind.AgentSession or TreeNodeKind.Session
+        node.IsUnread = plan.Kind is TreeNodeKind.Session
                         && IsSessionUnread?.Invoke(plan.Session?.Id ?? string.Empty) == true;
         // The question icon is the same kind of state: the shell's approval queue holds it, the row only draws it.
-        node.HasQuestion = plan.Kind is TreeNodeKind.AgentSession or TreeNodeKind.Session
+        node.HasQuestion = plan.Kind is TreeNodeKind.Session
                            && IsSessionQuestion?.Invoke(plan.Session?.Id ?? string.Empty) == true;
-        node.IsActiveSession = plan.Kind is TreeNodeKind.Session or TreeNodeKind.AgentSession
+        node.IsActiveSession = plan.Kind is TreeNodeKind.Session
             && string.Equals(node.SessionId, activeSessionId, StringComparison.Ordinal);
         node.IsActiveAgent = node.IsAgent && string.Equals(plan.AgentId, activeAgentId, StringComparison.Ordinal);
         node.SetGlyphs(IconOf(plan), ActiveIconOf(plan));
@@ -2486,7 +2313,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                 node.SetCommands(
                     open: null,
                     newSession: new AsyncRelayCommand(
-                        ct => CreateSessionInWorktreeAsync(project, plan.WorktreePath, plan.Branch, plan.ActiveSession, ct),
+                        ct => CreateSessionInWorktreeAsync(project, plan.WorktreePath, plan.Branch, ct),
                         () => !busy && !directoryMissing && !stale && !Blocked(plan.WorktreePath),
                         OnFailed),
                     archive: null,
@@ -2515,38 +2342,6 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                         ? new AsyncRelayCommand(
                             ct => RemoveSession?.Invoke(session, owner, ct) ?? Task.CompletedTask,
                             () => RemoveSession is not null && !Blocked(DirectoryOf(session)),
-                            OnFailed)
-                        : null);
-                break;
-            case TreeNodeKind.AgentSession when plan.Session is { } child:
-                // A session row of its own, standing beside its root: the click opens (or brings forward) its tab in the main
-                // group. The active one can be archived (it joins the branch's history) or promoted to the workspace's root; a
-                // history row is read-only and can be removed like any other removed session.
-                var agentDirectory = DirectoryOf(child);
-                var parentRoot = child.ParentSessionId;
-                node.SetCommands(
-                    open: new AsyncRelayCommand(ct => OpenAgentSession?.Invoke(child.Id, ct) ?? Task.CompletedTask, () => true, OnFailed),
-                    newSession: null,
-                    archive: child.Status == SessionStatus.Active
-                        ? new AsyncRelayCommand(ct => ArchiveAgentSessionAsync(child.Id, ct), () => !Blocked(agentDirectory), OnFailed)
-                        : null,
-                    rename: child.Status == SessionStatus.Deleted
-                        ? null
-                        : new AsyncRelayCommand(ct => RenameSessionAsync(child, ct), () => !Blocked(agentDirectory), OnFailed),
-                    reveal: null,
-                    remove: child.Status != SessionStatus.Active && plan.Project is { } agentOwner
-                        ? new AsyncRelayCommand(
-                            ct => RemoveSession?.Invoke(child, agentOwner, ct) ?? Task.CompletedTask,
-                            () => RemoveSession is not null && !Blocked(agentDirectory),
-                            OnFailed)
-                        : null);
-                node.SetPromoteCommand(
-                    child.Status == SessionStatus.Active && parentRoot is { Length: > 0 } rootId
-                        ? new AsyncRelayCommand(
-                            ct => PromoteAsync(rootId, child.Id, ct),
-                            () => !Blocked(agentDirectory)
-                                  && IsSessionBusy?.Invoke(child.Id) != true
-                                  && IsSessionBusy?.Invoke(rootId) != true,
                             OnFailed)
                         : null);
                 break;
@@ -2589,12 +2384,11 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         }
 
         var target = new WorkspaceTarget(project, plan.WorktreePath, plan.Branch, plan.ForkOfBranch);
-        var activeId = plan.ActiveSession?.Id;
         return new AsyncRelayCommand(
             ct => RemoveWorkspace?.Invoke(target, ct) ?? Task.CompletedTask,
             () => RemoveWorkspace is not null
                   && !Blocked(target.Directory)
-                  && (activeId is null || IsSessionBusy?.Invoke(activeId) != true),
+                  && IsWorkspaceBusy?.Invoke(target.Directory) != true,
             OnFailed);
     }
 
@@ -2602,7 +2396,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     private void ApplyRecoveryCommands(TreeNodeViewModel node, TreeNodePlan plan)
     {
         ICommand? restore = null;
-        if (plan.Kind is TreeNodeKind.Session or TreeNodeKind.AgentSession
+        if (plan.Kind is TreeNodeKind.Session
             && plan.Session is { Status: SessionStatus.Archived or SessionStatus.Deleted } session
             && plan.Project is { } owner)
         {
@@ -2657,8 +2451,9 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             if (plan.ForkOfBranch is { } sourceBranch)
             {
                 var relation = new ForkRelation(project, directory, plan.Branch, sourceBranch, plan.ForkBaseSha);
-                var activeId = plan.ActiveSession?.Id;
-                bool CanMerge() => present && !Blocked(directory) && (activeId is null || IsSessionBusy?.Invoke(activeId) != true);
+                bool CanMerge() => present
+                                   && !Blocked(directory)
+                                   && IsWorkspaceBusy?.Invoke(directory) != true;
                 mergeBack = new AsyncRelayCommand(
                     ct => MergeFork?.Invoke(relation, MergeDirection.MergeBack, ct) ?? Task.CompletedTask,
                     CanMerge,
@@ -2846,42 +2641,18 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         ProjectInfo project,
         string worktreePath,
         string? branch,
-        SessionInfo? holder,
         CancellationToken ct)
     {
-        var title = ProjectStrings.WorktreeSessionTitle();
-        var create = new SessionCreate(worktreePath, title)
+        var create = new SessionCreate(worktreePath, ProjectStrings.WorktreeSessionTitle())
         {
             ProjectId = project.Id,
             WorktreePath = worktreePath,
             Branch = branch,
         };
-
-        // A branch that already has an active session: the new root session replaces it, and the handover dialog is the one
-        // place that asks about it. No store attempt first - it would only throw and bring us back here.
-        if (holder is not null)
-        {
-            return NewRootSession?.Invoke(holder, create, ct) ?? Task.CompletedTask;
-        }
-
         return CreateAsync(
-            token => BackgroundRead.RunAsync(
-                async token2 =>
-                {
-                    try
-                    {
-                        return await catalog.CreateAsync(create, token2).ConfigureAwait(false);
-                    }
-                    catch (WorktreeOccupiedException occupied)
-                    {
-                        // The shell offers to take the workspace over with exactly this session (6.1).
-                        throw new SessionCreateOccupiedException(occupied, create);
-                    }
-                },
-                token),
+            token => BackgroundRead.RunAsync(token2 => catalog.CreateAsync(create, token2), token),
             ct);
     }
-
     /// <summary>
     /// Creates what the factory describes and opens its session: a workspace whose switch was turned off answers null, so
     /// nothing opens and the tree refreshes onto the new, sessionless row. Failures land in the status line, never thrown;

@@ -1037,13 +1037,14 @@ internal sealed class ProviderCredentials
 /// stream produced anything is retried once with a fresh credential; after the first event it surfaces, because replaying a
 /// half-read turn would duplicate output.
 /// </summary>
-internal sealed class CredentialedChatProvider : IChatProvider
+internal sealed class CredentialedChatProvider : IChatProvider, INativeCompactionProvider
 {
     private readonly ProviderCredentialKind kind;
     private readonly ProviderCredentials credentials;
     private readonly string providerId;
     private readonly string defaultBaseUrl;
     private readonly Func<string, string, ProviderAuthStyle, IReadOnlyDictionary<string, string>?, IChatProvider> build;
+    private readonly bool supportsNativeCompaction;
     private IChatProvider? inner;
 
     public CredentialedChatProvider(
@@ -1051,7 +1052,8 @@ internal sealed class CredentialedChatProvider : IChatProvider
         ProviderCredentialKind kind,
         string defaultBaseUrl,
         ProviderCredentials credentials,
-        Func<string, string, ProviderAuthStyle, IReadOnlyDictionary<string, string>?, IChatProvider> build)
+        Func<string, string, ProviderAuthStyle, IReadOnlyDictionary<string, string>?, IChatProvider> build,
+        bool supportsNativeCompaction = false)
     {
         ArgumentNullException.ThrowIfNull(credentials);
         ArgumentNullException.ThrowIfNull(build);
@@ -1060,9 +1062,42 @@ internal sealed class CredentialedChatProvider : IChatProvider
         this.defaultBaseUrl = defaultBaseUrl ?? string.Empty;
         this.credentials = credentials;
         this.build = build;
+        this.supportsNativeCompaction = supportsNativeCompaction;
     }
 
     public string Id => providerId;
+
+    public bool SupportsNativeCompaction(bool trigger) => !trigger && supportsNativeCompaction;
+
+    public async Task<NativeCompactionResult> CompactNativelyAsync(ChatRequest request, bool trigger, CancellationToken ct)
+    {
+        if (!SupportsNativeCompaction(trigger))
+        {
+            throw new ProviderException($"{providerId}: native compaction is not supported.", retryable: false);
+        }
+
+        var provider = await ResolveAsync(ct).ConfigureAwait(false);
+        if (provider is not INativeCompactionProvider native)
+        {
+            throw new ProviderException($"{providerId}: native compaction is not supported.", retryable: false);
+        }
+
+        try
+        {
+            return await native.CompactNativelyAsync(request, trigger, ct).ConfigureAwait(false);
+        }
+        catch (ProviderException exception) when (IsAuthFailure(exception))
+        {
+            Invalidate();
+            var replacement = await ResolveAsync(ct).ConfigureAwait(false);
+            if (replacement is not INativeCompactionProvider retry)
+            {
+                throw new ProviderException($"{providerId}: native compaction is not supported.", retryable: false);
+            }
+
+            return await retry.CompactNativelyAsync(request, trigger, ct).ConfigureAwait(false);
+        }
+    }
 
     public IAsyncEnumerable<ChatStreamEvent> StreamAsync(ChatRequest request, CancellationToken ct) =>
         StreamCoreAsync(request, ct);

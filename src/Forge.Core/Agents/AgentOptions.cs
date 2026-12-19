@@ -27,9 +27,8 @@ public sealed record AgentOptions
     public int MaxParallelSubAgents { get; init; } = 4;
 
     /// <summary>
-    /// The structural depth cap on a session's agent tree. Only a session's own top agent delegates - the root (depth 0) and
-    /// a user-driven agent session (depth 1, <c>IsUserSession</c>); a model-spawned child never spawns (no grandchildren),
-    /// and this number is what caps a user session's own child at depth 2.
+    /// The structural depth cap on a session's agent tree. Only a main session's root agent (depth 0) delegates; a
+    /// model-spawned child never spawns (no grandchildren), and this number bounds the tree below the main session.
     /// </summary>
     public int MaxSubAgentDepth { get; init; } = 2;
 
@@ -84,6 +83,18 @@ public sealed record AgentOptions
     /// the composer applies to a user attachment.
     /// </summary>
     public Func<ModelSettings, ModelInputs?>? ModelInputs { get; init; }
+
+    /// <summary>
+    /// Whether a model's route compacts natively (provider <c>compaction.type = native</c>) instead of writing a summary.
+    /// Asked per model, so provider/model settings apply without rebuilding the host. Null means summary compaction.
+    /// </summary>
+    public Func<ModelSettings, bool>? NativeCompaction { get; init; }
+
+    /// <summary>Whether a provider's wire format can carry a media type for <paramref name="model"/>; null assumes it can.</summary>
+    public Func<ModelSettings, string, bool>? WireCarriesMedia { get; init; }
+
+    /// <summary>Creates a background-job sink for one tool batch (the calling session, its owning main session and agent id).</summary>
+    public Func<string, string, string?, IBackgroundJobSink>? BackgroundJobFactory { get; init; }
 
     /// <summary>
     /// Prompt-cache lifetime policy (<see cref="CacheHint.Ttl"/>): <c>"5m"</c>, <c>"1h"</c>, or <c>"auto"</c>/null — start at the

@@ -278,7 +278,7 @@ internal static class ComposerPopupScenarios
                     var workspace = fixtures.Workspace.DirectoryAt("composer/workspace");
                     ComposerViewModel NewComposer() => new(
                         services,
-                        _ => { },
+                        static (_, _) => { },
                         new ComposerPreferences(),
                         workspace,
                         fileSource: _ => Task.FromResult<IReadOnlyList<string>>([]),

@@ -11,7 +11,7 @@ namespace Forge.App.Tests;
 /// <summary>
 /// OpenCode's <c>compaction_jobs</c> metadata: direct active child sessions, running ones listed in full, idle ones limited
 /// to the ten most recently active, titles cleaned and cut to 120 characters, automation sessions omitted unless delegated,
-/// and no background-work entries for job kinds Forge does not track.
+/// and a child with its own background shell/Code Mode work listed as running.
 /// </summary>
 public sealed class CompactionJobsTests : IDisposable
 {
@@ -280,7 +280,6 @@ public sealed class CompactionJobsTests : IDisposable
             {
                 ParentSessionId = root.Id,
                 AgentKind = "Worker",
-                ChildDriver = "user",
             },
             Ct);
         var scheduler = Scheduler(store, root.Id);
@@ -325,6 +324,30 @@ public sealed class CompactionJobsTests : IDisposable
                 await completed.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
             }
         }
+    }
+
+    [Fact]
+    public async Task A_child_with_its_own_background_tool_job_counts_as_running()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var root = await store.CreateSessionAsync(directory, "root", Ct);
+        var child = await store.CreateAsync(
+            new SessionCreate(directory, "busy child")
+            {
+                ParentSessionId = root.Id,
+                AgentKind = "Worker",
+            },
+            Ct);
+        var scheduler = Scheduler(store, root.Id);
+        scheduler.HasOutstandingBackgroundWork = sessionId => sessionId == child.Id;
+
+        var metadata = await scheduler.CompactionMetadataAsync(root.Id, Ct);
+
+        using var document = JsonDocument.Parse(metadata);
+        var entry = Assert.Single(document.RootElement.GetProperty("subagents").EnumerateArray());
+        Assert.Equal(child.Id, entry.GetProperty("id").GetString());
+        Assert.Equal("running", entry.GetProperty("status").GetString());
     }
 
     private static SubAgentScheduler Scheduler(ISessionStore store, string rootId, TimeProvider? clock = null) =>

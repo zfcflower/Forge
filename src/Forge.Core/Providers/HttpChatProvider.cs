@@ -107,7 +107,7 @@ public abstract class HttpChatProvider : IChatProvider
     /// <summary>A sentence explaining the downgrade, attached to the turn's completion for the shell to show; null when not degraded.</summary>
     protected virtual string? DegradationNotice => null;
 
-    private const int MaxDegrades = 4;
+    protected const int MaxDegrades = 4;
 
     public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
         ChatRequest request,
@@ -298,9 +298,9 @@ public abstract class HttpChatProvider : IChatProvider
     protected ProviderException Malformed(string payload, Exception? inner = null) =>
         new($"{Id}: malformed stream payload: {payload}", retryable: false, inner: inner);
 
-    private HttpRequestMessage CreateRequest(ChunkedBuffer body, ChatRequest request)
+    private protected HttpRequestMessage CreateRequest(ChunkedBuffer body, ChatRequest request, Uri? uri = null)
     {
-        var message = new HttpRequestMessage(HttpMethod.Post, BuildUri(request))
+        var message = new HttpRequestMessage(HttpMethod.Post, uri ?? BuildUri(request))
         {
             Content = body.ToContent(),
             Version = HttpVersion.Version20,
@@ -336,7 +336,7 @@ public abstract class HttpChatProvider : IChatProvider
         return new Uri($"{baseUrl}/{Endpoint}{EndpointQuery}", UriKind.Absolute);
     }
 
-    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage message, CancellationToken ct)
+    private protected async Task<HttpResponseMessage> SendAsync(HttpRequestMessage message, CancellationToken ct)
     {
         HttpResponseMessage response;
         CancellationTokenSource? timerCts = null;

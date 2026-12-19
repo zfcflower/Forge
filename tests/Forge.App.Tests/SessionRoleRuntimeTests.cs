@@ -10,10 +10,9 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// What a session's role gives it: a root runs its own runtime (a Depth 0 agent, the whole tool surface, the extension tools
-/// included) while an agent session runs one Depth 1 instance of its root's host. Both halves are pinned here because the
-/// role lives in the store (<c>sessions.parent_session_id</c>) and a tab that keeps the other role's runtime or tool surface
-/// is the whole class of defect this covers.
+/// What a session's role gives it: every main session is an independent root with a Depth 0 runtime and the full root tool
+/// surface, while a model-spawned child session (carrying <see cref="SessionInfo.ParentSessionId"/>) never owns a runtime
+/// and runs a Depth 1 tool selection.
 /// </summary>
 public sealed class SessionRoleRuntimeTests : IDisposable
 {
@@ -39,7 +38,7 @@ public sealed class SessionRoleRuntimeTests : IDisposable
         [.. registry.Definitions.Select(static definition => definition.Name)];
 
     [Fact]
-    public async Task An_agent_session_never_owns_a_runtime()
+    public async Task Main_sessions_get_independent_runtimes_while_sub_agent_sessions_never_own_one()
     {
         Directory.CreateDirectory(directory);
         await using var store = new SqliteSessionStore(directory);
@@ -52,23 +51,20 @@ public sealed class SessionRoleRuntimeTests : IDisposable
                 Todos: TempDirectories.Todos(directory),
                 Model: new ModelSettings("test-model")));
 
-        var agent = new SessionInfo("child", directory, "child", DateTimeOffset.UnixEpoch)
-        {
-            ParentSessionId = "root",
-            ChildDriver = "user",
-        };
+        var child = new SessionInfo("child", directory, "child", DateTimeOffset.UnixEpoch) { ParentSessionId = "root" };
+        Assert.Throws<InvalidOperationException>(() => runtimes.Get(child));
 
-        // A runtime of its own would give the child a Depth 0 agent: its own turn gate, its own approval handler and the
-        // root's tool surface - exactly what a demoted root must not keep.
-        Assert.Throws<InvalidOperationException>(() => runtimes.Get(agent));
-
-        var root = new SessionInfo("root", directory, "root", DateTimeOffset.UnixEpoch);
-        using var runtime = runtimes.Get(root);
-        Assert.Equal(root.Id, runtime.SessionId);
+        var first = new SessionInfo("main-1", directory, "one", DateTimeOffset.UnixEpoch);
+        var second = new SessionInfo("main-2", directory, "two", DateTimeOffset.UnixEpoch);
+        using var firstRuntime = runtimes.Get(first);
+        using var secondRuntime = runtimes.Get(second);
+        Assert.Equal(first.Id, firstRuntime.SessionId);
+        Assert.Equal(second.Id, secondRuntime.SessionId);
+        Assert.NotSame(firstRuntime, secondRuntime);
     }
 
     [Fact]
-    public void The_extension_tools_reach_the_root_agent_and_no_agent_session()
+    public void The_extension_tools_reach_only_the_root_agent()
     {
         var tools = new List<ITool>
         {
@@ -78,7 +74,7 @@ public sealed class SessionRoleRuntimeTests : IDisposable
         };
         var registry = new ToolRegistry(tools);
 
-        var root = registry.Select(toolNames: null, canSpawn: true, subAgentTools: [], isRoot: true, canMessage: true);
+        var root = registry.Select(toolNames: null, canSpawn: true, subAgentTools: [], isRoot: true);
         foreach (var name in ExtensionToolNames.AllowedWithoutAsking)
         {
             Assert.Contains(name, Names(root));
@@ -86,15 +82,14 @@ public sealed class SessionRoleRuntimeTests : IDisposable
 
         Assert.Contains("todo", Names(root));
 
-        // An agent session (the user-driven child) keeps what its kind may call; the authoring tool is the root's alone.
-        var agent = registry.Select(toolNames: null, canSpawn: true, subAgentTools: [], isRoot: false, canMessage: true);
+        var child = registry.Select(toolNames: null, canSpawn: true, subAgentTools: [], isRoot: false);
         foreach (var name in ExtensionToolNames.AllowedWithoutAsking)
         {
-            Assert.DoesNotContain(name, Names(agent));
+            Assert.DoesNotContain(name, Names(child));
         }
 
-        Assert.Contains("read", Names(agent));
-        Assert.Contains("todo", Names(agent));
+        Assert.Contains("read", Names(child));
+        Assert.DoesNotContain(AskUserTool.Name, Names(child));
     }
 
     [Fact]
@@ -111,24 +106,19 @@ public sealed class SessionRoleRuntimeTests : IDisposable
 
         foreach (var kind in new[] { BuiltInAgents.Scout, BuiltInAgents.Worker, BuiltInAgents.Plan })
         {
-            var selected = registry.Select(kind.ToolNames, canSpawn: true, subAgentTools: [], isRoot: false, canMessage: false);
+            var selected = registry.Select(kind.ToolNames, canSpawn: true, subAgentTools: [], isRoot: false);
             Assert.Contains(WebSearchTool.Name, Names(selected));
             Assert.Contains(WebFetchTool.Name, Names(selected));
         }
 
-        // The reviewer judges a change that lives in the repository; fetched web content is untrusted input and must never
-        // reach the verdict.
-        var reviewer = registry.Select(BuiltInAgents.Reviewer.ToolNames, canSpawn: true, subAgentTools: [], isRoot: false, canMessage: false);
+        var reviewer = registry.Select(BuiltInAgents.Reviewer.ToolNames, canSpawn: true, subAgentTools: [], isRoot: false);
         Assert.DoesNotContain(WebSearchTool.Name, Names(reviewer));
         Assert.DoesNotContain(WebFetchTool.Name, Names(reviewer));
     }
 
     [Fact]
-    public void An_allow_list_keeps_every_retrieval_tool_and_a_user_session_can_ask_and_plan()
+    public void An_allow_list_keeps_every_retrieval_tool_and_the_root_keeps_its_user_facing_tools()
     {
-        // A spilled result ends in "next: read_artifact {...}", a receipt in session_read: a kind whose list leaves them out
-        // (every built-in kind did) was handed a next step it could not call. session_search rides along because a resumable
-        // kind works across turns and must rediscover context it was never handed.
         var registry = new ToolRegistry(
         [
             new ProbeTool("read"),
@@ -140,20 +130,19 @@ public sealed class SessionRoleRuntimeTests : IDisposable
             new ProbeTool(TodoTool.Name),
         ]);
 
-        // The registry sorts by name, and a selection keeps the registry's order.
-        var child = registry.Select(["read"], canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false);
+        var child = registry.Select(["read"], canSpawn: false, subAgentTools: [], isRoot: false);
         Assert.Equal(
             ["read", ReadArtifactTool.Name, SessionReadTool.Name, SessionSearchTool.Name],
             Names(child));
 
-        var userSession = registry.Select(["read"], canSpawn: false, subAgentTools: [], isRoot: false, canMessage: true, userSession: true);
+        var root = registry.Select(["read"], canSpawn: false, subAgentTools: [], isRoot: true);
         Assert.Equal(
             [AskUserTool.Name, "read", ReadArtifactTool.Name, SessionReadTool.Name, SessionSearchTool.Name, TodoTool.Name],
-            Names(userSession));
+            Names(root));
     }
 
     [Fact]
-    public void Git_commit_reaches_the_root_and_a_session_the_user_drives_but_never_a_model_child()
+    public void Git_commit_reaches_the_root_but_never_a_model_child()
     {
         var registry = new ToolRegistry(
         [
@@ -161,33 +150,21 @@ public sealed class SessionRoleRuntimeTests : IDisposable
             new ProbeTool(GitToolNames.Commit),
         ]);
 
-        var userSession = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false, userSession: true);
-        Assert.Contains(GitToolNames.Commit, Names(userSession));
-
-        // The root commits its own turns' paths with the same tool, checklist or not: its work is its own to commit.
-        var root = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: true, canMessage: false);
+        var root = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: true);
         Assert.Contains(GitToolNames.Commit, Names(root));
 
-        // A model-spawned child's work belongs to the session that dispatched it, so the child loses git_commit even when
-        // the registry holds it and its allow-list is unrestricted.
-        var modelChild = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false);
-        Assert.DoesNotContain(GitToolNames.Commit, Names(modelChild));
+        var child = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: false);
+        Assert.DoesNotContain(GitToolNames.Commit, Names(child));
 
-        // Naming it in the allow-list does not bring it back without the user session.
-        var listed = registry.Select([GitToolNames.Commit], canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false);
+        var listed = registry.Select([GitToolNames.Commit], canSpawn: false, subAgentTools: [], isRoot: false);
         Assert.DoesNotContain(GitToolNames.Commit, Names(listed));
 
-        var listedUser = registry.Select([GitToolNames.Commit], canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false, userSession: true);
-        Assert.Contains(GitToolNames.Commit, Names(listedUser));
-
-        // The root's commit tool is allow-list-proof like the retrieval tools: a root whose list names something else keeps the
-        // one verb that commits its own turns' paths, because that list narrows its work and not where the work lands.
-        var narrowRoot = registry.Select(["read"], canSpawn: false, subAgentTools: [], isRoot: true, canMessage: false);
+        var narrowRoot = registry.Select(["read"], canSpawn: false, subAgentTools: [], isRoot: true);
         Assert.Contains(GitToolNames.Commit, Names(narrowRoot));
     }
 
     [Fact]
-    public void Ask_user_reaches_only_the_conversation_holders()
+    public void Ask_user_reaches_only_the_root()
     {
         var registry = new ToolRegistry(
         [
@@ -195,20 +172,13 @@ public sealed class SessionRoleRuntimeTests : IDisposable
             new ProbeTool(AskUserTool.Name),
         ]);
 
-        // The root's own turn and the sessions the user drives are the two with someone in front of the window to answer.
-        var root = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: true, canMessage: true);
+        var root = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: true);
         Assert.Contains(AskUserTool.Name, Names(root));
 
-        // A model-spawned child has nobody to answer: its blocker goes back to its caller in the report instead, and naming the
-        // tool in its allow-list does not bring it back.
-        var modelChild = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false);
-        Assert.DoesNotContain(AskUserTool.Name, Names(modelChild));
+        var child = registry.Select(toolNames: null, canSpawn: false, subAgentTools: [], isRoot: false);
+        Assert.DoesNotContain(AskUserTool.Name, Names(child));
 
-        var listed = registry.Select([AskUserTool.Name], canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false);
+        var listed = registry.Select([AskUserTool.Name], canSpawn: false, subAgentTools: [], isRoot: false);
         Assert.DoesNotContain(AskUserTool.Name, Names(listed));
-
-        // A session the user drives that declares a narrow face (the review chat) holds none of the user-session tools.
-        var narrow = registry.Select([AskUserTool.Name], canSpawn: false, subAgentTools: [], isRoot: false, canMessage: true);
-        Assert.DoesNotContain(AskUserTool.Name, Names(narrow));
     }
 }

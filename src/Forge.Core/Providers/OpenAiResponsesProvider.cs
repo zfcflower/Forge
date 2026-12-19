@@ -11,7 +11,7 @@ namespace Forge.Core.Providers;
 /// of typed items rather than role/content messages, so tool calls and tool results travel as their own items and the
 /// system prompt is a top-level <c>instructions</c> field.
 /// </summary>
-public sealed class OpenAiResponsesProvider : HttpChatProvider
+public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactionProvider
 {
     private const string FunctionCallItem = "function_call";
 
@@ -184,6 +184,151 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
         }
     });
 
+    /// <summary>
+    /// OpenAI Responses compacts through <c>POST {base}/responses/compact</c>. The trigger mechanism is not offered here:
+    /// the standalone endpoint returns the replacement window in one JSON body without an SSE stream.
+    /// </summary>
+    public bool SupportsNativeCompaction(bool trigger) => !trigger;
+
+    public async Task<NativeCompactionResult> CompactNativelyAsync(ChatRequest request, bool trigger, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!SupportsNativeCompaction(trigger))
+        {
+            throw new ProviderException($"{Id}: native compaction trigger is not supported.", retryable: false);
+        }
+
+        var responsesUri = BuildUri(request);
+        var compactUri = new Uri(responsesUri.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/compact" + responsesUri.Query, UriKind.Absolute);
+        HttpResponseMessage response;
+        var degrades = 0;
+        while (true)
+        {
+            var body = ProviderJson.Write(writer => WriteCompactBody(writer, request));
+            using var attemptRequest = CreateRequest(body, request, compactUri);
+            try
+            {
+                response = await SendAsync(attemptRequest, ct).ConfigureAwait(false);
+                break;
+            }
+            catch (ProviderException failure) when (degrades < MaxDegrades && CanDegrade(failure))
+            {
+                degrades++;
+                Degrade();
+            }
+        }
+
+        using var message = response;
+        var payload = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(payload);
+        }
+        catch (JsonException exception)
+        {
+            throw new ProviderException($"{Id}: invalid compaction response: {exception.Message}", retryable: false, inner: exception);
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || ProviderJson.Str(root, "object") != "response.compaction"
+                || !root.TryGetProperty("output", out var output)
+                || output.ValueKind != JsonValueKind.Array)
+            {
+                throw new ProviderException($"{Id}: invalid compaction response.", retryable: false);
+            }
+
+            var hasCompaction = false;
+            var kept = new List<JsonElement>();
+            foreach (var item in output.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    throw new ProviderException($"{Id}: invalid compaction response.", retryable: false);
+                }
+
+                if (ProviderJson.Str(item, "type") == "compaction")
+                {
+                    hasCompaction = true;
+                }
+
+                if (ProviderJson.Str(item, "role") == "developer")
+                {
+                    // The system prompt was sent as a developer message and echoed back; the next request leads with its own.
+                    continue;
+                }
+
+                kept.Add(item);
+            }
+
+            if (!hasCompaction)
+            {
+                throw new ProviderException($"{Id}: compaction response did not contain a checkpoint.", retryable: false);
+            }
+
+            using var buffer = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(buffer))
+            {
+                writer.WriteStartArray();
+                foreach (var item in kept)
+                {
+                    item.WriteTo(writer);
+                }
+
+                writer.WriteEndArray();
+            }
+
+            var usage = new ResponseUsage();
+            if (root.TryGetProperty("usage", out var usageElement))
+            {
+                usage.Read(usageElement);
+            }
+
+            return new NativeCompactionResult(
+                Encoding.UTF8.GetString(buffer.ToArray()),
+                IsReplacement: true,
+                usage.ToTokenUsage(),
+                ResponseId: ProviderJson.Str(root, "id"));
+        }
+    }
+
+    private void WriteCompactBody(Utf8JsonWriter writer, ChatRequest request)
+    {
+        writer.WriteString("model", request.Model.Model);
+        if (Instructions(request) is { Length: > 0 } instructions)
+        {
+            ProviderJson.WriteLongString(writer, "instructions"u8, instructions);
+        }
+
+        WriteInput(writer, request);
+        if (request.Tools.Count > 0)
+        {
+            WriteTools(writer, request.Tools);
+        }
+
+        if (MapReasoningEffort(request.Model.Thinking) is { } effort)
+        {
+            writer.WriteStartObject("reasoning");
+            writer.WriteString("effort", effort);
+            writer.WriteEndObject();
+        }
+
+        if (sendPromptCacheKey && !downgraded && !string.IsNullOrEmpty(request.CacheRoutingKey))
+        {
+            writer.WriteString("prompt_cache_key", request.CacheRoutingKey);
+        }
+
+        if (sendPromptCacheRetention && !downgraded && !retentionDegraded)
+        {
+            writer.WriteString(
+                "prompt_cache_retention",
+                string.Equals(request.Cache?.Ttl, "5m", StringComparison.OrdinalIgnoreCase) ? "in_memory" : "24h");
+        }
+    }
+
     /// <summary>The system prompt, plus any system-role message the session appended after it.</summary>
     private static string? Instructions(ChatRequest request)
     {
@@ -230,6 +375,14 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
                 continue;
             }
 
+            foreach (var block in message.Content)
+            {
+                if (block is NativeCompactionBlock native)
+                {
+                    WriteNativeWindow(writer, native);
+                }
+            }
+
             // A tool result answers the call, so it opens the turn the way the other adapters order it.
             WriteToolResults(writer, message.Content, request.IncludeToolImages);
 
@@ -263,6 +416,37 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider
         }
 
         writer.WriteEndArray();
+    }
+
+    private static void WriteNativeWindow(Utf8JsonWriter writer, NativeCompactionBlock window)
+    {
+        if (!string.Equals(window.Format, "openai-responses", StringComparison.Ordinal))
+        {
+            throw new ProviderException($"Native compaction window format '{window.Format}' cannot be replayed by OpenAI Responses.", retryable: false);
+        }
+
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(window.ItemsJson);
+        }
+        catch (JsonException exception)
+        {
+            throw new ProviderException($"Invalid native compaction window: {exception.Message}", retryable: false, inner: exception);
+        }
+
+        using (document)
+        {
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                throw new ProviderException("Invalid native compaction window: expected an array.", retryable: false);
+            }
+
+            foreach (var item in document.RootElement.EnumerateArray())
+            {
+                item.WriteTo(writer);
+            }
+        }
     }
 
     private static void WriteTextItem(Utf8JsonWriter writer, string role, string text)

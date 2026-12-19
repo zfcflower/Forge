@@ -197,6 +197,10 @@ internal sealed class ProviderEntryDocument
     [JsonPropertyName("promptCacheTtl")]
     public string? PromptCacheTtl { get; set; }
 
+    /// <summary><c>compaction.type</c>: <c>"native"</c> compacts through the provider's own endpoint, <c>"summary"</c> uses a summary.</summary>
+    [JsonPropertyName("compaction")]
+    public ProviderCompactionDocument? Compaction { get; set; }
+
     /// <summary>Extra request headers for a gateway that needs them (never a credential; those live in <see cref="Auth"/>).</summary>
     [JsonPropertyName("headers")]
     public Dictionary<string, string>? Headers { get; set; }
@@ -223,12 +227,22 @@ internal sealed class ProviderAuthDocument
     public string? SecretReference { get; set; }
 }
 
+internal sealed class ProviderCompactionDocument
+{
+    [JsonPropertyName("type")]
+    public string? Type { get; set; }
+}
+
 /// <summary>
 /// One entry of a provider's per-model metadata override. Prices are US dollars per one million tokens; an absent field
 /// is unknown rather than zero.
 /// </summary>
 internal sealed class ModelMetadataSection
 {
+    /// <summary>Per-model compaction override: <c>native</c> or <c>summary</c>.</summary>
+    [JsonPropertyName("compaction")]
+    public ProviderCompactionDocument? Compaction { get; set; }
+
     [JsonPropertyName("contextWindow")]
     public int? ContextWindow { get; set; }
 

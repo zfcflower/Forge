@@ -16,7 +16,7 @@ namespace Forge.Core.Storage;
 /// The same file is the session catalog: project/worktree bindings, parent links, archive state and
 /// activity are columns of the <c>sessions</c> row, so there is no second place to keep in sync.
 /// </summary>
-public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchStore, ISessionCatalog, ISubAgentStateStore, IProviderSessionStore, IAsyncDisposable, IDisposable
+public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchStore, ISessionCatalog, ISubAgentStateStore, IProviderSessionStore, IBackgroundJobStore, IAsyncDisposable, IDisposable
 {
     private const int WriterBatchLimit = 128;
     private const int WriterQueueCapacity = 4096;
@@ -26,20 +26,17 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
     private const string SessionColumns =
         "id, workspace_path, title, created_at, project_id, worktree_path, branch, parent_session_id, agent_kind, task, status, " +
         "last_active_at, deleted_at, fork_of_branch, fork_base_sha, " +
-        "COALESCE(lineage_root_id, id), origin_kind, prefix_fingerprint, automation_id, automation_run_id, child_driver, " +
-        "title_source";
+        "COALESCE(lineage_root_id, id), origin_kind, prefix_fingerprint, automation_id, automation_run_id, " +
+        "title_source, model, model_provider, model_effort, working_directory";
 
-    /// <summary>Columns a new session row is written with; <c>occupancy_key</c> is always computed by the store.</summary>
+    /// <summary>Columns a new session row is written with; <c>occupancy_key</c> is still recorded for directory matching.</summary>
     private const string InsertColumns =
         "id, workspace_path, title, created_at, project_id, worktree_path, branch, parent_session_id, agent_kind, task, status, " +
         "last_active_at, last_active_ticks, occupancy_key, fork_of_branch, fork_base_sha, " +
-        "lineage_root_id, origin_kind, automation_id, automation_run_id, child_driver";
+        "lineage_root_id, origin_kind, automation_id, automation_run_id, child_driver, model, model_provider, model_effort, working_directory";
 
     /// <summary>Name of the savepoint each occupancy-changing / lifecycle write runs under inside a writer batch.</summary>
     private const string OperationSavepoint = "forge_op";
-
-    /// <summary><c>SQLITE_CONSTRAINT_UNIQUE</c>: the extended result code of a unique-index violation.</summary>
-    private const int SqliteConstraintUnique = 2067;
 
     private readonly string? _dataDirectory;
     private readonly string _databasePath;
@@ -86,10 +83,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         return CreateAsync(new SessionCreate(workspacePath, title), ct);
     }
 
-    /// <summary>
-    /// Inserts a session. A root session (no parent) is a conditional insert: when another Active root session holds
-    /// the same occupancy key it throws <see cref="WorktreeOccupiedException"/> without failing writes batched with it.
-    /// </summary>
+    /// <summary>Inserts a session as an independent row; any number of Active sessions may share a workspace.</summary>
     public async Task<SessionInfo> CreateAsync(SessionCreate request, CancellationToken ct)
     {
         var (session, key) = PrepareCreate(request);
@@ -162,6 +156,12 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
             command.Parameters.AddWithValue("$worktree", query.WorktreePath);
         }
 
+        if (query.WorkspacePath is not null)
+        {
+            conditions.Add("workspace_path = $workspace");
+            command.Parameters.AddWithValue("$workspace", query.WorkspacePath);
+        }
+
         if (query.ParentSessionId is { } parent)
         {
             if (parent.Length == 0)
@@ -189,10 +189,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
     }
 
     /// <summary>
-    /// Raw status write (no cascade, no conditional check). Active and Archived clear <c>deleted_at</c>; Deleted stamps it
-    /// when unset. Making a root session Active while another holds its key is refused by the unique occupancy index and
-    /// surfaces as <see cref="WorktreeOccupiedException"/>; App code uses <see cref="ActivateAsync"/> instead.
-    /// </summary>
+    /// <summary>Raw status write (no cascade). Active and Archived clear <c>deleted_at</c>; Deleted stamps it when unset.</summary>
     public Task<bool> SetStatusAsync(string sessionId, SessionStatus status, CancellationToken ct)
     {
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
@@ -232,6 +229,41 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
     {
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
         return EnqueueAsync(new TouchSessionOp(sessionId, at, ct), ct);
+    }
+
+    public Task<bool> SetModelAsync(string sessionId, ModelSettings model, CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        ArgumentNullException.ThrowIfNull(model);
+        if (string.IsNullOrWhiteSpace(model.Model))
+        {
+            throw new ArgumentException("The session model must not be empty.", nameof(model));
+        }
+
+        return EnqueueAsync(new SetModelOp(sessionId, model, ct), ct);
+    }
+
+    public Task<bool> SetAgentKindAsync(string sessionId, string? agentKind, CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        return EnqueueAsync(new SetAgentKindOp(sessionId, string.IsNullOrWhiteSpace(agentKind) ? null : agentKind, ct), ct);
+    }
+
+    public Task<bool> MoveWorkingDirectoryAsync(string sessionId, string? directory, ChatMessage message, CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        if (directory is not null && string.IsNullOrWhiteSpace(directory))
+        {
+            throw new ArgumentException("The session working directory must not be blank.", nameof(directory));
+        }
+
+        ArgumentNullException.ThrowIfNull(message);
+        if (message.Kind != MessageKind.LocationSwitched)
+        {
+            throw new ArgumentException("A working-directory move must record a location-switched message.", nameof(message));
+        }
+
+        return EnqueueAsync(new MoveWorkingDirectoryOp(sessionId, directory, message, DateTimeOffset.UtcNow, ct), ct);
     }
 
     public async Task<long> AppendAsync(string sessionId, ChatMessage message, TokenUsage? usage, CancellationToken ct, string? modelKey = null)
@@ -353,7 +385,9 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
                          SELECT seq, content_json, usage_json, at, model_key FROM messages
                          WHERE session_id = $id AND seq < $boundary AND seq >= COALESCE((
                              SELECT MAX(seq) FROM messages
-                             WHERE session_id = $id AND seq < $boundary AND json_extract(content_json, '$.role') = 'user'), 0)
+                             WHERE session_id = $id AND seq < $boundary
+                               AND role = 'user'
+                               AND COALESCE(json_extract(content_json, '$.kind'), '') NOT IN ('shell', 'location-switched')), 0)
                          ORDER BY seq
                          """))
         {
@@ -372,13 +406,17 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         }
     }
 
-    /// <summary>The user messages inside a page: the rounds the page itself opens.</summary>
+    /// <summary>Whether a stored message opens a turn; shell and location-switched context rows never do.</summary>
+    private static bool IsTurnOpener(ChatMessage message) =>
+        message.Role == MessageRole.User && message.Kind is not (MessageKind.Shell or MessageKind.LocationSwitched);
+
+    /// <summary>The turn-opening user messages inside a page: the rounds the page itself opens.</summary>
     private static long CountUserMessages(List<StoredMessage> messages)
     {
         var count = 0L;
         foreach (var message in messages)
         {
-            if (message.Message.Role == MessageRole.User)
+            if (IsTurnOpener(message.Message))
             {
                 count++;
             }
@@ -387,7 +425,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         return count;
     }
 
-    /// <summary>The user messages stored above <paramref name="oldest"/>: the transcript's round count for the page below.</summary>
+    /// <summary>The turn-opening user messages stored above <paramref name="oldest"/>: the transcript's round count for the page below.</summary>
     private static async Task<long> CountTurnsBeforeAsync(
         Microsoft.Data.Sqlite.SqliteConnection connection, string sessionId, long oldest, CancellationToken ct)
     {
@@ -395,7 +433,8 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
             connection,
             """
             SELECT COUNT(*) FROM messages
-            WHERE session_id = $id AND seq < $oldest AND json_extract(content_json, '$.role') = 'user'
+            WHERE session_id = $id AND seq < $oldest AND role = 'user'
+              AND COALESCE(json_extract(content_json, '$.kind'), '') NOT IN ('shell', 'location-switched')
             """);
         command.Parameters.AddWithValue("$id", sessionId);
         command.Parameters.AddWithValue("$oldest", oldest);
@@ -458,6 +497,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         }
     }
 
+    /// <summary>All compaction rows of the session, oldest first.</summary>
     public async Task<IReadOnlyList<CompactionRecord>> GetCompactionsAsync(string sessionId, CancellationToken ct)
     {
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
@@ -467,7 +507,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
             connection,
             """
             SELECT session_id, seq, status, reason, summary, provider, model, keep_seq, error, usage_json,
-                   metadata_json, at
+                   metadata_json, at, native_json, input_id, error_type, input_delivery
             FROM session_compactions WHERE session_id = $id ORDER BY seq
             """);
         command.Parameters.AddWithValue("$id", sessionId);
@@ -475,30 +515,54 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            var row = $"compaction {reader.GetInt64(1).ToString(CultureInfo.InvariantCulture)} of session {sessionId}";
-            var status = ParseCompactionStatus(reader.GetString(2));
-            var reason = ParseCompactionReason(reader.GetString(3));
-            var usage = reader.IsDBNull(9) ? null : MessageJson.ParseUsage(reader.GetFieldValue<byte[]>(9));
-            rows.Add(new CompactionRecord(
-                reader.GetString(0),
-                reader.GetInt64(1),
-                status,
-                reason,
-                reader.GetString(4),
-                reader.IsDBNull(5) ? null : reader.GetString(5),
-                reader.IsDBNull(6) ? null : reader.GetString(6),
-                reader.IsDBNull(7) ? null : reader.GetInt64(7),
-                reader.IsDBNull(8) ? null : reader.GetString(8),
-                usage,
-                reader.IsDBNull(10) ? null : reader.GetString(10),
-                StorageDb.ParseCanonicalTimestamp(
-                    StorageDb.ReadText(reader, 11, "at", _databasePath, row),
-                    "at",
-                    _databasePath,
-                    row)));
+            rows.Add(ReadCompaction(reader, _databasePath));
         }
 
         return rows;
+    }
+
+    public async Task<CompactionRecord?> FindCompactionByInputIdAsync(string inputId, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(inputId);
+        await EnsureInitializedAsync().ConfigureAwait(false);
+        await using var connection = await StorageDb.OpenAsync(_connectionString, ct).ConfigureAwait(false);
+        await using var command = StorageDb.Command(
+            connection,
+            """
+            SELECT session_id, seq, status, reason, summary, provider, model, keep_seq, error, usage_json,
+                   metadata_json, at, native_json, input_id, error_type, input_delivery
+            FROM session_compactions WHERE input_id = $input
+            """);
+        command.Parameters.AddWithValue("$input", inputId);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadCompaction(reader, _databasePath) : null;
+    }
+
+    private static CompactionRecord ReadCompaction(SqliteDataReader reader, string databasePath)
+    {
+        var sessionId = reader.GetString(0);
+        var seq = reader.GetInt64(1);
+        var row = $"compaction {seq.ToString(CultureInfo.InvariantCulture)} of session {sessionId}";
+        var usage = reader.IsDBNull(9) ? null : MessageJson.ParseUsage(reader.GetFieldValue<byte[]>(9));
+        return new CompactionRecord(
+            sessionId,
+            seq,
+            ParseCompactionStatus(reader.GetString(2)),
+            ParseCompactionReason(reader.GetString(3)),
+            reader.GetString(4),
+            reader.IsDBNull(5) ? null : reader.GetString(5),
+            reader.IsDBNull(6) ? null : reader.GetString(6),
+            reader.IsDBNull(7) ? null : reader.GetInt64(7),
+            reader.IsDBNull(8) ? null : reader.GetString(8),
+            usage,
+            reader.IsDBNull(10) ? null : reader.GetString(10),
+            StorageDb.ParseCanonicalTimestamp(StorageDb.ReadText(reader, 11, "at", databasePath, row), "at", databasePath, row))
+        {
+            NativeJson = reader.IsDBNull(12) ? null : reader.GetString(12),
+            InputId = reader.IsDBNull(13) ? null : reader.GetString(13),
+            ErrorType = reader.IsDBNull(14) ? null : reader.GetString(14),
+            InputDelivery = reader.IsDBNull(15) ? null : reader.GetString(15),
+        };
     }
 
     private static string CompactionStatusName(CompactionStatus status) => status switch
@@ -619,34 +683,36 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         _ => throw StorageDb.Malformed(databasePath, "status", row, $"'{value}' is not one of Active, Archived, Deleted", null),
     };
 
-    /// <summary>
-    /// <c>sessions.child_driver</c> for a create request; null and <c>"user"</c> are the only legal values.
-    /// </summary>
-    private static string? ChildDriverName(string? childDriver) => childDriver switch
-    {
-        null or StorageSchema.ChildDriverUser => childDriver,
-        _ => throw new ArgumentException(
-            $"Unknown child driver '{childDriver}': only null (a child the model spawned) and '{StorageSchema.ChildDriverUser}' are allowed.",
-            nameof(childDriver)),
-    };
-
-    /// <summary>NULL reads as null (a child the model spawned, or a root session); any other text than <c>"user"</c> is malformed.</summary>
-    private static string? ParseChildDriver(string? value, string databasePath, string row) => value switch
-    {
-        null or StorageSchema.ChildDriverUser => value,
-        _ => throw StorageDb.Malformed(
-            databasePath,
-            "child_driver",
-            row,
-            $"'{value}' is neither NULL nor '{StorageSchema.ChildDriverUser}'",
-            null),
-    };
-
     private static string? ParseTitleSource(string? value, string databasePath, string row) => value switch
     {
         null or SessionTitleSource.Derived or SessionTitleSource.Agent or SessionTitleSource.User => value,
         _ => throw StorageDb.Malformed(databasePath, "title_source", row, $"'{value}' is not a title source this build writes", null),
     };
+
+    private static ModelSettings? ReadModel(
+        SqliteDataReader reader,
+        string databasePath,
+        string row)
+    {
+        var model = StorageDb.ReadOptionalText(reader, 21, "model", databasePath, row);
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            return null;
+        }
+
+        var provider = StorageDb.ReadOptionalText(reader, 22, "model_provider", databasePath, row);
+        var effort = 0;
+        if (!reader.IsDBNull(23))
+        {
+            effort = reader.GetInt32(23);
+            if (!Enum.IsDefined(typeof(ThinkingEffort), effort))
+            {
+                throw StorageDb.Malformed(databasePath, "model_effort", row, $"'{effort}' is not a thinking effort", null);
+            }
+        }
+
+        return new ModelSettings(model, (ThinkingEffort)effort, ProviderId: provider);
+    }
 
     private static string ResolveDatabasePath(string dataSource) =>
         dataSource.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ||
@@ -655,9 +721,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
             : Path.GetFullPath(dataSource);
 
     /// <summary>
-    /// Runs a <c>sessions</c> read. A database file written before <c>sessions.child_driver</c> existed has no such column
-    /// and no ladder step adds one (the product is unreleased, so an old file is rebuilt rather than migrated); SQLite's
-    /// bare "no such column" is replaced here by the one instruction that resolves it.
+    /// Runs a <c>sessions</c> read. A broken old schema is explained instead of surfacing SQLite's bare "no such column".
     /// </summary>
     private static async Task<SqliteDataReader> ExecuteSessionReadAsync(SqliteCommand command, CancellationToken ct)
     {
@@ -665,12 +729,11 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         {
             return await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         }
-        catch (SqliteException exception) when (exception.Message.Contains("child_driver", StringComparison.Ordinal))
+        catch (SqliteException exception) when (exception.Message.Contains("no such column", StringComparison.Ordinal))
         {
-            throw new InvalidDataException("本地 forge.db 缺少 sessions.child_driver，请删除并重建数据库。", exception);
+            throw new InvalidDataException("forge.db is missing a sessions column; rebuild the database.", exception);
         }
     }
-
     private SessionInfo ReadSession(SqliteDataReader reader, string? knownId)
     {
         var id = StorageDb.ReadText(reader, 0, "id", _databasePath, knownId ?? "a session whose id cannot be read");
@@ -708,14 +771,12 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
             PrefixFingerprint = StorageDb.ReadOptionalText(reader, 17, "prefix_fingerprint", _databasePath, row),
             AutomationId = StorageDb.ReadOptionalText(reader, 18, "automation_id", _databasePath, row),
             AutomationRunId = StorageDb.ReadOptionalText(reader, 19, "automation_run_id", _databasePath, row),
-            ChildDriver = ParseChildDriver(
-                StorageDb.ReadOptionalText(reader, 20, "child_driver", _databasePath, row),
-                _databasePath,
-                row),
             TitleSource = ParseTitleSource(
-                StorageDb.ReadOptionalText(reader, 21, "title_source", _databasePath, row),
+                StorageDb.ReadOptionalText(reader, 20, "title_source", _databasePath, row),
                 _databasePath,
                 row),
+            Model = ReadModel(reader, _databasePath, row),
+            WorkingDirectory = StorageDb.ReadOptionalText(reader, 24, "working_directory", _databasePath, row),
         };
     }
 
@@ -745,6 +806,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
             await StorageDb.ConfigureAsync(connection, CancellationToken.None).ConfigureAwait(false);
             await StorageSchema.EnsureAsync(connection, _databasePath, CancellationToken.None).ConfigureAwait(false);
             await StorageSchema.EnsureSubAgentStateAsync(connection, CancellationToken.None).ConfigureAwait(false);
+            await StorageSchema.EnsureBackgroundJobsAsync(connection, CancellationToken.None).ConfigureAwait(false);
         }
 
         _writerLoop = Task.Run(RunWriterAsync, CancellationToken.None);
@@ -1023,9 +1085,6 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         }
 
         public void Reset() => _pending.Clear();
-
-        /// <summary>Records the last sequence an op wrote for a session itself (the handover's initial messages).</summary>
-        public void Record(string sessionId, long lastSeq) => _pending[sessionId] = lastSeq;
     }
 
     private sealed class TouchSessionOp(string sessionId, DateTimeOffset at, CancellationToken ct) : WriteOp<bool>(ct)
@@ -1066,8 +1125,86 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         }
     }
 
+    private sealed class SetModelOp(string sessionId, ModelSettings model, CancellationToken ct) : WriteOp<bool>(ct)
+    {
+        protected override async ValueTask<bool> ExecuteAsync(SqliteConnection connection, SqliteTransaction transaction, SeqAllocator sequences)
+        {
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                UPDATE sessions
+                SET model = $model, model_provider = $provider, model_effort = $effort
+                WHERE id = $id
+                  AND (model IS NOT $model OR model_provider IS NOT $provider OR model_effort IS NOT $effort)
+                """;
+            command.Parameters.AddWithValue("$id", sessionId);
+            command.Parameters.AddWithValue("$model", model.Model);
+            command.Parameters.AddWithValue("$provider", (object?)model.ProviderId ?? DBNull.Value);
+            command.Parameters.AddWithValue("$effort", (int)model.Thinking);
+            return await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
+        }
+    }
+
+    private sealed class SetAgentKindOp(string sessionId, string? agentKind, CancellationToken ct) : WriteOp<bool>(ct)
+    {
+        protected override async ValueTask<bool> ExecuteAsync(SqliteConnection connection, SqliteTransaction transaction, SeqAllocator sequences)
+        {
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                UPDATE sessions
+                SET agent_kind = $kind
+                WHERE id = $id AND agent_kind IS NOT $kind
+                """;
+            command.Parameters.AddWithValue("$id", sessionId);
+            command.Parameters.AddWithValue("$kind", (object?)agentKind ?? DBNull.Value);
+            return await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
+        }
+    }
+
+    private sealed class MoveWorkingDirectoryOp(
+        string sessionId,
+        string? directory,
+        ChatMessage message,
+        DateTimeOffset at,
+        CancellationToken ct) : WriteOp<bool>(ct)
+    {
+        protected override async ValueTask<bool> ExecuteAsync(SqliteConnection connection, SqliteTransaction transaction, SeqAllocator sequences)
+        {
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "UPDATE sessions SET working_directory = $directory WHERE id = $id";
+            command.Parameters.AddWithValue("$id", sessionId);
+            command.Parameters.AddWithValue("$directory", (object?)directory ?? DBNull.Value);
+            var changed = await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
+            if (!changed)
+            {
+                return false;
+            }
+
+            // An ACP continuation is bound to the directory it was created in; the next turn starts a fresh one.
+            await InvalidateProviderSessionAsync(connection, transaction, sessionId).ConfigureAwait(false);
+
+            var seq = await sequences.NextAsync(connection, transaction, sessionId).ConfigureAwait(false);
+            await InsertMessageAsync(connection, transaction, sessionId, seq, message, null, null, at).ConfigureAwait(false);
+
+            await using var touch = connection.CreateCommand();
+            touch.Transaction = transaction;
+            touch.CommandText = "UPDATE sessions SET last_active_at = $at, last_active_ticks = $ticks WHERE id = $id";
+            touch.Parameters.AddWithValue("$at", StorageDb.FormatTimestamp(at));
+            touch.Parameters.AddWithValue("$ticks", StorageDb.TimestampTicks(at));
+            touch.Parameters.AddWithValue("$id", sessionId);
+            await touch.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            return true;
+        }
+    }
+
     private sealed class AppendCompactionOp(string sessionId, CompactionRecord record, CancellationToken ct) : WriteOp<long>(ct)
     {
+        // A duplicate input_id from another session is an ordinary admission conflict, not a reason to roll back the rest of the
+        // writer batch (messages and compactions of other sessions queued with it).
+        public override bool UsesSavepoint => true;
+
         protected override async ValueTask<long> ExecuteAsync(SqliteConnection connection, SqliteTransaction transaction, SeqAllocator sequences)
         {
             var seq = await sequences.NextAsync(connection, transaction, sessionId).ConfigureAwait(false);
@@ -1093,7 +1230,8 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
             command.CommandText = """
                 UPDATE session_compactions
                 SET status = $status, reason = $reason, summary = $summary, provider = $provider, model = $model,
-                    keep_seq = $keep, error = $error, usage_json = $usage, metadata_json = $metadata, at = $at
+                    keep_seq = $keep, error = $error, usage_json = $usage, metadata_json = $metadata,
+                    native_json = $native, error_type = $errorType
                 WHERE session_id = $id AND seq = $seq
                 """;
             command.Parameters.AddWithValue("$id", record.SessionId);
@@ -1107,7 +1245,8 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
             command.Parameters.AddWithValue("$error", (object?)record.Error ?? DBNull.Value);
             command.Parameters.AddWithValue("$usage", (object?)MessageJson.SerializeUsage(record.Usage) ?? DBNull.Value);
             command.Parameters.AddWithValue("$metadata", (object?)record.MetadataJson ?? DBNull.Value);
-            command.Parameters.AddWithValue("$at", StorageDb.FormatTimestamp(record.At));
+            command.Parameters.AddWithValue("$native", (object?)record.NativeJson ?? DBNull.Value);
+            command.Parameters.AddWithValue("$errorType", (object?)record.ErrorType ?? DBNull.Value);
             return await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
         }
     }
@@ -1122,9 +1261,9 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         command.CommandText = """
             INSERT INTO session_compactions
                 (session_id, seq, status, reason, summary, provider, model, keep_seq, error, usage_json,
-                 metadata_json, at)
+                 metadata_json, at, native_json, input_id, error_type, input_delivery)
             VALUES ($id, $seq, $status, $reason, $summary, $provider, $model, $keep, $error, $usage,
-                    $metadata, $at)
+                    $metadata, $at, $native, $input, $errorType, $inputDelivery)
             """;
         command.Parameters.AddWithValue("$id", record.SessionId);
         command.Parameters.AddWithValue("$seq", record.Seq);
@@ -1138,6 +1277,10 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionSearchSt
         command.Parameters.AddWithValue("$usage", (object?)MessageJson.SerializeUsage(record.Usage) ?? DBNull.Value);
         command.Parameters.AddWithValue("$metadata", (object?)record.MetadataJson ?? DBNull.Value);
         command.Parameters.AddWithValue("$at", StorageDb.FormatTimestamp(record.At));
+        command.Parameters.AddWithValue("$native", (object?)record.NativeJson ?? DBNull.Value);
+        command.Parameters.AddWithValue("$input", (object?)record.InputId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$errorType", (object?)record.ErrorType ?? DBNull.Value);
+        command.Parameters.AddWithValue("$inputDelivery", (object?)record.InputDelivery ?? DBNull.Value);
         await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
     }
 }

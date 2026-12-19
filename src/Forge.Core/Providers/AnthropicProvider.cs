@@ -119,6 +119,7 @@ public sealed class AnthropicProvider : HttpChatProvider
 
     private protected override ChunkedBuffer BuildBody(ChatRequest request) => ProviderJson.Write(writer =>
     {
+        ProviderJson.RejectNativeCompaction(request.Messages, ProviderFactory.AnthropicKind);
         var budget = OutputCeiling.ThinkingBudget(request.Model.Thinking);
         var maxTokens = OutputCeiling.Wire(request.Model);
         writer.WriteString("model", request.Model.Model);

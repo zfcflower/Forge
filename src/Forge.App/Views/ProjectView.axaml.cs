@@ -245,7 +245,7 @@ public partial class ProjectView : UserControl
             || e.Source is not Visual source
             || FileTreeList.IsInsideButton(source)
             || source.FindAncestorOfType<ListBoxItem>(includeSelf: true) is not { DataContext: TreeNodeViewModel node }
-            || node.Kind != TreeNodeKind.AgentSession
+            || node.Kind != TreeNodeKind.Session
             || node.RenameCommand is not { } rename
             || !rename.CanExecute(null))
         {

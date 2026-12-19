@@ -174,6 +174,96 @@ internal sealed class NoticeViewModel(LocText text, bool isError = false, Timeli
     public override void RefreshText() => OnPropertyChanged(nameof(Text));
 }
 
+/// <summary>
+/// One compaction row's own content, matching OpenCode's compaction message: the Compaction/Provider compaction title,
+/// the compaction request's spend, and the summary (streaming live, or the persisted summary on replay) or the failure.
+/// </summary>
+internal sealed class CompactionViewModel : NotifyingObject
+{
+    private string summary = string.Empty;
+    private TokenUsage? usage;
+    private bool isError;
+    private bool isProvider;
+
+    public string Title => CompactionStrings.RowTitle(isProvider && !isError);
+
+    public string Summary => summary;
+
+    public bool HasSummary => summary.Length > 0;
+
+    public string UsageText => usage is { } spent && (spent.InputTokens > 0 || spent.OutputTokens > 0)
+        ? CompactionStrings.RowUsage(
+            SessionInstrumentsViewModel.Scale(spent.InputTokens),
+            SessionInstrumentsViewModel.Scale(spent.OutputTokens))
+        : string.Empty;
+
+    public bool HasUsage => usage is { } spent && (spent.InputTokens > 0 || spent.OutputTokens > 0);
+
+    public bool IsError => isError;
+
+    internal void Append(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        summary += text;
+        OnPropertyChanged(nameof(Summary));
+        OnPropertyChanged(nameof(HasSummary));
+    }
+
+    internal void Complete(string text, TokenUsage? spent, bool provider)
+    {
+        summary = text;
+        usage = spent;
+        isProvider = provider;
+        isError = false;
+        NotifyAll();
+    }
+
+    internal void Fail(string error)
+    {
+        summary = error;
+        usage = null;
+        isProvider = false;
+        isError = true;
+        NotifyAll();
+    }
+
+    internal void RefreshText()
+    {
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(UsageText));
+    }
+
+    private void NotifyAll()
+    {
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(Summary));
+        OnPropertyChanged(nameof(HasSummary));
+        OnPropertyChanged(nameof(UsageText));
+        OnPropertyChanged(nameof(HasUsage));
+        OnPropertyChanged(nameof(IsError));
+    }
+}
+
+/// <summary>A standalone compaction row between turns.</summary>
+internal sealed class CompactionItemViewModel(CompactionViewModel content) : TranscriptItemViewModel
+{
+    public CompactionViewModel Content { get; } = content;
+
+    public override void RefreshText() => Content.RefreshText();
+}
+
+/// <summary>A compaction row inside the running turn card, before the request it made room for.</summary>
+internal sealed class TurnCompactionViewModel(CompactionViewModel content) : TurnBlockViewModel
+{
+    public CompactionViewModel Content { get; } = content;
+
+    public override void RefreshText() => Content.RefreshText();
+}
+
 /// <summary>Base of the blocks inside a turn card: reply text, tool rows and notes, in arrival order.</summary>
 internal abstract class TurnBlockViewModel : ObservableObject
 {
@@ -1684,6 +1774,17 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         AddBlock(new TurnNoticeViewModel(text, isError, kind, fromUser, fullText));
     }
 
+    /// <summary>Adds a compaction row to the turn's blocks, sealing any open narration before it.</summary>
+    internal TurnCompactionViewModel AddCompaction(CompactionViewModel content)
+    {
+        SealText();
+        SealThinking();
+        SealBar();
+        var block = new TurnCompactionViewModel(content);
+        AddBlock(block);
+        return block;
+    }
+
     /// <summary>
     /// Closes the open reply text before a tool row or a note takes over: a sealed block no longer streams, so it shows its
     /// copy button and its rendering stops being provisional.
@@ -2209,7 +2310,7 @@ internal sealed class TranscriptViewModel : ObservableObject
     /// is one the user can also find. Null where the transcript is built without a session (a replay), which keeps the temp
     /// copy instead.
     /// </summary>
-    internal string? Workspace { get; init; }
+    internal string? Workspace { get; set; }
 
     /// <summary>
     /// The transcript's rounds, in order: one per user message (or per turn, for a sub-agent). Every row of a round lives
@@ -2387,6 +2488,18 @@ internal sealed class TranscriptViewModel : ObservableObject
         host.RowList.Add(notice);
         rounds.Add(host);
         OnPropertyChanged(nameof(IsEmpty));
+    }
+
+    /// <summary>Adds a standalone compaction row, a round of its own between turns or before the first one.</summary>
+    internal CompactionItemViewModel AddCompaction(CompactionViewModel content)
+    {
+        var item = new CompactionItemViewModel(content);
+        items.Add(item);
+        var host = new TranscriptRoundViewModel();
+        host.RowList.Add(item);
+        rounds.Add(host);
+        OnPropertyChanged(nameof(IsEmpty));
+        return item;
     }
 
     /// <summary>

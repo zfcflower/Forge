@@ -23,8 +23,8 @@ internal static class InspectorScenarios
     {
         _ = fixtures;
         yield return ToolSize();
-        yield return Selection("root", allowList: null, depth: 0, isUserSession: false);
-        yield return Selection("agent", BuiltInAgents.Scout.ToolNames, depth: SubAgentScheduler.UserSessionDepth, isUserSession: true);
+        yield return Selection("root", allowList: null, depth: 0);
+        yield return Selection("agent", BuiltInAgents.Scout.ToolNames, depth: 1);
     }
 
     /// <summary>Sizing one refresh's worth of tool definitions, with the old join as the baseline.</summary>
@@ -80,8 +80,8 @@ internal static class InspectorScenarios
                 });
             });
 
-    /// <summary>One agent's projection out of the host's registry: allow-list, depth and the user-session rules.</summary>
-    private static BenchScenario Selection(string label, IReadOnlyList<string>? allowList, int depth, bool isUserSession) =>
+    /// <summary>One agent's projection out of the host's registry: allow-list, depth and the root-only tools.</summary>
+    private static BenchScenario Selection(string label, IReadOnlyList<string>? allowList, int depth) =>
         new(
             $"inspector.selection.{label}",
             "inspector",
@@ -89,13 +89,9 @@ internal static class InspectorScenarios
             PrepareAsync: _ =>
             {
                 var registry = PublishedRegistry();
-                var selected = registry.Select(
-                    allowList,
-                    depth < DepthLimit,
-                    SubAgentTools.Names,
-                    depth == 0,
-                    depth == 0 || isUserSession,
-                    isUserSession);
+                var canSpawn = depth == 0 && depth < DepthLimit;
+                var isRoot = depth == 0;
+                var selected = registry.Select(allowList, canSpawn, SubAgentTools.Names, isRoot);
                 return Task.FromResult(new BenchCase
                 {
                     Warmup = 2_000,
@@ -103,13 +99,7 @@ internal static class InspectorScenarios
                     Note = $"{label}: {selected.Tools.Count} offered + {selected.Scripted.Count} in scripts out of {ToolNames.Length}, per refresh",
                     Run = _ =>
                     {
-                        var answer = registry.Select(
-                            allowList,
-                            depth < DepthLimit,
-                            SubAgentTools.Names,
-                            depth == 0,
-                            depth == 0 || isUserSession,
-                            isUserSession);
+                        var answer = registry.Select(allowList, canSpawn, SubAgentTools.Names, isRoot);
                         return Task.FromResult(new OpResult(Items: answer.Tools.Count, Signature: answer.Definitions.Count));
                     },
                 });

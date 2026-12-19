@@ -18,6 +18,31 @@ public static class OccupancyKey
         return OperatingSystem.IsWindows() ? normalized.ToUpperInvariant() : normalized;
     }
 
+    /// <summary>Compares two stored workspace paths without throwing on a malformed stored value: normalize when possible, else compare the raw text.</summary>
+    public static bool Same(string? left, string? right)
+    {
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right))
+        {
+            return false;
+        }
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return string.Equals(NormalizeForCompare(left), NormalizeForCompare(right), comparison);
+    }
+
+    private static string NormalizeForCompare(string path)
+    {
+        try
+        {
+            var full = Path.GetFullPath(path);
+            return Path.TrimEndingDirectorySeparator(full) is { Length: > 0 } trimmed ? trimmed : full;
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return Path.TrimEndingDirectorySeparator(path);
+        }
+    }
+
     /// <summary>Same result as <c>WorkspacePath.Normalize</c>.</summary>
     public static string Normalize(string path)
     {

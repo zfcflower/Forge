@@ -476,7 +476,7 @@ public sealed class SessionReadTool : ITool
 
         if (message.Role == MessageRole.User)
         {
-            var text = UserText(message);
+            var text = TextOf(message, skipAttachments: true);
             if (text.Length > 0)
             {
                 writer.WriteString("text", text);
@@ -485,7 +485,7 @@ public sealed class SessionReadTool : ITool
             return;
         }
 
-        var assistantText = AssistantText(message);
+        var assistantText = TextOf(message);
         if (assistantText.Length > 0)
         {
             writer.WriteString("text", assistantText);
@@ -535,50 +535,12 @@ public sealed class SessionReadTool : ITool
         writer.WriteEndArray();
     }
 
-    private static string TextOf(ChatMessage message)
+    private static string TextOf(ChatMessage message, bool skipAttachments = false)
     {
         var builder = new StringBuilder();
         foreach (var block in message.Content)
         {
-            if (block is TextBlock text)
-            {
-                if (builder.Length > 0)
-                {
-                    builder.Append("\n\n");
-                }
-
-                builder.Append(text.Text);
-            }
-        }
-
-        return builder.ToString();
-    }
-
-    private static string UserText(ChatMessage message)
-    {
-        var builder = new StringBuilder();
-        foreach (var block in message.Content)
-        {
-            if (block is TextBlock text && !TextAttachment.IsAttachment(block))
-            {
-                if (builder.Length > 0)
-                {
-                    builder.Append("\n\n");
-                }
-
-                builder.Append(text.Text);
-            }
-        }
-
-        return builder.ToString();
-    }
-
-    private static string AssistantText(ChatMessage message)
-    {
-        var builder = new StringBuilder();
-        foreach (var block in message.Content)
-        {
-            if (block is TextBlock text)
+            if (block is TextBlock text && !(skipAttachments && TextAttachment.IsAttachment(block)))
             {
                 if (builder.Length > 0)
                 {

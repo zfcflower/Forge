@@ -45,21 +45,9 @@ public sealed record BackgroundChildReport(
     string AgentId,
     string ChildSessionId,
     string Kind,
-    long PromptSeq,
     SessionReplyStatus Status,
     string? Reason,
-    string Report)
-{
-    /// <summary>True when this child stays idle and reusable via <c>resumeId</c> in the parent's agent tree.</summary>
-    public bool Reusable { get; init; }
-}
-
-/// <summary>Who drives an instance: the model (<c>spawn_agent</c> and its control tools) or the user (a session the user opened under a root).</summary>
-public enum AgentOwner
-{
-    Model,
-    User,
-}
+    string Report);
 
 /// <summary>
 /// Owns sub-agent instances: id allocation, the run gate per instance, the depth limit and the control surface
@@ -72,12 +60,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
     private const string ParentCancelled = "parent cancelled";
     private const string StoppedBeforeStart = "stopped before it started";
 
-    /// <summary>
-    /// A user-driven session sits directly under the root session; its own spawns are the only ones below it. Public because the
-    /// shell has to describe that session's tool surface (the resource window) without holding its instance.
-    /// </summary>
-    public const int UserSessionDepth = 1;
-
     private AgentCatalog catalog;
     private readonly PromptLayers layers;
     private readonly IPromptComposer composer;
@@ -85,7 +67,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
     private readonly ISessionCatalog? sessions;
     private readonly AgentOptions options;
     private readonly Dictionary<string, AgentInstance> instances = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, AgentOwner> owners = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SubAgentRun> runs = new(StringComparer.Ordinal);
     private readonly HashSet<string> finished = new(StringComparer.Ordinal);
 
@@ -219,7 +200,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         {
             if (instances.TryGetValue(callerAgentId, out var caller))
             {
-                return caller.IsUserSession ? caller.SessionId : caller.OwningSession;
+                return caller.OwningSession;
             }
         }
 
@@ -307,8 +288,11 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// The OpenCode <c>compaction_jobs</c> metadata for a checkpoint: this session's direct active child sessions, with
     /// running children listed first, freshly cleaned titles cut to 120 characters, and idle children limited to the 10 most
     /// recently active within 20 entries overall. Automation sessions are left out unless they are currently delegated as a
-    /// background subagent; Forge has no shell/Code Mode/video job tracker, so <c>background</c> is never emitted.
+    /// background subagent; the host merges the running shell/Code Mode job list beside this block.
     /// </summary>
+    /// <summary>Whether a background tool job is running for a session (or its owning main session); blocks a subagent from reading as idle.</summary>
+    internal Func<string, bool>? HasOutstandingBackgroundWork { get; set; }
+
     internal async Task<string> CompactionMetadataAsync(string sessionId, CancellationToken ct)
     {
         if (sessions is null || store is not { } sessionStore)
@@ -376,7 +360,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 continue;
             }
 
-            var isRunning = working.Contains(child.Id);
+            var isRunning = working.Contains(child.Id)
+                            || HasOutstandingBackgroundWork?.Invoke(child.Id) == true;
             var entry = new Entry(
                 child.Id,
                 child.AgentKind,
@@ -517,23 +502,35 @@ public sealed class SubAgentScheduler : ISubAgentControl
     {
         lock (gate)
         {
-            return instances.TryGetValue(id, out instance!);
+            return TryResolveInstanceLocked(id, out instance);
         }
     }
 
-    /// <summary>Who registered <paramref name="id"/>; <see cref="AgentOwner.Model"/> for ids this scheduler never handed out.</summary>
-    public AgentOwner OwnerOf(string id)
+    /// <summary>Resolves a child by its agentId or by its child sessionID (the id a background-result report names).</summary>
+    private bool TryResolveInstanceLocked(string id, out AgentInstance instance)
     {
-        lock (gate)
+        if (instances.TryGetValue(id, out instance!))
         {
-            return owners.TryGetValue(id, out var owner) ? owner : AgentOwner.Model;
+            return true;
         }
+
+        foreach (var candidate in instances.Values)
+        {
+            if (string.Equals(candidate.SessionId, id, StringComparison.Ordinal))
+            {
+                instance = candidate;
+                return true;
+            }
+        }
+
+        instance = null!;
+        return false;
     }
 
     /// <summary>
     /// Takes over the living children of a scheduler whose host was replaced for the same session: a prompt reload builds a
     /// new <see cref="AgentHost"/>, and its scheduler would otherwise start from an empty roster and hand out fresh children
-    /// of kinds that are still sitting idle. The instances, their ownership, finish times and not-reusable marks move here,
+    /// of kinds that are still sitting idle. The instances, their finish times and not-reusable marks move here,
     /// and the id counters move with them so a new child cannot take an id a living one still holds.
     /// <para>A child still running stays behind: its run ends, and reports, in the scheduler that started it (a reload refuses
     /// to rebuild while any child runs, so this is the defensive half of the same rule).</para>
@@ -564,28 +561,23 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     // histories forward across prompt reloads (mirrors RestoreAsync's window). Keep the compact finished
                     // id set so control calls continue to answer AlreadyFinished.
                     if (!previous.notReusable.Contains(id)
-                        && previous.owners.TryGetValue(id, out var owner)
-                        && owner == AgentOwner.Model
                         && previous.lastFinishedAt.TryGetValue(id, out var expiredAt)
                         && now - expiredAt > options.SubAgentReuseWindow)
                     {
                         if (previous.finished.Contains(id))
                         {
                             finished.Add(id);
+                            finished.Add(instance.SessionId);
                         }
 
                         continue;
                     }
 
                     instances[id] = instance;
-                    if (previous.owners.TryGetValue(id, out var carriedOwner))
-                    {
-                        owners[id] = carriedOwner;
-                    }
-
                     if (previous.finished.Contains(id))
                     {
                         finished.Add(id);
+                        finished.Add(instance.SessionId);
                     }
 
                     if (previous.lastFinishedAt.TryGetValue(id, out var finishedAt))
@@ -617,7 +609,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 foreach (var id in taken)
                 {
                     previous.instances.Remove(id);
-                    previous.owners.Remove(id);
                     previous.finished.Remove(id);
                     previous.lastFinishedAt.Remove(id);
                     previous.notReusable.Remove(id);
@@ -708,11 +699,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
         IAgentEventSink sink,
         string parentId,
         CancellationToken ct,
-        AgentOwner owner = AgentOwner.Model,
         ModelSettings? model = null,
         bool reuse = true)
     {
-        var prepared = await PrepareAsync(kind, task, resumeId, context, sink, parentId, owner, model, reuse, allowAutoReuse: true, ct).ConfigureAwait(false);
+        var prepared = await PrepareAsync(kind, task, resumeId, context, sink, parentId, model, reuse, allowAutoReuse: true, ct).ConfigureAwait(false);
         if (prepared.Refusal is { } refusal)
         {
             return refusal;
@@ -744,7 +734,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
         ToolContext context,
         IAgentEventSink sink,
         string parentId,
-        AgentOwner owner = AgentOwner.Model,
         ModelSettings? model = null,
         bool reuse = true,
         Func<SubAgentOutcome, ValueTask<string>>? shapeReport = null,
@@ -771,7 +760,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             epochSession = backgroundEpochs.GetValueOrDefault(context.SessionId);
         }
 
-        var prepared = await PrepareAsync(kind, task, resumeId, context, events, parentId, owner, model, reuse, allowAutoReuse, ct)
+        var prepared = await PrepareAsync(kind, task, resumeId, context, events, parentId, model, reuse, allowAutoReuse, ct)
             .ConfigureAwait(false);
         if (prepared.Refusal is { } refusal)
         {
@@ -876,9 +865,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
     /// <summary>Whether a child instance holds any mutating tool beyond <c>run_code</c>; read-only children skip git snapshots.</summary>
     internal Func<AgentInstance, bool>? CanMutateWorkspace { get; set; }
-
-    /// <summary>Decorates a user-driven session's role text (e.g. proactive delegation when <c>spawn_agent</c> is enabled).</summary>
-    internal Func<AgentDefinition, string?>? UserSessionRole { get; set; }
 
     /// <summary>
     /// Stops the background children spawned from <paramref name="parentSessionId"/> - every one of them when it is null, which is
@@ -998,9 +984,20 @@ public sealed class SubAgentScheduler : ISubAgentControl
         finally
         {
             // Order matters: the leftovers are taken while this run still owns the instance (a new turn cannot start under the
-            // write), and the gate is released only after they are in the history.
-            await PersistLeftoverInterjectionsAsync(instance).ConfigureAwait(false);
-            instance.Release();
+            // write), and the gate is released only after they are in the history. A failed leftover write must still release
+            // the instance and let the run's report go out.
+            try
+            {
+                await PersistLeftoverInterjectionsAsync(instance).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                ForgeLog.Warn("sub-agent", $"leftover interjections of '{instance.Id}' could not be persisted: {exception.Message}");
+            }
+            finally
+            {
+                instance.Release();
+            }
         }
     }
 
@@ -1020,14 +1017,36 @@ public sealed class SubAgentScheduler : ISubAgentControl
         try
         {
             // A background run's token is nobody's: DriveAsync converts a stop into a Stopped outcome, so the only cancellation
-            // that can surface here is a run torn down under it. Reported as stopped either way, never as an unobserved fault.
-            var outcome = await DriveToEndAsync(instance, task, sink, parentId, watch, reused, CancellationToken.None)
-                .ConfigureAwait(false);
-            await ReportAsync(instance, outcome, parentId, context, shapeReport).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            ForgeLog.Warn("sub-agent", $"background sub-agent '{instance.Id}' was cancelled while reporting");
+            // that can surface here is a run torn down under it. Every failure still owes the parent a report: log the fault and
+            // synthesize a failed outcome instead of losing the receipt with a discarded task.
+            SubAgentOutcome outcome;
+            var reported = false;
+            try
+            {
+                outcome = await DriveToEndAsync(instance, task, sink, parentId, watch, reused, CancellationToken.None)
+                    .ConfigureAwait(false);
+                await ReportAsync(instance, outcome, parentId, context, shapeReport).ConfigureAwait(false);
+                reported = true;
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                ForgeLog.Warn("sub-agent", $"background sub-agent '{instance.Id}' failed while reporting: {exception.Message}");
+                if (!reported)
+                {
+                    var failed = new SubAgentOutcome(instance.Id, FailedText(instance, exception), IsError: true)
+                    {
+                        Reason = exception.Message,
+                    };
+                    try
+                    {
+                        await ReportAsync(instance, failed, parentId, context, shapeReport).ConfigureAwait(false);
+                    }
+                    catch (Exception reportException) when (reportException is not OutOfMemoryException)
+                    {
+                        ForgeLog.Error("sub-agent", $"background sub-agent '{instance.Id}' could not report its failure", reportException);
+                    }
+                }
+            }
         }
         finally
         {
@@ -1081,36 +1100,15 @@ public sealed class SubAgentScheduler : ISubAgentControl
             return;
         }
 
-        var now = options.SubAgentReuseClock.GetUtcNow();
-        var hasContext = HasReusableContext(instance.SnapshotHistory());
-        bool reusable;
-        lock (gate)
-        {
-            PruneExpiredModelSubAgentsLocked(now);
-            reusable = hasContext
-                && instances.TryGetValue(instance.Id, out var active)
-                && ReferenceEquals(active, instance)
-                && (!owners.TryGetValue(instance.Id, out var owner) || owner == AgentOwner.Model)
-                && !notReusable.Contains(instance.Id)
-                && lastFinishedAt.TryGetValue(instance.Id, out var finishedAt)
-                && now - finishedAt <= options.SubAgentReuseWindow
-                && Catalog.TryGet(instance.Definition.Name, out var currentDefinition)
-                && currentDefinition.ToolNames is { Count: > 0 };
-        }
-
         var report = new BackgroundChildReport(
             context.SessionId,
             parentId,
             instance.Id,
             instance.SessionId,
             instance.Definition.Name,
-            context.MessageSeq,
             StatusOf(outcome),
             outcome.Reason,
-            text)
-        {
-            Reusable = reusable,
-        };
+            text);
         try
         {
             await reports(report).ConfigureAwait(false);
@@ -1122,18 +1120,13 @@ public sealed class SubAgentScheduler : ISubAgentControl
     }
 
     /// <summary>
-    /// Persists the interjections a model-spawned child's run never reached a boundary for. The root's tab hands its own leftovers
-    /// back to the queue and a user-driven session's tab does the same; a child of the model's own has no tab and no guaranteed
-    /// next turn, so an interjected message would otherwise sit in memory and vanish with the instance. The store is the one place
-    /// the next turn - or a reopened session - reads it from.
+    /// Persists the interjections a child's run never reached a boundary for. A child has no tab and no guaranteed next
+    /// turn, so an interjected message would otherwise sit in memory and vanish with the instance. The store is the one
+    /// place the next turn - or a reopened session - reads it from.
     /// </summary>
     internal async Task PersistLeftoverInterjectionsAsync(AgentInstance instance)
     {
-        // A model-owned run (the root, a model-spawned child) has no tab to hand its leftovers back to, so they are stored here. A
-        // user-driven session's tab does that itself - but only when an app is behind this host at all; headless, nobody does, and
-        // the same store write is what keeps the message.
-        var modelOwned = OwnerOf(instance.Id) == AgentOwner.Model;
-        if (store is null || (!modelOwned && (ExternalHandBack?.Invoke() ?? false)))
+        if (store is null)
         {
             return;
         }
@@ -1142,7 +1135,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         for (var index = 0; index < leftovers.Count; index++)
         {
             var interjection = leftovers[index];
-            var message = new ChatMessage(MessageRole.User, interjection.Content);
+            var message = interjection.ToMessage();
             try
             {
                 var seq = await store.AppendAsync(instance.SessionId, message, null, CancellationToken.None).ConfigureAwait(false);
@@ -1152,22 +1145,13 @@ public sealed class SubAgentScheduler : ISubAgentControl
             {
                 // The store could not take it: this one and everything behind it go back to the inbox in their original order, so
                 // nothing is dropped and nothing overtakes what was typed before it.
-                for (var back = leftovers.Count - 1; back >= index; back--)
-                {
-                    instance.Requeue(leftovers[back]);
-                }
+                instance.ReturnInterjections(leftovers, index);
 
                 ForgeLog.Warn("sub-agent", $"a leftover interjection could not be stored: {exception.Message}");
                 return;
             }
         }
     }
-
-    /// <summary>
-    /// Whether an app behind this host hands a user-driven session's leftover interjections back to its own queue (the tab's job).
-    /// Set by the host to the same lazy lookup its delivery seam uses; null (a scheduler on its own) means nobody does.
-    /// </summary>
-    internal Func<bool>? ExternalHandBack { get; set; }
 
     /// <summary>How one finished background child ended, in the terms the reply receipt's status line uses.</summary>
     private static SessionReplyStatus StatusOf(SubAgentOutcome outcome) => outcome switch
@@ -1189,7 +1173,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
         ToolContext context,
         IAgentEventSink sink,
         string parentId,
-        AgentOwner owner,
         ModelSettings? model,
         bool reuse,
         bool allowAutoReuse,
@@ -1200,15 +1183,13 @@ public sealed class SubAgentScheduler : ISubAgentControl
         ArgumentException.ThrowIfNullOrWhiteSpace(kind);
         ArgumentNullException.ThrowIfNull(task);
 
-        // Only a session's own agent delegates: the root's (depth 0) and the one the user drives (a registered user
-        // session, within the structural depth cap). A model-spawned child is the bottom of the tree - no grandchildren -
-        // and holds no spawn tool; this refusal answers any caller that still reaches the scheduler.
-        var fromUserSession = TryGetInstance(parentId, out var spawningSession) && spawningSession.IsUserSession;
-        if (!AgentHost.CanSpawnSubAgent(context.AgentDepth, fromUserSession, options.MaxSubAgentDepth))
+        // Only a session's own root agent (depth 0) delegates; a model-spawned child is the bottom of the tree and holds no
+        // spawn tool, and this refusal answers any caller that still reaches the scheduler.
+        if (!AgentHost.CanSpawnSubAgent(context.AgentDepth, options.MaxSubAgentDepth))
         {
             return new SubAgentOutcome(
                 resumeId ?? string.Empty,
-                "Sub-agents cannot spawn sub-agents: only a session's own agent (the root or a user-opened agent session) delegates. Do this task yourself, or report back what needs delegating.",
+                "Sub-agents cannot spawn sub-agents: only a session's own agent delegates. Do this task yourself, or report back what needs delegating.",
                 IsError: true);
         }
 
@@ -1242,8 +1223,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         AgentInstance? instance = null;
         var reused = false;
         var watch = Stopwatch.StartNew();
-        // One host holds the root's tree and every user-driven session's: which of them this spawn belongs to decides what it
-        // may continue, so it is resolved once, before anything is looked up.
+        // Each host serves one session's tree: which conversation this spawn belongs to decides what it may continue.
         var owningSession = OwningSessionOf(parentId, context.SessionId);
         try
         {
@@ -1254,15 +1234,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 lock (gate)
                 {
                     PruneExpiredModelSubAgentsLocked(options.SubAgentReuseClock.GetUtcNow());
-                    if (!instances.TryGetValue(resumeId, out var existing))
-                    {
-                        return new SubAgentOutcome(resumeId, $"No sub-agent with id '{resumeId}' exists.", IsError: true);
-                    }
-
-                    // A user-owned session is not the model's to continue, and neither is an agent of another conversation: both
-                    // answer exactly like an unknown id.
-                    var existingOwner = owners.TryGetValue(resumeId, out var recordedOwner) ? recordedOwner : AgentOwner.Model;
-                    if (owner == AgentOwner.Model && existingOwner != AgentOwner.Model)
+                    if (!TryResolveInstanceLocked(resumeId, out var existing))
                     {
                         return new SubAgentOutcome(resumeId, $"No sub-agent with id '{resumeId}' exists.", IsError: true);
                     }
@@ -1289,7 +1261,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 }
             }
 
-            if (instance is null && resumeId is null && reuse && allowAutoReuse && owner == AgentOwner.Model)
+            if (instance is null && resumeId is null && reuse && allowAutoReuse)
             {
                 // Nobody named an id, so the scheduler may hand the task to a child that just did this same work: its
                 // context and its cached prompt prefix are exactly what a fresh child would have to rebuild.
@@ -1314,8 +1286,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
             if (instance is null)
             {
                 var sessionId = await CreateSessionAsync(definition, task, context, ct).ConfigureAwait(false);
-                instance = NewInstance(definition, sessionId, context.WorkingDirectory, context.AgentDepth + 1, owner, owningSession);
-                Register(instance, owner);
+                instance = NewInstance(definition, sessionId, context.WorkingDirectory, context.AgentDepth + 1, owningSession);
+                Register(instance);
                 if (!reuse)
                 {
                     // The caller opted out (an automation's child, which is nobody's next task): its child must not be picked
@@ -1377,7 +1349,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     || instance.IsAcquired
                     || notReusable.Contains(instance.Id)
                     || !string.Equals(instance.OwningSession, owningSession, StringComparison.Ordinal)
-                    || (owners.TryGetValue(instance.Id, out var owner) && owner != AgentOwner.Model)
                     || !lastFinishedAt.TryGetValue(instance.Id, out var finishedAt)
                     || now - finishedAt > options.SubAgentReuseWindow)
                 {
@@ -1435,216 +1406,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
     }
 
     /// <summary>
-    /// Starts a user-driven child session (an "Agent session" the user opened under the root session) and runs its first
-    /// turn. Everything a model spawn uses is shared: the tree's run slots and queue order, the approval path, the
-    /// cancellation table and the rate limits. Only ownership differs - the session row records
-    /// <see cref="StorageSchema.ChildDriverUser"/> with <paramref name="rootSessionId"/> as its parent, and the instance is
-    /// registered as <see cref="AgentOwner.User"/> under the <c>session-&lt;n&gt;</c> namespace, so the model's tools answer
-    /// for its id exactly like for one that never existed. The definition is the caller's choice (the app offers the kinds
-    /// and models the user picked); this method never looks a kind up in the catalog.
-    /// <para><paramref name="message"/> is the first turn's message as the user sent it - text plus its attachments - so
-    /// the images of a first message reach the child exactly like those of every later one; its typed text is what the
-    /// started event names as the task and what the session row stores on a session without an explicit title.</para>
-    /// </summary>
-    public async Task<SubAgentOutcome> StartUserSessionAsync(
-        AgentDefinition definition,
-        ChatMessage message,
-        string? sessionTitle,
-        string rootSessionId,
-        string workingDirectory,
-        IAgentEventSink sink,
-        CancellationToken ct,
-        string? turnNote = null)
-    {
-        ArgumentNullException.ThrowIfNull(definition);
-        ArgumentNullException.ThrowIfNull(message);
-        ArgumentNullException.ThrowIfNull(sink);
-        ArgumentException.ThrowIfNullOrWhiteSpace(rootSessionId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
-
-        var task = TextOf(message);
-        var watch = Stopwatch.StartNew();
-        var context = new ToolContext(rootSessionId, workingDirectory, 0);
-        var sessionId = await CreateSessionAsync(
-                definition, task, context, ct, sessionTitle, StorageSchema.ChildDriverUser)
-            .ConfigureAwait(false);
-        var instance = NewInstance(definition, sessionId, context.WorkingDirectory, UserSessionDepth, AgentOwner.User, sessionId);
-        instance.TurnNote = turnNote;
-        Register(instance, AgentOwner.User);
-
-        // A session that was just registered has never run, so its gate is free.
-        instance.TryAcquire();
-        try
-        {
-            return await DriveAsync(instance, message, task, sink, rootSessionId, watch, ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            instance.Release();
-        }
-    }
-
-    /// <summary>
-    /// Runs one more turn of a user-driven session with the same lifecycle every child run has: the run joins the
-    /// cancellation table (so <see cref="ISubAgentControl.Stop"/> reaches it), queues for a tree slot, and ends with exactly
-    /// one <see cref="AgentSubAgentFinished"/> carrying this turn's usage and elapsed time. An instance this scheduler did
-    /// not register as a user session is not driven at all: the sink gets one <see cref="AgentFailed"/> saying why.
-    /// <paramref name="parentId"/> is what the started event names as the parent, or null to announce no start.
-    /// </summary>
-    public async Task<SubAgentOutcome> RunUserTurnAsync(
-        AgentInstance instance,
-        ChatMessage message,
-        string? parentId,
-        IAgentEventSink sink,
-        CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(instance);
-        ArgumentNullException.ThrowIfNull(message);
-        ArgumentNullException.ThrowIfNull(sink);
-        if (!IsUserSession(instance))
-        {
-            return Refuse(instance.Id, $"Agent '{instance.Id}' is not a user-driven session of this host, so it was not run.", sink);
-        }
-
-        if (!instance.TryAcquire())
-        {
-            return Refuse(instance.Id, $"Agent session '{instance.Id}' is still running.", sink);
-        }
-
-        try
-        {
-            return await DriveAsync(instance, message, TextOf(message), sink, parentId, Stopwatch.StartNew(), ct)
-                .ConfigureAwait(false);
-        }
-        finally
-        {
-            instance.Release();
-        }
-    }
-
-    /// <summary>
-    /// Rebuilds a stored user-driven session as an instance of this host, with the history the compactor leaves
-    /// (<see cref="SessionHistory.LoadAsync"/>, the path <see cref="AgentHost.ResumeRootAsync"/> takes) and registered as
-    /// <see cref="AgentOwner.User"/> under the <c>session-&lt;n&gt;</c> namespace. Resuming a session this scheduler already
-    /// holds returns that instance instead of building a second agent for it. Nothing announces a start here: after a
-    /// restart the shell places the session from this instance, and each turn announces its own run.
-    /// </summary>
-    public async Task<AgentInstance> ResumeUserSessionAsync(
-        string sessionId,
-        string workingDirectory,
-        AgentDefinition definition,
-        CancellationToken ct)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
-        ArgumentNullException.ThrowIfNull(definition);
-        if (FindUserSession(sessionId) is { } existing)
-        {
-            return existing;
-        }
-
-        var instance = NewInstance(definition, sessionId, Path.GetFullPath(workingDirectory), UserSessionDepth, AgentOwner.User, sessionId);
-        if (RegisterUserSession(sessionId, instance) is { } raced)
-        {
-            return raced;
-        }
-
-        if (store is { } sessionStore)
-        {
-            instance.ReplaceHistory(await SessionHistory.LoadAsync(sessionStore, sessionId, ct).ConfigureAwait(false));
-        }
-
-        return instance;
-    }
-
-    /// <summary>
-    /// Forgets the user-driven session instance <paramref name="agentId"/> names, without touching its run. One caller case
-    /// exists: the user changed the agent kind or the model of their own agent session, and the app then resumes that session
-    /// from the store with the new definition - <see cref="ResumeUserSessionAsync"/> would otherwise hand the instance it
-    /// already holds right back and the change would never take effect. Nothing of the conversation is lost (it is in the
-    /// store), the rebuilt instance has a new prompt prefix so the provider's cache misses once, and a turn that is already
-    /// running keeps its instance and its cancellation entry, so the stop button still reaches it. False for an id this
-    /// scheduler does not hold as a user-driven session (a model-spawned child, or one that never existed).
-    /// </summary>
-    public bool ForgetUserSession(string agentId)
-    {
-        if (string.IsNullOrWhiteSpace(agentId))
-        {
-            return false;
-        }
-
-        lock (gate)
-        {
-            if (!owners.TryGetValue(agentId, out var owner) || owner != AgentOwner.User)
-            {
-                return false;
-            }
-
-            owners.Remove(agentId);
-            finished.Remove(agentId);
-            return instances.Remove(agentId);
-        }
-    }
-
-    /// <summary>
-    /// Whether <paramref name="instance"/> is a user-driven session this scheduler registered - the same instance, not just
-    /// an id - so an instance built elsewhere (or a model-spawned child whose id was copied) is never driven as one.
-    /// </summary>
-    public bool IsUserSession(AgentInstance instance)
-    {
-        ArgumentNullException.ThrowIfNull(instance);
-        lock (gate)
-        {
-            return instances.TryGetValue(instance.Id, out var registered)
-                   && ReferenceEquals(registered, instance)
-                   && owners.TryGetValue(instance.Id, out var owner)
-                   && owner == AgentOwner.User;
-        }
-    }
-
-    /// <summary>The user-driven session instance <paramref name="sessionId"/> names - running or idle - if this scheduler holds it.</summary>
-    public bool TryGetUserSession(string sessionId, out AgentInstance instance)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        lock (gate)
-        {
-            instance = FindUserSessionLocked(sessionId)!;
-            return instance is not null;
-        }
-    }
-
-    /// <summary>
-    /// Stops every run of a user-driven session this scheduler owns - queued or running - and returns how many were stopped.
-    /// Runs the model owns are untouched, and so is the root session's own turn: the shell stops that one and calls this for
-    /// the sessions under it when the user stops the root.
-    /// </summary>
-    public int StopUserSessions(string? reason = null)
-    {
-        List<SubAgentRun> victims = [];
-        lock (gate)
-        {
-            foreach (var (id, run) in runs)
-            {
-                if (owners.TryGetValue(id, out var owner) && owner == AgentOwner.User)
-                {
-                    victims.Add(run);
-                }
-            }
-        }
-
-        var stopped = 0;
-        foreach (var run in victims)
-        {
-            if (!run.StopRequested && run.Stop(reason) == SubAgentControlResult.Accepted)
-            {
-                stopped++;
-            }
-        }
-
-        return stopped;
-    }
-
-    /// <summary>
     /// Whether this run opens the child's first turn: the same store fact the root asks before opening its naming window
     /// (<see cref="ISessionStore.LastSeqAsync"/> == 0), read before the start event is emitted so the child's first request
     /// already sees the window. A reused or resumed child holds messages and never gets a second naming turn; a user-driven
@@ -1653,7 +1414,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// </summary>
     private async ValueTask<bool> IsFirstTurnAsync(AgentInstance instance, CancellationToken ct)
     {
-        if (instance.IsUserSession || store is null || instance.SessionId.Length == 0)
+        if (store is null || instance.SessionId.Length == 0)
         {
             return false;
         }
@@ -1697,7 +1458,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         var completed = false;
         string? failure = null;
         var checkpointTurn = 0;
-        var checkpoint = captureCheckpoint && !instance.IsUserSession ? SubAgentCheckpoint : null;
+        var checkpoint = captureCheckpoint ? SubAgentCheckpoint : null;
         try
         {
             instance.ResetText();
@@ -1770,7 +1531,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     error,
                     instance.LastPersistedSeq > seqBefore ? instance.LastPersistedSeq : 0);
                 instance.Control = null;
-                Detach(instance.Id, run);
+                Detach(instance, run);
                 run.Dispose();
                 var finishedAt = options.SubAgentReuseClock.GetUtcNow();
                 var hasContext = HasReusableContext(instance.SnapshotHistory());
@@ -1806,18 +1567,15 @@ public sealed class SubAgentScheduler : ISubAgentControl
         List<string>? expired = null;
         foreach (var (id, instance) in instances)
         {
-            if (instance.IsAcquired || notReusable.Contains(id))
+            if (instance.IsAcquired
+                || notReusable.Contains(id)
+                || !lastFinishedAt.TryGetValue(id, out var finishedAt)
+                || now - finishedAt <= options.SubAgentReuseWindow)
             {
                 continue;
             }
 
-            if (owners.TryGetValue(id, out var owner)
-                && owner == AgentOwner.Model
-                && lastFinishedAt.TryGetValue(id, out var finishedAt)
-                && now - finishedAt > options.SubAgentReuseWindow)
-            {
-                (expired ??= []).Add(id);
-            }
+            (expired ??= []).Add(id);
         }
 
         if (expired is null)
@@ -1828,7 +1586,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
         foreach (var id in expired)
         {
             instances.Remove(id);
-            owners.Remove(id);
             lastFinishedAt.Remove(id);
             notReusable.Remove(id);
         }
@@ -1845,11 +1602,9 @@ public sealed class SubAgentScheduler : ISubAgentControl
         lock (gate)
         {
             PruneExpiredModelSubAgentsLocked(now);
-            return instances.TryGetValue(agentId, out var instance)
+            return TryResolveInstanceLocked(agentId, out var instance)
                 && !instance.IsAcquired
-                && owners.TryGetValue(agentId, out var owner)
-                && owner == AgentOwner.Model
-                && lastFinishedAt.TryGetValue(agentId, out var finishedAt)
+                && lastFinishedAt.TryGetValue(instance.Id, out var finishedAt)
                 && now - finishedAt <= options.SubAgentReuseWindow;
         }
     }
@@ -1869,8 +1624,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
             foreach (var (id, instance) in instances)
             {
                 if (instance.IsAcquired
-                    || !owners.TryGetValue(id, out var owner)
-                    || owner != AgentOwner.Model
                     || !lastFinishedAt.TryGetValue(id, out var finishedAt))
                 {
                     continue;
@@ -1888,10 +1641,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
             {
                 var id = instance.Id;
                 instances.Remove(id);
-                owners.Remove(id);
                 lastFinishedAt.Remove(id);
                 notReusable.Remove(id);
                 finished.Add(id);
+                finished.Add(instance.SessionId);
             }
         }
 
@@ -1981,6 +1734,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         {
             runs[instance.Id] = run;
             finished.Remove(instance.Id);
+            finished.Remove(instance.SessionId);
             // A stop that named this background run before it had one to stop: it is honoured here, inside the same lock the stop
             // takes, so a stop landing between "is it pending?" and "attach" cannot be lost.
             if (backgroundStopPending.Remove(instance.Id))
@@ -1993,14 +1747,15 @@ public sealed class SubAgentScheduler : ISubAgentControl
         return run;
     }
 
-    private void Detach(string id, SubAgentRun run)
+    private void Detach(AgentInstance instance, SubAgentRun run)
     {
         lock (gate)
         {
-            if (runs.TryGetValue(id, out var current) && ReferenceEquals(current, run))
+            if (runs.TryGetValue(instance.Id, out var current) && ReferenceEquals(current, run))
             {
-                runs.Remove(id);
-                finished.Add(id);
+                runs.Remove(instance.Id);
+                finished.Add(instance.Id);
+                finished.Add(instance.SessionId);
             }
         }
     }
@@ -2015,89 +1770,53 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
         lock (gate)
         {
-            return runs.TryGetValue(agentId, out run!);
+            if (runs.TryGetValue(agentId, out run!))
+            {
+                return true;
+            }
+
+            foreach (var instance in instances.Values)
+            {
+                if (string.Equals(instance.SessionId, agentId, StringComparison.Ordinal)
+                    && runs.TryGetValue(instance.Id, out run!))
+                {
+                    return true;
+                }
+            }
+
+            run = null!;
+            return false;
         }
     }
 
-    private void Register(AgentInstance instance, AgentOwner owner)
+    private void Register(AgentInstance instance)
     {
         lock (gate)
         {
             instances[instance.Id] = instance;
-            owners[instance.Id] = owner;
         }
     }
 
-    /// <summary>An instance with a fresh id of <paramref name="owner"/>'s namespace and its own prompt prefix.</summary>
+    /// <summary>An instance with a fresh id of its kind and its own prompt prefix.</summary>
     private AgentInstance NewInstance(
         AgentDefinition definition,
         string sessionId,
         string workingDirectory,
         int depth,
-        AgentOwner owner,
         string owningSession) =>
         new(
-            NextId(definition.Name, owner),
+            NextId(definition.Name),
             definition,
             sessionId,
             workingDirectory,
             depth,
-            composer.Compose(new PromptInput(
-                layers,
-                owner == AgentOwner.User && UserSessionRole is { } roleForUser
-                    ? roleForUser(definition)
-                    : definition.Prompt)))
+            composer.Compose(new PromptInput(layers, definition.Prompt)))
         {
-            // The tool surface reads this: only a user-driven session may deliver session messages (its root may too).
-            IsUserSession = owner == AgentOwner.User,
             OwningSession = owningSession,
         };
-
-    private AgentInstance? FindUserSession(string sessionId)
+    private string NextId(string kind)
     {
-        lock (gate)
-        {
-            return FindUserSessionLocked(sessionId);
-        }
-    }
-
-    /// <summary><paramref name="instance"/> registered, or the instance another caller registered for the same session first.</summary>
-    private AgentInstance? RegisterUserSession(string sessionId, AgentInstance instance)
-    {
-        lock (gate)
-        {
-            if (FindUserSessionLocked(sessionId) is { } raced)
-            {
-                return raced;
-            }
-
-            instances[instance.Id] = instance;
-            owners[instance.Id] = AgentOwner.User;
-            return null;
-        }
-    }
-
-    /// <summary>The user-driven instance of <paramref name="sessionId"/> this scheduler holds, if any. Called under <see cref="gate"/>.</summary>
-    private AgentInstance? FindUserSessionLocked(string sessionId)
-    {
-        foreach (var (id, instance) in instances)
-        {
-            if (string.Equals(instance.SessionId, sessionId, StringComparison.Ordinal)
-                && owners.TryGetValue(id, out var owner)
-                && owner == AgentOwner.User)
-            {
-                return instance;
-            }
-        }
-
-        return null;
-    }
-
-    private string NextId(string kind, AgentOwner owner)
-    {
-        // Model-spawned children stay <kind>-<n>; user-driven sessions get their own namespace so an id alone says who
-        // registered it (and a future kind named "session" cannot collide).
-        var prefix = owner == AgentOwner.User ? "session" : Identifier(kind);
+        var prefix = Identifier(kind);
         lock (gate)
         {
             var next = counters.TryGetValue(prefix, out var current) ? current + 1 : 1;
@@ -2105,23 +1824,18 @@ public sealed class SubAgentScheduler : ISubAgentControl
             return string.Concat(prefix, "-", next.ToString(CultureInfo.InvariantCulture));
         }
     }
-
     private async Task<string> CreateSessionAsync(
         AgentDefinition definition,
         string task,
         ToolContext context,
-        CancellationToken ct,
-        string? title = null,
-        string? childDriver = null)
+        CancellationToken ct)
     {
         if (store is null)
         {
             return Guid.NewGuid().ToString("n");
         }
 
-        var full = string.IsNullOrWhiteSpace(title)
-            ? string.Concat(definition.Name, ": ", task.Length <= TitleLimit ? task : task[..TitleLimit])
-            : title;
+        var full = string.Concat(definition.Name, ": ", task.Length <= TitleLimit ? task : task[..TitleLimit]);
         if (sessions is null)
         {
             var created = await store.CreateSessionAsync(context.WorkingDirectory, full, ct).ConfigureAwait(false);
@@ -2136,9 +1850,11 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 new SessionCreate(context.WorkingDirectory, full)
                 {
                     ParentSessionId = context.SessionId,
+                    LineageRootId = parent is null
+                        ? null
+                        : string.IsNullOrEmpty(parent.LineageRootId) ? parent.Id : parent.LineageRootId,
                     AgentKind = definition.Name,
                     Task = task,
-                    ChildDriver = childDriver,
                     WorktreePath = parent?.WorktreePath,
                     ProjectId = parent?.ProjectId,
                 },
@@ -2157,7 +1873,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         DateTimeOffset? finishedAt,
         CancellationToken ct)
     {
-        if (stateStore is null || OwnerOf(instance.Id) != AgentOwner.Model)
+        if (stateStore is null)
         {
             return;
         }
@@ -2238,7 +1954,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 {
                     OwningSession = candidate.OwningSession,
                 };
-                var history = await SessionHistory.LoadAsync(sessionStore, state.SessionId, ct).ConfigureAwait(false);
+                var history = await SessionHistory.LoadAsync(sessionStore, state.SessionId, definition.Model, ct).ConfigureAwait(false);
                 if (!HasReusableContext(history))
                 {
                     continue;
@@ -2252,7 +1968,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
                         continue;
                     }
 
-                    owners[state.AgentId] = AgentOwner.Model;
                     lastFinishedAt[state.AgentId] = finishedAt;
                     BumpCounterLocked(definition.Name, state.AgentId);
                 }
@@ -2345,7 +2060,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
         /// </summary>
         private bool Reach(string agentId) =>
             AgentScope.Current is { } scope
-            && scheduler.OwnerOf(agentId) == AgentOwner.Model
             && scheduler.TryGetInstance(agentId, out var target)
             && string.Equals(
                 target.OwningSession,

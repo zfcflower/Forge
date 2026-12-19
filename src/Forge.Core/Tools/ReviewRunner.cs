@@ -257,7 +257,7 @@ public sealed class ReviewRunner
 
     /// <summary>
     /// The line a model reads while a review it started runs: which reviewer is reading what, that the verdict arrives
-    /// later as a session-reply message, and how to stop it. The step's own two lines are appended by the caller that knows
+    /// later as a `<background-result kind=\"subagent\">` message, and how to stop it. The step's own two lines are appended by the caller that knows
     /// the step.
     /// </summary>
     public string StartText(ReviewRunResult started, TodoItem? step)
@@ -285,7 +285,7 @@ public sealed class ReviewRunner
         }
 
         builder.Append(". It runs in the background, so there is no verdict yet: its verdict, findings and guide arrive later as a ")
-            .Append("session-reply message in this conversation, and you can keep working meanwhile (subagent {\"action\":\"stop\",\"agentId\":\"")
+            .Append("`<background-result kind=\"subagent\">` message in this conversation, and you can keep working meanwhile (subagent {\"action\":\"stop\",\"agentId\":\"")
             .Append(started.AgentId).Append("\"} ends it).");
         if (step is not null)
         {
@@ -325,7 +325,7 @@ public sealed class ReviewRunner
                     token = null;
                     return new ReviewRunResult(
                         ReviewRunStatus.Failed,
-                        $"Step '{pendingStep.Id}' already has a review in flight. Wait for its session-reply report before starting another review.");
+                        $"Step '{pendingStep.Id}' already has a review in flight. Wait for its `<background-result kind=\"subagent\">` report before starting another review.");
                 }
             }
 

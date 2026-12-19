@@ -88,9 +88,14 @@ public sealed record ModelMetadata(int? ContextWindow, ModelPricing? Pricing, in
     /// <summary>What the model accepts, when any source described it.</summary>
     public ModelCapabilities? Capabilities { get; init; }
 
+    /// <summary>
+    /// True when this model's provider route is configured to compact natively instead of writing a text summary.
+    /// </summary>
+    public bool? NativeCompaction { get; init; }
+
     /// <summary>At least one half carries a value; a fully unknown metadata is never worth showing.</summary>
     public bool IsKnown =>
-        ContextWindow is > 0 || Pricing is not null || MaxOutputTokens is > 0 || InputLimit is > 0 || Capabilities is { IsKnown: true };
+        ContextWindow is > 0 || Pricing is not null || MaxOutputTokens is > 0 || InputLimit is > 0 || Capabilities is { IsKnown: true } || NativeCompaction is not null;
 
     /// <summary>
     /// Field-wise merge: every field <paramref name="other"/> knows replaces the one here, every unknown field of
@@ -117,6 +122,7 @@ public sealed record ModelMetadata(int? ContextWindow, ModelPricing? Pricing, in
             other.InputLimit is > 0 ? other.InputLimit : InputLimit)
         {
             Capabilities = capabilities?.IsKnown == true ? capabilities : null,
+            NativeCompaction = other.NativeCompaction ?? NativeCompaction,
         };
     }
 }

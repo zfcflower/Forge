@@ -51,12 +51,11 @@ public sealed class SessionTurnSignalTests : IDisposable
                 root);
             using var http = new HttpClient();
             var tab = new SessionWorkspaceViewModel(
-                root with { Id = "draft-1", ParentSessionId = root.Id, ChildDriver = AgentSessionKinds.ChildDriverUser },
+                root,
                 runtime,
                 checkpoints: null,
                 store,
-                new ProviderServices(Path.Combine(directory, "settings.json"), directory, http),
-                agentSession: new AgentSessionLaunch(root, Ordinal: 1, IsDraft: true, Forge.Core.Prompts.BuiltInAgents.Worker))
+                new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
             {
                 // Nothing fires behind an assertion unless the case asks for it.
                 AutoResumeDelay = TimeSpan.FromMinutes(5),
@@ -242,12 +241,11 @@ public sealed class SessionTurnSignalTests : IDisposable
             root);
         using var http = new HttpClient();
         var tab = new SessionWorkspaceViewModel(
-            root with { Id = "draft-1", ParentSessionId = root.Id, ChildDriver = AgentSessionKinds.ChildDriverUser },
+            root,
             runtime,
             checkpoints: null,
             store,
-            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http),
-            agentSession: new AgentSessionLaunch(root, Ordinal: 1, IsDraft: true, Forge.Core.Prompts.BuiltInAgents.Worker))
+            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
         {
             // Nothing fires behind an assertion unless the case asks for it.
             AutoResumeDelay = TimeSpan.FromMinutes(5),

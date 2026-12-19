@@ -388,13 +388,18 @@ internal sealed class ConnectedProvider
             return cached;
         }
 
-        var metadata = ModelMetadataResolver.Resolve(
+        var resolved = ModelMetadataResolver.Resolve(
             modelId,
             modelCatalog?.Lookup(Definition.PresetId, Definition.Id, Definition.DisplayName, modelId),
             cache.Get(Id, modelId),
             Definition.Overrides.TryGetValue(modelId, out var overridden) ? overridden : null);
-        memo?.Set(Id, modelId, metadata);
-        return metadata;
+        if (resolved.NativeCompaction is null && Definition.NativeCompaction)
+        {
+            resolved = resolved with { NativeCompaction = true };
+        }
+
+        memo?.Set(Id, modelId, resolved);
+        return resolved;
     }
 
     /// <summary>
@@ -484,7 +489,8 @@ internal sealed class ConnectedProvider
                     credentials,
                     (key, baseUrl, style, extraHeaders) => ChatProviderPipeline.Build(
                         ProviderFactory.Create(BuildConfig(key, baseUrl, style, extraHeaders), http, Options),
-                        new RetryMiddleware(ProviderRateLimiter.Shared)));
+                        new RetryMiddleware(ProviderRateLimiter.Shared)),
+                    supportsNativeCompaction: Definition.Protocol == ProviderProtocol.OpenAiResponses);
 
             default:
                 return Missing(ProviderStrings.ProvidersStatusNoCredentialText());

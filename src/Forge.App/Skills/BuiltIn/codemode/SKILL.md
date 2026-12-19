@@ -32,7 +32,7 @@ Scripts have no direct filesystem, process, or network APIs — every effect goe
 Callable: **only tools your agent holds AND on the script surface** (file/shell tools, `repo_map`, code-intelligence tools `file_outline`/`find_symbol`/`hover`/`goto_definition`/`find_references`, spec tools `spec_get`/`spec_graph`/`spec_search`/`spec_edit`/`spec_validate`, web, read-only git except `git_diff`, MCP, and plugin tools). `Tools.Names` is authoritative — calling anything outside it returns `IsSuccess == false` (`Describe` on it throws).
 
 Never callable inside `run_code` (always call directly if held):
-- Harness tools: `run_code`, `read_artifact`, `session_read`, `session_search`, `ask_user`, `todo`, `set_title`, `skill`, `models`, `spawn_agent`, `subagent`, `message_session`
+- Harness tools: `run_code`, `read_artifact`, `session_read`, `session_search`, `ask_user`, `todo`, `set_title`, `skill`, `models`, `spawn_agent`, `subagent`, `message_session`, `wait`, `cancel`
 - `mcp_tool_search`, `git_diff`, git write tools, the review-comment tools, and the `extension` tool.
 
 See `run_code`'s tool description for live limits. Quick notes:

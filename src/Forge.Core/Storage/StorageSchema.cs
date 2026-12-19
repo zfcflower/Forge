@@ -12,7 +12,7 @@ namespace Forge.Core.Storage;
 internal static partial class StorageSchema
 {
     /// <summary>Schema version this build writes and reads.</summary>
-    public const int Version = 26;
+    public const int Version = 28;
 
     public const string StatusActive = "Active";
     public const string StatusArchived = "Archived";
@@ -31,13 +31,7 @@ internal static partial class StorageSchema
     public const string TodoOriginUser = "user";
 
     /// <summary>
-    /// The only text <c>sessions.child_driver</c> stores: a session the user opened under a root session. Every other
-    /// session - a root, or a child the model spawned - keeps NULL.
-    /// </summary>
-    public const string ChildDriverUser = "user";
-
-    /// <summary>
-    /// Step 0's schema, which the V1 step creates a new file from. <c>sessions.child_driver</c> rides this create script
+    /// Step 0's schema, which the V1 step creates a new file from. The historical <c>sessions.child_driver</c> column
     /// instead of getting a ladder step: <c>CREATE TABLE IF NOT EXISTS</c> leaves an existing table untouched, so a file
     /// written before the column existed keeps failing when it is read (deliberate - the product is unreleased, so an old
     /// database is deleted and rebuilt rather than migrated).
@@ -75,6 +69,10 @@ internal static partial class StorageSchema
             error TEXT NULL,
             usage_json TEXT NULL,
             metadata_json TEXT NULL,
+            native_json TEXT NULL,
+            input_id TEXT NULL,
+            error_type TEXT NULL,
+            input_delivery TEXT NULL,
             at TEXT NOT NULL,
             PRIMARY KEY (session_id, seq)
         ) WITHOUT ROWID;
@@ -91,6 +89,9 @@ internal static partial class StorageSchema
         ALTER TABLE sessions ADD COLUMN status TEXT NOT NULL DEFAULT 'Active';
         ALTER TABLE sessions ADD COLUMN last_active_at TEXT NOT NULL DEFAULT '';
         ALTER TABLE sessions ADD COLUMN last_active_ticks INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE sessions ADD COLUMN model TEXT NULL;
+        ALTER TABLE sessions ADD COLUMN model_provider TEXT NULL;
+        ALTER TABLE sessions ADD COLUMN model_effort INTEGER NULL;
         """;
 
     private const string V1SchemaSql = """
@@ -351,6 +352,27 @@ internal static partial class StorageSchema
         await EnsureOwnedTimestampsAsync(connection, "sub_agent_state", ct).ConfigureAwait(false);
     }
 
+    /// <summary>Creates the background-job table when the file does not have it yet (a new side table, not a ladder step).</summary>
+    public static async Task EnsureBackgroundJobsAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE IF NOT EXISTS background_jobs (
+                id               TEXT NOT NULL,
+                session_id       TEXT NOT NULL,
+                owner_session_id TEXT NOT NULL,
+                agent_id         TEXT NULL,
+                kind             TEXT NOT NULL,
+                description      TEXT NOT NULL,
+                started_at       TEXT NOT NULL,
+                PRIMARY KEY (owner_session_id, id)
+            );
+            CREATE INDEX IF NOT EXISTS ix_background_jobs_owner ON background_jobs (owner_session_id, started_at);
+            """;
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
     /// <summary>Adds a column an older build of an owner-created table did not have; a no-op once it is there.</summary>
     private static async Task EnsureColumnAsync(
         SqliteConnection connection,
@@ -502,6 +524,12 @@ internal static partial class StorageSchema
                 break;
             case 25:
                 await MigrateToV26Async(connection, transaction, ct).ConfigureAwait(false);
+                break;
+            case 26:
+                await MigrateToV27Async(connection, transaction, ct).ConfigureAwait(false);
+                break;
+            case 27:
+                await MigrateToV28Async(connection, transaction, ct).ConfigureAwait(false);
                 break;
             default:
                 throw new InvalidOperationException($"No migration from schema {current.ToString(CultureInfo.InvariantCulture)}.");
@@ -865,6 +893,10 @@ internal static partial class StorageSchema
                 error TEXT NULL,
                 usage_json TEXT NULL,
                 metadata_json TEXT NULL,
+                native_json TEXT NULL,
+                input_id TEXT NULL,
+                error_type TEXT NULL,
+                input_delivery TEXT NULL,
                 at TEXT NOT NULL,
                 PRIMARY KEY (session_id, seq)
             ) WITHOUT ROWID;
@@ -901,6 +933,10 @@ internal static partial class StorageSchema
                 error TEXT NULL,
                 usage_json TEXT NULL,
                 metadata_json TEXT NULL,
+                native_json TEXT NULL,
+                input_id TEXT NULL,
+                error_type TEXT NULL,
+                input_delivery TEXT NULL,
                 at TEXT NOT NULL,
                 PRIMARY KEY (session_id, seq)
             ) WITHOUT ROWID;
@@ -909,6 +945,55 @@ internal static partial class StorageSchema
             ct).ConfigureAwait(false);
         await AddColumnIfMissingAsync(connection, transaction, "messages", "model_key", "TEXT NULL", ct).ConfigureAwait(false);
         await InstallTimestampGuardsAsync(connection, transaction, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The v27 step: sessions are independent main rows (multiple Active sessions may share a workspace, legacy user-driven
+    /// child sessions become roots, handover summaries are no longer an origin), each main session persists its selected
+    /// model, and compactions store native windows, idempotent input ids and structured error types.
+    /// </summary>
+    private static async Task MigrateToV27Async(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        CancellationToken ct)
+    {
+        await AddColumnIfMissingAsync(connection, transaction, "sessions", "model", "TEXT NULL", ct).ConfigureAwait(false);
+        await AddColumnIfMissingAsync(connection, transaction, "sessions", "model_provider", "TEXT NULL", ct).ConfigureAwait(false);
+        await AddColumnIfMissingAsync(connection, transaction, "sessions", "model_effort", "INTEGER NULL", ct).ConfigureAwait(false);
+        await AddColumnIfMissingAsync(connection, transaction, "session_compactions", "native_json", "TEXT NULL", ct).ConfigureAwait(false);
+        await AddColumnIfMissingAsync(connection, transaction, "session_compactions", "input_id", "TEXT NULL", ct).ConfigureAwait(false);
+        await AddColumnIfMissingAsync(connection, transaction, "session_compactions", "error_type", "TEXT NULL", ct).ConfigureAwait(false);
+        await AddColumnIfMissingAsync(connection, transaction, "session_compactions", "input_delivery", "TEXT NULL", ct).ConfigureAwait(false);
+        await ExecuteAsync(connection, transaction, "DROP INDEX IF EXISTS ux_sessions_occupancy;", ct).ConfigureAwait(false);
+        await ExecuteAsync(
+            connection,
+            transaction,
+            """
+            UPDATE sessions SET parent_session_id = NULL, child_driver = NULL WHERE child_driver = 'user';
+            UPDATE sessions SET origin_kind = 'blank' WHERE origin_kind = 'summary';
+            UPDATE session_compactions SET input_id = NULL
+            WHERE input_id IS NOT NULL
+              AND EXISTS (
+                  SELECT 1 FROM session_compactions other
+                  WHERE other.input_id = session_compactions.input_id
+                    AND (other.session_id < session_compactions.session_id
+                         OR (other.session_id = session_compactions.session_id AND other.seq < session_compactions.seq))
+              );
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_session_compactions_input ON session_compactions (input_id) WHERE input_id IS NOT NULL;
+            """,
+            ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The v28 step: a session may hold its own working directory (the composer's <c>/cd</c>), kept apart from
+    /// <c>workspace_path</c> so project/worktree ownership and removal keep following the original workspace.
+    /// </summary>
+    private static async Task MigrateToV28Async(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        CancellationToken ct)
+    {
+        await AddColumnIfMissingAsync(connection, transaction, "sessions", "working_directory", "TEXT NULL", ct).ConfigureAwait(false);
     }
 
     /// <summary>

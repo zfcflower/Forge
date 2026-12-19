@@ -121,6 +121,7 @@ public sealed class GoogleProvider : HttpChatProvider
 
     private protected override ChunkedBuffer BuildBody(ChatRequest request) => ProviderJson.Write(writer =>
     {
+        ProviderJson.RejectNativeCompaction(request.Messages, ProviderFactory.GoogleGeminiKind);
         WriteSystemInstruction(writer, request);
 
         writer.WriteStartArray("contents");

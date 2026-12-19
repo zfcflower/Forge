@@ -8,6 +8,33 @@ using Forge.App.Logging;
 
 namespace Forge.App.Lifecycle;
 
+/// <summary>The git primitives the fork reads and uses.</summary>
+internal interface IHandoverGit
+{
+    /// <summary>Uncommitted paths, untracked included; null when the directory is not a git working tree.</summary>
+    Task<IReadOnlyList<string>?> UncommittedAsync(string directory, CancellationToken ct);
+
+    /// <summary>The HEAD commit; null on an unborn branch.</summary>
+    Task<string?> HeadAsync(string directory, CancellationToken ct);
+}
+
+/// <summary>The real <see cref="IHandoverGit"/>: status and HEAD through <see cref="GitCli"/>.</summary>
+internal sealed class HandoverGit(GitCli git) : IHandoverGit
+{
+    public async Task<IReadOnlyList<string>?> UncommittedAsync(string directory, CancellationToken ct)
+    {
+        if (!Directory.Exists(directory) || !await git.IsRepositoryAsync(directory, ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var status = await git.GetStatusAsync(directory, includeUntracked: true, ct).ConfigureAwait(false);
+        return [.. status.Select(static entry => entry.Path)];
+    }
+
+    public Task<string?> HeadAsync(string directory, CancellationToken ct) => git.RevParseAsync(directory, "HEAD", ct);
+}
+
 /// <summary>The git half of a parallel fork; <see cref="ForkGit"/> is the real one, a host substitutes its own.</summary>
 internal interface IForkGit : IHandoverGit
 {
@@ -32,9 +59,9 @@ internal interface IForkGit : IHandoverGit
 }
 
 /// <summary>The real <see cref="IForkGit"/>: reads through <see cref="GitCli"/> and creates the worktree through <see cref="WorktreeService"/>.</summary>
-internal sealed class ForkGit(GitCli git, StepCommitter committer, WorktreeService worktrees) : IForkGit
+internal sealed class ForkGit(GitCli git, WorktreeService worktrees) : IForkGit
 {
-    private readonly HandoverGit handover = new(git, committer);
+    private readonly HandoverGit handover = new(git);
 
     public Task<IReadOnlyList<string>?> UncommittedAsync(string directory, CancellationToken ct) => handover.UncommittedAsync(directory, ct);
 
@@ -46,10 +73,6 @@ internal sealed class ForkGit(GitCli git, StepCommitter committer, WorktreeServi
 
     public Task<bool> IsValidBranchNameAsync(string repositoryRoot, string name, CancellationToken ct) =>
         git.IsValidBranchNameAsync(repositoryRoot, name, ct);
-
-    /// <summary><c>IHandoverGit</c>'s commit: the fork itself never commits, the interface is what the reads come through.</summary>
-    public Task<StepCommitResult> CommitAsync(string directory, string message, CancellationToken ct) =>
-        handover.CommitAsync(directory, message, ct);
 
     public Task<WorktreeSession> CreateWorktreeAsync(
         string repositoryRoot,

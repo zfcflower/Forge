@@ -77,7 +77,7 @@ public sealed class DroppedReceiptTests : IDisposable
             {
                 AutoResumeDelay = TimeSpan.FromMinutes(5),
             };
-            var dropped = new List<string>();
+            var dropped = new List<ChatMessage>();
             tab.DroppedReceipt += dropped.Add;
 
             try
@@ -88,7 +88,9 @@ public sealed class DroppedReceiptTests : IDisposable
                 Assert.True(tab.IsRunning);
 
                 // The receipt waits behind the running turn - which is exactly the state the seam answered "kept" for.
-                Assert.True(tab.TryQueueMessage("receipt text", receipt: true));
+                Assert.True(tab.TryQueueMessage(
+                    ChatMessage.Synthetic("receipt text", description: "background", source: "background"),
+                    receipt: true));
                 Assert.Single(tab.Queued);
 
                 // Taken over: the queue belongs to the view that replaces this one, so the receipt must not be written here -
@@ -99,7 +101,11 @@ public sealed class DroppedReceiptTests : IDisposable
 
                 // Closing takes the queue with it, so the row is what keeps the earlier "kept" true. Exactly once.
                 tab.Dispose();
-                Assert.Equal(["receipt text"], dropped);
+                var droppedReceipt = Assert.Single(dropped);
+                Assert.Equal("receipt text", SessionRuntime.MessageText(droppedReceipt));
+                Assert.Equal(MessageKind.Synthetic, droppedReceipt.Kind);
+                Assert.Equal("background", droppedReceipt.Source);
+                Assert.Equal("background", droppedReceipt.Description);
             }
             finally
             {

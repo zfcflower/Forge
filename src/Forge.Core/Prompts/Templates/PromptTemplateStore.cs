@@ -353,7 +353,7 @@ public sealed class PromptTemplateStore : IPromptTemplateStore
         var order = new List<string>();
         foreach (var builtIn in Registry.All)
         {
-            if (builtIn.Kind != kind)
+            if (builtIn.Kind != kind || PromptTemplateIds.IsHidden(kind, builtIn.Id))
             {
                 continue;
             }
@@ -367,6 +367,11 @@ public sealed class PromptTemplateStore : IPromptTemplateStore
         {
             foreach (var file in ReadDirectory(kind, scope, workspace))
             {
+                if (PromptTemplateIds.IsHidden(kind, file.Id))
+                {
+                    continue;
+                }
+
                 if (!byId.TryGetValue(file.Id, out var chain))
                 {
                     byId[file.Id] = chain = [];

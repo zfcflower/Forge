@@ -21,6 +21,7 @@ internal static class CompactionScenarios
         yield return Wire();
         yield return Estimate("compaction.estimate.history", HistoryMessages, warmup: 20, iterations: 200, "the whole history on the cold path");
         yield return Estimate("compaction.estimate.appended", 20, warmup: 500, iterations: 20_000, "the appended tail on the steady-state path");
+        yield return ShapedEstimate();
         yield return RecentText();
         yield return Flatten();
     }
@@ -115,6 +116,65 @@ internal static class CompactionScenarios
                 Check = comparison => comparison.Implementation.Signature > 0
                     ? new Verdict("the estimate is computed", $"{comparison.Implementation.Signature} tokens", true)
                     : new Verdict("the estimate is computed", "0 tokens", false),
+            }));
+    }
+
+    /// <summary>
+    /// The per-request prompt estimate as the loop now computes it: while summing the history it checks each message for
+    /// media that needs shaping, falling back to one shaping pass only when present. The baseline is the previous path that
+    /// summed without the check. Text-only messages make the two signatures identical.
+    /// </summary>
+    private static BenchScenario ShapedEstimate()
+    {
+        var messages = Messages(HistoryMessages);
+        const string system = "You are Forge.";
+        return new BenchScenario(
+            "compaction.estimate.shaped",
+            "compaction",
+            Heavy: false,
+            token => Task.FromResult(new BenchCase
+            {
+                Warmup = 20,
+                Iterations = 200,
+                Note = $"{HistoryMessages} text messages: one pass summing the estimate with the media-presence check, vs the same pass without it",
+                Run = token =>
+                {
+                    long total = CompactionTokens.Count(system);
+                    foreach (var message in messages)
+                    {
+                        total += CompactionTokens.EstimateMessage(message, out var needsShaping);
+                        if (needsShaping)
+                        {
+                            var shaped = ProviderRequestShaper.Shape([message], ModelInputs.Text, wireCarries: null, includeToolImages: true);
+                            foreach (var item in shaped)
+                            {
+                                total += CompactionTokens.EstimateMessage(item);
+                            }
+                        }
+                    }
+
+                    return Task.FromResult(new OpResult(
+                        Items: messages.Count,
+                        Signature: (int)Math.Min(int.MaxValue, total)));
+                },
+                Baseline = token =>
+                {
+                    long total = CompactionTokens.Count(system);
+                    foreach (var message in messages)
+                    {
+                        total += CompactionTokens.EstimateMessage(message);
+                    }
+
+                    return Task.FromResult(new OpResult(
+                        Items: messages.Count,
+                        Signature: (int)Math.Min(int.MaxValue, total)));
+                },
+                BaselineName = "per-message estimate without the media-presence check",
+                Check = comparison => comparison.Baseline is { } baseline
+                    && comparison.Implementation.Signature == baseline.Signature
+                    && baseline.Signature > 0
+                        ? new Verdict("shaped and unshaped estimates agree", $"{comparison.Implementation.Signature} tokens", true)
+                        : new Verdict("shaped and unshaped estimates agree", "signature mismatch", false),
             }));
     }
 

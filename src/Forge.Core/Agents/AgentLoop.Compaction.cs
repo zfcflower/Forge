@@ -22,6 +22,13 @@ public sealed partial class AgentLoop
     private static readonly double[] ShrinkSteps = [0.85, 0.7, 0.5, 0.35];
 
     private readonly Lock compactionGate = new();
+    private readonly Lock manualCompactionGate = new();
+    private readonly SemaphoreSlim manualAdmissionGate = new(1, 1);
+    private readonly Dictionary<string, PendingManualCompaction> manualCompactionsBySession = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PendingManualCompaction> manualCompactionsById = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim rootExecutionGate = new(1, 1);
+    private readonly CancellationTokenSource manualDrainCancellation = new();
+    private int activeRootTurns;
     private readonly Dictionary<string, HeldCompaction> heldCompactions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IdleTimerState> idleCompactionTimers = new(StringComparer.Ordinal);
     private bool compactionDisposed;
@@ -33,7 +40,7 @@ public sealed partial class AgentLoop
         Manual,
     }
 
-    private sealed record CompactionPayload(string Text, long? KeepSeq, TokenUsage Usage);
+    private sealed record CompactionPayload(string Text, long? KeepSeq, TokenUsage Usage, string? NativeJson = null, string? InputId = null);
 
     private sealed record CompactionConversation(
         string System,
@@ -78,6 +85,120 @@ public sealed partial class AgentLoop
         public IdleCompactionWindow? Idle { get; set; }
     }
 
+    private sealed class PendingManualCompaction : IDisposable
+    {
+        private readonly CancellationTokenSource cancellation = new();
+        private readonly Lock cancellationGate = new();
+        private CancellationTokenRegistration registration;
+        private bool disposed;
+        private int settled;
+        private int canceled;
+
+        public PendingManualCompaction(
+            string id,
+            string sessionId,
+            string delivery,
+            DateTimeOffset createdAt,
+            IAgentEventSink sink,
+            AgentInstance instance,
+            long? seq)
+        {
+            Id = id;
+            SessionId = sessionId;
+            Delivery = delivery;
+            CreatedAt = createdAt;
+            Sink = sink;
+            Instance = instance;
+            Seq = seq;
+            Cancellation = cancellation.Token;
+        }
+
+        public string Id { get; }
+
+        public string SessionId { get; }
+
+        public string Delivery { get; }
+
+        public DateTimeOffset CreatedAt { get; }
+
+        public IAgentEventSink Sink { get; }
+
+        public AgentInstance Instance { get; }
+
+        /// <summary>Owned cancellation for this request; cancelling the caller token settles a pending request as interrupted.</summary>
+        public CancellationToken Cancellation { get; }
+
+        public bool Canceled => Volatile.Read(ref canceled) != 0;
+
+        public TaskCompletionSource<ManualCompactionOutcome> Completion { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool Processing { get; set; }
+
+        public CompactionStatus Status { get; set; } = CompactionStatus.Running;
+
+        public long? Seq { get; }
+
+        public string? Error { get; set; }
+
+        public string? ErrorType { get; set; }
+
+        /// <summary>The reserved durable row has been moved out of Running; guarded by the compaction engine's ordering.</summary>
+        public bool RowSettled { get; set; }
+
+        public void Bind(CancellationToken caller)
+        {
+            if (!caller.CanBeCanceled)
+            {
+                return;
+            }
+
+            lock (cancellationGate)
+            {
+                if (disposed)
+                {
+                    return;
+                }
+
+                registration = caller.Register(static state => ((PendingManualCompaction)state!).Cancel(), this);
+            }
+        }
+
+        private void Cancel()
+        {
+            Volatile.Write(ref canceled, 1);
+            try
+            {
+                cancellation.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The request settled before the caller's late cancellation reached its registration.
+            }
+        }
+
+        public void Dispose()
+        {
+            CancellationTokenRegistration toDispose;
+            lock (cancellationGate)
+            {
+                if (disposed)
+                {
+                    return;
+                }
+
+                disposed = true;
+                toDispose = registration;
+                registration = default;
+            }
+
+            toDispose.Dispose();
+            cancellation.Dispose();
+        }
+
+        public bool TryClaimSettlement() => Interlocked.Exchange(ref settled, 1) == 0;
+    }
+
     private void DisposeCompaction()
     {
         List<HeldCompaction> held;
@@ -96,6 +217,20 @@ public sealed partial class AgentLoop
             idleCompactionTimers.Clear();
         }
 
+        List<PendingManualCompaction> pending;
+        lock (manualCompactionGate)
+        {
+            pending = [.. manualCompactionsBySession.Values];
+            manualCompactionsBySession.Clear();
+            manualCompactionsById.Clear();
+        }
+
+        manualDrainCancellation.Cancel();
+        foreach (var item in pending)
+        {
+            SettlePending(item, CompactionStatus.Failed, "Compaction was interrupted", result: null, "compaction.interrupted");
+        }
+
         foreach (var item in held)
         {
             ReleaseHeld(item, cancel: true);
@@ -106,6 +241,25 @@ public sealed partial class AgentLoop
         {
             CancelTimer(timer.Cancellation);
         }
+    }
+
+    private static void SettlePending(
+        PendingManualCompaction pending,
+        CompactionStatus status,
+        string? error,
+        CompactionResult? result,
+        string? errorType = null)
+    {
+        if (!pending.TryClaimSettlement())
+        {
+            return;
+        }
+
+        pending.Status = status;
+        pending.Error = error;
+        pending.ErrorType = errorType;
+        pending.Completion.TrySetResult(new ManualCompactionOutcome(status, result, error) { ErrorType = errorType });
+        pending.Dispose();
     }
 
     private static void CancelTimer(CancellationTokenSource timer)
@@ -247,7 +401,7 @@ public sealed partial class AgentLoop
         }
 
         var store = services.Store ?? throw new CompactionFailedException("This agent has no session store to compact.");
-        var entries = await SessionHistory.LoadEntriesAsync(store, instance.SessionId, ct).ConfigureAwait(false);
+        var entries = await SessionHistory.LoadEntriesAsync(store, instance.SessionId, instance.Definition.Model, ct).ConfigureAwait(false);
         var state = new SessionCompactionState(entries);
         instance.CompactionState = state;
         return state;
@@ -265,46 +419,73 @@ public sealed partial class AgentLoop
         IReadOnlyList<CompactionEntry> entries,
         ModelSettings model)
     {
-        var inputs = services.Options.ModelInputs?.Invoke(model);
-        var includeToolImages = SendsToolImages(model);
         var anchorIndex = LastMeasuredAssistantIndex(entries, model);
+        long direct = 0;
+        var needsShaping = false;
         if (anchorIndex >= 0)
         {
-            var anchor = entries[anchorIndex];
-            var measured = CompactionTokens.MeasuredTokens(anchor.Usage!);
-            long estimated = 0;
             for (var index = anchorIndex + 1; index < entries.Count; index++)
             {
-                estimated += EstimateEntryMessage(entries[index], inputs, includeToolImages);
+                direct += EstimateEntry(entries[index], model, ref needsShaping);
             }
 
-            return new CompactionEstimate(measured, (int)Math.Min(int.MaxValue, estimated));
+            if (!needsShaping)
+            {
+                return new CompactionEstimate(
+                    CompactionTokens.MeasuredTokens(entries[anchorIndex].Usage!),
+                    (int)Math.Min(int.MaxValue, direct));
+            }
+
+            var shaped = ProviderRequestShaper.Shape(
+                SessionProjection.ToMessages(entries, model, anchorIndex),
+                services.Options.ModelInputs?.Invoke(model),
+                WireCheck(model),
+                SendsToolImages(model));
+            // The anchor is the first projected message (an assistant message is not a compaction), and its measured usage
+            // already covers it.
+            long estimated = 0;
+            for (var index = 1; index < shaped.Count; index++)
+            {
+                estimated += CompactionTokens.EstimateMessage(shaped[index]);
+            }
+
+            return new CompactionEstimate(
+                CompactionTokens.MeasuredTokens(entries[anchorIndex].Usage!),
+                (int)Math.Min(int.MaxValue, estimated));
         }
 
-        long total = CompactionTokens.Count(instance.Prompt.StablePrefix);
+        direct = CompactionTokens.Count(instance.Prompt.StablePrefix);
         foreach (var definition in tools.Current().Definitions)
         {
-            total += CompactionTokens.EstimateTool(definition);
+            direct += CompactionTokens.EstimateTool(definition);
         }
 
         foreach (var entry in entries)
         {
-            total += EstimateEntryMessage(entry, inputs, includeToolImages);
+            direct += EstimateEntry(entry, model, ref needsShaping);
         }
 
-        return new CompactionEstimate(0, (int)Math.Min(int.MaxValue, total));
+        return !needsShaping
+            ? new CompactionEstimate(0, (int)Math.Min(int.MaxValue, direct))
+            : new CompactionEstimate(0, EstimateMessages(instance, tools, SessionProjection.ToMessages(entries, model), model));
     }
 
-    private static int EstimateEntryMessage(CompactionEntry entry, ModelInputs? inputs, bool includeToolImages)
+    private static int EstimateEntry(CompactionEntry entry, ModelSettings model, ref bool needsShaping)
     {
-        if (entry.IsCompaction)
+        var (head, tail) = SessionProjection.Project(entry, model);
+        var estimate = head is { } first ? EstimateMessage(first, ref needsShaping) : 0;
+        return tail is { } second ? estimate + EstimateMessage(second, ref needsShaping) : estimate;
+    }
+
+    private static int EstimateMessage(ChatMessage message, ref bool needsShaping)
+    {
+        var estimate = CompactionTokens.EstimateMessage(message, out var media);
+        if (media)
         {
-            return CompactionTokens.Count(SessionRecentText.Checkpoint(entry.Compaction!, entry.RecentText));
+            needsShaping = true;
         }
 
-        return entry.Message is { } message
-            ? CompactionTokens.EstimateMessage(CompactionMedia.Filter(message, inputs, includeToolImages))
-            : 0;
+        return estimate;
     }
 
     private static int LastMeasuredAssistantIndex(IReadOnlyList<CompactionEntry> entries, ModelSettings model)
@@ -343,24 +524,15 @@ public sealed partial class AgentLoop
         AgentInstance instance,
         ToolSelection tools,
         IReadOnlyList<CompactionEntry> entries,
+        ModelSettings model,
         int maxTokens,
         ModelInputs? inputs,
-        bool includeToolImages)
+        bool includeToolImages,
+        Func<string, bool>? wireCarries)
     {
-        var messages = new List<ChatMessage>(entries.Count);
-        foreach (var entry in entries)
-        {
-            if (entry.IsCompaction)
-            {
-                messages.Add(ChatMessage.User(SessionRecentText.Checkpoint(entry.Compaction!, entry.RecentText)));
-            }
-            else if (entry.Message is { } message)
-            {
-                messages.Add(CompactionMedia.Filter(message, inputs, includeToolImages));
-            }
-        }
-
-        return new CompactionConversation(instance.Prompt.StablePrefix, tools.Current().Definitions, messages, maxTokens);
+        var messages = SessionProjection.ToMessages(entries, model);
+        var shaped = ProviderRequestShaper.Shape(messages, inputs, wireCarries, includeToolImages);
+        return new CompactionConversation(instance.Prompt.StablePrefix, tools.Current().Definitions, [.. shaped], maxTokens);
     }
 
     private CompactionEstimate? MeasuredPrompt(
@@ -382,7 +554,8 @@ public sealed partial class AgentLoop
     private static bool Due(
         IReadOnlyList<CompactionEntry> entries,
         CompactionEstimate estimate,
-        double ceiling)
+        double ceiling,
+        ModelSettings model)
     {
         if (!double.IsFinite(ceiling))
         {
@@ -392,6 +565,21 @@ public sealed partial class AgentLoop
         if (entries.Count > 0 && entries[^1].IsCompaction)
         {
             return false;
+        }
+
+        // A provider-native window estimates as nothing, so wait until the response after it was measured.
+        for (var index = entries.Count - 1; index >= 0; index--)
+        {
+            var entry = entries[index];
+            if (entry.IsCompaction && entry.Compaction!.NativeJson is { Length: > 0 })
+            {
+                if (LastMeasuredAssistantIndex(entries, model) < index)
+                {
+                    return false;
+                }
+
+                break;
+            }
         }
 
         return estimate.Total >= ceiling;
@@ -414,9 +602,9 @@ public sealed partial class AgentLoop
         }
 
         var state = await EnsureCompactionStateAsync(instance, ct).ConfigureAwait(false);
-        var entries = state.Entries;
+        var entries = state.Snapshot();
         var estimate = EstimatePrompt(instance, tools, entries);
-        if (Due(entries, estimate, policy.Ceiling(instance.Definition.Model)))
+        if (Due(entries, estimate, policy.Ceiling(instance.Definition.Model), instance.Definition.Model))
         {
             await CompactCoreAsync(
                 instance,
@@ -426,11 +614,14 @@ public sealed partial class AgentLoop
                 entries,
                 estimate,
                 ct).ConfigureAwait(false);
-            entries = state.Entries;
+            entries = state.Snapshot();
             estimate = EstimatePrompt(instance, tools, entries);
         }
 
-        await PrecomputeAsync(instance, tools, entries, estimate, idle: null, ct).ConfigureAwait(false);
+        if (!IsNativeCompaction(instance.Definition.Model))
+        {
+            await PrecomputeAsync(instance, tools, entries, estimate, idle: null, ct).ConfigureAwait(false);
+        }
     }
 
     private async Task PrecomputeAfterTurnAsync(
@@ -445,7 +636,7 @@ public sealed partial class AgentLoop
         }
 
         var policy = CurrentCompaction;
-        if (!policy.Auto || !policy.Background)
+        if (!policy.Auto || !policy.Background || IsNativeCompaction(instance.Definition.Model))
         {
             return;
         }
@@ -453,14 +644,14 @@ public sealed partial class AgentLoop
         IReadOnlyList<CompactionEntry> entries;
         if (instance.CompactionState is { } state)
         {
-            entries = state.Entries;
+            entries = state.Snapshot();
         }
         else
         {
             try
             {
                 state = await EnsureCompactionStateAsync(instance, CancellationToken.None).ConfigureAwait(false);
-                entries = state.Entries;
+                entries = state.Snapshot();
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
@@ -489,7 +680,7 @@ public sealed partial class AgentLoop
         CancellationToken ct)
     {
         var policy = CurrentCompaction;
-        if (services.Store is null || !policy.Background || !policy.Auto)
+        if (services.Store is null || !policy.Background || !policy.Auto || IsNativeCompaction(instance.Definition.Model))
         {
             return;
         }
@@ -524,8 +715,12 @@ public sealed partial class AgentLoop
         policy.IdleCompaction
         && policy.Auto
         && policy.Background
+        && !IsNativeCompaction(instance.Definition.Model)
         && instance.Depth == 0
         && HasOutstandingBackground?.Invoke(instance.SessionId) != true;
+
+    private bool IsNativeCompaction(ModelSettings model) =>
+        services.Options.NativeCompaction?.Invoke(model) == true;
 
     internal Func<string, bool>? HasOutstandingBackground { get; set; }
 
@@ -671,7 +866,7 @@ public sealed partial class AgentLoop
                     return;
                 }
 
-                var entries = await SessionHistory.LoadEntriesAsync(store, sessionId, cancellation.Token)
+                var entries = await SessionHistory.LoadEntriesAsync(store, sessionId, instance.Definition.Model, cancellation.Token)
                     .ConfigureAwait(false);
                 var anchor = IdleAnchorIndex(entries, instance.Definition.Model);
                 if (anchor < 0 || entries[anchor].Seq != window.AnchorSeq)
@@ -933,7 +1128,7 @@ public sealed partial class AgentLoop
         }
 
         var state = await EnsureCompactionStateAsync(instance, ct).ConfigureAwait(false);
-        var entries = state.Entries;
+        var entries = state.Snapshot();
         if (IdleAnchorIndex(entries, instance.Definition.Model) is var anchorIndex
             && (anchorIndex < 0 || entries[anchorIndex].Seq != window.AnchorSeq))
         {
@@ -966,6 +1161,7 @@ public sealed partial class AgentLoop
             tools,
             sink,
             record.Seq,
+            record.At,
             CompactionReason.Auto,
             summaryModel,
             payload,
@@ -997,14 +1193,13 @@ public sealed partial class AgentLoop
         CancellationToken ct)
     {
         var store = services.Store ?? throw new CompactionFailedException("This agent has no session store to compact.");
-        var at = policy.Clock.GetUtcNow();
         var running = new CompactionRecord(
             instance.SessionId,
             0,
             CompactionStatus.Running,
             reason,
             string.Empty,
-            At: at);
+            At: policy.Clock.GetUtcNow());
         var seq = await store.AppendCompactionAsync(instance.SessionId, running, ct).ConfigureAwait(false);
         return running with { Seq = seq };
     }
@@ -1014,6 +1209,7 @@ public sealed partial class AgentLoop
         ToolSelection tools,
         IAgentEventSink? sink,
         long seq,
+        DateTimeOffset at,
         CompactionReason reason,
         ModelSettings model,
         CompactionPayload payload,
@@ -1024,18 +1220,12 @@ public sealed partial class AgentLoop
     {
         _ = ct;
         var store = services.Store!;
-        var at = CurrentCompaction.Clock.GetUtcNow();
         string? metadataJson = null;
         if (CurrentCompaction.CompactionJobs && CompactionMetadata is { } collect)
         {
-            try
-            {
-                metadataJson = await collect(instance.SessionId, CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
-            {
-                ForgeLog.Warn("compaction", $"compaction metadata collection failed for session {instance.SessionId}: {exception.Message}");
-            }
+            // Compaction metadata is part of the checkpoint the summary is written for: failing to read it must fail the
+            // compaction instead of silently omitting running sub-agents or background jobs.
+            metadataJson = await collect(instance.SessionId, CancellationToken.None).ConfigureAwait(false);
         }
 
         var completed = new CompactionRecord(
@@ -1050,10 +1240,14 @@ public sealed partial class AgentLoop
             null,
             payload.Usage,
             metadataJson,
-            at);
+            at)
+        {
+            NativeJson = payload.NativeJson,
+            InputId = payload.InputId,
+        };
         await store.UpdateCompactionAsync(completed, CancellationToken.None).ConfigureAwait(false);
         onSettled?.Invoke();
-        var recentText = BuildRecentText(entries, payload.KeepSeq, seq);
+        var recentText = payload.NativeJson is null ? BuildRecentText(entries, payload.KeepSeq, seq) : string.Empty;
         var checkpoint = new CompactionEntry(seq, null, payload.Usage, at, completed, recentText);
         var next = new List<CompactionEntry>(entries.Count + 1) { checkpoint };
         foreach (var entry in entries)
@@ -1066,12 +1260,21 @@ public sealed partial class AgentLoop
 
         var state = instance.CompactionState ?? new SessionCompactionState([]);
         state.Replace(next);
-        instance.ReplaceHistory(SessionHistory.ToHistory(next), state);
-        var tokensAfter = EstimatePrompt(instance, tools, next).Total;
-        sink?.Emit(new AgentCompactionEnded(instance.Id, reason, payload.Text, model.Model, payload.Usage, tokensBefore, tokensAfter));
-        if (sink is not null)
+        instance.ReplaceHistory(SessionProjection.ToHistory(next, instance.Definition.Model), state);
+        var native = payload.NativeJson is { Length: > 0 };
+        // A provider-native window has no locally measurable size: its context is unknown until the next measured
+        // response, so the event carries the unknown sentinel and the gauge keeps its last known reading.
+        var tokensAfter = native ? 0 : EstimatePrompt(instance, tools, next).Total;
+        sink?.Emit(new AgentCompactionEnded(instance.Id, reason, payload.Text, model.Model, payload.Usage, tokensBefore, tokensAfter)
         {
-            ReportContext(instance, sink, tokensAfter);
+            ProviderId = model.ProviderId,
+            NativeJson = payload.NativeJson,
+            MetadataJson = metadataJson,
+            InputId = payload.InputId,
+        });
+        if (sink is not null && (!native || instance.LastReportedContextTokens is not null))
+        {
+            ReportContext(instance, sink, native ? instance.LastReportedContextTokens!.Value : tokensAfter);
         }
 
         return tokensAfter;
@@ -1101,15 +1304,19 @@ public sealed partial class AgentLoop
 
         return string.Join("\n\n", lines);
     }
-    private async Task FailCompactionAsync(
+    private async Task<bool> FailCompactionAsync(
         AgentInstance instance,
         IAgentEventSink? sink,
         long seq,
         CompactionReason reason,
         ModelSettings model,
         string error,
-        CompactionPolicy policy)
+        CompactionPolicy policy,
+        string? errorType = null,
+        string? inputId = null,
+        bool emitEvent = true)
     {
+        var settled = true;
         if (services.Store is { } store)
         {
             try
@@ -1124,16 +1331,477 @@ public sealed partial class AgentLoop
                         model.ProviderId,
                         model.Model,
                         Error: error,
-                        At: policy.Clock.GetUtcNow()),
+                        At: policy.Clock.GetUtcNow())
+                    {
+                        ErrorType = errorType,
+                        InputId = inputId,
+                    },
                     CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
-                ForgeLog.Warn("compaction", $"failed to settle failed compaction row {seq}: {exception.Message}");
+                settled = false;
+                ForgeLog.Error("compaction", $"failed to settle failed compaction row {seq}", exception);
             }
         }
 
-        sink?.Emit(new AgentCompactionFailed(instance.Id, reason, error));
+        if (settled && emitEvent)
+        {
+            sink?.Emit(new AgentCompactionFailed(instance.Id, reason, error) { ErrorType = errorType, InputId = inputId });
+        }
+
+        return settled;
+    }
+
+    internal async Task<ManualCompactionRequest> RequestManualCompactionAsync(
+        AgentInstance instance,
+        IAgentEventSink sink,
+        string? inputId,
+        string? delivery,
+        CancellationToken ct)
+    {
+        var normalizedDelivery = string.IsNullOrWhiteSpace(delivery) ? "steer" : delivery.Trim().ToLowerInvariant();
+        if (normalizedDelivery is not ("steer" or "queue"))
+        {
+            throw new ArgumentException("delivery must be 'steer' or 'queue'.", nameof(delivery));
+        }
+
+        ObjectDisposedException.ThrowIf(compactionDisposed, typeof(AgentLoop));
+        var id = string.IsNullOrWhiteSpace(inputId)
+            ? string.Concat("cmp_", Guid.NewGuid().ToString("N"))
+            : inputId.Trim();
+        await manualAdmissionGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(compactionDisposed, typeof(AgentLoop));
+
+            // A live in-memory request wins over its own durable Running row: a repeat must wait on the live completion,
+            // never receive a made-up finished outcome from the row the executor has not settled yet.
+            lock (manualCompactionGate)
+            {
+                if (manualCompactionsById.TryGetValue(id, out var byId))
+                {
+                    if (!string.Equals(byId.SessionId, instance.SessionId, StringComparison.Ordinal))
+                    {
+                        throw new CompactionConflictException(id);
+                    }
+
+                    return PendingRequest(byId, existing: true);
+                }
+            }
+
+            var store = services.Store;
+            if (store is not null)
+            {
+                if (await store.FindCompactionByInputIdAsync(id, ct).ConfigureAwait(false) is { } existing)
+                {
+                    return ExistingDurableRequest(existing, instance.SessionId, id, normalizedDelivery);
+                }
+
+                if (SessionMessageIds.TryParse(id, out var isCompactionRecord, out var existingSeq)
+                    && await DurableRowExistsAsync(store, instance.SessionId, isCompactionRecord, existingSeq, ct).ConfigureAwait(false))
+                {
+                    throw new CompactionConflictException(id);
+                }
+            }
+
+            lock (manualCompactionGate)
+            {
+                ObjectDisposedException.ThrowIf(compactionDisposed, typeof(AgentLoop));
+                if (manualCompactionsBySession.TryGetValue(instance.SessionId, out var existingPending))
+                {
+                    return PendingRequest(existingPending, existing: true);
+                }
+            }
+
+            var createdAt = CurrentCompaction.Clock.GetUtcNow();
+            long? seq = null;
+            if (store is not null)
+            {
+                var reserved = new CompactionRecord(
+                    instance.SessionId,
+                    0,
+                    CompactionStatus.Running,
+                    CompactionReason.Manual,
+                    string.Empty,
+                    At: createdAt)
+                {
+                    InputId = id,
+                    InputDelivery = normalizedDelivery,
+                };
+                try
+                {
+                    seq = await store.AppendCompactionAsync(instance.SessionId, reserved, ct).ConfigureAwait(false);
+                }
+                catch (Microsoft.Data.Sqlite.SqliteException exception) when (exception.SqliteErrorCode == 19)
+                {
+                    // Another session or host claimed the id first; the unique input_id index is the admission fence.
+                    var existing = await store.FindCompactionByInputIdAsync(id, CancellationToken.None).ConfigureAwait(false);
+                    if (existing is not null)
+                    {
+                        return ExistingDurableRequest(existing, instance.SessionId, id, normalizedDelivery);
+                    }
+
+                    throw;
+                }
+            }
+
+            PendingManualCompaction pending;
+            bool startDrain;
+            var discardedAfterReserve = false;
+            lock (manualCompactionGate)
+            {
+                pending = new PendingManualCompaction(
+                    id,
+                    instance.SessionId,
+                    normalizedDelivery,
+                    createdAt,
+                    sink,
+                    instance,
+                    seq);
+                discardedAfterReserve = compactionDisposed;
+                if (!discardedAfterReserve)
+                {
+                    manualCompactionsBySession[instance.SessionId] = pending;
+                    manualCompactionsById[id] = pending;
+                    startDrain = instance.Depth == 0 && Volatile.Read(ref activeRootTurns) == 0;
+                    if (startDrain)
+                    {
+                        pending.Processing = true;
+                    }
+                }
+                else
+                {
+                    startDrain = false;
+                }
+            }
+
+            if (discardedAfterReserve)
+            {
+                await SettleReservedFailureAsync(pending, "Compaction was interrupted", "compaction.interrupted").ConfigureAwait(false);
+                pending.Dispose();
+                throw new ObjectDisposedException(typeof(AgentLoop).FullName);
+            }
+
+            pending.Bind(ct);
+
+            if (startDrain)
+            {
+                _ = Task.Run(() => DrainManualCompactionAsync(pending), CancellationToken.None);
+            }
+
+            return PendingRequest(pending, existing: false);
+        }
+        finally
+        {
+            manualAdmissionGate.Release();
+        }
+    }
+
+    private static ManualCompactionRequest ExistingDurableRequest(
+        CompactionRecord existing,
+        string sessionId,
+        string requestedId,
+        string normalizedDelivery)
+    {
+        if (!string.Equals(existing.SessionId, sessionId, StringComparison.Ordinal))
+        {
+            throw new CompactionConflictException(requestedId);
+        }
+
+        if (existing.Status == CompactionStatus.Running)
+        {
+            // A running row without a live pending belongs to another host or a crashed process: a retryable conflict,
+            // never a fabricated finished task the caller could mistake for success.
+            throw new CompactionConflictException(existing.InputId ?? requestedId);
+        }
+
+        return new ManualCompactionRequest(
+            existing.InputId ?? requestedId,
+            existing.SessionId,
+            existing.InputDelivery ?? normalizedDelivery,
+            existing.At,
+            Existing: true,
+            existing.Status,
+            existing.Seq,
+            Task.FromResult(new ManualCompactionOutcome(existing.Status, null, existing.Error) { ErrorType = existing.ErrorType }));
+    }
+
+    private static async Task<bool> DurableRowExistsAsync(
+        ISessionStore store,
+        string sessionId,
+        bool compaction,
+        long seq,
+        CancellationToken ct)
+    {
+        if (seq <= 0)
+        {
+            return false;
+        }
+
+        if (compaction)
+        {
+            var rows = await store.GetCompactionsAsync(sessionId, ct).ConfigureAwait(false);
+            foreach (var row in rows)
+            {
+                if (row.Seq == seq)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        await foreach (var stored in store.ReadAsync(sessionId, seq, seq, ct).ConfigureAwait(false))
+        {
+            if (stored.Seq == seq)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static ManualCompactionRequest PendingRequest(PendingManualCompaction pending, bool existing) =>
+        new(
+            pending.Id,
+            pending.SessionId,
+            pending.Delivery,
+            pending.CreatedAt,
+            existing,
+            pending.Status,
+            pending.Seq,
+            pending.Completion.Task);
+
+    private void StartManualCompactionDrainIfNeeded(AgentInstance instance, IAgentEventSink sink)
+    {
+        _ = instance;
+        _ = sink;
+        if (compactionDisposed)
+        {
+            return;
+        }
+
+        List<PendingManualCompaction>? ready = null;
+        lock (manualCompactionGate)
+        {
+            if (compactionDisposed || Volatile.Read(ref activeRootTurns) != 0)
+            {
+                return;
+            }
+
+            foreach (var current in manualCompactionsBySession.Values)
+            {
+                if (current.Processing || current.Instance.Depth != 0)
+                {
+                    continue;
+                }
+
+                current.Processing = true;
+                (ready ??= []).Add(current);
+            }
+        }
+
+        if (ready is null)
+        {
+            return;
+        }
+
+        foreach (var item in ready)
+        {
+            var launch = item;
+            _ = Task.Run(() => DrainManualCompactionAsync(launch), CancellationToken.None);
+        }
+    }
+
+    private async Task DrainManualCompactionAsync(PendingManualCompaction pending)
+    {
+        var instance = pending.Instance;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            manualDrainCancellation.Token,
+            pending.Cancellation);
+        var ct = cancellation.Token;
+        try
+        {
+            await rootExecutionGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await ResolveCacheStateAsync(instance, ct).ConfigureAwait(false);
+                var tools = CreateToolSelection(instance);
+                await RunOneManualCompactionAsync(instance, tools, pending, pending.Sink, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                rootExecutionGate.Release();
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            await SettleReservedFailureAsync(pending, "Compaction was interrupted", "compaction.interrupted").ConfigureAwait(false);
+            RemovePending(pending);
+            SettlePending(pending, CompactionStatus.Failed, "Compaction was interrupted", result: null, "compaction.interrupted");
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Error("compaction", $"manual compaction drain failed for session {instance.SessionId}", exception);
+            await SettleReservedFailureAsync(pending, exception.Message, "compaction.failed").ConfigureAwait(false);
+            RemovePending(pending);
+            SettlePending(pending, CompactionStatus.Failed, exception.Message, result: null, "compaction.failed");
+        }
+    }
+
+    private async Task ProcessManualCompactionsAsync(
+        AgentInstance instance,
+        ToolSelection tools,
+        string delivery,
+        CancellationToken ct)
+    {
+        while (true)
+        {
+            PendingManualCompaction pending;
+            lock (manualCompactionGate)
+            {
+                if (!manualCompactionsBySession.TryGetValue(instance.SessionId, out var current)
+                    || current.Processing
+                    || !string.Equals(current.Delivery, delivery, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                current.Processing = true;
+                pending = current;
+            }
+
+            // The request's own sink owns its compaction events in every case: the turn sink is for the turn's own
+            // events, and fanning out to both duplicated manual-compaction events in the app's UI funnel.
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, pending.Cancellation);
+            try
+            {
+                await RunOneManualCompactionAsync(instance, tools, pending, pending.Sink, cancellation.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (pending.Canceled && !ct.IsCancellationRequested)
+            {
+                // The request was cancelled while the turn continues: RunOneManualCompactionAsync settled it as
+                // interrupted, and the turn proceeds to its next model step.
+            }
+        }
+    }
+
+    private void RemovePending(PendingManualCompaction pending)
+    {
+        lock (manualCompactionGate)
+        {
+            if (manualCompactionsBySession.TryGetValue(pending.SessionId, out var current)
+                && ReferenceEquals(current, pending))
+            {
+                manualCompactionsBySession.Remove(pending.SessionId);
+            }
+
+            if (manualCompactionsById.TryGetValue(pending.Id, out var byId)
+                && ReferenceEquals(byId, pending))
+            {
+                manualCompactionsById.Remove(pending.Id);
+            }
+        }
+    }
+
+    private async Task SettleReservedFailureAsync(PendingManualCompaction pending, string error, string? errorType)
+    {
+        if (pending.Seq is not { } seq || pending.RowSettled || services.Store is not { } store)
+        {
+            return;
+        }
+
+        try
+        {
+            await store.UpdateCompactionAsync(
+                    new CompactionRecord(
+                        pending.SessionId,
+                        seq,
+                        CompactionStatus.Failed,
+                        CompactionReason.Manual,
+                        string.Empty,
+                        Error: error,
+                        At: pending.CreatedAt)
+                    {
+                        ErrorType = errorType,
+                        InputId = pending.Id,
+                        InputDelivery = pending.Delivery,
+                    },
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+            pending.RowSettled = true;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Error("compaction", $"failed to settle reserved manual compaction row {seq} of session {pending.SessionId}", exception);
+        }
+    }
+
+    private async Task RunOneManualCompactionAsync(
+        AgentInstance instance,
+        ToolSelection tools,
+        PendingManualCompaction pending,
+        IAgentEventSink sink,
+        CancellationToken ct)
+    {
+        CompactionResult? result = null;
+        string? error = null;
+        string? errorType = null;
+        var status = CompactionStatus.Completed;
+        try
+        {
+            // A request cancelled while it awaited a turn boundary or the root gate must not emit Started or call the
+            // provider: it settles interrupted at once.
+            ct.ThrowIfCancellationRequested();
+            if (services.Store is not null)
+            {
+                await EnsureCompactionStateAsync(instance, ct).ConfigureAwait(false);
+            }
+
+            result = await CompactCoreAsync(
+                    instance,
+                    tools,
+                    sink,
+                    CompactionTrigger.Manual,
+                    null,
+                    null,
+                    ct,
+                    pending)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            status = CompactionStatus.Failed;
+            error = "Compaction was interrupted";
+            errorType = "compaction.interrupted";
+            throw;
+        }
+        catch (CompactionFailedException exception)
+        {
+            status = CompactionStatus.Failed;
+            error = exception.Message;
+            errorType = exception.ErrorType ?? "compaction.failed";
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            status = CompactionStatus.Failed;
+            error = exception.Message;
+            errorType = "compaction.failed";
+        }
+        finally
+        {
+            if (status == CompactionStatus.Failed)
+            {
+                await SettleReservedFailureAsync(pending, error ?? "Compaction failed", errorType).ConfigureAwait(false);
+            }
+
+            RemovePending(pending);
+            SettlePending(pending, status, error, result, errorType);
+        }
     }
 
     private async Task<CompactionResult?> CompactCoreAsync(
@@ -1143,8 +1811,10 @@ public sealed partial class AgentLoop
         CompactionTrigger trigger,
         IReadOnlyList<CompactionEntry>? givenEntries,
         CompactionEstimate? givenEstimate,
-        CancellationToken ct)
+        CancellationToken ct,
+        PendingManualCompaction? pending = null)
     {
+        var inputId = pending?.Id;
         var policy = CurrentCompaction;
         CancelIdleTimer(instance.SessionId);
         if (services.Store is null)
@@ -1163,23 +1833,25 @@ public sealed partial class AgentLoop
         }
 
         var entries = givenEntries
-                      ?? instance.CompactionState?.Entries
-                      ?? await SessionHistory.LoadEntriesAsync(services.Store, instance.SessionId, ct).ConfigureAwait(false);
+                      ?? instance.CompactionState?.Snapshot()
+                      ?? await SessionHistory.LoadEntriesAsync(services.Store, instance.SessionId, instance.Definition.Model, ct).ConfigureAwait(false);
         var estimate = givenEstimate ?? EstimatePrompt(instance, tools, entries);
         if (trigger == CompactionTrigger.Auto
-            && !Due(entries, estimate, policy.Ceiling(instance.Definition.Model)))
+            && !Due(entries, estimate, policy.Ceiling(instance.Definition.Model), instance.Definition.Model))
         {
             return null;
         }
 
         if (trigger == CompactionTrigger.Manual
+            && pending is null
             && !entries.Any(static entry => SessionRecentText.MessageToText(entry).Length > 0))
         {
             return null;
         }
 
         var reason = trigger == CompactionTrigger.Manual ? CompactionReason.Manual : CompactionReason.Auto;
-        var summaryModel = SelectCompactionModel(instance.Definition.Model, policy);
+        var native = IsNativeCompaction(instance.Definition.Model);
+        var summaryModel = native ? instance.Definition.Model : SelectCompactionModel(instance.Definition.Model, policy);
         HeldCompaction? held;
         lock (compactionGate)
         {
@@ -1191,8 +1863,22 @@ public sealed partial class AgentLoop
         var heldReleased = false;
         try
         {
-            running = await AppendRunningCompactionAsync(instance, reason, policy, ct).ConfigureAwait(false);
-            sink?.Emit(new AgentCompactionStarted(instance.Id, reason));
+            running = pending is not null
+                ? new CompactionRecord(
+                    instance.SessionId,
+                    pending.Seq ?? throw new CompactionFailedException("The manual compaction row was not reserved."),
+                    CompactionStatus.Running,
+                    reason,
+                    string.Empty,
+                    At: pending.CreatedAt)
+                {
+                    InputId = pending.Id,
+                    InputDelivery = pending.Delivery,
+                }
+                : await AppendRunningCompactionAsync(instance, reason, policy, ct).ConfigureAwait(false);
+
+            ct.ThrowIfCancellationRequested();
+            sink?.Emit(new AgentCompactionStarted(instance.Id, reason) { InputId = inputId });
             var cap = CapFor(summaryModel, policy);
             var budget = trigger == CompactionTrigger.Overflow
                 ? Math.Min(cap, (int)Math.Floor(estimate.Total * ShrinkSteps[0]))
@@ -1201,34 +1887,56 @@ public sealed partial class AgentLoop
             if (held is not null)
             {
                 heldReleased = true;
-                payload = await TryUsePrecomputedAsync(instance, entries, held, budget, ct).ConfigureAwait(false);
+                if (native)
+                {
+                    ReleaseHeld(held, cancel: true);
+                }
+                else
+                {
+                    payload = await TryUsePrecomputedAsync(instance, entries, held, budget, ct).ConfigureAwait(false);
+                }
             }
 
-            payload ??= await SummarizeAsync(
-                instance,
-                tools,
-                policy,
-                summaryModel,
-                entries,
-                budget,
-                policy.KeepTokens,
-                trigger,
-                background: false,
-                idle: false,
-                sink,
-                ct).ConfigureAwait(false);
+            payload ??= native
+                ? await CompactNativelyAsync(instance, tools, policy, summaryModel, entries, ct).ConfigureAwait(false)
+                : await SummarizeAsync(
+                    instance,
+                    tools,
+                    policy,
+                    summaryModel,
+                    entries,
+                    budget,
+                    policy.KeepTokens,
+                    trigger,
+                    background: false,
+                    idle: false,
+                    sink,
+                    ct).ConfigureAwait(false);
+            payload = payload with { InputId = inputId };
+            // Cancellation between the provider finishing and the durable completion is still before the commit: do not
+            // apply a checkpoint the caller was told was cancelled. Once CompleteCompactionAsync commits the row it ignores
+            // cancellation and finishes applying the checkpoint (see its own contract).
+            ct.ThrowIfCancellationRequested();
             var tokensAfter = await CompleteCompactionAsync(
                 instance,
                 tools,
                 sink,
                 running.Seq,
+                running.At,
                 reason,
                 summaryModel,
                 payload,
                 entries,
                 estimate.Total,
                 ct,
-                onSettled: () => settled = true).ConfigureAwait(false);
+                onSettled: () =>
+                {
+                    settled = true;
+                    if (pending is not null)
+                    {
+                        pending.RowSettled = true;
+                    }
+                }).ConfigureAwait(false);
             return new CompactionResult(estimate.Total, tokensAfter);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -1236,7 +1944,11 @@ public sealed partial class AgentLoop
             const string error = "Compaction was interrupted";
             if (running is not null && !settled)
             {
-                await FailCompactionAsync(instance, sink, running.Seq, reason, summaryModel, error, policy).ConfigureAwait(false);
+                var updated = await FailCompactionAsync(instance, sink, running.Seq, reason, summaryModel, error, policy, "compaction.interrupted", inputId).ConfigureAwait(false);
+                if (pending is not null && updated)
+                {
+                    pending.RowSettled = true;
+                }
             }
 
             throw;
@@ -1245,8 +1957,23 @@ public sealed partial class AgentLoop
         {
             if (running is not null && !settled)
             {
-                await FailCompactionAsync(instance, sink, running.Seq, reason, summaryModel, exception.Message, policy)
+                var errorType = exception.ErrorType ?? "compaction.failed";
+                var updated = await FailCompactionAsync(
+                        instance,
+                        sink,
+                        running.Seq,
+                        reason,
+                        summaryModel,
+                        exception.Message,
+                        policy,
+                        errorType,
+                        inputId,
+                        emitEvent: errorType != "compaction.unavailable")
                     .ConfigureAwait(false);
+                if (pending is not null && updated)
+                {
+                    pending.RowSettled = true;
+                }
             }
 
             throw;
@@ -1255,11 +1982,15 @@ public sealed partial class AgentLoop
         {
             if (running is not null && !settled)
             {
-                await FailCompactionAsync(instance, sink, running.Seq, reason, summaryModel, exception.Message, policy)
+                var updated = await FailCompactionAsync(instance, sink, running.Seq, reason, summaryModel, exception.Message, policy, "compaction.failed", inputId)
                     .ConfigureAwait(false);
+                if (pending is not null && updated)
+                {
+                    pending.RowSettled = true;
+                }
             }
 
-            throw new CompactionFailedException(exception.Message, exception);
+            throw new CompactionFailedException(exception.Message, exception, "compaction.failed");
         }
         finally
         {
@@ -1268,6 +1999,51 @@ public sealed partial class AgentLoop
                 ReleaseHeld(held, cancel: true);
             }
         }
+    }
+    private async Task<CompactionPayload> CompactNativelyAsync(
+        AgentInstance instance,
+        ToolSelection tools,
+        CompactionPolicy policy,
+        ModelSettings model,
+        IReadOnlyList<CompactionEntry> entries,
+        CancellationToken ct)
+    {
+        var provider = services.Providers(model);
+        if (provider is not INativeCompactionProvider nativeProvider || !nativeProvider.SupportsNativeCompaction(trigger: false))
+        {
+            throw new CompactionFailedException(
+                $"Native compaction is not supported for {model.ProviderId}/{model.Model}",
+                errorType: "provider.unsupported-operation");
+        }
+
+        var includeToolImages = SendsToolImages(model);
+        var conversation = BuildConversation(
+            instance,
+            tools,
+            entries,
+            model,
+            maxTokens: 0,
+            services.Options.ModelInputs?.Invoke(model),
+            includeToolImages,
+            WireCheck(model));
+        var request = new ChatRequest(
+            conversation.System,
+            conversation.Tools,
+            conversation.Messages,
+            model,
+            new CacheHint(CacheSystemAndTools: true, CacheThroughMessageIndex: null, policy.CacheTtlFor(model)))
+        {
+            CacheRoutingKey = instance.CacheState.RoutingKey ?? instance.SessionId,
+            SessionId = instance.SessionId,
+            IncludeToolImages = includeToolImages,
+        };
+        var result = await nativeProvider.CompactNativelyAsync(request, trigger: false, ct).ConfigureAwait(false);
+        if (result.Usage != TokenUsage.Empty)
+        {
+            instance.AddUsage(result.Usage);
+        }
+
+        return new CompactionPayload(string.Empty, null, result.Usage, result.WindowJson);
     }
     private static async Task<CompactionPayload?> TryUsePrecomputedAsync(
         AgentInstance instance,
@@ -1328,7 +2104,7 @@ public sealed partial class AgentLoop
         var split = SplitConversation(messages, keep, previousHasRecent: previous?.RecentText.Length > 0);
         if (!split.Found)
         {
-            throw new CompactionFailedException("Nothing to compact yet");
+            throw new CompactionFailedException("Nothing to compact yet", errorType: "compaction.unavailable");
         }
 
         var keepSeq = background && !idle ? null : split.KeepSeq;
@@ -1344,9 +2120,11 @@ public sealed partial class AgentLoop
             instance,
             tools,
             messages,
+            summaryModel,
             initialMax,
             services.Options.ModelInputs?.Invoke(summaryModel),
-            SendsToolImages(summaryModel));
+            SendsToolImages(summaryModel),
+            WireCheck(summaryModel));
         var measured = trigger == CompactionTrigger.Overflow
             ? null
             : MeasuredPrompt(instance, tools, messages, summaryModel);
@@ -1411,7 +2189,7 @@ public sealed partial class AgentLoop
             var latestInput = -1;
             for (var index = entries.Count - 1; index >= 0; index--)
             {
-                if (entries[index].Entry.Message?.Role == MessageRole.User)
+                if (IsTaskInput(entries[index].Entry.Message))
                 {
                     latestInput = index;
                     break;
@@ -1425,6 +2203,11 @@ public sealed partial class AgentLoop
         return (true, start < entries.Count ? entries[start].Entry.Seq : null);
     }
 
+    private static bool IsTaskInput(ChatMessage? message) =>
+        message is not null
+        && ((message.Kind == MessageKind.Standard && message.Role == MessageRole.User)
+            || (message.Kind == MessageKind.Synthetic
+                && string.Equals(message.Source, "automation", StringComparison.Ordinal)));
     private async Task<CompactionPayload> DeliverAsync(
         AgentInstance instance,
         CompactionPolicy policy,
@@ -1444,7 +2227,7 @@ public sealed partial class AgentLoop
     {
         var contextWindow = policy.ContextLimitFor(summaryModel);
         var configuredOutput = policy.OutputLimitFor(summaryModel);
-        var history = WithoutTail(prepared, messages, keepSeq);
+        var history = WithoutTail(prepared, messages, keepSeq, summaryModel);
         var asText = initialText;
         var rejections = 0;
         int? rejected = null;
@@ -1470,11 +2253,11 @@ public sealed partial class AgentLoop
             }
 
             var request = unchanged
-                          ?? FlattenAndDropOldest(history, previous, currentTarget)
+                          ?? FlattenAndDropOldest(history, previous, summaryModel, currentTarget)
                           ?? (rejections > 0
                               ? null
                               : asText
-                                  ? FlattenAndDropOldest(history, previous, int.MaxValue)
+                                  ? FlattenAndDropOldest(history, previous, summaryModel, int.MaxValue)
                                   : history);
             if (request is null)
             {
@@ -1511,7 +2294,7 @@ public sealed partial class AgentLoop
             {
                 if (ProviderErrors.IsContentFilter(exception))
                 {
-                    throw new CompactionFailedException("Compaction summary was blocked by the provider", exception);
+                    throw new CompactionFailedException("Compaction summary was blocked by the provider", exception, "provider.content-filter");
                 }
 
                 var status = FindStatus(exception);
@@ -1526,12 +2309,12 @@ public sealed partial class AgentLoop
 
                 if (!overflow)
                 {
-                    throw new CompactionFailedException(exception.Message, exception);
+                    throw new CompactionFailedException(exception.Message, exception, "compaction.failed");
                 }
 
                 if (rejections >= ShrinkSteps.Length)
                 {
-                    throw new CompactionFailedException(exception.Message, exception);
+                    throw new CompactionFailedException(exception.Message, exception, "compaction.failed");
                 }
 
                 rejected ??= size?.Total ?? EstimateConversation(request);
@@ -1563,24 +2346,35 @@ public sealed partial class AgentLoop
     private static CompactionConversation WithoutTail(
         CompactionConversation prepared,
         IReadOnlyList<CompactionEntry> messages,
-        long? keepSeq)
+        long? keepSeq,
+        ModelSettings model)
     {
         if (keepSeq is not { } seq)
         {
             return prepared;
         }
 
-        var index = -1;
-        for (var cursor = 0; cursor < messages.Count; cursor++)
+        var count = 0;
+        foreach (var entry in messages)
         {
-            if (messages[cursor].Seq == seq)
+            if (entry.Seq >= seq)
             {
-                index = cursor;
                 break;
+            }
+
+            var (head, tail) = SessionProjection.Project(entry, model);
+            if (head is not null)
+            {
+                count++;
+            }
+
+            if (tail is not null)
+            {
+                count++;
             }
         }
 
-        return index < 0 ? prepared : prepared with { Messages = prepared.Messages.Take(index).ToList() };
+        return prepared with { Messages = prepared.Messages.Take(count).ToList() };
     }
 
     private static int EstimateConversation(CompactionConversation conversation) =>
@@ -1589,21 +2383,43 @@ public sealed partial class AgentLoop
     private static CompactionConversation? FlattenAndDropOldest(
         CompactionConversation request,
         CompactionEntry? previous,
+        ModelSettings model,
         int target)
     {
         var lead = new List<ChatMessage>();
         var rest = new List<ChatMessage>();
+        var previousNative = previous?.Compaction?.NativeJson is { Length: > 0 };
         if (previous is not null)
         {
-            lead.Add(ChatMessage.User(SessionRecentText.Checkpoint(previous.Compaction!, string.Empty)));
-            rest.AddRange(request.Messages.Skip(1));
+            if (previousNative)
+            {
+                // A previous native window stays exactly as the provider made it (OpenCode's native branch); only the
+                // messages after its projected window and tail become the transcript exchanges.
+                var (head, tail) = SessionProjection.Project(previous, model);
+                if (head is not null)
+                {
+                    lead.Add(head);
+                }
+
+                if (tail is not null)
+                {
+                    lead.Add(tail);
+                }
+
+                rest.AddRange(request.Messages.Skip(lead.Count));
+            }
+            else
+            {
+                lead.Add(SessionProjection.CheckpointMessage(previous.Compaction!, string.Empty));
+                rest.AddRange(request.Messages.Skip(1));
+            }
         }
         else
         {
             rest.AddRange(request.Messages);
         }
 
-        var recent = previous?.RecentText ?? string.Empty;
+        var recent = previousNative ? string.Empty : previous?.RecentText ?? string.Empty;
         var exchanges = new List<string[]>();
         if (recent.Length > 0)
         {
@@ -1744,7 +2560,8 @@ public sealed partial class AgentLoop
         throw new CompactionFailedException(
             second.Text.Trim().Length > 0
                 ? "Compaction summary did not match the required template"
-                : "Compaction produced no summary");
+                : "Compaction produced no summary",
+            errorType: "compaction.failed");
     }
 
     private async Task<CompactionEstimateAndUsage> SendOneAsync(
@@ -1820,6 +2637,7 @@ public sealed partial class AgentLoop
                 case MessageCompleted completed:
                     usage += completed.Usage;
                     instance.AddUsage(completed.Usage);
+                    instance.AddStream(completed.StreamElapsed);
                     stop = completed.Stop;
                     completedText = TextOf(completed.Message);
                     break;
@@ -1828,17 +2646,17 @@ public sealed partial class AgentLoop
 
         if (completedText is null)
         {
-            throw new CompactionFailedException("Compaction generation failed");
+            throw new CompactionFailedException("Compaction generation failed", errorType: "compaction.failed");
         }
 
         if (stop == StopReason.ContentFilter)
         {
-            throw new CompactionFailedException("Compaction summary was blocked by the provider");
+            throw new CompactionFailedException("Compaction summary was blocked by the provider", errorType: "provider.content-filter");
         }
 
         if (stop == StopReason.MaxTokens)
         {
-            throw new CompactionFailedException("Compaction summary reached the output token limit");
+            throw new CompactionFailedException("Compaction summary reached the output token limit", errorType: "compaction.failed");
         }
 
         var text = completedText.Length > 0 ? completedText : streamed.ToString();
@@ -1880,6 +2698,7 @@ public sealed partial class AgentLoop
 
     private void ReportContext(AgentInstance instance, IAgentEventSink sink, int contextTokens)
     {
+        instance.LastReportedContextTokens = contextTokens;
         var policy = CurrentCompaction;
         var model = instance.Definition.Model;
         var window = policy.InputWindow(model);
@@ -1895,45 +2714,46 @@ public sealed partial class AgentLoop
         });
     }
 
-    private void ReportContextAsync(AgentInstance instance, ToolSelection tools, IAgentEventSink sink, CancellationToken ct)
+    private void ReportContextAsync(AgentInstance instance, ToolSelection tools, IAgentEventSink sink)
     {
-        _ = ct;
         if (instance.CompactionState is { } state)
         {
-            ReportContext(instance, sink, EstimatePrompt(instance, tools, state.Entries).Total);
+            ReportContext(instance, sink, EstimatePrompt(instance, tools, state.Snapshot()).Total);
             return;
         }
 
+        var model = instance.Definition.Model;
+        ReportContext(
+            instance,
+            sink,
+            EstimateMessages(instance, tools, SessionProjection.ToMessages(instance.SnapshotHistory(), model), model));
+    }
+
+    private int EstimateMessages(
+        AgentInstance instance,
+        ToolSelection tools,
+        IReadOnlyList<ChatMessage> messages,
+        ModelSettings model)
+    {
         long total = CompactionTokens.Count(instance.Prompt.StablePrefix);
         foreach (var definition in tools.Current().Definitions)
         {
             total += CompactionTokens.EstimateTool(definition);
         }
 
-        var inputs = services.Options.ModelInputs?.Invoke(instance.Definition.Model);
-        var includeToolImages = SendsToolImages(instance.Definition.Model);
-        foreach (var message in instance.Messages)
+        var shaped = ProviderRequestShaper.AnyNeedShaping(messages)
+            ? ProviderRequestShaper.Shape(
+                messages,
+                services.Options.ModelInputs?.Invoke(model),
+                WireCheck(model),
+                SendsToolImages(model))
+            : messages;
+        foreach (var message in shaped)
         {
-            total += CompactionTokens.EstimateMessage(CompactionMedia.Filter(message.Message, inputs, includeToolImages));
+            total += CompactionTokens.EstimateMessage(message);
         }
 
-        ReportContext(instance, sink, (int)Math.Min(int.MaxValue, total));
-    }
-
-    internal async Task<CompactionResult?> CompactNowAsync(
-        AgentInstance instance,
-        IAgentEventSink? sink,
-        CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(instance);
-        await ResolveCacheStateAsync(instance, ct).ConfigureAwait(false);
-        var tools = CreateToolSelection(instance);
-        if (services.Store is not null)
-        {
-            await EnsureCompactionStateAsync(instance, ct).ConfigureAwait(false);
-        }
-
-        return await CompactCoreAsync(instance, tools, sink, CompactionTrigger.Manual, null, null, ct).ConfigureAwait(false);
+        return (int)Math.Min(int.MaxValue, total);
     }
 
     private async Task<bool> CompactAfterOverflowAsync(
@@ -1976,9 +2796,15 @@ public sealed partial class AgentLoop
 
             const string error = "Compaction was interrupted";
             await store.UpdateCompactionAsync(
-                row with { Status = CompactionStatus.Failed, Error = error, At = CurrentCompaction.Clock.GetUtcNow() },
+                row with
+                {
+                    Status = CompactionStatus.Failed,
+                    Error = error,
+                    ErrorType = "compaction.interrupted",
+                    At = CurrentCompaction.Clock.GetUtcNow(),
+                },
                 CancellationToken.None).ConfigureAwait(false);
-            sink.Emit(new AgentCompactionFailed(instance.Id, row.Reason, error));
+            sink.Emit(new AgentCompactionInterrupted(instance.Id, row.Reason, row.InputId));
         }
     }
 }

@@ -19,9 +19,7 @@ internal interface ISessionToolScope
     IApprovalHandler? ApprovalHandler { get; }
 
     /// <summary>
-    /// Asks the session's handler, naming the session that made the call: a plugin or workflow run of a user-driven child
-    /// session reaches this scope through its alias, and the card belongs to that child's tab while the tool set and the
-    /// policy stay the root's. A scope that has no handler denies, exactly as the router did before.
+    /// Asks the session's handler; a scope that has no handler denies, exactly as the router did before.
     /// </summary>
     ValueTask<ApprovalDecision> RequestApprovalAsync(string requesterSessionId, ApprovalRequest request, CancellationToken ct) =>
         ApprovalHandler is { } handler ? handler.RequestAsync(request, ct) : ValueTask.FromResult(ApprovalDecision.Deny);

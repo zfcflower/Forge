@@ -681,7 +681,11 @@ public readonly record struct DeleteRequest(StringOrArray path, bool recursive =
     }
 }
 
-public readonly record struct ShellRequest(string command, int? timeoutSeconds = null, string? workdir = null)
+public readonly record struct ShellRequest(
+    string command,
+    int? timeoutSeconds = null,
+    string? workdir = null,
+    bool background = false)
     : IScriptToolRequest
 {
     public static string ToolName => "shell";
@@ -689,9 +693,11 @@ public readonly record struct ShellRequest(string command, int? timeoutSeconds =
     public string? Subject => command;
 
     public string? Validate() =>
-        string.IsNullOrWhiteSpace(command)
-            ? "'command' must not be empty."
-            : RequestValidation.PositiveInt(timeoutSeconds, "timeoutSeconds");
+        background
+            ? "'background' is not available from script tool requests; use the shell tool directly from a turn."
+            : string.IsNullOrWhiteSpace(command)
+                ? "'command' must not be empty."
+                : RequestValidation.PositiveInt(timeoutSeconds, "timeoutSeconds");
 
     public void WriteArguments(Utf8JsonWriter writer)
     {
@@ -704,6 +710,11 @@ public readonly record struct ShellRequest(string command, int? timeoutSeconds =
         if (workdir is not null)
         {
             writer.WriteString("workdir"u8, workdir);
+        }
+
+        if (background)
+        {
+            writer.WriteBoolean("background"u8, true);
         }
     }
 }

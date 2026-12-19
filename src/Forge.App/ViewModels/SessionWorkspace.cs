@@ -21,6 +21,7 @@ using Forge.App.Services;
 using Forge.Core.Agents;
 using Forge.Core.Providers;
 using Forge.Core.Storage;
+using Forge.IO;
 using Forge.Workspace;
 using Forge.App.Logging;
 using ZLogger;
@@ -155,16 +156,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// </summary>
     private readonly ISessionInstrumentSources instrumentSources;
 
-    /// <summary>
-    /// Where the chip's selection is persisted between runs (<c>ui_state</c>, one row per session); null in a standalone view,
-    /// which then only knows what the last recorded turn says.
-    /// </summary>
-    private readonly SessionComposerStore? sessionComposer;
+    /// <summary>Session catalog for persisting the selected model and agent kind; null in a standalone view.</summary>
+    private readonly ISessionCatalog? catalog;
 
     /// <summary>The selection waiting to be written with the session it belongs to, and whether a writer is already draining it.</summary>
     private readonly Lock selectionGate = new();
-    private (SessionComposerSelection Selection, string SessionId)? pendingSelection;
+    private (ModelSettings Model, string? AgentKind, string SessionId)? pendingSelection;
     private bool savingSelection;
+    private bool restoringComposer = true;
     private Task? selectionSave;
 
     /// <summary>How long a closing tab waits for its last selection write: one upsert on the store's writer, like the layout save at shutdown.</summary>
@@ -225,6 +224,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// whatever <c>Transcript.Current</c> happens to be when the coalescer's Background flush arrives — a quick next
     /// message would otherwise hand the previous turn's tokens to the new card.</summary>
     private TurnCardViewModel? turnCard;
+
+    /// <summary>The live compaction row of each agent, while a compaction is running; UI thread only.</summary>
+    private readonly Dictionary<string, CompactionViewModel> activeCompactions = new(StringComparer.Ordinal);
 
     /// <summary>
     /// What this turn's message owes the sessions the user pointed at with the <c>@</c> picker: the note the model gets, the
@@ -335,6 +337,40 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private bool olderLoadFailed;
     private bool isHandingOver;
     private AsyncRelayCommand? compactCommand;
+    private bool unread;
+
+    /// <summary>Whether a response arrived while this session was not on screen; the tab and tree row show a mark.</summary>
+    public bool HasUnread
+    {
+        get => unread;
+        internal set
+        {
+            if (unread == value)
+            {
+                return;
+            }
+
+            unread = value;
+            OnPropertyChanged(nameof(HasUnread));
+            OnPropertyChanged(nameof(TabTitle));
+            TabTitleChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>The session is on screen again: the unread mark goes.</summary>
+    internal void MarkSeen()
+    {
+        HasUnread = false;
+    }
+
+    /// <summary>Applies a title the tree store wrote (a rename or agent title), without echoing it back to the tree.</summary>
+    internal void ApplyStoredTitle(string title)
+    {
+        Info = Info with { Title = title, TitleSource = SessionTitleSource.User };
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(TabTitle));
+        TabTitleChanged?.Invoke(this, EventArgs.Empty);
+    }
 
     /// <param name="runtime">The live runtime, or <see langword="null"/> for a read-only view of a session that is not
     /// <see cref="SessionStatus.Active"/>: the transcript is replayed from the store and nothing can be sent.</param>
@@ -359,17 +395,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         AppPreferences? preferences = null,
         Action? openInspector = null,
         Action? openSession = null,
-        AgentSessionLaunch? agentSession = null,
         Func<IReadOnlyList<SessionMentionTarget>>? sessionMentions = null,
-        SessionComposerStore? sessionComposer = null,
-        Action<string>? saveAsInstruction = null)
+        Action<string>? saveAsInstruction = null,
+        ISessionCatalog? catalog = null)
     {
         Info = session;
-        this.agentSession = agentSession;
-        // A tab opened from the store starts at the child's stored row: its id and its name are what the tree row shows.
-        agentChildSessionId = agentSession is { IsDraft: false } ? session.Id : null;
-        agentName = agentSession is { IsDraft: false } ? session.Title : null;
-        agentOrdinal = agentSession?.Ordinal ?? 0;
         this.runtime = runtime;
         isReadOnlyView = runtime is null;
         this.checkpoints = checkpoints;
@@ -382,11 +412,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         var instrumentSourcesResolved = instrumentSources ?? EmptySessionInstrumentSources.Instance;
         metricsRecorder = instrumentSourcesResolved.TurnMetricsRecorder;
         this.instrumentSources = instrumentSourcesResolved;
-        this.sessionComposer = sessionComposer;
+        this.catalog = catalog;
         this.saveAsInstruction = saveAsInstruction;
         Transcript = new TranscriptViewModel(collapseOlderTurns: false)
         {
-            Workspace = session.WorkspacePath,
+            Workspace = WorkingDirectoryOf(session),
             MessageSource = TranscriptMessageSource.Create(store, SessionId),
         };
         ComposerHistory = new ComposerHistoryViewModel(() => Transcript);
@@ -406,7 +436,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         SubAgents = new ReadOnlyObservableCollection<SubAgentViewModel>(subAgents);
         Finished = new ReadOnlyObservableCollection<SubAgentViewModel>(finished);
         SendCommand = new AsyncRelayCommand(SendAsync, EvaluateCanSend, OnSendFailed);
-        CancelCommand = new RelayCommand(Cancel, () => isRunning);
+        CancelCommand = new RelayCommand(Cancel, () => isRunning || localCommandRunning);
         QueueCommand = new RelayCommand(Queue, CanSendWhileRunning);
         InterjectCommand = new RelayCommand(Interject, CanSendWhileRunning);
         RedirectCommand = new RelayCommand(Redirect, CanSendWhileRunning);
@@ -415,39 +445,25 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             providers,
             ApplyRootDefinition,
             composerPreferences ?? ComposerPreferences.Shared,
-            session.WorkspacePath,
+            WorkingDirectoryOf(session),
             fileSource,
             // The picker offers the sets the session's host gated its prompt index with: a root tab its root set, an
             // agent-session tab its kind's set (empty when the kind no longer exists). A read-only tab has no host and falls
             // back to the ungated discovery.
-            skillSource ?? (runtime is null
-                ? null
-                : () => runtime.ComposerSkills(agentSession is null ? null : agentSession.Kind?.Name ?? string.Empty)),
+            skillSource ?? (runtime is null ? null : () => runtime.ComposerSkills(null)),
             notifications: notifications,
             notificationScope: session.Id,
             appPreferences: preferences,
             // The same settings.json defaults the session's agent hosts resolve a kind's model with, so the agent chip names
             // the model the instance runs on rather than the session's own.
             agentDefaults: runtime?.AgentDefaults,
-            // Only a root session may pick an ACP provider: an agent-session tab's picker skips it.
-            allowAcp: agentSession is null);
+            // Every session tab is a main session and may pick any connected provider, ACP included.
+            allowAcp: true);
         Composer.AttachmentsChanged += RefreshCanSend;
-        if (agentSession is not null)
-        {
-            // The kind comes with the launch (picked in the tree menu, or the one the stored row ran with), so the model chip is
-            // on that kind's model before anything reads the definition; the view's later binding changes nothing.
-            Composer.IsAgentSession = true;
-            ApplyLaunchKind(agentSession);
-            // A draft's name is the derivation by construction; a row opened from the store is recognised as still carrying its
-            // default name by its shape (the store keeps no "renamed" bit), and from here on the flag alone decides.
-            agentNameIsDerived = agentSession.IsDraft || TryReadDefaultName(session.Title, out agentOrdinal);
-        }
-        if (sessionComposer is not null)
-        {
-            // A model or step the user picks is the session's selection whether or not a turn follows it: it is written as it
-            // changes, which is the only way a switch made just before closing survives (a metrics row never sees it).
-            Composer.PropertyChanged += OnComposerSelectionChanged;
-        }
+        // A model, step or agent the user picks is the session's persisted selection whether or not a turn follows it.
+        Composer.PropertyChanged += OnComposerSelectionChanged;
+        Composer.RestoreAgentKind(session.AgentKind);
+        restoringComposer = false;
 
         // Expanding cannot be a bare flag write: a group with nothing docked folds its own body right back, so the
         // chip hands the ask to the shell, which opens the region - the empty state included - exactly as the group's
@@ -540,12 +556,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// under is the tree's business, and a composed "root › child" spent the whole 180px label on the root, so the one word
     /// that told two children of the same root apart was cut away. <see cref="AgentFullTitle"/> carries both for the tip.
     /// </summary>
-    public string Title => agentSession is not null ? AgentSessionName : Info.Title;
+    public string Title => Info.Title;
 
     /// <summary>The whole "root › child" label, for the tab's tooltip: the label itself shows only the child's name.</summary>
-    public string AgentFullTitle => agentSession is { } launch
-        ? AgentRootTitle(launch) + AgentSessionLabel.Separator + AgentSessionName
-        : Title;
+    public string AgentFullTitle => Title;
 
     /// <summary>
     /// The tab's label. The session tab's marker is not part of it: the tab strip draws that one as a chat bubble icon for
@@ -555,7 +569,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// </summary>
     public string TabTitle => (unread ? AgentSessionLabel.UnreadMark : string.Empty) + Title;
 
-    public string WorkDir => Info.WorkspacePath;
+    public string WorkDir => WorkingDirectoryOf(Info);
+
+    private static string WorkingDirectoryOf(SessionInfo session) =>
+        string.IsNullOrWhiteSpace(session.WorkingDirectory) ? session.WorkspacePath : session.WorkingDirectory;
 
     public string BranchText => string.IsNullOrEmpty(Info.Branch) ? string.Empty : Info.Branch;
 
@@ -646,19 +663,15 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         // Only this view's own turn answers the shared-worktree line: a model-spawned child shares the worktree through its
         // parent, and repeating the line on every Reviewer/Scout request would only add noise to a read-only run.
-        var own = agentSession is null
-            ? string.Equals(agentId, "root", StringComparison.Ordinal)
-            : string.Equals(agentId, Volatile.Read(ref agentAgentId), StringComparison.Ordinal);
-        if (!own)
+        if (!string.Equals(agentId, "root", StringComparison.Ordinal))
         {
             return naming;
         }
 
         // Shared-worktree visibility: the model never sees the other tab, so the request says another session is running in
         // this same tree. Read live (once per request), not captured at turn start - a session that joined after this turn
-        // began is exactly the one that surprises it. A root tab is its runtime's session; an agent-session tab is the child
-        // that turn announced (the root runtime serves both, so `runtime.SessionId` would name the parent).
-        var sessionId = agentSession is null ? runtime?.SessionId : Volatile.Read(ref agentNoticeSessionId);
+        // began is exactly the one that surprises it.
+        var sessionId = runtime?.SessionId;
         var notice = sessionId is { Length: > 0 } id
             ? WorktreeActivity.Notice(WorktreeKey(), id)
             : null;
@@ -683,32 +696,16 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>The one line that opens this session's naming window, while it is open (see <see cref="DynamicContext"/>).</summary>
     private string? NamingNudge(string agentId)
     {
-        if (agentSession is null)
-        {
-            if (automationTurn
-                || !string.Equals(agentId, "root", StringComparison.Ordinal)
-                || Info.TitleSource is not (null or SessionTitleSource.Derived)
-                || runtime?.CanName != true
-                || Interlocked.Increment(ref namingRequests) > 2)
-            {
-                return null;
-            }
-
-            return SessionTitles.Nudge(Info.TitleSource is null ? null : Info.Title);
-        }
-
-        // An agent session is named like any other: only in its own first turn, and only for the instance that turn runs.
-        if (!string.Equals(agentId, Volatile.Read(ref agentAgentId), StringComparison.Ordinal)
-            || Volatile.Read(ref agentNamingSessionId) is not { } childId
-            || runtime?.CanNameSession(childId) != true
+        if (automationTurn
+            || !string.Equals(agentId, "root", StringComparison.Ordinal)
+            || Info.TitleSource is not (null or SessionTitleSource.Derived)
+            || runtime?.CanName != true
             || Interlocked.Increment(ref namingRequests) > 2)
         {
             return null;
         }
 
-        // Its name so far is the default the kind and ordinal give it, not a placeholder describing a message, so there is no
-        // existing title to quote back to the model.
-        return SessionTitles.Nudge(null);
+        return SessionTitles.Nudge(Info.TitleSource is null ? null : Info.Title);
     }
 
     /// <summary>
@@ -818,11 +815,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // The funnel this tab registered from its runs: closed, read-only or taken over means no view to deliver to, and a
         // background child's next event must not reach a released view model. A draft never registered its own id; an agent
         // session registers its row's id, which is what both of these cover.
-        runtime.ClearSessionSink(Info.Id);
-        if (agentChildSessionId is { Length: > 0 } child)
-        {
-            runtime.ClearSessionSink(child);
-        }
+        runtime.ClearSessionSink();
     }
 
     /// <summary>Raised once when a live session turns read-only (taken over): the owner releases its runtime.</summary>
@@ -854,6 +847,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     public RelayCommand ToggleSubAgentsCommand { get; }
 
     public event EventHandler? TabTitleChanged;
+
+    /// <summary>Raised after <c>/cd</c> persists and applies a new working directory, so the shell rebinds panels and terminals.</summary>
+    internal event Action<SessionWorkspaceViewModel>? WorkspaceDirectoryChanged;
 
     public event Action<SessionWorkspaceViewModel>? TurnCompleted;
 
@@ -919,7 +915,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             if (SetAndNotify(ref isRunning, value, nameof(IsIdle)))
             {
                 RefreshCanSend();
-                CancelCommand.NotifyCanExecuteChanged();
                 // The window's prompt reload button follows the turn: it is refused while one runs.
                 RunningResourcesChanged?.Invoke(this, EventArgs.Empty);
                 // A turn boundary is one of this tab's busy sources changing: a delivery waiting for this tab looks again
@@ -962,6 +957,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     }
 
     public bool IsIdle => !isRunning;
+
+    /// <summary>Whether the composer's Stop button can stop either the running turn or the running local command.</summary>
+    public bool CanStop => isRunning || localCommandRunning;
 
     public bool CanSendNow => EvaluateCanSend();
 
@@ -1109,8 +1107,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     return;
                 }
 
-                if (string.Equals(sessionId, SessionId, StringComparison.Ordinal)
-                    || string.Equals(sessionId, Volatile.Read(ref agentNamingSessionId), StringComparison.Ordinal))
+                if (string.Equals(sessionId, SessionId, StringComparison.Ordinal))
                 {
                     Rename(title, source);
                     return;
@@ -1129,19 +1126,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     public void Rename(string title, string? titleSource = null)
     {
         Info = Info with { Title = title, TitleSource = titleSource ?? Info.TitleSource };
-        if (agentSession is not null)
+        if (titleSource is not null)
         {
-            agentName = title;
-            // A name is a name, whoever wrote it: the child no longer carries the derived default, so a later turn's window
-            // stays shut (the naming path checks this).
-            agentNameIsDerived = false;
-            OnPropertyChanged(nameof(AgentSessionName));
-        }
-
-        if (titleSource is not null && agentSession is null)
-        {
-            // A name from outside this runtime (the rename dialog): it carries the source, so the runtime stops offering the
-            // placeholder on every later turn. An agent session's own name is not this runtime's title.
             runtime?.NoteNamed(titleSource);
         }
 
@@ -1393,7 +1379,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 await LoadToolCallCountsAsync(ct).ConfigureAwait(true);
             }
 
-            var total = TranscriptReplay.Apply(Transcript, load.Page.Messages, load.Metrics);
+            var total = TranscriptReplay.Apply(Transcript, load.Page.Messages, load.Metrics, load.Compactions);
             historyPagesLoaded = 1;
             if (!historySeeded)
             {
@@ -1483,111 +1469,95 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         transcript.MessageSource ??= TranscriptMessageSource.Create(store, sessionId);
-        return TranscriptReplay.Apply(transcript, load.Page.Messages, load.Metrics);
+        return TranscriptReplay.Apply(transcript, load.Page.Messages, load.Metrics, load.Compactions);
     }
 
-    /// <summary>
-    /// The session this tab's stored selection belongs to. An agent-session <em>draft</em> has no stored row and its temporary
-    /// id is reused by the next draft under the same root, so until the first turn turns it into a session nothing is read or
-    /// written here — otherwise a selection the user never made would wait for the next draft that lands on that id.
-    /// </summary>
-    private string? ComposerSelectionSessionId =>
-        agentSession is { IsDraft: true } ? agentChildSessionId : SessionId;
+    /// <summary>The session whose persisted model and agent kind this tab reflects.</summary>
+    private string ComposerSelectionSessionId => SessionId;
 
     /// <summary>
-    /// Puts a reopened session's chip back where it was left. The selection the user last picked is the authority — it is
-    /// written as it changes, and a closing tab waits for that write (see <see cref="FlushComposerSelection"/>), so a model or
-    /// step switched and then closed without a turn still comes back. A session from before that write (or one whose stored
-    /// model no configured provider serves any more) falls back to its last recorded turn, which is the only model a metrics
-    /// row can name.
+    /// Puts a reopened session's chip back where it was left. The session row's persisted model is the authority; a session
+    /// from before that column (or one whose model no configured provider serves any more) falls back to its last recorded turn.
     /// </summary>
     private async Task RestoreComposerSelectionAsync(IReadOnlyList<TurnMetric> metrics, CancellationToken ct)
     {
+        await Task.CompletedTask.ConfigureAwait(true);
         var source = "default";
-        if (sessionComposer is { } store && ComposerSelectionSessionId is { } composerId)
+        restoringComposer = true;
+        try
         {
-            try
+            if (Info.Model is { Model.Length: > 0 } stored
+                && Composer.RestoreSessionModel(stored.Model, stored.ProviderId, stored.Thinking))
             {
-                if (await store.ReadAsync(composerId, ct).ConfigureAwait(true) is { Model: { Length: > 0 } stored } saved
-                    && Composer.RestoreSessionModel(stored, saved.Provider, ParseEffort(saved.Effort)))
-                {
-                    source = "selection";
-                }
+                source = "session";
             }
-            catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException
-                or ObjectDisposedException or Microsoft.Data.Sqlite.SqliteException)
-            {
-                AppLogs.Session.ZLogWarning($"composer selection read skipped: {exception.GetType().Name}: {exception.Message}");
-            }
-        }
 
-        if (source == "default")
-        {
-            for (var index = metrics.Count - 1; index >= 0; index--)
+            if (source == "default")
             {
-                if (metrics[index].Model is { Length: > 0 } model)
+                for (var index = metrics.Count - 1; index >= 0; index--)
                 {
-                    source = Composer.RestoreSessionModel(model, metrics[index].Provider, metrics[index].Effort)
-                        ? "last-turn"
-                        : "default";
-                    break;
+                    if (metrics[index].Model is { Length: > 0 } model)
+                    {
+                        source = Composer.RestoreSessionModel(model, metrics[index].Provider, metrics[index].Effort)
+                            ? "last-turn"
+                            : "default";
+                        break;
+                    }
                 }
             }
         }
+        finally
+        {
+            restoringComposer = false;
+        }
 
-        // One line per open, because this decision is otherwise invisible: a chip on the default model says nothing about
-        // whether nothing was stored, the store could not name the model, or no provider serves it any more.
+        Instruments.RefreshCounters();
         AppLogs.Session.ZLogInformation(
             $"composer restored tab={SessionId} source={source} model={Composer.Model} provider={Composer.ProviderId} effort={ThinkingEfforts.Name(Composer.Effort)}");
     }
 
-    /// <summary>The stored step name back to a step; a name this build does not know is no step, so the model alone restores.</summary>
-    private static ThinkingEffort? ParseEffort(string? stored) =>
-        ThinkingEfforts.TryParse(stored, out var effort) ? effort : null;
-
     /// <summary>
-    /// Remembers the chip's selection as it changes, coalescing the writes a slider drag produces: the latest selection wins
-    /// and the previous one is dropped, never written out of order. A read-only view writes too - the only change it ever sees
-    /// is the restore itself, which keeps the row in step with what the view shows. Best effort like every other <c>ui_state</c>
-    /// write: a failed save leaves the next reopen on the last recorded turn instead of interrupting the user.
+    /// Persists the chip's selection as it changes, coalescing the writes a slider drag produces: the latest selection wins
+    /// and the previous one is dropped, never written out of order. The persisted model and agent kind are written to the
+    /// session row, so a later open or headless API call reads the same choice.
     /// </summary>
     private void OnComposerSelectionChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is not (nameof(ComposerViewModel.Model) or nameof(ComposerViewModel.ProviderId)
-            or nameof(ComposerViewModel.Effort)))
+            or nameof(ComposerViewModel.Effort) or nameof(ComposerViewModel.ActiveAgentName)))
         {
             return;
         }
 
         PersistComposerSelection();
+        if (!restoringComposer)
+        {
+            // The usage hover and summary rows are priced and windowed by the composer's pick, so a switch refreshes them
+            // now instead of waiting for the next turn.
+            Instruments.RefreshCounters();
+        }
     }
 
-    /// <summary>
-    /// Schedules the chip's current selection for the store. Nothing is written while an agent-session tab is still a draft (see
-    /// <see cref="ComposerSelectionSessionId"/>); the tab writes the selection it carries once the first turn creates the row
-    /// (<see cref="MaterializeAgentSession"/>), which is the only way a pick made before that first turn survives.
-    /// </summary>
+    /// <summary>Schedules the chip's current selection for the session row.</summary>
     private void PersistComposerSelection()
     {
-        if (sessionComposer is not { } store || disposed || ComposerSelectionSessionId is not { } sessionId)
+        if (catalog is null || restoringComposer || disposed || ComposerSelectionSessionId is not { } sessionId)
         {
             return;
         }
 
-        var selection = new SessionComposerSelection
+        var model = Composer.SelectedModel;
+        if (string.IsNullOrWhiteSpace(model.Model))
         {
-            Model = Composer.Model is { Length: > 0 } model ? model : null,
-            Provider = Composer.ProviderId is { Length: > 0 } provider ? provider : null,
-            Effort = ThinkingEfforts.Name(Composer.Effort),
-        };
+            return;
+        }
 
-        // The pending value and the writer's own flag move together: the writer may be finishing on a pool thread, and a
-        // selection that landed between its last poll and its retirement would otherwise wait for the next change. The
-        // session rides with the value because the writer runs off the UI thread and never reads this view.
+        var agentKind = Composer.ActiveAgentName;
+        Info = Info with { Model = model, AgentKind = agentKind };
         bool start;
         lock (selectionGate)
         {
-            pendingSelection = (selection, sessionId);
+            pendingSelection = (model, agentKind, sessionId);
             start = !savingSelection;
             if (start)
             {
@@ -1597,10 +1567,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         if (start)
         {
-            selectionSave = SaveComposerSelectionAsync(store);
+            selectionSave = SaveComposerSelectionAsync(catalog);
         }
     }
-
     /// <summary>
     /// The write of the chip selection last taken, for a caller that has to wait for it instead of racing it (the reopen test).
     /// Completed when nothing was ever written.
@@ -1634,13 +1603,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
     }
 
-    private async Task SaveComposerSelectionAsync(SessionComposerStore store)
+    private async Task SaveComposerSelectionAsync(ISessionCatalog sessionCatalog)
     {
         // Off the UI thread end to end: a closing tab waits on this task, and a continuation that needs the dispatcher would
         // deadlock that wait.
         while (true)
         {
-            (SessionComposerSelection Selection, string SessionId) pending;
+            (ModelSettings Model, string? AgentKind, string SessionId) pending;
             lock (selectionGate)
             {
                 if (pendingSelection is not { } taken)
@@ -1657,7 +1626,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             try
             {
                 await Task.Run(
-                        () => store.WriteAsync(pending.SessionId, pending.Selection, CancellationToken.None),
+                        async () =>
+                        {
+                            await sessionCatalog.SetModelAsync(pending.SessionId, pending.Model, CancellationToken.None).ConfigureAwait(false);
+                            await sessionCatalog.SetAgentKindAsync(pending.SessionId, pending.AgentKind, CancellationToken.None).ConfigureAwait(false);
+                        },
                         CancellationToken.None)
                     .ConfigureAwait(false);
             }
@@ -1686,14 +1659,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         var docked = false;
         foreach (var child in children)
         {
-            // A session the user opened under this one (an "Agent session") is a session row of its own beside the root, with
-            // its own tab: listing it here would draw the same session twice and hang the sub-agents it spawned under the
-            // root instead of under its own row. The tree plans those rows from the child links itself (PlanAgentSessions).
-            if (AgentSessionKinds.IsUserDriven(child.ChildDriver))
-            {
-                continue;
-            }
-
             var status = await BackgroundRead.RunAsync(token => DeriveStoredStatusAsync(child.Id, token), ct)
                 .ConfigureAwait(true);
             var state = states.GetValueOrDefault(child.Id);
@@ -1862,43 +1827,16 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         queuePaused = true;
         redirectText = null;
         CancelTurn();
+        CancelLocalCommand();
         if (!disposed)
         {
-            // The stop reaches every run of this tree, spawned children included: a `spawn_agent` child outlives the turn that
-            // started it (the tool never waits), so that turn's token no longer ends it. The host's own registry is walked
-            // rather than this tab's sub-agent rows, which are filled by the frame coalescer and can still be missing the child
-            // that just started - the one a row-based stop would leave running. A root's stop takes the whole tree; an agent
-            // session's stop takes only the children it spawned, so stopping one tab never kills a sibling's work. A draft agent
-            // session has no id of its own yet and therefore no scope: it stops nothing rather than falling back to the whole tree.
-            if (ScopeSessionId() is { Length: > 0 } scope)
-            {
-                runtime?.StopBackgroundChildren(scope, SessionStrings.SubagentStoppedByUser);
-            }
-            else if (agentSession is null)
-            {
-                runtime?.StopBackgroundChildren(parentSessionId: null, SessionStrings.SubagentStoppedByUser);
-            }
-        }
-
-        if (agentSession is null)
-        {
-            // The root's stop reaches the whole tree: the agent sessions it hosts stop with it (the same control surface the
-            // model's stop tool uses). Disposing the view is not a stop: closing a root tab leaves its agent sessions running,
-            // and their runtime is kept alive for exactly that.
-            if (!disposed)
-            {
-                runtime?.StopUserChildren(SessionStrings.SubagentStoppedByUser);
-            }
-        }
-        else if (!disposed && Volatile.Read(ref agentAgentId) is { Length: > 0 } agentId)
-        {
-            // The child's own stop goes through the host's control surface as well, so the run ends the way a stop always
-            // ends (partial text kept, the session reported as stopped) instead of being cut off at the token.
-            runtime?.StopUserChild(agentId, SessionStrings.SubagentStoppedByUser);
+            runtime?.StopBackgroundChildren(parentSessionId: null, SessionStrings.SubagentStoppedByUser);
         }
 
         RefreshCanSend();
     }
+
+    private void CancelLocalCommand() => localCommandCancellation?.Cancel();
 
     private void CancelTurn()
     {
@@ -2017,7 +1955,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// attachments the current model or provider cannot take blocks sending until they are removed (the composer shows why).
     /// </summary>
     private bool EvaluateCanSend() =>
-        !isReadOnlyView && !isHandingOver && !isRunning && !gating && !compacting && !pendingCompaction &&
+        !isReadOnlyView && !isHandingOver && !isRunning && !gating && !compacting && !localCommandRunning &&
         (HasDraft() ? !Composer.AttachmentsBlocked : HasSendableQueue());
 
     /// <summary>Something typed or attached: either is enough to send.</summary>
@@ -2032,13 +1970,15 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         var text = draft.Trim();
+        var skill = Composer.HasAttachments ? null : Composer.MatchSkillInvocation(text);
         Draft = string.Empty;
         // The session mentions the user picked travel with the message (queue, interjection and redirect alike) and become the
         // turn's delivery note: a mention taken here counts, one the user deleted from the text does not.
         var mentions = Composer.TakeMentions(text);
-        return new ComposerPrompt(Composer.ExpandCommand(text), Composer.TakeAttachments(), Composer.TakeOrchestration())
+        return new ComposerPrompt(skill is null ? Composer.ExpandCommand(text) : text, Composer.TakeAttachments(), Composer.TakeOrchestration())
         {
             Mentions = mentions,
+            Skill = skill,
         };
     }
 
@@ -2061,7 +2001,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     private bool HasSendableQueue() => queued.Any(message => !message.IsInterjection);
 
-    private bool CanSendWhileRunning() => !isReadOnlyView && !isHandingOver && isRunning && HasDraft() && !Composer.AttachmentsBlocked;
+    private bool CanSendWhileRunning() =>
+        !isReadOnlyView && !isHandingOver && isRunning && HasDraft() && !Composer.AttachmentsBlocked && !localCommandRunning;
 
     /// <summary>
     /// "Handing over" (lifecycle section 2): set once the handover check passed, cleared when the handover finishes,
@@ -2093,9 +2034,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     internal IReadOnlyList<string> BusyReasons()
     {
         var reasons = new List<string>(5);
-        if (isRunning || compacting || pendingCompaction)
+        if (isRunning || compacting)
         {
             reasons.Add(HandoverStrings.LifecycleHandoverBusyTurn);
+        }
+
+        if (localCommandRunning)
+        {
+            reasons.Add(SessionStrings.SessionLocalCommandBusy);
         }
 
         if (subAgents.Any(CountsAsRunning))
@@ -2134,6 +2080,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     {
         OnPropertyChanged(nameof(CanSendNow));
         OnPropertyChanged(nameof(QueuePaused));
+        OnPropertyChanged(nameof(CanStop));
+        CancelCommand.NotifyCanExecuteChanged();
         SendCommand.NotifyCanExecuteChanged();
         QueueCommand.NotifyCanExecuteChanged();
         InterjectCommand.NotifyCanExecuteChanged();
@@ -2152,6 +2100,16 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // The user typing is the answer to the failure: an automatic continue that is still waiting gives way, so the next
         // turn is the one they asked for and not two turns racing for the same session.
         CancelAutoResume();
+        if (TryTakeLocalCommand())
+        {
+            return;
+        }
+
+        if (localCommandRunning)
+        {
+            return;
+        }
+
         var typed = draft.Trim();
         if (IsCompactCommand(typed) && !Composer.HasAttachments)
         {
@@ -2185,20 +2143,24 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>The composer command that compacts the root context now instead of sending a message.</summary>
     public const string CompactCommandText = "/compact";
 
+    /// <summary>True while a turn, child, background job or compaction holds the host; a local composer command waits for none of them.</summary>
+    private bool localCommandRunning;
+
+    private CancellationTokenSource? localCommandCancellation;
+
     private bool compacting;
-    private bool pendingCompaction;
 
     /// <summary><c>/compact</c> in any case, alone on the line; <c>/compactfoo</c> or focus text is an ordinary message.</summary>
     internal static bool IsCompactCommand(string text) =>
         text.AsSpan().Trim().Equals(CompactCommandText.AsSpan(), StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Whether this live tab can take a manual compaction request (running and gating requests are queued).</summary>
-    public bool CanCompactNow => !disposed && !isReadOnlyView && runtime is not null && !isHandingOver;
+    /// <summary>Whether this live tab can take a manual compaction request.</summary>
+    public bool CanCompactNow => !disposed && !isReadOnlyView && runtime is not null && !isHandingOver && !localCommandRunning;
 
     /// <summary>
     /// Manual compaction (<c>/compact</c>, the context gauge): summarizes the stored context into a checkpoint regardless
-    /// of the ceiling and the automatic-compaction switch. A request during a running turn, gate or compaction is queued
-    /// (duplicates merge) and runs before queued messages once the current work ends; the outcome is a notice.
+    /// of the ceiling and the automatic-compaction switch. During a running turn the request runs between model steps; an
+    /// in-flight compaction merges this duplicate; the outcome is a notice.
     /// </summary>
     public async Task CompactNowAsync()
     {
@@ -2207,71 +2169,74 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return;
         }
 
-        if (isHandingOver)
+        if (compacting)
         {
-            Transcript.AddNotice(CompactionStrings.Busy(), isError: true);
+            // A duplicate request merges into the compaction already in flight.
             return;
         }
 
-        if (agentSession is not null && agentChildSessionId is not { Length: > 0 })
-        {
-            Transcript.AddNotice(CompactionStrings.Nothing());
-            return;
-        }
-
-        if (isRunning || gating || compacting || pendingCompaction)
-        {
-            RequestPendingCompaction();
-            return;
-        }
-
-        pendingCompaction = false;
         compacting = true;
         RefreshCanSend();
         // A compaction is one of this tab's busy sources: a delivery waiting for it looks again when it starts or ends.
         PulseIdle();
-        var compactsChild = agentSession is not null;
         AgentContextMeasured? measured = null;
+        var settled = new int[1];
+        var native = new int[1];
         try
         {
-            // The measurement arrives on a worker thread; it is only read after the await, back on the UI thread.
-            var result = compactsChild
-                ? await CompactAgentSessionContextAsync(
-                    live,
-                    value =>
+            // The measurement arrives on a worker thread; it is only read after the await, back on the UI thread. The
+            // request's own sink owns its compaction events in both idle and running turns, so the callback forwards them
+            // through the same funnel the turn events use.
+            var result = await live.CompactNowAsync(
+                value =>
+                {
+                    if (value is AgentContextMeasured context
+                        && string.Equals(context.AgentId, "root", StringComparison.Ordinal))
                     {
-                        if (value is AgentContextMeasured context)
-                        {
-                            Volatile.Write(ref measured, context);
-                        }
-                    },
-                    CancellationToken.None).ConfigureAwait(true)
-                : await live.CompactNowAsync(
-                    value =>
+                        Volatile.Write(ref measured, context);
+                    }
+
+                    if (value is AgentCompactionStarted or AgentCompactionDelta or AgentCompactionEnded
+                        or AgentCompactionFailed or AgentCompactionInterrupted)
                     {
-                        if (value is AgentContextMeasured context
-                            && string.Equals(context.AgentId, "root", StringComparison.Ordinal))
+                        OnAgentEvent(value);
+                        if (value is AgentCompactionEnded ended && ended.NativeJson is { Length: > 0 })
                         {
-                            Volatile.Write(ref measured, context);
+                            Volatile.Write(ref native[0], 1);
                         }
-                    },
-                    CancellationToken.None).ConfigureAwait(true);
+
+                        if (value is AgentCompactionEnded or AgentCompactionFailed or AgentCompactionInterrupted)
+                        {
+                            Volatile.Write(ref settled[0], 1);
+                        }
+                    }
+                },
+                CancellationToken.None).ConfigureAwait(true);
             if (result is null)
             {
                 Transcript.AddNotice(CompactionStrings.Nothing());
             }
             else
             {
-                Transcript.AddNotice(SessionStrings.Compacted(result.TokensBefore, result.TokensAfter));
+                if (Volatile.Read(ref settled[0]) == 0 && Volatile.Read(ref native[0]) == 0)
+                {
+                    Transcript.AddNotice(SessionStrings.Compacted(result.TokensBefore, result.TokensAfter));
+                }
+
                 if (Volatile.Read(ref measured) is { } context)
                 {
                     Instruments.NoteContext(
-                        compactsChild ? "root" : context.AgentId,
+                        context.AgentId,
                         context.ContextTokens,
                         context.UsableTokens,
                         context.TriggerTokens);
+                    NoteLiveUsage(context.AgentId, context.Usage);
+                    if (!IsRunning)
+                    {
+                        agentUsage[context.AgentId] = context.Usage;
+                    }
                 }
-                else
+                else if (Volatile.Read(ref native[0]) == 0)
                 {
                     Instruments.NoteCompacted(result.TokensAfter);
                 }
@@ -2279,52 +2244,21 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
         catch (Exception exception) when (exception is CompactionFailedException or ProviderException or IOException or DbException or InvalidOperationException)
         {
-            Transcript.AddNotice(CompactionStrings.Failed(exception.Message), isError: true);
+            if (Volatile.Read(ref settled[0]) == 0)
+            {
+                Transcript.AddNotice(CompactionStrings.Failed(exception.Message), isError: true);
+            }
         }
         finally
         {
             compacting = false;
             RefreshCanSend();
             PulseIdle();
-            ScheduleNext();
+            // Compaction events arrive through the Background coalescer; let its flush draw the compaction row before a
+            // queued next turn opens a card after it.
+            Dispatcher.UIThread.Post(ScheduleNext, DispatcherPriority.Background);
         }
     }
-    private void RequestPendingCompaction()
-    {
-        if (pendingCompaction)
-        {
-            return;
-        }
-
-        pendingCompaction = true;
-        Transcript.AddNotice(CompactionStrings.Queued());
-        RefreshCanSend();
-        PulseIdle();
-    }
-
-    /// <summary>Compacts this agent-session tab's own child context, resolving the child instance the same way a turn does.</summary>
-    private async Task<CompactionResult?> CompactAgentSessionContextAsync(
-        SessionRuntime live,
-        Action<AgentEvent> sink,
-        CancellationToken ct)
-    {
-        if (agentChildSessionId is not { Length: > 0 } childId)
-        {
-            return null;
-        }
-
-        var child = AgentSessionDefinition() is { } definition
-            ? await ResolveAgentChildAsync(live, definition, ct).ConfigureAwait(true)
-            : live.FindUserChild(childId);
-        if (child is null)
-        {
-            return null;
-        }
-
-        agentInstance = child;
-        return await live.CompactUserChildAsync(child, sink, ct).ConfigureAwait(true);
-    }
-
     /// <summary>Consumes <c>/compact</c> typed while a turn runs or a queue control is chosen, queuing it without attachments.</summary>
     private bool TryTakeCompactCommand()
     {
@@ -2335,15 +2269,147 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         Draft = string.Empty;
         queuePaused = false;
-        RequestPendingCompaction();
+        _ = CompactNowAsync();
         return true;
+    }
+
+    /// <summary>
+    /// Consumes a local composer command (<c>/cd</c>, <c>/shell</c>) before any queue or turn path sees it. The command runs
+    /// as a standalone action with no model turn; it is refused while a turn or child holds the host, and a refusal keeps
+    /// the typed draft.
+    /// </summary>
+    private bool TryTakeLocalCommand()
+    {
+        if (Composer.HasAttachments || !ComposerSuggestions.TryReadCommand(draft, out var name, out var argument))
+        {
+            return false;
+        }
+
+        if (!string.Equals(name, "cd", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(name, "shell", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (disposed || isReadOnlyView || runtime is not { } live)
+        {
+            return true;
+        }
+
+        if (localCommandRunning)
+        {
+            Transcript.AddNotice(SessionStrings.SessionLocalCommandBusyText(), isError: true);
+            return true;
+        }
+
+        if (argument.Length == 0)
+        {
+            Transcript.AddNotice(SessionStrings.SessionLocalCommandMissingArgumentText(), isError: true);
+            ScheduleNext();
+            return true;
+        }
+
+        if (!IsAutomationIdle || !live.CanRunLocalCommand)
+        {
+            Transcript.AddNotice(SessionStrings.SessionLocalCommandBusyText(), isError: true);
+            ScheduleNext();
+            return true;
+        }
+
+        var cancellation = new CancellationTokenSource();
+        localCommandCancellation = cancellation;
+        localCommandRunning = true;
+        Draft = string.Empty;
+        queuePaused = false;
+        RefreshCanSend();
+        PulseIdle();
+        _ = RunLocalCommandAsync(name, argument, live, cancellation);
+        return true;
+    }
+
+    private async Task RunLocalCommandAsync(
+        string name,
+        string argument,
+        SessionRuntime live,
+        CancellationTokenSource cancellation)
+    {
+        var ct = cancellation.Token;
+        try
+        {
+            if (string.Equals(name, "shell", StringComparison.OrdinalIgnoreCase))
+            {
+                var result = await live.RunUserShellCommandAsync(argument, ct).ConfigureAwait(true);
+                if (disposed)
+                {
+                    return;
+                }
+
+                Transcript.AddNotice(
+                    SessionStrings.SessionShellFinishedText(argument, ToolRowViewModel.Compact(result.Output, 600)),
+                    isError: result.IsError);
+            }
+            else
+            {
+                var directory = await live.MoveWorkingDirectoryAsync(argument, ct).ConfigureAwait(true);
+                if (disposed)
+                {
+                    return;
+                }
+
+                ApplyWorkingDirectory(directory);
+                Transcript.AddNotice(SessionStrings.SessionWorkingDirectoryChangedText(directory));
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            if (!disposed)
+            {
+                Transcript.AddNotice(SessionStrings.SessionStoppedText());
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            AppLogs.Session.ZLogWarning($"local composer command '/{name}' failed: {exception.Message}");
+            if (!disposed)
+            {
+                Transcript.AddNotice(LocText.Literal(exception.Message), isError: true);
+            }
+        }
+        finally
+        {
+            localCommandRunning = false;
+            if (ReferenceEquals(localCommandCancellation, cancellation))
+            {
+                localCommandCancellation = null;
+            }
+
+            cancellation.Dispose();
+            if (!disposed)
+            {
+                RefreshCanSend();
+                PulseIdle();
+                ScheduleNext();
+            }
+        }
+    }
+
+    private void ApplyWorkingDirectory(string directory)
+    {
+        Info = Info with
+        {
+            WorkingDirectory = WorkspacePath.SamePath(directory, Info.WorkspacePath) ? null : directory,
+        };
+        Transcript.Workspace = directory;
+        Composer.UpdateWorkspace(directory);
+        OnPropertyChanged(nameof(WorkDir));
+        WorkspaceDirectoryChanged?.Invoke(this);
     }
 
     // --- end compaction ---
 
     private void Queue()
     {
-        if (TryTakeCompactCommand())
+        if (TryTakeLocalCommand() || TryTakeCompactCommand())
         {
             return;
         }
@@ -2368,36 +2434,76 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <para>False when no turn is running here (or this tab cannot run one any more) - the caller queues the receipt as the
     /// task it is, with the flag that marks the turn it starts as the receipt's own.</para>
     /// </summary>
-    public bool TryAcceptReply(string text, string? fromSessionId)
+    public bool TryAcceptReply(ChatMessage message, string? fromSessionId)
     {
-        if (disposed || isReadOnlyView || runtime is not { } live || !isRunning || string.IsNullOrWhiteSpace(text))
+        if (disposed || isReadOnlyView || runtime is not { } live || !isRunning || message is null)
         {
             return false;
         }
 
-        var accepted = agentSession is null
-            ? live.TryInterjectReply(text.Trim(), fromSessionId)
-            : live.TryInterjectReplyChild(agentChildSessionId ?? string.Empty, text.Trim(), fromSessionId);
-        return accepted is not null;
+        return !string.IsNullOrWhiteSpace(SessionRuntime.MessageText(message))
+            && live.TryInterjectReply(message, fromSessionId) is not null;
     }
 
     /// <summary>
     /// Queues one prepared message - the checks panel's fix request, a receipt that arrived while this tab was busy - and
     /// starts it when the tab is idle. Returns false for a session that may not take messages any more.
     /// </summary>
-    public bool TryQueueMessage(string text, Action? withdrawn = null, bool receipt = false)
+    public bool TryQueueMessage(string text, Action? withdrawn = null, bool receipt = false) =>
+        TryQueuePrepared(text, syntheticSource: null, syntheticDescription: null, withdrawn, receipt, []);
+
+    /// <summary>Queues a typed receipt/report message, preserving its synthetic kind, source, label and attachments for
+    /// the turn it starts. Unsupported message kinds are refused (the caller keeps the row) rather than flattened into
+    /// plain user text.</summary>
+    public bool TryQueueMessage(ChatMessage message, Action? withdrawn = null, bool receipt = false)
     {
-        // A tab that can no longer run a turn (closed, read-only, taken over) must say so: the caller's fallback is the store,
-        // where the message waits for the next resume instead of sitting in a queue nothing will ever drain.
-        if (disposed || isReadOnlyView || runtime is null || string.IsNullOrWhiteSpace(text))
+        ArgumentNullException.ThrowIfNull(message);
+        if (message.Kind is not (MessageKind.Standard or MessageKind.Synthetic))
         {
             return false;
         }
 
-        var message = new QueuedMessageViewModel(text.Trim(), isInterjection: false, WithdrawQueued, workspace: WorkDir)
+        var text = string.Join(
+            "\n",
+            message.Content.OfType<TextBlock>()
+                .Where(static block => !TextAttachment.IsAttachment(block))
+                .Select(static block => block.Text));
+        var attachments = message.Content
+            .Where(static block => block is not TextBlock text || TextAttachment.IsAttachment(text))
+            .ToArray();
+        var synthetic = message.Kind == MessageKind.Synthetic;
+        return TryQueuePrepared(
+            text,
+            synthetic ? message.Source ?? "background" : null,
+            synthetic ? message.Description : null,
+            withdrawn,
+            receipt,
+            attachments);
+    }
+
+    private bool TryQueuePrepared(
+        string text,
+        string? syntheticSource,
+        string? syntheticDescription,
+        Action? withdrawn,
+        bool receipt,
+        IReadOnlyList<ContentBlock> attachments)
+    {
+        var trimmed = text.Trim();
+        // A tab that can no longer run a turn (closed, read-only, taken over) must say so: the caller's fallback is the store,
+        // where the message waits for the next resume instead of sitting in a queue nothing will ever drain.
+        if (disposed || isReadOnlyView || runtime is null || (trimmed.Length == 0 && attachments.Count == 0))
+        {
+            return false;
+        }
+
+        var prompt = new ComposerPrompt(trimmed, attachments)
         {
             Receipt = receipt,
+            SyntheticSource = syntheticSource,
+            SyntheticDescription = syntheticDescription,
         };
+        var message = new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued, workspace: WorkDir);
         if (withdrawn is not null)
         {
             reviewWithdrawn.Add(message, withdrawn);
@@ -2500,7 +2606,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         Transcript.AddNotice(origin);
         if (agent is not null)
         {
-            ApplyRootDefinition(agent);
+            ApplyRootDefinition(agent, agent.Model);
             automationModel = agent.Model;
         }
 
@@ -2516,7 +2622,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             if (agent is not null && !disposed)
             {
                 // The override was for this turn only: the session goes back to the agent its composer has selected.
-                ApplyRootDefinition(Composer.CurrentDefinition());
+                ApplyRootDefinition(Composer.CurrentDefinition(), Composer.SelectedModel);
             }
         }
 
@@ -2568,13 +2674,25 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     private void Interject()
     {
-        if (TryTakeCompactCommand())
+        if (TryTakeLocalCommand() || TryTakeCompactCommand())
         {
             return;
         }
 
         if (TakeDraft() is not { } prompt)
         {
+            return;
+        }
+
+        if (prompt.Skill is not null)
+        {
+            // A skill activation runs in its own turn; an interjection would lose the skill kind.
+            AddQueued(new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued, workspace: WorkDir), queued.Count);
+            if (!isRunning)
+            {
+                ScheduleNext();
+            }
+
             return;
         }
 
@@ -2589,9 +2707,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         _ = PersistAttachmentsAsync(prompt);
 
         var delivered = isRunning && runtime is { } live
-            ? agentSession is null
-                ? live.TryInterject(prompt.Text, prompt.Attachments)
-                : live.TryInterjectChild(agentChildSessionId ?? string.Empty, prompt.Text, prompt.Attachments)
+            ? live.TryInterject(prompt.Text, prompt.Attachments)
             : null;
         var front = queued.TakeWhile(message => message.IsInterjection).Count();
         AddQueued(
@@ -2603,12 +2719,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
     }
 
-    /// <summary>The session a stop belongs to: null (the whole tree) on a root tab, this tab's child otherwise.</summary>
-    private string? ScopeSessionId() => agentSession is null ? null : agentChildSessionId;
-
     private void Redirect()
     {
-        if (TryTakeCompactCommand())
+        if (TryTakeLocalCommand() || TryTakeCompactCommand())
         {
             return;
         }
@@ -2674,9 +2787,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// Takes one pending interjection back out of the turn that holds it: the root's own instance on a root tab, this tab's
     /// agent-session instance on an agent-session tab - the same inbox <see cref="Interject"/> handed it to.
     /// </summary>
-    private bool WithdrawInterjection(Interjection interjection) => agentSession is null
-        ? runtime?.TryWithdraw(interjection) == true
-        : runtime?.TryWithdrawChild(agentChildSessionId ?? string.Empty, interjection) == true;
+    private bool WithdrawInterjection(Interjection interjection) => runtime?.TryWithdraw(interjection) == true;
 
     /// <summary>
     /// Whether the composer can take everything this message carries back. Images and files are capped per message and a
@@ -2756,12 +2867,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     {
         if (!isRunning)
         {
-            // The undelivered interjections are the root instance's inbox, so only the root's own tab may take them: an agent
-            // session's run has its own leftovers, and they are routed by TakeUndeliveredInterjections. A child tab that took
-            // them would send the root's words from the wrong session.
-            IReadOnlyList<Interjection> undelivered = agentSession is null
-                ? runtime?.TakeUndeliveredInterjections() ?? []
-                : [];
+            // The undelivered interjections are this session's own inbox.
+            IReadOnlyList<Interjection> undelivered = runtime?.TakeUndeliveredInterjections() ?? [];
             foreach (var leftover in queued.Where(message => message.IsInterjection).ToList())
             {
                 queued.Remove(leftover);
@@ -2777,6 +2884,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                         {
                             // A receipt the turn never read is still a receipt: its next turn answers and cannot deliver back.
                             Receipt = leftover.FromSessionId is not null,
+                            SyntheticSource = leftover.Kind == MessageKind.Synthetic ? leftover.Source ?? "background" : null,
+                            SyntheticDescription = leftover.Description,
                         },
                         isInterjection: false,
                         WithdrawQueued,
@@ -2786,18 +2895,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             OnQueueChanged();
         }
 
-        if (disposed || isRunning || isReadOnlyView || gating || compacting)
+        if (disposed || isRunning || isReadOnlyView || gating || compacting || localCommandRunning)
         {
             return;
         }
 
-        var redirect = pendingCompaction ? null : redirectText;
-        if (!pendingCompaction)
-        {
-            redirectText = null;
-        }
-
-        if (!pendingCompaction && redirect is null && (queuePaused || !HasSendableQueue()))
+        var redirect = redirectText;
+        redirectText = null;
+        if (redirect is null && (queuePaused || !HasSendableQueue()))
         {
             return;
         }
@@ -2812,7 +2917,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return;
         }
 
-        if (isRunning || gating || compacting)
+        if (isRunning || gating || compacting || localCommandRunning)
         {
             // Something else started in between: the redirect waits in the queue like any other message.
             if (redirect is not null)
@@ -2820,18 +2925,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 AddQueued(new QueuedMessageViewModel(redirect, isInterjection: false, WithdrawQueued, workspace: WorkDir), 0);
             }
 
-            return;
-        }
-
-        if (pendingCompaction)
-        {
-            if (redirect is not null)
-            {
-                AddQueued(new QueuedMessageViewModel(redirect, isInterjection: false, WithdrawQueued, workspace: WorkDir), 0);
-            }
-
-            pendingCompaction = false;
-            await CompactNowAsync().ConfigureAwait(true);
             return;
         }
 
@@ -2857,17 +2950,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>A tool call of any agent of the running turn has started and not finished (a build, a long command).</summary>
     public bool IsToolRunning => IsRunning && Volatile.Read(ref runningTools) > 0;
 
-    private void ApplyRootDefinition(AgentDefinition? definition)
+    private void ApplyRootDefinition(AgentDefinition? definition, ModelSettings selectedModel)
     {
-        // An agent-session tab runs its own child, not the session's root: handing the composer's pick to the runtime would
-        // change the root agent of the tab the user never touched. The child's kind stays the one its tab was opened with
-        // (switching it rebuilds the instance, which the composer's chip columns own).
-        if (agentSession is not null)
-        {
-            return;
-        }
-
-        if (runtime?.SetRootDefinition(definition) == true)
+        if (runtime?.SetRootDefinition(definition, definition?.Model ?? selectedModel) == true)
         {
             rootRebuilt = true;
         }
@@ -2881,15 +2966,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // SendAsync; the automatic round itself has already dropped its own pending token, so this is a no-op for it.
         CancelAutoResume();
 
-        // Both kinds of turn persist their attachments first: the bytes travel inline either way, so the copy is what leaves
-        // the user (and the agent) a file to open.
         await PersistAttachmentsAsync(prompt).ConfigureAwait(true);
-
-        if (agentSession is not null)
-        {
-            await RunAgentSessionTurnAsync(prompt, stop).ConfigureAwait(true);
-            return;
-        }
 
         var text = prompt.Text;
         if (!await PassesTurnGateAsync(prompt).ConfigureAwait(true))
@@ -2929,7 +3006,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         Interlocked.Exchange(ref turnRetries, 0);
         Interlocked.Exchange(ref turnRetryWaitMs, 0);
         Instruments.RefreshCounters();
-        var task = Transcript.AddUserMessage(text, turnStartedAt, prompt.Attachments);
+        var task = Transcript.AddUserMessage(prompt.Skill?.DisplayText ?? text, turnStartedAt, prompt.Attachments);
         mentionDelivery = MentionDelivery.Begin(prompt.Mentions, task);
         var card = Transcript.BeginTurn(turnStartedAt);
         turnCard = card;
@@ -2987,7 +3064,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     // A receipt is a task, but the session that answers one must not deliver back. The flag travels with the
                     // message (queue included) instead of being read off its text: the receipt marker is shared with sub-agent
                     // reports, and a user message that starts with it is still the user's.
-                    receiptTurn: prompt.Receipt)
+                    receiptTurn: prompt.Receipt,
+                    // An automation's message is synthetic task input, never the person's words: compaction keeps it as an
+                    // input boundary instead of summarizing it as ordinary context.
+                    syntheticSource: prompt.SyntheticSource ?? (automationTurn ? "automation" : null),
+                    syntheticDescription: prompt.SyntheticDescription,
+                    skill: prompt.Skill)
                 .ConfigureAwait(true);
         }
         catch (OperationCanceledException)
@@ -3144,7 +3226,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         void Restore(ComposerPrompt rejected)
         {
-            if (!HasDraft())
+            if (!HasDraft() && rejected.Skill is null)
             {
                 Draft = rejected.Text;
                 Composer.RestoreAttachments(rejected.Attachments);
@@ -3212,7 +3294,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// attached — a <c>builtin.quota-resume</c> waiting for the reset already is the retry, and two would fight over the turn.
     /// </summary>
     private bool IsRetryableTurn() =>
-        !disposed && !isReadOnlyView && !isRunning && !gating && !compacting && !pendingCompaction && !isHandingOver && !HasAutomationBanner;
+        !disposed && !isReadOnlyView && !isRunning && !gating && !compacting && !isHandingOver && !HasAutomationBanner;
 
     /// <summary>
     /// Sends <paramref name="text"/> under <paramref name="orchestration"/> as a turn of its own, past the composer: the home
@@ -3344,7 +3426,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                         return null;
                     }
 
-                    if (compacting || pendingCompaction || gating || isHandingOver)
+                    if (compacting || gating || isHandingOver)
                     {
                         return IdleSignal;
                     }
@@ -3495,6 +3577,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     coalescer.Enqueue(new StampedEvent(value, at));
                 }
 
+                break;
+            case AgentCompactionStarted or AgentCompactionDelta or AgentCompactionEnded
+                or AgentCompactionFailed or AgentCompactionInterrupted
+                when string.Equals(value.AgentId, "root", StringComparison.Ordinal):
+                var placement = Volatile.Read(ref turnCard) is { IsRunning: true } running ? running : null;
+                coalescer.Enqueue(new StampedEvent(new StampedCompaction(value, placement), at));
                 break;
             case AgentTextDelta delta:
                 RouteDelta(value, delta.AgentId, delta.Text, earlyDeltas, at);
@@ -3779,13 +3867,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 FinishTool(denied.AgentId, denied.Call.Id);
                 Card(denied.AgentId)?.DenyTool(denied.Call, SessionStrings.ToolDeniedText(denied.Call.Name), at);
                 break;
-            case AgentCompactionEnded compaction:
-                Card(compaction.AgentId)?.AddNotice(
-                    SessionStrings.Compacted(compaction.TokensBefore, compaction.TokensAfter));
+            case StampedCompaction stamped:
+                HandleCompaction(stamped.Event, stamped.Card);
                 break;
-            case AgentCompactionFailed failure:
-                Card(failure.AgentId)?.AddNotice(
-                    CompactionStrings.Failed(failure.Error), isError: true);
+            case AgentCompactionStarted or AgentCompactionDelta or AgentCompactionEnded
+                or AgentCompactionFailed or AgentCompactionInterrupted:
+                HandleCompaction(value, RunningCard(value.AgentId));
                 break;
             case AgentContextMeasured context:
                 // A sub-agent has its own window and its own budget: its tab reads the same event Core sent it, through
@@ -3828,18 +3915,19 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private void OnInterjected(AgentInterjected interjected, TurnCardViewModel? card)
     {
         var attachments = interjected.Attachments ?? [];
-        if (FindInterjectionChip(queued, interjected.Text, attachments) is { } chip)
+        if (interjected.Kind == MessageKind.Standard
+            && FindInterjectionChip(queued, interjected.Text, attachments) is { } chip)
         {
             queued.Remove(chip);
             OnQueueChanged();
         }
 
-        // Marked as the user's own words: the note reads at body size in the primary colour, not as a muted caption.
-        // The line on the card is capped, so the whole text rides along for the note's hover - the only place it stays
-        // readable once the chip has left the strip.
+        // A user's own words read at body size in the primary colour and the whole text rides along for the note's hover.
+        // Synthetic harness input keeps the muted caption so a receipt is never presented as something the user typed.
+        var fromUser = interjected.Kind == MessageKind.Standard;
         (card ?? Card(interjected.AgentId))?.AddNotice(
             SessionStrings.SessionComposerInterjectedNoticeText(interjected.Text, attachments),
-            fromUser: true,
+            fromUser: fromUser,
             fullText: string.IsNullOrWhiteSpace(interjected.Text) ? null : interjected.Text);
     }
 
@@ -4343,6 +4431,79 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             "cache-rewrite:" + SessionId);
     }
 
+    private void HandleCompaction(AgentEvent value, TurnCardViewModel? card)
+    {
+        switch (value)
+        {
+            case AgentCompactionStarted started:
+                if (activeCompactions.ContainsKey(started.AgentId))
+                {
+                    return;
+                }
+
+                var content = new CompactionViewModel();
+                activeCompactions[started.AgentId] = content;
+                AddCompactionRow(started.AgentId, content, card);
+                break;
+            case AgentCompactionDelta delta:
+                if (activeCompactions.TryGetValue(delta.AgentId, out var streaming))
+                {
+                    streaming.Append(delta.Text);
+                }
+
+                break;
+            case AgentCompactionEnded ended:
+                TakeCompactionRow(ended.AgentId, card).Complete(
+                    ended.Text,
+                    ended.Usage,
+                    ended.NativeJson is { Length: > 0 });
+                break;
+            case AgentCompactionFailed failed:
+                TakeCompactionRow(failed.AgentId, card).Fail(failed.Error);
+                break;
+            case AgentCompactionInterrupted interrupted:
+                TakeCompactionRow(interrupted.AgentId, card).Fail("Compaction was interrupted");
+                break;
+        }
+    }
+
+    private CompactionViewModel TakeCompactionRow(string agentId, TurnCardViewModel? card)
+    {
+        if (activeCompactions.Remove(agentId, out var content))
+        {
+            return content;
+        }
+
+        content = new CompactionViewModel();
+        AddCompactionRow(agentId, content, card);
+        return content;
+    }
+
+    /// <summary>
+    /// Places a live compaction row: inside the turn card stamped on its event when the compaction made room inside a
+    /// turn, else as its own round between turns, matching how a reopened transcript places the persisted row.
+    /// </summary>
+    private void AddCompactionRow(string agentId, CompactionViewModel content, TurnCardViewModel? card)
+    {
+        if (card is not null)
+        {
+            card.AddCompaction(content);
+            return;
+        }
+
+        Target(agentId)?.AddCompaction(content);
+    }
+
+    private TurnCardViewModel? RunningCard(string agentId)
+    {
+        if (string.Equals(agentId, "root", StringComparison.Ordinal))
+        {
+            return turnCard is { IsRunning: true } ? turnCard : null;
+        }
+
+        return Find(agentId)?.Transcript.Current is { IsRunning: true } card ? card : null;
+    }
+
     private TurnCardViewModel? Card(string agentId)
     {
         if (string.Equals(agentId, "root", StringComparison.Ordinal))
@@ -4671,12 +4832,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             agent.Dispose();
         }
 
-        if (sessionComposer is not null)
-        {
-            Composer.PropertyChanged -= OnComposerSelectionChanged;
-            // The last pick (or the restore that put it there) has to be on disk before the tab, or FORGE, goes away.
-            FlushComposerSelection();
-        }
+        Composer.PropertyChanged -= OnComposerSelectionChanged;
+        // The last pick (or the restore that put it there) has to be on the session row before the tab, or FORGE, goes away.
+        FlushComposerSelection();
 
         Composer.Dispose();
         foreach (var message in queued.ToArray())
@@ -4687,7 +4845,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 // The tab is closing with a receipt it never ran: the seam already answered "kept" when it queued this, so the
                 // shell writes the row a later reopen replays. Fired here and nowhere else - a tab that is only taken over keeps
                 // its queue, which is carried into the rebuilt live view, and writing it too would run the same receipt twice.
-                DroppedReceipt?.Invoke(message.Text);
+                DroppedReceipt?.Invoke(SessionRuntime.UserMessage(message.Text, message.Attachments) with
+                {
+                    Kind = message.SyntheticSource is not null ? MessageKind.Synthetic : MessageKind.Standard,
+                    Source = message.SyntheticSource,
+                    Description = message.SyntheticDescription,
+                });
             }
         }
         coalescer.Dispose();

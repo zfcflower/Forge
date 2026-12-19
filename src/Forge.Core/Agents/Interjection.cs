@@ -11,13 +11,39 @@ namespace Forge.Core.Agents;
 /// </summary>
 public sealed class Interjection
 {
-    internal Interjection(IReadOnlyList<ContentBlock> content, string? fromSessionId)
+    internal Interjection(
+        IReadOnlyList<ContentBlock> content,
+        string? fromSessionId,
+        MessageKind kind = MessageKind.Standard,
+        string? source = null,
+        string? description = null)
     {
         Content = content;
         Text = TypedText(content);
         Attachments = AttachmentsOf(content);
         FromSessionId = fromSessionId;
+        Kind = kind;
+        Source = source;
+        Description = description;
     }
+
+    /// <summary>The message kind the interjection is stored as; synthetic receipts keep their harness origin in history.</summary>
+    public MessageKind Kind { get; }
+
+    /// <summary>The synthetic message's source (for example <c>background</c>, <c>subagent</c> or <c>session</c>).</summary>
+    public string? Source { get; }
+
+    /// <summary>The synthetic message's short label, shown instead of the full text where supported.</summary>
+    public string? Description { get; }
+
+    /// <summary>The block sequence as it is persisted when this interjection reaches the model.</summary>
+    internal ChatMessage ToMessage() =>
+        new(MessageRole.User, Content)
+        {
+            Kind = Kind,
+            Source = Source,
+            Description = Description,
+        };
 
     /// <summary>The blocks of the message: <see cref="TextBlock"/>, <see cref="ImageBlock"/> and <see cref="FileBlock"/> only.</summary>
     public IReadOnlyList<ContentBlock> Content { get; }
@@ -66,7 +92,12 @@ public sealed class Interjection
         return attachments;
     }
 
-    internal static Interjection Create(IReadOnlyList<ContentBlock> content, string? fromSessionId = null)
+    internal static Interjection Create(
+        IReadOnlyList<ContentBlock> content,
+        string? fromSessionId = null,
+        MessageKind kind = MessageKind.Standard,
+        string? source = null,
+        string? description = null)
     {
         ArgumentNullException.ThrowIfNull(content);
         var copy = new ContentBlock[content.Count];
@@ -96,20 +127,52 @@ public sealed class Interjection
             throw new ArgumentException("An interjection needs text or at least one attachment.", nameof(content));
         }
 
-        return new Interjection(copy, fromSessionId);
+        return new Interjection(copy, fromSessionId, kind, source, description);
     }
 
+    /// <summary>One persisted user message plus the range of pending interjections it represents.</summary>
+    internal readonly record struct MessageGroup(ChatMessage Message, int Start, int Count);
+
     /// <summary>
-    /// The single user message several pending interjections become: their typed texts joined by a blank line first (one
-    /// text block, as a typed turn has), then every attachment in order. Nothing is dropped.
+    /// Groups the pending interjections into the messages persisted at one tool-batch boundary, in arrival order: consecutive
+    /// user-typed interjections merge into one user message as before, while a synthetic harness message (a background receipt
+    /// or a sub-agent report) stays a separate typed message with its own kind, source and label. Each group names its source
+    /// range so a failed store write can put exactly the unpersisted interjections back.
     /// </summary>
-    internal static ChatMessage Merge(IReadOnlyList<Interjection> taken)
+    internal static IReadOnlyList<MessageGroup> ToMessageGroups(IReadOnlyList<Interjection> taken)
     {
         ArgumentNullException.ThrowIfNull(taken);
+        List<MessageGroup>? groups = null;
+        var index = 0;
+        while (index < taken.Count)
+        {
+            if (taken[index].Kind != MessageKind.Standard)
+            {
+                (groups ??= []).Add(new MessageGroup(taken[index].ToMessage(), index, 1));
+                index++;
+                continue;
+            }
+
+            var end = index + 1;
+            while (end < taken.Count && taken[end].Kind == MessageKind.Standard)
+            {
+                end++;
+            }
+
+            (groups ??= []).Add(new MessageGroup(MergeStandard(taken, index, end), index, end - index));
+            index = end;
+        }
+
+        return groups ?? [];
+    }
+
+    private static ChatMessage MergeStandard(IReadOnlyList<Interjection> taken, int start, int end)
+    {
         var content = new List<ContentBlock>();
         var text = new StringBuilder();
-        foreach (var interjection in taken)
+        for (var index = start; index < end; index++)
         {
+            var interjection = taken[index];
             if (interjection.Text.Length == 0)
             {
                 continue;
@@ -128,9 +191,9 @@ public sealed class Interjection
             content.Add(new TextBlock(text.ToString()));
         }
 
-        foreach (var interjection in taken)
+        for (var index = start; index < end; index++)
         {
-            content.AddRange(interjection.Attachments);
+            content.AddRange(taken[index].Attachments);
         }
 
         return new ChatMessage(MessageRole.User, content);

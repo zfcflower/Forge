@@ -285,7 +285,7 @@ public sealed partial class SqliteSessionStore
             : true;
         if (!includeSubagents)
         {
-            conditions.Add("(s.parent_session_id IS NULL OR s.child_driver = 'user')");
+            conditions.Add("s.parent_session_id IS NULL");
         }
 
         return string.Join(" AND ", conditions);
@@ -383,8 +383,8 @@ public sealed partial class SqliteSessionStore
         CancellationToken ct)
     {
         var sql = compaction
-            ? "SELECT 'c', seq, 'compaction', NULL, usage_json, at, summary, error, provider, model, keep_seq, reason, status FROM session_compactions WHERE session_id = $id AND seq = $seq"
-            : "SELECT 'm', seq, role, content_json, usage_json, at, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM messages WHERE session_id = $id AND seq = $seq";
+            ? "SELECT 'c', seq, 'compaction', NULL, usage_json, at, summary, error, provider, model, keep_seq, reason, status, native_json, input_id, error_type, input_delivery FROM session_compactions WHERE session_id = $id AND seq = $seq"
+            : "SELECT 'm', seq, role, content_json, usage_json, at, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM messages WHERE session_id = $id AND seq = $seq";
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.Parameters.AddWithValue("$id", sessionId);
@@ -409,15 +409,17 @@ public sealed partial class SqliteSessionStore
         var order = older ? "DESC" : "ASC";
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            SELECT kind, seq, type, content_json, usage_json, at, summary, error, provider, model, keep_seq, reason, status
+            SELECT kind, seq, type, content_json, usage_json, at, summary, error, provider, model, keep_seq, reason, status,
+                   native_json, input_id, error_type, input_delivery
             FROM (
                 SELECT 'm' AS kind, m.seq AS seq, m.role AS type, m.content_json AS content_json, m.usage_json AS usage_json,
                        m.at AS at, NULL AS summary, NULL AS error, NULL AS provider, NULL AS model, NULL AS keep_seq,
-                       NULL AS reason, NULL AS status
+                       NULL AS reason, NULL AS status, NULL AS native_json, NULL AS input_id, NULL AS error_type,
+                       NULL AS input_delivery
                 FROM messages m WHERE m.session_id = $id AND {visible}
                 UNION ALL
                 SELECT 'c', c.seq, 'compaction', NULL, c.usage_json, c.at, c.summary, c.error, c.provider, c.model,
-                       c.keep_seq, c.reason, c.status
+                       c.keep_seq, c.reason, c.status, c.native_json, c.input_id, c.error_type, c.input_delivery
                 FROM session_compactions c WHERE c.session_id = $id
             )
             {seqFilter}
@@ -462,7 +464,13 @@ public sealed partial class SqliteSessionStore
                 reader.IsDBNull(10) ? null : reader.GetInt64(10),
                 reader.IsDBNull(7) ? null : reader.GetString(7),
                 usage,
-                At: at);
+                At: at)
+            {
+                NativeJson = reader.IsDBNull(13) ? null : reader.GetString(13),
+                InputId = reader.IsDBNull(14) ? null : reader.GetString(14),
+                ErrorType = reader.IsDBNull(15) ? null : reader.GetString(15),
+                InputDelivery = reader.IsDBNull(16) ? null : reader.GetString(16),
+            };
             return new SessionReadRow(SessionMessageIds.ForCompaction(seq), "compaction", at, Compaction: compaction, Seq: seq);
         }
 

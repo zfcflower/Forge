@@ -5,9 +5,9 @@ using Forge.Workspace;
 namespace Forge.App.Git;
 
 /// <summary>
-/// Answers <see cref="ISessionCommitScopeSource"/> from the session row: both a root session and a user-driven child
-/// session (<c>child_driver = user</c>) own only the paths their own turns changed, while a model-spawned sub-agent owns
-/// nothing - it inherits its parent's worktree, so committing there would sweep the parent's work into the child's step.
+/// Answers <see cref="ISessionCommitScopeSource"/> from the session row: an independent main session owns only the paths its
+/// own turns changed, while a model-spawned sub-agent owns nothing - it inherits its parent's worktree, so committing there
+/// would sweep the parent's work into the child's step.
 /// <para>Own paths come from the session's own turn checkpoints: every turn records the tree before and after it, so the
 /// files of that window are what the session changed (leaving pre-existing WIP in the worktree untouched). The turn still
 /// running has no after-tree yet, so it is measured against the worktree as it is now - otherwise the work of the very step
@@ -87,13 +87,7 @@ internal sealed class SessionCommitScopeSource(
             return SessionCommitScope.Own(session.WorktreePath, await OwnPathsAsync(sessionId, session.WorktreePath, ct).ConfigureAwait(false));
         }
 
-        if (!string.Equals(session.ChildDriver, ViewModels.AgentSessionKinds.ChildDriverUser, StringComparison.Ordinal))
-        {
-            return SessionCommitScope.None(ModelChildReason);
-        }
-
-        await EnsureHealthyOrCleanAsync(sessionId, session.WorktreePath, ct).ConfigureAwait(false);
-        return SessionCommitScope.Own(session.WorktreePath, await OwnPathsAsync(sessionId, session.WorktreePath, ct).ConfigureAwait(false));
+        return SessionCommitScope.None(ModelChildReason);
     }
 
     /// <summary>Records that a turn failed to snapshot its start checkpoint so a dirty worktree fails closed until clean.</summary>
@@ -148,11 +142,11 @@ internal sealed class SessionCommitScopeSource(
     }
 
     /// <summary>
-    /// The paths this session's own turns — plus its model-spawned (<c>child_driver IS NULL</c>) descendants' runs — touched,
-    /// in no particular order. Completed turns use the tree they recorded (without letting an orphaned unclosed earlier turn
-    /// hide later completed turns); if a tracked session's newest turn is still running (no after-tree), it is measured against
-    /// the current worktree at most once per directory per answer. User-driven child sessions (<c>child_driver = user</c>) own
-    /// their own scopes and are never traversed here.
+    /// The paths this session's own turns — plus its model-spawned (<c>parent_session_id IS NOT NULL</c>) descendants'
+    /// runs — touched, in no particular order. Completed turns use the tree they recorded (without letting an orphaned
+    /// unclosed earlier turn hide later completed turns); if a tracked session's newest turn is still running (no after-tree),
+    /// it is measured against the current worktree at most once per directory per answer. Other main sessions own their own
+    /// scopes and are never traversed here.
     /// </summary>
     private async Task<IReadOnlyList<string>> OwnPathsAsync(string sessionId, string worktree, CancellationToken ct)
     {
@@ -438,9 +432,8 @@ internal sealed class SessionCommitScopeSource(
     }
 
     /// <summary>
-    /// <paramref name="sessionId"/> followed by all of its model-spawned (<c>child_driver IS NULL</c>) descendant session ids
-    /// in deterministic ordinal order. Stops at user-driven child sessions (<c>child_driver = user</c>), which own their own
-    /// commit scope and their own model-spawned descendants.
+    /// <paramref name="sessionId"/> followed by all of its model-spawned descendant session ids in deterministic ordinal
+    /// order.
     /// </summary>
     private async Task<IReadOnlyList<string>> OwnedCheckpointSessionsAsync(string sessionId, CancellationToken ct)
     {
@@ -457,7 +450,7 @@ internal sealed class SessionCommitScopeSource(
                 var children = await catalog.QueryAsync(new SessionQuery { ParentSessionId = parent }, ct).ConfigureAwait(false);
                 foreach (var child in children)
                 {
-                    if (!string.IsNullOrEmpty(child.ChildDriver) || !visited.Add(child.Id))
+                    if (!visited.Add(child.Id))
                     {
                         continue;
                     }
@@ -473,7 +466,7 @@ internal sealed class SessionCommitScopeSource(
             var byParent = new Dictionary<string, List<SessionInfo>>(StringComparer.Ordinal);
             foreach (var candidate in all)
             {
-                if (string.IsNullOrEmpty(candidate.ParentSessionId) || !string.IsNullOrEmpty(candidate.ChildDriver))
+                if (string.IsNullOrEmpty(candidate.ParentSessionId))
                 {
                     continue;
                 }

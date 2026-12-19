@@ -15,7 +15,6 @@ internal enum TreeMenuKey
     OpenInVsCode,
     CloseProject,
     NewSession,
-    NewAgentSession,
     Fork,
     MergeBack,
     Sync,
@@ -25,7 +24,6 @@ internal enum TreeMenuKey
     RestoreWorkspace,
     RenameSession,
     Archive,
-    Promote,
     RemoveSession,
     View,
     Restore,
@@ -41,7 +39,6 @@ internal enum TreeRowKind
     Workspace,
     RecycledWorkspace,
     ActiveSession,
-    AgentSession,
     HistorySession,
     RemovedSession,
 }
@@ -93,9 +90,6 @@ internal sealed record TreeRowState(TreeRowKind Kind)
 
     /// <summary>A merge or rebase is in progress in the checkout (read at refresh).</summary>
     public bool MergeOrRebase { get; init; }
-
-    /// <summary>The row is an agent session (a user-opened child session of a root), not a root session.</summary>
-    public bool IsAgentSession { get; init; }
 
     /// <summary>A VS Code executable was resolved, so "open in VS Code" is worth offering; without one the entry is left out.</summary>
     public bool CanOpenInVsCode { get; init; }
@@ -152,9 +146,6 @@ internal static class TreeMenu
                 Gate(TreeMenuKey.RestoreWorkspace, row.Operating ? HandoverStrings.LifecycleHandoverBusyWorkspaceOperating : null),
             ],
             TreeRowKind.ActiveSession => ActiveSession(row),
-            // A session the user opened under a root stands beside it: it is renamed and archived here, and promoted to the
-            // workspace's root from here; removal follows its own archive, so an active row never offers it.
-            TreeRowKind.AgentSession => AgentSession(row),
             TreeRowKind.HistorySession => HistorySession(row),
             // A removed session (the startup self-heal found its directory gone) offers what an archived one does: restore
             // it, or remove it for good. It is not renamed: a removed row never was. Opening it read-only is the row's own
@@ -253,46 +244,23 @@ internal static class TreeMenu
         return entries;
     }
 
-    /// <summary>5.3: new root session / agent session / parallel fork. The same three entries whether or not the branch has a
-    /// session: a new root session beside a live one hands the branch over (the dialog asks what the new session starts with),
-    /// and the agent session hangs under whichever root is active.</summary>
+    /// <summary>
+    /// The workspace entries: a new independent main session (multiple Active sessions may share the workspace) and a
+    /// parallel fork when the project is a repository.
+    /// </summary>
     private static List<TreeMenuEntry> First(TreeRowState row)
     {
         var block = row.DirectoryMissing ? LifecycleStrings.LifecycleDirectoryMissing : row.StaleReason ?? WorkspaceBlock(row);
         var warning = row.HeadOffBranch ? TreeMenuStrings.LifecycleMenuWarningHeadNotOnBranch : null;
-        if (row.SessionTitle is null)
+        var entries = new List<TreeMenuEntry>(2)
         {
-            var empty = new List<TreeMenuEntry>(3)
-            {
-                Gate(TreeMenuKey.NewSession, block, isDefault: true) with { Warning = warning },
-                // An agent session hangs under an active root session; without one there is nothing to attach it to.
-                Gate(TreeMenuKey.NewAgentSession, block ?? AgentSessionStrings.AgentSessionReasonNoRoot),
-            };
-
-            // A workspace without a session can still be forked: the new branch records the source branch, which is how a
-            // workspace that lost its sessions keeps its fork relation.
-            if (row.InRepository)
-            {
-                empty.Add(Gate(TreeMenuKey.Fork, block ?? (row.HeadOffBranch ? TreeMenuStrings.LifecycleMenuReasonHeadNotOnBranch : null)));
-            }
-
-            return empty;
-        }
-
-        var busy = BusyReason(row);
-        var replaceReason = block ?? busy;
-        var entries = new List<TreeMenuEntry>(3)
-        {
-            // Taking the branch over needs the holder idle; a busy holder leaves "fork" as the one way on (5.3 "X 忙").
-            Gate(TreeMenuKey.NewSession, replaceReason, isDefault: true) with { Warning = warning },
-            // The root is busy or not: an agent session queues for a run slot like any other child, so only a workspace that
-            // cannot take a new session at all disables this one.
-            Gate(TreeMenuKey.NewAgentSession, block),
+            Gate(TreeMenuKey.NewSession, block, isDefault: true) with { Warning = warning },
         };
+
         if (row.InRepository)
         {
             var forkReason = block ?? (row.HeadOffBranch ? TreeMenuStrings.LifecycleMenuReasonHeadNotOnBranch : null);
-            entries.Add(Gate(TreeMenuKey.Fork, forkReason, isDefault: replaceReason is not null));
+            entries.Add(Gate(TreeMenuKey.Fork, forkReason));
         }
 
         return entries;
@@ -300,29 +268,10 @@ internal static class TreeMenu
 
     private static List<TreeMenuEntry> ActiveSession(TreeRowState row)
     {
-        // Handing over / an operation / a conflict stop everything; busy stops what would pull the session away (5.3).
         var block = WorkspaceBlock(row);
         var waits = block ?? BusyReason(row);
-
-        // No removal entry: only an archived (history) session can be removed, so the archive above is what the row offers.
-        // No fork either: the branch row above is where a workspace and its sessions are forked.
         return [Gate(TreeMenuKey.RenameSession, block), Gate(TreeMenuKey.Archive, waits)];
     }
-
-    /// <summary>An agent session beside its root: rename, promote it to the workspace's root, or archive it.</summary>
-    private static List<TreeMenuEntry> AgentSession(TreeRowState row)
-    {
-        var block = WorkspaceBlock(row);
-        var waits = block ?? BusyReason(row);
-        return
-        [
-            Gate(TreeMenuKey.RenameSession, block),
-            Gate(TreeMenuKey.Promote, waits),
-            TreeMenuEntry.Divider,
-            Gate(TreeMenuKey.Archive, waits),
-        ];
-    }
-
     private static List<TreeMenuEntry> HistorySession(TreeRowState row)
     {
         var block = WorkspaceBlock(row);
@@ -413,7 +362,6 @@ internal static class TreeMenu
         TreeMenuKey.OpenInVsCode => ProjectStrings.ProjectOpenVscode,
         TreeMenuKey.CloseProject => RemovalStrings.LifecycleCloseMenu,
         TreeMenuKey.NewSession => ProjectStrings.ProjectNewSession,
-        TreeMenuKey.NewAgentSession => AgentSessionStrings.AgentSessionMenuNew,
         TreeMenuKey.Fork => ForkStrings.LifecycleForkMenu,
         TreeMenuKey.MergeBack => ForkStrings.LifecycleMergeMenuMergeBack(row.ForkOfBranch ?? string.Empty),
         TreeMenuKey.Sync => ForkStrings.LifecycleMergeMenuSync(row.ForkOfBranch ?? string.Empty),
@@ -423,7 +371,6 @@ internal static class TreeMenu
         TreeMenuKey.RestoreWorkspace => RemovalStrings.LifecycleRestoreMenuWorkspace,
         TreeMenuKey.RenameSession => ProjectStrings.ProjectRename,
         TreeMenuKey.Archive => ProjectStrings.ProjectArchive,
-        TreeMenuKey.Promote => ProjectStrings.ProjectPromoteToMain,
         TreeMenuKey.RemoveSession => RemovalStrings.LifecycleRemoveMenuSession,
         TreeMenuKey.Restore => RemovalStrings.LifecycleRestoreMenuSession,
         _ => "-",

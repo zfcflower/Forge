@@ -38,7 +38,7 @@ internal readonly record struct ComposerToken(ComposerTokenKind Kind, int Start,
 /// pre-authorized to use, in declaration order. Null for a command and for a skill that declares none, because no
 /// declaration means no filtering - an unknown tool is not an unavailable one.</para>
 /// </summary>
-internal sealed record SlashEntry(string Name, string Description, bool IsSkill, string Path = "", SkillScope Scope = SkillScope.None, bool IsWorkflow = false, IReadOnlyList<string>? AllowedTools = null)
+internal sealed record SlashEntry(string Name, string Description, bool IsSkill, string Path = "", SkillScope Scope = SkillScope.None, bool IsWorkflow = false, IReadOnlyList<string>? AllowedTools = null, bool IsAgent = false, string? AgentName = null)
 {
     /// <summary>
     /// Whether <see cref="AllowedTools"/> names a git write (<c>git_sync</c>, <c>git_branch</c>) the asking session cannot
@@ -196,6 +196,41 @@ internal static class ComposerSuggestions
     }
 
     /// <summary>
+    /// Reads a draft that is a slash command: <c>/name</c> or <c>/name arguments</c>, whitespace after the name required.
+    /// False for ordinary text, a bare slash, or a slash followed by whitespace.
+    /// </summary>
+    public static bool TryReadCommand(string? text, out string name, out string arguments)
+    {
+        name = string.Empty;
+        arguments = string.Empty;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var trimmed = text.AsSpan().Trim();
+        if (trimmed.Length < 2 || trimmed[0] != '/')
+        {
+            return false;
+        }
+
+        var end = 1;
+        while (end < trimmed.Length && !char.IsWhiteSpace(trimmed[end]))
+        {
+            end++;
+        }
+
+        if (end == 1)
+        {
+            return false;
+        }
+
+        name = trimmed[1..end].ToString();
+        arguments = end < trimmed.Length ? trimmed[end..].Trim().ToString() : string.Empty;
+        return true;
+    }
+
+    /// <summary>
     /// The draft with <paramref name="token"/> replaced by the trigger, <paramref name="value"/> and one space, plus the
     /// caret position after that space.
     /// </summary>
@@ -216,6 +251,24 @@ internal static class ComposerSuggestions
 
         var inserted = trigger + value + " ";
         return (text[..token.Start] + inserted + after, token.Start + inserted.Length);
+    }
+
+    /// <summary>The draft with <paramref name="token"/> removed (an inline action such as switching the agent takes no text).</summary>
+    public static (string Text, int Caret) RemoveToken(string text, ComposerToken token)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (token.Kind == ComposerTokenKind.None || token.Start < 0 || token.Start + token.Length > text.Length)
+        {
+            return (text, text.Length);
+        }
+
+        var after = text[(token.Start + token.Length)..];
+        if (after.Length > 0 && char.IsWhiteSpace(after[0]))
+        {
+            after = after[1..];
+        }
+
+        return (text[..token.Start] + after, token.Start);
     }
 
     private static int Rank(string name, string query)

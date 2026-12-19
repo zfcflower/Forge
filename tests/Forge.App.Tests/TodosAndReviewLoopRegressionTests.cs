@@ -40,10 +40,9 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         TempDirectories.Delete(dir);
     }
 
-    // forge-core-loop — root and user-driven Agent sessions both receive review_comments and review_comment_resolve;
-    // model-spawned sub-agents do not.
+    // forge-core-loop �� the root agent receives review_comments and review_comment_resolve; model-spawned sub-agents do not.
     [Fact]
-    public void User_driven_agent_session_gets_review_comment_tools_while_model_child_does_not()
+    public void Root_agent_gets_review_comment_tools_while_model_child_does_not()
     {
         var reviews = new ReviewStore(dir);
         var reviewTools = ReviewCommentTools.Create(new GitCli(), reviews);
@@ -57,54 +56,47 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
             .. reviewTools,
         ]);
 
-        var root = registry.Select(null, canSpawn: true, subAgentTools: [], isRoot: true, canMessage: true, userSession: false);
-        var userAgent = registry.Select(["read"], canSpawn: true, subAgentTools: [], isRoot: false, canMessage: true, userSession: true);
-        var modelChild = registry.Select(["read"], canSpawn: false, subAgentTools: [], isRoot: false, canMessage: false, userSession: false);
+        var root = registry.Select(null, canSpawn: true, subAgentTools: [], isRoot: true);
+        var modelChild = registry.Select(["read"], canSpawn: false, subAgentTools: [], isRoot: false);
 
         Assert.Contains("review_comments", root.Tools.Select(static t => t.Definition.Name));
         Assert.Contains("review_comment_resolve", root.Tools.Select(static t => t.Definition.Name));
-        Assert.Contains("review_comments", userAgent.Tools.Select(static t => t.Definition.Name));
-        Assert.Contains("review_comment_resolve", userAgent.Tools.Select(static t => t.Definition.Name));
         Assert.DoesNotContain("review_comments", modelChild.Tools.Select(static t => t.Definition.Name));
         Assert.DoesNotContain("review_comment_resolve", modelChild.Tools.Select(static t => t.Definition.Name));
     }
-
-    // forge-app-sessions — review routing sends root -> root, user Agent -> user Agent, model sub-agent -> parent Agent,
-    // and archived/removed or unopenable target -> active root of the same workspace.
+    // forge-app-sessions �� review routing sends a main session -> itself, a model sub-agent -> its ancestor main
+    // session, and an archived/removed main session -> an active main session of the same workspace.
     [Fact]
-    public async Task Review_target_router_routes_root_agent_subagent_and_archived_or_unwritable_fallback()
+    public async Task Review_target_router_routes_main_subagent_and_archived_targets()
     {
         var ct = TestContext.Current.CancellationToken;
         var now = DateTimeOffset.UtcNow;
         var root = new SessionInfo("root", Workspace, "Root", now) { Status = SessionStatus.Active };
-        var userAgent = new SessionInfo("agent-1", Workspace, "Worker", now) { Status = SessionStatus.Active, ParentSessionId = "root", ChildDriver = AgentSessionKinds.ChildDriverUser };
-        var unwritableAgent = new SessionInfo("agent-ro", Workspace, "ReadOnly Worker", now) { Status = SessionStatus.Active, ParentSessionId = "root", ChildDriver = AgentSessionKinds.ChildDriverUser };
-        var modelChildOfAgent = new SessionInfo("sub-1", Workspace, "Scout", now) { Status = SessionStatus.Active, ParentSessionId = "agent-1", ChildDriver = null };
-        var modelChildOfRoot = new SessionInfo("sub-2", Workspace, "Scout", now) { Status = SessionStatus.Active, ParentSessionId = "root", ChildDriver = null };
-        var archivedAgent = new SessionInfo("agent-old", Workspace, "Old Worker", now) { Status = SessionStatus.Archived, ParentSessionId = "root", ChildDriver = AgentSessionKinds.ChildDriverUser };
+        var main = new SessionInfo("main-2", Workspace, "Main 2", now) { Status = SessionStatus.Active };
+        var subMain = new SessionInfo("sub-1", Workspace, "Scout", now) { Status = SessionStatus.Active, ParentSessionId = main.Id };
+        var subRoot = new SessionInfo("sub-2", Workspace, "Scout", now) { Status = SessionStatus.Active, ParentSessionId = root.Id };
+        var archived = new SessionInfo("old-main", Workspace, "Old", now) { Status = SessionStatus.Archived };
         var sessions = new Dictionary<string, SessionInfo>(StringComparer.Ordinal)
         {
             [root.Id] = root,
-            [userAgent.Id] = userAgent,
-            [unwritableAgent.Id] = unwritableAgent,
-            [modelChildOfAgent.Id] = modelChildOfAgent,
-            [modelChildOfRoot.Id] = modelChildOfRoot,
-            [archivedAgent.Id] = archivedAgent,
+            [main.Id] = main,
+            [subMain.Id] = subMain,
+            [subRoot.Id] = subRoot,
+            [archived.Id] = archived,
         };
 
         Task<SessionInfo?> Get(string id, CancellationToken _) => Task.FromResult(sessions.GetValueOrDefault(id));
         Task<SessionInfo?> ActiveRoot(string ws, CancellationToken _) => Task.FromResult<SessionInfo?>(root);
         Task<bool> Writable(SessionInfo info, CancellationToken _) =>
-            Task.FromResult(info.Status == SessionStatus.Active && !string.Equals(info.Id, "agent-ro", StringComparison.Ordinal));
+            Task.FromResult(info.Status == SessionStatus.Active);
 
         Assert.Equal("root", await ReviewTargetRouter.ResolveAsync("root", Get, ActiveRoot, Writable, ct));
-        Assert.Equal("agent-1", await ReviewTargetRouter.ResolveAsync("agent-1", Get, ActiveRoot, Writable, ct));
-        Assert.Equal("agent-1", await ReviewTargetRouter.ResolveAsync("sub-1", Get, ActiveRoot, Writable, ct));
+        Assert.Equal("main-2", await ReviewTargetRouter.ResolveAsync("main-2", Get, ActiveRoot, Writable, ct));
+        Assert.Equal("main-2", await ReviewTargetRouter.ResolveAsync("sub-1", Get, ActiveRoot, Writable, ct));
         Assert.Equal("root", await ReviewTargetRouter.ResolveAsync("sub-2", Get, ActiveRoot, Writable, ct));
-        Assert.Equal("root", await ReviewTargetRouter.ResolveAsync("agent-old", Get, ActiveRoot, Writable, ct));
-        Assert.Equal("root", await ReviewTargetRouter.ResolveAsync("agent-ro", Get, ActiveRoot, Writable, ct));
+        Assert.Equal("root", await ReviewTargetRouter.ResolveAsync("old-main", Get, ActiveRoot, Writable, ct));
+        Assert.Null(await ReviewTargetRouter.ResolveAsync("missing", Get, ActiveRoot, Writable, ct));
     }
-
     // forge-app-editor — ReviewSender resolves target session, reassigns ownership on fallback, includes [rc/<id>],
     // quotes code lines, and rolls back ownership if delivery is refused.
     [Fact]

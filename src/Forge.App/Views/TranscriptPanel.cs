@@ -1337,7 +1337,8 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
 
         // Fast-path for known stateless rows (meta, divider, footnote, working, notice)
         var dc = control.DataContext;
-        if (dc is TurnMetaViewModel or TurnDividerViewModel or TurnFootnoteViewModel or TurnWorkingViewModel or TurnNoticeViewModel or NoticeViewModel)
+        if (dc is TurnMetaViewModel or TurnDividerViewModel or TurnFootnoteViewModel or TurnWorkingViewModel
+            or TurnNoticeViewModel or NoticeViewModel or CompactionItemViewModel or TurnCompactionViewModel)
         {
             return;
         }
@@ -1459,6 +1460,12 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
             case NoticeViewModel:
                 return 34;
 
+            case CompactionItemViewModel standalone:
+                return EstimateCompactionHeight(standalone.Content, contentWidth);
+
+            case TurnCompactionViewModel block:
+                return EstimateCompactionHeight(block.Content, contentWidth);
+
             default:
                 hasGenericItems = true;
                 return genericStats.TryGetValue(item.GetType(), out var stats) && stats.Count > 0
@@ -1470,7 +1477,15 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
     private static bool IsKnownTranscriptItem(object item) =>
         item is UserMessageViewModel or TurnMetaViewModel or TurnBarViewModel or TurnTextViewModel
             or TurnDividerViewModel or TurnFootnoteViewModel or TurnWorkingViewModel
-            or TurnNoticeViewModel or NoticeViewModel;
+            or TurnNoticeViewModel or NoticeViewModel or CompactionItemViewModel or TurnCompactionViewModel;
+
+    private static double EstimateCompactionHeight(CompactionViewModel content, double contentWidth)
+    {
+        var body = content.HasSummary
+            ? Math.Min(4000, EstimateTextHeight(content.Summary, Math.Max(160, contentWidth - 44), 18))
+            : 0;
+        return Math.Max(34, body + 36);
+    }
 
     private static double EstimateTextHeight(string text, double width, double lineHeight)
     {

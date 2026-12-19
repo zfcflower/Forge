@@ -77,6 +77,9 @@ internal sealed record ProviderDefinition
     /// </summary>
     public string? PromptCacheTtl { get; init; }
 
+    /// <summary>Provider-level <c>compaction.type = "native"</c>: every model compacts natively unless a per-model override says summary.</summary>
+    public bool NativeCompaction { get; init; }
+
     /// <summary>
     /// Whether this provider has a cache lifetime to choose at all: Anthropic takes breakpoints with a lifetime and OpenAI takes a
     /// retention, while every other vendor caches on its own terms with nothing to set. The settings row shows the control only here.
@@ -182,6 +185,7 @@ internal sealed record ProviderDefinition
         ModelMeta = Overrides.Count == 0 ? null : ToMetadataDocument(Overrides),
         SendPromptCacheKey = SendPromptCacheKey is false ? false : null,
         PromptCacheTtl = PromptCacheTtl,
+        Compaction = NativeCompaction ? new ProviderCompactionDocument { Type = "native" } : null,
         Headers = Headers.Count == 0 ? null : new Dictionary<string, string>(Headers, StringComparer.OrdinalIgnoreCase),
     };
 
@@ -380,6 +384,7 @@ internal sealed record ProviderDefinition
             Headers = headers,
             SendPromptCacheKey = entry.SendPromptCacheKey,
             PromptCacheTtl = ProviderDefinition.ParsePromptCacheTtl(entry.PromptCacheTtl),
+            NativeCompaction = string.Equals(entry.Compaction?.Type?.Trim(), "native", StringComparison.OrdinalIgnoreCase),
             Acp = protocol == ProviderProtocol.Acp || !string.IsNullOrWhiteSpace(entry.Command)
                 ? new AcpProviderConfig(
                     (entry.Command ?? string.Empty).Trim(),
@@ -425,7 +430,10 @@ internal sealed record ProviderDefinition
             var pricing = section.Input is not null || section.Output is not null
                 ? new ModelPricing(section.Input ?? 0, section.Output ?? 0, section.CacheRead ?? 0, section.CacheWrite ?? 0)
                 : null;
-            var entry = new ModelMetadata(window, pricing, maxOutput);
+            var entry = new ModelMetadata(window, pricing, maxOutput)
+            {
+                NativeCompaction = ParseCompaction(section.Compaction),
+            };
             if (entry.IsKnown)
             {
                 metadata[id] = entry;
@@ -447,6 +455,9 @@ internal sealed record ProviderDefinition
 
             document[modelId] = new ModelMetadataSection
             {
+                Compaction = metadata.NativeCompaction is { } native
+                    ? new ProviderCompactionDocument { Type = native ? "native" : "summary" }
+                    : null,
                 ContextWindow = metadata.ContextWindow,
                 MaxOutputTokens = metadata.MaxOutputTokens is > 0 ? metadata.MaxOutputTokens : null,
                 Input = metadata.Pricing?.Input,
@@ -458,4 +469,12 @@ internal sealed record ProviderDefinition
 
         return document;
     }
+
+    private static bool? ParseCompaction(ProviderCompactionDocument? compaction) =>
+        compaction?.Type?.Trim().ToLowerInvariant() switch
+        {
+            "native" => true,
+            "summary" => false,
+            _ => null,
+        };
 }

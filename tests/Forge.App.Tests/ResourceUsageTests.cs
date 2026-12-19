@@ -216,9 +216,8 @@ public sealed class ResourceUsageTests
             new ToolDescriptor(ExtensionToolNames.Extension, ToolOrigin.BuiltIn, ToolGroups.Extensions),
         };
 
-        // The root holds every tool its depth allows; a Scout agent session holds what its kind's allow-list names.
+        // The snapshot describes the root agent: depth 0 holds every tool the host allows it.
         Assert.Equal(["edit", ExtensionToolNames.Extension, "grep", "read", "shell"], Names(host, AgentUsageScope.Root(null), descriptors));
-        Assert.Equal(["grep", "read"], Names(host, AgentUsageScope.UserSession(BuiltInAgents.Scout), descriptors));
     }
 
     [Fact]
@@ -244,14 +243,14 @@ public sealed class ResourceUsageTests
             new ToolDescriptor(ToolRegistry.ScriptToolName, ToolOrigin.BuiltIn, ToolGroups.Session),
         };
 
-        var root = Rows(host.SelectTools(null, depth: 0, isUserSession: false), descriptors);
+        var root = Rows(host.SelectTools(null, depth: 0), descriptors);
         var shell = Assert.Single(root, entry => entry.Name == "shell");
         Assert.True(shell.InScripts);
         Assert.Equal(0, shell.Size.Chars);
 
         // Every built-in kind holds run_code; a user-authored kind need not, and then the same tool is called directly.
         var direct = new AgentDefinition("Direct", "calls its tools directly", string.Empty, new ModelSettings("test-model"), ["shell"]);
-        var child = Rows(host.SelectTools(direct, depth: 1, isUserSession: false), descriptors);
+        var child = Rows(host.SelectTools(direct, depth: 1), descriptors);
         var offered = Assert.Single(child, entry => entry.Name == "shell");
         Assert.False(offered.InScripts);
         Assert.Equal("shell".Length + "probe".Length + "{}".Length, offered.Size.Chars);
@@ -279,7 +278,7 @@ public sealed class ResourceUsageTests
         });
 
     private static string[] Names(AgentHost host, AgentUsageScope scope, IReadOnlyList<ToolDescriptor> descriptors) =>
-        [.. Rows(host.SelectTools(scope.Definition, scope.Depth, scope.IsUserSession), descriptors)
+        [.. Rows(host.SelectTools(scope.Definition, scope.Depth), descriptors)
             .Select(static entry => entry.Name)
             .Order(StringComparer.Ordinal)];
 

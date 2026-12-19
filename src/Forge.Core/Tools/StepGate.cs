@@ -628,8 +628,8 @@ public sealed class StepGate
                 false,
                 $"Step #{step.Id} cannot be marked done yet: {changeText}, and its review is still running.",
                 changedSince
-                    ? "That review was started against content that has changed since, so its verdict will not cover what is here now: wait for its session-reply message, then review the step again (spawn_agent with kind Reviewer and review.stepId) against the current content."
-                    : "Wait for that review's session-reply message - it carries the report block with the verdict - then act on what it reports and mark the step done again; do not start a second review of the same content.");
+                    ? "That review was started against content that has changed since, so its verdict will not cover what is here now: wait for its `<background-result kind=\"subagent\">` message, then review the step again (spawn_agent with kind Reviewer and review.stepId) against the current content."
+                    : "Wait for that review's `<background-result kind=\"subagent\">` message - it carries the report block with the verdict - then act on what it reports and mark the step done again; do not start a second review of the same content.");
         }
 
         var record = Ledger.Find(step.SessionId, step.Id);

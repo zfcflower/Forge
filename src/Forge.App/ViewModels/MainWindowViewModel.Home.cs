@@ -71,44 +71,9 @@ internal sealed partial class MainWindowViewModel
             Branch = await LiveBranchAsync(root, null).ConfigureAwait(true),
         };
 
-        WorktreeOccupiedException occupied;
-        try
-        {
-            var session = await BackgroundRead.RunAsync(token => composition.Catalog.CreateAsync(create, token), ct)
-                .ConfigureAwait(true);
-            await OpenSessionAsync(session, ct).ConfigureAwait(true);
-            await Projects.RefreshAsync(ct).ConfigureAwait(true);
-            return;
-        }
-        catch (WorktreeOccupiedException exception)
-        {
-            occupied = exception;
-        }
-
-        var choice = await PickNewBranchAsync(
-                new NewBranchRequest(root, Projects.DefaultBranchName(), OfferSparse: true, OfferCheckout: true),
-                ct)
+        var session = await BackgroundRead.RunAsync(token => composition.Catalog.CreateAsync(create, token), ct)
             .ConfigureAwait(true);
-        if (choice is null)
-        {
-            return;
-        }
-
-        if (!choice.InCheckout)
-        {
-            await Projects.NewWorktreeSessionAsync(project, choice, ct).ConfigureAwait(true);
-            return;
-        }
-
-        var holder = await BackgroundRead
-            .RunAsync(token => composition.Sessions.GetSessionAsync(occupied.HolderSessionId, token), ct)
-            .ConfigureAwait(true);
-        if (holder is null)
-        {
-            await ShowOccupiedAsync(occupied, null, ct).ConfigureAwait(true);
-            return;
-        }
-
-        await NewRootSessionAsync(holder, create, ct).ConfigureAwait(true);
+        await OpenSessionAsync(session, ct).ConfigureAwait(true);
+        await Projects.RefreshAsync(ct).ConfigureAwait(true);
     }
 }

@@ -100,29 +100,21 @@ public sealed class ToolRegistry : IToolRegistry
     /// Tools visible to one agent: its definition's allow-list (null means everything) minus the sub-agent
     /// tools when the caller cannot delegate (<paramref name="canSpawn"/>). Only the root agent (<paramref name="isRoot"/>) may see the extension tools:
     /// for any sub-agent they are dropped even when the allow-list is null or names them.
-    /// <para><c>message_session</c> is the other way round: only the root and the sessions the user drives
-    /// (<paramref name="canMessage"/>) may see it, and a model-spawned child drops it even when its allow-list names it - the
-    /// model's only channel to a user session is the user's own <c>@</c> mention.</para>
+    /// <para><c>message_session</c> and <c>ask_user</c> belong to the root alone: a model-spawned child has nobody in front of
+    /// the window and its blocker belongs in the report to its caller.</para>
     /// <para>An allow-list never strips <see cref="HarnessRetrievalTools"/>: the loop itself writes calls to them into the
     /// context (a spilled result's <c>read_artifact</c>, a receipt's <c>session_read</c> pointer), and a next step the agent
     /// cannot call is a cut with no way back; the search rides along because a session's past is how it recovers context.
-    /// <c>ask_user</c> follows the same set as
-    /// <c>message_session</c>: the root and the sessions the user drives hold it (someone is there to answer), and a model-spawned
-    /// child does not - nobody is in front of the window, so its blocker belongs in the report to its caller. <c>set_title</c> is
-    /// the exception on that side: every agent names itself - root, user-driven session and model-spawned child alike - so it is
-    /// allow-list-proof like the retrieval pointers. A session the user drives
-    /// (<paramref name="userSession"/>) also keeps <c>todo</c> and <c>git_commit</c>: the checklist is how the work
-    /// is shown to them, and its work is its own to commit. The root holds <c>git_commit</c> too,
-    /// and only over the paths its own turns changed, so a session without a checklist can still land its work; a model-spawned
-    /// child never holds it - its work is committed by the session that dispatched it.</para>
+    /// <c>set_title</c> is allow-list-proof like the retrieval pointers: every agent names itself - root and model-spawned
+    /// child alike. The root also keeps <c>todo</c>, <c>git_commit</c> and the review comment tools: the checklist is how its
+    /// work is shown to the user, and its work is its own to commit. A model-spawned child never holds <c>git_commit</c> -
+    /// its work is committed by the session that dispatched it.</para>
     /// </summary>
     public ToolRegistry Select(
         IReadOnlyList<string>? toolNames,
         bool canSpawn,
         IReadOnlyList<string> subAgentTools,
-        bool isRoot = true,
-        bool canMessage = false,
-        bool userSession = false)
+        bool isRoot = true)
     {
         var selected = new List<ITool>(Tools.Count);
         if (toolNames is null)
@@ -131,9 +123,9 @@ public sealed class ToolRegistry : IToolRegistry
             {
                 if ((canSpawn || !IsSubAgentTool(tool, subAgentTools))
                     && (isRoot || !IsExtensionTool(tool.Definition.Name))
-                    && (canMessage || !IsSessionMessageTool(tool.Definition.Name))
-                    && (isRoot || userSession || !IsAskUserTool(tool.Definition.Name))
-                    && (isRoot || userSession || !IsCommitTool(tool.Definition.Name)))
+                    && (isRoot || !IsSessionMessageTool(tool.Definition.Name))
+                    && (isRoot || !IsAskUserTool(tool.Definition.Name))
+                    && (isRoot || !IsCommitTool(tool.Definition.Name)))
                 {
                     selected.Add(tool);
                 }
@@ -149,29 +141,19 @@ public sealed class ToolRegistry : IToolRegistry
                 allowed.UnionWith(subAgentTools);
             }
 
-            if (canMessage)
-            {
-                // The same rule for the delivery tool: a session kind's whitelist is about its own work, not about the one
-                // constant channel the root and the sessions the user drives always hold.
-                allowed.Add(SessionReplies.ToolName);
-            }
-
             allowed.UnionWith(HarnessRetrievalTools);
+            allowed.UnionWith(HarnessBackgroundTools);
             // Every agent names itself: like the retrieval tools this one is allow-list-proof. A child's own label for what it is
             // doing is what its tab, its tree row and the finished menu read, so a definition's list narrows the work and never
             // the name it reports under.
             allowed.Add(SetTitleTool.Name);
-            if (userSession)
-            {
-                allowed.UnionWith(UserSessionTools);
-            }
-
             if (isRoot)
             {
-                // The root commits through the same tool, over its own turns' paths; it holds no checklist of its own to ride
-                // with it. Like the retrieval tools this is allow-list-proof: the root is always the session in front of the
-                // user with a worktree to commit into, so a list that names other tools narrows the work, not the commit.
-                allowed.Add(GitToolNames.Commit);
+                // The root holds the delivery channel and the user-facing conversation tools (ask_user, todo, commit, review
+                // comments) whatever kind it runs: its allow-list narrows the work, not the surface of the session in front of
+                // the user.
+                allowed.Add(SessionReplies.ToolName);
+                allowed.UnionWith(RootSessionTools);
             }
 
             foreach (var tool in Tools)
@@ -179,9 +161,9 @@ public sealed class ToolRegistry : IToolRegistry
                 var name = tool.Definition.Name;
                 if (allowed.Contains(name) && (canSpawn || !IsSubAgentTool(tool, subAgentTools))
                     && (isRoot || !IsExtensionTool(name))
-                    && (canMessage || !IsSessionMessageTool(name))
-                    && (isRoot || userSession || !IsAskUserTool(name))
-                    && (isRoot || userSession || !IsCommitTool(name)))
+                    && (isRoot || !IsSessionMessageTool(name))
+                    && (isRoot || !IsAskUserTool(name))
+                    && (isRoot || !IsCommitTool(name)))
                 {
                     selected.Add(tool);
                 }
@@ -238,14 +220,20 @@ public sealed class ToolRegistry : IToolRegistry
         [ReadArtifactTool.Name, SessionReadTool.Name, SessionSearchTool.Name];
 
     /// <summary>
-    /// What a session the user drives keeps on top of its kind's allow-list: a kind's whitelist is about its work in a
-    /// sub-agent row, not about a conversation the user opened, typed into and sees as a tab. Review comment tools ride along
-    /// too so a user-driven agent session can inspect and resolve review comments routed to it.
+    /// The background-work control tools: every agent that can start a background job keeps the handle to wait on it or
+    /// cancel it, whatever its allow-list says.
+    /// </summary>
+    public static IReadOnlyList<string> HarnessBackgroundTools { get; } = [WaitTool.Name, CancelTool.Name];
+
+    /// <summary>
+    /// What a main session's root agent keeps on top of its kind's allow-list: a kind's whitelist is about delegated work in
+    /// a sub-agent row, not about the conversation the user typed into and sees as a tab. Review comment tools ride along too
+    /// so the session can inspect and resolve review comments routed to it.
     /// </summary>
     private const string ReviewCommentsToolName = "review_comments";
     private const string ReviewCommentResolveToolName = "review_comment_resolve";
 
-    private static readonly string[] UserSessionTools =
+    private static readonly string[] RootSessionTools =
     [
         AskUserTool.Name,
         TodoTool.Name,
@@ -255,7 +243,7 @@ public sealed class ToolRegistry : IToolRegistry
     ];
 
     /// <summary>
-    /// Tools only the holders of a user-facing conversation may be offered, allow-list included: <c>ask_user</c> blocks its turn
+    /// Tools only the root conversation is offered, allow-list included: <c>ask_user</c> blocks its turn
     /// until a person answers, and a model-spawned child has nobody in front of the window - it reports the blocker to its caller
     /// instead. <c>set_title</c> is not here: every agent names itself, through the window its own first turn opens.
     /// </summary>
@@ -263,8 +251,8 @@ public sealed class ToolRegistry : IToolRegistry
         string.Equals(name, AskUserTool.Name, StringComparison.Ordinal);
 
     /// <summary>
-    /// <c>git_commit</c> commits only the calling session's own turns' paths, so it belongs to the sessions that own their work:
-    /// the root and the sessions the user drives. A model-spawned child shares its parent's worktree, and the session that
+    /// <c>git_commit</c> commits only the calling session's own turns' paths, so it belongs to the session that owns its work:
+    /// the root. A model-spawned child shares its parent's worktree, and the session that
     /// dispatched it owns those changes, so the child loses the tool even when the registry holds it and an allow-list names it.
     /// </summary>
     private static bool IsCommitTool(string name) =>

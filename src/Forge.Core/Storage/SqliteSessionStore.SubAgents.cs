@@ -32,15 +32,14 @@ public sealed partial class SqliteSessionStore
         // (the one a resumed instance needs for its own spawning), the directory it ran in, and the session whose tree it
         // belongs to - a user-driven session owns itself and everything below it, everything else stays with the root.
         command.CommandText = """
-            WITH RECURSIVE tree(id, depth, owning) AS (
-                SELECT $root, 0, $root
+            WITH RECURSIVE tree(id, depth) AS (
+                SELECT $root, 0
                 UNION
-                SELECT sessions.id, tree.depth + 1,
-                       CASE WHEN sessions.child_driver = 'user' THEN sessions.id ELSE tree.owning END
+                SELECT sessions.id, tree.depth + 1
                 FROM sessions JOIN tree ON sessions.parent_session_id = tree.id
                 WHERE tree.depth < 1024)
             SELECT state.session_id, state.agent_id, state.kind, state.model, state.provider, state.thinking,
-                   state.finished_at, state.reusable, state.max_output, sessions.workspace_path, tree.depth, tree.owning
+                   state.finished_at, state.reusable, state.max_output, sessions.workspace_path, tree.depth, $root
             FROM sub_agent_state state
             JOIN tree ON tree.id = state.session_id
             JOIN sessions ON sessions.id = state.session_id

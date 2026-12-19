@@ -1132,14 +1132,17 @@
   <data name="compaction.manual.nothing" feature="compaction" xml:space="preserve">
     <value>没有可压缩的内容</value>
   </data>
-  <data name="compaction.manual.busy" feature="compaction" xml:space="preserve">
-    <value>会话切换中，无法压缩</value>
-  </data>
-  <data name="compaction.manual.queued" feature="compaction" xml:space="preserve">
-    <value>压缩已排队，将在当前轮次结束后执行</value>
-  </data>
   <data name="compaction.manual.failed" feature="compaction" xml:space="preserve">
     <value>压缩失败：{0}</value>
+  </data>
+  <data name="compaction.row.title" feature="compaction" xml:space="preserve">
+    <value>压缩</value>
+  </data>
+  <data name="compaction.row.provider" feature="compaction" xml:space="preserve">
+    <value>提供方压缩</value>
+  </data>
+  <data name="compaction.row.usage" feature="compaction" xml:space="preserve">
+    <value>{0} 输入 · {1} 输出</value>
   </data>
 
   <data name="session.history.name" feature="composerHistory" xml:space="preserve">
@@ -7160,11 +7163,38 @@
   <data name="session.composer.attachmentSeparator" feature="session" xml:space="preserve">
     <value>、</value>
   </data>
+  <data name="session.composer.command.cd" feature="session" xml:space="preserve">
+    <value>切换会话工作目录</value>
+  </data>
+  <data name="session.composer.command.shell" feature="session" xml:space="preserve">
+    <value>以用户身份运行 shell 命令</value>
+  </data>
+  <data name="session.skillActivated" feature="session" xml:space="preserve">
+    <value>已激活技能：{0}</value>
+  </data>
+  <data name="session.workingDirectoryChanged" feature="session" xml:space="preserve">
+    <value>工作目录已切换到 {0}</value>
+  </data>
+  <data name="session.shellFinished" feature="session" xml:space="preserve">
+    <value>Shell：{0}&#10;{1}</value>
+  </data>
+  <data name="session.localCommandBusy" feature="session" xml:space="preserve">
+    <value>会话正忙，请在当前工作结束后重试。</value>
+  </data>
+  <data name="session.localCommandMissingArgument" feature="session" xml:space="preserve">
+    <value>该命令需要参数。</value>
+  </data>
   <data name="session.composer.skill" feature="session" xml:space="preserve">
     <value>技能</value>
   </data>
   <data name="session.composer.command" feature="session" xml:space="preserve">
     <value>命令</value>
+  </data>
+  <data name="session.composer.agent" feature="session" xml:space="preserve">
+    <value>Agent</value>
+  </data>
+  <data name="session.composer.agentMainDescription" feature="session" xml:space="preserve">
+    <value>默认主 Agent，使用完整工具集</value>
   </data>
 
   <data name="session.stopped" feature="session" xml:space="preserve">
@@ -8172,7 +8202,7 @@
     <value>每回合成本</value>
   </data>
   <data name="usage.summary.hint" feature="usage" xml:space="preserve">
-    <value>累计来自本会话已保存的消息;回合数与耗时来自回合检查点,只有 git 会话才记录。</value>
+    <value>累计包含本会话已保存的消息与压缩摘要;回合数与耗时来自会话记录的回合指标。</value>
   </data>
   <data name="usage.summary.empty" feature="usage" xml:space="preserve">
     <value>这个会话还没有用量</value>

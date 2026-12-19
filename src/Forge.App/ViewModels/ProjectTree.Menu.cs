@@ -29,44 +29,6 @@ internal sealed partial class TreeNodeViewModel
     /// </summary>
     public Func<TreeRowState>? MenuState { get; set; }
 
-    /// <summary>"New agent session" on a workspace row: a draft session under the workspace's active root session.</summary>
-    public ICommand? NewAgentSessionCommand { get; private set; }
-
-    /// <summary>The kinds the "new agent session" submenu offers; empty when the row has no such entry.</summary>
-    public IReadOnlyList<AgentKindMenuItem> NewAgentSessionKinds { get; private set; } = [];
-
-    /// <summary>Replaces the agent-session entry of a reused node (its submenu included); null hides the entry.</summary>
-    public void SetNewAgentSessionCommand(ICommand? command, IReadOnlyList<AgentKindMenuItem>? kinds = null)
-    {
-        var nextKinds = kinds ?? [];
-        if (!ReferenceEquals(NewAgentSessionCommand, command))
-        {
-            NewAgentSessionCommand = command;
-            OnPropertyChanged(nameof(NewAgentSessionCommand));
-        }
-
-        if (!ReferenceEquals(NewAgentSessionKinds, nextKinds) && (NewAgentSessionKinds.Count > 0 || nextKinds.Count > 0))
-        {
-            NewAgentSessionKinds = nextKinds;
-            OnPropertyChanged(nameof(NewAgentSessionKinds));
-        }
-    }
-
-    /// <summary>"Promote to main session…" of an agent-session row: it becomes the workspace's root, the root it ran under is archived.</summary>
-    public ICommand? PromoteCommand { get; private set; }
-
-    /// <summary>Replaces the promote entry of a reused node; null hides the entry.</summary>
-    public void SetPromoteCommand(ICommand? command)
-    {
-        if (ReferenceEquals(PromoteCommand, command))
-        {
-            return;
-        }
-
-        PromoteCommand = command;
-        OnPropertyChanged(nameof(PromoteCommand));
-    }
-
     /// <summary>"Link an existing workspace…" on a repository project row (7.10).</summary>
     public ICommand? LinkWorkspaceCommand { get; private set; }
 
@@ -174,7 +136,6 @@ internal sealed partial class TreeNodeViewModel
     public ICommand? CommandFor(TreeMenuKey key) => key switch
     {
         TreeMenuKey.NewWorkspace or TreeMenuKey.NewSession => NewSessionCommand,
-        TreeMenuKey.NewAgentSession => NewAgentSessionCommand,
         TreeMenuKey.LinkWorkspace => LinkWorkspaceCommand,
         TreeMenuKey.RenameProject or TreeMenuKey.RenameSession => RenameCommand,
         TreeMenuKey.Reveal => RevealCommand,
@@ -186,7 +147,6 @@ internal sealed partial class TreeNodeViewModel
         TreeMenuKey.RenameBranch => RenameBranchCommand,
         TreeMenuKey.RestoreWorkspace or TreeMenuKey.Restore => RestoreCommand,
         TreeMenuKey.Archive => ArchiveCommand,
-        TreeMenuKey.Promote => PromoteCommand,
         TreeMenuKey.OpenInVsCode => OpenInVsCodeCommand,
         _ => null,
     };
@@ -200,8 +160,7 @@ internal sealed partial class TreeNodeViewModel
             items[i] = new TreeMenuItemViewModel(
                 entry,
                 TreeMenu.Header(entry.Key, state),
-                CommandFor(entry.Key),
-                entry.Key == TreeMenuKey.NewAgentSession ? NewAgentSessionKinds : []);
+                CommandFor(entry.Key));
         }
 
         return items;
@@ -239,12 +198,6 @@ internal sealed partial class ProjectTreeViewModel
     /// <summary>"Rename branch…" (7.8) of a linked workspace row; set by the shell.</summary>
     public Func<WorkspaceTarget, CancellationToken, Task>? RenameBranch { get; set; }
 
-    /// <summary>
-    /// "新根会话…" on a branch that already has an active session: the holder and the session that would take the branch over,
-    /// set by the shell. It goes straight to the handover dialog - a plain "create a session?" confirm in front of it would ask
-    /// the same thing twice - and the shell reads the branch live, since an outside checkout may have moved it.
-    /// </summary>
-    public Func<SessionInfo, SessionCreate, CancellationToken, Task>? NewRootSession { get; set; }
 
     /// <summary>Why a session is not idle: its open tab's busy sources plus those of the user-driven agent sessions under it
     /// (a closed root tab keeps both); in memory only, empty when idle.</summary>
@@ -690,88 +643,6 @@ internal sealed partial class ProjectTreeViewModel
 
     private static bool Fresh(long stamp, long now) => Stopwatch.GetElapsedTime(stamp, now) < GitStateLifetime;
 
-    /// <summary>
-    /// The kinds of the last refresh, per workspace directory: what a row's submenu shows. Filled off the UI thread by
-    /// <see cref="ReadAgentKinds"/>, because resolving them reads the prompt-template files and a row's menu is built from
-    /// memory only (5.4).
-    /// </summary>
-    private IReadOnlyDictionary<string, IReadOnlyList<AgentDefinition>> agentKinds = EmptyAgentKinds;
-
-    private static readonly IReadOnlyDictionary<string, IReadOnlyList<AgentDefinition>> EmptyAgentKinds =
-        new Dictionary<string, IReadOnlyList<AgentDefinition>>(PathComparer);
-
-    /// <summary>
-    /// The agent kinds of every workspace whose row offers "new agent session", read once per refresh on the thread pool: a
-    /// workspace without an active root session, and the general-chats scope, need none. A directory whose template files
-    /// cannot be read offers no kinds.
-    /// </summary>
-    private IReadOnlyDictionary<string, IReadOnlyList<AgentDefinition>> ReadAgentKinds(IReadOnlyList<SessionInfo> roots)
-    {
-        var resolver = AgentKinds;
-        if (resolver is null)
-        {
-            return EmptyAgentKinds;
-        }
-
-        var kinds = new Dictionary<string, IReadOnlyList<AgentDefinition>>(PathComparer);
-        foreach (var root in roots)
-        {
-            if (root.Status != SessionStatus.Active
-                || root.WorktreePath is not { Length: > 0 } directory
-                || kinds.ContainsKey(directory))
-            {
-                continue;
-            }
-
-            try
-            {
-                kinds[directory] = resolver(directory);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
-            {
-                AppLogs.Tree.ZLogWarning($"agent kinds unreadable in '{directory}': {exception.Message}");
-            }
-        }
-
-        return kinds;
-    }
-
-    /// <summary>
-    /// The kinds a workspace's "new agent session" submenu lists: the implementing kind (Worker) first, then the template
-    /// order, so the default sits where the eye lands.
-    /// </summary>
-    private IReadOnlyList<AgentDefinition> AgentKindsFor(string directory)
-    {
-        var kinds = agentKinds.TryGetValue(directory, out var read) ? read : [];
-        if (!kinds.Any(static kind => IsDefaultKind(kind)))
-        {
-            return kinds;
-        }
-
-        var ordered = new List<AgentDefinition>(kinds.Count);
-        ordered.AddRange(kinds.Where(static kind => IsDefaultKind(kind)));
-        ordered.AddRange(kinds.Where(static kind => !IsDefaultKind(kind)));
-        return ordered;
-    }
-
-    private static bool IsDefaultKind(AgentDefinition kind) =>
-        string.Equals(kind.Name, AgentSessionKinds.Default, StringComparison.Ordinal);
-
-    /// <summary>One submenu row: the kind, its reason when it cannot drive a session, and the command that creates it.</summary>
-    private AgentKindMenuItem KindEntry(AgentDefinition kind, SessionInfo root, string directory, Func<SessionInfo, AgentDefinition, CancellationToken, Task> open)
-    {
-        var reason = AgentCatalogue.UnavailableReason(kind);
-        return new AgentKindMenuItem(
-            kind.Name,
-            AgentKindMenuItem.Brief(kind.Description),
-            reason is null,
-            reason,
-            reason is null
-                ? new AsyncRelayCommand(ct => open(root, kind, ct), () => !Blocked(directory), OnFailed)
-                : null,
-            IsDefaultKind(kind));
-    }
-
     /// <summary>The commands only the generated menu reaches (6.2, 7.8, 7.10); the rest are the row's existing commands.</summary>
     private void ApplyMenuCommands(TreeNodeViewModel node, TreeNodePlan plan)
     {
@@ -794,24 +665,14 @@ internal sealed partial class ProjectTreeViewModel
             case TreeNodeKind.Worktree when plan.RowMark is TreeRowMark.None or TreeRowMark.Unverified && plan.Project is { } owner:
                 var directory = plan.WorktreePath;
                 openInVsCode = OpenInVsCodeCommandFor(directory);
-                if (plan.ActiveSession is { } agentHolder && NewAgentSession is { } openAgent)
-                {
-                    // The entry hangs under the workspace's active root session; without one it stays, greyed, and says so.
-                    // Its submenu is where the kind is picked - the kind is what the tab runs for its whole life.
-                    node.SetNewAgentSessionCommand(
-                        null,
-                        AgentKindsFor(directory).Select(kind => KindEntry(kind, agentHolder, directory, openAgent)).ToList());
-                }
-
                 if (IsLinkedWorkspace(plan, owner) && !string.IsNullOrEmpty(plan.Branch))
                 {
                     var target = new WorkspaceTarget(owner, directory, plan.Branch, plan.ForkOfBranch);
-                    var activeId = plan.ActiveSession?.Id;
                     renameBranch = new AsyncRelayCommand(
                         ct => RenameBranch?.Invoke(target, ct) ?? Task.CompletedTask,
                         () => RenameBranch is not null
                               && !Blocked(directory)
-                              && (activeId is null || IsSessionBusy?.Invoke(activeId) != true),
+                              && IsWorkspaceBusy?.Invoke(directory) != true,
                         OnFailed);
                 }
 
@@ -877,38 +738,6 @@ internal sealed partial class ProjectTreeViewModel
                     HandingOver = holder is not null && HandingOver(holder.Id),
                     Operating = Operating(directory),
                     Conflicted = Conflicted(directory),
-                };
-            case TreeNodeKind.AgentSession when plan.Session is { } agentSession:
-                // A live agent session keeps the agent-row menu (rename / promote / archive); once it is archived it is a
-                // history row (read-only, renameable, removable), and once it is removed it is a removed row (read-only,
-                // removable, no rename) — neither promoted nor archived again.
-                var agentKind = agentSession.Status switch
-                {
-                    SessionStatus.Active => TreeRowKind.AgentSession,
-                    SessionStatus.Archived => TreeRowKind.HistorySession,
-                    SessionStatus.Deleted => TreeRowKind.RemovedSession,
-                    _ => TreeRowKind.None,
-                };
-                if (agentKind == TreeRowKind.None)
-                {
-                    return null;
-                }
-
-                var agentFacts = new TreeRowState(agentKind)
-                {
-                    SessionTitle = agentSession.Title,
-                    IsAgentSession = true,
-                    StaleReason = StaleText(plan.WorkspaceMark, plan.PrunableReason),
-                };
-                var agentRootId = agentSession.ParentSessionId ?? string.Empty;
-                return () => agentFacts with
-                {
-                    // Promoting archives the root, so the root's own busy sources block it as much as this row's do.
-                    Busy = agentKind == TreeRowKind.AgentSession
-                        ? [.. BusyOf(agentSession.Id), .. BusyOf(agentRootId)]
-                        : [],
-                    HandingOver = agentKind == TreeRowKind.AgentSession && (HandingOver(agentSession.Id) || HandingOver(agentRootId)),
-                    Operating = Operating(DirectoryOf(agentSession)),
                 };
             case TreeNodeKind.Session when plan.Session is { ParentSessionId: null } session:
                 var sessionDirectory = DirectoryOf(session);

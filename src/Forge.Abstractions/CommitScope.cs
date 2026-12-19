@@ -12,8 +12,8 @@ public enum SessionCommitScopeKind
 
     /// <summary>
     /// The session commits, checks and fingerprints only <see cref="SessionCommitScope.Paths"/> - the paths its own turns
-    /// changed (tracked via turn checkpoints). Used for both root sessions and user-driven child sessions so pre-existing
-    /// WIP or another session's work in the worktree is never swept in.
+    /// changed (tracked via turn checkpoints). Used for every main session so pre-existing WIP or another session's work in
+    /// the worktree is never swept in.
     /// </summary>
     Own,
 
@@ -27,9 +27,8 @@ public enum SessionCommitScopeKind
 
 /// <summary>
 /// The worktree a session's commits land in and how much of it they may take. Resolved from the session row alone, so the
-/// answer does not depend on which tab or agent asked: <c>parent_session_id</c> and <c>child_driver</c> decide whether the
-/// session commits its own turn-checkpoint paths (<see cref="SessionCommitScopeKind.Own"/>) or nothing
-/// (<see cref="SessionCommitScopeKind.None"/>).
+/// answer does not depend on which tab or agent asked: <c>parent_session_id</c> decides whether the session commits its own
+/// turn-checkpoint paths (<see cref="SessionCommitScopeKind.Own"/>) or nothing (<see cref="SessionCommitScopeKind.None"/>).
 /// </summary>
 public sealed record SessionCommitScope(
     SessionCommitScopeKind Kind,

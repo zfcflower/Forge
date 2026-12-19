@@ -988,7 +988,7 @@ public sealed class OpenCodeCompactionTests : IDisposable
             CancellationToken.None);
         await store.AppendAsync(row.Id, ChatMessage.User("later"), null, CancellationToken.None);
 
-        var history = await SessionHistory.LoadAsync(store, row.Id, CancellationToken.None);
+        var history = await SessionHistory.LoadAsync(store, row.Id, new ModelSettings("model"), CancellationToken.None);
 
         Assert.Equal(3, history.Count);
         Assert.Equal(running, history[0].Seq);
@@ -1015,13 +1015,14 @@ public sealed class OpenCodeCompactionTests : IDisposable
 
         var events = await Drain(host.RunAsync(root, "go", TestContext.Current.CancellationToken));
 
-        var failure = Assert.Single(events.OfType<AgentCompactionFailed>());
-        Assert.Equal(CompactionReason.Auto, failure.Reason);
-        Assert.Equal("Compaction was interrupted", failure.Error);
         var record = Assert.Single(await store.GetCompactionsAsync(row.Id, CancellationToken.None));
         Assert.Equal(running, record.Seq);
         Assert.Equal(CompactionStatus.Failed, record.Status);
         Assert.Equal("Compaction was interrupted", record.Error);
+        Assert.Equal("compaction.interrupted", record.ErrorType);
+        var interrupted = Assert.Single(events.OfType<AgentCompactionInterrupted>());
+        Assert.Equal(CompactionReason.Auto, interrupted.Reason);
+        Assert.DoesNotContain(events, static value => value is AgentCompactionFailed);
     }
 
     private static AgentHost CreateHost(

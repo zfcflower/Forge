@@ -86,16 +86,8 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
     private readonly OutsideDirectoryGrants directoryGrants = new();
 
     /// <summary>
-    /// The user-driven child sessions of this root, so a card of one of them names that session instead of the root; null
-    /// for a handler built without a runtime (a card then always names the root).
-    /// </summary>
-    private readonly IAgentSessionScope? childSessions;
-
-    /// <summary>
-    /// Whether the turn of one session was started by an automation: nobody is in front of the window, so a card there would
-    /// wait for a person who is not there. Asked with the session the card belongs to, never with the runtime alone, because
-    /// one runtime serves the root's tab and every agent tab of it. Null (a handler built without a runtime) is "someone is
-    /// looking".
+    /// Whether the turn was started by an automation: nobody is in front of the window, so a card there would
+    /// wait for a person who is not there. Null (a handler built without a runtime) is "someone is looking".
     /// </summary>
     private readonly Func<string, bool>? isUnattended;
 
@@ -106,13 +98,11 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
         SessionInfo session,
         INotifications? notifications = null,
         Func<string, McpApprovalServer?>? mcpToolInfo = null,
-        IAgentSessionScope? childSessions = null,
         Func<string, bool>? isUnattended = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         this.queue = queue ?? throw new ArgumentNullException(nameof(queue));
         this.mcpToolInfo = mcpToolInfo;
-        this.childSessions = childSessions;
         this.isUnattended = isUnattended;
         SessionId = session.Id;
         SessionTitle = string.IsNullOrWhiteSpace(session.Title) ? session.Id : session.Title;
@@ -129,15 +119,7 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
 
     public string SessionTitle { get; }
 
-    public ValueTask<ApprovalDecision> RequestAsync(ApprovalRequest request, CancellationToken ct) =>
-        RequestAsync(request, requesterSessionId: null, ct);
-
-    /// <summary>
-    /// Same ask, for a caller that already knows which session made it: the plugin and workflow route names the calling
-    /// session, whose id a user-driven child session's flow does not carry (an agent loop's own request has no session id
-    /// at all, so that path reads <see cref="IAgentSessionScope.CurrentChildSessionId"/> meanwhile).
-    /// </summary>
-    internal async ValueTask<ApprovalDecision> RequestAsync(ApprovalRequest request, string? requesterSessionId, CancellationToken ct)
+    public async ValueTask<ApprovalDecision> RequestAsync(ApprovalRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (disposed)
@@ -156,21 +138,14 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
         // and the automation would report a stall instead of a reason. It is refused instead - after a directory the user
         // allowed for this session, which is a human answer the automation can still benefit from. Claude Code takes the same
         // position (`permissions.denyInsteadOfPrompting`, `dontAsk`): an unattended run does not wait on a prompt.
-        // The question is asked about the session the card belongs to, so a user working in another tab of the same runtime is
-        // still asked.
-        var owner = AgentSessionCardOwner.Resolve(
-            childSessions,
-            requesterSessionId ?? childSessions?.CurrentChildSessionId,
-            SessionId,
-            SessionTitle);
-        if (isUnattended?.Invoke(owner.SessionId) == true)
+        if (isUnattended?.Invoke(SessionId) == true)
         {
             AppLogs.Approval.ZLogInformation(
-                $"{owner.SessionId}: '{request.ToolName}' was refused because an automation turn has nobody to ask");
+                $"{SessionId}: '{request.ToolName}' was refused because an automation turn has nobody to ask");
             return ApprovalDecision.Deny;
         }
 
-        return await AskAsync(request, owner, ct).ConfigureAwait(false);
+        return await AskAsync(request, (SessionId, SessionTitle), ct).ConfigureAwait(false);
     }
 
     /// <summary>Withdraws this session's cards as a denial; the waiting agent loops then report an ordinary denial.</summary>
@@ -185,18 +160,8 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
         _ = WithdrawAsync();
     }
 
-    /// <summary>
-    /// Withdraws the root's cards and the cards of the user-driven child sessions that ran under it: a released runtime
-    /// leaves no live card behind, wherever its session ran.
-    /// </summary>
-    private async Task WithdrawAsync()
-    {
-        await queue.WithdrawSessionAsync(SessionId).ConfigureAwait(false);
-        foreach (var childSessionId in childSessions?.ChildSessionIds ?? [])
-        {
-            await queue.WithdrawSessionAsync(childSessionId).ConfigureAwait(false);
-        }
-    }
+    /// <summary>Withdraws this session's cards as a denial.</summary>
+    private Task WithdrawAsync() => queue.WithdrawSessionAsync(SessionId);
 
     private async Task<ApprovalDecision> AskAsync(
         ApprovalRequest request, (string SessionId, string Title) owner, CancellationToken ct)
