@@ -1648,10 +1648,14 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     {
         if (openBar is null)
         {
+            var previous = bars.Count > 0 ? bars[^1] : null;
             openBar = new TurnBarViewModel(this, bars.Count + 1);
             bars.Add(openBar);
             AddBlock(openBar);
             metaRow?.Refresh();
+            // The stage that just ended is no longer the turn's last bar: its header drops the turn's live line and its node on
+            // the rail stops breathing.
+            previous?.RaiseHeader();
         }
 
         return openBar;

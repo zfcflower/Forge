@@ -28,7 +28,8 @@
   </Style>
 
   <!-- 每个阶段在引导线上的节点:6px 圆点,横向居中于线(线在 x=8…9,圆心 8.5,所以左距 5.5),纵向居中于该阶段的标题行
-       (卡头 28px 的中心,即行顶下 14px)。已结束的阶段用浅品牌色,正在跑或抽屉开着的那个换成品牌色并呼吸。 -->
+       (卡头 28px 的中心,即行顶下 14px)。所有阶段的圆点都是同一个品牌色 —— 圆点说的是“这里有一个阶段”,
+       只有正在跑或抽屉开着的那个呼吸。 -->
   <Style Selector="Border.rail-node">
     <Setter Property="Width" Value="6" />
     <Setter Property="Height" Value="6" />
@@ -36,11 +37,10 @@
     <Setter Property="HorizontalAlignment" Value="Left" />
     <Setter Property="VerticalAlignment" Value="Top" />
     <Setter Property="CornerRadius" Value="999" />
-    <Setter Property="Background" Value="{DynamicResource BrandSoftBrush}" />
+    <Setter Property="Background" Value="{DynamicResource BrandActionBrush}" />
   </Style>
 
   <Style Selector="Border.rail-node.current">
-    <Setter Property="Background" Value="{DynamicResource BrandActionBrush}" />
     <Style.Animations>
       <Animation Duration="0:0:1.6" IterationCount="INFINITE" Easing="SineEaseInOut">
         <KeyFrame Cue="0%">

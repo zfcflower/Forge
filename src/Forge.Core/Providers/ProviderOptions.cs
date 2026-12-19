@@ -32,6 +32,13 @@ public sealed record ProviderOptions
     public bool SendInteractionId { get; init; }
 
     /// <summary>
+    /// Compress JSON request bodies with <c>Content-Encoding: gzip</c>. Null uses OpenCode's default: gzip for the
+    /// <c>opencode</c> and <c>opencode-go</c> providers on an <c>opencode.ai</c> HTTPS host, unless
+    /// <c>FORGE_DISABLE_GZIP</c> is <c>1</c> or <c>true</c>. An explicit value overrides that default and the variable.
+    /// </summary>
+    public bool? RequestGzip { get; init; }
+
+    /// <summary>
     /// The clock a provider reads when it turns a relative reset in a response header into an instant. Injectable so a caller
     /// can pin it; the system clock otherwise.
     /// </summary>

@@ -42,6 +42,78 @@ public sealed class SubAgentMemoryTrimTests
     }
 
     [Fact]
+    public async Task Trimmed_children_answer_already_finished_to_their_own_tree_only()
+    {
+        var scheduler = Scheduler();
+        scheduler.RootSessionId = "session";
+        var own = await Spawn(scheduler, BadgeTask);
+        Assert.False(own.IsError, own.Text);
+        Assert.True(scheduler.TryGetInstance(own.AgentId, out var ownInstance));
+        var ownSessionId = ownInstance.SessionId;
+
+        var foreign = await scheduler.SpawnAsync(
+            "Worker",
+            BadgeTask,
+            resumeId: null,
+            new ToolContext("another", "wd", 0),
+            new IgnoreSink(),
+            "main",
+            CancellationToken.None,
+            reuse: true);
+        Assert.False(foreign.IsError, foreign.Text);
+        Assert.True(scheduler.TryGetInstance(foreign.AgentId, out var foreignInstance));
+        var foreignSessionId = foreignInstance.SessionId;
+
+        Assert.Equal(2, scheduler.TrimIdleModelSubAgents());
+        Assert.False(scheduler.TryGetInstance(own.AgentId, out _));
+        Assert.False(scheduler.TryGetInstance(foreign.AgentId, out _));
+
+        // A live child of the same tree, the caller shape the model's tools run inside when they run in a sub-agent.
+        var sibling = await Spawn(scheduler, BadgeTask);
+        Assert.False(sibling.IsError, sibling.Text);
+        Assert.True(scheduler.TryGetInstance(sibling.AgentId, out var siblingInstance));
+
+        var pool = new AgentSlotPool(4);
+
+        using (var permit = pool.TryAcquire())
+        {
+            Assert.NotNull(permit);
+            using var root = AgentScope.Enter(NoOpAgentEventSink.Instance, "root", permit!);
+
+            // The model's control surface still knows the dropped child by its agent id and by its child session id.
+            Assert.Equal(SubAgentControlResult.AlreadyFinished, scheduler.ModelControl.FollowUp(own.AgentId, "next"));
+            Assert.Equal(SubAgentControlResult.AlreadyFinished, scheduler.ModelControl.Steer(ownSessionId, "next"));
+            Assert.Equal(SubAgentControlResult.AlreadyFinished, scheduler.ModelControl.Stop(own.AgentId, null));
+
+            // Another tree's ended child and an id never handed out stay unknown to the model.
+            Assert.Equal(SubAgentControlResult.NotFound, scheduler.ModelControl.Stop(foreign.AgentId, null));
+            Assert.Equal(SubAgentControlResult.NotFound, scheduler.ModelControl.Stop(foreignSessionId, null));
+            Assert.Equal(SubAgentControlResult.NotFound, scheduler.ModelControl.Stop("Worker-99", null));
+        }
+
+        // A delegated child of the same tree is still that tree: it reaches its trimmed sibling, never another tree's.
+        using (var permit = pool.TryAcquire())
+        {
+            Assert.NotNull(permit);
+            using var child = AgentScope.Enter(NoOpAgentEventSink.Instance, siblingInstance, permit!);
+            Assert.Equal(SubAgentControlResult.AlreadyFinished, scheduler.ModelControl.FollowUp(own.AgentId, "next"));
+            Assert.Equal(SubAgentControlResult.AlreadyFinished, scheduler.ModelControl.Steer(ownSessionId, "next"));
+            Assert.Equal(SubAgentControlResult.NotFound, scheduler.ModelControl.Stop(foreign.AgentId, null));
+            Assert.Equal(SubAgentControlResult.NotFound, scheduler.ModelControl.Stop(foreignSessionId, null));
+        }
+
+        // A caller outside any known tree (a user-driven session's own scope resolves to nothing) reaches neither.
+        using (var permit = pool.TryAcquire())
+        {
+            Assert.NotNull(permit);
+            using var stranger = AgentScope.Enter(NoOpAgentEventSink.Instance, "stranger", permit!);
+            Assert.Equal(SubAgentControlResult.NotFound, scheduler.ModelControl.Stop(own.AgentId, null));
+            Assert.Equal(SubAgentControlResult.NotFound, scheduler.ModelControl.Stop(ownSessionId, null));
+            Assert.Equal(SubAgentControlResult.NotFound, scheduler.ModelControl.Stop(foreign.AgentId, null));
+        }
+    }
+
+    [Fact]
     public async Task Trimming_never_drops_a_running_subagent()
     {
         var release = new TaskCompletionSource<AgentRunResult>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -113,14 +185,153 @@ public sealed class SubAgentMemoryTrimTests
         }
     }
 
-    private static SubAgentScheduler PersistentScheduler(SqliteSessionStore store)
+    [Fact]
+    public async Task Restored_children_keep_finished_ownership_through_expiry_prune_and_takeover()
+    {
+        var directory = TempDirectories.Create("forge-subagent-restore-ownership-");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var clock = new Clock();
+            var now = clock.Now;
+            string rootId;
+            string ownId = string.Empty;
+            string ownSessionId = string.Empty;
+            string laterId = string.Empty;
+            string foreignId = string.Empty;
+            string foreignSessionId = string.Empty;
+
+            await using (var store = new SqliteSessionStore(directory))
+            {
+                var root = await ((ISessionCatalog)store)
+                    .CreateAsync(new SessionCreate(directory, "restore ownership"), CancellationToken.None);
+                rootId = root.Id;
+                var scheduler = PersistentScheduler(store, clock);
+                scheduler.RootSessionId = rootId;
+
+                var own = await scheduler.SpawnAsync(
+                    "Worker",
+                    BadgeTask,
+                    resumeId: null,
+                    new ToolContext(rootId, directory, 0),
+                    new IgnoreSink(),
+                    "main",
+                    CancellationToken.None,
+                    reuse: true);
+                Assert.False(own.IsError, own.Text);
+                ownId = own.AgentId;
+                Assert.True(scheduler.TryGetInstance(ownId, out var ownInstance));
+                ownSessionId = ownInstance.SessionId;
+
+                clock.Now += TimeSpan.FromMinutes(30);
+                var later = await scheduler.SpawnAsync(
+                    "Worker",
+                    "Check src/Forge.App/Views/SubAgentView.axaml badge centring again.",
+                    resumeId: null,
+                    new ToolContext(rootId, directory, 0),
+                    new IgnoreSink(),
+                    "main",
+                    CancellationToken.None,
+                    reuse: true);
+                Assert.False(later.IsError, later.Text);
+                laterId = later.AgentId;
+                await store.DisposeAsync();
+            }
+
+            await using (var reopened = new SqliteSessionStore(directory))
+            {
+                // A restart at t0+50m: both children still inside the reuse window and restored from their rows.
+                clock.Now = now + TimeSpan.FromMinutes(50);
+                var scheduler = PersistentScheduler(reopened, clock);
+                scheduler.RootSessionId = rootId;
+                await scheduler.RestoreAsync(rootId, CancellationToken.None);
+                Assert.True(scheduler.TryGetInstance(ownId, out _));
+                Assert.True(scheduler.TryGetInstance(laterId, out _));
+
+                // A child of another root session sharing the store: never restored here, and never this tree's to reach.
+                var otherRoot = await ((ISessionCatalog)reopened)
+                    .CreateAsync(new SessionCreate(directory, "other tree"), CancellationToken.None);
+                var foreign = await scheduler.SpawnAsync(
+                    "Worker",
+                    BadgeTask,
+                    resumeId: null,
+                    new ToolContext(otherRoot.Id, directory, 0),
+                    new IgnoreSink(),
+                    "main",
+                    CancellationToken.None,
+                    reuse: true);
+                Assert.False(foreign.IsError, foreign.Text);
+                foreignId = foreign.AgentId;
+                Assert.True(scheduler.TryGetInstance(foreignId, out var foreignInstance));
+                foreignSessionId = foreignInstance.SessionId;
+
+                // t0+65m: the restored child's own row has expired and the prune drops its idle instance again.
+                clock.Now = now + TimeSpan.FromMinutes(65);
+                Assert.False(scheduler.IsSubAgentResumable(ownId));
+                Assert.False(scheduler.TryGetInstance(ownId, out _));
+                Assert.True(scheduler.TryGetInstance(laterId, out _));
+                Assert.True(scheduler.TryGetInstance(foreignId, out _));
+
+                var pool = new AgentSlotPool(4);
+                using (var permit = pool.TryAcquire())
+                {
+                    Assert.NotNull(permit);
+                    using var root = AgentScope.Enter(NoOpAgentEventSink.Instance, "root", permit!);
+                    Assert.Equal(SubAgentControlResult.AlreadyFinished, scheduler.ModelControl.Stop(ownId, null));
+                    Assert.Equal(SubAgentControlResult.AlreadyFinished, scheduler.ModelControl.Steer(ownSessionId, "next"));
+                    Assert.Equal(SubAgentControlResult.NotFound, scheduler.ModelControl.Stop(foreignId, null));
+                    Assert.Equal(SubAgentControlResult.NotFound, scheduler.ModelControl.Stop(foreignSessionId, null));
+                }
+
+                using (var permit = pool.TryAcquire())
+                {
+                    Assert.NotNull(permit);
+                    using var stranger = AgentScope.Enter(NoOpAgentEventSink.Instance, "stranger", permit!);
+                    Assert.Equal(SubAgentControlResult.NotFound, scheduler.ModelControl.Stop(ownId, null));
+                    Assert.Equal(SubAgentControlResult.NotFound, scheduler.ModelControl.Stop(ownSessionId, null));
+                }
+
+                // t0+95m: the second restored child's row has expired too, and a host takeover drops its idle instance.
+                clock.Now = now + TimeSpan.FromMinutes(95);
+                var rebuilt = PersistentScheduler(reopened, clock);
+                rebuilt.RootSessionId = rootId;
+                rebuilt.TakeOverFrom(scheduler);
+                Assert.False(rebuilt.TryGetInstance(laterId, out _));
+
+                using (var permit = pool.TryAcquire())
+                {
+                    Assert.NotNull(permit);
+                    using var root = AgentScope.Enter(NoOpAgentEventSink.Instance, "root", permit!);
+                    Assert.Equal(SubAgentControlResult.AlreadyFinished, rebuilt.ModelControl.Stop(laterId, null));
+                    Assert.Equal(SubAgentControlResult.AlreadyFinished, rebuilt.ModelControl.Stop(ownId, null));
+                    Assert.Equal(SubAgentControlResult.NotFound, rebuilt.ModelControl.Stop(foreignId, null));
+                }
+
+                using (var permit = pool.TryAcquire())
+                {
+                    Assert.NotNull(permit);
+                    using var stranger = AgentScope.Enter(NoOpAgentEventSink.Instance, "stranger", permit!);
+                    Assert.Equal(SubAgentControlResult.NotFound, rebuilt.ModelControl.Stop(laterId, null));
+                }
+
+                await reopened.DisposeAsync();
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            TempDirectories.Delete(directory);
+        }
+    }
+
+    private static SubAgentScheduler PersistentScheduler(SqliteSessionStore store, TimeProvider? clock = null)
     {
         var scheduler = new SubAgentScheduler(
             new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ["read"])]),
             new PromptLayers(string.Empty, null, null),
             new PromptComposer(),
             store,
-            new AgentOptions { MaxSubAgentDepth = 2 });
+            new AgentOptions { MaxSubAgentDepth = 2, SubAgentReuseClock = clock ?? TimeProvider.System });
         scheduler.Runner = async (instance, message, _, ct) =>
         {
             instance.Add(message, await store.AppendAsync(instance.SessionId, message, null, ct));
@@ -173,5 +384,12 @@ public sealed class SubAgentMemoryTrimTests
         public void Emit(AgentEvent value)
         {
         }
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 }

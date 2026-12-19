@@ -224,7 +224,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
         while (true)
         {
             var body = ProviderJson.Write(writer => WriteCompactBody(writer, request));
-            using var attemptRequest = CreateRequest(body, request, compactUri);
+            using var attemptRequest = await CreateRequestAsync(body, request, compactUri, ct).ConfigureAwait(false);
             try
             {
                 response = await SendAsync(attemptRequest, ct).ConfigureAwait(false);
@@ -322,7 +322,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
         while (true)
         {
             var body = ProviderJson.Write(writer => WriteCreateBody(writer, request, compactionTrigger: true));
-            using var attemptRequest = CreateRequest(body, request, uri);
+            using var attemptRequest = await CreateRequestAsync(body, request, uri, ct).ConfigureAwait(false);
             try
             {
                 response = await SendAsync(attemptRequest, ct).ConfigureAwait(false);

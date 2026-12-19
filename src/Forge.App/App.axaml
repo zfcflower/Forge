@@ -458,8 +458,8 @@
       <Grid>
         <Border Classes="rail" />
         <!-- Every stage has its node on the rail, centred on that stage's title row: the rail's centre is 8.5 (a 1px line at
-             left 8), so a 6px dot starts at 5.5, and the 28px header's centre is 14 below the row's top. Pale once the stage is
-             over, brand while it runs or while its drawer is open. -->
+             left 8), so a 6px dot starts at 5.5, and the 28px header's centre is 14 below the row's top. Every node wears the
+             same brand colour; the one that breathes is the stage still running or with its drawer open. -->
         <Border Classes="rail-node"
                 Classes.current="{Binding IsCurrent}"
                 AutomationProperties.AutomationId="turn-rail-node" />

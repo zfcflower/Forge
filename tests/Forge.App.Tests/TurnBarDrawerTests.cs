@@ -171,7 +171,7 @@ public sealed class TurnBarDrawerTests
         bar.Select(1, 1);
         Assert.Equal(1, bar.SelectionFirst);
         Assert.Equal(1, bar.SelectionCount);
-        Assert.True(bar.IsCurrent, "the stage whose drawer is open wears the brand node on the rail");
+        Assert.True(bar.IsCurrent, "the stage whose drawer is open is the current node on the rail");
 
         // A merged run keeps the slot even while one of its children is the one on screen: the reader came from the run.
         bar.Select(0, 3);
@@ -186,9 +186,10 @@ public sealed class TurnBarDrawerTests
         Assert.Equal(-1, bar.SelectionFirst);
         Assert.Equal(0, bar.SelectionCount);
 
-        // The node goes pale once nothing is running and no drawer is open: every stage keeps a node, only the live one is brand.
+        // The node stops being the current one once nothing is running and no drawer is open: every stage keeps a node,
+        // only the live one breathes.
         card.Finish(TimeSpan.FromSeconds(3), null);
-        Assert.False(bar.IsCurrent, "a finished stage keeps the pale node once its drawer closes");
+        Assert.False(bar.IsCurrent, "a finished stage stops being the current node once its drawer closes");
     }
 
     /// <summary>

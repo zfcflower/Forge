@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.IO.Compression;
 using System.Net;
 
 namespace Forge.Core.Providers;
@@ -150,6 +151,79 @@ internal sealed class ChunkedBuffer : IBufferWriter<byte>
 
     /// <summary>The bytes as request content, with its length known so the request carries a <c>Content-Length</c>.</summary>
     public HttpContent ToContent() => new Content(this);
+
+    /// <summary>Appends bytes, splitting across chunks at <see cref="MaxChunkSize"/> so no chunk reaches the large object heap.</summary>
+    public void Write(ReadOnlySpan<byte> source)
+    {
+        while (!source.IsEmpty)
+        {
+            var span = GetSpan(Math.Min(source.Length, MaxChunkSize));
+            var count = Math.Min(span.Length, source.Length);
+            source[..count].CopyTo(span);
+            Advance(count);
+            source = source[count..];
+        }
+    }
+
+    /// <summary>Compresses the buffered bytes into a new gzip buffer without materializing the body as one array.</summary>
+    public async Task<ChunkedBuffer> GzipAsync(CompressionLevel level, CancellationToken ct)
+    {
+        var output = new ChunkedBuffer();
+        await using (var gzip = new GZipStream(new BufferStream(output), level, leaveOpen: true))
+        {
+            await CopyToAsync(gzip, ct).ConfigureAwait(false);
+        }
+
+        return output;
+    }
+
+    /// <summary>Write-only sink over a buffer, for compression streams that push encoded bytes.</summary>
+    private sealed class BufferStream(ChunkedBuffer target) : Stream
+    {
+        public override bool CanRead => false;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => true;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => target.Write(buffer.AsSpan(offset, count));
+
+        public override void Write(ReadOnlySpan<byte> buffer) => target.Write(buffer);
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            target.Write(buffer.AsSpan(offset, count));
+            return Task.CompletedTask;
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            target.Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+    }
 
     private sealed class Segment : ReadOnlySequenceSegment<byte>
     {

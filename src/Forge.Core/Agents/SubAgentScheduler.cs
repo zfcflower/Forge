@@ -644,18 +644,15 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
                     taken.Add(id);
                     // Drop idle reusable model children whose reuse window already elapsed instead of carrying stale
-                    // histories forward across prompt reloads (mirrors RestoreAsync's window). Keep the compact finished
-                    // id set so control calls continue to answer AlreadyFinished.
+                    // histories forward across prompt reloads (mirrors RestoreAsync's window). Their ids move into the
+                    // finished table with the owning session, so control calls keep answering AlreadyFinished - an
+                    // instance restored from the store and never run again never wrote that entry before.
                     if (!previous.notReusable.Contains(id)
                         && previous.lastFinishedAt.TryGetValue(id, out var expiredAt)
                         && now - expiredAt > options.SubAgentReuseWindow)
                     {
-                        if (previous.finished.TryGetValue(id, out var expiredOwner))
-                        {
-                            finished[id] = expiredOwner;
-                            finished[instance.SessionId] = expiredOwner;
-                        }
-
+                        finished[id] = instance.OwningSession;
+                        finished[instance.SessionId] = instance.OwningSession;
                         continue;
                     }
 
@@ -2235,13 +2232,14 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// <summary>
     /// Drops idle reusable model-owned children whose <see cref="AgentOptions.SubAgentReuseWindow"/> has elapsed so
     /// long-running sessions do not accumulate every past sub-agent history in memory (mirroring
-    /// <see cref="RestoreAsync"/>). Id counters and the compact <see cref="finished"/> set stay untouched so evicted
-    /// ids are never reused and control calls still answer <see cref="SubAgentControlResult.AlreadyFinished"/>.
+    /// <see cref="RestoreAsync"/>). Id counters stay untouched, and the evicted ids move into the compact
+    /// <see cref="finished"/> table with their owning session, so they are never reused and control calls still answer
+    /// <see cref="SubAgentControlResult.AlreadyFinished"/> to their own tree.
     /// Called under <see cref="gate"/>.
     /// </summary>
     private void PruneExpiredModelSubAgentsLocked(DateTimeOffset now)
     {
-        List<string>? expired = null;
+        List<AgentInstance>? expired = null;
         foreach (var (id, instance) in instances)
         {
             if (instance.IsAcquired
@@ -2252,7 +2250,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 continue;
             }
 
-            (expired ??= []).Add(id);
+            (expired ??= []).Add(instance);
         }
 
         if (expired is null)
@@ -2260,11 +2258,13 @@ public sealed class SubAgentScheduler : ISubAgentControl
             return;
         }
 
-        foreach (var id in expired)
+        foreach (var instance in expired)
         {
-            instances.Remove(id);
-            lastFinishedAt.Remove(id);
-            notReusable.Remove(id);
+            finished[instance.Id] = instance.OwningSession;
+            finished[instance.SessionId] = instance.OwningSession;
+            instances.Remove(instance.Id);
+            lastFinishedAt.Remove(instance.Id);
+            notReusable.Remove(instance.Id);
         }
     }
 
@@ -2630,6 +2630,11 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 }
 
                 lastFinishedAt[state.AgentId] = finishedAt;
+                // A restored child has not run in this process, so Detach never wrote its finished entry: seed it here the
+                // way Detach would, so its own tree keeps hearing AlreadyFinished (and everyone else keeps hearing unknown)
+                // before and after the idle instance is evicted again.
+                finished[instance.Id] = instance.OwningSession;
+                finished[instance.SessionId] = instance.OwningSession;
                 BumpCounterLocked(instance.Definition.Name, state.AgentId);
             }
         }
@@ -2829,6 +2834,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
         if (state.FinishedAt is { } finishedAt)
         {
             lastFinishedAt.TryAdd(state.AgentId, finishedAt);
+            // The stored row says this child ended, and nothing in this process wrote that end into the finished table:
+            // seed it the way Detach would, so the model's own tree hears AlreadyFinished for it too.
+            finished[instance.Id] = instance.OwningSession;
+            finished[instance.SessionId] = instance.OwningSession;
         }
 
         if (!state.Reusable)
