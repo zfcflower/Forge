@@ -5397,10 +5397,10 @@ Try again once it is idle.</value>
     <value>The general workspace is not registered yet.</value>
   </data>
   <data name="project.newSession" feature="project" xml:space="preserve">
-    <value>New root session…</value>
+    <value>New session…</value>
   </data>
   <data name="project.newSessionTooltip" feature="project" xml:space="preserve">
-    <value>New root session</value>
+    <value>New session</value>
   </data>
   <data name="project.rename" feature="project" xml:space="preserve">
     <value>Rename</value>
