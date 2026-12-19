@@ -18,6 +18,8 @@ internal interface IComposerModelRow;
 internal sealed class ComposerModelOption : ObservableObject, IComposerModelRow
 {
     private readonly ProviderCatalog? catalog;
+    private readonly string qualifiedName;
+    private string? priceText;
     private bool isPinned;
     private bool isSelected;
 
@@ -34,6 +36,7 @@ internal sealed class ComposerModelOption : ObservableObject, IComposerModelRow
         ProviderId = providerId;
         ProviderName = providerName;
         this.catalog = catalog;
+        qualifiedName = providerName.Length > 0 ? $"{providerName}/{name}" : name;
         isPinned = pinned;
         SelectCommand = selectCommand;
         TogglePinCommand = togglePinCommand;
@@ -51,7 +54,7 @@ internal sealed class ComposerModelOption : ObservableObject, IComposerModelRow
     /// window). Read from the catalogue on each request rather than captured once: the models.dev snapshot lands on the pool
     /// after the rows exist, so a value taken at build time would stay blank until the picker was rebuilt.
     /// </summary>
-    public string PriceText => catalog is null || ProviderName.Length == 0
+    public string PriceText => priceText ??= catalog is null || ProviderName.Length == 0
         ? string.Empty
         : SessionStrings.ComposerModelMeta(catalog.MetadataFor(Name, ProviderId));
 
@@ -60,6 +63,7 @@ internal sealed class ComposerModelOption : ObservableObject, IComposerModelRow
     /// <summary>Re-reads the price line after the catalogue's metadata changed underneath it.</summary>
     public void RefreshPrice()
     {
+        priceText = null;
         OnPropertyChanged(nameof(PriceText));
         OnPropertyChanged(nameof(HasPriceText));
     }
@@ -78,7 +82,7 @@ internal sealed class ComposerModelOption : ObservableObject, IComposerModelRow
     /// The model as it is named outside the picker: <c>provider/model</c>, the shape the session readouts use too. A model no
     /// provider lists any more has no name to qualify it and stays bare.
     /// </summary>
-    public string QualifiedName => ProviderName.Length > 0 ? $"{ProviderName}/{Name}" : Name;
+    public string QualifiedName => qualifiedName;
 
     /// <summary>
     /// What the copy action writes: one line with the two facts a reader (or an agent asked to use this model) hands to the tools
@@ -255,6 +259,12 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
         this.keepUnlistedSelection = keepUnlistedSelection;
         this.refreshStarted = refreshStarted;
         AutomationId = automationId;
+        PanelAutomationId = automationId + "-panel";
+        SearchAutomationId = automationId + "-search";
+        ListAutomationId = automationId + "-list";
+        CopyAutomationId = automationId + "-copy";
+        RefreshAutomationId = automationId + "-refresh";
+        EffortAutomationId = automationId + "-effort";
         // The hidden set lives in the preferences, which are edited on the settings page while a picker stays open: the
         // picker only re-filters, it never rebuilds the rows, so a hidden flag costs one property notification.
         if (appPreferences is not null)
@@ -292,17 +302,17 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
     /// </summary>
     public string AutomationId { get; }
 
-    public string PanelAutomationId => AutomationId + "-panel";
+    public string PanelAutomationId { get; }
 
-    public string SearchAutomationId => AutomationId + "-search";
+    public string SearchAutomationId { get; }
 
-    public string ListAutomationId => AutomationId + "-list";
+    public string ListAutomationId { get; }
 
-    public string CopyAutomationId => AutomationId + "-copy";
+    public string CopyAutomationId { get; }
 
-    public string RefreshAutomationId => AutomationId + "-refresh";
+    public string RefreshAutomationId { get; }
 
-    public string EffortAutomationId => AutomationId + "-effort";
+    public string EffortAutomationId { get; }
 
     public bool HasModel => services.Catalog.IsConfigured;
 
@@ -581,11 +591,27 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
 
     private void RebuildEffortBars()
     {
-        EffortBars.Clear();
-        for (var index = 0; index < effortSteps.Count; index++)
+        var count = effortSteps.Count;
+        while (EffortBars.Count > count)
         {
-            var height = effortSteps.Count == 1 ? 10 : 4 + (6.0 * index / (effortSteps.Count - 1));
-            EffortBars.Add(new ComposerEffortBarViewModel(height, isActive: false));
+            EffortBars.RemoveAt(EffortBars.Count - 1);
+        }
+
+        for (var index = 0; index < count; index++)
+        {
+            var height = count == 1 ? 10 : 4 + (6.0 * index / (count - 1));
+            if (index < EffortBars.Count && EffortBars[index].Height == height)
+            {
+                EffortBars[index].IsActive = false;
+            }
+            else if (index < EffortBars.Count)
+            {
+                EffortBars[index] = new ComposerEffortBarViewModel(height, isActive: false);
+            }
+            else
+            {
+                EffortBars.Add(new ComposerEffortBarViewModel(height, isActive: false));
+            }
         }
     }
 
@@ -737,7 +763,8 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
     /// </summary>
     private void FilterModels()
     {
-        var query = modelSearch.Trim();
+        var querySpan = modelSearch.AsSpan().Trim();
+        var query = querySpan.Length == modelSearch.Length ? modelSearch : querySpan.ToString();
         var searching = query.Length > 0;
 
         visiblePinned.Clear();

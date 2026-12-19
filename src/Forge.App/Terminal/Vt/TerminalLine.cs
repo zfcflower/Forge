@@ -146,7 +146,7 @@ internal sealed class TerminalLine
         cell.Flags = flags;
         cell.Foreground = foreground;
         cell.Background = background;
-        cell.HyperlinkId = hyperlinkId;
+        cell.HyperlinkId = (ushort)hyperlinkId;
         if (combining is not null)
         {
             combining[column] = null;
@@ -163,7 +163,7 @@ internal sealed class TerminalLine
         cell.Flags = flags | CellFlags.WideContinuation;
         cell.Foreground = foreground;
         cell.Background = background;
-        cell.HyperlinkId = hyperlinkId;
+        cell.HyperlinkId = (ushort)hyperlinkId;
         if (combining is not null)
         {
             combining[column] = null;
@@ -228,7 +228,7 @@ internal sealed class TerminalLine
                 cell.Flags = flags;
                 cell.Foreground = foreground;
                 cell.Background = background;
-                cell.HyperlinkId = hyperlinkId;
+                cell.HyperlinkId = (ushort)hyperlinkId;
             }
         }
         else
@@ -242,7 +242,7 @@ internal sealed class TerminalLine
                 cell.Flags = flags;
                 cell.Foreground = foreground;
                 cell.Background = background;
-                cell.HyperlinkId = hyperlinkId;
+                cell.HyperlinkId = (ushort)hyperlinkId;
             }
         }
 

@@ -734,6 +734,12 @@ internal sealed partial class TerminalEmulator
             HandleOsc(oscBuffer.AsSpan(0, oscLength));
         }
 
+        // Release oversized OSC buffers (e.g. a large OSC 52 clipboard write) so a 2 MiB LOH array is never pinned forever.
+        if (oscBuffer.Length > 4096)
+        {
+            oscBuffer = new char[256];
+        }
+
         oscLength = 0;
         oscOverflow = false;
     }

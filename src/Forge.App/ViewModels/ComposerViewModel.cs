@@ -313,6 +313,10 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     private ComposerOrchestrationOption? selectedOrchestration;
 
     private IReadOnlyList<SlashEntry>? skills;
+    private List<SlashEntry>? cachedSlashEntries;
+    private PromptTemplateSet? cachedSlashTemplates;
+    private IReadOnlyList<SlashEntry>? cachedSlashSkills;
+    private int cachedSlashAgentCount = -1;
     private IReadOnlyList<string>? files;
     private Task? filesLoading;
     private int workspaceGeneration;
@@ -707,7 +711,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
 
     // ---------------------------------------------------------------- suggestions
 
-    public ObservableCollection<ComposerSuggestionItem> Suggestions { get; }
+    public RangeObservableCollection<ComposerSuggestionItem> Suggestions { get; }
 
     public bool IsSuggestionOpen
     {
@@ -732,7 +736,20 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             templates = null;
         }
 
-        if (token.Kind == ComposerTokenKind.None || token.Start != dismissed.Start || token.Kind != dismissed.Kind)
+        if (token.Kind == ComposerTokenKind.None)
+        {
+            dismissed = ComposerToken.None;
+            if (Suggestions.Count == 0 && !IsSuggestionOpen)
+            {
+                if (previous.Kind != ComposerTokenKind.None)
+                {
+                    OnPropertyChanged(nameof(SuggestionKind));
+                }
+
+                return;
+            }
+        }
+        else if (token.Start != dismissed.Start || token.Kind != dismissed.Kind)
         {
             dismissed = ComposerToken.None;
         }
@@ -742,7 +759,11 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             return;
         }
 
-        OnPropertyChanged(nameof(SuggestionKind));
+        if (previous.Kind != token.Kind)
+        {
+            OnPropertyChanged(nameof(SuggestionKind));
+        }
+
         var items = new List<ComposerSuggestionItem>();
         switch (token.Kind)
         {
@@ -812,12 +833,14 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
                 break;
         }
 
-        Suggestions.Clear();
-        foreach (var item in items)
+        if (items.Count == 0 && Suggestions.Count == 0)
         {
-            Suggestions.Add(item);
+            Select(-1);
+            IsSuggestionOpen = false;
+            return;
         }
 
+        Suggestions.ReplaceAll(items);
         Select(FirstAvailable(items));
         IsSuggestionOpen = items.Count > 0;
     }
@@ -1088,8 +1111,17 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     /// <summary>Commands first, then skills; a skill sharing a command's name is hidden. Agent kinds are listed among them.</summary>
     private List<SlashEntry> SlashEntries()
     {
-        var commands = ResolveTemplates().Commands;
+        var resolved = ResolveTemplates();
         var agents = AvailableAgents();
+        if (cachedSlashEntries is not null
+            && ReferenceEquals(cachedSlashTemplates, resolved)
+            && ReferenceEquals(cachedSlashSkills, skills)
+            && cachedSlashAgentCount == agents.Count)
+        {
+            return cachedSlashEntries;
+        }
+
+        var commands = resolved.Commands;
         var entries = new List<SlashEntry>(commands.Count + agents.Count + (skills?.Count ?? 0) + 4);
         var names = new HashSet<string>(StringComparer.Ordinal);
 
@@ -1138,6 +1170,10 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             }
         }
 
+        cachedSlashEntries = entries;
+        cachedSlashTemplates = resolved;
+        cachedSlashSkills = skills;
+        cachedSlashAgentCount = agents.Count;
         return entries;
     }
 

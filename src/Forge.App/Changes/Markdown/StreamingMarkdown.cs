@@ -9,11 +9,10 @@ namespace Forge.App.Changes.Markdown;
 /// (<see cref="MdBlockKind.List"/>, indented code, an HTML block) is not committed at that boundary: the prefix then ends on
 /// that block's first line and the next append re-parses it, so a loose list is never rendered as two lists while it streams.
 /// </para>
-/// <para><see cref="Complete"/> re-parses the whole reply once and replaces the incremental result when the two differ
-/// (indented code across a blank line, an HTML comment across one, a fence this line-level scan judged differently, an
-/// over-long paragraph committed in fragments, or a fence the reply ended without closing - finality closes it, so its
-/// half-written diagram gets its one render), so a completed document renders exactly like a single final
-/// <see cref="MarkdownBlockParser.Parse"/> of every line. That equality is the invariant the chat renderer relies on.</para>
+/// <para><see cref="Complete"/> commits the trailing line and ensures the completed AST matches a single final
+/// <see cref="MarkdownBlockParser.Parse"/> of every line (re-parsing the full text whenever a fragment, indented code, HTML
+/// block, or open fence was encountered), so a completed document renders identically while keeping zero dead build buffers
+/// once finalized.</para>
 /// </summary>
 internal sealed class StreamingMarkdown
 {
@@ -24,33 +23,95 @@ internal sealed class StreamingMarkdown
     /// </summary>
     private const int ParagraphFragmentLimit = 4096;
 
-    private readonly StringBuilder source = new();
-    private readonly List<string> lines = [];
-    private readonly StringBuilder line = new();
     private readonly List<MdBlock> stable = [];
-    private readonly List<MdBlock> live = [];
-    private readonly List<string> slice = [];
-    private char fenceChar;
-    private int fenceLength;
-    private int scanned;
-    private int boundary;
-    private int stableLine;
+    private StreamState? streaming;
     private int completeLines;
     private bool hasContent;
     private bool completed;
     private string? text;
 
     /// <summary>Every character appended so far, exactly as it arrived: what the copy button puts on the clipboard.</summary>
-    public string Source => text ??= source.ToString();
+    public string Source => text ??= streaming?.Source.ToString() ?? string.Empty;
+
+    /// <summary>Total character count appended so far without materializing <see cref="Source"/>.</summary>
+    public int SourceLength => text?.Length ?? streaming?.Source.Length ?? 0;
 
     /// <summary>
-    /// The parsed blocks of the lines before <see cref="StableLine"/>. Append-only: an index published here keeps its meaning
+    /// Estimates wrapped line count without materializing <see cref="Source"/> while streaming.
+    /// </summary>
+    public int EstimateLineCount(int charsPerLine)
+    {
+        var width = Math.Max(1, charsPerLine);
+        if (text is { } materialized)
+        {
+            return EstimateSpanLines(materialized.AsSpan(), width);
+        }
+
+        if (streaming is not { } state || state.Source.Length == 0)
+        {
+            return 1;
+        }
+
+        var lines = 1;
+        var column = 0;
+        foreach (var chunk in state.Source.GetChunks())
+        {
+            var span = chunk.Span;
+            for (var i = 0; i < span.Length; i++)
+            {
+                if (span[i] == '\n')
+                {
+                    lines++;
+                    column = 0;
+                }
+                else
+                {
+                    column++;
+                    if (column >= width)
+                    {
+                        lines++;
+                        column = 0;
+                    }
+                }
+            }
+        }
+
+        return lines;
+    }
+
+    private static int EstimateSpanLines(ReadOnlySpan<char> span, int width)
+    {
+        var lines = 1;
+        var column = 0;
+        for (var i = 0; i < span.Length; i++)
+        {
+            if (span[i] == '\n')
+            {
+                lines++;
+                column = 0;
+            }
+            else
+            {
+                column++;
+                if (column >= width)
+                {
+                    lines++;
+                    column = 0;
+                }
+            }
+        }
+
+        return lines;
+    }
+
+    /// <summary>
+    /// The parsed blocks of the lines before the live boundary. Append-only: an index published here keeps its meaning
     /// and its rendered control for the rest of the reply.
     /// </summary>
     public IReadOnlyList<MdBlock> Stable => stable;
 
     /// <summary>The parsed blocks of everything after the last committed boundary, including the line still being written.</summary>
-    public IReadOnlyList<MdBlock> Live => live;
+    public IReadOnlyList<MdBlock> Live => streaming?.Live ?? (IReadOnlyList<MdBlock>)[];
 
     /// <summary>Nothing has been appended yet.</summary>
     public bool IsEmpty => !hasContent;
@@ -68,11 +129,6 @@ internal sealed class StreamingMarkdown
     public int Revision { get; private set; }
 
     /// <summary>Whether two blocks from this source are the same block, so a renderer may keep the control it already built.</summary>
-    /// <remarks>
-    /// The content of a block is a pure function of its kind and its source lines, so equal ranges and kind mean equal content -
-    /// except fence closure, which a final parse can change without moving a line (a trailing open fence is closed at
-    /// finality), so it is compared too.
-    /// </remarks>
     internal static bool SameBlock(MdBlock left, MdBlock right) =>
         left.Kind == right.Kind && left.StartLine == right.StartLine && left.EndLine == right.EndLine &&
         left.FenceClosed == right.FenceClosed;
@@ -88,32 +144,32 @@ internal sealed class StreamingMarkdown
 
         hasContent = true;
         text = null;
-        source.Append(chunk);
+        var state = streaming ??= new StreamState();
+        state.Source.Append(chunk);
         var rest = chunk.AsSpan();
         while (true)
         {
             var end = rest.IndexOf('\n');
-            AppendLineText(end < 0 ? rest : rest[..end]);
+            AppendLineText(state.Line, end < 0 ? rest : rest[..end]);
             if (end < 0)
             {
                 break;
             }
 
-            lines.Add(line.ToString());
-            completeLines = lines.Count;
-            line.Clear();
+            state.Lines.Add(state.Line.ToString());
+            completeLines = state.Lines.Count;
+            state.Line.Clear();
             rest = rest[(end + 1)..];
         }
 
-        Scan();
-        Commit();
-        ParseLive();
+        Scan(state);
+        Commit(state);
+        ParseLive(state);
     }
 
     /// <summary>
-    /// Closes the reply: the unfinished line becomes a line, and the whole text is parsed once - as a final document, so a
-    /// fence the reply ended without closing is finalized as closed - to correct anything the incremental split got wrong.
-    /// Idempotent.
+    /// Closes the reply: the unfinished line becomes a line, and the final AST is produced with <c>final: true</c> (closing any
+    /// trailing open fence). Releases all incremental build buffers. Idempotent.
     /// </summary>
     public void Complete()
     {
@@ -123,43 +179,57 @@ internal sealed class StreamingMarkdown
         }
 
         completed = true;
-        if (line.Length > 0)
+        var state = streaming;
+        if (state is null)
         {
-            lines.Add(line.ToString());
-            completeLines = lines.Count;
-            line.Clear();
-            Scan();
+            text ??= string.Empty;
+            return;
         }
 
-        var whole = MarkdownBlockParser.Parse(lines, final: true);
-        if (line.Length > 0)
+        if (state.Line.Length > 0)
         {
-            ParseLive();
-        }
-        if (!SameSequence(whole))
-        {
-            stable.Clear();
-            stable.AddRange(whole);
-            live.Clear();
-            stableLine = lines.Count;
-            Revision++;
+            state.Lines.Add(state.Line.ToString());
+            completeLines = state.Lines.Count;
+            state.Line.Clear();
+            Scan(state);
         }
 
-        // Release incremental build buffers now that the reply is immutable: Source reads the materialized string, and
-        // Stable/Live already hold the final AST.
-        text ??= source.ToString();
-        source.Clear();
-        source.Capacity = 0;
-        line.Clear();
-        line.Capacity = 0;
-        lines.Clear();
-        lines.TrimExcess();
-        slice.Clear();
-        slice.TrimExcess();
+        if (state.NeedsFinalReparse || state.FenceLength > 0)
+        {
+            var whole = MarkdownBlockParser.Parse(state.Lines, final: true);
+            if (!SameSequence(state.Live, whole))
+            {
+                stable.Clear();
+                stable.AddRange(whole);
+                Revision++;
+            }
+            else
+            {
+                stable.AddRange(state.Live);
+            }
+        }
+        else if (state.StableLine < state.Lines.Count)
+        {
+            state.Slice.Clear();
+            for (var index = state.StableLine; index < state.Lines.Count; index++)
+            {
+                state.Slice.Add(state.Lines[index]);
+            }
+
+            MarkdownBlockParser.ParseInto(state.Slice, stable, state.StableLine + 1, top: state.StableLine == 0, final: true);
+        }
+        else if (state.Live.Count > 0)
+        {
+            stable.AddRange(state.Live);
+        }
+
+        // Release all incremental build buffers now that the reply is immutable.
+        text ??= state.Source.ToString();
+        streaming = null;
     }
 
     /// <summary>Adds one stretch of a line (no newline in it) to the line being written, dropping carriage returns.</summary>
-    private void AppendLineText(ReadOnlySpan<char> part)
+    private static void AppendLineText(StringBuilder line, ReadOnlySpan<char> part)
     {
         while (true)
         {
@@ -176,16 +246,17 @@ internal sealed class StreamingMarkdown
     }
 
     /// <summary>Scans the lines that ended since the last call for fences and for the latest block boundary.</summary>
-    private void Scan()
+    private static void Scan(StreamState state)
     {
-        for (; scanned < lines.Count; scanned++)
+        var lines = state.Lines;
+        for (; state.Scanned < lines.Count; state.Scanned++)
         {
-            var current = lines[scanned];
-            if (fenceLength > 0)
+            var current = lines[state.Scanned];
+            if (state.FenceLength > 0)
             {
-                if (ClosesFence(current))
+                if (ClosesFence(state, current))
                 {
-                    fenceLength = 0;
+                    state.FenceLength = 0;
                 }
 
                 continue;
@@ -193,29 +264,34 @@ internal sealed class StreamingMarkdown
 
             if (TryOpenFence(current, out var ch, out var length))
             {
-                fenceChar = ch;
-                fenceLength = length;
+                state.FenceChar = ch;
+                state.FenceLength = length;
                 continue;
+            }
+
+            if (state.Scanned == 0 && current.AsSpan().TrimEnd().SequenceEqual("---"))
+            {
+                state.NeedsFinalReparse = true;
             }
 
             if (IsBlank(current))
             {
-                boundary = scanned + 1;
+                state.Boundary = state.Scanned + 1;
             }
         }
     }
 
     /// <summary>Moves the block boundary into the committed prefix, keeping a block that can still grow in the live region.</summary>
-    private void Commit()
+    private void Commit(StreamState state)
     {
-        if (boundary <= stableLine)
+        if (state.Boundary <= state.StableLine)
         {
             return;
         }
 
-        var parsed = ParseRange(stableLine, boundary);
+        var parsed = ParseRange(state, state.StableLine, state.Boundary);
         var count = parsed.Count;
-        if (count > 0 && Extends(parsed[^1], boundary))
+        if (count > 0 && Extends(state, parsed[^1], state.Boundary))
         {
             // The block can still absorb what follows, so it stays live until one line decides it.
             count--;
@@ -223,53 +299,61 @@ internal sealed class StreamingMarkdown
 
         for (var index = 0; index < count; index++)
         {
-            stable.Add(parsed[index]);
+            var block = parsed[index];
+            if (block.Kind == MdBlockKind.Html ||
+                (block.Kind == MdBlockKind.Code && Indent(state.Lines[block.StartLine - 1]) >= 4))
+            {
+                state.NeedsFinalReparse = true;
+            }
+
+            stable.Add(block);
         }
 
         if (count == parsed.Count)
         {
-            // Everything up to the boundary is committed; whatever is left of it was blank.
-            stableLine = boundary;
+            state.StableLine = state.Boundary;
         }
         else if (count > 0)
         {
-            stableLine = parsed[count - 1].EndLine;
+            state.StableLine = parsed[count - 1].EndLine;
         }
     }
 
     /// <summary>Re-parses the live region, committing it in fragments while it is one over-long paragraph.</summary>
-    private void ParseLive()
+    private void ParseLive(StreamState state)
     {
         while (true)
         {
-            ParseLiveOnce();
-            if (!CommitFragment())
+            ParseLiveOnce(state);
+            if (!CommitFragment(state))
             {
                 return;
             }
         }
     }
 
-    private void ParseLiveOnce()
+    private static void ParseLiveOnce(StreamState state)
     {
-        live.Clear();
-        slice.Clear();
-        for (var index = stableLine; index < lines.Count; index++)
+        state.Live.Clear();
+        state.Slice.Clear();
+        var lines = state.Lines;
+        for (var index = state.StableLine; index < lines.Count; index++)
         {
-            slice.Add(lines[index]);
+            state.Slice.Add(lines[index]);
         }
 
         // A high surrogate at the very end is half a character whose other half is still in the next chunk: leave it out until
         // it is whole, so the live tail never renders a broken glyph.
+        var line = state.Line;
         var pending = line.Length > 0 && char.IsHighSurrogate(line[^1]) ? line.Length - 1 : line.Length;
         if (pending > 0)
         {
-            slice.Add(line.ToString(0, pending));
+            state.Slice.Add(line.ToString(0, pending));
         }
 
-        if (slice.Count > 0)
+        if (state.Slice.Count > 0)
         {
-            live.AddRange(MarkdownBlockParser.Parse(slice, stableLine + 1, top: stableLine == 0));
+            MarkdownBlockParser.ParseInto(state.Slice, state.Live, state.StableLine + 1, top: state.StableLine == 0);
         }
     }
 
@@ -277,42 +361,44 @@ internal sealed class StreamingMarkdown
     /// Commits the complete lines of an over-long single-paragraph live region as paragraph blocks, leaving only the line still
     /// being written live. Returns whether it committed anything, in which case the live region must be parsed again.
     /// </summary>
-    private bool CommitFragment()
+    private bool CommitFragment(StreamState state)
     {
-        if (live.Count != 1 || live[0].Kind != MdBlockKind.Paragraph ||
-            MarkdownBlockParser.PlainTextLength(live[0].Inlines) <= ParagraphFragmentLimit ||
-            lines.Count <= stableLine)
+        if (state.Live.Count != 1 || state.Live[0].Kind != MdBlockKind.Paragraph ||
+            MarkdownBlockParser.PlainTextLength(state.Live[0].Inlines) <= ParagraphFragmentLimit ||
+            state.Lines.Count <= state.StableLine)
         {
             return false;
         }
 
-        var parsed = ParseRange(stableLine, lines.Count);
-        foreach (var block in parsed)
+        var parsed = ParseRange(state, state.StableLine, state.Lines.Count);
+        for (var i = 0; i < parsed.Count; i++)
         {
-            if (block.Kind != MdBlockKind.Paragraph)
+            if (parsed[i].Kind != MdBlockKind.Paragraph)
             {
                 return false;
             }
         }
 
         stable.AddRange(parsed);
-        stableLine = lines.Count;
+        state.StableLine = state.Lines.Count;
+        state.NeedsFinalReparse = true;
         return true;
     }
 
     /// <summary>Parses <paramref name="from" /> up to but excluding <paramref name="to" />, numbered like the whole document.</summary>
-    private List<MdBlock> ParseRange(int from, int to)
+    private static List<MdBlock> ParseRange(StreamState state, int from, int to)
     {
-        slice.Clear();
+        state.Slice.Clear();
+        var lines = state.Lines;
         for (var index = from; index < to; index++)
         {
-            slice.Add(lines[index]);
+            state.Slice.Add(lines[index]);
         }
 
-        return slice.Count == 0 ? [] : MarkdownBlockParser.Parse(slice, from + 1, top: from == 0);
+        return state.Slice.Count == 0 ? [] : MarkdownBlockParser.Parse(state.Slice, from + 1, top: from == 0);
     }
 
-    private bool SameSequence(List<MdBlock> whole)
+    private bool SameSequence(List<MdBlock> live, List<MdBlock> whole)
     {
         if (stable.Count + live.Count != whole.Count)
         {
@@ -343,16 +429,15 @@ internal sealed class StreamingMarkdown
     /// line is a list item, indented code while it is indented, and an HTML comment until it is closed. A line that is still
     /// being written only counts when it could still become a continuation, so a half-written marker does not close a list early.
     /// </summary>
-    private bool Extends(MdBlock block, int from)
+    private static bool Extends(StreamState state, MdBlock block, int from)
     {
         if (block.Kind == MdBlockKind.Html)
         {
-            // Same test as the parser's: an indented comment is a comment too, and only an unterminated one runs past a blank line.
             return block.Text.AsSpan().TrimStart().StartsWith("<!--", StringComparison.Ordinal) &&
                 !block.Text.Contains("-->", StringComparison.Ordinal);
         }
 
-        // A fenced code block (and YAML front matter) is closed as soon as it parsed; only indented code can absorb more lines.
+        var lines = state.Lines;
         if (block.Kind is not (MdBlockKind.List or MdBlockKind.Code) ||
             (block.Kind == MdBlockKind.Code && Indent(lines[block.StartLine - 1]) < 4))
         {
@@ -367,13 +452,12 @@ internal sealed class StreamingMarkdown
             }
         }
 
-        // Nothing follows it yet, so it may still continue: keep it live until one line decides that.
-        if (line.Length == 0)
+        if (state.Line.Length == 0)
         {
             return true;
         }
 
-        var pending = line.ToString();
+        var pending = state.Line.ToString();
         return IsBlank(pending) || Extends(block, pending, growing: true);
     }
 
@@ -403,10 +487,10 @@ internal sealed class StreamingMarkdown
             return false;
         }
 
-        return growing || MarkdownBlockParser.StartsListItem(next.ToString(), block.Ordered);
+        return growing || MarkdownBlockParser.StartsListItem(next, block.Ordered);
     }
 
-    private bool ClosesFence(string current)
+    private static bool ClosesFence(StreamState state, string current)
     {
         if (Indent(current) > 3)
         {
@@ -414,14 +498,14 @@ internal sealed class StreamingMarkdown
         }
 
         var span = current.AsSpan().Trim();
-        if (span.Length < fenceLength)
+        if (span.Length < state.FenceLength)
         {
             return false;
         }
 
         foreach (var c in span)
         {
-            if (c != fenceChar)
+            if (c != state.FenceChar)
             {
                 return false;
             }
@@ -483,5 +567,20 @@ internal sealed class StreamingMarkdown
         }
 
         return true;
+    }
+
+    private sealed class StreamState
+    {
+        public readonly StringBuilder Source = new();
+        public readonly List<string> Lines = [];
+        public readonly StringBuilder Line = new();
+        public readonly List<MdBlock> Live = [];
+        public readonly List<string> Slice = [];
+        public char FenceChar;
+        public int FenceLength;
+        public int Scanned;
+        public int Boundary;
+        public int StableLine;
+        public bool NeedsFinalReparse;
     }
 }

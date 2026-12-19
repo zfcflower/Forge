@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
+using System.Text;
 using Forge.App.Logging;
 using ZLogger;
 
@@ -106,7 +107,25 @@ internal sealed class Loc : INotifyPropertyChanged
     {
         // One snapshot: the table comes from the same language as the number format, whatever a concurrent switch does.
         var info = Volatile.Read(ref language);
-        return string.Format(info.NumberFormat, info.Texts[id], args);
+        return string.Format(info.NumberFormat, info.GetFormat(id), args);
+    }
+
+    internal string Format<T0>(int id, T0 arg0)
+    {
+        var info = Volatile.Read(ref language);
+        return string.Format(info.NumberFormat, info.GetFormat(id), arg0);
+    }
+
+    internal string Format<T0, T1>(int id, T0 arg0, T1 arg1)
+    {
+        var info = Volatile.Read(ref language);
+        return string.Format(info.NumberFormat, info.GetFormat(id), arg0, arg1);
+    }
+
+    internal string Format<T0, T1, T2>(int id, T0 arg0, T1 arg1, T2 arg2)
+    {
+        var info = Volatile.Read(ref language);
+        return string.Format(info.NumberFormat, info.GetFormat(id), arg0, arg1, arg2);
     }
 
     /// <summary>
@@ -114,16 +133,34 @@ internal sealed class Loc : INotifyPropertyChanged
     /// translate reads its <c>other</c> slot, which the generator already filled with that language's text — so the choice
     /// is made here once and costs one switch and one index.
     /// </summary>
+    internal string Plural(int groupId, long count)
+    {
+        var info = Volatile.Read(ref language);
+        var format = PluralFormat(info, groupId, count);
+        var number = count.ToString("N0", info.NumberFormat);  // TextFormat.Number, from the same snapshot
+        return string.Format(info.NumberFormat, format, number);
+    }
+
+    internal string Plural<T0>(int groupId, long count, T0 arg0)
+    {
+        var info = Volatile.Read(ref language);
+        var format = PluralFormat(info, groupId, count);
+        var number = count.ToString("N0", info.NumberFormat);
+        return string.Format(info.NumberFormat, format, number, arg0);
+    }
+
+    internal string Plural<T0, T1>(int groupId, long count, T0 arg0, T1 arg1)
+    {
+        var info = Volatile.Read(ref language);
+        var format = PluralFormat(info, groupId, count);
+        var number = count.ToString("N0", info.NumberFormat);
+        return string.Format(info.NumberFormat, format, number, arg0, arg1);
+    }
+
     internal string Plural(int groupId, long count, params ReadOnlySpan<object?> args)
     {
         var info = Volatile.Read(ref language);
-        var snapshot = info.Texts;
-
-        // The generator writes six slots per group; this is the only place that assumes it, so it says so once.
-        global::System.Diagnostics.Debug.Assert(
-            snapshot.Length == LocTable.Keys.Length + (LocTable.PluralGroupCount * SlotsPerGroup));
-
-        var format = snapshot[Slot(groupId, PluralRules.Select(info.PluralRule, count))];
+        var format = PluralFormat(info, groupId, count);
 
         // Always formatted: `{0}` is the count, and a group with no other placeholder still has to substitute it. The
         // fixed-arity overloads cover every shipped group without an argument array.
@@ -135,6 +172,15 @@ internal sealed class Loc : INotifyPropertyChanged
             2 => string.Format(info.NumberFormat, format, number, args[0], args[1]),
             _ => string.Format(info.NumberFormat, format, [number, .. args]),
         };
+    }
+
+    private static CompositeFormat PluralFormat(LanguageInfo info, int groupId, long count)
+    {
+        // The generator writes six slots per group; this is the only place that assumes it, so it says so once.
+        global::System.Diagnostics.Debug.Assert(
+            info.Texts.Length == LocTable.Keys.Length + (LocTable.PluralGroupCount * SlotsPerGroup));
+
+        return info.GetFormat(Slot(groupId, PluralRules.Select(info.PluralRule, count)));
     }
 
     /// <summary>The text id of a key that arrived as data; a key this build does not know answers false.</summary>

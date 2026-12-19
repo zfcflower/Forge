@@ -1,7 +1,6 @@
 using Forge.App.Localization;
 using Forge.Editor.Lsp;
 using Forge.IO;
-using ZLinq;
 
 namespace Forge.App.Services;
 
@@ -126,18 +125,30 @@ internal static class PaletteSources
             return [];
         }
 
-        var ranked = sessions
-            .AsValueEnumerable()
-            .Where(static session => !session.IsSubAgent)
-            .Select(session => (Session: session, Rank: PaletteQuery.ScorePair(session.Title, session.MatchText, query)))
-            .Where(pair => pair.Rank >= 0)
-            .OrderBy(pair => pair.Rank)
-            .ThenByDescending(pair => pair.Session.LastActiveAt)
-            .Take(limit)
-            .ToList();
+        var heap = new ComposerSuggestions.TopK<(PaletteSessionSnapshot Session, int Rank)>(limit, CompareSession);
+        for (var i = 0; i < sessions.Count; i++)
+        {
+            var session = sessions[i];
+            if (session.IsSubAgent)
+            {
+                continue;
+            }
 
-        var items = new PaletteItem[ranked.Count];
-        for (var index = 0; index < ranked.Count; index++)
+            var rank = PaletteQuery.ScorePair(session.Title, session.MatchText, query);
+            if (rank >= 0)
+            {
+                heap.Offer((session, rank));
+            }
+        }
+
+        if (heap.Count == 0)
+        {
+            return [];
+        }
+
+        var ranked = heap.ToSortedArray();
+        var items = new PaletteItem[ranked.Length];
+        for (var index = 0; index < ranked.Length; index++)
         {
             var session = ranked[index].Session;
             items[index] = new PaletteItem
@@ -154,6 +165,12 @@ internal static class PaletteSources
         return items;
     }
 
+    private static int CompareSession((PaletteSessionSnapshot Session, int Rank) a, (PaletteSessionSnapshot Session, int Rank) b)
+    {
+        var cmp = a.Rank.CompareTo(b.Rank);
+        return cmp != 0 ? cmp : b.Session.LastActiveAt.CompareTo(a.Session.LastActiveAt);
+    }
+
     /// <summary>Commands, best title match first, with the category as the secondary text.</summary>
     public static IReadOnlyList<PaletteItem> Commands(IReadOnlyList<PaletteCommand> commands, string query, int limit)
     {
@@ -163,17 +180,25 @@ internal static class PaletteSources
             return [];
         }
 
-        var ranked = commands
-            .AsValueEnumerable()
-            .Select(command => (Command: command, Rank: PaletteQuery.ScorePair(command.Title, command.Category, query)))
-            .Where(pair => pair.Rank >= 0)
-            .OrderBy(pair => pair.Rank)
-            .ThenBy(pair => pair.Command.Title, StringComparer.OrdinalIgnoreCase)
-            .Take(limit)
-            .ToList();
+        var heap = new ComposerSuggestions.TopK<(PaletteCommand Command, int Rank)>(limit, CompareCommand);
+        for (var i = 0; i < commands.Count; i++)
+        {
+            var command = commands[i];
+            var rank = PaletteQuery.ScorePair(command.Title, command.Category, query);
+            if (rank >= 0)
+            {
+                heap.Offer((command, rank));
+            }
+        }
 
-        var items = new PaletteItem[ranked.Count];
-        for (var index = 0; index < ranked.Count; index++)
+        if (heap.Count == 0)
+        {
+            return [];
+        }
+
+        var ranked = heap.ToSortedArray();
+        var items = new PaletteItem[ranked.Length];
+        for (var index = 0; index < ranked.Length; index++)
         {
             var command = ranked[index].Command;
             items[index] = new PaletteItem
@@ -191,26 +216,41 @@ internal static class PaletteSources
         return items;
     }
 
+    private static int CompareCommand((PaletteCommand Command, int Rank) a, (PaletteCommand Command, int Rank) b)
+    {
+        var cmp = a.Rank.CompareTo(b.Rank);
+        return cmp != 0 ? cmp : string.Compare(a.Command.Title, b.Command.Title, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Symbols of the active document, best name match first; the container is the secondary text.</summary>
     public static IReadOnlyList<PaletteItem> Symbols(PaletteSymbolSnapshot snapshot, string query, int limit)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        if (limit <= 0 || snapshot.Symbols.Count == 0)
+        var symbols = snapshot.Symbols;
+        if (limit <= 0 || symbols.Count == 0)
         {
             return [];
         }
 
-        var ranked = snapshot.Symbols
-            .AsValueEnumerable()
-            .Select(symbol => (Symbol: symbol, Rank: PaletteQuery.ScorePair(symbol.Name, symbol.Container, query)))
-            .Where(pair => pair.Rank >= 0)
-            .OrderBy(pair => pair.Rank)
-            .ThenBy(pair => pair.Symbol.Line)
-            .Take(limit)
-            .ToList();
+        var heap = new ComposerSuggestions.TopK<(PaletteSymbol Symbol, int Rank)>(limit, CompareSymbol);
+        for (var i = 0; i < symbols.Count; i++)
+        {
+            var symbol = symbols[i];
+            var rank = PaletteQuery.ScorePair(symbol.Name, symbol.Container, query);
+            if (rank >= 0)
+            {
+                heap.Offer((symbol, rank));
+            }
+        }
 
-        var items = new PaletteItem[ranked.Count];
-        for (var index = 0; index < ranked.Count; index++)
+        if (heap.Count == 0)
+        {
+            return [];
+        }
+
+        var ranked = heap.ToSortedArray();
+        var items = new PaletteItem[ranked.Length];
+        for (var index = 0; index < ranked.Length; index++)
         {
             var symbol = ranked[index].Symbol;
             items[index] = new PaletteItem
@@ -227,6 +267,12 @@ internal static class PaletteSources
         }
 
         return items;
+    }
+
+    private static int CompareSymbol((PaletteSymbol Symbol, int Rank) a, (PaletteSymbol Symbol, int Rank) b)
+    {
+        var cmp = a.Rank.CompareTo(b.Rank);
+        return cmp != 0 ? cmp : a.Symbol.Line.CompareTo(b.Symbol.Line);
     }
 
     /// <summary>

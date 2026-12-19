@@ -23,8 +23,9 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
     private readonly AppPreferences preferences;
     private readonly PalettePreview preview = new();
     private readonly List<PaletteSourceOption> sources = [];
+    private readonly RangeObservableCollection<PaletteItem> itemsCollection = [];
+    private readonly ReadOnlyObservableCollection<PaletteItem> itemsView;
     private IReadOnlyList<PaletteItem> rows = [];
-    private ReadOnlyObservableCollection<PaletteItem> itemsView;
 
     private IReadOnlyList<string> files = [];
     private IReadOnlyList<PaletteSessionSnapshot> sessions = [];
@@ -58,7 +59,7 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
     {
         this.host = host ?? throw new ArgumentNullException(nameof(host));
         this.preferences = preferences ?? throw new ArgumentNullException(nameof(preferences));
-        itemsView = new ReadOnlyObservableCollection<PaletteItem>(new ObservableCollection<PaletteItem>());
+        itemsView = new ReadOnlyObservableCollection<PaletteItem>(itemsCollection);
 
         CloseCommand = new RelayCommand(Close);
         sources.Add(new PaletteSourceOption(PaletteSource.Files, PaletteStrings.Keys.PaletteSourceFiles, KeymapActionIds.OpenFilePalette));

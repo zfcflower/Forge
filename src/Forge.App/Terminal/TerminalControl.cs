@@ -8,6 +8,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Forge.App.Appearance;
@@ -56,8 +57,13 @@ internal sealed partial class TerminalControl : Control
 
     private readonly Dictionary<uint, IBrush> brushes = [];
     private readonly DispatcherTimer resizeTimer;
+    private readonly StringBuilder runText = new(128);
+    private readonly Stack<LinePaint> paintPool = new();
 
-    private LinePaint?[] linePaints = [];
+    private Dictionary<TerminalLine, LinePaint> prevFramePaints = new(ReferenceEqualityComparer.Instance);
+    private Dictionary<TerminalLine, LinePaint> currFramePaints = new(ReferenceEqualityComparer.Instance);
+    private IPen? unfocusedCursorPen;
+    private double fontSize = AppPreferences.DefaultCodeFontSize;
     private Typeface regular = Typeface.Default;
     private Typeface bold = new(Typeface.Default.FontFamily, FontStyle.Normal, FontWeight.Bold);
     private Typeface italic = new(Typeface.Default.FontFamily, FontStyle.Italic, FontWeight.Normal);
@@ -165,6 +171,9 @@ internal sealed partial class TerminalControl : Control
         UnsubscribePreferences();
         UnsubscribeSource();
         Source?.AttachClipboard(null);
+        ClearLinePaints();
+        brushes.Clear();
+        unfocusedCursorPen = null;
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -354,6 +363,7 @@ internal sealed partial class TerminalControl : Control
         var preferences = Source?.Preferences;
         var family = FontFamilyChain.Parse(FontFamilyOf(preferences));
         var size = FontSizeOf(preferences);
+        fontSize = size;
         regular = new Typeface(family, FontStyle.Normal, FontWeight.Normal);
         bold = new Typeface(family, FontStyle.Normal, FontWeight.Bold);
         italic = new Typeface(family, FontStyle.Italic, FontWeight.Normal);
@@ -394,6 +404,7 @@ internal sealed partial class TerminalControl : Control
         themeForeground = foreground;
         themeBackground = background;
         brushes.Clear();
+        unfocusedCursorPen = new ImmutablePen(new ImmutableSolidColorBrush(foreground), 1);
         ClearLinePaints();
         Source?.SetDefaultColors(
             TerminalColor.Rgb(foreground.R, foreground.G, foreground.B),
@@ -473,7 +484,7 @@ internal sealed partial class TerminalControl : Control
             var topLine = emulator.ScrollbackCount - offset;
             var reverse = (emulator.Modes & TerminalModes.ReverseVideo) != 0;
 
-            EnsureLinePaints(rows);
+            currFramePaints.Clear();
             EnsureMatchIndex(viewModel);
             var dropped = emulator.ScrollbackDropped;
             for (var row = 0; row < rows; row++)
@@ -487,6 +498,18 @@ internal sealed partial class TerminalControl : Control
                 DrawSearchHighlights(context, index, row, columns, dropped);
                 DrawLine(context, emulator.GetLine(index), row, index, columns, colors, reverse);
             }
+
+            foreach (var leftover in prevFramePaints.Values)
+            {
+                if (paintPool.Count < rows + 16)
+                {
+                    leftover.Reset();
+                    paintPool.Push(leftover);
+                }
+            }
+
+            prevFramePaints.Clear();
+            (prevFramePaints, currFramePaints) = (currFramePaints, prevFramePaints);
 
             var cursor = emulator.Cursor;
             if (cursor.Visible && offset == 0 && cursor.Row < rows && cursor.Column < columns)
@@ -533,16 +556,19 @@ internal sealed partial class TerminalControl : Control
 
         DrawSelection(context, absolute, row, columns);
 
-        var paint = linePaints[row];
-        if (paint is null || !ReferenceEquals(paint.Line, line) || paint.Version != line.Version || paint.Reverse != reverse)
+        if (prevFramePaints.Remove(line, out var paint) && paint.Version == line.Version && paint.Reverse == reverse)
         {
-            paint = BuildLinePaint(line, palette, reverse);
-            linePaints[row] = paint;
+            currFramePaints[line] = paint;
+        }
+        else
+        {
+            paint = BuildLinePaint(line, palette, reverse, paint);
+            currFramePaints[line] = paint;
         }
 
         for (var i = 0; i < paint.Runs.Count; i++)
         {
-            LineRun run = paint.Runs[i];
+            var run = paint.Runs[i];
             context.DrawText(run.Text, new Point(run.StartColumn * cellWidth, y));
         }
     }
@@ -641,9 +667,10 @@ internal sealed partial class TerminalControl : Control
         if (!IsFocused)
         {
             // An unfocused terminal shows a hollow block, the convention every terminal emulator uses.
+            var pen = unfocusedCursorPen ??= new ImmutablePen(new ImmutableSolidColorBrush(themeForeground), 1);
             context.DrawRectangle(
                 null,
-                new Pen(BrushFor(themeForeground), 1),
+                pen,
                 new Rect(x + 0.5, y + 0.5, Math.Max(1, cellWidth - 1), Math.Max(1, cellHeight - 1)));
             return;
         }
@@ -669,13 +696,16 @@ internal sealed partial class TerminalControl : Control
     /// font may draw it at a width that is not an exact multiple of the cell width: a merged run would then drift within
     /// the run, while a standalone run is placed at <c>StartColumn * cellWidth</c> and stays on its grid.
     /// </summary>
-    private LinePaint BuildLinePaint(TerminalLine line, TerminalPalette palette, bool reverse)
+    private LinePaint BuildLinePaint(TerminalLine line, TerminalPalette palette, bool reverse, LinePaint? reuse)
     {
-        var paint = new LinePaint(line, line.Version, reverse, new List<LineRun>(8));
-        var text = new StringBuilder();
+        var paint = reuse ?? (paintPool.TryPop(out var pooled) ? pooled : new LinePaint());
+        paint.Prepare(line.Version, reverse);
+        var text = runText;
+        text.Clear();
         var startColumn = -1;
         var runColor = themeForeground;
         var runFlags = CellFlags.None;
+        Span<char> utf16 = stackalloc char[2];
 
         void Flush()
         {
@@ -721,7 +751,8 @@ internal sealed partial class TerminalControl : Control
                 startColumn = column;
                 runColor = color;
                 runFlags = flags;
-                text.Append(char.ConvertFromUtf32(cell.Rune));
+                var len = new Rune(cell.Rune).EncodeToUtf16(utf16);
+                text.Append(utf16[..len]);
                 if (combining is not null)
                 {
                     text.Append(combining);
@@ -750,6 +781,15 @@ internal sealed partial class TerminalControl : Control
         return paint;
     }
 
+    [ThreadStatic]
+    private static TextDecorationCollection? underlineDecorations;
+
+    [ThreadStatic]
+    private static TextDecorationCollection? strikeDecorations;
+
+    [ThreadStatic]
+    private static TextDecorationCollection? bothDecorations;
+
     private FormattedText CreateText(string value, Color color, CellFlags flags)
     {
         var typeface = flags switch
@@ -762,33 +802,23 @@ internal sealed partial class TerminalControl : Control
         var brush = (flags & CellFlags.Dim) != 0
             ? BrushFor(Color.FromArgb(170, color.R, color.G, color.B))
             : BrushFor(color);
-        var size = FontSizeOf(Source?.Preferences);
         var text = new FormattedText(
             value,
             CultureInfo.InvariantCulture,
             FlowDirection.LeftToRight,
             typeface,
-            size,
+            fontSize,
             brush);
         var underline = (flags & (CellFlags.Underline | CellFlags.DoubleUnderline)) != 0;
         var strike = (flags & CellFlags.Strikethrough) != 0;
         if (underline || strike)
         {
-            // Built per cell rather than cached in a static: Avalonia's TextDecoration/TextDecorations.Underline are
-            // AvaloniaObjects with thread affinity fixed at first read, and this control can be touched from a
-            // host's background thread before any UI thread exists - which then poisons the process-wide underline for
-            // AvaloniaEdit's links. Same reasoning as MarkdownRenderer's decorations.
-            TextDecorationCollection decorations = [];
-            if (underline)
-            {
-                decorations.Add(new TextDecoration { Location = TextDecorationLocation.Underline });
-            }
-
-            if (strike)
-            {
-                decorations.Add(new TextDecoration { Location = TextDecorationLocation.Strikethrough });
-            }
-
+            // Thread-local cache keeps AvaloniaObject thread affinity intact without allocating per cell.
+            var decorations = underline && strike
+                ? bothDecorations ??= [new TextDecoration { Location = TextDecorationLocation.Underline }, new TextDecoration { Location = TextDecorationLocation.Strikethrough }]
+                : underline
+                    ? underlineDecorations ??= [new TextDecoration { Location = TextDecorationLocation.Underline }]
+                    : strikeDecorations ??= [new TextDecoration { Location = TextDecorationLocation.Strikethrough }];
             text.SetTextDecorations(decorations);
         }
 
@@ -818,32 +848,23 @@ internal sealed partial class TerminalControl : Control
         var key = ((uint)color.A << 24) | ((uint)color.R << 16) | ((uint)color.G << 8) | color.B;
         if (!brushes.TryGetValue(key, out var brush))
         {
-            if (brushes.Count > 512)
+            if (brushes.Count > 2048)
             {
                 brushes.Clear();
             }
 
-            brush = new SolidColorBrush(color).ToImmutable();
+            brush = new ImmutableSolidColorBrush(color);
             brushes[key] = brush;
         }
 
         return brush;
     }
 
-    private void EnsureLinePaints(int rows)
-    {
-        if (linePaints.Length != rows)
-        {
-            linePaints = new LinePaint?[rows];
-        }
-    }
-
     private void ClearLinePaints()
     {
-        for (var i = 0; i < linePaints.Length; i++)
-        {
-            linePaints[i] = null;
-        }
+        prevFramePaints.Clear();
+        currFramePaints.Clear();
+        paintPool.Clear();
     }
 
     // ---------------------------------------------------------------- viewport anchor
@@ -1058,7 +1079,17 @@ internal sealed partial class TerminalControl : Control
             return;
         }
 
-        viewModel.SendInput(Encoding.UTF8.GetBytes(e.Text));
+        var byteCount = Encoding.UTF8.GetByteCount(e.Text);
+        if (byteCount <= 64)
+        {
+            Span<byte> buf = stackalloc byte[byteCount];
+            Encoding.UTF8.GetBytes(e.Text.AsSpan(), buf);
+            viewModel.SendInput(buf);
+        }
+        else
+        {
+            viewModel.SendInput(Encoding.UTF8.GetBytes(e.Text));
+        }
         scrollOffset = 0;
         e.Handled = true;
     }
@@ -1781,17 +1812,24 @@ internal sealed partial class TerminalControl : Control
 
     // ---------------------------------------------------------------- cached paint data
 
-    private sealed class LinePaint(TerminalLine line, long version, bool reverse, List<LineRun> runs)
+    private sealed class LinePaint
     {
-        public TerminalLine Line { get; } = line;
-
-        public long Version { get; } = version;
+        public long Version;
 
         /// <summary>DECSCNM swaps the whole screen at paint time, so a reverse-video flip invalidates every cached row.</summary>
-        public bool Reverse { get; } = reverse;
+        public bool Reverse;
 
-        public List<LineRun> Runs { get; } = runs;
+        public List<LineRun> Runs { get; } = new(8);
+
+        public void Prepare(long version, bool reverse)
+        {
+            Version = version;
+            Reverse = reverse;
+            Runs.Clear();
+        }
+
+        public void Reset() => Runs.Clear();
     }
 
-    private sealed record LineRun(int StartColumn, FormattedText Text);
+    private readonly record struct LineRun(int StartColumn, FormattedText Text);
 }

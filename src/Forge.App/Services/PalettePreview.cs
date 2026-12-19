@@ -28,8 +28,17 @@ internal sealed class PalettePreview
 
     private readonly Lock gate = new();
     private string? cachedPath;
-    private string[]? cachedLines;
+    private CachedContent? cachedContent;
     private bool cachedHeadOnly;
+
+    private sealed class CachedContent(string text, int[] lineEnds)
+    {
+        public static readonly CachedContent Empty = new(string.Empty, []);
+        public readonly string Text = text;
+        // lineEnds[i] is the exclusive end offset of line i (0-based); start offset is i == 0 ? 0 : lineEnds[i - 1].
+        public readonly int[] LineEnds = lineEnds;
+        public int LineCount => LineEnds.Length;
+    }
 
     /// <summary>
     /// The preview text of <paramref name="absolutePath"/>: numbered lines, the head when <paramref name="line"/> is 0 or
@@ -42,7 +51,7 @@ internal sealed class PalettePreview
         ArgumentException.ThrowIfNullOrWhiteSpace(absolutePath);
         try
         {
-            var lines = await Task.Run(() => Lines(absolutePath, line, ct), ct).ConfigureAwait(false);
+            var lines = await Task.Run(() => Content(absolutePath, line, ct), ct).ConfigureAwait(false);
             return Window(lines, line);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or EncoderFallbackException)
@@ -57,21 +66,21 @@ internal sealed class PalettePreview
         lock (gate)
         {
             cachedPath = null;
-            cachedLines = null;
+            cachedContent = null;
             cachedHeadOnly = false;
         }
     }
 
-    private string[] Lines(string path, int line, CancellationToken ct)
+    private CachedContent Content(string path, int line, CancellationToken ct)
     {
         var needAll = line > 1;
         lock (gate)
         {
-            if (cachedPath is not null && cachedLines is not null
+            if (cachedPath is not null && cachedContent is not null
                 && string.Equals(cachedPath, path, StringComparison.Ordinal)
                 && (!cachedHeadOnly || !needAll))
             {
-                return cachedLines;
+                return cachedContent;
             }
         }
 
@@ -80,7 +89,7 @@ internal sealed class PalettePreview
         lock (gate)
         {
             cachedPath = path;
-            cachedLines = read;
+            cachedContent = read;
             cachedHeadOnly = !needAll;
         }
 
@@ -88,14 +97,16 @@ internal sealed class PalettePreview
     }
 
     /// <summary>
-    /// Decodes at most <see cref="MaxPreviewChars"/> characters into lines. The characters are read in chunks and split
-    /// here rather than with <see cref="StreamReader.ReadLine"/>, because that method materializes a whole line before any
-    /// budget can apply - and a minified bundle is one line of megabytes, which is exactly the file a preview must not
-    /// allocate. An over-budget line is kept truncated.
+    /// Decodes at most <see cref="MaxPreviewChars"/> characters into a single string with line start/length tables.
+    /// The characters are read in chunks and split here rather than with <see cref="StreamReader.ReadLine"/>, because
+    /// that method materializes a whole line before any budget can apply - and a minified bundle is one line of megabytes,
+    /// which is exactly the file a preview must not allocate. An over-budget line is kept truncated.
     /// </summary>
-    private static string[] ReadLines(string path, int maxLines, CancellationToken ct)
+    private static CachedContent ReadLines(string path, int maxLines, CancellationToken ct)
     {
-        var lines = new List<string>(Math.Min(maxLines, 256));
+        var initialLines = Math.Min(maxLines, 64);
+        var ends = new List<int>(initialLines);
+        var text = new StringBuilder(Math.Min(initialLines * 64, 4096));
         var budget = MaxPreviewChars;
         using var stream = new FileStream(
             path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 16 * 1024, FileOptions.SequentialScan);
@@ -103,9 +114,9 @@ internal sealed class PalettePreview
         var buffer = ArrayPool<char>.Shared.Rent(8 * 1024);
         try
         {
-            var line = new StringBuilder(256);
+            var lineStart = 0;
             var first = true;
-            while (budget > 0 && lines.Count < maxLines)
+            while (budget > 0 && ends.Count < maxLines)
             {
                 ct.ThrowIfCancellationRequested();
                 var read = reader.Read(buffer, 0, buffer.Length);
@@ -122,35 +133,37 @@ internal sealed class PalettePreview
                     first = false;
                     if (remaining.Contains('\0'))
                     {
-                        return [];
+                        return CachedContent.Empty;
                     }
                 }
 
-                while (remaining.Length > 0 && budget > 0 && lines.Count < maxLines)
+                while (remaining.Length > 0 && budget > 0 && ends.Count < maxLines)
                 {
                     var newline = remaining.IndexOf(LineBreak);
                     if (newline < 0)
                     {
-                        AppendBounded(line, remaining, ref budget);
+                        AppendBounded(text, remaining, ref budget);
                         break;
                     }
 
-                    AppendBounded(line, remaining[..newline], ref budget);
-                    TrimCarriageReturn(line);
-                    lines.Add(line.ToString());
-                    line.Clear();
+                    AppendBounded(text, remaining[..newline], ref budget);
+                    TrimCarriageReturn(text, lineStart);
+                    ends.Add(text.Length);
+                    lineStart = text.Length;
                     budget--;
                     remaining = remaining[(newline + 1)..];
                 }
             }
 
-            if (line.Length > 0 && lines.Count < maxLines)
+            if (text.Length > lineStart && ends.Count < maxLines)
             {
-                TrimCarriageReturn(line);
-                lines.Add(line.ToString());
+                TrimCarriageReturn(text, lineStart);
+                ends.Add(text.Length);
             }
 
-            return [.. lines];
+            return ends.Count == 0
+                ? CachedContent.Empty
+                : new CachedContent(text.ToString(), ends.ToArray());
         }
         finally
         {
@@ -159,7 +172,7 @@ internal sealed class PalettePreview
     }
 
     /// <summary>Appends what the budget still allows of <paramref name="text"/>; the budget counts characters.</summary>
-    private static void AppendBounded(StringBuilder line, ReadOnlySpan<char> text, ref int budget)
+    private static void AppendBounded(StringBuilder target, ReadOnlySpan<char> text, ref int budget)
     {
         if (budget <= 0 || text.IsEmpty)
         {
@@ -171,43 +184,45 @@ internal sealed class PalettePreview
             text = text[..budget];
         }
 
-        line.Append(text);
+        target.Append(text);
         budget -= text.Length;
     }
 
-    private static void TrimCarriageReturn(StringBuilder line)
+    private static void TrimCarriageReturn(StringBuilder target, int lineStart)
     {
-        if (line.Length > 0 && line[^1] == CarriageReturn)
+        if (target.Length > lineStart && target[^1] == CarriageReturn)
         {
-            line.Length--;
+            target.Length--;
         }
     }
 
-    private static string? Window(string[] lines, int line)
+    private static string? Window(CachedContent content, int line)
     {
-        if (lines.Length == 0)
+        if (content.LineCount == 0)
         {
             return string.Empty;
         }
 
         var first = 1;
-        var last = Math.Min(lines.Length, HeadLines);
+        var last = Math.Min(content.LineCount, HeadLines);
         if (line > 1)
         {
-            if (line > lines.Length)
+            if (line > content.LineCount)
             {
                 // The position is in the part the character budget cut off: show the tail rather than a wrong window.
-                first = Math.Max(1, lines.Length - AroundLines * 2);
-                last = lines.Length;
+                first = Math.Max(1, content.LineCount - AroundLines * 2);
+                last = content.LineCount;
             }
             else
             {
                 first = Math.Max(1, line - AroundLines);
-                last = Math.Min(lines.Length, line + AroundLines);
+                last = Math.Min(content.LineCount, line + AroundLines);
             }
         }
 
         var builder = new StringBuilder((last - first + 1) * 32);
+        var textSpan = content.Text.AsSpan();
+        Span<char> numBuf = stackalloc char[16];
         for (var index = first; index <= last; index++)
         {
             if (builder.Length > 0)
@@ -215,7 +230,20 @@ internal sealed class PalettePreview
                 builder.Append(LineBreak);
             }
 
-            builder.Append(index.ToString(CultureInfo.InvariantCulture).PadLeft(5)).Append("  ").Append(lines[index - 1]);
+            index.TryFormat(numBuf, out var written, provider: CultureInfo.InvariantCulture);
+            var pad = 5 - written;
+            if (pad > 0)
+            {
+                builder.Append(' ', pad);
+            }
+
+            builder.Append(numBuf[..written]).Append("  ");
+            var start = index == 1 ? 0 : content.LineEnds[index - 2];
+            var len = content.LineEnds[index - 1] - start;
+            if (len > 0)
+            {
+                builder.Append(textSpan.Slice(start, len));
+            }
         }
 
         return builder.ToString();

@@ -7,12 +7,15 @@ namespace Forge.App.Terminal.Vt;
 /// </summary>
 internal sealed class ScrollbackBuffer
 {
+    private const int InitialCapacity = 256;
+
     private TerminalLine[] lines = [];
+    private int limit;
     private int start;
     private int count;
 
-    /// <summary>Maximum number of lines kept; the ring is allocated to exactly this size.</summary>
-    public int Capacity => lines.Length;
+    /// <summary>Maximum number of lines kept (logical limit; backing ring grows geometrically up to this cap).</summary>
+    public int Capacity => limit;
 
     public int Count => count;
 
@@ -25,9 +28,14 @@ internal sealed class ScrollbackBuffer
     /// </summary>
     public TerminalLine? Push(TerminalLine line)
     {
-        if (lines.Length == 0)
+        if (limit == 0)
         {
             return line;
+        }
+
+        if (count == lines.Length && lines.Length < limit)
+        {
+            Grow();
         }
 
         if (count == lines.Length)
@@ -49,18 +57,46 @@ internal sealed class ScrollbackBuffer
         return null;
     }
 
+    private void Grow()
+    {
+        var nextCap = lines.Length == 0 ? Math.Min(limit, InitialCapacity) : Math.Min(limit, lines.Length * 2);
+        var replacement = new TerminalLine[nextCap];
+        for (var i = 0; i < count; i++)
+        {
+            replacement[i] = Get(i);
+        }
+
+        lines = replacement;
+        start = 0;
+    }
+
     public void SetLimit(int limit)
     {
         limit = Math.Max(limit, 0);
-        if (limit == lines.Length)
+        if (limit == this.limit)
         {
             return;
         }
 
-        TerminalLine[] replacement = limit == 0 ? [] : new TerminalLine[limit];
-        int keep = Math.Min(count, limit);
-        int offset = count - keep;
-        for (int i = 0; i < keep; i++)
+        this.limit = limit;
+        if (limit == 0)
+        {
+            lines = [];
+            start = 0;
+            count = 0;
+            return;
+        }
+
+        if (lines.Length == 0 || (lines.Length <= limit && count < lines.Length))
+        {
+            return;
+        }
+
+        var nextCap = Math.Min(limit, Math.Max(InitialCapacity, count));
+        var replacement = new TerminalLine[nextCap];
+        var keep = Math.Min(count, limit);
+        var offset = count - keep;
+        for (var i = 0; i < keep; i++)
         {
             replacement[i] = Get(offset + i);
         }

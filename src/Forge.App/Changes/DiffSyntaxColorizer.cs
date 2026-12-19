@@ -230,10 +230,19 @@ internal sealed class DiffSyntaxColorizer : DocumentColorizingTransformer
     /// <summary>Registry, theme and grammars of one TextMate theme; shared by every colorizer and editor.</summary>
     internal sealed class ThemeContext
     {
+        [ThreadStatic]
+        private static List<Token>? tokenScratch;
+
         private readonly object gate = new();
         private readonly Registry registry;
         private readonly Dictionary<string, IGrammar?> grammars = [];
-        private readonly Dictionary<int, IBrush?> brushes = [];
+        private BrushCache brushCache = new(new IBrush?[64], new bool[64]);
+
+        private sealed class BrushCache(IBrush?[] table, bool[] resolved)
+        {
+            public readonly IBrush?[] Table = table;
+            public readonly bool[] Resolved = resolved;
+        }
 
         public ThemeContext(ThemeName name)
         {
@@ -334,12 +343,22 @@ internal sealed class DiffSyntaxColorizer : DocumentColorizingTransformer
         {
             var clean = text.IndexOf('\r') < 0 ? text : text.Replace("\r", string.Empty);
             var result = grammar.TokenizeLine(clean, state, TimeSpan.FromMilliseconds(20));
-            var list = new List<Token>(result.Tokens.Length);
-            foreach (var token in result.Tokens)
+            var rawTokens = result.Tokens;
+            if (rawTokens.Length == 0)
             {
+                return ([], result.RuleStack);
+            }
+
+            var list = tokenScratch ??= new List<Token>(64);
+            list.Clear();
+            for (var i = 0; i < rawTokens.Length; i++)
+            {
+                var token = rawTokens[i];
                 int foreground = -1, style = -1;
-                foreach (var rule in Theme.Match(token.Scopes))
+                var rules = Theme.Match(token.Scopes);
+                for (var r = 0; r < rules.Count; r++)
                 {
+                    var rule = rules[r];
                     if (foreground < 0 && rule.foreground > 0)
                     {
                         foreground = rule.foreground;
@@ -355,11 +374,23 @@ internal sealed class DiffSyntaxColorizer : DocumentColorizingTransformer
                 var brush = BrushOf(foreground);
                 if (brush is not null || fontStyle != FontStyle.Normal)
                 {
+                    if (list.Count > 0)
+                    {
+                        var last = list[^1];
+                        if (last.End == token.StartIndex && ReferenceEquals(last.Brush, brush) && last.Style == fontStyle)
+                        {
+                            list[^1] = new Token(last.Start, token.EndIndex, brush, fontStyle);
+                            continue;
+                        }
+                    }
+
                     list.Add(new Token(token.StartIndex, token.EndIndex, brush, fontStyle));
                 }
             }
 
-            return ([.. list], result.RuleStack);
+            var packed = list.Count == 0 ? [] : list.ToArray();
+            list.Clear();
+            return (packed, result.RuleStack);
         }
 
         public IBrush? BrushOf(int colorId)
@@ -369,16 +400,34 @@ internal sealed class DiffSyntaxColorizer : DocumentColorizingTransformer
                 return null;
             }
 
+            var cache = Volatile.Read(ref brushCache);
+            if ((uint)colorId < (uint)cache.Resolved.Length && cache.Resolved[colorId])
+            {
+                return cache.Table[colorId];
+            }
+
             lock (gate)
             {
-                if (!brushes.TryGetValue(colorId, out var brush))
+                cache = brushCache;
+                if ((uint)colorId >= (uint)cache.Resolved.Length)
                 {
-                    var text = Theme.GetColor(colorId);
-                    brush = !string.IsNullOrEmpty(text) && Color.TryParse(text, out var color) ? new ImmutableSolidColorBrush(color) : null;
-                    brushes[colorId] = brush;
+                    var nextSize = Math.Max(cache.Resolved.Length * 2, colorId + 1);
+                    var nextTable = new IBrush?[nextSize];
+                    var nextResolved = new bool[nextSize];
+                    Array.Copy(cache.Table, nextTable, cache.Table.Length);
+                    Array.Copy(cache.Resolved, nextResolved, cache.Resolved.Length);
+                    cache = new BrushCache(nextTable, nextResolved);
+                    Volatile.Write(ref brushCache, cache);
                 }
 
-                return brush;
+                if (!cache.Resolved[colorId])
+                {
+                    var text = Theme.GetColor(colorId);
+                    cache.Table[colorId] = !string.IsNullOrEmpty(text) && Color.TryParse(text, out var color) ? new ImmutableSolidColorBrush(color) : null;
+                    Volatile.Write(ref cache.Resolved[colorId], true);
+                }
+
+                return cache.Table[colorId];
             }
         }
     }

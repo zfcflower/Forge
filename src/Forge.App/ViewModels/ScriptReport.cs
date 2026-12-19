@@ -76,41 +76,149 @@ internal sealed record ScriptReport(
     /// </summary>
     private static readonly HashSet<string> FileTools = new(StringComparer.Ordinal) { "read", "edit", "write", "copy", "move" };
 
+    private IReadOnlyList<ScriptCallRow>? failed;
+    private IReadOnlyList<ScriptCallGroup>? groups;
+    private IReadOnlyList<ScriptTarget>? changedTargets;
+
     /// <summary>The listed calls that did not succeed, in the order they ran; each keeps its own row with the reason.</summary>
-    public IReadOnlyList<ScriptCallRow> Failed => [.. Calls.Where(static call => !call.IsOk)];
+    public IReadOnlyList<ScriptCallRow> Failed => failed ??= BuildFailed();
+
+    private IReadOnlyList<ScriptCallRow> BuildFailed()
+    {
+        if (Calls.Count == 0)
+        {
+            return [];
+        }
+
+        List<ScriptCallRow>? list = null;
+        for (var i = 0; i < Calls.Count; i++)
+        {
+            var call = Calls[i];
+            if (!call.IsOk)
+            {
+                (list ??= []).Add(call);
+            }
+        }
+
+        return list is null ? [] : list;
+    }
 
     /// <summary>
     /// The listed successful calls merged per tool, the most frequent first (ties keep the order the tools first ran in); each
     /// group lists every distinct thing its calls touched once. A summary cut short (it ends in …) is not a path to open.
     /// </summary>
-    public IReadOnlyList<ScriptCallGroup> Groups =>
-    [
-        .. Calls.Where(static call => call.IsOk)
-            .GroupBy(static call => call.Name, StringComparer.Ordinal)
-            .OrderByDescending(static group => group.Count())
-            .Select(static group => new ScriptCallGroup(
-                group.Key,
-                group.Count(),
-                [
-                    .. group.Select(static call => call.Summary)
-                        .Where(static summary => summary.Length > 0)
-                        .Distinct(StringComparer.Ordinal)
-                        .Select(summary => FileTools.Contains(group.Key) && !summary.EndsWith('…')
-                            ? ScriptTarget.File(summary)
-                            : new ScriptTarget(summary, null)),
-                ])),
-    ];
+    public IReadOnlyList<ScriptCallGroup> Groups => groups ??= BuildGroups();
+
+    private IReadOnlyList<ScriptCallGroup> BuildGroups()
+    {
+        if (Calls.Count == 0)
+        {
+            return [];
+        }
+
+        var order = new List<string>();
+        var buckets = new Dictionary<string, (int Count, List<string> Summaries, HashSet<string> Seen)>(StringComparer.Ordinal);
+        for (var i = 0; i < Calls.Count; i++)
+        {
+            var call = Calls[i];
+            if (!call.IsOk)
+            {
+                continue;
+            }
+
+            if (!buckets.TryGetValue(call.Name, out var bucket))
+            {
+                order.Add(call.Name);
+                bucket = (0, [], new HashSet<string>(StringComparer.Ordinal));
+            }
+
+            bucket.Count++;
+            if (call.Summary.Length > 0 && bucket.Seen.Add(call.Summary))
+            {
+                bucket.Summaries.Add(call.Summary);
+            }
+
+            buckets[call.Name] = bucket;
+        }
+
+        if (order.Count == 0)
+        {
+            return [];
+        }
+
+        var result = new ScriptCallGroup[order.Count];
+        for (var i = 0; i < order.Count; i++)
+        {
+            var tool = order[i];
+            var (count, summaries, _) = buckets[tool];
+            var isFileTool = FileTools.Contains(tool);
+            var targets = summaries.Count == 0 ? [] : new ScriptTarget[summaries.Count];
+            for (var s = 0; s < summaries.Count; s++)
+            {
+                var summary = summaries[s];
+                targets[s] = isFileTool && !summary.EndsWith('…')
+                    ? ScriptTarget.File(summary)
+                    : new ScriptTarget(summary, null);
+            }
+
+            result[i] = new ScriptCallGroup(tool, count, targets);
+        }
+
+        if (result.Length > 1)
+        {
+            // Array.Sort isn't guaranteed stable; sort indices or keep first-seen tie-break with insertion sort (usually < 10 tools).
+            for (var i = 1; i < result.Length; i++)
+            {
+                var key = result[i];
+                var j = i - 1;
+                while (j >= 0 && result[j].Count < key.Count)
+                {
+                    result[j + 1] = result[j];
+                    j--;
+                }
+
+                result[j + 1] = key;
+            }
+        }
+
+        return result;
+    }
 
     /// <summary>How many calls the ledger counted but did not list.</summary>
     public int Unlisted => CallsTotal - Calls.Count;
 
     /// <summary>The changed files as links, the whole path shown (they share no common tool to group under).</summary>
-    public IReadOnlyList<ScriptTarget> ChangedTargets => [.. Changed.Select(static path => new ScriptTarget(path, path))];
+    public IReadOnlyList<ScriptTarget> ChangedTargets => changedTargets ??= BuildChangedTargets();
+
+    private IReadOnlyList<ScriptTarget> BuildChangedTargets()
+    {
+        if (Changed.Count == 0)
+        {
+            return [];
+        }
+
+        var result = new ScriptTarget[Changed.Count];
+        for (var i = 0; i < Changed.Count; i++)
+        {
+            var path = Changed[i];
+            result[i] = new ScriptTarget(path, path);
+        }
+
+        return result;
+    }
 
     public static ScriptReport Parse(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        if (!text.Contains(HarnessMarkers.FactStart, StringComparison.Ordinal))
+        {
+            return new ScriptReport(text.TrimEnd(), [], 0, [], 0);
+        }
+
+        var normalized = text.Contains("\r\n", StringComparison.Ordinal)
+            ? text.Replace("\r\n", "\n", StringComparison.Ordinal)
+            : text;
+        var lines = normalized.Split('\n');
         var end = lines.Length;
         while (end > 0 && lines[end - 1].Length == 0)
         {

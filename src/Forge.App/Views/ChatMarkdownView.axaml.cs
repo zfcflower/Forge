@@ -24,8 +24,8 @@ public partial class ChatMarkdownView : UserControl
     private const int MaxTextPool = 16;
     private const int MaxCodePool = 8;
 
-    private readonly Stack<MarkdownTextBlock> textPool = new();
-    private readonly Stack<MarkdownCodeBlock> codePool = new();
+    private Stack<MarkdownTextBlock>? textPool;
+    private Stack<MarkdownCodeBlock>? codePool;
     private TurnTextViewModel? model;
     private int committed;
     private int revision;
@@ -50,8 +50,8 @@ public partial class ChatMarkdownView : UserControl
         Silence();
         if (model is null)
         {
-            textPool.Clear();
-            codePool.Clear();
+            textPool?.Clear();
+            codePool?.Clear();
         }
 
         base.OnDetachedFromVisualTree(e);
@@ -303,7 +303,7 @@ public partial class ChatMarkdownView : UserControl
     {
         var block = entry.Block;
         Control? control = null;
-        if (block.Kind is MdBlockKind.Paragraph or MdBlockKind.Heading && textPool.TryPop(out var reused))
+        if (block.Kind is MdBlockKind.Paragraph or MdBlockKind.Heading && textPool is { Count: > 0 } && textPool.TryPop(out var reused))
         {
             if (MarkdownRenderer.TryPopulateTextBlock(reused, block))
             {
@@ -315,7 +315,7 @@ public partial class ChatMarkdownView : UserControl
             }
         }
 
-        if (control is null && MarkdownRenderer.IsPlainCode(block) && codePool.TryPop(out var reusedCode))
+        if (control is null && MarkdownRenderer.IsPlainCode(block) && codePool is { Count: > 0 } && codePool.TryPop(out var reusedCode))
         {
             reusedCode.Update(block.Text, MarkdownRenderer.CodeInfo(block));
             control = reusedCode;
@@ -326,15 +326,15 @@ public partial class ChatMarkdownView : UserControl
 
     private void ReclaimControl(MarkdownBlockEntry entry, Control control)
     {
-        if (control is MarkdownTextBlock tb && tb.GetType() == typeof(MarkdownTextBlock) && textPool.Count < MaxTextPool)
+        if (control is MarkdownTextBlock tb && tb.GetType() == typeof(MarkdownTextBlock) && (textPool?.Count ?? 0) < MaxTextPool)
         {
             tb.ResetForReuse();
-            textPool.Push(tb);
+            (textPool ??= new Stack<MarkdownTextBlock>()).Push(tb);
         }
-        else if (control is MarkdownCodeBlock code && codePool.Count < MaxCodePool)
+        else if (control is MarkdownCodeBlock code && (codePool?.Count ?? 0) < MaxCodePool)
         {
             code.Update(string.Empty, string.Empty);
-            codePool.Push(code);
+            (codePool ??= new Stack<MarkdownCodeBlock>()).Push(code);
         }
     }
 

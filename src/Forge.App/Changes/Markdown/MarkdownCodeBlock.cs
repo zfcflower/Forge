@@ -38,7 +38,7 @@ internal sealed class MarkdownCodeBlock : Border, ICopyableText
         stack.Children.Add(header);
         stack.Children.Add(body);
 
-        root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto") };
+        root = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto) } };
         root.Children.Add(stack);
         Child = root;
 

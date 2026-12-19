@@ -263,7 +263,7 @@ internal static class EditorLspMapping
 
         mapped = new EditorLspCompletionItem(
             item.Label, string.IsNullOrEmpty(item.FilterText) ? item.Label : item.FilterText, item.Kind, item.Detail,
-            EditorLspMarkup.ToPlain(item.Documentation, 1200, 20), item.SortText ?? item.Label, main, additional, item.NeedsResolve ? item : null);
+            item.Documentation, item.SortText ?? item.Label, main, additional, item.NeedsResolve ? item : null);
         return true;
     }
 
@@ -282,6 +282,12 @@ internal static class EditorLspMapping
 
     private static bool AreDisjoint(EditorLspEdit main, EditorLspEdit[] additional)
     {
+        if (additional.Length == 1)
+        {
+            var other = additional[0];
+            return main.Start != other.Start && (main.Start < other.Start ? main.End <= other.Start : other.End <= main.Start);
+        }
+
         var all = new EditorLspEdit[additional.Length + 1];
         all[0] = main;
         Array.Copy(additional, 0, all, 1, additional.Length);
@@ -312,27 +318,33 @@ internal static class EditorLspMarkup
         var inFence = false;
         var previousBlank = true;
         var lines = 0;
-        foreach (var raw in markup.Split('\n'))
+        foreach (var rawSpan in markup.AsSpan().EnumerateLines())
         {
-            var line = raw.TrimEnd('\r', ' ', '\t');
-            if (line.TrimStart().StartsWith("```", StringComparison.Ordinal))
+            var lineSpan = rawSpan.TrimEnd(" \t");
+            if (lineSpan.TrimStart().StartsWith("```", StringComparison.Ordinal))
             {
                 inFence = !inFence;
                 continue;
             }
 
+            string line;
             if (!inFence)
             {
-                var trimmed = line.TrimStart();
+                var trimmed = lineSpan.TrimStart();
                 if (trimmed.StartsWith('#'))
                 {
-                    line = trimmed.TrimStart('#').TrimStart();
+                    lineSpan = trimmed.TrimStart('#').TrimStart();
                 }
 
+                line = lineSpan.ToString();
                 line = StripLinks(line)
                     .Replace("**", string.Empty, StringComparison.Ordinal)
                     .Replace("`", string.Empty, StringComparison.Ordinal);
                 line = MarkdownEntities.Decode(line);
+            }
+            else
+            {
+                line = lineSpan.ToString();
             }
 
             line = RemoveControls(line);
@@ -401,11 +413,23 @@ internal static class EditorLspMarkup
 
     private static string RemoveControls(string line)
     {
-        foreach (var c in line)
+        for (var i = 0; i < line.Length; i++)
         {
+            var c = line[i];
             if (char.IsControl(c) && c != '\t')
             {
-                return string.Concat(line.Where(static ch => !char.IsControl(ch) || ch == '\t'));
+                var cleaned = new StringBuilder(line.Length - 1);
+                cleaned.Append(line, 0, i);
+                for (var j = i + 1; j < line.Length; j++)
+                {
+                    var ch = line[j];
+                    if (!char.IsControl(ch) || ch == '\t')
+                    {
+                        cleaned.Append(ch);
+                    }
+                }
+
+                return cleaned.ToString();
             }
         }
 

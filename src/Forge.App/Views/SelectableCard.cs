@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
@@ -162,20 +163,26 @@ internal sealed class SelectableCard : Border
 
     /// <summary>The one card holding a selection; a press anywhere else clears it.</summary>
     private static SelectableCard? owner;
+    private static readonly ConditionalWeakTable<TopLevel, TopLevelHook> TopHooks = [];
+
+    [ThreadStatic]
+    private static Stack<Visual>? sharedWalk;
+
+    private sealed class TopLevelHook
+    {
+        public int Count;
+    }
 
     private readonly List<ISelectableBlock> range = [];
 
     /// <summary>
-    /// The window this card hooked its key and press handlers on. The detach has to unhook from this very object: by the time
-    /// <see cref="OnDetachedFromVisualTree"/> runs the card has no root any more, and a handler left on the window roots the
-    /// card, its whole visual chain and the transcript behind it for as long as the window lives.
+    /// The window this card registered a ref-counted hook on so a single listener serves every card in the window.
     /// </summary>
     private TopLevel? hookedTop;
 
     /// <summary>Per-block applied selection, so a move inside one block does not repaint its neighbours.</summary>
     private readonly List<int> appliedStart = [];
     private readonly List<int> appliedEnd = [];
-    private readonly Stack<Visual> walk = new();
 
     private ISelectableBlock? pressed;
     private ISelectableBlock? contextBlock;
@@ -239,6 +246,7 @@ internal sealed class SelectableCard : Border
     /// narrower than what it was offered.</summary>
     private bool WrapsOntoASecondLine()
     {
+        var walk = sharedWalk ??= new Stack<Visual>();
         walk.Clear();
         walk.Push(this);
         try
@@ -600,9 +608,13 @@ internal sealed class SelectableCard : Border
         if (TopLevel.GetTopLevel(this) is { } top)
         {
             hookedTop = top;
-            top.AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
-            // One selection in the window: a press that is not inside the holder drops it, whatever it lands on.
-            top.AddHandler(PointerPressedEvent, OnRootPointerPressed, RoutingStrategies.Tunnel);
+            var hook = TopHooks.GetOrCreateValue(top);
+            if (hook.Count++ == 0)
+            {
+                top.AddHandler(KeyDownEvent, OnRootKeyDown, RoutingStrategies.Tunnel);
+                // One selection in the window: a press that is not inside the holder drops it, whatever it lands on.
+                top.AddHandler(PointerPressedEvent, OnRootPointerPressed, RoutingStrategies.Tunnel);
+            }
         }
 
         // A recycled row rebuilds the blocks: paint the selection the card still holds onto the new ones.
@@ -618,8 +630,12 @@ internal sealed class SelectableCard : Border
         if (hookedTop is { } top)
         {
             hookedTop = null;
-            top.RemoveHandler(KeyDownEvent, OnKeyDown);
-            top.RemoveHandler(PointerPressedEvent, OnRootPointerPressed);
+            if (TopHooks.TryGetValue(top, out var hook) && --hook.Count == 0)
+            {
+                top.RemoveHandler(KeyDownEvent, OnRootKeyDown);
+                top.RemoveHandler(PointerPressedEvent, OnRootPointerPressed);
+                TopHooks.Remove(top);
+            }
         }
 
         StopEdgeScroll();
@@ -644,9 +660,32 @@ internal sealed class SelectableCard : Border
         base.OnDetachedFromVisualTree(e);
     }
 
-    private void OnKeyDown(object? sender, KeyEventArgs e)
+    private static void OnRootKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.KeyModifiers != KeyModifiers.Control || !(ReferenceEquals(owner, this) || ContainsFocus()))
+        if (e.KeyModifiers != KeyModifiers.Control)
+        {
+            return;
+        }
+
+        var target = owner;
+        if (target is null && sender is TopLevel top && top.FocusManager?.GetFocusedElement() is Visual focused)
+        {
+            for (var current = focused; current is not null; current = current.GetVisualParent())
+            {
+                if (current is SelectableCard card)
+                {
+                    target = card;
+                    break;
+                }
+            }
+        }
+
+        target?.HandleKeyDown(e);
+    }
+
+    private void HandleKeyDown(KeyEventArgs e)
+    {
+        if (!(ReferenceEquals(owner, this) || ContainsFocus()))
         {
             return;
         }
@@ -880,6 +919,7 @@ internal sealed class SelectableCard : Border
         range.Clear();
         appliedStart.Clear();
         appliedEnd.Clear();
+        var walk = sharedWalk ??= new Stack<Visual>();
         walk.Clear();
 
         // The card carries the menu too: a press on its padding, or in the gap between two blocks, belongs to no block and

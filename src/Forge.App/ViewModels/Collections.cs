@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -8,6 +9,10 @@ namespace Forge.App.ViewModels;
 /// <summary>An observable list with range operations that raise one change notification per call.</summary>
 internal sealed class RangeObservableCollection<T> : ObservableCollection<T>
 {
+    private static readonly PropertyChangedEventArgs CountChangedArgs = new(nameof(Count));
+    private static readonly PropertyChangedEventArgs IndexerChangedArgs = new("Item[]");
+    private static readonly NotifyCollectionChangedEventArgs ResetArgs = new(NotifyCollectionChangedAction.Reset);
+
     public void ReplaceAll(IReadOnlyList<T> items)
     {
         CheckReentrancy();
@@ -24,13 +29,20 @@ internal sealed class RangeObservableCollection<T> : ObservableCollection<T>
             }
         }
 
-        Raise(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        Raise(ResetArgs);
     }
 
     public void InsertRange(int index, IReadOnlyList<T> items)
     {
-        if (items.Count == 0)
+        var count = items.Count;
+        if (count == 0)
         {
+            return;
+        }
+
+        if (count == 1)
+        {
+            InsertSingle(index, items[0]);
             return;
         }
 
@@ -41,7 +53,7 @@ internal sealed class RangeObservableCollection<T> : ObservableCollection<T>
         }
         else
         {
-            for (var i = 0; i < items.Count; i++)
+            for (var i = 0; i < count; i++)
             {
                 Items.Insert(index + i, items[i]);
             }
@@ -51,10 +63,26 @@ internal sealed class RangeObservableCollection<T> : ObservableCollection<T>
         Raise(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, changed, index));
     }
 
+    internal void InsertSingle(int index, T item)
+    {
+        CheckReentrancy();
+        Items.Insert(index, item);
+        Raise(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, item, index));
+    }
+
     public void RemoveRange(int index, int count)
     {
         if (count <= 0)
         {
+            return;
+        }
+
+        if (count == 1)
+        {
+            CheckReentrancy();
+            var item = Items[index];
+            Items.RemoveAt(index);
+            Raise(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, item, index));
             return;
         }
 
@@ -80,8 +108,8 @@ internal sealed class RangeObservableCollection<T> : ObservableCollection<T>
 
     private void Raise(NotifyCollectionChangedEventArgs args)
     {
-        OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
-        OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+        OnPropertyChanged(CountChangedArgs);
+        OnPropertyChanged(IndexerChangedArgs);
         OnCollectionChanged(args);
     }
 }
@@ -106,10 +134,16 @@ internal sealed class FlatTree<T> where T : class, IFlatTreeNode<T>
     /// <summary>Visible rows of <paramref name="roots"/>; safe to call off the UI thread on nodes that are not yet shown.</summary>
     public static List<T> Flatten(IReadOnlyList<T> roots)
     {
-        var rows = new List<T>();
-        foreach (var root in roots)
+        var count = 0;
+        for (var i = 0; i < roots.Count; i++)
         {
-            Append(rows, root);
+            count += CountVisible(roots[i]);
+        }
+
+        var rows = new List<T>(count);
+        for (var i = 0; i < roots.Count; i++)
+        {
+            Append(rows, roots[i]);
         }
 
         return rows;
@@ -129,23 +163,50 @@ internal sealed class FlatTree<T> where T : class, IFlatTreeNode<T>
 
         if (node.IsExpanded)
         {
-            var added = new List<T>();
-            foreach (var child in node.Children)
+            var children = node.Children;
+            var count = 0;
+            for (var i = 0; i < children.Count; i++)
             {
-                Append(added, child);
+                count += CountVisible(children[i]);
+            }
+
+            if (count == 0)
+            {
+                return;
+            }
+
+            var added = new List<T>(count);
+            for (var i = 0; i < children.Count; i++)
+            {
+                Append(added, children[i]);
             }
 
             Rows.InsertRange(index + 1, added);
             return;
         }
 
-        var count = 0;
-        while (index + 1 + count < Rows.Count && Rows[index + 1 + count].Depth > node.Depth)
+        var removeCount = 0;
+        while (index + 1 + removeCount < Rows.Count && Rows[index + 1 + removeCount].Depth > node.Depth)
         {
-            count++;
+            removeCount++;
         }
 
-        Rows.RemoveRange(index + 1, count);
+        Rows.RemoveRange(index + 1, removeCount);
+    }
+
+    private static int CountVisible(T node)
+    {
+        var total = 1;
+        if (node.IsExpanded)
+        {
+            var children = node.Children;
+            for (var i = 0; i < children.Count; i++)
+            {
+                total += CountVisible(children[i]);
+            }
+        }
+
+        return total;
     }
 
     private static void Append(List<T> rows, T node)
@@ -156,9 +217,10 @@ internal sealed class FlatTree<T> where T : class, IFlatTreeNode<T>
             return;
         }
 
-        foreach (var child in node.Children)
+        var children = node.Children;
+        for (var i = 0; i < children.Count; i++)
         {
-            Append(rows, child);
+            Append(rows, children[i]);
         }
     }
 }
@@ -173,10 +235,11 @@ internal static class CollectionSync
     {
         var sourceCount = source.Count;
         var targetCount = target.Count;
+        var comparer = EqualityComparer<T>.Default;
 
         // Trim equal prefix and suffix before allocating any index maps.
         var prefix = 0;
-        while (prefix < sourceCount && prefix < targetCount && Equals(target[prefix], source[prefix]))
+        while (prefix < sourceCount && prefix < targetCount && comparer.Equals(target[prefix], source[prefix]))
         {
             prefix++;
         }
@@ -189,7 +252,7 @@ internal static class CollectionSync
         var suffix = 0;
         while (suffix < sourceCount - prefix &&
                suffix < targetCount - prefix &&
-               Equals(target[targetCount - 1 - suffix], source[sourceCount - 1 - suffix]))
+               comparer.Equals(target[targetCount - 1 - suffix], source[sourceCount - 1 - suffix]))
         {
             suffix++;
         }
@@ -212,69 +275,81 @@ internal static class CollectionSync
 
         // Map each element in the unmatched target slice to its ascending positions via next-occurrence links.
         var midTargetLen = midTargetEnd - prefix;
-        var nextSame = new int[midTargetLen];
-        var head = new Dictionary<T, int>(midTargetLen);
-        for (var k = midTargetLen - 1; k >= 0; k--)
+        var rented = midTargetLen > 64 ? ArrayPool<int>.Shared.Rent(midTargetLen) : null;
+        Span<int> stackBuf = stackalloc int[64];
+        var nextSame = rented is not null ? rented.AsSpan(0, midTargetLen) : stackBuf[..midTargetLen];
+        try
         {
-            var item = target[prefix + k];
-            nextSame[k] = head.TryGetValue(item, out var existing) ? existing : -1;
-            head[item] = k;
+            var head = new Dictionary<T, int>(midTargetLen);
+            for (var k = midTargetLen - 1; k >= 0; k--)
+            {
+                var item = target[prefix + k];
+                nextSame[k] = head.TryGetValue(item, out var existing) ? existing : -1;
+                head[item] = k;
+            }
+
+            var tCursor = 0;
+            var currentTargetIndex = prefix;
+            List<T>? pendingInserts = null;
+
+            for (var s = prefix; s < midSourceEnd; s++)
+            {
+                var desired = source[s];
+                var found = -1;
+                if (tCursor < midTargetLen && comparer.Equals(target[currentTargetIndex], desired))
+                {
+                    found = tCursor;
+                }
+                else if (head.TryGetValue(desired, out var cand))
+                {
+                    while (cand != -1 && cand < tCursor)
+                    {
+                        cand = nextSame[cand];
+                    }
+
+                    head[desired] = cand;
+                    if (cand != -1)
+                    {
+                        found = cand;
+                    }
+                }
+
+                if (found >= 0)
+                {
+                    FlushPendingInserts(range, pendingInserts, ref currentTargetIndex);
+                    var removeCount = found - tCursor;
+                    if (removeCount > 0)
+                    {
+                        RemoveSlice(target, range, currentTargetIndex, removeCount);
+                    }
+
+                    tCursor = found + 1;
+                    currentTargetIndex++;
+                }
+                else if (range is not null)
+                {
+                    (pendingInserts ??= []).Add(desired);
+                }
+                else
+                {
+                    target.Insert(currentTargetIndex, desired);
+                    currentTargetIndex++;
+                }
+            }
+
+            FlushPendingInserts(range, pendingInserts, ref currentTargetIndex);
+            var remaining = midTargetLen - tCursor;
+            if (remaining > 0)
+            {
+                RemoveSlice(target, range, currentTargetIndex, remaining);
+            }
         }
-
-        var tCursor = 0;
-        var currentTargetIndex = prefix;
-        List<T>? pendingInserts = range is not null ? [] : null;
-
-        for (var s = prefix; s < midSourceEnd; s++)
+        finally
         {
-            var desired = source[s];
-            var found = -1;
-            if (tCursor < midTargetLen && Equals(target[currentTargetIndex], desired))
+            if (rented is not null)
             {
-                found = tCursor;
+                ArrayPool<int>.Shared.Return(rented);
             }
-            else if (head.TryGetValue(desired, out var cand))
-            {
-                while (cand != -1 && cand < tCursor)
-                {
-                    cand = nextSame[cand];
-                }
-
-                head[desired] = cand;
-                if (cand != -1)
-                {
-                    found = cand;
-                }
-            }
-
-            if (found >= 0)
-            {
-                FlushPendingInserts(range, pendingInserts, ref currentTargetIndex);
-                var removeCount = found - tCursor;
-                if (removeCount > 0)
-                {
-                    RemoveSlice(target, range, currentTargetIndex, removeCount);
-                }
-
-                tCursor = found + 1;
-                currentTargetIndex++;
-            }
-            else if (pendingInserts is not null)
-            {
-                pendingInserts.Add(desired);
-            }
-            else
-            {
-                target.Insert(currentTargetIndex, desired);
-                currentTargetIndex++;
-            }
-        }
-
-        FlushPendingInserts(range, pendingInserts, ref currentTargetIndex);
-        var remaining = midTargetLen - tCursor;
-        if (remaining > 0)
-        {
-            RemoveSlice(target, range, currentTargetIndex, remaining);
         }
     }
 
@@ -282,6 +357,14 @@ internal static class CollectionSync
     {
         if (range is null || pending is null || pending.Count == 0)
         {
+            return;
+        }
+
+        if (pending.Count == 1)
+        {
+            range.InsertSingle(index, pending[0]);
+            index++;
+            pending.Clear();
             return;
         }
 
@@ -305,6 +388,12 @@ internal static class CollectionSync
 
         if (range is not null)
         {
+            if (count == 1)
+            {
+                range.InsertSingle(targetIndex, source[sourceStart]);
+                return;
+            }
+
             if (sourceStart == 0 && count == source.Count)
             {
                 range.InsertRange(targetIndex, source);

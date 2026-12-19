@@ -31,7 +31,7 @@ internal sealed partial class TerminalEmulator
     private readonly ITerminalEmulatorHost host;
     private readonly ScrollbackBuffer scrollback = new();
     private readonly TerminalScreen primary;
-    private readonly TerminalScreen alternate;
+    private TerminalScreen? alternate;
     private TerminalScreen screen;
     private TerminalLine? spare;
     private int columns;
@@ -72,7 +72,6 @@ internal sealed partial class TerminalEmulator
         this.columns = Math.Clamp(columns, 1, MaxColumns);
         this.rows = Math.Clamp(rows, 1, MaxRows);
         primary = new TerminalScreen(this.columns, this.rows);
-        alternate = new TerminalScreen(this.columns, this.rows);
         screen = primary;
         configuredScrollbackLimit = Math.Clamp(scrollbackLimit, 0, MaxScrollback);
         ApplyScrollbackLimit();
@@ -245,9 +244,12 @@ internal sealed partial class TerminalEmulator
 
         this.rows = newRows;
         primary.SetSize(newColumns, newRows);
-        alternate.SetSize(newColumns, newRows);
         ClampScreen(primary, newColumns, newRows);
-        ClampScreen(alternate, newColumns, newRows);
+        if (alternate is not null)
+        {
+            alternate.SetSize(newColumns, newRows);
+            ClampScreen(alternate, newColumns, newRows);
+        }
 
         version++;
     }
@@ -725,22 +727,29 @@ internal sealed partial class TerminalEmulator
             primary.SetLines(keptPrimary, columns, newRows);
             primary.CursorRow = Math.Max(primary.CursorRow - drop, 0);
 
-            TerminalLine[] alternateLines = alternate.Lines;
-            for (int i = 0; i < drop; i++)
+            if (alternate is not null)
             {
-                spare = alternateLines[i];
-                alternateLines[i] = null!;
+                TerminalLine[] alternateLines = alternate.Lines;
+                for (int i = 0; i < drop; i++)
+                {
+                    spare = alternateLines[i];
+                    alternateLines[i] = null!;
+                }
+
+                var keptAlternate = new TerminalLine[newRows];
+                Array.Copy(alternateLines, drop, keptAlternate, 0, newRows);
+                alternate.SetLines(keptAlternate, columns, newRows);
+                alternate.CursorRow = Math.Max(alternate.CursorRow - drop, 0);
             }
 
-            var keptAlternate = new TerminalLine[newRows];
-            Array.Copy(alternateLines, drop, keptAlternate, 0, newRows);
-            alternate.SetLines(keptAlternate, columns, newRows);
-            alternate.CursorRow = Math.Max(alternate.CursorRow - drop, 0);
             return;
         }
 
         GrowScreen(primary, newRows);
-        GrowScreen(alternate, newRows);
+        if (alternate is not null)
+        {
+            GrowScreen(alternate, newRows);
+        }
     }
 
     private static void ClampScreen(TerminalScreen target, int newColumns, int newRows)
@@ -779,7 +788,10 @@ internal sealed partial class TerminalEmulator
     {
         spare = null;
         ResizeScreenWidth(primary, newColumns);
-        ResizeScreenWidth(alternate, newColumns);
+        if (alternate is not null)
+        {
+            ResizeScreenWidth(alternate, newColumns);
+        }
 
         for (int i = 0; i < scrollback.Count; i++)
         {
@@ -803,11 +815,12 @@ internal sealed partial class TerminalEmulator
     {
         if (enter)
         {
+            var alt = alternate ??= new TerminalScreen(columns, rows);
             if (alternateActive)
             {
                 if (clearOnEnter)
                 {
-                    ClearScreen(alternate);
+                    ClearScreen(alt);
                 }
 
                 return;
@@ -815,15 +828,15 @@ internal sealed partial class TerminalEmulator
 
             alternateActive = true;
             modes |= TerminalModes.AlternateScreen;
-            screen = alternate;
-            alternate.CursorRow = 0;
-            alternate.CursorColumn = 0;
-            alternate.PendingWrap = false;
-            alternate.ScrollTop = 0;
-            alternate.ScrollBottom = rows - 1;
+            screen = alt;
+            alt.CursorRow = 0;
+            alt.CursorColumn = 0;
+            alt.PendingWrap = false;
+            alt.ScrollTop = 0;
+            alt.ScrollBottom = rows - 1;
             if (clearOnEnter)
             {
-                ClearScreen(alternate);
+                ClearScreen(alt);
             }
 
             return;
@@ -834,7 +847,7 @@ internal sealed partial class TerminalEmulator
             return;
         }
 
-        if (clearOnExit)
+        if (clearOnExit && alternate is not null)
         {
             ClearScreen(alternate);
         }
@@ -878,13 +891,16 @@ internal sealed partial class TerminalEmulator
         scrollbackDropped += scrollback.Count;
         scrollback.Clear();
         ClearScreen(primary);
-        ClearScreen(alternate);
         ClampScreen(primary, columns, rows);
-        ClampScreen(alternate, columns, rows);
         primary.CursorRow = 0;
         primary.CursorColumn = 0;
-        alternate.CursorRow = 0;
-        alternate.CursorColumn = 0;
+        if (alternate is not null)
+        {
+            ClearScreen(alternate);
+            ClampScreen(alternate, columns, rows);
+            alternate.CursorRow = 0;
+            alternate.CursorColumn = 0;
+        }
 
         ResetTabStops();
     }

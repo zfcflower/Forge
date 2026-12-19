@@ -474,6 +474,7 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
             dropped = emulator.ScrollbackDropped;
             var total = emulator.TotalLines;
             lines = new TerminalSearchLine[total];
+            var scratch = new System.Text.StringBuilder(emulator.Columns);
             for (var line = 0; line < total; line++)
             {
                 var row = emulator.GetLine(line);
@@ -482,11 +483,12 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
                     continue;
                 }
 
-                lines[line] = TerminalSearch.SnapshotLine(row);
+                lines[line] = TerminalSearch.SnapshotLine(row, scratch);
             }
         }
 
-        return [.. TerminalSearch.Find(lines, query, caseSensitive, dropped)];
+        var found = TerminalSearch.Find(lines, query, caseSensitive, dropped);
+        return found.Count == 0 ? [] : found.ToArray();
     }
 
     private static bool IsBlank(TerminalLine line)
@@ -887,7 +889,12 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
         lock (gate)
         {
             emulator.Feed(data);
-            if (pendingReplies.Count > 0)
+            if (pendingReplies.Count == 1)
+            {
+                replies = pendingReplies[0];
+                pendingReplies.Clear();
+            }
+            else if (pendingReplies.Count > 1)
             {
                 var total = 0;
                 for (var i = 0; i < pendingReplies.Count; i++)
@@ -897,8 +904,9 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
 
                 replies = new byte[total];
                 var offset = 0;
-                foreach (var reply in pendingReplies)
+                for (var i = 0; i < pendingReplies.Count; i++)
                 {
+                    var reply = pendingReplies[i];
                     reply.CopyTo(replies, offset);
                     offset += reply.Length;
                 }

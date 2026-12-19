@@ -51,8 +51,8 @@ internal sealed partial class TabHeaderView : TemplatedControl
     private TabModel? watched;
     private INotifyPropertyChanged? watchedContent;
 
-    /// <summary>The tip's content: the tab's whole text, wrapped so the tooltip's own width cap cannot clip it.</summary>
-    private readonly TextBlock tipText = Views.ToolTipText.Wrap(null);
+    /// <summary>The tip's content: created lazily only when a tab is actually bound.</summary>
+    private TextBlock? tipText;
     private Size silhouetteSize;
     private StreamGeometry? silhouette;
     private StreamGeometry? frame;
@@ -137,7 +137,7 @@ internal sealed partial class TabHeaderView : TemplatedControl
         // - otherwise the root it hangs under would be readable nowhere. Everything else tips with the tab's own title.
         // Wrapped, because the tooltip has a width cap of its own and a one-line string is clipped there without any
         // ellipsis to tell the reader something was left out.
-        tipText.Text = tab.Content switch
+        (tipText ??= Views.ToolTipText.Wrap(null)).Text = tab.Content switch
         {
             SubAgentViewModel agent => agent.Task,
             _ => tab.Title,
@@ -221,6 +221,8 @@ internal sealed partial class TabHeaderView : TemplatedControl
         var focused = PseudoClasses.Contains(":focus-visible");
         if (!active && !focused)
         {
+            silhouette = null;
+            frame = null;
             return;
         }
 

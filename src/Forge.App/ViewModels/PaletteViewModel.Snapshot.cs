@@ -136,17 +136,40 @@ internal sealed partial class PaletteViewModel
     {
         var previous = selectedItem;
         rows = next;
-        itemsView = new ReadOnlyObservableCollection<PaletteItem>(
-            next.Count == 0 ? [] : new ObservableCollection<PaletteItem>(next));
+        itemsCollection.ReplaceAll(next);
         OnPropertyChanged(nameof(Items));
         OnPropertyChanged(nameof(HasItems));
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(StatusText));
 
-        var kept = keepSelection && previous is not null
-            ? next.FirstOrDefault(item => item.IsNavigable && item == previous)
-            : null;
-        SetSelection(kept ?? next.FirstOrDefault(static item => item.IsNavigable));
+        PaletteItem? kept = null;
+        if (keepSelection && previous is not null)
+        {
+            for (var i = 0; i < next.Count; i++)
+            {
+                var item = next[i];
+                if (item.IsNavigable && item == previous)
+                {
+                    kept = item;
+                    break;
+                }
+            }
+        }
+
+        if (kept is null)
+        {
+            for (var i = 0; i < next.Count; i++)
+            {
+                var item = next[i];
+                if (item.IsNavigable)
+                {
+                    kept = item;
+                    break;
+                }
+            }
+        }
+
+        SetSelection(kept);
     }
 
     /// <summary>

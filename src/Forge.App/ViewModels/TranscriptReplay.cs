@@ -85,11 +85,17 @@ internal static class TranscriptReplay
         }
 
         var first = page.Messages[0].Seq;
-        var ends = metrics
-            .Where(metric => metric.LastSeq is > 0)
-            .OrderBy(metric => metric.LastSeq)
-            .ToArray();
-        var landedIn = Array.FindIndex(ends, metric => metric.LastSeq!.Value >= first);
+        var ends = SortMetricsByLastSeq(metrics);
+        var landedIn = -1;
+        for (var i = 0; i < ends.Length; i++)
+        {
+            if (ends[i].LastSeq!.Value >= first)
+            {
+                landedIn = i;
+                break;
+            }
+        }
+
         if (landedIn < 0)
         {
             return page;
@@ -239,14 +245,11 @@ internal static class TranscriptReplay
         IReadOnlyList<TurnMetric> metrics,
         IReadOnlyList<CompactionRecord> compactions)
     {
-        var ends = metrics
-            .Where(metric => metric.LastSeq is > 0)
-            .OrderBy(metric => metric.LastSeq)
-            .ToArray();
-        var bySeq = new Dictionary<long, TurnMetric>(ends.Length);
-        foreach (var metric in ends)
+        var ends = SortMetricsByLastSeq(metrics);
+        var bySeq = ends.Length > 0 ? new Dictionary<long, TurnMetric>(ends.Length) : null;
+        for (var i = 0; i < ends.Length; i++)
         {
-            bySeq[metric.LastSeq!.Value] = metric;
+            bySeq![ends[i].LastSeq!.Value] = ends[i];
         }
 
         // The last message each card consumed, in seq order — a card's last consumed seq is the position its row names.
@@ -291,14 +294,13 @@ internal static class TranscriptReplay
         // the previous message ended. Used only when a turn has no stored steps (an older row, or a turn whose metrics never
         // landed) - see Apply.
         var previousAt = messages.Count > 0 ? messages[0].At : default;
-        var orderedCompactions = compactions
-            .OrderBy(static compaction => compaction.Seq)
-            .ToArray();
+        var orderedCompactions = SortCompactionsBySeq(compactions);
         var compactionIndex = 0;
         var turnOpen = false;
         transcript.BeginReplay();
-        foreach (var stored in messages)
+        for (var messageIndex = 0; messageIndex < messages.Count; messageIndex++)
         {
+            var stored = messages[messageIndex];
             while (compactionIndex < orderedCompactions.Length && orderedCompactions[compactionIndex].Seq < stored.Seq)
             {
                 var compaction = orderedCompactions[compactionIndex++];
@@ -349,8 +351,21 @@ internal static class TranscriptReplay
                     turnOpen = outcome != ReplayMessage.NoticeOpened;
                     break;
                 case MessageRole.Assistant:
-                    turnOpen = stored.Message.Content.OfType<ToolCallBlock>().Any();
+                {
+                    var hasToolCall = false;
+                    var content = stored.Message.Content;
+                    for (var c = 0; c < content.Count; c++)
+                    {
+                        if (content[c] is ToolCallBlock)
+                        {
+                            hasToolCall = true;
+                            break;
+                        }
+                    }
+
+                    turnOpen = hasToolCall;
                     break;
+                }
                 case MessageRole.Tool:
                     turnOpen = true;
                     break;
@@ -390,12 +405,12 @@ internal static class TranscriptReplay
         // A span that skipped a missing row and holds more than one opening message cannot say which turn its row
         // ended: the row stays unclaimed (its divider reads "—") rather than stamping another turn's card — an
         // unprovable pairing is worse than none.
-        var ambiguous = new HashSet<TurnMetric>();
+        HashSet<TurnMetric>? ambiguous = null;
         for (var i = 0; i < ends.Length; i++)
         {
             if (spanGapped[i] && spanOpeners[i] > 1)
             {
-                ambiguous.Add(ends[i]);
+                (ambiguous ??= []).Add(ends[i]);
             }
         }
 
@@ -411,11 +426,11 @@ internal static class TranscriptReplay
         var paired = 0;
         int? turnsBeforePage = null;
         var turnsBeforeAgree = true;
-        if (lastSeqOfCard is not null)
+        if (lastSeqOfCard is not null && bySeq is not null)
         {
             foreach (var (card, seq) in lastSeqOfCard)
             {
-                if (!bySeq.TryGetValue(seq, out var metric) || ambiguous.Contains(metric))
+                if (!bySeq.TryGetValue(seq, out var metric) || (ambiguous is not null && ambiguous.Contains(metric)))
                 {
                     continue;
                 }
@@ -447,6 +462,74 @@ internal static class TranscriptReplay
     /// covering the last message reaches past the compaction's sequence. Without a span (older history beyond the
     /// metrics rows, or a store that never recorded them) the replay's own open-turn state is the fallback.
     /// </summary>
+    private static TurnMetric[] SortMetricsByLastSeq(IReadOnlyList<TurnMetric> metrics)
+    {
+        if (metrics.Count == 0)
+        {
+            return [];
+        }
+
+        var list = new List<TurnMetric>(metrics.Count);
+        var sorted = true;
+        var prev = long.MinValue;
+        for (var i = 0; i < metrics.Count; i++)
+        {
+            var metric = metrics[i];
+            if (metric.LastSeq is > 0 and var seq)
+            {
+                if (seq < prev)
+                {
+                    sorted = false;
+                }
+
+                prev = seq;
+                list.Add(metric);
+            }
+        }
+
+        if (list.Count == 0)
+        {
+            return [];
+        }
+
+        if (!sorted)
+        {
+            list.Sort(static (a, b) => a.LastSeq!.Value.CompareTo(b.LastSeq!.Value));
+        }
+
+        return list.ToArray();
+    }
+
+    private static CompactionRecord[] SortCompactionsBySeq(IReadOnlyList<CompactionRecord> compactions)
+    {
+        if (compactions.Count == 0)
+        {
+            return [];
+        }
+
+        var result = new CompactionRecord[compactions.Count];
+        var sorted = true;
+        var prev = long.MinValue;
+        for (var i = 0; i < compactions.Count; i++)
+        {
+            var item = compactions[i];
+            if (item.Seq < prev)
+            {
+                sorted = false;
+            }
+
+            prev = item.Seq;
+            result[i] = item;
+        }
+
+        if (!sorted)
+        {
+            Array.Sort(result, static (a, b) => a.Seq.CompareTo(b.Seq));
+        }
+
+        return result;
+    }
+
     private static bool InCard(int rowAt, TurnMetric[] ends, bool turnOpen, long compactionSeq) =>
         rowAt < ends.Length
             ? ends[rowAt].LastSeq is { } last && last >= compactionSeq
@@ -661,16 +744,27 @@ internal static class TranscriptReplay
 
     private static string TextOf(ChatMessage message, bool skipAttachments = false)
     {
-        var builder = new StringBuilder();
-        foreach (var block in message.Content)
+        var content = message.Content;
+        string? single = null;
+        StringBuilder? builder = null;
+        for (var i = 0; i < content.Count; i++)
         {
+            var block = content[i];
             if (block is TextBlock text && !(skipAttachments && TextAttachment.IsAttachment(block)))
             {
-                builder.Append(text.Text);
+                if (single is null)
+                {
+                    single = text.Text;
+                }
+                else
+                {
+                    builder ??= new StringBuilder(single.Length + text.Text.Length).Append(single);
+                    builder.Append(text.Text);
+                }
             }
         }
 
-        return builder.ToString();
+        return builder is not null ? builder.ToString() : single ?? string.Empty;
     }
 
     private static string ShellOutputOf(ChatMessage message)

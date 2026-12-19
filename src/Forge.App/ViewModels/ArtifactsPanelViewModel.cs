@@ -201,8 +201,6 @@ internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
         bool hideUnnamedSnapshot,
         HashSet<string> expanded)
     {
-        var repliesText = string.Join(' ', named);
-
         // Both scopes are counted over every worktree of the project, so the two badges always mean "how many rows that scope
         // has": this session's view is what its own replies pointed at, the all-sessions view is the whole tree (narrowed by
         // the eye). Only the all-sessions view carries a worktree row per session, so two `reports/` never merge.
@@ -233,7 +231,7 @@ internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
             foreach (var path in EnumerateFiles(folder))
             {
                 var relative = Relative(folder, path);
-                var pointedAt = WorkspaceArtifacts.IsNamed(repliesText, relative);
+                var pointedAt = WorkspaceArtifacts.IsNamed(named, relative);
                 if (isMine && pointedAt)
                 {
                     mine++;
@@ -290,13 +288,23 @@ internal sealed class ArtifactsPanelViewModel : ObservableObject, IDisposable
     private static string RootOf(Dictionary<string, string> roots, string indexPath)
     {
         var separator = indexPath.IndexOf('/');
-        return separator > 0 && roots.TryGetValue(indexPath[..separator], out var root) ? root : roots[string.Empty];
+        if (separator > 0 && roots.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(indexPath.AsSpan(0, separator), out var root))
+        {
+            return root;
+        }
+
+        return roots[string.Empty];
     }
 
     private static string RelativeIn(Dictionary<string, string> roots, string indexPath)
     {
         var separator = indexPath.IndexOf('/');
-        return separator > 0 && roots.ContainsKey(indexPath[..separator]) ? indexPath[(separator + 1)..] : indexPath;
+        if (separator > 0 && roots.GetAlternateLookup<ReadOnlySpan<char>>().ContainsKey(indexPath.AsSpan(0, separator)))
+        {
+            return indexPath[(separator + 1)..];
+        }
+
+        return indexPath;
     }
 
     /// <summary>Watches every listed worktree's context folder, reusing active watchers whose directory stayed in scope.</summary>

@@ -422,16 +422,31 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         ? Math.Clamp((double)used / limit, 0, 1)
         : null;
 
+    private static readonly ContextSegment FilledSegment = new(true);
+    private static readonly ContextSegment EmptySegment = new(false);
+    private static readonly ContextSegment[][] SegmentPresets = CreateSegmentPresets();
+
+    private static ContextSegment[][] CreateSegmentPresets()
+    {
+        var presets = new ContextSegment[ContextSegment.Count + 1][];
+        for (var filled = 0; filled <= ContextSegment.Count; filled++)
+        {
+            var segments = new ContextSegment[ContextSegment.Count];
+            for (var index = 0; index < segments.Length; index++)
+            {
+                segments[index] = index < filled ? FilledSegment : EmptySegment;
+            }
+
+            presets[filled] = segments;
+        }
+
+        return presets;
+    }
+
     private static ContextSegment[] BuildSegments(double ratio)
     {
         var filled = (int)Math.Round(Math.Clamp(ratio, 0, 1) * ContextSegment.Count, MidpointRounding.AwayFromZero);
-        var segments = new ContextSegment[ContextSegment.Count];
-        for (var index = 0; index < segments.Length; index++)
-        {
-            segments[index] = new ContextSegment(index < filled);
-        }
-
-        return segments;
+        return SegmentPresets[filled];
     }
 
     /// <summary>

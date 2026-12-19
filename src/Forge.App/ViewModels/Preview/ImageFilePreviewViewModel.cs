@@ -65,6 +65,30 @@ internal sealed class ImageFilePreviewViewModel : FilePreviewViewModel
                 return BuildSvg(path, name, byteSize);
             }
 
+            if (decoder is null)
+            {
+                using var stream = new FileStream(
+                    path,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete,
+                    64 * 1024,
+                    FileOptions.SequentialScan);
+                ct.ThrowIfCancellationRequested();
+                Bitmap? decoded;
+                try
+                {
+                    decoded = ImageHeader.DecodeBounded(stream, MaxLongEdge, BitmapInterpolationMode.HighQuality);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    AppLogs.File.ZLogWarning($"image decode failed: {name}: {exception.Message}");
+                    return Failed(path, name, byteSize, PreviewStrings.ImageDecodeFailed(name));
+                }
+
+                return new ImageFilePreviewViewModel(path, name, byteSize, decoded, decoded.PixelSize.Width, decoded.PixelSize.Height);
+            }
+
             var data = File.ReadAllBytes(path);
             ct.ThrowIfCancellationRequested();
             return Build(data, name, byteSize, decoder, path);

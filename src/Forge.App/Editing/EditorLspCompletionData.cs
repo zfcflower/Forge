@@ -22,15 +22,18 @@ internal sealed class EditorLspCompletionData(
     /// <summary>How long an accepted item waits for its late edits before they are dropped.</summary>
     private static readonly TimeSpan LateEditsTimeout = TimeSpan.FromSeconds(5);
 
-    private readonly string? description = BuildDescription(item);
-    private readonly CancellationTokenSource cancel = new();
+    private string? description;
+    private bool descriptionBuilt;
+    private CancellationTokenSource? cancel;
     private CancellationTokenSource? prefetch;
     private Task<EditorLspEdit[]?>? resolution;
     private bool committed;
     private bool disposed;
 
+    private CancellationTokenSource EnsureCancel() => cancel ??= new CancellationTokenSource();
+
     /// <summary>The prefetch root, linked to the item's own so either of them can stop the answer.</summary>
-    private CancellationTokenSource BeginPrefetch() => CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
+    private CancellationTokenSource BeginPrefetch() => CancellationTokenSource.CreateLinkedTokenSource(EnsureCancel().Token);
 
     /// <summary>
     /// Releases both roots: an item that left the popup (cancelled, or never accepted) has nothing left to wait for, and a
@@ -50,13 +53,29 @@ internal sealed class EditorLspCompletionData(
             pending.Dispose();
         }
 
-        cancel.Dispose();
+        if (cancel is { } root)
+        {
+            cancel = null;
+            root.Dispose();
+        }
     }
 
     public IImage Image => null!;
     public string Text => item.FilterText;
     public object Content => item.Label;
-    public object Description => description!;
+    public object Description
+    {
+        get
+        {
+            if (!descriptionBuilt)
+            {
+                description = BuildDescription(item);
+                descriptionBuilt = true;
+            }
+
+            return description!;
+        }
+    }
     public double Priority => -rank;
 
     private bool NeedsResolve => resolve is not null && item.Source is not null;
@@ -93,7 +112,7 @@ internal sealed class EditorLspCompletionData(
             return;
         }
 
-        cancel.Cancel();
+        cancel?.Cancel();
         Dispose();
     }
 
@@ -142,7 +161,7 @@ internal sealed class EditorLspCompletionData(
         if (after is not null)
         {
             // The text went in at once; the import follows when the server has it.
-            resolution ??= ResolveAsync(0, cancel.Token);
+            resolution ??= ResolveAsync(0, EnsureCancel().Token);
             _ = ApplyLateAsync(document, after);
             return;
         }
@@ -165,7 +184,7 @@ internal sealed class EditorLspCompletionData(
     {
         try
         {
-            cancel.CancelAfter(LateEditsTimeout);
+            EnsureCancel().CancelAfter(LateEditsTimeout);
             if (await resolution!.ConfigureAwait(true) is { Length: > 0 } edits &&
                 !EditorLspEditApplier.TryApplyLate(document, edits, log, after))
             {
@@ -182,12 +201,15 @@ internal sealed class EditorLspCompletionData(
         }
     }
 
-    private static string? BuildDescription(EditorLspCompletionItem item) =>
-        (item.Detail, item.Documentation) switch
+    private static string? BuildDescription(EditorLspCompletionItem item)
+    {
+        var documentation = EditorLspMarkup.ToPlain(item.Documentation, 1200, 20);
+        return (item.Detail, documentation) switch
         {
             (null or "", null or "") => null,
-            (null or "", var documentation) => documentation,
+            (null or "", var doc) => doc,
             (var detail, null or "") => detail,
-            var (detail, documentation) => detail + "\n\n" + documentation,
+            var (detail, doc) => detail + "\n\n" + doc,
         };
+    }
 }

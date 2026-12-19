@@ -1,7 +1,10 @@
 using System.Globalization;
 using System.Text;
+using Forge.App.Changes;
 using Forge.App.Changes.Markdown;
 using Forge.App.Services;
+using Forge.App.Terminal;
+using Forge.App.Terminal.Vt;
 using Forge.App.ViewModels;
 using Forge.App.ViewModels.Preview;
 using Forge.Editor.Diff;
@@ -26,6 +29,10 @@ internal static class UiPerfScenarios
         yield return DiffLineCompute();
         yield return PreviewTable(fixtures);
         yield return PreviewPalette(fixtures);
+        yield return TerminalSearchScan();
+        yield return ComposerSuggestionsBench();
+        yield return ScriptReportBench();
+        yield return DiffSyntaxTokenize();
     }
 
     private static BenchScenario SidebarCollections() =>
@@ -331,5 +338,153 @@ internal static class UiPerfScenarios
         }
 
         return sb.ToString();
+    }
+
+    private static BenchScenario TerminalSearchScan() =>
+        new(
+            "terminal.search",
+            "terminal",
+            Heavy: false,
+            PrepareAsync: _ =>
+            {
+                const int lineCount = 5_000;
+                const int cols = 100;
+                var emulator = new TerminalEmulator(cols, 40, scrollbackLimit: lineCount, new NoOpTerminalHost());
+                var payload = Encoding.UTF8.GetBytes("2026-12-19T12:00:00Z INFO forge.worker processing request id=12345 status=ok latency_ms=42 path=src/App.cs\r\n");
+                for (var i = 0; i < lineCount; i++)
+                {
+                    emulator.Feed(payload);
+                }
+
+                var lines = new TerminalLine[emulator.ScrollbackCount];
+                for (var i = 0; i < lines.Length; i++)
+                {
+                    lines[i] = emulator.GetLine(i);
+                }
+
+                return Task.FromResult(new BenchCase
+                {
+                    Warmup = 2,
+                    Iterations = 10,
+                    Note = $"{lines.Length} scrollback lines x {cols} cols: SnapshotLine + Find('latency_ms')",
+                    Run = _ =>
+                    {
+                        var snapshots = new TerminalSearchLine[lines.Length];
+                        for (var i = 0; i < lines.Length; i++)
+                        {
+                            snapshots[i] = TerminalSearch.SnapshotLine(lines[i]);
+                        }
+
+                        var matches = TerminalSearch.Find(snapshots, "latency_ms", caseSensitive: false, baseDropped: 0);
+                        return Task.FromResult(new OpResult(Items: lines.Length, Signature: matches.Count));
+                    },
+                });
+            });
+
+    private static BenchScenario ComposerSuggestionsBench() =>
+        new(
+            "composer.suggestions",
+            "composer",
+            Heavy: false,
+            PrepareAsync: _ =>
+            {
+                const int pathCount = 10_000;
+                var paths = new string[pathCount];
+                for (var i = 0; i < pathCount; i++)
+                {
+                    paths[i] = $"src/Forge.Module{i % 20}/Area{i % 15}/Sub{i % 7}/Component{i:D5}.cs";
+                }
+
+                const string prose = "Please optimize memory allocation in the transcript renderer without changing behavior.";
+                return Task.FromResult(new BenchCase
+                {
+                    Warmup = 5,
+                    Iterations = 40,
+                    Note = $"100 prose FindToken calls + FilterFiles({pathCount} paths, 'comp', top 50)",
+                    Run = _ =>
+                    {
+                        var sig = 0;
+                        for (var c = 1; c < prose.Length; c++)
+                        {
+                            sig += (int)ComposerSuggestions.FindToken(prose, c).Kind;
+                        }
+
+                        var filtered = ComposerSuggestions.FilterFiles(paths, "comp", ComposerSuggestions.MaxFileResults);
+                        return Task.FromResult(new OpResult(Items: pathCount, Signature: sig + filtered.Count));
+                    },
+                });
+            });
+
+    private static BenchScenario ScriptReportBench() =>
+        new(
+            "script.report",
+            "script",
+            Heavy: false,
+            PrepareAsync: _ =>
+            {
+                var plain = Fixtures.MakeText(4096);
+                var withMarkers = plain + "\n\n[--- calls 4 total · 1 failed ---]\n#1 read · ok · src/A.cs\n#2 edit · ok · src/B.cs\n#3 read · ok · src/C.cs\n#4 shell · failed · dotnet build — exit 1\n\n[--- changed 2 files ---]\nsrc/B.cs\nsrc/C.cs\n";
+                return Task.FromResult(new BenchCase
+                {
+                    Warmup = 10,
+                    Iterations = 100,
+                    Note = "10x Parse(4 KiB plain) + 10x Parse(with markers) + Failed/Groups/ChangedTargets",
+                    Run = _ =>
+                    {
+                        var sig = 0;
+                        for (var i = 0; i < 10; i++)
+                        {
+                            var r1 = ScriptReport.Parse(plain);
+                            sig += r1.Body.Length;
+                            var r2 = ScriptReport.Parse(withMarkers);
+                            sig += r2.Failed.Count + r2.Groups.Count + r2.ChangedTargets.Count;
+                        }
+
+                        return Task.FromResult(new OpResult(Items: 20, Signature: sig));
+                    },
+                });
+            });
+
+    private static BenchScenario DiffSyntaxTokenize() =>
+        new(
+            "diff.syntax",
+            "diff",
+            Heavy: false,
+            PrepareAsync: _ =>
+            {
+                var lines = BuildCodeText(500, shiftHeader: false).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+                var context = new DiffSyntaxColorizer.ThemeContext(TextMateSharp.Grammars.ThemeName.DarkPlus);
+                var grammar = context.GrammarFor(context.Options.GetScopeByLanguageId("csharp"))
+                    ?? throw new InvalidOperationException("csharp grammar missing");
+
+                return Task.FromResult(new BenchCase
+                {
+                    Warmup = 3,
+                    Iterations = 30,
+                    Note = $"{lines.Length} C# lines tokenized through DiffSyntaxColorizer.ThemeContext",
+                    Run = _ =>
+                    {
+                        TextMateSharp.Grammars.IStateStack? state = null;
+                        var total = 0;
+                        for (var i = 0; i < lines.Length; i++)
+                        {
+                            var (tokens, next) = context.Tokenize(grammar, lines[i], state);
+                            total += tokens.Length;
+                            state = next;
+                        }
+
+                        return Task.FromResult(new OpResult(Items: lines.Length, Signature: total));
+                    },
+                });
+            });
+
+    private sealed class NoOpTerminalHost : ITerminalEmulatorHost
+    {
+        public TerminalColor DefaultForeground => default;
+        public TerminalColor DefaultBackground => default;
+        public void Respond(ReadOnlySpan<byte> bytes) { }
+        public void TitleChanged(string title) { }
+        public void Bell() { }
+        public void ClipboardWrite(string text) { }
     }
 }

@@ -32,6 +32,8 @@ internal static class CodeHighlighter
     public static DiffSyntaxColorizer.Token[][]? Tokenize(string code, string info, bool dark) =>
         Tokenize(code, info, dark, out _);
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> ScopeCache = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Tokenizes <paramref name="code"/> and hands back the split source lines so callers do not split twice.</summary>
     public static DiffSyntaxColorizer.Token[][]? Tokenize(string code, string info, bool dark, out string[] lines)
     {
@@ -70,19 +72,24 @@ internal static class CodeHighlighter
 
     private static string? ScopeOf(RegistryOptions options, string language)
     {
-        var extension = Extensions.TryGetValue(language, out var mapped) ? mapped : "." + language;
-        if (extension.Length == 0)
+        if (ScopeCache.TryGetValue(language, out var cached))
         {
-            return null;
+            return cached;
         }
 
-        return options.GetScopeByExtension(extension) ?? options.GetScopeByLanguageId(language.ToLowerInvariant());
+        var extension = Extensions.TryGetValue(language, out var mapped) ? mapped : "." + language;
+        var resolved = extension.Length == 0
+            ? null
+            : options.GetScopeByExtension(extension) ?? options.GetScopeByLanguageId(language.ToLowerInvariant());
+        ScopeCache.TryAdd(language, resolved);
+        return resolved;
     }
 
     internal static string FirstWord(string info)
     {
         var span = info.AsSpan().TrimStart();
         var end = span.IndexOfAny(' ', '\t', '{');
-        return (end < 0 ? span : span[..end]).ToString();
+        var word = end < 0 ? span : span[..end];
+        return word.Length == info.Length ? info : word.ToString();
     }
 }

@@ -1,4 +1,5 @@
 using System.Globalization;
+using Avalonia.Media.Immutable;
 using Avalonia;
 using Avalonia.Media;
 
@@ -652,15 +653,33 @@ internal abstract class MathBox
 /// <summary>Builds <see cref="MathBox"/> trees for a node.</summary>
 internal sealed class MathBuilder(Typeface regular, IBrush? brush)
 {
+    private static readonly Typeface AccentFace = new("Cambria Math, Segoe UI Symbol");
+
     private readonly Typeface upright = regular;
     private readonly Typeface italic = new(regular.FontFamily, FontStyle.Italic, FontWeight.Normal);
     private readonly Typeface bold = new(regular.FontFamily, FontStyle.Normal, FontWeight.Bold);
     private readonly IBrush? brush = brush;
+    private readonly Dictionary<double, IPen> pens = [];
+
+    private IPen PenOf(double thickness)
+    {
+        if (!pens.TryGetValue(thickness, out var pen))
+        {
+            pen = brush is IImmutableBrush immutable
+                ? new ImmutablePen(immutable, thickness)
+                : brush is ISolidColorBrush solid
+                    ? new ImmutablePen(new ImmutableSolidColorBrush(solid.Color, solid.Opacity), thickness)
+                    : new Pen(brush, thickness);
+            pens[thickness] = pen;
+        }
+
+        return pen;
+    }
 
     internal MathBox Build(MathNode node, double size, bool displayStyle) => node switch
     {
         MathRow row => Row(row, size, displayStyle),
-        MathParser.BinaryText binary => Row([Space(size * 0.22), Glyph(binary.Text, upright, size), Space(size * 0.22)]),
+        MathParser.BinaryText binary => new GlyphBox(binary.Text, upright, size, brush, size * 0.22, size * 0.22),
         MathText text => Glyph(text.Text, text.Bold ? bold : text.Italic ? italic : upright, text.Text is "∑" or "∏" or "∐" or "∫" or "∬" or "∭" or "∮" or "⋃" or "⋂" or "⨁" or "⨂" or "⋁" or "⋀" ? size * (displayStyle ? 1.45 : 1.15) : size),
         MathSpace space => Space(space.Ems * size),
         MathScripts scripts => Scripts(scripts, size, displayStyle),
@@ -708,14 +727,14 @@ internal sealed class MathBuilder(Typeface regular, IBrush? brush)
     private MathBox Fraction(MathFraction node, double size, bool displayStyle)
     {
         var childSize = displayStyle ? size : size * 0.8;
-        return new FractionBox(Build(node.Numerator, childSize, false), Build(node.Denominator, childSize, false), size, brush);
+        return new FractionBox(Build(node.Numerator, childSize, false), Build(node.Denominator, childSize, false), size, PenOf(Math.Max(1, size * 0.06)));
     }
 
     private MathBox Root(MathRoot node, double size, bool displayStyle)
     {
         var body = Build(node.Body, size, displayStyle);
         var index = node.Index is null ? null : Build(node.Index, size * 0.6, false);
-        return new RootBox(body, index, size, brush);
+        return new RootBox(body, index, size, PenOf(Math.Max(1, size * 0.07)));
     }
 
     private MathBox Fenced(MathFenced node, double size, bool displayStyle)
@@ -749,7 +768,7 @@ internal sealed class MathBuilder(Typeface regular, IBrush? brush)
     private MathBox Accent(MathParser.MathAccent node, double size, bool displayStyle)
     {
         var body = Build(node.Body, size, displayStyle);
-        return new AccentBox(body, node.Mark, size, brush);
+        return new AccentBox(body, node.Mark, size, brush, PenOf(Math.Max(1, size * 0.06)));
     }
 
     private sealed class SpaceBox : MathBox
@@ -764,17 +783,19 @@ internal sealed class MathBuilder(Typeface regular, IBrush? brush)
     private sealed class GlyphBox : MathBox
     {
         private readonly FormattedText text;
+        private readonly double leftPad;
 
-        internal GlyphBox(string value, Typeface face, double size, IBrush? brush)
+        internal GlyphBox(string value, Typeface face, double size, IBrush? brush, double leftPad = 0, double rightPad = 0)
         {
+            this.leftPad = leftPad;
             text = new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, face, size, brush);
-            Width = text.WidthIncludingTrailingWhitespace;
+            Width = leftPad + text.WidthIncludingTrailingWhitespace + rightPad;
             Ascent = text.Baseline;
             Descent = Math.Max(0, text.Height - text.Baseline);
         }
 
         public override void Draw(DrawingContext context, double x, double baseline) =>
-            context.DrawText(text, new Point(x, baseline - Ascent));
+            context.DrawText(text, new Point(x + leftPad, baseline - Ascent));
     }
 
     private sealed class HorizontalBox : MathBox
@@ -866,15 +887,15 @@ internal sealed class MathBuilder(Typeface regular, IBrush? brush)
         private readonly MathBox numerator;
         private readonly MathBox denominator;
         private readonly double axis;
-        private readonly Pen pen;
+        private readonly IPen pen;
 
-        internal FractionBox(MathBox numerator, MathBox denominator, double size, IBrush? brush)
+        internal FractionBox(MathBox numerator, MathBox denominator, double size, IPen pen)
         {
             this.numerator = numerator;
             this.denominator = denominator;
             axis = size * 0.28;
             var gap = size * 0.14;
-            pen = new Pen(brush, Math.Max(1, size * 0.06));
+            this.pen = pen;
             Width = Math.Max(numerator.Width, denominator.Width) + size * 0.3;
             Ascent = axis + gap + numerator.Descent + numerator.Ascent;
             Descent = Math.Max(0, denominator.Ascent + denominator.Descent + gap - axis);
@@ -896,38 +917,41 @@ internal sealed class MathBuilder(Typeface regular, IBrush? brush)
         private readonly MathBox? index;
         private readonly double size;
         private readonly double tick;
-        private readonly Pen pen;
+        private readonly double topOffset;
+        private readonly IPen pen;
+        private readonly StreamGeometry geometry;
 
-        internal RootBox(MathBox body, MathBox? index, double size, IBrush? brush)
+        internal RootBox(MathBox body, MathBox? index, double size, IPen pen)
         {
             this.body = body;
             this.index = index;
             this.size = size;
-            pen = new Pen(brush, Math.Max(1, size * 0.07));
+            this.pen = pen;
             tick = size * 0.6 + Math.Max(0, (index?.Width ?? 0) - size * 0.25);
             Width = tick + body.Width + size * 0.1;
             Ascent = body.Ascent + size * 0.22;
             Descent = body.Descent;
+            topOffset = -Ascent + pen.Thickness / 2;
+            var bottomOffset = body.Descent;
+            var left = index is null ? 0 : Math.Max(0, index.Width - size * 0.25);
+            geometry = new StreamGeometry();
+            using var g = geometry.Open();
+            g.BeginFigure(new Point(left, -size * 0.2), false);
+            g.LineTo(new Point(left + size * 0.15, -size * 0.28));
+            g.LineTo(new Point(left + size * 0.3, bottomOffset));
+            g.LineTo(new Point(left + size * 0.52, topOffset));
+            g.LineTo(new Point(Width, topOffset));
+            g.EndFigure(false);
         }
 
         public override void Draw(DrawingContext context, double x, double baseline)
         {
-            var top = baseline - Ascent + pen.Thickness / 2;
-            var bottom = baseline + body.Descent;
-            var left = x + (index is null ? 0 : Math.Max(0, index.Width - size * 0.25));
-            var geometry = new StreamGeometry();
-            using (var g = geometry.Open())
+            using (context.PushTransform(Avalonia.Matrix.CreateTranslation(x, baseline)))
             {
-                g.BeginFigure(new Point(left, baseline - size * 0.2), false);
-                g.LineTo(new Point(left + size * 0.15, baseline - size * 0.28));
-                g.LineTo(new Point(left + size * 0.3, bottom));
-                g.LineTo(new Point(left + size * 0.52, top));
-                g.LineTo(new Point(x + Width, top));
-                g.EndFigure(false);
+                context.DrawGeometry(null, pen, geometry);
             }
 
-            context.DrawGeometry(null, pen, geometry);
-            index?.Draw(context, x, top + index.Ascent + size * 0.35);
+            index?.Draw(context, x, baseline + topOffset + index.Ascent + size * 0.35);
             body.Draw(context, x + tick, baseline);
         }
     }
@@ -943,8 +967,9 @@ internal sealed class MathBuilder(Typeface regular, IBrush? brush)
             var natural = new FormattedText(text.Length == 0 ? " " : text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, face, size, brush);
             var wanted = body.Ascent + body.Descent;
             var scale = Math.Max(1, Math.Min(3.2, wanted / Math.Max(1, natural.Height)));
-            var fontSize = size * scale;
-            glyph = new FormattedText(text.Length == 0 ? " " : text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, face, fontSize, brush);
+            glyph = scale == 1
+                ? natural
+                : new FormattedText(text.Length == 0 ? " " : text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, face, size * scale, brush);
             Width = text.Length == 0 ? 0 : glyph.WidthIncludingTrailingWhitespace;
             Ascent = Math.Max(body.Ascent, glyph.Baseline * 0.9);
             Descent = Math.Max(body.Descent, glyph.Height - glyph.Baseline);
@@ -979,22 +1004,43 @@ internal sealed class MathBuilder(Typeface regular, IBrush? brush)
             this.leftAligned = leftAligned;
             gapX = size * 0.9;
             gapY = size * 0.25;
-            var columnCount = cells.Count == 0 ? 0 : cells.Max(static row => row.Count);
+            var columnCount = 0;
+            for (var r = 0; r < cells.Count; r++)
+            {
+                if (cells[r].Count > columnCount)
+                {
+                    columnCount = cells[r].Count;
+                }
+            }
+
             columns = new double[columnCount];
             rowAscent = new double[cells.Count];
             rowDescent = new double[cells.Count];
             for (var r = 0; r < cells.Count; r++)
             {
-                for (var c = 0; c < cells[r].Count; c++)
+                var row = cells[r];
+                for (var c = 0; c < row.Count; c++)
                 {
-                    columns[c] = Math.Max(columns[c], cells[r][c].Width);
-                    rowAscent[r] = Math.Max(rowAscent[r], cells[r][c].Ascent);
-                    rowDescent[r] = Math.Max(rowDescent[r], cells[r][c].Descent);
+                    columns[c] = Math.Max(columns[c], row[c].Width);
+                    rowAscent[r] = Math.Max(rowAscent[r], row[c].Ascent);
+                    rowDescent[r] = Math.Max(rowDescent[r], row[c].Descent);
                 }
             }
 
-            Width = columns.Sum() + gapX * Math.Max(0, columnCount - 1);
-            var height = rowAscent.Sum() + rowDescent.Sum() + gapY * Math.Max(0, cells.Count - 1);
+            var widthSum = 0d;
+            for (var c = 0; c < columnCount; c++)
+            {
+                widthSum += columns[c];
+            }
+
+            Width = widthSum + gapX * Math.Max(0, columnCount - 1);
+            var heightSum = 0d;
+            for (var r = 0; r < cells.Count; r++)
+            {
+                heightSum += rowAscent[r] + rowDescent[r];
+            }
+
+            var height = heightSum + gapY * Math.Max(0, cells.Count - 1);
             // The block is centred on the math axis, like a delimiter-wrapped matrix is.
             var axis = size * 0.28;
             Ascent = height / 2 + axis;
@@ -1024,10 +1070,10 @@ internal sealed class MathBuilder(Typeface regular, IBrush? brush)
     {
         private readonly MathBox body;
         private readonly FormattedText? mark;
-        private readonly Pen? line;
+        private readonly IPen? line;
         private readonly bool under;
 
-        internal AccentBox(MathBox body, string markText, double size, IBrush? brush)
+        internal AccentBox(MathBox body, string markText, double size, IBrush? brush, IPen linePen)
         {
             this.body = body;
             Width = body.Width;
@@ -1035,7 +1081,7 @@ internal sealed class MathBuilder(Typeface regular, IBrush? brush)
             Descent = body.Descent;
             if (markText is "‾" or "_")
             {
-                line = new Pen(brush, Math.Max(1, size * 0.06));
+                line = linePen;
                 under = markText == "_";
                 if (under)
                 {
@@ -1048,7 +1094,7 @@ internal sealed class MathBuilder(Typeface regular, IBrush? brush)
             }
             else
             {
-                mark = new FormattedText(markText, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Cambria Math, Segoe UI Symbol"), size, brush);
+                mark = new FormattedText(markText, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, AccentFace, size, brush);
                 Ascent += size * 0.25;
             }
         }

@@ -149,7 +149,7 @@ internal sealed partial class ToolRowViewModel(
         }
 
         argumentsRead = true;
-        if (inlineArguments is not { Length: > 0 } raw)
+        if (inlineArguments is not { Length: > 0 } raw || !raw.Contains("path", StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
@@ -626,41 +626,103 @@ internal sealed partial class ToolRowViewModel(
 
     internal static string Compact(string text, int limit)
     {
-        var builder = new StringBuilder(Math.Min(text.Length, limit));
-        var pendingSpace = false;
-        foreach (var character in text)
+        if (text.Length == 0 || limit <= 0)
         {
+            return string.Empty;
+        }
+
+        if (text.Length <= limit && !NeedsCompact(text))
+        {
+            return text;
+        }
+
+        Span<char> stack = limit <= 255 ? stackalloc char[256] : default;
+        var builder = limit > 255 ? new StringBuilder(Math.Min(text.Length, limit)) : null;
+        var length = 0;
+        var pendingSpace = false;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var character = text[i];
             if (char.IsWhiteSpace(character))
             {
-                pendingSpace = builder.Length > 0;
+                pendingSpace = length > 0;
                 continue;
             }
 
-            // The space a run of whitespace owes counts against the cap before the next character is admitted: without
-            // it the space and the character together could push the line past the limit before the ellipsis lands.
-            if (builder.Length + (pendingSpace ? 1 : 0) >= limit)
+            if (length + (pendingSpace ? 1 : 0) >= limit)
             {
-                // A cut inside a surrogate pair would end the line on half a character; the orphan half is dropped so
-                // the ellipsis renders next to a whole one.
-                if (builder.Length > 0 && char.IsHighSurrogate(builder[builder.Length - 1]))
+                if (length > 0 && char.IsHighSurrogate(builder is null ? stack[length - 1] : builder[length - 1]))
                 {
-                    builder.Length--;
+                    length--;
+                    if (builder is not null)
+                    {
+                        builder.Length = length;
+                    }
                 }
 
-                builder.Append('…');
+                if (builder is null)
+                {
+                    stack[length++] = '…';
+                }
+                else
+                {
+                    builder.Append('…');
+                }
+
                 break;
             }
 
             if (pendingSpace)
             {
-                builder.Append(' ');
+                if (builder is null)
+                {
+                    stack[length++] = ' ';
+                }
+                else
+                {
+                    builder.Append(' ');
+                    length++;
+                }
+
                 pendingSpace = false;
             }
 
-            builder.Append(character);
+            if (builder is null)
+            {
+                stack[length++] = character;
+            }
+            else
+            {
+                builder.Append(character);
+                length++;
+            }
         }
 
-        return builder.ToString();
+        return builder is null ? new string(stack[..length]) : builder.ToString();
+    }
+
+    private static bool NeedsCompact(string text)
+    {
+        var previousSpace = true;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (char.IsWhiteSpace(ch))
+            {
+                if (ch != ' ' || previousSpace || i == text.Length - 1)
+                {
+                    return true;
+                }
+
+                previousSpace = true;
+            }
+            else
+            {
+                previousSpace = false;
+            }
+        }
+
+        return false;
     }
 }
 

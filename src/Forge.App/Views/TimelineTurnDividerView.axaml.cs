@@ -8,7 +8,19 @@ namespace Forge.App.Views;
 /// </summary>
 public partial class TimelineTurnDividerView : UserControl
 {
-    public TimelineTurnDividerView() => InitializeComponent();
+    public TimelineTurnDividerView()
+    {
+        InitializeComponent();
+        DividerRoot.AddHandler(ToolTip.ToolTipOpeningEvent, OnToolTipOpening);
+    }
+
+    private void OnToolTipOpening(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (DataContext is ViewModels.TurnDividerViewModel divider)
+        {
+            ToolTip.SetTip(DividerRoot, divider.Tooltip);
+        }
+    }
 
     /// <summary>
     /// The line is a computed property raised through <c>RefreshText</c>; a row realized from the pool (or realized

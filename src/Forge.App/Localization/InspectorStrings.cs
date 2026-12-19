@@ -15,7 +15,7 @@ internal static partial class InspectorStrings
 
     /// <summary>"12 个文件 · 按轮次/未提交改动/全部改动".</summary>
     public static string ChangesSummaryLine(int files, bool byTurn, bool allChanges = false) =>
-        ChangesSummary(            ChangesSummaryFilesText(files),             Loc.Instance[allChanges ? Keys.ChangesAll : byTurn ? Keys.ChangesByTurn : Keys.ChangesUncommitted]);
+        ChangesSummary(ChangesSummaryFilesText(files), allChanges ? ChangesAll : byTurn ? ChangesByTurn : ChangesUncommitted);
 
     /// <summary>"第 3 轮 · 12:30:45" for one entry of the by-turn picker.</summary>
     public static LocText ChangeTurnLabel(int turn, DateTimeOffset startedAt) =>
@@ -111,20 +111,20 @@ internal static partial class InspectorStrings
     {
         if (isDraft)
         {
-            return Loc.Instance[Keys.ReviewDraft];
+            return ReviewDraft;
         }
 
         if (isResolved)
         {
-            return Loc.Instance[Keys.ReviewResolved];
+            return ReviewResolved;
         }
 
         return state switch
         {
-            ReviewCommentState.Dismissed => Loc.Instance[Keys.ReviewPanelStateDismissed],
-            ReviewCommentState.Disputed => Loc.Instance[Keys.ReviewPanelStateDisputed],
-            ReviewCommentState.Awaiting => Loc.Instance[Keys.ReviewPanelStateAwaiting],
-            _ => Loc.Instance[Keys.ReviewUnresolved],
+            ReviewCommentState.Dismissed => ReviewPanelStateDismissed,
+            ReviewCommentState.Disputed => ReviewPanelStateDisputed,
+            ReviewCommentState.Awaiting => ReviewPanelStateAwaiting,
+            _ => ReviewUnresolved,
         };
     }
 

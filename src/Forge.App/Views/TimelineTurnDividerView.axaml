@@ -5,34 +5,10 @@
              xmlns:wc="using:Forge.App.Workbench.Controls"
              x:Class="Forge.App.Views.TimelineTurnDividerView"
              x:DataType="vm:TurnDividerViewModel">
-  <UserControl.Styles>
-    <!-- The numbers ride on the rule inside a pad of the card's own colour: the wave runs behind them without cutting a glyph.
-         In a transcript that folds older turns the pad is the fold handle, so it is a button there. -->
-    <Style Selector="Button.divider-pad">
-      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Padding" Value="10,0" />
-      <Setter Property="HorizontalAlignment" Value="Center" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="HorizontalContentAlignment" Value="Center" />
-    </Style>
-    <Style Selector="Button.divider-pad:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-    </Style>
-    <Style Selector="Button.divider-pad:pressed /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-    </Style>
-    <Style Selector="Button.divider-pad.collapsible">
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
-  </UserControl.Styles>
-
   <!-- The round-end row: the axis stops on this round's closing node (a check when the round finished cleanly, the failure
        icon when it did not) and the round's numbers sit centred on a wavy rule that closes the round. The rule crosses the
        numbers' middle, so a card-coloured pad behind them keeps the wave off the glyphs. The hover carries the breakdown. -->
-  <Grid Background="Transparent" ToolTip.Tip="{Binding Tooltip}">
+  <Grid x:Name="DividerRoot" Background="Transparent" ToolTip.Tip="">
     <Panel Margin="0,5,8,8">
       <views:WavyUnderline Height="5" VerticalAlignment="Center" Stroke="{DynamicResource BorderBrush}" />
       <!-- One click target for the whole label: folding a turn is a click on the row that closes it, not a second control

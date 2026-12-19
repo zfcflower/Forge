@@ -1,4 +1,4 @@
-using System.Globalization;
+using System.Buffers.Text;
 using System.Text;
 
 namespace Forge.App.ViewModels.Preview;
@@ -24,25 +24,55 @@ internal static class LfsPointerParser
         string? oid = null;
         long? size = null;
         string? version = null;
-        var text = Encoding.UTF8.GetString(firstBytes);
-        foreach (var raw in text.Split('\n'))
+        var remaining = firstBytes;
+        while (!remaining.IsEmpty)
         {
-            var line = raw.TrimEnd('\r');
-            if (line.StartsWith("version ", StringComparison.Ordinal))
+            var lf = remaining.IndexOf((byte)'\n');
+            ReadOnlySpan<byte> line;
+            if (lf < 0)
             {
-                version = line["version ".Length..].TrimEnd();
+                line = remaining;
+                remaining = default;
             }
-            else if (line.StartsWith("oid sha256:", StringComparison.Ordinal))
+            else
             {
-                oid = line["oid ".Length..].TrimEnd();
+                line = remaining[..lf];
+                remaining = remaining[(lf + 1)..];
             }
-            else if (line.StartsWith("size ", StringComparison.Ordinal) &&
-                     long.TryParse(line.AsSpan("size ".Length), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed))
+
+            if (line.Length > 0 && line[^1] == (byte)'\r')
+            {
+                line = line[..^1];
+            }
+
+            if (line.StartsWith("version "u8))
+            {
+                version = Encoding.UTF8.GetString(TrimEndAsciiWhitespace(line["version "u8.Length..]));
+            }
+            else if (line.StartsWith("oid sha256:"u8))
+            {
+                oid = Encoding.UTF8.GetString(TrimEndAsciiWhitespace(line["oid "u8.Length..]));
+            }
+            else if (line.StartsWith("size "u8)
+                     && Utf8Parser.TryParse(line["size "u8.Length..], out long parsed, out var consumed)
+                     && consumed == line.Length - "size "u8.Length
+                     && parsed >= 0)
             {
                 size = parsed;
             }
         }
 
         return new LfsPointer(oid, size, version);
+    }
+
+    private static ReadOnlySpan<byte> TrimEndAsciiWhitespace(ReadOnlySpan<byte> span)
+    {
+        var end = span.Length;
+        while (end > 0 && span[end - 1] is (byte)' ' or (byte)'\t' or (byte)'\r')
+        {
+            end--;
+        }
+
+        return span[..end];
     }
 }

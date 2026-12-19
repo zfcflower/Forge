@@ -15,15 +15,16 @@ internal readonly record struct TerminalSearchMatch(long LineBase, int StartColu
     public int AbsoluteLine(long dropped) => (int)(LineBase - dropped);
 }
 
-/// <summary>One line's plain text plus, for every UTF-16 code unit, the cell column it starts in and how many cells it spans.
+/// <summary>One line's plain text plus, for non-simple lines (wide/combining/non-BMP), the per-UTF-16-unit column start and span width.
+/// When <see cref="StartColumns"/> is <see langword="null"/>, every UTF-16 code unit maps 1:1 to its own single-width column.
 /// A <see langword="default"/> value stands for a blank row: <see cref="TerminalSearch.Find"/> skips it without touching the maps.</summary>
-internal readonly struct TerminalSearchLine(string text, int[] startColumns, int[] widths)
+internal readonly struct TerminalSearchLine(string text, int[]? startColumns, int[]? widths)
 {
     public string Text { get; } = text;
 
-    public int[] StartColumns { get; } = startColumns;
+    public int[]? StartColumns { get; } = startColumns;
 
-    public int[] Widths { get; } = widths;
+    public int[]? Widths { get; } = widths;
 }
 
 /// <summary>
@@ -38,13 +39,57 @@ internal static class TerminalSearch
     /// Extracts one row's text and column map. Blank cells become spaces (they are part of the visual line), wide
     /// characters contribute one rune but two cell columns, and combining marks attach to the base cell.
     /// </summary>
-    public static TerminalSearchLine SnapshotLine(TerminalLine line)
+    public static TerminalSearchLine SnapshotLine(TerminalLine line, StringBuilder? reusable = null)
     {
         ArgumentNullException.ThrowIfNull(line);
-        var text = new StringBuilder(line.Count);
-        var startColumns = new int[line.Count + 8];
-        var widths = new int[line.Count + 8];
+        var cells = line.Cells;
+        var text = reusable ?? new StringBuilder(cells.Length);
+        text.Clear();
+        text.EnsureCapacity(cells.Length);
+
+        // Fast path: most terminal lines are pure single-width BMP without combining marks, so column == charIndex and width == 1
+        // with zero column-map int[] allocations.
+        var allSimple = true;
+        for (var column = 0; column < cells.Length; column++)
+        {
+            var cell = cells[column];
+            if (cell.IsWideContinuation || line.GetCombining(column) is not null)
+            {
+                allSimple = false;
+                break;
+            }
+
+            var r = cell.Rune;
+            if (r == 0)
+            {
+                text.Append(' ');
+            }
+            else if (r < 0x80)
+            {
+                text.Append((char)r);
+            }
+            else if (r <= 0xFFFF && CellWidth.Of(r) == 1)
+            {
+                text.Append((char)r);
+            }
+            else
+            {
+                allSimple = false;
+                break;
+            }
+        }
+
+        if (allSimple)
+        {
+            return new TerminalSearchLine(text.ToString(), startColumns: null, widths: null);
+        }
+
+        // Slow path for lines containing wide characters, non-BMP runes, or combining marks.
+        text.Clear();
+        var startColumns = new int[cells.Length];
+        var widths = new int[cells.Length];
         var count = 0;
+        Span<char> utf16 = stackalloc char[2];
 
         void AppendChar(char character, int column, int width)
         {
@@ -60,9 +105,9 @@ internal static class TerminalSearch
             count++;
         }
 
-        for (var column = 0; column < line.Count; column++)
+        for (var column = 0; column < cells.Length; column++)
         {
-            var cell = line[column];
+            var cell = cells[column];
             if (cell.IsWideContinuation)
             {
                 continue;
@@ -74,11 +119,18 @@ internal static class TerminalSearch
                 continue;
             }
 
-            var rune = char.ConvertFromUtf32(cell.Rune);
-            AppendChar(rune[0], column, CellWidth.Of(cell.Rune));
-            for (var i = 1; i < rune.Length; i++)
+            if (cell.Rune < 0x80)
             {
-                AppendChar(rune[i], column, 0);
+                AppendChar((char)cell.Rune, column, 1);
+            }
+            else
+            {
+                var written = new Rune(cell.Rune).EncodeToUtf16(utf16);
+                AppendChar(utf16[0], column, CellWidth.Of(cell.Rune));
+                for (var i = 1; i < written; i++)
+                {
+                    AppendChar(utf16[i], column, 0);
+                }
             }
 
             var combining = line.GetCombining(column);
@@ -93,7 +145,10 @@ internal static class TerminalSearch
             }
         }
 
-        return new TerminalSearchLine(text.ToString(), count == startColumns.Length ? startColumns : startColumns[..count], count == widths.Length ? widths : widths[..count]);
+        return new TerminalSearchLine(
+            text.ToString(),
+            count == startColumns.Length ? startColumns : startColumns[..count],
+            count == widths.Length ? widths : widths[..count]);
     }
 
     /// <summary>Finds every per-line match of <paramref name="query"/> across <paramref name="lines"/>.</summary>
@@ -133,10 +188,17 @@ internal static class TerminalSearch
                 }
 
                 var last = found + query.Length - 1;
-                matches.Add(new TerminalSearchMatch(
-                    line + baseDropped,
-                    snapshot.StartColumns[found],
-                    snapshot.StartColumns[last] + Math.Max(0, snapshot.Widths[last] - 1)));
+                if (snapshot.StartColumns is { } startColumns && snapshot.Widths is { } widths)
+                {
+                    matches.Add(new TerminalSearchMatch(
+                        line + baseDropped,
+                        startColumns[found],
+                        startColumns[last] + Math.Max(0, widths[last] - 1)));
+                }
+                else
+                {
+                    matches.Add(new TerminalSearchMatch(line + baseDropped, found, last));
+                }
                 searchFrom = found + query.Length;
             }
         }

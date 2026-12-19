@@ -281,28 +281,76 @@ internal sealed class MarkdownCodeTextView : ScrollViewer
             return;
         }
 
+        // Adjacent tokens with equal (Brush, Style) are coalesced into a single Run, and plain line breaks fold into '\n'.
         var runs = new InlineCollection();
+        var plain = new System.Text.StringBuilder();
+        IBrush? runBrush = null;
+        FontStyle runStyle = FontStyle.Normal;
+        var hasRun = false;
+
+        void FlushRun()
+        {
+            if (!hasRun || plain.Length == 0)
+            {
+                plain.Clear();
+                hasRun = false;
+                return;
+            }
+
+            if (runBrush is null && runStyle == FontStyle.Normal)
+            {
+                runs.Add(new Run(plain.ToString()));
+            }
+            else
+            {
+                runs.Add(new Run(plain.ToString()) { Foreground = runBrush, FontStyle = runStyle });
+            }
+
+            plain.Clear();
+            hasRun = false;
+        }
+
+        void AppendSpan(ReadOnlySpan<char> text, IBrush? brush, FontStyle style)
+        {
+            if (text.IsEmpty)
+            {
+                return;
+            }
+
+            if (hasRun && (!ReferenceEquals(runBrush, brush) || runStyle != style))
+            {
+                FlushRun();
+            }
+
+            runBrush = brush;
+            runStyle = style;
+            hasRun = true;
+            plain.Append(text);
+        }
+
         for (var index = 0; index < rows.Length && index < lines.Length; index++)
         {
             if (index > 0)
             {
-                runs.Add(new LineBreak());
+                AppendSpan("\n", null, FontStyle.Normal);
             }
 
-            var row = rows[index].TrimEnd('\r');
+            var row = rows[index].AsSpan().TrimEnd('\r');
             var at = 0;
-            foreach (var token in lines[index])
+            var lineTokens = lines[index];
+            for (var t = 0; t < lineTokens.Length; t++)
             {
+                var token = lineTokens[t];
                 var start = Math.Min(token.Start, row.Length);
                 var end = Math.Min(token.End, row.Length);
                 if (start > at)
                 {
-                    runs.Add(new Run(row[at..start]));
+                    AppendSpan(row[at..start], null, FontStyle.Normal);
                 }
 
                 if (end > start)
                 {
-                    runs.Add(new Run(row[start..end]) { Foreground = token.Brush, FontStyle = token.Style });
+                    AppendSpan(row[start..end], token.Brush, token.Style);
                 }
 
                 at = Math.Max(at, end);
@@ -310,10 +358,11 @@ internal sealed class MarkdownCodeTextView : ScrollViewer
 
             if (at < row.Length)
             {
-                runs.Add(new Run(row[at..]));
+                AppendSpan(row[at..], null, FontStyle.Normal);
             }
         }
 
+        FlushRun();
         text.Inlines = runs;
     }
 }
