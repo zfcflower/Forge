@@ -56,24 +56,20 @@ internal static partial class PreviewStrings
     public static LocText RegionSavedText() => FilesPreviewRegionSavedText();
 
     /// <summary>"outdated": a region comment whose file's bytes changed since it was written.</summary>
-    public static string RegionOutdatedLabel => Loc.Instance[Keys.FilesPreviewRegionOutdated];
+    public static string RegionOutdatedLabel => FilesPreviewRegionOutdated;
 
-    public static string NotebookCellKindLabel(NotebookCellKind kind) => Loc.Instance[CellKindKey(kind)];
-
-    public static string NotebookOutputKindLabel(NotebookOutputKind kind) => Loc.Instance[OutputKindKey(kind)];
-
-    private static string CellKindKey(NotebookCellKind kind) => kind switch
+    public static string NotebookCellKindLabel(NotebookCellKind kind) => kind switch
     {
-        NotebookCellKind.Markdown => Keys.FilesPreviewNotebookCellMarkdown,
-        NotebookCellKind.Code => Keys.FilesPreviewNotebookCellCode,
-        _ => Keys.FilesPreviewNotebookCellRaw,
+        NotebookCellKind.Markdown => FilesPreviewNotebookCellMarkdown,
+        NotebookCellKind.Code => FilesPreviewNotebookCellCode,
+        _ => FilesPreviewNotebookCellRaw,
     };
 
-    private static string OutputKindKey(NotebookOutputKind kind) => kind switch
+    public static string NotebookOutputKindLabel(NotebookOutputKind kind) => kind switch
     {
-        NotebookOutputKind.Stream => Keys.FilesPreviewNotebookOutputStream,
-        NotebookOutputKind.Error => Keys.FilesPreviewNotebookOutputError,
-        _ => Keys.FilesPreviewNotebookOutputResult,
+        NotebookOutputKind.Stream => FilesPreviewNotebookOutputStream,
+        NotebookOutputKind.Error => FilesPreviewNotebookOutputError,
+        _ => FilesPreviewNotebookOutputResult,
     };
 
 }

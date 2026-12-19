@@ -16,63 +16,54 @@ namespace Forge.App.ViewModels;
 internal static class TurnBarText
 {
     /// <summary>The word a reasoning segment wears.</summary>
-    public static string Thinking => Loc.Instance[TimelineStrings.Keys.TimelineNameThinking];
+    public static string Thinking => TimelineStrings.TimelineNameThinking;
 
-    public static string Format(string key, string arg0) =>
-        string.Format(CultureInfo.CurrentCulture, Loc.Instance[key], arg0);
+    public static string Stage(int stage) => TurnStrings.TurnStage(TextFormat.Number(stage));
 
-    public static string Format(string key, string arg0, string arg1) =>
-        string.Format(CultureInfo.CurrentCulture, Loc.Instance[key], arg0, arg1);
+    public static string Steps(int count) => TurnStrings.TurnSteps(TextFormat.Number(count));
 
-    public static string Format(string key, string arg0, string arg1, string arg2) =>
-        string.Format(CultureInfo.CurrentCulture, Loc.Instance[key], arg0, arg1, arg2);
+    public static string Stages(int count) => TurnStrings.TurnStages(TextFormat.Number(count));
 
-    public static string Stage(int stage) => Format(TurnStrings.Keys.TurnStage, TextFormat.Number(stage));
+    public static string Tools(int count) => TurnStrings.TurnTools(TextFormat.Number(count));
 
-    public static string Steps(int count) => Format(TurnStrings.Keys.TurnSteps, TextFormat.Number(count));
+    public static string Running(string name, string elapsed) => TurnStrings.TurnRunning(name, elapsed);
 
-    public static string Stages(int count) => Format(TurnStrings.Keys.TurnStages, TextFormat.Number(count));
-
-    public static string Tools(int count) => Format(TurnStrings.Keys.TurnTools, TextFormat.Number(count));
-
-    public static string Running(string name, string elapsed) => Format(TurnStrings.Keys.TurnRunning, name, elapsed);
-
-    public static string TotalDuration(string elapsed) => Format(TurnStrings.Keys.TurnTotalDuration, elapsed);
+    public static string TotalDuration(string elapsed) => TurnStrings.TurnTotalDuration(elapsed);
 
     public static string ClusterRange(int count, int first, int last) =>
-        Format(TurnStrings.Keys.TurnClusterRange, TextFormat.Number(count), TextFormat.Number(first), TextFormat.Number(last));
+        TurnStrings.TurnClusterRange(TextFormat.Number(count), TextFormat.Number(first), TextFormat.Number(last));
 
-    public static string DonePill => Loc.Instance[TurnStrings.Keys.TurnDonePill];
+    public static string DonePill => TurnStrings.TurnDonePill;
 
-    public static string FailedPill => Loc.Instance[TurnStrings.Keys.TurnFailedPill];
+    public static string FailedPill => TurnStrings.TurnFailedPill;
 
-    public static string StoppedPill => Loc.Instance[TurnStrings.Keys.TurnStoppedPill];
+    public static string StoppedPill => TurnStrings.TurnStoppedPill;
 
-    public static string LimitPill => Loc.Instance[TurnStrings.Keys.TurnLimitPill];
+    public static string LimitPill => TurnStrings.TurnLimitPill;
 
-    public static string RunningPill => Loc.Instance[TurnStrings.Keys.TurnRunningPill];
+    public static string RunningPill => TurnStrings.TurnRunningPill;
 
-    public static string Cluster => Loc.Instance[TurnStrings.Keys.TurnCluster];
+    public static string Cluster => TurnStrings.TurnCluster;
 
-    public static string ExpandAll => Loc.Instance[TurnStrings.Keys.TurnExpandAll];
+    public static string ExpandAll => TurnStrings.TurnExpandAll;
 
-    public static string CollapseAll => Loc.Instance[TurnStrings.Keys.TurnCollapseAll];
+    public static string CollapseAll => TurnStrings.TurnCollapseAll;
 
-    public static string Narration => Loc.Instance[TurnStrings.Keys.TurnNarration];
+    public static string Narration => TurnStrings.TurnNarration;
 
-    public static string Args => Loc.Instance[TurnStrings.Keys.TurnArgs];
+    public static string Args => TurnStrings.TurnArgs;
 
-    public static string Output => Loc.Instance[TurnStrings.Keys.TurnOutput];
+    public static string Output => TurnStrings.TurnOutput;
 
-    public static string Streaming => Loc.Instance[TurnStrings.Keys.TurnStreaming];
+    public static string Streaming => TurnStrings.TurnStreaming;
 
-    public static string Reasoning => Loc.Instance[TurnStrings.Keys.TurnReasoning];
+    public static string Reasoning => TurnStrings.TurnReasoning;
 
-    public static string Back => Loc.Instance[TurnStrings.Keys.TurnBack];
+    public static string Back => TurnStrings.TurnBack;
 
-    public static string Ledger => Loc.Instance[TurnStrings.Keys.TurnLedger];
+    public static string Ledger => TurnStrings.TurnLedger;
 
-    public static string Changed => Loc.Instance[TurnStrings.Keys.TurnChangedFiles];
+    public static string Changed => TurnStrings.TurnChangedFiles;
 }
 
 /// <summary>
@@ -292,6 +283,10 @@ internal sealed class TurnStepViewModel : ObservableObject
 /// </summary>
 internal sealed class TurnMetaViewModel : TurnBlockViewModel
 {
+    private bool lastIsRunning;
+    private TurnEndStatus lastEndStatus;
+    private bool initialized;
+
     public TurnMetaViewModel(TurnCardViewModel card) => Card = card;
 
     public TurnCardViewModel Card { get; }
@@ -338,14 +333,26 @@ internal sealed class TurnMetaViewModel : TurnBlockViewModel
     internal void Refresh()
     {
         OnPropertyChanged(nameof(Text));
-        OnPropertyChanged(nameof(IsRunning));
-        OnPropertyChanged(nameof(IsCompleted));
-        OnPropertyChanged(nameof(IsFailed));
-        OnPropertyChanged(nameof(IsStopped));
-        OnPropertyChanged(nameof(PillText));
+        var running = Card.IsRunning;
+        var status = Card.EndStatus;
+        if (!initialized || lastIsRunning != running || lastEndStatus != status)
+        {
+            initialized = true;
+            lastIsRunning = running;
+            lastEndStatus = status;
+            OnPropertyChanged(nameof(IsRunning));
+            OnPropertyChanged(nameof(IsCompleted));
+            OnPropertyChanged(nameof(IsFailed));
+            OnPropertyChanged(nameof(IsStopped));
+            OnPropertyChanged(nameof(PillText));
+        }
     }
 
-    public override void RefreshText() => Refresh();
+    public override void RefreshText()
+    {
+        initialized = false;
+        Refresh();
+    }
 }
 
 /// <summary>One drawn segment: the steps it stands for and how wide it is.</summary>
@@ -364,8 +371,10 @@ internal struct TurnBarSlot
 /// </summary>
 internal sealed class TurnBarViewModel : TurnBlockViewModel
 {
+    private static readonly ReadOnlyObservableCollection<TurnStepViewModel> EmptyClusterSteps = new([]);
     private readonly List<TurnStepViewModel> steps = [];
-    private readonly ObservableCollection<TurnStepViewModel> clusterSteps = [];
+    private ObservableCollection<TurnStepViewModel>? clusterSteps;
+    private ReadOnlyObservableCollection<TurnStepViewModel>? clusterStepsView;
     private TurnStepViewModel? selected;
     private int slotFirst;
     private int slotCount;
@@ -396,7 +405,6 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     {
         Card = card;
         Stage = stage;
-        ClusterSteps = new ReadOnlyObservableCollection<TurnStepViewModel>(clusterSteps);
         lastNotifiedIsRunning = card.IsRunning;
         lastNotifiedIsCurrent = IsCurrent;
     }
@@ -589,7 +597,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         runningSteps = 0;
         runningTickingSteps = 0;
         layoutVersion++;
-        clusterSteps.Clear();
+        clusterSteps?.Clear();
         selected = null;
         slotCount = 0;
         showingCluster = false;
@@ -605,6 +613,9 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
 
     /// <summary>Replay only: the reasoning this bar drew, in the order the messages gave it.</summary>
     internal IReadOnlyList<TurnThinkingViewModel>? ReplayThinking => replayThinking;
+
+    /// <summary>Releases replay-only thinking references once stored steps have claimed them.</summary>
+    internal void ClearReplayThinking() => replayThinking = null;
 
     /// <summary>Replay only: keeps the reasoning the messages produced so the stored steps can take it back.</summary>
     internal void KeepReplayThinking(TurnThinkingViewModel thinking) => (replayThinking ??= []).Add(thinking);
@@ -790,7 +801,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
 
     public bool IsSingleThinking => !IsCluster && selected is { Kind: TurnStepKind.Thinking };
 
-    public ReadOnlyObservableCollection<TurnStepViewModel> ClusterSteps { get; }
+    public ReadOnlyObservableCollection<TurnStepViewModel> ClusterSteps => clusterStepsView ?? EmptyClusterSteps;
 
     /// <summary>
     /// The first step of the slot the open drawer belongs to, or null when no drawer is open. The bar paints that slot as
@@ -901,7 +912,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
                 document.RootElement.WriteTo(writer);
             }
 
-            return Encoding.UTF8.GetString(buffer.ToArray());
+            return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
         }
         catch (JsonException)
         {
@@ -984,9 +995,12 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
             }
 
             var total = TimeSpan.Zero;
-            foreach (var step in clusterSteps)
+            if (clusterSteps is not null)
             {
-                total += step.Duration;
+                for (var i = 0; i < clusterSteps.Count; i++)
+                {
+                    total += clusterSteps[i].Duration;
+                }
             }
 
             return TurnBarText.ClusterRange(slotCount, slotFirst + 1, slotFirst + slotCount)
@@ -1066,7 +1080,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         selected = null;
         slotCount = 0;
         showingCluster = false;
-        clusterSteps.Clear();
+        clusterSteps?.Clear();
         RaiseDrawer();
     }
 
@@ -1081,17 +1095,26 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
 
     private void FillCluster()
     {
-        clusterSteps.Clear();
         if (slotCount <= 1)
         {
+            clusterSteps?.Clear();
             return;
         }
 
+        var created = clusterSteps is null;
+        var list = clusterSteps ??= [];
+        list.Clear();
+        clusterStepsView ??= new ReadOnlyObservableCollection<TurnStepViewModel>(list);
         for (var offset = 0; offset < slotCount && slotFirst + offset < steps.Count; offset++)
         {
             var step = steps[slotFirst + offset];
             step.OpenCommand ??= new RelayCommand(() => OpenChild(step));
-            clusterSteps.Add(step);
+            list.Add(step);
+        }
+
+        if (created)
+        {
+            OnPropertyChanged(nameof(ClusterSteps));
         }
     }
 

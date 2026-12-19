@@ -34,6 +34,7 @@ internal sealed class EditorFoldingController : IDisposable
     private readonly DispatcherTimer timer;
 
     private FoldingManager? manager;
+    private XmlFoldingStrategy? xmlStrategy;
     private CancellationTokenSource? pending;
     private LocText reportedNotice;
     private bool disposed;
@@ -61,10 +62,45 @@ internal sealed class EditorFoldingController : IDisposable
     }
 
     /// <summary>Whether a folded section exists; the menu enables its unfold commands on it.</summary>
-    public bool HasFoldings => manager?.AllFoldings.Any() ?? false;
+    public bool HasFoldings
+    {
+        get
+        {
+            if (manager is not { } installed)
+            {
+                return false;
+            }
+
+            foreach (var _ in installed.AllFoldings)
+            {
+                return true;
+            }
+
+            return false;
+        }
+    }
 
     /// <summary>Whether any section is currently collapsed.</summary>
-    public bool AnyFolded => manager?.AllFoldings.Any(section => section.IsFolded) ?? false;
+    public bool AnyFolded
+    {
+        get
+        {
+            if (manager is not { } installed)
+            {
+                return false;
+            }
+
+            foreach (var section in installed.AllFoldings)
+            {
+                if (section.IsFolded)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
 
     /// <summary>Installs the manager and margin; calling it twice is a no-op.</summary>
     public void Enable(bool deferCompute = false)
@@ -274,7 +310,7 @@ internal sealed class EditorFoldingController : IDisposable
     private IReadOnlyList<FoldingRange> XmlRanges()
     {
         var source = document;
-        var strategy = new XmlFoldingStrategy();
+        var strategy = xmlStrategy ??= new XmlFoldingStrategy();
         var foldings = strategy.CreateNewFoldings(source, out _);
         var ranges = new List<FoldingRange>();
         foreach (var folding in foldings)

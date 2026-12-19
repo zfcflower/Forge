@@ -11,6 +11,6 @@
   <ItemGroup>
     <!-- XxHash64 for the read/write gate: non-cryptographic, ~10 GB/s, AOT safe. The gate is not a security boundary (whoever
          can change the bytes can change the timestamp too), so SHA-256's cost buys nothing here. -->
-    <PackageReference Include="System.IO.Hashing" Version="10.*" />
+    <PackageReference Include="System.IO.Hashing" Version="11.0.1" />
   </ItemGroup>
 </Project>

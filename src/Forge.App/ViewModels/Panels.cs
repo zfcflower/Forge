@@ -110,11 +110,13 @@ internal sealed class FileStatusMap
             return None;
         }
 
-        var letters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var letters = new Dictionary<string, string>(entries.Count, StringComparer.OrdinalIgnoreCase);
         var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var folderLookup = folders.GetAlternateLookup<ReadOnlySpan<char>>();
         foreach (var entry in entries)
         {
-            var path = entry.Path.Replace('\\', '/');
+            var rawPath = entry.Path;
+            var path = rawPath.Contains('\\') ? rawPath.Replace('\\', '/') : rawPath;
             if (prefix.Length > 0)
             {
                 if (!path.StartsWith(prefix, StringComparison.Ordinal))
@@ -133,7 +135,7 @@ internal sealed class FileStatusMap
             letters[path] = Letter(entry);
             for (var slash = path.LastIndexOf('/'); slash > 0; slash = path.LastIndexOf('/', slash - 1))
             {
-                folders.Add(path[..slash]);
+                folderLookup.Add(path.AsSpan(0, slash));
             }
         }
 
@@ -180,7 +182,8 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
     private readonly FileRowActions actions;
     private readonly Action<FileNodeViewModel> expansionChanged;
     private readonly FileNodeViewModel? parent;
-    private readonly List<FileNodeViewModel> children = [];
+    private List<FileNodeViewModel>? children;
+    private RelayCommand? toggleCommand;
     private int guideMask;
     private bool isExpanded;
     private RelayCommand? openInNewTabCommand;
@@ -210,7 +213,6 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
         this.expansionChanged = expansionChanged;
         this.parent = parent;
         guideMask = GuideMaskOf(parent);
-        ToggleCommand = new RelayCommand(Toggle);
     }
 
     public string Name { get; }
@@ -251,10 +253,10 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
         ? (isExpanded ? TreeIcons.FolderOpen : TreeIcons.Folder)
         : TreeIcons.File;
 
-    public IReadOnlyList<FileNodeViewModel> Children => children;
+    public IReadOnlyList<FileNodeViewModel> Children => (IReadOnlyList<FileNodeViewModel>?)children ?? [];
 
     /// <summary>Opens a file or folds a folder: the row's own click, and the menu's 打开.</summary>
-    public RelayCommand ToggleCommand { get; }
+    public RelayCommand ToggleCommand => toggleCommand ??= new RelayCommand(Toggle);
 
     public RelayCommand OpenInNewTabCommand => openInNewTabCommand ??= new RelayCommand(() => actions.OpenInNewTab(RelativePath));
 
@@ -332,10 +334,13 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
             OnPropertyChanged(nameof(Icon));
         }
 
-        for (var i = 0; i < children.Count; i++)
+        if (children is not null)
         {
-            children[i].CollapseSilently();
-            children[i].RefreshGuideMask();
+            for (var i = 0; i < children.Count; i++)
+            {
+                children[i].CollapseSilently();
+                children[i].RefreshGuideMask();
+            }
         }
     }
 
@@ -353,9 +358,12 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
             LoadChildren();
         }
 
-        foreach (var child in children)
+        if (children is not null)
         {
-            child.RefreshGuideMask();
+            for (var i = 0; i < children.Count; i++)
+            {
+                children[i].RefreshGuideMask();
+            }
         }
 
         return true;
@@ -391,14 +399,21 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
 
     private void LoadChildren()
     {
-        if (!IsDirectory || children.Count > 0)
+        if (!IsDirectory || children is { Count: > 0 })
         {
             return;
         }
 
-        foreach (var entry in index.List(RelativePath))
+        var entries = index.List(RelativePath);
+        if (entries.Count == 0)
         {
-            children.Add(new FileNodeViewModel(entry, index, status, actions, Depth + 1, this, expansionChanged));
+            return;
+        }
+
+        var list = children ??= new List<FileNodeViewModel>(entries.Count);
+        for (var i = 0; i < entries.Count; i++)
+        {
+            list.Add(new FileNodeViewModel(entries[i], index, status, actions, Depth + 1, this, expansionChanged));
         }
     }
 
@@ -419,9 +434,12 @@ internal sealed class FileNodeViewModel : ObservableObject, IFlatTreeNode<FileNo
 
         guideMask = next;
         OnPropertyChanged(nameof(GuideMask));
-        foreach (var child in children)
+        if (children is not null)
         {
-            child.RefreshGuideMask();
+            for (var i = 0; i < children.Count; i++)
+            {
+                children[i].RefreshGuideMask();
+            }
         }
     }
 }
@@ -1464,13 +1482,12 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
     /// <summary>Opens (and scrolls to) one file of the current change set.</summary>
     public async Task ShowFileAsync(string path, CancellationToken ct)
     {
-        var match = files.FirstOrDefault(
-            file => string.Equals(file.Path.Replace('\\', '/'), path.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase));
+        var normalized = path.Contains('\\') ? path.Replace('\\', '/') : path;
+        var match = FindFileByPath(normalized);
         if (match is null)
         {
             await LoadAsync(ct).ConfigureAwait(true);
-            match = files.FirstOrDefault(
-                file => string.Equals(file.Path.Replace('\\', '/'), path.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase));
+            match = FindFileByPath(normalized);
         }
 
         if (match is not null)
@@ -1478,6 +1495,22 @@ internal sealed partial class ChangesViewModel : NotifyingObject, IDisposable
             SelectedFile = match;
             FocusRequested?.Invoke(match);
         }
+    }
+
+    private FileDiffViewModel? FindFileByPath(string normalized)
+    {
+        for (var i = 0; i < files.Count; i++)
+        {
+            var file = files[i];
+            var raw = file.Path;
+            var candidate = raw.Contains('\\') ? raw.Replace('\\', '/') : raw;
+            if (string.Equals(candidate, normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                return file;
+            }
+        }
+
+        return null;
     }
 
     public Task LoadAsync(CancellationToken ct) => LoadAsync(reloadChoices: true, ct: ct);
@@ -2158,6 +2191,7 @@ internal sealed class TodoGroupViewModel : NotifyingObject
     private TodoStatus status;
     private bool isReadOnly;
     private bool isExpanded;
+    private int doneCount;
 
     /// <param name="owner">The panel its step rows act on.</param>
     /// <param name="group">The stored group the row mirrors.</param>
@@ -2221,7 +2255,7 @@ internal sealed class TodoGroupViewModel : NotifyingObject
 
     public int TotalCount => Entries.Count;
 
-    public int DoneCount => Entries.Count(static entry => entry.IsDone);
+    public int DoneCount => doneCount;
 
     /// <summary>"1/3": how many of the group's steps are done, out of all of them.</summary>
     public string Progress => InspectorStrings.TodoProgress(DoneCount, TotalCount);
@@ -2263,6 +2297,16 @@ internal sealed class TodoGroupViewModel : NotifyingObject
     /// <summary>Re-reads the status and the counts its steps add up to, after the panel patched <see cref="Entries"/>.</summary>
     internal void Recompute()
     {
+        var done = 0;
+        for (var i = 0; i < Entries.Count; i++)
+        {
+            if (Entries[i].IsDone)
+            {
+                done++;
+            }
+        }
+
+        doneCount = done;
         Status = TodoStatusRule.Derive(Entries, static step => step.Status);
         OnPropertyChanged(nameof(TotalCount));
         OnPropertyChanged(nameof(DoneCount));
@@ -2938,6 +2982,16 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     private readonly int lineEnd;
     private bool isSelected;
     private int ordinal;
+    private RelayCommand? openCommand;
+    private AsyncRelayCommand? sendCommand;
+    private AsyncRelayCommand? deleteCommand;
+    private AsyncRelayCommand? resolveCommand;
+    private AsyncRelayCommand? dismissCommand;
+    private AsyncRelayCommand? downgradeCommand;
+    private AsyncRelayCommand? blockCommand;
+    private AsyncRelayCommand? acceptPushBackCommand;
+    private AsyncRelayCommand? upholdCommand;
+    private AsyncRelayCommand? answerCommand;
 
     public ReviewEntryViewModel(ReviewPanelViewModel panel, ReviewComment comment, bool isSelected)
     {
@@ -2948,16 +3002,6 @@ internal sealed class ReviewEntryViewModel : ObservableObject
         this.isSelected = isSelected;
         lineStart = comment.NewLineStart;
         lineEnd = comment.NewLineEnd;
-        OpenCommand = new RelayCommand(() => panel.Open(this), () => CanOpen);
-        SendCommand = new AsyncRelayCommand(ct => panel.SendDraftsAsync([Id], ct), () => IsDraft);
-        DeleteCommand = new AsyncRelayCommand(ct => panel.DeleteDraftsAsync([Id], ct), () => IsDraft);
-        ResolveCommand = new AsyncRelayCommand(ct => panel.ResolveAsync(Id, ct), () => CanResolve);
-        DismissCommand = new AsyncRelayCommand(ct => panel.DismissAsync(Id, ct), () => CanDismiss);
-        DowngradeCommand = new AsyncRelayCommand(ct => panel.DowngradeAsync(Id, ct), () => CanDowngrade);
-        BlockCommand = new AsyncRelayCommand(ct => panel.BlockAsync(Id, ct), () => CanBlock);
-        AcceptPushBackCommand = new AsyncRelayCommand(ct => panel.AcceptPushBackAsync(Id, ct), () => CanAdjudicate);
-        UpholdCommand = new AsyncRelayCommand(ct => panel.UpholdAsync(Id, ct), () => CanAdjudicate);
-        AnswerCommand = new AsyncRelayCommand(ct => panel.AnswerAsync(Id, ct), () => CanAnswer);
     }
 
     /// <summary>The review comment id in <c>review_comments</c> (the same id the agent answers with <c>review_comment_resolve</c>).</summary>
@@ -3127,25 +3171,25 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     /// <summary>Where the row opens: its file, its line range or region, its side and its own id so the destination can focus it.</summary>
     internal ReviewOpenTarget Target => new(Path, lineStart, lineEnd, comment.Side, IsRegion, Id);
 
-    public RelayCommand OpenCommand { get; }
+    public RelayCommand OpenCommand => openCommand ??= new RelayCommand(() => panel.Open(this), () => CanOpen);
 
-    public AsyncRelayCommand SendCommand { get; }
+    public AsyncRelayCommand SendCommand => sendCommand ??= new AsyncRelayCommand(ct => panel.SendDraftsAsync([Id], ct), () => IsDraft);
 
-    public AsyncRelayCommand DeleteCommand { get; }
+    public AsyncRelayCommand DeleteCommand => deleteCommand ??= new AsyncRelayCommand(ct => panel.DeleteDraftsAsync([Id], ct), () => IsDraft);
 
-    public AsyncRelayCommand ResolveCommand { get; }
+    public AsyncRelayCommand ResolveCommand => resolveCommand ??= new AsyncRelayCommand(ct => panel.ResolveAsync(Id, ct), () => CanResolve);
 
-    public AsyncRelayCommand DismissCommand { get; }
+    public AsyncRelayCommand DismissCommand => dismissCommand ??= new AsyncRelayCommand(ct => panel.DismissAsync(Id, ct), () => CanDismiss);
 
-    public AsyncRelayCommand DowngradeCommand { get; }
+    public AsyncRelayCommand DowngradeCommand => downgradeCommand ??= new AsyncRelayCommand(ct => panel.DowngradeAsync(Id, ct), () => CanDowngrade);
 
-    public AsyncRelayCommand BlockCommand { get; }
+    public AsyncRelayCommand BlockCommand => blockCommand ??= new AsyncRelayCommand(ct => panel.BlockAsync(Id, ct), () => CanBlock);
 
-    public AsyncRelayCommand AcceptPushBackCommand { get; }
+    public AsyncRelayCommand AcceptPushBackCommand => acceptPushBackCommand ??= new AsyncRelayCommand(ct => panel.AcceptPushBackAsync(Id, ct), () => CanAdjudicate);
 
-    public AsyncRelayCommand UpholdCommand { get; }
+    public AsyncRelayCommand UpholdCommand => upholdCommand ??= new AsyncRelayCommand(ct => panel.UpholdAsync(Id, ct), () => CanAdjudicate);
 
-    public AsyncRelayCommand AnswerCommand { get; }
+    public AsyncRelayCommand AnswerCommand => answerCommand ??= new AsyncRelayCommand(ct => panel.AnswerAsync(Id, ct), () => CanAnswer);
 
     /// <summary>Numbers a draft inside its file: "1.", "2.", ...; other rows ignore it.</summary>
     internal void SetOrdinal(int value)
@@ -4252,12 +4296,35 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             blocking[file.FilePath] = file.Count;
         }
 
-        selectedDrafts.IntersectWith(read.Comments
-            .Where(static comment => comment.Status == ReviewCommentStatus.Draft)
-            .Select(static comment => comment.Id));
-        selectedClosed.IntersectWith(read.Comments
-            .Where(static comment => comment.Status != ReviewCommentStatus.Draft && !comment.IsOpen)
-            .Select(static comment => comment.Id));
+        if (selectedDrafts.Count > 0)
+        {
+            var liveDrafts = new HashSet<long>();
+            for (var i = 0; i < read.Comments.Count; i++)
+            {
+                var comment = read.Comments[i];
+                if (comment.Status == ReviewCommentStatus.Draft)
+                {
+                    liveDrafts.Add(comment.Id);
+                }
+            }
+
+            selectedDrafts.IntersectWith(liveDrafts);
+        }
+
+        if (selectedClosed.Count > 0)
+        {
+            var liveClosed = new HashSet<long>();
+            for (var i = 0; i < read.Comments.Count; i++)
+            {
+                var comment = read.Comments[i];
+                if (comment.Status != ReviewCommentStatus.Draft && !comment.IsOpen)
+                {
+                    liveClosed.Add(comment.Id);
+                }
+            }
+
+            selectedClosed.IntersectWith(liveClosed);
+        }
 
         var rows = new List<ReviewEntryViewModel>(read.Comments.Count);
         foreach (var comment in read.Comments)
@@ -4732,9 +4799,12 @@ internal sealed class SpecNodeViewModel : ObservableObject, IFlatTreeNode<SpecNo
 
         guideMask = next;
         OnPropertyChanged(nameof(GuideMask));
-        foreach (var child in children)
+        if (children is not null)
         {
-            child.RefreshGuideMask();
+            for (var i = 0; i < children.Count; i++)
+            {
+                children[i].RefreshGuideMask();
+            }
         }
     }
 

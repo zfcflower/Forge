@@ -89,14 +89,38 @@ internal sealed class TranscriptRowCollection : ReadOnlyObservableCollection<obj
             case NotifyCollectionChangedAction.Add when e.NewItems is { Count: > 0 } added:
             {
                 var at = FlatStartOfRound(e.NewStartingIndex);
-                var batch = new List<object>();
+                if (added.Count == 1)
+                {
+                    var round = (TranscriptRoundViewModel)added[0]!;
+                    SubscribeRound(round);
+                    var rows = round.Rows;
+                    if (rows.Count == 1)
+                    {
+                        flatRows.Insert(at, rows[0]);
+                    }
+                    else if (rows.Count > 1)
+                    {
+                        flatRows.InsertRange(at, rows);
+                    }
+
+                    break;
+                }
+
+                var total = 0;
+                for (var i = 0; i < added.Count; i++)
+                {
+                    total += ((TranscriptRoundViewModel)added[i]!).Rows.Count;
+                }
+
+                var batch = new List<object>(total);
                 for (var i = 0; i < added.Count; i++)
                 {
                     var round = (TranscriptRoundViewModel)added[i]!;
                     SubscribeRound(round);
-                    foreach (var row in round.Rows)
+                    var rows = round.Rows;
+                    for (var r = 0; r < rows.Count; r++)
                     {
-                        batch.Add(row);
+                        batch.Add(rows[r]);
                     }
                 }
 
@@ -234,21 +258,28 @@ internal sealed class TranscriptRowCollection : ReadOnlyObservableCollection<obj
 
     private void RebuildAll()
     {
-        foreach (var rows in roundOfRows.Keys.ToList())
+        foreach (var rows in roundOfRows.Keys)
         {
             ((INotifyCollectionChanged)rows).CollectionChanged -= OnRoundRowsChanged;
         }
 
         roundOfRows.Clear();
 
-        var all = new List<object>();
+        var total = 0;
+        for (var i = 0; i < rounds.Count; i++)
+        {
+            total += rounds[i].Rows.Count;
+        }
+
+        var all = new List<object>(total);
         for (var i = 0; i < rounds.Count; i++)
         {
             var round = rounds[i];
             SubscribeRound(round);
-            foreach (var row in round.Rows)
+            var rows = round.Rows;
+            for (var r = 0; r < rows.Count; r++)
             {
-                all.Add(row);
+                all.Add(rows[r]);
             }
         }
 

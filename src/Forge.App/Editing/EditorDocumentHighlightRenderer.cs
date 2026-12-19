@@ -17,8 +17,18 @@ internal sealed class EditorDocumentHighlightRenderer : IBackgroundRenderer, IDi
     private const int MaxSegmentsPerFrame = 400;
     private readonly TextDocument document;
     private readonly TextSegmentCollection<TextSegment> segments;
+    private readonly List<Rect> cachedRects = [];
     private IBrush? brush;
     private ThemeVariant? brushVariant;
+    private ITextSourceVersion? cachedDocVersion;
+    private int highlightVersion;
+    private int cachedHighlightVersion = -1;
+    private int cachedViewStart = -1;
+    private int cachedViewEnd = -1;
+    private int cachedVisualLineCount = -1;
+    private double cachedTopY = double.NaN;
+    private Vector cachedScrollOffset;
+    private bool cacheValid;
 
     public EditorDocumentHighlightRenderer(TextDocument document)
     {
@@ -40,12 +50,21 @@ internal sealed class EditorDocumentHighlightRenderer : IBackgroundRenderer, IDi
                 segments.Add(new TextSegment { StartOffset = start, EndOffset = end });
             }
         }
+
+        highlightVersion++;
+        cacheValid = false;
     }
 
-    public void Clear() => segments.Clear();
+    public void Clear()
+    {
+        segments.Clear();
+        highlightVersion++;
+        cacheValid = false;
+        cachedRects.Clear();
+    }
 
     /// <summary>Whether the caret is still on one of the highlighted occurrences (then the highlights are still about its symbol).</summary>
-    public bool Covers(int offset) => segments.FindSegmentsContaining(offset).Count > 0 || segments.FindSegmentsContaining(offset - 1).Count > 0;
+    public bool Covers(int offset) => segments.FindSegmentsContaining(offset).Count > 0 || (offset > 0 && segments.FindSegmentsContaining(offset - 1).Count > 0);
 
     public void Draw(TextView textView, DrawingContext drawingContext)
     {
@@ -68,17 +87,51 @@ internal sealed class EditorDocumentHighlightRenderer : IBackgroundRenderer, IDi
         var lines = textView.VisualLines;
         var viewStart = lines[0].FirstDocumentLine.Offset;
         var viewEnd = lines[^1].LastDocumentLine.EndOffset;
-        var drawn = 0;
-        foreach (var segment in segments.FindOverlappingSegments(viewStart, viewEnd - viewStart))
+        var topY = lines[0].VisualTop;
+        var scrollOffset = textView.ScrollOffset;
+        var docVersion = document.Version;
+        if (!cacheValid
+            || cachedHighlightVersion != highlightVersion
+            || cachedViewStart != viewStart
+            || cachedViewEnd != viewEnd
+            || cachedVisualLineCount != lines.Count
+            || cachedTopY != topY
+            || cachedScrollOffset != scrollOffset
+            || cachedDocVersion is null
+            || docVersion.CompareAge(cachedDocVersion) != 0)
         {
-            foreach (var rect in BackgroundGeometryBuilder.GetRectsForSegment(textView, segment))
+            cachedRects.Clear();
+            var drawn = 0;
+            foreach (var segment in segments.FindOverlappingSegments(viewStart, viewEnd - viewStart))
             {
-                drawingContext.DrawRectangle(brush, null, rect, 2, 2);
-                if (++drawn >= MaxSegmentsPerFrame)
+                foreach (var rect in BackgroundGeometryBuilder.GetRectsForSegment(textView, segment))
                 {
-                    return;
+                    cachedRects.Add(rect);
+                    if (++drawn >= MaxSegmentsPerFrame)
+                    {
+                        break;
+                    }
+                }
+
+                if (drawn >= MaxSegmentsPerFrame)
+                {
+                    break;
                 }
             }
+
+            cachedDocVersion = docVersion;
+            cachedHighlightVersion = highlightVersion;
+            cachedViewStart = viewStart;
+            cachedViewEnd = viewEnd;
+            cachedVisualLineCount = lines.Count;
+            cachedTopY = topY;
+            cachedScrollOffset = scrollOffset;
+            cacheValid = true;
+        }
+
+        for (var i = 0; i < cachedRects.Count; i++)
+        {
+            drawingContext.DrawRectangle(brush, null, cachedRects[i], 2, 2);
         }
     }
 
@@ -86,6 +139,8 @@ internal sealed class EditorDocumentHighlightRenderer : IBackgroundRenderer, IDi
     {
         segments.Clear();
         segments.Disconnect(document);
+        cachedRects.Clear();
+        cacheValid = false;
     }
 
     /// <summary>A faint tint of the muted text colour: visible on both themes without competing with the selection.</summary>

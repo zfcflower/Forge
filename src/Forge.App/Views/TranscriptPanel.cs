@@ -1447,7 +1447,8 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
                     return 112;
                 }
 
-                return Math.Clamp(EstimateTextHeight(text.Document.Source, Math.Max(160, contentWidth - 22), 20) + 24, 44, 4000);
+                var charsPerLine = Math.Max(12, (int)(Math.Max(160, contentWidth - 22) / 7.5));
+                return Math.Clamp(text.Document.EstimateLineCount(charsPerLine) * 20 + 24, 44, 4000);
 
             case TurnDividerViewModel:
                 return 28;

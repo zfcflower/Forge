@@ -1,5 +1,4 @@
 using Forge.App.Skills;
-using ZLinq;
 
 namespace Forge.App.Services;
 
@@ -127,13 +126,21 @@ internal static class ComposerSuggestions
         }
 
         var trigger = text[start];
-        var query = text.Substring(start + 1, caret - start - 1);
-        return trigger switch
+        if (trigger is not ('/' or '@'))
         {
-            '/' when !query.Contains('/', StringComparison.Ordinal) => new ComposerToken(ComposerTokenKind.Slash, start, query),
-            '@' when !query.Contains('@', StringComparison.Ordinal) => new ComposerToken(ComposerTokenKind.Mention, start, query),
-            _ => ComposerToken.None,
-        };
+            return ComposerToken.None;
+        }
+
+        var querySpan = text.AsSpan(start + 1, caret - start - 1);
+        if (querySpan.Contains(trigger))
+        {
+            return ComposerToken.None;
+        }
+
+        return new ComposerToken(
+            trigger == '/' ? ComposerTokenKind.Slash : ComposerTokenKind.Mention,
+            start,
+            querySpan.Length == 0 ? string.Empty : querySpan.ToString());
     }
 
     /// <summary>Entries whose name contains the query (case-insensitive); name-prefix matches first, then commands before skills, then by name.</summary>
@@ -141,16 +148,43 @@ internal static class ComposerSuggestions
     {
         ArgumentNullException.ThrowIfNull(entries);
         query ??= string.Empty;
-        // Runs on every keystroke after the slash: ZLinq keeps the pipeline and its sort buffers pooled.
-        return entries
-            .AsValueEnumerable()
-            .Select(entry => (Entry: entry, Rank: SlashRank(entry, query)))
-            .Where(pair => pair.Rank >= 0)
-            .OrderBy(pair => pair.Rank)
-            .ThenBy(pair => pair.Entry.IsSkill)
-            .ThenBy(pair => pair.Entry.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(pair => pair.Entry)
-            .ToList();
+        var ranked = new List<(SlashEntry Entry, int Rank)>();
+        foreach (var entry in entries)
+        {
+            var rank = SlashRank(entry, query);
+            if (rank >= 0)
+            {
+                ranked.Add((entry, rank));
+            }
+        }
+
+        if (ranked.Count == 0)
+        {
+            return [];
+        }
+
+        if (ranked.Count > 1)
+        {
+            ranked.Sort(static (a, b) =>
+            {
+                var cmp = a.Rank.CompareTo(b.Rank);
+                if (cmp != 0)
+                {
+                    return cmp;
+                }
+
+                cmp = a.Entry.IsSkill.CompareTo(b.Entry.IsSkill);
+                return cmp != 0 ? cmp : string.Compare(a.Entry.Name, b.Entry.Name, StringComparison.OrdinalIgnoreCase);
+            });
+        }
+
+        var result = new SlashEntry[ranked.Count];
+        for (var i = 0; i < ranked.Count; i++)
+        {
+            result[i] = ranked[i].Entry;
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -164,14 +198,37 @@ internal static class ComposerSuggestions
     {
         ArgumentNullException.ThrowIfNull(targets);
         query ??= string.Empty;
-        return targets
-            .AsValueEnumerable()
-            .Select(target => (Target: target, Rank: Rank(target.Name, query)))
-            .Where(pair => pair.Rank >= 0)
-            .OrderBy(pair => pair.Rank)
-            .ThenBy(pair => pair.Target.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(pair => pair.Target)
-            .ToList();
+        var ranked = new List<(Forge.App.ViewModels.SessionMentionTarget Target, int Rank)>();
+        foreach (var target in targets)
+        {
+            var rank = Rank(target.Name, query);
+            if (rank >= 0)
+            {
+                ranked.Add((target, rank));
+            }
+        }
+
+        if (ranked.Count == 0)
+        {
+            return [];
+        }
+
+        if (ranked.Count > 1)
+        {
+            ranked.Sort(static (a, b) =>
+            {
+                var cmp = a.Rank.CompareTo(b.Rank);
+                return cmp != 0 ? cmp : string.Compare(a.Target.Name, b.Target.Name, StringComparison.OrdinalIgnoreCase);
+            });
+        }
+
+        var result = new Forge.App.ViewModels.SessionMentionTarget[ranked.Count];
+        for (var i = 0; i < ranked.Count; i++)
+        {
+            result[i] = ranked[i].Target;
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -181,18 +238,175 @@ internal static class ComposerSuggestions
     public static IReadOnlyList<string> FilterFiles(IEnumerable<string> files, string query, int limit = MaxFileResults)
     {
         ArgumentNullException.ThrowIfNull(files);
-        query = (query ?? string.Empty).Replace('\\', '/');
-        // Runs on every keystroke over every workspace file: ZLinq keeps the pipeline and its sort buffers pooled.
-        return files
-            .AsValueEnumerable()
-            .Select(path => (Path: path, Rank: FileRank(path, query)))
-            .Where(pair => pair.Rank >= 0)
-            .OrderBy(pair => pair.Rank)
-            .ThenBy(pair => pair.Path.Length)
-            .ThenBy(pair => pair.Path, StringComparer.OrdinalIgnoreCase)
-            .Take(Math.Max(0, limit))
-            .Select(pair => pair.Path)
-            .ToList();
+        if (limit <= 0)
+        {
+            return [];
+        }
+
+        query ??= string.Empty;
+        if (query.Contains('\\'))
+        {
+            query = query.Replace('\\', '/');
+        }
+
+        var heap = new TopK<(string Path, int Rank)>(limit, CompareRankedFile);
+        if (files is IReadOnlyList<string> list)
+        {
+            for (var i = 0; i < list.Count; i++)
+            {
+                var path = list[i];
+                var rank = FileRank(path, query);
+                if (rank >= 0)
+                {
+                    heap.Offer((path, rank));
+                }
+            }
+        }
+        else
+        {
+            foreach (var path in files)
+            {
+                var rank = FileRank(path, query);
+                if (rank >= 0)
+                {
+                    heap.Offer((path, rank));
+                }
+            }
+        }
+
+        var count = heap.Count;
+        if (count == 0)
+        {
+            return [];
+        }
+
+        var sorted = heap.ToSortedArray();
+        var result = new string[count];
+        for (var i = 0; i < count; i++)
+        {
+            result[i] = sorted[i].Path;
+        }
+
+        return result;
+    }
+
+    private static int CompareRankedFile((string Path, int Rank) a, (string Path, int Rank) b)
+    {
+        var cmp = a.Rank.CompareTo(b.Rank);
+        if (cmp != 0)
+        {
+            return cmp;
+        }
+
+        cmp = a.Path.Length.CompareTo(b.Path.Length);
+        return cmp != 0 ? cmp : string.Compare(a.Path, b.Path, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Fixed-capacity max-heap keeping the best <c>capacity</c> items under <paramref name="compare"/> (smaller is better).</summary>
+    internal struct TopK<T>(int capacity, Comparison<T> compare)
+    {
+        private T[]? items;
+        private int count;
+
+        public readonly int Count => count;
+
+        public void Offer(T candidate)
+        {
+            if (capacity <= 0)
+            {
+                return;
+            }
+
+            if (items is null)
+            {
+                items = new T[Math.Min(capacity, 64)];
+            }
+
+            if (count < capacity)
+            {
+                if (count == items.Length)
+                {
+                    Array.Resize(ref items, Math.Min(capacity, items.Length * 2));
+                }
+
+                items[count] = candidate;
+                SiftUp(count++);
+                return;
+            }
+
+            if (compare(candidate, items[0]) < 0)
+            {
+                items[0] = candidate;
+                SiftDown(0);
+            }
+        }
+
+        public readonly T[] ToSortedArray()
+        {
+            if (count == 0 || items is null)
+            {
+                return [];
+            }
+
+            var result = new T[count];
+            Array.Copy(items, result, count);
+            if (count > 1)
+            {
+                Array.Sort(result, compare);
+            }
+
+            return result;
+        }
+
+        private readonly void SiftUp(int index)
+        {
+            var array = items!;
+            var value = array[index];
+            while (index > 0)
+            {
+                var parent = (index - 1) >> 1;
+                if (compare(value, array[parent]) <= 0)
+                {
+                    break;
+                }
+
+                array[index] = array[parent];
+                index = parent;
+            }
+
+            array[index] = value;
+        }
+
+        private readonly void SiftDown(int index)
+        {
+            var array = items!;
+            var value = array[index];
+            while (true)
+            {
+                var left = (index << 1) + 1;
+                if (left >= count)
+                {
+                    break;
+                }
+
+                var worst = left;
+                var right = left + 1;
+                if (right < count && compare(array[right], array[left]) > 0)
+                {
+                    worst = right;
+                }
+
+                if (compare(array[worst], value) <= 0)
+                {
+                    break;
+                }
+
+                array[index] = array[worst];
+                index = worst;
+            }
+
+            array[index] = value;
+        }
     }
 
     /// <summary>
@@ -413,7 +627,7 @@ internal static class SkillCatalog
                     continue;
                 }
 
-                var (name, description) = ParseFrontMatter(text);
+                var (name, description, isWorkflow, allowedTools) = ParseAll(text);
                 name = string.IsNullOrWhiteSpace(name) ? Path.GetFileName(folder) : name;
                 if (!names.Add(name))
                 {
@@ -428,8 +642,8 @@ internal static class SkillCatalog
                     IsSkill: true,
                     file,
                     root.Scope,
-                    IsWorkflow: HasWorkflowFlag(text),
-                    AllowedTools: ParseAllowedTools(text)));
+                    IsWorkflow: isWorkflow,
+                    AllowedTools: allowedTools));
             }
         }
 
@@ -453,92 +667,13 @@ internal static class SkillCatalog
     /// Whether the leading <c>---</c> block carries <c>workflow: true</c>: the skill is a workflow the composer's
     /// orchestration picker may offer, wherever the skill lives. Absent or any other value means it is not.
     /// </summary>
-    internal static bool HasWorkflowFlag(string text)
-    {
-        var lines = (text ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-        if (lines.Length == 0 || lines[0].Trim() != "---")
-        {
-            return false;
-        }
-
-        for (var i = 1; i < lines.Length; i++)
-        {
-            var line = lines[i];
-            if (line.Trim() == "---")
-            {
-                break;
-            }
-
-            var colon = line.Length > 0 && !char.IsWhiteSpace(line[0]) ? line.IndexOf(':', StringComparison.Ordinal) : -1;
-            if (colon > 0 && string.Equals(line[..colon].Trim(), "workflow", StringComparison.OrdinalIgnoreCase))
-            {
-                return string.Equals(Unquote(line[(colon + 1)..].Trim()), "true", StringComparison.OrdinalIgnoreCase);
-            }
-        }
-
-        return false;
-    }
+    internal static bool HasWorkflowFlag(string text) => ParseAll(text).IsWorkflow;
 
     /// <summary>The <c>name</c> and <c>description</c> of a leading <c>---</c> block; folded (<c>&gt;</c>, <c>|</c>) values are joined.</summary>
     internal static (string? Name, string? Description) ParseFrontMatter(string text)
     {
-        var lines = (text ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-        if (lines.Length == 0 || lines[0].Trim() != "---")
-        {
-            return (null, null);
-        }
-
-        string? name = null;
-        string? description = null;
-        for (var i = 1; i < lines.Length; i++)
-        {
-            var line = lines[i];
-            if (line.Trim() == "---")
-            {
-                break;
-            }
-
-            if (line.Length == 0 || char.IsWhiteSpace(line[0]))
-            {
-                continue;
-            }
-
-            var colon = line.IndexOf(':', StringComparison.Ordinal);
-            if (colon <= 0)
-            {
-                continue;
-            }
-
-            var key = line[..colon].Trim();
-            var value = line[(colon + 1)..].Trim();
-            if (value is ">" or ">-" or "|" or "|-" or ">+" or "|+" || value.Length == 0)
-            {
-                var parts = new List<string>();
-                while (i + 1 < lines.Length && lines[i + 1].Trim() != "---" &&
-                       (lines[i + 1].Length == 0 || char.IsWhiteSpace(lines[i + 1][0])))
-                {
-                    i++;
-                    if (lines[i].Trim().Length > 0)
-                    {
-                        parts.Add(lines[i].Trim());
-                    }
-                }
-
-                value = string.Join(' ', parts);
-            }
-
-            value = Unquote(value);
-            if (string.Equals(key, "name", StringComparison.OrdinalIgnoreCase))
-            {
-                name = value;
-            }
-            else if (string.Equals(key, "description", StringComparison.OrdinalIgnoreCase))
-            {
-                description = value;
-            }
-        }
-
-        return (name, description);
+        var parsed = ParseAll(text);
+        return (parsed.Name, parsed.Description);
     }
 
     /// <summary>
@@ -547,52 +682,158 @@ internal static class SkillCatalog
     /// folded (<c>&gt;</c>, <c>|</c>) value is joined first and a quote around the whole value is dropped, like the other keys.
     /// No block, no key or a blank value is an empty list, which is what "declares nothing" looks like.
     /// </summary>
-    internal static IReadOnlyList<string> ParseAllowedTools(string text)
+    internal static IReadOnlyList<string> ParseAllowedTools(string text) => ParseAll(text).AllowedTools;
+
+    private static (string? Name, string? Description, bool IsWorkflow, IReadOnlyList<string> AllowedTools) ParseAll(string? text)
     {
-        var lines = (text ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-        if (lines.Length == 0 || lines[0].Trim() != "---")
+        if (string.IsNullOrEmpty(text))
         {
-            return [];
+            return (null, null, false, []);
         }
 
-        for (var i = 1; i < lines.Length; i++)
+        var span = text.AsSpan();
+        if (!TryNextLine(ref span, out var first) || !first.Trim().SequenceEqual("---"))
         {
-            var line = lines[i];
-            if (line.Trim() == "---")
+            return (null, null, false, []);
+        }
+
+        string? name = null;
+        string? description = null;
+        var isWorkflow = false;
+        IReadOnlyList<string> allowedTools = [];
+        while (TryNextLine(ref span, out var line))
+        {
+            if (line.Trim().SequenceEqual("---"))
             {
                 break;
             }
 
-            var colon = line.Length > 0 && !char.IsWhiteSpace(line[0]) ? line.IndexOf(':', StringComparison.Ordinal) : -1;
-            if (colon <= 0 || !string.Equals(line[..colon].Trim(), "allowed-tools", StringComparison.OrdinalIgnoreCase))
+            if (line.IsEmpty || char.IsWhiteSpace(line[0]))
             {
                 continue;
             }
 
-            var value = line[(colon + 1)..].Trim();
-            if (value is ">" or ">-" or "|" or "|-" or ">+" or "|+")
+            var colon = line.IndexOf(':');
+            if (colon <= 0)
             {
-                var parts = new List<string>();
-                while (i + 1 < lines.Length && lines[i + 1].Trim() != "---" &&
-                       (lines[i + 1].Length == 0 || char.IsWhiteSpace(lines[i + 1][0])))
-                {
-                    i++;
-                    parts.Add(lines[i].Trim());
-                }
-
-                value = string.Join(' ', parts);
+                continue;
             }
 
-            return SplitTools(Unquote(value));
+            var key = line[..colon].Trim();
+            var valueSpan = line[(colon + 1)..].Trim();
+            var wantName = key.Equals("name", StringComparison.OrdinalIgnoreCase);
+            var wantDescription = !wantName && key.Equals("description", StringComparison.OrdinalIgnoreCase);
+            var wantWorkflow = !wantName && !wantDescription && key.Equals("workflow", StringComparison.OrdinalIgnoreCase);
+            var wantTools = !wantName && !wantDescription && !wantWorkflow && key.Equals("allowed-tools", StringComparison.OrdinalIgnoreCase);
+            if (!wantName && !wantDescription && !wantWorkflow && !wantTools)
+            {
+                continue;
+            }
+
+            var isFolded = valueSpan is ">" or ">-" or "|" or "|-" or ">+" or "|+";
+            if (isFolded || (valueSpan.IsEmpty && (wantName || wantDescription)))
+            {
+                var builder = new System.Text.StringBuilder();
+                var saved = span;
+                while (TryNextLine(ref span, out var next))
+                {
+                    var nextTrim = next.Trim();
+                    if (nextTrim.SequenceEqual("---") || (!next.IsEmpty && !char.IsWhiteSpace(next[0])))
+                    {
+                        span = saved;
+                        break;
+                    }
+
+                    saved = span;
+                    if (!nextTrim.IsEmpty)
+                    {
+                        if (builder.Length > 0)
+                        {
+                            builder.Append(' ');
+                        }
+
+                        builder.Append(nextTrim);
+                    }
+                }
+
+                valueSpan = builder.ToString().AsSpan();
+            }
+
+            valueSpan = UnquoteSpan(valueSpan);
+            if (wantName)
+            {
+                name = valueSpan.ToString();
+            }
+            else if (wantDescription)
+            {
+                description = valueSpan.ToString();
+            }
+            else if (wantWorkflow)
+            {
+                isWorkflow = valueSpan.Equals("true", StringComparison.OrdinalIgnoreCase);
+            }
+            else
+            {
+                allowedTools = SplitTools(valueSpan);
+            }
         }
 
-        return [];
+        return (name, description, isWorkflow, allowedTools);
     }
 
-    private static string[] SplitTools(string value) =>
-        value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    private static bool TryNextLine(ref ReadOnlySpan<char> remaining, out ReadOnlySpan<char> line)
+    {
+        if (remaining.IsEmpty)
+        {
+            line = default;
+            return false;
+        }
 
-    private static string Unquote(string value) =>
+        var lf = remaining.IndexOf('\n');
+        if (lf < 0)
+        {
+            line = remaining.TrimEnd('\r');
+            remaining = default;
+            return true;
+        }
+
+        line = remaining[..lf].TrimEnd('\r');
+        remaining = remaining[(lf + 1)..];
+        return true;
+    }
+
+    private static string[] SplitTools(ReadOnlySpan<char> value)
+    {
+        if (value.IsEmpty)
+        {
+            return [];
+        }
+
+        var result = new List<string>();
+        var i = 0;
+        while (i < value.Length)
+        {
+            while (i < value.Length && char.IsWhiteSpace(value[i]))
+            {
+                i++;
+            }
+
+            var start = i;
+            while (i < value.Length && !char.IsWhiteSpace(value[i]))
+            {
+                i++;
+            }
+
+            if (i > start)
+            {
+                result.Add(value[start..i].ToString());
+            }
+        }
+
+        return result.Count == 0 ? [] : result.ToArray();
+    }
+
+    private static ReadOnlySpan<char> UnquoteSpan(ReadOnlySpan<char> value) =>
         value.Length >= 2 && (value[0] == '"' && value[^1] == '"' || value[0] == '\'' && value[^1] == '\'')
             ? value[1..^1]
             : value;

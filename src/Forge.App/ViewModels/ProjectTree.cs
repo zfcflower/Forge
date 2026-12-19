@@ -131,6 +131,25 @@ internal sealed record WorkspaceTarget(ProjectInfo Project, string Directory, st
 
 internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode<TreeNodeViewModel>
 {
+    internal TreeNodePlan? CurrentPlan { get; set; }
+
+    internal AsyncRelayCommand? CachedOpenCommand { get; set; }
+    internal AsyncRelayCommand? CachedNewSessionCommand { get; set; }
+    internal AsyncRelayCommand? CachedArchiveCommand { get; set; }
+    internal AsyncRelayCommand? CachedRenameCommand { get; set; }
+    internal AsyncRelayCommand? CachedRevealCommand { get; set; }
+    internal AsyncRelayCommand? CachedRemoveCommand { get; set; }
+    internal AsyncRelayCommand? CachedPairRemoteCommand { get; set; }
+    internal AsyncRelayCommand? CachedRestoreCommand { get; set; }
+    internal AsyncRelayCommand? CachedForkCommand { get; set; }
+    internal AsyncRelayCommand? CachedMergeBackCommand { get; set; }
+    internal AsyncRelayCommand? CachedSyncCommand { get; set; }
+    internal AsyncRelayCommand? CachedAbortMergeCommand { get; set; }
+    internal AsyncRelayCommand? CachedLinkCommand { get; set; }
+    internal AsyncRelayCommand? CachedRenameBranchCommand { get; set; }
+    internal RelayCommand? CachedVsCodeCommand { get; set; }
+    internal Action? CachedFocused { get; set; }
+
     private bool isExpanded = true;
     private bool isRunning;
     private bool isActiveSession;
@@ -1112,22 +1131,50 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     /// Re-reads the in-memory lifecycle states for every row: the conflict flag that shows "abort the merge", and whether
     /// each command can run. Called after the shell changed a state and after every conflict snapshot.
     /// </summary>
-    public void NotifyCommandStates()
+    public void NotifyCommandStates() => NotifyCommandStatesSubtree(Sections);
+
+    private void NotifyCommandStatesSubtree(IReadOnlyList<TreeNodeViewModel> nodes)
     {
-        foreach (var node in Enumerate(Sections))
+        for (var i = 0; i < nodes.Count; i++)
         {
+            var node = nodes[i];
             if (node.WorkspaceDirectory is { } directory)
             {
                 node.IsConflicted = IsWorkspaceConflicted?.Invoke(directory) == true;
             }
 
             node.NotifyCommandStates();
+            if (node.Children.Count > 0)
+            {
+                NotifyCommandStatesSubtree(node.Children);
+            }
         }
     }
 
     /// <summary>The directories of the repository workspace rows now in the tree, for the merge-conflict snapshot.</summary>
-    public IReadOnlyList<string> WorkspaceDirectories() =>
-        Enumerate(Sections).Select(static node => node.WorkspaceDirectory).OfType<string>().ToArray();
+    public IReadOnlyList<string> WorkspaceDirectories()
+    {
+        var directories = new List<string>();
+        CollectWorkspaceDirectories(Sections, directories);
+        return directories;
+    }
+
+    private static void CollectWorkspaceDirectories(IReadOnlyList<TreeNodeViewModel> nodes, List<string> target)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            if (node.WorkspaceDirectory is { } directory)
+            {
+                target.Add(directory);
+            }
+
+            if (node.Children.Count > 0)
+            {
+                CollectWorkspaceDirectories(node.Children, target);
+            }
+        }
+    }
 
     /// <summary>The status line under the add-project button: stored as a key, so it re-renders when the language changes.</summary>
     public string StatusText => status.Resolve();
@@ -1217,40 +1264,39 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         }
 
         var running = RunningSessionIds();
-        foreach (var node in Enumerate(Sections).ToArray())
-        {
-            if (node.Kind is not (TreeNodeKind.Session) || node.SessionId.Length == 0)
-            {
-                continue;
-            }
+        RefreshAgentSubtree(Sections, provider, running);
+        RebuildRows();
+        RefreshRunStates();
+    }
 
-            var snapshot = provider(node.SessionId);
-            var rows = snapshot.Count > 0
+    private void RefreshAgentSubtree(IReadOnlyList<TreeNodeViewModel> nodes, Func<string, IReadOnlyList<AgentNodeSnapshot>> provider, HashSet<string> running)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            if (node.Kind == TreeNodeKind.Session && node.SessionId.Length > 0)
+            {
+                var snapshot = provider(node.SessionId);
+                var rows = snapshot.Count > 0
                     ? PlanSessionAgents(snapshot, node.SessionId)
                     : PlanStoredAgents(storedChildren, node.SessionId, node.SessionId, running);
 
-            Merge(node.Children, rows, node.Depth + 1);
-            node.NotifyChildrenChanged();
-        }
+                Merge(node.Children, rows, node.Depth + 1);
+                node.NotifyChildrenChanged();
+                continue;
+            }
 
-        RebuildRows();
-        RefreshRunStates();
+            if (node.Children.Count > 0)
+            {
+                RefreshAgentSubtree(node.Children, provider, running);
+            }
+        }
     }
 
     public bool MarkRunning(string sessionId, bool isRunning)
     {
         var changed = false;
-        foreach (var node in Enumerate(Sections))
-        {
-            if (node.Kind is TreeNodeKind.Session
-                && string.Equals(node.SessionId, sessionId, StringComparison.Ordinal)
-                && node.IsRunning != isRunning)
-            {
-                node.IsRunning = isRunning;
-                changed = true;
-            }
-        }
-
+        MarkRunningSubtree(Sections, sessionId, isRunning, ref changed);
         if (changed)
         {
             RefreshRunStates();
@@ -1259,18 +1305,46 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         return changed;
     }
 
+    private static void MarkRunningSubtree(IReadOnlyList<TreeNodeViewModel> nodes, string sessionId, bool isRunning, ref bool changed)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            if (node.Kind == TreeNodeKind.Session
+                && string.Equals(node.SessionId, sessionId, StringComparison.Ordinal)
+                && node.IsRunning != isRunning)
+            {
+                node.IsRunning = isRunning;
+                changed = true;
+            }
+
+            if (node.Children.Count > 0)
+            {
+                MarkRunningSubtree(node.Children, sessionId, isRunning, ref changed);
+            }
+        }
+    }
+
     /// <summary>
     /// A session's row carries (or drops) the "agent is asking" mark in place: the shell mirrors the approval queue's question
     /// cards here, so the row follows a card being asked and answered without waiting for a tree read.
     /// </summary>
-    public void MarkQuestion(string sessionId, bool isAsking)
+    public void MarkQuestion(string sessionId, bool isAsking) => MarkQuestionSubtree(Sections, sessionId, isAsking);
+
+    private static void MarkQuestionSubtree(IReadOnlyList<TreeNodeViewModel> nodes, string sessionId, bool isAsking)
     {
-        foreach (var node in Enumerate(Sections))
+        for (var i = 0; i < nodes.Count; i++)
         {
-            if (node.Kind is TreeNodeKind.Session
+            var node = nodes[i];
+            if (node.Kind == TreeNodeKind.Session
                 && string.Equals(node.SessionId, sessionId, StringComparison.Ordinal))
             {
                 node.HasQuestion = isAsking;
+            }
+
+            if (node.Children.Count > 0)
+            {
+                MarkQuestionSubtree(node.Children, sessionId, isAsking);
             }
         }
     }
@@ -1280,14 +1354,22 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     /// the sub-agent rows under a session row and never the row's own label, so a mark written only through the flag would
     /// wait for a full tree read to show up (and to go away).
     /// </summary>
-    public void MarkSessionUnread(string sessionId, bool unread)
+    public void MarkSessionUnread(string sessionId, bool unread) => MarkUnreadSubtree(Sections, sessionId, unread);
+
+    private static void MarkUnreadSubtree(IReadOnlyList<TreeNodeViewModel> nodes, string sessionId, bool unread)
     {
-        foreach (var node in Enumerate(Sections))
+        for (var i = 0; i < nodes.Count; i++)
         {
-            if (node.Kind is TreeNodeKind.Session
+            var node = nodes[i];
+            if (node.Kind == TreeNodeKind.Session
                 && string.Equals(node.SessionId, sessionId, StringComparison.Ordinal))
             {
                 node.IsUnread = unread;
+            }
+
+            if (node.Children.Count > 0)
+            {
+                MarkUnreadSubtree(node.Children, sessionId, unread);
             }
         }
     }
@@ -1296,14 +1378,22 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     /// A session's name changed in the store: its row is relabelled in place. A root's rename never rewrites an agent session's
     /// row (that row shows the child's own name, which has its own id), and a child's own rename reaches only its row.
     /// </summary>
-    public void RenameSession(string sessionId, string title)
+    public void RenameSession(string sessionId, string title) => RenameSessionSubtree(Sections, sessionId, title);
+
+    private static void RenameSessionSubtree(IReadOnlyList<TreeNodeViewModel> nodes, string sessionId, string title)
     {
-        foreach (var node in Enumerate(Sections))
+        for (var i = 0; i < nodes.Count; i++)
         {
-            if (node.Kind is TreeNodeKind.Session
+            var node = nodes[i];
+            if (node.Kind == TreeNodeKind.Session
                 && string.Equals(node.SessionId, sessionId, StringComparison.Ordinal))
             {
                 node.Title = title;
+            }
+
+            if (node.Children.Count > 0)
+            {
+                RenameSessionSubtree(node.Children, sessionId, title);
             }
         }
     }
@@ -1320,12 +1410,23 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     {
         activeSessionId = sessionId ?? string.Empty;
         activeAgentId = string.Empty;
-        var key = default(string);
-        foreach (var node in Enumerate(Sections))
+        string? key = null;
+        SetActiveSessionSubtree(Sections, activeSessionId, ref key);
+        if (!string.Equals(key, ActiveRowKey, StringComparison.Ordinal))
         {
-            if (node.Kind is TreeNodeKind.Session)
+            ActiveRowKey = key;
+            ActiveRowChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private static void SetActiveSessionSubtree(IReadOnlyList<TreeNodeViewModel> nodes, string sessionId, ref string? key)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            if (node.Kind == TreeNodeKind.Session)
             {
-                node.IsActiveSession = string.Equals(node.SessionId, activeSessionId, StringComparison.Ordinal);
+                node.IsActiveSession = string.Equals(node.SessionId, sessionId, StringComparison.Ordinal);
                 node.RefreshGlyph();
                 if (node.IsActiveSession)
                 {
@@ -1337,12 +1438,11 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                 node.IsActiveAgent = false;
                 node.RefreshGlyph();
             }
-        }
 
-        if (!string.Equals(key, ActiveRowKey, StringComparison.Ordinal))
-        {
-            ActiveRowKey = key;
-            ActiveRowChanged?.Invoke(this, EventArgs.Empty);
+            if (node.Children.Count > 0)
+            {
+                SetActiveSessionSubtree(node.Children, sessionId, ref key);
+            }
         }
     }
 
@@ -1359,13 +1459,23 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     public void SetActiveAgent(string? agentId)
     {
         activeAgentId = agentId ?? string.Empty;
-        foreach (var node in Enumerate(Sections))
+        SetActiveAgentSubtree(Sections, activeAgentId);
+    }
+
+    private static void SetActiveAgentSubtree(IReadOnlyList<TreeNodeViewModel> nodes, string agentId)
+    {
+        for (var i = 0; i < nodes.Count; i++)
         {
-            node.IsActiveAgent = node.IsAgent
-                && string.Equals(node.AgentId, activeAgentId, StringComparison.Ordinal);
+            var node = nodes[i];
+            node.IsActiveAgent = node.IsAgent && string.Equals(node.AgentId, agentId, StringComparison.Ordinal);
             if (node.IsAgent)
             {
                 node.RefreshGlyph();
+            }
+
+            if (node.Children.Count > 0)
+            {
+                SetActiveAgentSubtree(node.Children, agentId);
             }
         }
     }
@@ -1573,17 +1683,70 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             .Where(static session => !string.IsNullOrEmpty(session.ParentSessionId))
             .ToLookup(static session => session.ParentSessionId!, StringComparer.Ordinal);
         var plans = new List<TreeNodePlan>(all.Count);
-        foreach (var project in all.OrderBy(static p => p.Kind == ProjectKind.General ? 0 : 1).ThenBy(static p => p.SortOrder))
+        var sortedProjects = new List<ProjectInfo>(all.Count);
+        for (var i = 0; i < all.Count; i++)
         {
-            // A panel shows one of the two areas: the general workspace, or the registered projects.
+            var project = all[i];
             if (scope != TreeScope.Both && (project.Kind == ProjectKind.General) != (scope == TreeScope.General))
             {
                 continue;
             }
 
-            var projectSessions = sessions
-                .Where(session => string.Equals(session.ProjectId, project.Id, StringComparison.Ordinal))
-                .ToArray();
+            sortedProjects.Add(project);
+        }
+
+        if (sortedProjects.Count > 1)
+        {
+            sortedProjects.Sort(static (a, b) =>
+            {
+                var kindCmp = (a.Kind == ProjectKind.General ? 0 : 1).CompareTo(b.Kind == ProjectKind.General ? 0 : 1);
+                return kindCmp != 0 ? kindCmp : a.SortOrder.CompareTo(b.SortOrder);
+            });
+        }
+
+        Dictionary<string, List<SessionInfo>>? sessionsByProject = null;
+        if (sortedProjects.Count > 1)
+        {
+            sessionsByProject = new Dictionary<string, List<SessionInfo>>(sortedProjects.Count, StringComparer.Ordinal);
+            for (var i = 0; i < sessions.Count; i++)
+            {
+                var session = sessions[i];
+                if (session.ProjectId is not { } pid)
+                {
+                    continue;
+                }
+
+                if (!sessionsByProject.TryGetValue(pid, out var bucket))
+                {
+                    bucket = [];
+                    sessionsByProject[pid] = bucket;
+                }
+
+                bucket.Add(session);
+            }
+        }
+
+        for (var i = 0; i < sortedProjects.Count; i++)
+        {
+            var project = sortedProjects[i];
+            IReadOnlyList<SessionInfo> projectSessions;
+            if (sessionsByProject is not null)
+            {
+                projectSessions = sessionsByProject.TryGetValue(project.Id, out var bucket) ? bucket : [];
+            }
+            else
+            {
+                var filtered = new List<SessionInfo>(sessions.Count);
+                for (var s = 0; s < sessions.Count; s++)
+                {
+                    if (string.Equals(sessions[s].ProjectId, project.Id, StringComparison.Ordinal))
+                    {
+                        filtered.Add(sessions[s]);
+                    }
+                }
+
+                projectSessions = filtered;
+            }
 
             var plan = project.Kind == ProjectKind.General
                 ? PlanGeneral(project, projectSessions, storedChildren, running, agents)
@@ -1611,9 +1774,12 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         IReadOnlyDictionary<string, IReadOnlyList<AgentNodeSnapshot>> agents)
     {
         var children = new List<TreeNodePlan>();
-        foreach (var session in sessions.Where(static s => s.Status == SessionStatus.Active))
+        for (var i = 0; i < sessions.Count; i++)
         {
-            children.AddRange(SessionRows(session, storedChildren, running, agents, project));
+            if (sessions[i].Status == SessionStatus.Active)
+            {
+                children.Add(PlanSession(sessions[i], storedChildren, running, agents, project));
+            }
         }
 
         foreach (var row in PlanHistory(project, project.RootPath, sessions, storedChildren, running, agents))
@@ -1706,9 +1872,12 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             }
 
             var worktreeChildren = new List<TreeNodePlan>();
-            foreach (var session in group.Where(static s => s.Status == SessionStatus.Active))
+            foreach (var session in group)
             {
-                worktreeChildren.AddRange(SessionRows(session, storedChildren, running, agents, project));
+                if (session.Status == SessionStatus.Active)
+                {
+                    worktreeChildren.Add(PlanSession(session, storedChildren, running, agents, project));
+                }
             }
 
             foreach (var history in PlanHistory(project, group.Key, group.ToArray(), storedChildren, running, agents))
@@ -1871,9 +2040,12 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         IReadOnlyDictionary<string, IReadOnlyList<AgentNodeSnapshot>> agents)
     {
         var children = new List<TreeNodePlan>();
-        foreach (var session in sessions.Where(static s => s.Status == SessionStatus.Active))
+        for (var i = 0; i < sessions.Count; i++)
         {
-            children.AddRange(SessionRows(session, storedChildren, running, agents, project));
+            if (sessions[i].Status == SessionStatus.Active)
+            {
+                children.Add(PlanSession(sessions[i], storedChildren, running, agents, project));
+            }
         }
 
         children.AddRange(PlanHistory(project, project.RootPath, sessions, storedChildren, running, agents));
@@ -1901,24 +2073,42 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     }
 
     /// <summary>The workspace's fork relation: its most recent session that records a fork source, history included (5.4 rule 6).</summary>
-    private static SessionInfo? ForkOf(IEnumerable<SessionInfo> sessions) =>
-        sessions
-            .Where(static s => s.ParentSessionId is null && !string.IsNullOrEmpty(s.ForkOfBranch))
-            .OrderByDescending(static s => s.CreatedAt)
-            .FirstOrDefault();
+    private static SessionInfo? ForkOf(IEnumerable<SessionInfo> sessions)
+    {
+        SessionInfo? best = null;
+        foreach (var session in sessions)
+        {
+            if (session.ParentSessionId is null && !string.IsNullOrEmpty(session.ForkOfBranch)
+                && (best is null || session.CreatedAt > best.CreatedAt))
+            {
+                best = session;
+            }
+        }
 
-    private static SessionInfo? ActiveRootOf(IEnumerable<SessionInfo> sessions) =>
-        sessions
-            .Where(static s => s.ParentSessionId is null && s.Status == SessionStatus.Active)
-            .OrderByDescending(static s => s.LastActiveAt)
-            .FirstOrDefault();
+        return best;
+    }
+
+    private static SessionInfo? ActiveRootOf(IEnumerable<SessionInfo> sessions)
+    {
+        SessionInfo? best = null;
+        foreach (var session in sessions)
+        {
+            if (session.ParentSessionId is null && session.Status == SessionStatus.Active
+                && (best is null || session.LastActiveAt > best.LastActiveAt))
+            {
+                best = session;
+            }
+        }
+
+        return best;
+    }
 
     /// <summary>
     /// One session row plus the agent sessions that run beside it: an agent session shares its root's workspace and branch, so
     /// it stands at the same level (its own row), not under the root's. Only the live ones are here; the archived and removed
     /// sessions of the branch are what <see cref="PlanHistory"/> lists.
     /// </summary>
-    private static List<TreeNodePlan> SessionChildren(
+    private static IReadOnlyList<TreeNodePlan> SessionChildren(
         string sessionId,
         ILookup<string, SessionInfo> storedChildren,
         HashSet<string> running,
@@ -1926,14 +2116,6 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         agents.TryGetValue(sessionId, out var snapshot) && snapshot.Count > 0
             ? PlanSessionAgents(snapshot, sessionId)
             : PlanStoredAgents(storedChildren, sessionId, sessionId, running);
-
-    private static List<TreeNodePlan> SessionRows(
-        SessionInfo session,
-        ILookup<string, SessionInfo> storedChildren,
-        HashSet<string> running,
-        IReadOnlyDictionary<string, IReadOnlyList<AgentNodeSnapshot>> agents,
-        ProjectInfo? project) =>
-        [PlanSession(session, storedChildren, running, agents, project)];
     private static List<TreeNodePlan> PlanHistory(
         ProjectInfo project,
         string worktreePath,
@@ -2015,13 +2197,13 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         string rootSessionId,
         HashSet<string> running)
     {
-        var plans = new List<TreeNodePlan>();
+        List<TreeNodePlan>? plans = null;
         foreach (var child in children[parentSessionId])
         {
             // A stored child's live id died with the process that issued it and can never be resumed, so the kind alone names
             // it - the same word its tab shows (SubAgentViewModel.DisplayName). A name its own model wrote is the exception:
             // the store kept it with its source, and it outlives the id that prompted it.
-            plans.Add(new TreeNodePlan(
+            (plans ??= []).Add(new TreeNodePlan(
                 TreeNodeKind.SubAgent,
                 "agent:" + child.Id,
                 child.TitleSource == SessionTitleSource.Agent
@@ -2041,7 +2223,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             });
         }
 
-        return plans;
+        return plans ?? [];
     }
 
     /// <summary>
@@ -2083,8 +2265,11 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         }
 
         var byParent = new Dictionary<string, List<AgentNodeSnapshot>>(StringComparer.Ordinal);
-        foreach (var agent in snapshot)
+        var ids = new HashSet<string>(snapshot.Count, StringComparer.Ordinal);
+        for (var i = 0; i < snapshot.Count; i++)
         {
+            var agent = snapshot[i];
+            ids.Add(agent.AgentId);
             if (agent.ParentAgentId is { Length: > 0 } parent)
             {
                 if (!byParent.TryGetValue(parent, out var siblings))
@@ -2098,14 +2283,18 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         }
 
         var plans = new List<TreeNodePlan>();
-        foreach (var agent in snapshot.Where(static a => a.IsMain))
+        for (var i = 0; i < snapshot.Count; i++)
         {
-            plans.Add(PlanAgent(agent, byParent, sessionId));
+            if (snapshot[i].IsMain)
+            {
+                plans.Add(PlanAgent(snapshot[i], byParent, sessionId));
+            }
         }
 
-        foreach (var agent in snapshot)
+        for (var i = 0; i < snapshot.Count; i++)
         {
-            if (!agent.IsMain && (agent.ParentAgentId is not { Length: > 0 } parent || snapshot.All(a => !string.Equals(a.AgentId, parent, StringComparison.Ordinal))))
+            var agent = snapshot[i];
+            if (!agent.IsMain && (agent.ParentAgentId is not { Length: > 0 } parent || !ids.Contains(parent)))
             {
                 plans.Add(PlanAgent(agent, byParent, sessionId));
             }
@@ -2119,13 +2308,20 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         Dictionary<string, List<AgentNodeSnapshot>> byParent,
         string sessionId)
     {
-        var children = new List<TreeNodePlan>();
-        if (byParent.TryGetValue(agent.AgentId, out var nested))
+        IReadOnlyList<TreeNodePlan> children;
+        if (byParent.TryGetValue(agent.AgentId, out var nested) && nested.Count > 0)
         {
-            foreach (var child in nested)
+            var list = new List<TreeNodePlan>(nested.Count);
+            for (var i = 0; i < nested.Count; i++)
             {
-                children.Add(PlanAgent(child, byParent, sessionId));
+                list.Add(PlanAgent(nested[i], byParent, sessionId));
             }
+
+            children = list;
+        }
+        else
+        {
+            children = [];
         }
 
         return new TreeNodePlan(
@@ -2153,20 +2349,37 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     /// </summary>
     private void Merge(List<TreeNodeViewModel> target, IReadOnlyList<TreeNodePlan> plans, int depth = 0)
     {
-        var existing = new Dictionary<string, TreeNodeViewModel>(target.Count, StringComparer.Ordinal);
-        foreach (var node in target)
+        if (target.Count == 0 && plans.Count == 0)
         {
-            if (node.Key.Length > 0)
+            return;
+        }
+
+        if (plans.Count == 0)
+        {
+            target.Clear();
+            return;
+        }
+
+        Dictionary<string, TreeNodeViewModel>? existing = null;
+        if (target.Count > 0)
+        {
+            existing = new Dictionary<string, TreeNodeViewModel>(target.Count, StringComparer.Ordinal);
+            for (var i = 0; i < target.Count; i++)
             {
-                existing[node.Key] = node;
+                var node = target[i];
+                if (node.Key.Length > 0)
+                {
+                    existing[node.Key] = node;
+                }
             }
         }
 
         var ordered = new List<TreeNodeViewModel>(plans.Count);
-        foreach (var plan in plans)
+        for (var i = 0; i < plans.Count; i++)
         {
+            var plan = plans[i];
             TreeNodeViewModel node;
-            if (existing.Remove(plan.Key, out var reused))
+            if (existing is not null && existing.Remove(plan.Key, out var reused))
             {
                 node = reused;
                 Apply(node, plan);
@@ -2177,7 +2390,11 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             }
 
             node.SetDepth(depth);
-            Merge(node.Children, plan.Children, depth + 1);
+            if (node.Children.Count > 0 || plan.Children.Count > 0)
+            {
+                Merge(node.Children, plan.Children, depth + 1);
+            }
+
             node.NotifyChildrenChanged();
             ordered.Add(node);
         }
@@ -2247,6 +2464,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
     private void Apply(TreeNodeViewModel node, TreeNodePlan plan)
     {
+        node.CurrentPlan = plan;
         node.Update(plan.Title, plan.Subtitle, plan.IsRunning);
         node.HistoryCount = plan.HistoryCount;
         node.IsArchived = plan.IsArchived;
@@ -2275,8 +2493,14 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         node.NewSessionTipKey = plan.Kind == TreeNodeKind.Project
             ? ProjectStrings.Keys.ProjectNewWorkspace
             : ProjectStrings.Keys.ProjectNewSessionTooltip;
-        node.Focused = plan.Kind is TreeNodeKind.Project or TreeNodeKind.Worktree && plan.Project is { } focusedProject
-            ? () => ProjectFocused?.Invoke(focusedProject)
+        node.Focused = plan.Kind is TreeNodeKind.Project or TreeNodeKind.Worktree && plan.Project is not null
+            ? node.CachedFocused ??= () =>
+            {
+                if (node.CurrentPlan?.Project is { } focusedProject)
+                {
+                    ProjectFocused?.Invoke(focusedProject);
+                }
+            }
             : null;
         switch (plan.Kind)
         {
@@ -2286,20 +2510,35 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                     newSession: GeneralSessionCommand,
                     archive: null,
                     rename: null,
-                    reveal: new AsyncRelayCommand(ct => reveal(plan.WorktreePath), () => true, OnFailed),
+                    reveal: node.CachedRevealCommand ??= new AsyncRelayCommand(
+                        ct => node.CurrentPlan is { } p ? reveal(p.WorktreePath) : Task.CompletedTask,
+                        () => true,
+                        OnFailed),
                     remove: null);
                 break;
             case TreeNodeKind.Project when plan.Project is { } project:
                 node.NeedsRemote = IsRepository(project) && remotelessProjects.Contains(project.Id) && PairRemote is not null;
-                node.PairRemoteCommand = new AsyncRelayCommand(ct => PairRemote?.Invoke(project, ct) ?? Task.CompletedTask, () => PairRemote is not null, OnFailed);
+                node.PairRemoteCommand = node.CachedPairRemoteCommand ??= new AsyncRelayCommand(
+                    ct => node.CurrentPlan?.Project is { } p ? PairRemote?.Invoke(p, ct) ?? Task.CompletedTask : Task.CompletedTask,
+                    () => PairRemote is not null,
+                    OnFailed);
                 node.SetCommands(
                     open: null,
-                    newSession: new AsyncRelayCommand(ct => CreateWorktreeSessionAsync(project, ct), () => true, OnFailed),
+                    newSession: node.CachedNewSessionCommand ??= new AsyncRelayCommand(
+                        ct => node.CurrentPlan?.Project is { } p ? CreateWorktreeSessionAsync(p, ct) : Task.CompletedTask,
+                        () => true,
+                        OnFailed),
                     archive: null,
-                    rename: new AsyncRelayCommand(ct => RenameProjectAsync(project, ct), () => true, OnFailed),
-                    reveal: new AsyncRelayCommand(ct => reveal(project.RootPath), () => true, OnFailed),
-                    remove: new AsyncRelayCommand(
-                        ct => CloseProject?.Invoke(project, ct) ?? Task.CompletedTask,
+                    rename: node.CachedRenameCommand ??= new AsyncRelayCommand(
+                        ct => node.CurrentPlan?.Project is { } p ? RenameProjectAsync(p, ct) : Task.CompletedTask,
+                        () => true,
+                        OnFailed),
+                    reveal: node.CachedRevealCommand ??= new AsyncRelayCommand(
+                        ct => node.CurrentPlan?.Project is { } p ? reveal(p.RootPath) : Task.CompletedTask,
+                        () => true,
+                        OnFailed),
+                    remove: node.CachedRemoveCommand ??= new AsyncRelayCommand(
+                        ct => node.CurrentPlan?.Project is { } p ? CloseProject?.Invoke(p, ct) ?? Task.CompletedTask : Task.CompletedTask,
                         () => CloseProject is not null,
                         OnFailed));
                 break;
@@ -2308,49 +2547,59 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                 node.SetCommands(open: null, newSession: null, archive: null, rename: null, reveal: null, remove: null);
                 break;
             case TreeNodeKind.Worktree when plan.Project is { } project:
-                var directoryMissing = plan.RowMark == TreeRowMark.Missing;
-                var stale = plan.IsStaleWorktree;
                 node.SetCommands(
                     open: null,
-                    newSession: new AsyncRelayCommand(
-                        ct => CreateSessionInWorktreeAsync(project, plan.WorktreePath, plan.Branch, ct),
-                        () => !busy && !directoryMissing && !stale && !Blocked(plan.WorktreePath),
+                    newSession: node.CachedNewSessionCommand ??= new AsyncRelayCommand(
+                        ct => node.CurrentPlan is { Project: { } p } cp ? CreateSessionInWorktreeAsync(p, cp.WorktreePath, cp.Branch, ct) : Task.CompletedTask,
+                        () => node.CurrentPlan is { } cp && !busy && cp.RowMark != TreeRowMark.Missing && !cp.IsStaleWorktree && !Blocked(cp.WorktreePath),
                         OnFailed),
                     archive: null,
                     rename: null,
-                    reveal: new AsyncRelayCommand(ct => reveal(plan.WorktreePath), () => !directoryMissing, OnFailed),
-                    remove: RemoveWorkspaceCommand(plan, project));
+                    reveal: node.CachedRevealCommand ??= new AsyncRelayCommand(
+                        ct => node.CurrentPlan is { } cp ? reveal(cp.WorktreePath) : Task.CompletedTask,
+                        () => node.CurrentPlan is { } cp && cp.RowMark != TreeRowMark.Missing,
+                        OnFailed),
+                    remove: RemoveWorkspaceCommand(node, plan, project));
                 break;
             case TreeNodeKind.Session when plan.Session is { } session:
                 // A live root session is renamed or archived, never removed; a history session (archived or removed) opens
                 // read-only and can be restored or removed. Removal is the irreversible direct cleanup of 7.2.
                 var isDeleted = session.Status == SessionStatus.Deleted;
                 node.SetCommands(
-                    open: new AsyncRelayCommand(ct => OpenSessionAsync(session, ct), () => true, OnFailed),
+                    open: node.CachedOpenCommand ??= new AsyncRelayCommand(
+                        ct => node.CurrentPlan?.Session is { } s ? OpenSessionAsync(s, ct) : Task.CompletedTask,
+                        () => true,
+                        OnFailed),
                     newSession: null,
                     archive: session.Status == SessionStatus.Active
-                        ? new AsyncRelayCommand(
-                            ct => ArchiveRootAsync(session.Id, ct),
-                            () => !Blocked(DirectoryOf(session)),
+                        ? node.CachedArchiveCommand ??= new AsyncRelayCommand(
+                            ct => node.CurrentPlan?.Session is { } s ? ArchiveRootAsync(s.Id, ct) : Task.CompletedTask,
+                            () => node.CurrentPlan?.Session is { } s && !Blocked(DirectoryOf(s)),
                             OnFailed)
                         : null,
                     rename: isDeleted
                         ? null
-                        : new AsyncRelayCommand(ct => RenameSessionAsync(session, ct), () => !Blocked(DirectoryOf(session)), OnFailed),
-                    reveal: isDeleted ? null : new AsyncRelayCommand(ct => reveal(session.WorkspacePath), () => true, OnFailed),
-                    remove: session.Status != SessionStatus.Active && plan.Project is { } owner
-                        ? new AsyncRelayCommand(
-                            ct => RemoveSession?.Invoke(session, owner, ct) ?? Task.CompletedTask,
-                            () => RemoveSession is not null && !Blocked(DirectoryOf(session)),
+                        : node.CachedRenameCommand ??= new AsyncRelayCommand(
+                            ct => node.CurrentPlan?.Session is { } s ? RenameSessionAsync(s, ct) : Task.CompletedTask,
+                            () => node.CurrentPlan?.Session is { } s && !Blocked(DirectoryOf(s)),
+                            OnFailed),
+                    reveal: isDeleted
+                        ? null
+                        : node.CachedRevealCommand ??= new AsyncRelayCommand(
+                            ct => node.CurrentPlan?.Session is { } s ? reveal(s.WorkspacePath) : Task.CompletedTask,
+                            () => true,
+                            OnFailed),
+                    remove: session.Status != SessionStatus.Active && plan.Project is not null
+                        ? node.CachedRemoveCommand ??= new AsyncRelayCommand(
+                            ct => node.CurrentPlan is { Session: { } s, Project: { } owner } ? RemoveSession?.Invoke(s, owner, ct) ?? Task.CompletedTask : Task.CompletedTask,
+                            () => node.CurrentPlan?.Session is { } s && RemoveSession is not null && !Blocked(DirectoryOf(s)),
                             OnFailed)
                         : null);
                 break;
             case TreeNodeKind.MainAgent or TreeNodeKind.SubAgent when plan.AgentId.Length > 0:
-                var agentId = plan.AgentId;
-                var agentSessionId = plan.AgentSessionId;
                 node.SetCommands(
-                    open: new AsyncRelayCommand(
-                        ct => OpenSubAgent?.Invoke(agentSessionId, agentId, ct) ?? Task.CompletedTask,
+                    open: node.CachedOpenCommand ??= new AsyncRelayCommand(
+                        ct => node.CurrentPlan is { } cp ? OpenSubAgent?.Invoke(cp.AgentSessionId, cp.AgentId, ct) ?? Task.CompletedTask : Task.CompletedTask,
                         () => true,
                         OnFailed),
                     newSession: null,
@@ -2374,7 +2623,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     /// as a workspace row) has none. Disabled from in-memory state only: an operation or conflict on the directory, or
     /// a busy / handing-over active session.
     /// </summary>
-    private AsyncRelayCommand? RemoveWorkspaceCommand(TreeNodePlan plan, ProjectInfo project)
+    private AsyncRelayCommand? RemoveWorkspaceCommand(TreeNodeViewModel node, TreeNodePlan plan, ProjectInfo project)
     {
         if (plan.IsMainCheckout
             || project.Kind != ProjectKind.Repository
@@ -2383,12 +2632,14 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             return null;
         }
 
-        var target = new WorkspaceTarget(project, plan.WorktreePath, plan.Branch, plan.ForkOfBranch);
-        return new AsyncRelayCommand(
-            ct => RemoveWorkspace?.Invoke(target, ct) ?? Task.CompletedTask,
-            () => RemoveWorkspace is not null
-                  && !Blocked(target.Directory)
-                  && IsWorkspaceBusy?.Invoke(target.Directory) != true,
+        return node.CachedRemoveCommand ??= new AsyncRelayCommand(
+            ct => node.CurrentPlan is { Project: { } p } cp
+                ? RemoveWorkspace?.Invoke(new WorkspaceTarget(p, cp.WorktreePath, cp.Branch, cp.ForkOfBranch), ct) ?? Task.CompletedTask
+                : Task.CompletedTask,
+            () => node.CurrentPlan is { } cp
+                  && RemoveWorkspace is not null
+                  && !Blocked(cp.WorktreePath)
+                  && IsWorkspaceBusy?.Invoke(cp.WorktreePath) != true,
             OnFailed);
     }
 
@@ -2397,26 +2648,29 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     {
         ICommand? restore = null;
         if (plan.Kind is TreeNodeKind.Session
-            && plan.Session is { Status: SessionStatus.Archived or SessionStatus.Deleted } session
-            && plan.Project is { } owner)
+            && plan.Session is { Status: SessionStatus.Archived or SessionStatus.Deleted }
+            && plan.Project is not null)
         {
             // One restore flow for archived and removed sessions, root or agent. The store puts an agent session back
             // under the branch's active root, or makes it that root when the branch has none; a stale worktree waits for
             // git to be fixed first. A missing folder does not disable it: restore rebuilds it.
-            var stale = plan.WorkspaceMark is TreeRowMark.Prunable or TreeRowMark.Unregistered;
-            restore = new AsyncRelayCommand(
-                ct => RestoreSession?.Invoke(session, owner, ct) ?? Task.CompletedTask,
-                () => RestoreSession is not null
-                      && !stale
-                      && !Blocked(DirectoryOf(session)),
+            restore = node.CachedRestoreCommand ??= new AsyncRelayCommand(
+                ct => node.CurrentPlan is { Session: { } s, Project: { } owner }
+                    ? RestoreSession?.Invoke(s, owner, ct) ?? Task.CompletedTask
+                    : Task.CompletedTask,
+                () => node.CurrentPlan is { Session: { } s } cp
+                      && RestoreSession is not null
+                      && cp.WorkspaceMark is not (TreeRowMark.Prunable or TreeRowMark.Unregistered)
+                      && !Blocked(DirectoryOf(s)),
                 OnFailed);
         }
-        else if (plan.Kind == TreeNodeKind.Worktree && plan.RowMark == TreeRowMark.Recycled && plan.Project is { } project)
+        else if (plan.Kind == TreeNodeKind.Worktree && plan.RowMark == TreeRowMark.Recycled && plan.Project is not null)
         {
-            var target = new WorkspaceTarget(project, plan.WorktreePath, plan.Branch, plan.ForkOfBranch);
-            restore = new AsyncRelayCommand(
-                ct => RestoreWorkspace?.Invoke(target, ct) ?? Task.CompletedTask,
-                () => RestoreWorkspace is not null && !Blocked(target.Directory),
+            restore = node.CachedRestoreCommand ??= new AsyncRelayCommand(
+                ct => node.CurrentPlan is { Project: { } p } cp
+                    ? RestoreWorkspace?.Invoke(new WorkspaceTarget(p, cp.WorktreePath, cp.Branch, cp.ForkOfBranch), ct) ?? Task.CompletedTask
+                    : Task.CompletedTask,
+                () => node.CurrentPlan is { } cp && RestoreWorkspace is not null && !Blocked(cp.WorktreePath),
                 OnFailed);
         }
 
@@ -2437,36 +2691,38 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         string? workspace = null;
         if (plan.Kind == TreeNodeKind.Worktree
             && plan.RowMark != TreeRowMark.Recycled
-            && plan.Project is { Kind: ProjectKind.Repository } project)
+            && plan.Project is { Kind: ProjectKind.Repository })
         {
-            var directory = plan.WorktreePath;
-            workspace = directory;
-            var source = new ForkSource(project, directory, plan.ActiveSession);
-            var headForkable = plan.HeadKind is null or GitHeadKind.Branch;
-            var present = plan.RowMark != TreeRowMark.Missing && !plan.IsStaleWorktree;
-            fork = new AsyncRelayCommand(
-                ct => ForkWorkspace?.Invoke(source, ct) ?? Task.CompletedTask,
-                () => present && headForkable && !Blocked(directory),
+            workspace = plan.WorktreePath;
+            fork = node.CachedForkCommand ??= new AsyncRelayCommand(
+                ct => node.CurrentPlan is { Project: { } p } cp
+                    ? ForkWorkspace?.Invoke(new ForkSource(p, cp.WorktreePath, cp.ActiveSession), ct) ?? Task.CompletedTask
+                    : Task.CompletedTask,
+                () => node.CurrentPlan is { } cp
+                      && cp.RowMark != TreeRowMark.Missing
+                      && !cp.IsStaleWorktree
+                      && cp.HeadKind is null or GitHeadKind.Branch
+                      && !Blocked(cp.WorktreePath),
                 OnFailed);
-            if (plan.ForkOfBranch is { } sourceBranch)
+            if (plan.ForkOfBranch is not null)
             {
-                var relation = new ForkRelation(project, directory, plan.Branch, sourceBranch, plan.ForkBaseSha);
-                bool CanMerge() => present
-                                   && !Blocked(directory)
-                                   && IsWorkspaceBusy?.Invoke(directory) != true;
-                mergeBack = new AsyncRelayCommand(
-                    ct => MergeFork?.Invoke(relation, MergeDirection.MergeBack, ct) ?? Task.CompletedTask,
-                    CanMerge,
+                mergeBack = node.CachedMergeBackCommand ??= new AsyncRelayCommand(
+                    ct => node.CurrentPlan is { Project: { } p, ForkOfBranch: { } sb } cp
+                        ? MergeFork?.Invoke(new ForkRelation(p, cp.WorktreePath, cp.Branch, sb, cp.ForkBaseSha), MergeDirection.MergeBack, ct) ?? Task.CompletedTask
+                        : Task.CompletedTask,
+                    () => CanMergeNode(node),
                     OnFailed);
-                sync = new AsyncRelayCommand(
-                    ct => MergeFork?.Invoke(relation, MergeDirection.Sync, ct) ?? Task.CompletedTask,
-                    CanMerge,
+                sync = node.CachedSyncCommand ??= new AsyncRelayCommand(
+                    ct => node.CurrentPlan is { Project: { } p, ForkOfBranch: { } sb } cp
+                        ? MergeFork?.Invoke(new ForkRelation(p, cp.WorktreePath, cp.Branch, sb, cp.ForkBaseSha), MergeDirection.Sync, ct) ?? Task.CompletedTask
+                        : Task.CompletedTask,
+                    () => CanMergeNode(node),
                     OnFailed);
             }
 
             // Always built; the conflict flag decides whether it shows, so a new snapshot needs no tree rebuild.
-            abort = new AsyncRelayCommand(
-                ct => AbortMerge?.Invoke(directory, ct) ?? Task.CompletedTask,
+            abort = node.CachedAbortMergeCommand ??= new AsyncRelayCommand(
+                ct => node.CurrentPlan is { } cp ? AbortMerge?.Invoke(cp.WorktreePath, ct) ?? Task.CompletedTask : Task.CompletedTask,
                 () => true, // the shell refuses it while another operation runs there
                 OnFailed);
         }
@@ -2474,6 +2730,13 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         node.SetLifecycleCommands(workspace, fork, mergeBack, sync, abort);
         node.IsConflicted = workspace is not null && IsWorkspaceConflicted?.Invoke(workspace) == true;
     }
+
+    private bool CanMergeNode(TreeNodeViewModel node) =>
+        node.CurrentPlan is { } cp
+        && cp.RowMark != TreeRowMark.Missing
+        && !cp.IsStaleWorktree
+        && !Blocked(cp.WorktreePath)
+        && IsWorkspaceBusy?.Invoke(cp.WorktreePath) != true;
 
     private bool Blocked(string directory) => IsWorkspaceBlocked?.Invoke(directory) == true;
 
@@ -2724,8 +2987,32 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             return live;
         }
 
-        var removed = history.Where(static s => s.Status == SessionStatus.Deleted).ToArray();
-        return removed.Length == 0 ? live : [.. live, .. removed];
+        List<SessionInfo>? removed = null;
+        for (var i = 0; i < history.Count; i++)
+        {
+            if (history[i].Status == SessionStatus.Deleted)
+            {
+                (removed ??= []).Add(history[i]);
+            }
+        }
+
+        if (removed is null)
+        {
+            return live;
+        }
+
+        var combined = new SessionInfo[live.Count + removed.Count];
+        for (var i = 0; i < live.Count; i++)
+        {
+            combined[i] = live[i];
+        }
+
+        for (var i = 0; i < removed.Count; i++)
+        {
+            combined[live.Count + i] = removed[i];
+        }
+
+        return combined;
     }
 
     private void OnFailed(Exception exception) => SetStatus(LocText.Literal(exception.Message));
@@ -2741,10 +3028,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         }
 
         RefreshStatus();
-        foreach (var node in Enumerate(Sections))
-        {
-            node.RefreshText();
-        }
+        RefreshTextSubtree(Sections);
     }
 
     private void SetStatus(LocText text)
@@ -2767,14 +3051,15 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         RefreshCommand.NotifyCanExecuteChanged();
     }
 
-    private static IEnumerable<TreeNodeViewModel> Enumerate(IEnumerable<TreeNodeViewModel> nodes)
+    private static void RefreshTextSubtree(IReadOnlyList<TreeNodeViewModel> nodes)
     {
-        foreach (var node in nodes)
+        for (var i = 0; i < nodes.Count; i++)
         {
-            yield return node;
-            foreach (var child in Enumerate(node.Children))
+            var node = nodes[i];
+            node.RefreshText();
+            if (node.Children.Count > 0)
             {
-                yield return child;
+                RefreshTextSubtree(node.Children);
             }
         }
     }

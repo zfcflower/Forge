@@ -149,6 +149,7 @@ internal sealed partial class TimelineGutter : Control
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         Unhook();
+        topLevel = null;
         attached = false;
         base.OnDetachedFromVisualTree(e);
     }
@@ -262,8 +263,23 @@ internal sealed partial class TimelineGutter : Control
 
     private void ResolvePlacement()
     {
-        owner = this.GetVisualAncestors().OfType<ItemsControl>().FirstOrDefault();
-        ownerPanel = owner is null ? this.GetVisualAncestors().OfType<TranscriptPanel>().FirstOrDefault() : null;
+        owner = null;
+        ownerPanel = null;
+        for (var visual = this.GetVisualParent(); visual is not null; visual = visual.GetVisualParent())
+        {
+            if (visual is ItemsControl items)
+            {
+                owner = items;
+                break;
+            }
+
+            if (visual is TranscriptPanel panel)
+            {
+                ownerPanel = panel;
+                break;
+            }
+        }
+
         container = DataContext is null
             ? null
             : owner?.ContainerFromItem(DataContext) ?? ownerPanel?.ContainerFromItem(DataContext);
@@ -462,6 +478,9 @@ internal sealed partial class TimelineGutter : Control
         iconKey = null;
         icon = null;
         lineBrush = null;
+        foregroundBrush = null;
+        foregroundState = (TimelineNodeState)(-1);
+        ringPen = null;
         InvalidateVisual();
     }
 
@@ -565,6 +584,10 @@ internal sealed partial class TimelineGutter : Control
     private static double Triangle(double f) => f < 0.5 ? f * 2 : (1 - f) * 2;
 
     private IBrush? lineBrush;
+    private IBrush? foregroundBrush;
+    private TimelineNodeState foregroundState = (TimelineNodeState)(-1);
+    private IPen? ringPen;
+    private TopLevel? topLevel;
     private Geometry? icon;
     private string? iconKey;
     private Action<TimeSpan>? frame;
@@ -574,7 +597,7 @@ internal sealed partial class TimelineGutter : Control
 
     public override void Render(DrawingContext context)
     {
-        var scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+        var scale = (topLevel ??= TopLevel.GetTopLevel(this))?.RenderScaling ?? 1;
         // Layout rounding puts the half pixel of the axis on the column to its right (6.5 -> 7), as the border it replaces was.
         double Snap(double value) => Math.Round(value * scale, MidpointRounding.AwayFromZero) / scale;
 
@@ -629,14 +652,20 @@ internal sealed partial class TimelineGutter : Control
             icon = this.TryFindResource(key, out var value) && value is Geometry geometry ? geometry : null;
         }
 
-        var foreground = Brush(state switch
+        if (foregroundBrush is null || foregroundState != state)
         {
-            TimelineNodeState.Running => "BrandActionBrush",
-            TimelineNodeState.Failed => "StatusErrorBrush",
-            TimelineNodeState.Warning => "StatusWarningBrush",
-            TimelineNodeState.Done => "StatusSuccessBrush",
-            _ => "TextMutedBrush",
-        });
+            foregroundState = state;
+            foregroundBrush = Brush(state switch
+            {
+                TimelineNodeState.Running => "BrandActionBrush",
+                TimelineNodeState.Failed => "StatusErrorBrush",
+                TimelineNodeState.Warning => "StatusWarningBrush",
+                TimelineNodeState.Done => "StatusSuccessBrush",
+                _ => "TextMutedBrush",
+            });
+        }
+
+        var foreground = foregroundBrush;
         if (icon is null || foreground is null)
         {
             return;
@@ -668,17 +697,27 @@ internal sealed partial class TimelineGutter : Control
         var size = 11.2 + (26.6 - 11.2) * f;
         var opacity = 0.9 * (1 - f);
 
-        if (Brush("BrandInteractiveBrush") is not { } brush)
+        const double Stroke = 1.5;
+        if (ringPen is null)
         {
-            return;
+            if (Brush("BrandInteractiveBrush") is not { } brush)
+            {
+                return;
+            }
+
+            ringPen = brush switch
+            {
+                IImmutableBrush immutable => new Avalonia.Media.Immutable.ImmutablePen(immutable, Stroke),
+                ISolidColorBrush solid => new Avalonia.Media.Immutable.ImmutablePen(new Avalonia.Media.Immutable.ImmutableSolidColorBrush(solid.Color, solid.Opacity), Stroke),
+                _ => new Pen(brush, Stroke),
+            };
         }
 
         // A stroke is drawn inside the ellipse's box, like the Ellipse shape this replaces.
-        const double Stroke = 1.5;
         var radius = (size - Stroke) / 2;
         using (context.PushOpacity(opacity))
         {
-            context.DrawEllipse(null, new Pen(brush, Stroke), centre, radius, radius);
+            context.DrawEllipse(null, ringPen, centre, radius, radius);
         }
     }
 

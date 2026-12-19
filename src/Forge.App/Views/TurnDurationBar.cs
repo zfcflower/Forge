@@ -590,6 +590,7 @@ internal sealed class TurnDurationBar : Control
 
         private readonly Lock cacheGate = new();
         private readonly FormattedText?[] clusterTexts = new FormattedText?[PrewarmedClusterLimit + 1];
+        private Dictionary<int, FormattedText>? overflowClusterTexts;
         private readonly Dictionary<string, FormattedText>[] shortTexts;
 
         internal Palette(
@@ -652,7 +653,22 @@ internal sealed class TurnDurationBar : Control
                 }
             }
 
-            return Text("+" + count.ToString(CultureInfo.InvariantCulture), ClusterInk, Culture);
+            lock (cacheGate)
+            {
+                overflowClusterTexts ??= [];
+                if (overflowClusterTexts.TryGetValue(count, out var cached))
+                {
+                    return cached;
+                }
+
+                var built = Text("+" + count.ToString(CultureInfo.InvariantCulture), ClusterInk, Culture);
+                if (overflowClusterTexts.Count < 128)
+                {
+                    overflowClusterTexts[count] = built;
+                }
+
+                return built;
+            }
         }
 
         internal FormattedText ShortText(StepFamily family, string label, IBrush ink)

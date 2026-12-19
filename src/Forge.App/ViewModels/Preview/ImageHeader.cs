@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using Avalonia;
 using Avalonia.Media.Imaging;
@@ -51,10 +52,49 @@ internal static class ImageHeader
     /// says is larger is decoded straight to the bound, one within it (or with an unreadable header) at its own size, so a
     /// small image is never blown up. Throws what the decoder throws; the callers turn that into their own notice.
     /// </summary>
-    public static Bitmap DecodeBounded(byte[] data, int maxLongEdge, BitmapInterpolationMode quality)
+    /// <summary>
+    /// Decodes a seekable <paramref name="input"/> stream with its long edge at most <paramref name="maxLongEdge"/> pixels,
+    /// peeking only the first 64 KB header via a pooled buffer so multi-megabyte image files never allocate a full byte array.
+    /// </summary>
+    public static Bitmap DecodeBounded(Stream input, int maxLongEdge, BitmapInterpolationMode quality)
     {
-        using var input = new MemoryStream(data, writable: false);
-        if (maxLongEdge > 0 && TryReadSize(data, out var width, out var height) && Math.Max(width, height) > maxLongEdge)
+        ArgumentNullException.ThrowIfNull(input);
+        var width = 0;
+        var height = 0;
+        var hasSize = false;
+        if (maxLongEdge > 0 && input.CanSeek)
+        {
+            var start = input.Position;
+            var header = ArrayPool<byte>.Shared.Rent(64 * 1024);
+            try
+            {
+                var read = 0;
+                while (read < header.Length)
+                {
+                    var n = input.Read(header, read, header.Length - read);
+                    if (n <= 0)
+                    {
+                        break;
+                    }
+
+                    read += n;
+                }
+
+                hasSize = TryReadSize(header.AsSpan(0, read), out width, out height);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(header);
+                input.Position = start;
+            }
+        }
+
+        return DecodeBoundedCore(input, maxLongEdge, quality, hasSize, width, height);
+    }
+
+    private static Bitmap DecodeBoundedCore(Stream input, int maxLongEdge, BitmapInterpolationMode quality, bool hasSize, int width, int height)
+    {
+        if (maxLongEdge > 0 && hasSize && Math.Max(width, height) > maxLongEdge)
         {
             return width >= height
                 ? Bitmap.DecodeToWidth(input, maxLongEdge, quality)
@@ -76,6 +116,14 @@ internal static class ImageHeader
         {
             return decoded.CreateScaledBitmap(target, quality);
         }
+    }
+
+    public static Bitmap DecodeBounded(byte[] data, int maxLongEdge, BitmapInterpolationMode quality)
+    {
+        using var input = new MemoryStream(data, writable: false);
+        int width = 0, height = 0;
+        var hasSize = maxLongEdge > 0 && TryReadSize(data, out width, out height);
+        return DecodeBoundedCore(input, maxLongEdge, quality, hasSize, width, height);
     }
 
     private static bool TryReadJpeg(ReadOnlySpan<byte> data, out int width, out int height)

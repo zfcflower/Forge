@@ -98,18 +98,29 @@ internal sealed class MarkdownTextBlock : SelectableBlock
         TextDecorationLocation? Decoration = null,
         bool Link = false);
 
-    private sealed class InlineWriter(MarkdownTextBlock owner, InlineCollection target)
+    [ThreadStatic]
+    private static System.Text.StringBuilder? inlineScratch;
+
+    private ref struct InlineWriter(MarkdownTextBlock owner, InlineCollection target)
     {
-        private readonly System.Text.StringBuilder buffer = new();
+        private readonly System.Text.StringBuilder buffer = RentInlineBuffer();
         private InlineStyle bufferStyle;
         private int position;
+
+        private static System.Text.StringBuilder RentInlineBuffer()
+        {
+            var sb = inlineScratch ??= new System.Text.StringBuilder(128);
+            sb.Clear();
+            return sb;
+        }
 
         public void Write(IReadOnlyList<MdInline> source) => Write(source, default);
 
         private void Write(IReadOnlyList<MdInline> source, InlineStyle style)
         {
-            foreach (var inline in source)
+            for (var i = 0; i < source.Count; i++)
             {
+                var inline = source[i];
                 switch (inline.Kind)
                 {
                     case MdInlineKind.Text:
@@ -142,20 +153,32 @@ internal sealed class MarkdownTextBlock : SelectableBlock
 
                     case MdInlineKind.Bold:
                         Flush();
-                        Write(inline.Children ?? [], style with { Bold = true });
-                        Flush();
+                        if (inline.Children is { Length: > 0 } boldChildren)
+                        {
+                            Write(boldChildren, style with { Bold = true });
+                            Flush();
+                        }
+
                         break;
 
                     case MdInlineKind.Italic:
                         Flush();
-                        Write(inline.Children ?? [], style with { Italic = true });
-                        Flush();
+                        if (inline.Children is { Length: > 0 } italicChildren)
+                        {
+                            Write(italicChildren, style with { Italic = true });
+                            Flush();
+                        }
+
                         break;
 
                     case MdInlineKind.Strike:
                         Flush();
-                        Write(inline.Children ?? [], style with { Decoration = TextDecorationLocation.Strikethrough });
-                        Flush();
+                        if (inline.Children is { Length: > 0 } strikeChildren)
+                        {
+                            Write(strikeChildren, style with { Decoration = TextDecorationLocation.Strikethrough });
+                            Flush();
+                        }
+
                         break;
 
                     case MdInlineKind.Math:
@@ -179,8 +202,12 @@ internal sealed class MarkdownTextBlock : SelectableBlock
                     {
                         Flush();
                         var start = position;
-                        Write(inline.Children ?? [], style with { Link = true, Decoration = TextDecorationLocation.Underline });
-                        Flush();
+                        if (inline.Children is { Length: > 0 } linkChildren)
+                        {
+                            Write(linkChildren, style with { Link = true, Decoration = TextDecorationLocation.Underline });
+                            Flush();
+                        }
+
                         if (inline.Url is { Length: > 0 } url)
                         {
                             (owner.links ??= []).Add((start, position, url));
@@ -218,6 +245,10 @@ internal sealed class MarkdownTextBlock : SelectableBlock
 
             target.Add(owner.CreateRun(buffer.ToString(), bufferStyle));
             buffer.Clear();
+            if (buffer.Capacity > 4096)
+            {
+                buffer.Capacity = 4096;
+            }
         }
     }
 
@@ -321,8 +352,9 @@ internal sealed class MarkdownTextBlock : SelectableBlock
         }
 
         var length = 0;
-        foreach (var inline in source)
+        for (var i = 0; i < source.Count; i++)
         {
+            var inline = source[i];
             if (inline.Kind == MdInlineKind.Text)
             {
                 length += inline.Text.Length;
@@ -341,8 +373,9 @@ internal sealed class MarkdownTextBlock : SelectableBlock
         text = string.Create(length, source, static (span, items) =>
         {
             var offset = 0;
-            foreach (var inline in items)
+            for (var i = 0; i < items.Count; i++)
             {
+                var inline = items[i];
                 if (inline.Kind == MdInlineKind.Text)
                 {
                     inline.Text.CopyTo(span[offset..]);
@@ -581,9 +614,22 @@ internal static class MarkdownRenderer
     /// A paragraph: a display formula alone in it is drawn as a centred block, footnote definitions (<c>[^1]: text</c>) become small
     /// numbered lines, a paragraph with pictures splits into text and picture rows, anything else is one text block.
     /// </summary>
-    private static Control RenderParagraph(List<MdInline> inlines)
+    private static bool HasImage(IReadOnlyList<MdInline> inlines)
     {
-        if (inlines.Exists(static inline => inline.Kind == MdInlineKind.Image))
+        for (var i = 0; i < inlines.Count; i++)
+        {
+            if (inlines[i].Kind == MdInlineKind.Image)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static Control RenderParagraph(IReadOnlyList<MdInline> inlines)
+    {
+        if (HasImage(inlines))
         {
             return RenderWithImages(inlines);
         }
@@ -598,7 +644,11 @@ internal static class MarkdownRenderer
         {
             var note = new List<MdInline>(inlines.Count) { new(MdInlineKind.Bold, children: [new MdInline(MdInlineKind.Text, inlines[0].Text + ".")]) };
             note.Add(new MdInline(MdInlineKind.Text, rest.Text[1..]));
-            note.AddRange(inlines.Skip(2));
+            for (var i = 2; i < inlines.Count; i++)
+            {
+                note.Add(inlines[i]);
+            }
+
             var definition = Text(note, "md-p");
             definition.Classes.Add("md-footnote");
             return definition;
@@ -611,13 +661,14 @@ internal static class MarkdownRenderer
     /// A paragraph that holds pictures: the text around each picture stays text, each picture becomes its own block. (Inside a
     /// heading, list item or table cell a picture is just its alt text, as a link - those rows keep their one text block.)
     /// </summary>
-    private static Control RenderWithImages(List<MdInline> inlines)
+    private static Control RenderWithImages(IReadOnlyList<MdInline> inlines)
     {
         var stack = new StackPanel { Spacing = 6 };
         var run = new List<MdInline>();
         WrapPanel? row = null;
-        foreach (var inline in inlines)
+        for (var i = 0; i < inlines.Count; i++)
         {
+            var inline = inlines[i];
             if (inline.Kind != MdInlineKind.Image)
             {
                 // Blanks between two pictures keep them in one row; any real text ends the row.
@@ -658,30 +709,22 @@ internal static class MarkdownRenderer
 
     private static void FlushRun(StackPanel stack, List<MdInline> run)
     {
-        if (run.Exists(static inline => inline.Kind is not (MdInlineKind.SoftBreak or MdInlineKind.LineBreak) &&
-                                        !(inline.Kind == MdInlineKind.Text && string.IsNullOrWhiteSpace(inline.Text))))
+        for (var i = 0; i < run.Count; i++)
         {
-            stack.Children.Add(Text([.. run], "md-p"));
+            var inline = run[i];
+            if (inline.Kind is not (MdInlineKind.SoftBreak or MdInlineKind.LineBreak) &&
+                !(inline.Kind == MdInlineKind.Text && string.IsNullOrWhiteSpace(inline.Text)))
+            {
+                stack.Children.Add(Text(run, "md-p"));
+                break;
+            }
         }
 
         run.Clear();
     }
 
-    private static string PlainText(List<MdInline>? inlines)
-    {
-        if (inlines is null)
-        {
-            return string.Empty;
-        }
-
-        var builder = new System.Text.StringBuilder();
-        foreach (var inline in inlines)
-        {
-            builder.Append(inline.Text).Append(PlainText(inline.Children));
-        }
-
-        return builder.ToString();
-    }
+    private static string PlainText(MdInline[]? inlines) =>
+        inlines is null or { Length: 0 } ? string.Empty : MarkdownBlockParser.PlainText(inlines);
 
     internal static bool TryPopulateTextBlock(MarkdownTextBlock target, MdBlock block)
     {
@@ -694,7 +737,7 @@ internal static class MarkdownRenderer
         }
 
         if (block.Kind == MdBlockKind.Paragraph
-            && !block.Inlines.Exists(static inline => inline.Kind == MdInlineKind.Image)
+            && !HasImage(block.Inlines)
             && !(block.Inlines.Count == 1 && block.Inlines[0] is { Kind: MdInlineKind.Math, Url: "display" }))
         {
             if (block.Inlines.Count > 1 && block.Inlines[0].Kind == MdInlineKind.Footnote && block.Inlines[1] is { Kind: MdInlineKind.Text } rest &&
@@ -702,7 +745,11 @@ internal static class MarkdownRenderer
             {
                 var note = new List<MdInline>(block.Inlines.Count) { new(MdInlineKind.Bold, children: [new MdInline(MdInlineKind.Text, block.Inlines[0].Text + ".")]) };
                 note.Add(new MdInline(MdInlineKind.Text, rest.Text[1..]));
-                note.AddRange(block.Inlines.Skip(2));
+                for (var i = 2; i < block.Inlines.Count; i++)
+                {
+                    note.Add(block.Inlines[i]);
+                }
+
                 target.Classes.Add("md-text");
                 target.Classes.Add("md-p");
                 target.Classes.Add("md-footnote");
@@ -809,7 +856,7 @@ internal static class MarkdownRenderer
         for (var index = from; index < block.Items.Count; index++)
         {
             var item = block.Items[index];
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+            var grid = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star) } };
             var marker = new TextBlock
             {
                 MinWidth = 22,

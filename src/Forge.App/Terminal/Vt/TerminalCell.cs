@@ -17,7 +17,7 @@ internal struct TerminalCell : IEquatable<TerminalCell>
     public CellFlags Flags;
 
     /// <summary>OSC 8 link id, 0 for none; resolve through <see cref="TerminalEmulator.GetHyperlink"/>.</summary>
-    public int HyperlinkId;
+    public ushort HyperlinkId;
 
     /// <summary>True when this is exactly the default cell, i.e. a blank with no attributes or colours.</summary>
     public readonly bool IsBlank =>
@@ -35,7 +35,7 @@ internal struct TerminalCell : IEquatable<TerminalCell>
 
     public override readonly bool Equals(object? obj) => obj is TerminalCell other && Equals(other);
 
-    public override readonly int GetHashCode() => HashCode.Combine(Rune, (int)Flags, HyperlinkId, Foreground, Background);
+    public override readonly int GetHashCode() => HashCode.Combine(Rune, (int)Flags, (int)HyperlinkId, Foreground, Background);
 
     public static bool operator ==(TerminalCell left, TerminalCell right) => left.Equals(right);
 

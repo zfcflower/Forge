@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
 using Avalonia.Styling;
 using AvaloniaEdit.Editing;
 using AvaloniaEdit.Rendering;
@@ -141,7 +142,8 @@ internal sealed class DiffLineNumberMargin : AbstractMargin, IReviewGutterMargin
     private const double Padding = 8;
     private const double Stripe = 3;
     private readonly DiffPalette palette;
-    private readonly Dictionary<int, FormattedText> cache = [];
+    private readonly FormattedText?[] digitCache = new FormattedText?[10];
+    private double digitAdvance = 8;
     private DiffRowMap map = DiffRowMap.Empty;
     private DiffGutterSide side;
     private int digits = 2;
@@ -244,14 +246,28 @@ internal sealed class DiffLineNumberMargin : AbstractMargin, IReviewGutterMargin
         var size = textView.GetValue(TextElement.FontSizeProperty);
         if (cacheVersion != palette.Version || !ReferenceEquals(family, renderFontFamily) || Math.Abs(size - renderFontSize) > 0.01)
         {
-            cache.Clear();
+            Array.Clear(digitCache);
             cacheVersion = palette.Version;
             renderFontFamily = family;
             renderFontSize = size;
             renderTypeface = new Typeface(family);
+            var maxAdvance = 0d;
+            for (var d = 0; d < 10; d++)
+            {
+                var digit = new FormattedText(
+                    ((char)('0' + d)).ToString(),
+                    CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight,
+                    renderTypeface,
+                    size,
+                    palette.GutterText);
+                digitCache[d] = digit;
+                maxAdvance = Math.Max(maxAdvance, digit.WidthIncludingTrailingWhitespace);
+            }
+
+            digitAdvance = maxAdvance;
         }
 
-        var typeface = renderTypeface;
         var scroll = textView.ScrollOffset.Y;
         var width = Bounds.Width;
         foreach (var line in textView.VisualLines)
@@ -294,20 +310,16 @@ internal sealed class DiffLineNumberMargin : AbstractMargin, IReviewGutterMargin
                 continue;
             }
 
-            if (!cache.TryGetValue(value, out var text))
+            // Draw right-to-left using the 10 cached digit glyphs (zero per-line FormattedText or string allocation).
+            var right = width - Padding;
+            var remaining = value;
+            while (remaining > 0)
             {
-                if (cache.Count > 4096)
-                {
-                    cache.Clear();
-                }
-
-                text = new FormattedText(
-                    value.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-                    typeface, size, palette.GutterText);
-                cache[value] = text;
+                var digit = digitCache[remaining % 10]!;
+                right -= digitAdvance;
+                context.DrawText(digit, new Point(right, top));
+                remaining /= 10;
             }
-
-            context.DrawText(text, new Point(width - Padding - text.Width, top));
         }
     }
 
@@ -437,7 +449,40 @@ internal sealed class DiffPlaceholderGenerator : VisualLineElementGenerator
             return null;
         }
 
-        var spacer = new Border { Width = 1, Height = Math.Max(1, Math.Ceiling(HeightOf(row, embedHeights) - Compensation)), IsHitTestVisible = false };
-        return new InlineObjectElement(Math.Max(1, line.Length), spacer);
+        var height = Math.Max(1, Math.Ceiling(HeightOf(row, embedHeights) - Compensation));
+        return new SpacerElement(Math.Max(1, line.Length), height);
+    }
+
+    private sealed class SpacerElement(int documentLength, double height) : VisualLineElement(1, documentLength)
+    {
+        public override TextRun CreateTextRun(int startVisualColumn, ITextRunConstructionContext context) =>
+            new SpacerTextRun(VisualLength, height);
+    }
+
+    private sealed class SpacerTextRun(int length, double height) : DrawableTextRun
+    {
+        public override int Length { get; } = length;
+
+        public override TextRunProperties Properties => DummyProperties;
+
+        public override double Baseline => height;
+
+        public override Size Size { get; } = new(1, height);
+
+        public override void Draw(DrawingContext drawingContext, Point origin)
+        {
+        }
+
+        private static readonly DummyRunProperties DummyProperties = new();
+
+        private sealed class DummyRunProperties : TextRunProperties
+        {
+            public override Typeface Typeface => Typeface.Default;
+            public override double FontRenderingEmSize => 1;
+            public override IBrush? ForegroundBrush => null;
+            public override IBrush? BackgroundBrush => null;
+            public override CultureInfo CultureInfo => CultureInfo.InvariantCulture;
+            public override TextDecorationCollection? TextDecorations => null;
+        }
     }
 }

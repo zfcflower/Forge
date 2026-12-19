@@ -25,8 +25,7 @@ internal partial class FluentIcon : PathIcon
 
     static FluentIcon()
     {
-        AffectsRender<FluentIcon>(DataProperty, ForegroundProperty, BackgroundProperty);
-        RotatedProperty.Changed.AddClassHandler<FluentIcon>((icon, _) => icon.Turn());
+        AffectsRender<FluentIcon>(DataProperty, ForegroundProperty, BackgroundProperty, RotatedProperty);
     }
 
     /// <summary>
@@ -41,9 +40,6 @@ internal partial class FluentIcon : PathIcon
     /// <summary>Whether the glyph is drawn a quarter turn clockwise.</summary>
     [GeneratedStyledProperty]
     public partial bool Rotated { get; set; }
-
-    /// <summary>A closed row carries no transform at all: most glyphs on screen are chevrons that stay as they are.</summary>
-    private void Turn() => RenderTransform = Rotated ? new RotateTransform(90) : null;
 
     /// <summary>The grid scaled uniformly into the space on offer; with no bound on either side it is the grid itself.</summary>
     protected override Size MeasureOverride(Size availableSize)
@@ -68,8 +64,24 @@ internal partial class FluentIcon : PathIcon
         }
 
         var scale = Math.Min(box.Width, box.Height) / Grid;
-        var place = Matrix.CreateScale(scale, scale)
+        Matrix place;
+        if (Rotated)
+        {
+            // 90 deg clockwise around the control's centre without allocating a RotateTransform object.
+            place = new Matrix(
+                0,
+                scale,
+                -scale,
+                0,
+                (box.Width + Grid * scale) / 2,
+                (box.Height - Grid * scale) / 2);
+        }
+        else
+        {
+            place = Matrix.CreateScale(scale, scale)
                     * Matrix.CreateTranslation((box.Width - Grid * scale) / 2, (box.Height - Grid * scale) / 2);
+        }
+
         using (context.PushTransform(place))
         {
             context.DrawGeometry(foreground, null, data);

@@ -11,8 +11,10 @@ namespace Forge.App.ViewModels;
 internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode<ChangedTreeNodeViewModel>
 {
     private readonly Action<ChangedTreeNodeViewModel> expansionChanged;
+    private readonly Action<FileDiffViewModel> open;
     private readonly ChangedTreeNodeViewModel? parent;
-    private readonly List<ChangedTreeNodeViewModel> children = [];
+    private List<ChangedTreeNodeViewModel>? children;
+    private RelayCommand? toggleCommand;
     private readonly string? key;
     private readonly string addedText;
     private readonly string removedText;
@@ -42,12 +44,23 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
         this.parent = parent;
         isExpanded = expanded;
         this.expansionChanged = expansionChanged;
+        this.open = open;
         guideMask = parent is null ? 0 : parent.guideMask | (parent.isExpanded && parent.Depth < 31 ? 1 << parent.Depth : 0);
         if (file is not null)
         {
-            key = file.Diff.Path.Replace('\\', '/');
-            addedText = "+" + file.Added.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            removedText = "−" + file.Removed.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var rawPath = file.Diff.Path;
+            key = rawPath.Contains('\\') ? rawPath.Replace('\\', '/') : rawPath;
+            if (file.IsBinary)
+            {
+                addedText = string.Empty;
+                removedText = string.Empty;
+            }
+            else
+            {
+                addedText = FormatSigned('+', file.Added);
+                removedText = FormatSigned('−', file.Removed);
+            }
+
             // The row's own view of the mark, so its name can dim without the template reaching through a null File on a folder
             // row (the warning the eye's binding already had to be reworked for). The tree unhooks these on rebuild.
             file.PropertyChanged += OnFilePropertyChanged;
@@ -57,17 +70,14 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
             addedText = string.Empty;
             removedText = string.Empty;
         }
-        ToggleCommand = new RelayCommand(() =>
-        {
-            if (file is null)
-            {
-                IsExpanded = !IsExpanded;
-            }
-            else
-            {
-                open(file);
-            }
-        });
+    }
+
+    private static string FormatSigned(char sign, int value)
+    {
+        Span<char> buffer = stackalloc char[16];
+        buffer[0] = sign;
+        value.TryFormat(buffer[1..], out var written, provider: System.Globalization.CultureInfo.InvariantCulture);
+        return new string(buffer[..(written + 1)]);
     }
 
     /// <summary>The folder chain (<c>src/Forge.App/Composition</c>) or the file name.</summary>
@@ -82,12 +92,22 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
 
     public int Depth { get; }
 
-    public IReadOnlyList<ChangedTreeNodeViewModel> Children => children;
+    public IReadOnlyList<ChangedTreeNodeViewModel> Children => (IReadOnlyList<ChangedTreeNodeViewModel>?)children ?? [];
 
     /// <summary>Bitmask of expanded ancestor folders, rendered by <see cref="Views.IndentGuideControl"/>.</summary>
     public int GuideMask => guideMask;
 
-    public RelayCommand ToggleCommand { get; }
+    public RelayCommand ToggleCommand => toggleCommand ??= new RelayCommand(() =>
+    {
+        if (File is null)
+        {
+            IsExpanded = !IsExpanded;
+        }
+        else
+        {
+            open(File);
+        }
+    });
 
     public bool ChevronRotated => isExpanded;
 
@@ -150,19 +170,51 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
     /// <summary>The files of this row: itself for a file, every file below it for a folder.</summary>
     public IEnumerable<ChangedTreeNodeViewModel> Files()
     {
+        var collected = new List<ChangedTreeNodeViewModel>();
+        CollectFiles(collected);
+        return collected;
+    }
+
+    internal void CollectFiles(List<ChangedTreeNodeViewModel> target)
+    {
         if (File is not null)
         {
-            yield return this;
-            yield break;
+            target.Add(this);
+            return;
         }
 
-        foreach (var child in children)
+        if (children is null)
         {
-            foreach (var file in child.Files())
+            return;
+        }
+
+        for (var i = 0; i < children.Count; i++)
+        {
+            children[i].CollectFiles(target);
+        }
+    }
+
+    internal bool HasAnyFile()
+    {
+        if (File is not null)
+        {
+            return true;
+        }
+
+        if (children is null)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < children.Count; i++)
+        {
+            if (children[i].HasAnyFile())
             {
-                yield return file;
+                return true;
             }
         }
+
+        return false;
     }
 
     /// <summary>In the commit scope: a file the user picked, or a folder whose files are all picked.</summary>
@@ -179,7 +231,7 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
     }
 
     /// <summary>What assistive technology hears about the pick: the colour of a picked row is not read out.</summary>
-    public string PickedStatus => isPicked ? Forge.App.Localization.Loc.Instance[Forge.App.Localization.GitStrings.Keys.GitDockRowPicked] : string.Empty;
+    public string PickedStatus => isPicked ? Forge.App.Localization.GitStrings.GitDockRowPicked : string.Empty;
 
     public string AddedText => addedText;
 
@@ -210,16 +262,19 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
             OnPropertyChanged(nameof(ChevronRotated));
             OnPropertyChanged(nameof(Icon));
             OnPropertyChanged(nameof(ShowsAggregate));
-            foreach (var child in children)
+            if (children is not null)
             {
-                child.RefreshGuideMask();
+                for (var i = 0; i < children.Count; i++)
+                {
+                    children[i].RefreshGuideMask();
+                }
             }
 
             expansionChanged(this);
         }
     }
 
-    internal void AddChild(ChangedTreeNodeViewModel child) => children.Add(child);
+    internal void AddChild(ChangedTreeNodeViewModel child) => (children ??= []).Add(child);
 
     /// <summary>
     /// Unhooks this row from its file. A rebuild replaces every row, and the file outlives it: without this the file's
@@ -254,9 +309,12 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
 
         guideMask = next;
         OnPropertyChanged(nameof(GuideMask));
-        foreach (var child in children)
+        if (children is not null)
         {
-            child.RefreshGuideMask();
+            for (var i = 0; i < children.Count; i++)
+            {
+                children[i].RefreshGuideMask();
+            }
         }
     }
 }
@@ -292,21 +350,47 @@ internal sealed class ChangedFileTree
         get
         {
             var any = false;
-            foreach (var folder in Folders())
+            return CheckAllCollapsed(roots, ref any) && any;
+        }
+    }
+
+    public bool HasFolders => AnyFolder(roots);
+
+    private static bool CheckAllCollapsed(IReadOnlyList<ChangedTreeNodeViewModel> nodes, ref bool any)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            if (node.IsDirectory)
             {
-                if (folder.IsExpanded)
+                if (node.IsExpanded)
                 {
                     return false;
                 }
 
                 any = true;
+                if (!CheckAllCollapsed(node.Children, ref any))
+                {
+                    return false;
+                }
             }
-
-            return any;
         }
+
+        return true;
     }
 
-    public bool HasFolders => Folders().Any();
+    private static bool AnyFolder(IReadOnlyList<ChangedTreeNodeViewModel> nodes)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            if (nodes[i].IsDirectory)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Replaces the tree with the one of <paramref name="changed"/>, keeping the folded folders.</summary>
     public void Replace(IReadOnlyList<FileDiffViewModel> changed)
@@ -329,10 +413,7 @@ internal sealed class ChangedFileTree
         collapsed.Clear();
         if (!expanded)
         {
-            foreach (var folder in Folders())
-            {
-                collapsed.Add(folder.Path);
-            }
+            CollectFolderPaths(roots, collapsed);
         }
 
         Rebuild();
@@ -342,13 +423,76 @@ internal sealed class ChangedFileTree
     public void SetSelected(FileDiffViewModel? file)
     {
         selected = file;
-        foreach (var node in All())
+        SetSelectedNodes(roots, file);
+    }
+
+    private static void CollectFolderPaths(IReadOnlyList<ChangedTreeNodeViewModel> nodes, HashSet<string> target)
+    {
+        for (var i = 0; i < nodes.Count; i++)
         {
+            var node = nodes[i];
+            if (node.IsDirectory)
+            {
+                target.Add(node.Path);
+                CollectFolderPaths(node.Children, target);
+            }
+        }
+    }
+
+    private static void SetSelectedNodes(IReadOnlyList<ChangedTreeNodeViewModel> nodes, FileDiffViewModel? file)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
             if (!node.IsDirectory)
             {
                 node.IsSelectedFile = ReferenceEquals(node.File, file);
             }
+            else
+            {
+                SetSelectedNodes(node.Children, file);
+            }
         }
+    }
+
+    private static ChangedTreeNodeViewModel? FindFileNode(IReadOnlyList<ChangedTreeNodeViewModel> nodes, FileDiffViewModel file)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            if (!node.IsDirectory)
+            {
+                if (ReferenceEquals(node.File, file))
+                {
+                    return node;
+                }
+            }
+            else if (FindFileNode(node.Children, file) is { } match)
+            {
+                return match;
+            }
+        }
+
+        return null;
+    }
+
+    private static ChangedTreeNodeViewModel? FindSameNode(IReadOnlyList<ChangedTreeNodeViewModel> nodes, ChangedTreeNodeViewModel target)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            if (node.IsDirectory == target.IsDirectory && node.Path == target.Path)
+            {
+                return node;
+            }
+
+            if (node.IsDirectory && FindSameNode(node.Children, target) is { } match)
+            {
+                return match;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -363,7 +507,7 @@ internal sealed class ChangedFileTree
             return null;
         }
 
-        var node = All().FirstOrDefault(candidate => !candidate.IsDirectory && ReferenceEquals(candidate.File, file));
+        var node = FindFileNode(roots, file);
         if (node is null)
         {
             return null;
@@ -399,15 +543,32 @@ internal sealed class ChangedFileTree
     /// <summary>Ctrl+click: puts the row's files in the pick, or takes them out when they are all in already.</summary>
     public void Toggle(ChangedTreeNodeViewModel node)
     {
-        var files = node.Files().Select(static file => file.Key!).ToList();
+        var list = new List<ChangedTreeNodeViewModel>();
+        node.CollectFiles(list);
         var next = new HashSet<string>(picked, StringComparer.Ordinal);
-        if (files.Count > 0 && files.All(next.Contains))
+        var allIn = list.Count > 0;
+        for (var i = 0; i < list.Count; i++)
         {
-            next.ExceptWith(files);
+            if (!next.Contains(list[i].Key!))
+            {
+                allIn = false;
+                break;
+            }
+        }
+
+        if (allIn)
+        {
+            for (var i = 0; i < list.Count; i++)
+            {
+                next.Remove(list[i].Key!);
+            }
         }
         else
         {
-            next.UnionWith(files);
+            for (var i = 0; i < list.Count; i++)
+            {
+                next.Add(list[i].Key!);
+            }
         }
 
         anchor = node;
@@ -431,9 +592,15 @@ internal sealed class ChangedFileTree
         }
 
         var next = new HashSet<string>(StringComparer.Ordinal);
+        var buffer = new List<ChangedTreeNodeViewModel>();
         for (var index = Math.Min(from, to); index <= Math.Max(from, to); index++)
         {
-            next.UnionWith(rows[index].Files().Select(static file => file.Key!));
+            buffer.Clear();
+            rows[index].CollectFiles(buffer);
+            for (var i = 0; i < buffer.Count; i++)
+            {
+                next.Add(buffer[i].Key!);
+            }
         }
 
         SetPicked(next);
@@ -446,19 +613,83 @@ internal sealed class ChangedFileTree
     public void PickViewed(bool viewed)
     {
         anchor = null;
-        SetPicked(All().Where(static node => !node.IsDirectory).Where(node => node.File!.IsViewed == viewed).Select(static node => node.Key!));
+        var next = new HashSet<string>(StringComparer.Ordinal);
+        CollectViewed(roots, viewed, next);
+        SetPicked(next);
     }
 
     /// <summary>How many files are (or are not) marked 已查看.</summary>
-    public int CountViewed(bool viewed) => All().Count(node => !node.IsDirectory && node.File!.IsViewed == viewed);
+    public int CountViewed(bool viewed) => CountViewedNodes(roots, viewed);
+
+    private static void CollectViewed(IReadOnlyList<ChangedTreeNodeViewModel> nodes, bool viewed, HashSet<string> target)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            if (!node.IsDirectory)
+            {
+                if (node.File!.IsViewed == viewed)
+                {
+                    target.Add(node.Key!);
+                }
+            }
+            else
+            {
+                CollectViewed(node.Children, viewed, target);
+            }
+        }
+    }
+
+    private static int CountViewedNodes(IReadOnlyList<ChangedTreeNodeViewModel> nodes, bool viewed)
+    {
+        var count = 0;
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            if (!node.IsDirectory)
+            {
+                if (node.File!.IsViewed == viewed)
+                {
+                    count++;
+                }
+            }
+            else
+            {
+                count += CountViewedNodes(node.Children, viewed);
+            }
+        }
+
+        return count;
+    }
 
     /// <summary>Right-click on a row outside the pick: the pick becomes that row, so the menu acts on what was clicked.</summary>
     public void EnsurePicked(ChangedTreeNodeViewModel node)
     {
-        if (node.Files().Any(file => !picked.Contains(file.Key!)) || !node.Files().Any())
+        var list = new List<ChangedTreeNodeViewModel>();
+        node.CollectFiles(list);
+        var needsReplace = list.Count == 0;
+        if (!needsReplace)
+        {
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (!picked.Contains(list[i].Key!))
+                {
+                    needsReplace = true;
+                    break;
+                }
+            }
+        }
+
+        if (needsReplace)
         {
             anchor = node;
-            SetPicked(node.Files().Select(static file => file.Key!).ToHashSet(StringComparer.Ordinal));
+            var next = new HashSet<string>(list.Count, StringComparer.Ordinal);
+            for (var i = 0; i < list.Count; i++)
+            {
+                next.Add(list[i].Key!);
+            }
+
+            SetPicked(next);
         }
     }
 
@@ -471,16 +702,17 @@ internal sealed class ChangedFileTree
             return;
         }
 
-        var present = new HashSet<string>(files.Count, StringComparer.Ordinal);
-        for (var i = 0; i < files.Count; i++)
-        {
-            present.Add(files[i].Diff.Path.Replace('\\', '/'));
-        }
-
         if (picked.Count == 0)
         {
             RefreshPicked();
             return;
+        }
+
+        var present = new HashSet<string>(files.Count, StringComparer.Ordinal);
+        for (var i = 0; i < files.Count; i++)
+        {
+            var rawPath = files[i].Diff.Path;
+            present.Add(rawPath.Contains('\\') ? rawPath.Replace('\\', '/') : rawPath);
         }
 
         var next = new HashSet<string>(StringComparer.Ordinal);
@@ -563,9 +795,15 @@ internal sealed class ChangedFileTree
         }
 
         // Folders that vanished from the change set must not stay in the folded set forever.
-        collapsed.IntersectWith(Folders().Select(static folder => folder.Path));
+        if (collapsed.Count > 0)
+        {
+            var liveFolders = new HashSet<string>(StringComparer.Ordinal);
+            CollectFolderPaths(roots, liveFolders);
+            collapsed.IntersectWith(liveFolders);
+        }
+
         tree.Replace(FlatTree<ChangedTreeNodeViewModel>.Flatten(roots));
-        anchor = anchor is null ? null : All().FirstOrDefault(node => node.IsDirectory == anchor.IsDirectory && node.Path == anchor.Path);
+        anchor = anchor is null ? null : FindSameNode(roots, anchor);
         if (refreshPicks)
         {
             RefreshPicked();
@@ -593,32 +831,15 @@ internal sealed class ChangedFileTree
     private static void DetachTree(ChangedTreeNodeViewModel row)
     {
         row.Detach();
-        foreach (var child in row.Children)
+        var children = row.Children;
+        for (var i = 0; i < children.Count; i++)
         {
-            DetachTree(child);
+            DetachTree(children[i]);
         }
     }
 
-    private IEnumerable<ChangedTreeNodeViewModel> Folders() => All().Where(static node => node.IsDirectory);
-
-    private IEnumerable<ChangedTreeNodeViewModel> All()
-    {
-        var stack = new Stack<ChangedTreeNodeViewModel>();
-        for (var index = roots.Count - 1; index >= 0; index--)
-        {
-            stack.Push(roots[index]);
-        }
-
-        while (stack.Count > 0)
-        {
-            var node = stack.Pop();
-            yield return node;
-            for (var index = node.Children.Count - 1; index >= 0; index--)
-            {
-                stack.Push(node.Children[index]);
-            }
-        }
-    }
+    private static readonly Comparison<Trie> FolderComparison = static (a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+    private static readonly Comparison<FileDiffViewModel> FileComparison = static (a, b) => LastSegmentSpan(a.Path).CompareTo(LastSegmentSpan(b.Path), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Builds the node tree: split every path on <c>/</c>, then fold one-folder chains into one node and sort each level
@@ -631,24 +852,49 @@ internal sealed class ChangedFileTree
         Action<FileDiffViewModel> open)
     {
         var root = new Trie(string.Empty, string.Empty);
-        foreach (var file in changed)
+        for (var f = 0; f < changed.Count; f++)
         {
-            var parts = file.Path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length == 0)
+            var file = changed[f];
+            var path = file.Path.AsSpan();
+            if (path.IsEmpty)
             {
                 continue;
             }
 
             var current = root;
-            for (var index = 0; index < parts.Length - 1; index++)
+            var segStart = 0;
+            var addedAny = false;
+            var lastStart = -1;
+            var lastLen = 0;
+            for (var i = 0; i <= path.Length; i++)
             {
-                current = current.Folder(parts[index]);
+                if (i == path.Length || path[i] == '/')
+                {
+                    var segLen = i - segStart;
+                    if (segLen > 0)
+                    {
+                        if (lastStart >= 0)
+                        {
+                            current = current.Folder(path.Slice(lastStart, lastLen));
+                        }
+
+                        lastStart = segStart;
+                        lastLen = segLen;
+                        addedAny = true;
+                    }
+
+                    segStart = i + 1;
+                }
             }
 
-            current.Files.Add(file);
+            if (addedAny)
+            {
+                current.Files.Add(file);
+            }
         }
 
         var result = new List<ChangedTreeNodeViewModel>();
+        var folderScratch = new List<Trie>();
         Emit(root, null, 0);
         return result;
 
@@ -656,29 +902,68 @@ internal sealed class ChangedFileTree
         {
             var totalAdded = 0;
             var totalRemoved = 0;
-            var folders = container.Folders.Values.OrderBy(static folder => folder.Name, StringComparer.OrdinalIgnoreCase).ToList();
-            foreach (var folder in folders)
+            var folderCount = container.Folders.Count;
+            if (folderCount > 0)
             {
-                // Fold a chain: a folder with no files of its own and exactly one folder inside is joined to that folder.
-                var leaf = folder;
-                var name = folder.Name;
-                while (leaf.Files.Count == 0 && leaf.Folders.Count == 1)
+                List<Trie> folders;
+                if (folderCount == 1)
                 {
-                    leaf = leaf.Folders.Values.First();
-                    name += "/" + leaf.Name;
+                    folders = folderScratch;
+                    folders.Clear();
+                    foreach (var folder in container.Folders.Values)
+                    {
+                        folders.Add(folder);
+                    }
+                }
+                else
+                {
+                    folders = new List<Trie>(folderCount);
+                    foreach (var folder in container.Folders.Values)
+                    {
+                        folders.Add(folder);
+                    }
+
+                    folders.Sort(FolderComparison);
                 }
 
-                var node = new ChangedTreeNodeViewModel(
-                    name, leaf.Path, null, depth, parent, !collapsedFolders.Contains(leaf.Path), expansionChanged, open);
-                Add(node, parent);
-                var (added, removed) = Emit(leaf, node, depth + 1);
-                node.SetAggregate(added, removed);
-                totalAdded += added;
-                totalRemoved += removed;
+                // Copy single-element scratch before recursing.
+                Trie? single = folderCount == 1 ? folders[0] : null;
+                var iterateCount = folderCount;
+                for (var i = 0; i < iterateCount; i++)
+                {
+                    var folder = single ?? folders[i];
+                    // Fold a chain: a folder with no files of its own and exactly one folder inside is joined to that folder.
+                    var leaf = folder;
+                    var name = folder.Name;
+                    while (leaf.Files.Count == 0 && leaf.Folders.Count == 1)
+                    {
+                        foreach (var only in leaf.Folders.Values)
+                        {
+                            leaf = only;
+                            break;
+                        }
+
+                        name += "/" + leaf.Name;
+                    }
+
+                    var node = new ChangedTreeNodeViewModel(
+                        name, leaf.Path, null, depth, parent, !collapsedFolders.Contains(leaf.Path), expansionChanged, open);
+                    Add(node, parent);
+                    var (added, removed) = Emit(leaf, node, depth + 1);
+                    node.SetAggregate(added, removed);
+                    totalAdded += added;
+                    totalRemoved += removed;
+                }
             }
 
-            foreach (var file in container.Files.OrderBy(static file => LastSegment(file.Path), StringComparer.OrdinalIgnoreCase))
+            if (container.Files.Count > 1)
             {
+                container.Files.Sort(FileComparison);
+            }
+
+            for (var i = 0; i < container.Files.Count; i++)
+            {
+                var file = container.Files[i];
                 Add(new ChangedTreeNodeViewModel(LastSegment(file.Path), file.Path, file, depth, parent, true, expansionChanged, open), parent);
                 totalAdded += file.Added;
                 totalRemoved += file.Removed;
@@ -700,6 +985,12 @@ internal sealed class ChangedFileTree
         }
     }
 
+    private static ReadOnlySpan<char> LastSegmentSpan(string path)
+    {
+        var slash = path.LastIndexOf('/');
+        return slash < 0 ? path.AsSpan() : path.AsSpan(slash + 1);
+    }
+
     private static string LastSegment(string path)
     {
         var slash = path.LastIndexOf('/');
@@ -716,12 +1007,14 @@ internal sealed class ChangedFileTree
 
         public List<FileDiffViewModel> Files { get; } = [];
 
-        public Trie Folder(string childName)
+        public Trie Folder(ReadOnlySpan<char> childName)
         {
-            if (!Folders.TryGetValue(childName, out var child))
+            var lookup = Folders.GetAlternateLookup<ReadOnlySpan<char>>();
+            if (!lookup.TryGetValue(childName, out var child))
             {
-                child = new Trie(childName, Path.Length == 0 ? childName : Path + "/" + childName);
-                Folders.Add(childName, child);
+                var nameStr = childName.ToString();
+                child = new Trie(nameStr, Path.Length == 0 ? nameStr : Path + "/" + nameStr);
+                Folders.Add(nameStr, child);
             }
 
             return child;

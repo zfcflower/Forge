@@ -123,12 +123,74 @@ internal static class TablePreviewReader
                         continue;
                     }
 
+                    if (rowCount >= maxRows)
+                    {
+                        var nextSkip = span[i..].IndexOfAny(specialChars);
+                        if (nextSkip < 0)
+                        {
+                            sawAny = true;
+                            break;
+                        }
+
+                        if (nextSkip > 0)
+                        {
+                            sawAny = true;
+                            i += nextSkip;
+                        }
+
+                        var skipSpecial = span[i++];
+                        if (quoting && skipSpecial == '"' && !sawAny)
+                        {
+                            inQuotes = true;
+                            sawAny = true;
+                        }
+                        else if (skipSpecial == separator)
+                        {
+                            fieldsInRow++;
+                            sawAny = false;
+                        }
+                        else if (skipSpecial is '\r' or '\n')
+                        {
+                            EndRow();
+                            sawAny = false;
+                            pendingCr = skipSpecial == '\r';
+                        }
+                        else
+                        {
+                            sawAny = true;
+                        }
+
+                        continue;
+                    }
+
                     var nextSpecial = span[i..].IndexOfAny(specialChars);
                     if (nextSpecial < 0)
                     {
                         KeepSpan(span[i..]);
                         sawAny = true;
                         break;
+                    }
+
+                    if (nextSpecial > 0 && nextSpecial <= MaxFieldChars && field.Length == 0 && !sawAny && i + nextSpecial < read)
+                    {
+                        var delim = span[i + nextSpecial];
+                        if (delim == separator || delim is '\r' or '\n')
+                        {
+                            if (row.Count < MaxColumns)
+                            {
+                                row.Add(span.Slice(i, nextSpecial).ToString());
+                            }
+
+                            fieldsInRow++;
+                            i += nextSpecial + 1;
+                            if (delim != separator)
+                            {
+                                EndRow();
+                                pendingCr = delim == '\r';
+                            }
+
+                            continue;
+                        }
                     }
 
                     if (nextSpecial > 0)
@@ -305,6 +367,11 @@ internal static class TablePreviewReader
     /// <summary>Display width in monospace columns: wide East Asian characters count two, everything else one.</summary>
     public static int DisplayWidth(string text)
     {
+        if (System.Text.Ascii.IsValid(text))
+        {
+            return text.Length;
+        }
+
         var width = 0;
         foreach (var rune in text.EnumerateRunes())
         {

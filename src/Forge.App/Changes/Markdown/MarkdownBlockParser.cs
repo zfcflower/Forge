@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Forge.App.Changes.Markdown;
@@ -10,23 +11,15 @@ internal enum MdAlign { None, Left, Center, Right }
 internal enum MdInlineKind { Text, Code, Bold, Italic, Strike, Link, SoftBreak, LineBreak, Image, Math, Footnote }
 
 /// <summary>Small inline AST node. <see cref="Text"/> is set for Text/Code (and holds the TeX of a Math node, whose <see cref="Url"/> is "display" for a <c>$$</c> formula, and the label of a Footnote reference), <see cref="Url"/> for Link and Image (the children are the alt text), <see cref="Children"/> for the wrappers.</summary>
-internal sealed class MdInline
+internal readonly struct MdInline(MdInlineKind kind, string text = "", string? url = null, MdInline[]? children = null)
 {
-    public MdInline(MdInlineKind kind, string text = "", string? url = null, List<MdInline>? children = null)
-    {
-        Kind = kind;
-        Text = text;
-        Url = url;
-        Children = children;
-    }
+    public MdInlineKind Kind { get; } = kind;
 
-    public MdInlineKind Kind { get; }
+    public string Text { get; } = text;
 
-    public string Text { get; }
+    public string? Url { get; } = url;
 
-    public string? Url { get; }
-
-    public List<MdInline>? Children { get; }
+    public MdInline[]? Children { get; } = children;
 }
 
 internal sealed class MdListItem
@@ -47,6 +40,11 @@ internal sealed class MdListItem
 /// <summary>One block with its source line range (inclusive) in the numbering given to the parser.</summary>
 internal sealed class MdBlock
 {
+    private List<MdListItem>? items;
+    private List<MdBlock>? children;
+    private List<IReadOnlyList<MdInline>>? header;
+    private List<IReadOnlyList<MdInline>[]>? rows;
+
     public MdBlock(MdBlockKind kind, int startLine, int endLine)
     {
         Kind = kind;
@@ -64,7 +62,7 @@ internal sealed class MdBlock
     public int Level { get; init; }
 
     /// <summary>Paragraph/heading content.</summary>
-    public List<MdInline> Inlines { get; init; } = [];
+    public IReadOnlyList<MdInline> Inlines { get; init; } = [];
 
     /// <summary>Code/Html raw text (lines joined with \n).</summary>
     public string Text { get; init; } = "";
@@ -81,16 +79,24 @@ internal sealed class MdBlock
 
     public bool Ordered { get; init; }
 
-    public List<MdListItem> Items { get; } = [];
+    public IReadOnlyList<MdListItem> Items => items ?? (IReadOnlyList<MdListItem>)[];
 
     /// <summary>Quote content.</summary>
-    public List<MdBlock> Children { get; } = [];
+    public IReadOnlyList<MdBlock> Children => children ?? (IReadOnlyList<MdBlock>)[];
 
     public MdAlign[] Aligns { get; init; } = [];
 
-    public List<List<MdInline>> Header { get; } = [];
+    public IReadOnlyList<IReadOnlyList<MdInline>> Header => header ?? (IReadOnlyList<IReadOnlyList<MdInline>>)[];
 
-    public List<List<List<MdInline>>> Rows { get; } = [];
+    public IReadOnlyList<IReadOnlyList<MdInline>[]> Rows => rows ?? (IReadOnlyList<IReadOnlyList<MdInline>[]>)[];
+
+    internal List<MdListItem> EnsureItems() => items ??= [];
+
+    internal List<MdBlock> EnsureChildren() => children ??= [];
+
+    internal List<IReadOnlyList<MdInline>> EnsureHeader(int capacity) => header ??= new(capacity);
+
+    internal List<IReadOnlyList<MdInline>[]> EnsureRows() => rows ??= [];
 
     /// <summary>Plain text of a heading/paragraph.</summary>
     public string PlainText => MarkdownBlockParser.PlainText(Inlines);
@@ -104,6 +110,106 @@ internal sealed class MdBlock
 /// </summary>
 internal static class MarkdownBlockParser
 {
+    private const int MaxPooledBuilderCapacity = 4096;
+
+    [ThreadStatic]
+    private static StringBuilder? scratchBuilder;
+
+    [ThreadStatic]
+    private static List<MdInline>[]? inlineScratch;
+
+    [ThreadStatic]
+    private static StringBuilder[]? inlineBuilderScratch;
+
+    private static StringBuilder RentInlineBuilder(int depth)
+    {
+        var stack = inlineBuilderScratch ??= new StringBuilder[MaxNesting + 2];
+        var sb = stack[depth];
+        if (sb is null)
+        {
+            sb = new StringBuilder(64);
+            stack[depth] = sb;
+        }
+        else
+        {
+            sb.Clear();
+        }
+
+        return sb;
+    }
+
+    private static void ReleaseInlineBuilder(StringBuilder sb)
+    {
+        sb.Clear();
+        if (sb.Capacity > MaxPooledBuilderCapacity)
+        {
+            sb.Capacity = MaxPooledBuilderCapacity;
+        }
+    }
+
+    [ThreadStatic]
+    private static (List<string> Lines, List<int> Srcs)[]? nestedScratch;
+
+    private static StringBuilder RentBuilder(int minCapacity = 64)
+    {
+        var sb = scratchBuilder;
+        if (sb is null)
+        {
+            return scratchBuilder = new StringBuilder(Math.Max(64, minCapacity));
+        }
+
+        sb.Clear();
+        if (sb.Capacity < minCapacity)
+        {
+            sb.Capacity = minCapacity;
+        }
+
+        return sb;
+    }
+
+    private static void TrimBuilder(StringBuilder sb)
+    {
+        sb.Clear();
+        if (sb.Capacity > MaxPooledBuilderCapacity)
+        {
+            sb.Capacity = MaxPooledBuilderCapacity;
+        }
+    }
+
+    private static List<MdInline> RentInlineList(int depth)
+    {
+        var stack = inlineScratch ??= new List<MdInline>[MaxNesting + 2];
+        var list = stack[depth];
+        if (list is null)
+        {
+            list = new List<MdInline>(8);
+            stack[depth] = list;
+        }
+        else
+        {
+            list.Clear();
+        }
+
+        return list;
+    }
+
+    private static (List<string> Lines, List<int> Srcs) RentNestedLists(int depth)
+    {
+        var stack = nestedScratch ??= new (List<string>, List<int>)[MaxNesting + 2];
+        ref var entry = ref stack[depth];
+        if (entry.Lines is null)
+        {
+            entry = (new List<string>(8), new List<int>(8));
+        }
+        else
+        {
+            entry.Lines.Clear();
+            entry.Srcs.Clear();
+        }
+
+        return entry;
+    }
+
     /// <summary>
     /// Parses <paramref name="lines"/>; the first line is numbered <paramref name="firstLineNumber"/>. A fragment of a larger
     /// document (<paramref name="top"/> false) is not probed for YAML front matter, which only a document can open with.
@@ -115,22 +221,92 @@ internal static class MarkdownBlockParser
     public static List<MdBlock> Parse(IReadOnlyList<string> lines, int firstLineNumber = 1, bool top = true, bool final = false)
     {
         ArgumentNullException.ThrowIfNull(lines);
-        var text = new string[lines.Count];
-        var src = new int[lines.Count];
-        for (var i = 0; i < text.Length; i++)
-        {
-            text[i] = ExpandTabs(lines[i]);
-            src[i] = firstLineNumber + i;
-        }
-
         var result = new List<MdBlock>();
-        ParseCore(text, src, 0, text.Length, result, top);
-        if (final)
+        ParseInto(lines, result, firstLineNumber, top, final);
+        return result;
+    }
+
+    /// <summary>Parses <paramref name="lines"/> directly into <paramref name="output"/> without allocating an intermediate list.</summary>
+    internal static void ParseInto(IReadOnlyList<string> lines, List<MdBlock> output, int firstLineNumber = 1, bool top = true, bool final = false)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+        var count = lines.Count;
+        if (count == 0)
         {
-            FinalizeOpenFence(result, text, firstLineNumber);
+            return;
         }
 
-        return result;
+        string[]? rentedText = null;
+        var rentedSrc = ArrayPool<int>.Shared.Rent(count);
+        try
+        {
+            ReadOnlySpan<string> textSpan;
+            var hasTabs = false;
+            if (lines is List<string> list)
+            {
+                textSpan = CollectionsMarshal.AsSpan(list);
+                for (var i = 0; i < count; i++)
+                {
+                    if (textSpan[i].Contains('\t'))
+                    {
+                        hasTabs = true;
+                        break;
+                    }
+                }
+            }
+            else if (lines is string[] array)
+            {
+                textSpan = array;
+                for (var i = 0; i < count; i++)
+                {
+                    if (textSpan[i].Contains('\t'))
+                    {
+                        hasTabs = true;
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                hasTabs = true;
+                textSpan = default;
+            }
+
+            if (hasTabs)
+            {
+                rentedText = ArrayPool<string>.Shared.Rent(count);
+                for (var i = 0; i < count; i++)
+                {
+                    rentedText[i] = ExpandTabs(lines[i]);
+                    rentedSrc[i] = firstLineNumber + i;
+                }
+
+                textSpan = rentedText.AsSpan(0, count);
+            }
+            else
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    rentedSrc[i] = firstLineNumber + i;
+                }
+            }
+
+            ParseCore(textSpan, rentedSrc.AsSpan(0, count), 0, count, output, top);
+            if (final)
+            {
+                FinalizeOpenFence(output, textSpan, firstLineNumber);
+            }
+        }
+        finally
+        {
+            if (rentedText is not null)
+            {
+                Array.Clear(rentedText, 0, count);
+                ArrayPool<string>.Shared.Return(rentedText);
+            }
+
+            ArrayPool<int>.Shared.Return(rentedSrc);
+        }
     }
 
     /// <summary>
@@ -140,7 +316,7 @@ internal static class MarkdownBlockParser
     /// <see cref="MdBlock.FenceClosed"/> false by shape (they have no fence to close), and flipping them would only break
     /// the completion comparison and rebuild the whole view for nothing. Any other last block is left exactly as parsed.
     /// </summary>
-    private static void FinalizeOpenFence(List<MdBlock> blocks, string[] text, int firstLineNumber)
+    private static void FinalizeOpenFence(List<MdBlock> blocks, ReadOnlySpan<string> text, int firstLineNumber)
     {
         if (blocks.Count == 0)
         {
@@ -171,14 +347,26 @@ internal static class MarkdownBlockParser
     }
 
     /// <summary>Whether <paramref name="line"/> starts a list item that a list of the given orderedness continues with.</summary>
-    internal static bool StartsListItem(string line, bool ordered) =>
+    internal static bool StartsListItem(ReadOnlySpan<char> line, bool ordered) =>
         TryListMarker(line, out var marker) && marker.Ordered == ordered;
 
     public static string PlainText(IReadOnlyList<MdInline> inlines)
     {
-        var sb = new StringBuilder();
+        if (inlines.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        if (inlines.Count == 1 && inlines[0].Kind is MdInlineKind.Text or MdInlineKind.Code)
+        {
+            return inlines[0].Text;
+        }
+
+        var sb = RentBuilder(64);
         AppendPlain(sb, inlines);
-        return sb.ToString();
+        var result = sb.ToString();
+        TrimBuilder(sb);
+        return result;
     }
 
     public static int PlainTextLength(IReadOnlyList<MdInline> inlines)
@@ -212,8 +400,9 @@ internal static class MarkdownBlockParser
 
     private static void AppendPlain(StringBuilder sb, IReadOnlyList<MdInline> inlines)
     {
-        foreach (var inline in inlines)
+        for (var i = 0; i < inlines.Count; i++)
         {
+            var inline = inlines[i];
             switch (inline.Kind)
             {
                 case MdInlineKind.Text:
@@ -242,7 +431,7 @@ internal static class MarkdownBlockParser
             return line;
         }
 
-        var sb = new StringBuilder(line.Length + 8);
+        var sb = RentBuilder(line.Length + 8);
         var col = 0;
         var leading = true;
         foreach (var c in line)
@@ -264,10 +453,12 @@ internal static class MarkdownBlockParser
             col++;
         }
 
-        return sb.ToString();
+        var expanded = sb.ToString();
+        TrimBuilder(sb);
+        return expanded;
     }
 
-    private static int Indent(string s)
+    private static int Indent(ReadOnlySpan<char> s)
     {
         var n = 0;
         while (n < s.Length && s[n] == ' ')
@@ -278,7 +469,7 @@ internal static class MarkdownBlockParser
         return n;
     }
 
-    private static bool IsBlank(string s)
+    private static bool IsBlank(ReadOnlySpan<char> s)
     {
         foreach (var c in s)
         {
@@ -291,15 +482,15 @@ internal static class MarkdownBlockParser
         return true;
     }
 
-    private static void ParseCore(string[] t, int[] s, int from, int to, List<MdBlock> output, bool top)
+    private static void ParseCore(ReadOnlySpan<string> t, ReadOnlySpan<int> s, int from, int to, List<MdBlock> output, bool top)
     {
         var i = from;
-        if (top && i < to && t[i].TrimEnd() == "---")
+        if (top && i < to && t[i].AsSpan().TrimEnd().SequenceEqual("---"))
         {
             for (var j = i + 1; j < to; j++)
             {
-                var closing = t[j].TrimEnd();
-                if (closing is "---" or "...")
+                var closing = t[j].AsSpan().TrimEnd();
+                if (closing.SequenceEqual("---") || closing.SequenceEqual("..."))
                 {
                     output.Add(new MdBlock(MdBlockKind.Code, s[i], s[j]) { Text = Join(t, i + 1, j), Info = "yaml" });
                     i = j + 1;
@@ -327,13 +518,16 @@ internal static class MarkdownBlockParser
             var rest = line.AsSpan(ind);
             if (TryFence(rest, out var fenceChar, out var fenceLen, out var info))
             {
-                i = Fence(t, s, i, to, ind, fenceChar, fenceLen, info, output);
+                i = Fence(t, s, i, to, ind, fenceChar, fenceLen, info.Length == 0 ? "" : info.ToString(), output);
                 continue;
             }
 
             if (TryAtx(rest, out var level, out var headingText))
             {
-                output.Add(new MdBlock(MdBlockKind.Heading, s[i], s[i]) { Level = level, Inlines = ParseInlines(headingText) });
+                var heading = headingText.Length == 0
+                    ? string.Empty
+                    : headingText.Length == line.Length ? line : headingText.ToString();
+                output.Add(new MdBlock(MdBlockKind.Heading, s[i], s[i]) { Level = level, Inlines = ParseInlines(heading) });
                 i++;
                 continue;
             }
@@ -373,19 +567,43 @@ internal static class MarkdownBlockParser
         }
     }
 
-    private static string Join(string[] t, int from, int to)
+    private static string Join(ReadOnlySpan<string> t, int from, int to)
     {
         if (to <= from)
         {
             return "";
         }
 
-        return to - from == 1 ? t[from] : string.Join('\n', t, from, to - from);
+        if (to - from == 1)
+        {
+            return t[from];
+        }
+
+        var total = to - from - 1;
+        for (var k = from; k < to; k++)
+        {
+            total += t[k].Length;
+        }
+
+        var sb = RentBuilder(total);
+        for (var k = from; k < to; k++)
+        {
+            if (k > from)
+            {
+                sb.Append('\n');
+            }
+
+            sb.Append(t[k]);
+        }
+
+        var joined = sb.ToString();
+        TrimBuilder(sb);
+        return joined;
     }
 
     // ---- code ----
 
-    private static int IndentedCode(string[] t, int[] s, int i, int to, List<MdBlock> output)
+    private static int IndentedCode(ReadOnlySpan<string> t, ReadOnlySpan<int> s, int i, int to, List<MdBlock> output)
     {
         var j = i;
         var last = i;
@@ -399,7 +617,7 @@ internal static class MarkdownBlockParser
             j++;
         }
 
-        var sb = new StringBuilder();
+        var sb = RentBuilder(64);
         for (var k = i; k <= last; k++)
         {
             if (k > i)
@@ -414,15 +632,17 @@ internal static class MarkdownBlockParser
             }
         }
 
-        output.Add(new MdBlock(MdBlockKind.Code, s[i], s[last]) { Text = sb.ToString() });
+        var text = sb.ToString();
+        TrimBuilder(sb);
+        output.Add(new MdBlock(MdBlockKind.Code, s[i], s[last]) { Text = text });
         return last + 1;
     }
 
-    private static bool TryFence(ReadOnlySpan<char> rest, out char ch, out int len, out string info)
+    private static bool TryFence(ReadOnlySpan<char> rest, out char ch, out int len, out ReadOnlySpan<char> info)
     {
         ch = default;
         len = 0;
-        info = "";
+        info = default;
         if (rest.Length < 3 || (rest[0] != '`' && rest[0] != '~'))
         {
             return false;
@@ -445,11 +665,11 @@ internal static class MarkdownBlockParser
             return false;
         }
 
-        info = tail.Trim().ToString();
+        info = tail.Trim();
         return true;
     }
 
-    private static int Fence(string[] t, int[] s, int i, int to, int ind, char ch, int len, string info, List<MdBlock> output)
+    private static int Fence(ReadOnlySpan<string> t, ReadOnlySpan<int> s, int i, int to, int ind, char ch, int len, string info, List<MdBlock> output)
     {
         var closeAt = -1;
         for (var j = i + 1; j < to; j++)
@@ -469,21 +689,38 @@ internal static class MarkdownBlockParser
         }
 
         var end = closeAt >= 0 ? closeAt : to;
-        var sb = new StringBuilder();
-        for (var k = i + 1; k < end; k++)
+        string codeText;
+        if (end <= i + 1)
         {
-            if (k > i + 1)
+            codeText = "";
+        }
+        else if (end == i + 2)
+        {
+            var only = t[i + 1];
+            var strip = Math.Min(ind, Indent(only));
+            codeText = strip == 0 ? only : only[strip..];
+        }
+        else
+        {
+            var sb = RentBuilder(64);
+            for (var k = i + 1; k < end; k++)
             {
-                sb.Append('\n');
+                if (k > i + 1)
+                {
+                    sb.Append('\n');
+                }
+
+                var l = t[k];
+                sb.Append(l.AsSpan(Math.Min(ind, Indent(l))));
             }
 
-            var l = t[k];
-            sb.Append(l.AsSpan(Math.Min(ind, Indent(l))));
+            codeText = sb.ToString();
+            TrimBuilder(sb);
         }
 
         output.Add(new MdBlock(MdBlockKind.Code, s[i], s[closeAt >= 0 ? closeAt : to - 1])
         {
-            Text = sb.ToString(),
+            Text = codeText,
             Info = info,
             FenceClosed = closeAt >= 0,
         });
@@ -505,10 +742,10 @@ internal static class MarkdownBlockParser
 
     // ---- headings / rules ----
 
-    private static bool TryAtx(ReadOnlySpan<char> rest, out int level, out string text)
+    private static bool TryAtx(ReadOnlySpan<char> rest, out int level, out ReadOnlySpan<char> text)
     {
         level = 0;
-        text = "";
+        text = default;
         while (level < rest.Length && rest[level] == '#')
         {
             level++;
@@ -535,7 +772,7 @@ internal static class MarkdownBlockParser
             body = body[..end].TrimEnd();
         }
 
-        text = body.ToString();
+        text = body;
         return true;
     }
 
@@ -565,10 +802,9 @@ internal static class MarkdownBlockParser
 
     // ---- quote ----
 
-    private static int Quote(string[] t, int[] s, int i, int to, List<MdBlock> output)
+    private static int Quote(ReadOnlySpan<string> t, ReadOnlySpan<int> s, int i, int to, List<MdBlock> output)
     {
-        var lines = new List<string>();
-        var srcs = new List<int>();
+        var (lines, srcs) = RentNestedLists(nesting);
         var j = i;
         var inFence = false;
         for (; j < to; j++)
@@ -588,7 +824,7 @@ internal static class MarkdownBlockParser
                     start++;
                 }
 
-                var content = l[start..];
+                var content = start == 0 ? l : l[start..];
                 if (TryFence(content.AsSpan().TrimStart(), out _, out _, out _))
                 {
                     inFence = !inFence;
@@ -610,7 +846,9 @@ internal static class MarkdownBlockParser
         }
 
         var block = new MdBlock(MdBlockKind.Quote, s[i], s[j - 1]);
-        ParseNested(lines, srcs, block.Children);
+        ParseNested(lines, srcs, block.EnsureChildren());
+        lines.Clear();
+        srcs.Clear();
         output.Add(block);
         return j;
     }
@@ -632,7 +870,7 @@ internal static class MarkdownBlockParser
         {
             into.Add(new MdBlock(MdBlockKind.Paragraph, srcs[0], srcs[^1])
             {
-                Inlines = [new MdInline(MdInlineKind.Text, string.Join('\n', lines))],
+                Inlines = [new MdInline(MdInlineKind.Text, Join(CollectionsMarshal.AsSpan(lines), 0, lines.Count))],
             });
             return;
         }
@@ -640,7 +878,7 @@ internal static class MarkdownBlockParser
         nesting++;
         try
         {
-            ParseCore([.. lines], [.. srcs], 0, lines.Count, into, top: false);
+            ParseCore(CollectionsMarshal.AsSpan(lines), CollectionsMarshal.AsSpan(srcs), 0, lines.Count, into, top: false);
         }
         finally
         {
@@ -648,29 +886,34 @@ internal static class MarkdownBlockParser
         }
     }
 
-    private static List<MdInline> ParseInner(string text)
+    private static MdInline[] ParseInner(string s, int start, int end)
     {
-        var inner = new List<MdInline>();
+        if (end <= start)
+        {
+            return [];
+        }
+
         if (nesting >= MaxNesting)
         {
-            inner.Add(new MdInline(MdInlineKind.Text, text));
-            return inner;
+            return [new MdInline(MdInlineKind.Text, start == 0 && end == s.Length ? s : s.Substring(start, end - start))];
         }
 
         nesting++;
         try
         {
-            ParseInlineRange(text, 0, text.Length, inner);
+            var inner = RentInlineList(nesting);
+            ParseInlineRange(s, start, end, inner);
+            var result = inner.Count == 0 ? [] : inner.ToArray();
+            inner.Clear();
+            return result;
         }
         finally
         {
             nesting--;
         }
-
-        return inner;
     }
 
-    private static bool StartsBlock(string line)
+    private static bool StartsBlock(ReadOnlySpan<char> line)
     {
         var ind = Indent(line);
         if (ind >= 4 || ind >= line.Length)
@@ -678,7 +921,7 @@ internal static class MarkdownBlockParser
             return false;
         }
 
-        var rest = line.AsSpan(ind);
+        var rest = line[ind..];
         return TryFence(rest, out _, out _, out _) || TryAtx(rest, out _, out _) || IsRule(rest) || rest[0] == '>' ||
             (TryListMarker(line, out var m) && !m.Empty && (!m.Ordered || m.Number == 1));
     }
@@ -687,7 +930,7 @@ internal static class MarkdownBlockParser
 
     private readonly record struct ListMarker(int Indent, int ContentColumn, bool Ordered, int Number, char Delimiter, bool Empty);
 
-    private static bool TryListMarker(string line, out ListMarker marker)
+    private static bool TryListMarker(ReadOnlySpan<char> line, out ListMarker marker)
     {
         marker = default;
         var ind = Indent(line);
@@ -754,15 +997,16 @@ internal static class MarkdownBlockParser
         return true;
     }
 
-    private static int List(string[] t, int[] s, int i, int to, List<MdBlock> output)
+    private static int List(ReadOnlySpan<string> t, ReadOnlySpan<int> s, int i, int to, List<MdBlock> output)
     {
         TryListMarker(t[i], out var first);
         var list = new MdBlock(MdBlockKind.List, s[i], s[i]) { Ordered = first.Ordered };
+        var items = list.EnsureItems();
         var j = i;
         while (true)
         {
             TryListMarker(t[j], out var marker);
-            j = ListItem(t, s, j, to, marker, list);
+            j = ListItem(t, s, j, to, marker, list, items);
 
             var k = j;
             while (k < to && IsBlank(t[k]))
@@ -780,16 +1024,15 @@ internal static class MarkdownBlockParser
             break;
         }
 
-        list.EndLine = list.Items[^1].EndLine;
+        list.EndLine = items[^1].EndLine;
         output.Add(list);
         return j;
     }
 
-    private static int ListItem(string[] t, int[] s, int i, int to, ListMarker marker, MdBlock list)
+    private static int ListItem(ReadOnlySpan<string> t, ReadOnlySpan<int> s, int i, int to, ListMarker marker, MdBlock list, List<MdListItem> items)
     {
         var content = marker.ContentColumn;
-        var lines = new List<string>();
-        var srcs = new List<int>();
+        var (lines, srcs) = RentNestedLists(nesting);
         var firstText = marker.Empty ? "" : t[i][Math.Min(content, t[i].Length)..];
 
         bool? isChecked = null;
@@ -850,7 +1093,8 @@ internal static class MarkdownBlockParser
             // Lazy continuation of the item's paragraph.
             if (!inFence && !IsBlank(lines[^1]) && !StartsBlock(l) && !TryListMarker(l, out _))
             {
-                lines.Add(l.TrimStart());
+                var trimStart = l.AsSpan().TrimStart();
+                lines.Add(trimStart.Length == l.Length ? l : trimStart.ToString());
                 srcs.Add(s[j]);
                 lastNonBlank = j;
                 continue;
@@ -861,8 +1105,10 @@ internal static class MarkdownBlockParser
 
         var item = new MdListItem { Number = list.Ordered ? marker.Number : null, Checked = isChecked, StartLine = s[i] };
         ParseNested(lines, srcs, item.Blocks);
+        lines.Clear();
+        srcs.Clear();
         item.EndLine = s[lastNonBlank];
-        list.Items.Add(item);
+        items.Add(item);
         return j;
     }
 
@@ -905,7 +1151,7 @@ internal static class MarkdownBlockParser
         return HtmlBlockTagLookup.Contains(rest[p..q]);
     }
 
-    private static int Html(string[] t, int[] s, int i, int to, List<MdBlock> output)
+    private static int Html(ReadOnlySpan<string> t, ReadOnlySpan<int> s, int i, int to, List<MdBlock> output)
     {
         var comment = t[i].AsSpan().TrimStart().StartsWith("<!--");
         var j = i;
@@ -932,7 +1178,7 @@ internal static class MarkdownBlockParser
 
     // ---- paragraph ----
 
-    private static int Paragraph(string[] t, int[] s, int i, int to, List<MdBlock> output)
+    private static int Paragraph(ReadOnlySpan<string> t, ReadOnlySpan<int> s, int i, int to, List<MdBlock> output)
     {
         var j = i + 1;
         var level = 0;
@@ -961,18 +1207,37 @@ internal static class MarkdownBlockParser
             }
         }
 
-        var sb = new StringBuilder();
-        for (var k = i; k < j; k++)
+        string text;
+        if (j == i + 1)
         {
-            if (k > i)
+            var first = t[i];
+            var ind = Indent(first);
+            var trimmed = first.AsSpan(ind).TrimEnd();
+            text = trimmed.Length == first.Length ? first : trimmed.ToString();
+        }
+        else
+        {
+            var sb = RentBuilder(128);
+            for (var k = i; k < j; k++)
             {
-                sb.Append('\n');
+                if (k > i)
+                {
+                    sb.Append('\n');
+                }
+
+                sb.Append(t[k].AsSpan(Indent(t[k])));
             }
 
-            sb.Append(t[k].AsSpan(Indent(t[k])));
+            var len = sb.Length;
+            while (len > 0 && char.IsWhiteSpace(sb[len - 1]))
+            {
+                len--;
+            }
+
+            text = sb.ToString(0, len);
+            TrimBuilder(sb);
         }
 
-        var text = sb.ToString().TrimEnd();
         if (level > 0)
         {
             output.Add(new MdBlock(MdBlockKind.Heading, s[i], s[j]) { Level = level, Inlines = ParseInlines(text) });
@@ -985,25 +1250,24 @@ internal static class MarkdownBlockParser
 
     // ---- tables ----
 
-    private static bool TryTable(string[] t, int[] s, int i, int to, List<MdBlock> output, out int next)
+    private static bool TryTable(ReadOnlySpan<string> t, ReadOnlySpan<int> s, int i, int to, List<MdBlock> output, out int next)
     {
         next = i;
-        var header = SplitRow(t[i]);
-        if (header.Count == 0 || Indent(t[i + 1]) >= 4)
+        if (Indent(t[i + 1]) >= 4)
         {
             return false;
         }
 
-        var delim = SplitRow(t[i + 1]);
-        if (delim.Count != header.Count)
+        var delimCells = SplitRow(t[i + 1]);
+        if (delimCells.Count == 0)
         {
             return false;
         }
 
-        var aligns = new MdAlign[delim.Count];
-        for (var c = 0; c < delim.Count; c++)
+        var aligns = new MdAlign[delimCells.Count];
+        for (var c = 0; c < delimCells.Count; c++)
         {
-            var cell = delim[c].Trim();
+            var cell = delimCells[c].AsSpan().Trim();
             if (cell.Length == 0)
             {
                 return false;
@@ -1020,12 +1284,20 @@ internal static class MarkdownBlockParser
             aligns[c] = left && right ? MdAlign.Center : left ? MdAlign.Left : right ? MdAlign.Right : MdAlign.None;
         }
 
-        var block = new MdBlock(MdBlockKind.Table, s[i], s[i + 1]) { Aligns = aligns };
-        foreach (var cell in header)
+        var header = SplitRow(t[i]);
+        if (header.Count != delimCells.Count)
         {
-            block.Header.Add(ParseInlines(cell.Trim()));
+            return false;
         }
 
+        var block = new MdBlock(MdBlockKind.Table, s[i], s[i + 1]) { Aligns = aligns };
+        var headerList = block.EnsureHeader(aligns.Length);
+        for (var c = 0; c < header.Count; c++)
+        {
+            headerList.Add(ParseInlines(header[c]));
+        }
+
+        var rows = block.EnsureRows();
         var j = i + 2;
         for (; j < to; j++)
         {
@@ -1036,13 +1308,13 @@ internal static class MarkdownBlockParser
             }
 
             var cells = SplitRow(l);
-            var row = new List<List<MdInline>>(aligns.Length);
+            var row = new IReadOnlyList<MdInline>[aligns.Length];
             for (var c = 0; c < aligns.Length; c++)
             {
-                row.Add(c < cells.Count ? ParseInlines(cells[c].Trim()) : []);
+                row[c] = c < cells.Count ? ParseInlines(cells[c]) : [];
             }
 
-            block.Rows.Add(row);
+            rows.Add(row);
             block.EndLine = s[j];
         }
 
@@ -1054,14 +1326,39 @@ internal static class MarkdownBlockParser
     private static List<string> SplitRow(string line)
     {
         var text = line.AsSpan().Trim();
-        var cells = new List<string>();
+        var cells = new List<string>(4);
         if (text.Length == 0)
         {
             return cells;
         }
 
         var start = text[0] == '|' ? 1 : 0;
-        var sb = new StringBuilder();
+        if (text.IndexOf("\\|") < 0)
+        {
+            var rest = text[start..];
+            while (rest.Length > 0)
+            {
+                var pipe = rest.IndexOf('|');
+                if (pipe < 0)
+                {
+                    var last = rest.Trim();
+                    if (last.Length > 0)
+                    {
+                        cells.Add(last.ToString());
+                    }
+
+                    break;
+                }
+
+                var cell = rest[..pipe].Trim();
+                cells.Add(cell.Length == 0 ? string.Empty : cell.ToString());
+                rest = rest[(pipe + 1)..];
+            }
+
+            return cells;
+        }
+
+        var sb = RentBuilder(text.Length);
         for (var p = start; p < text.Length; p++)
         {
             var c = text[p];
@@ -1072,7 +1369,7 @@ internal static class MarkdownBlockParser
             }
             else if (c == '|')
             {
-                cells.Add(sb.ToString());
+                cells.Add(TrimmedString(sb));
                 sb.Clear();
             }
             else
@@ -1084,10 +1381,28 @@ internal static class MarkdownBlockParser
         // A trailing pipe leaves an empty remainder that is not a cell.
         if (sb.Length > 0 && !IsBlank(sb))
         {
-            cells.Add(sb.ToString());
+            cells.Add(TrimmedString(sb));
         }
 
+        TrimBuilder(sb);
         return cells;
+    }
+
+    private static string TrimmedString(StringBuilder sb)
+    {
+        var start = 0;
+        var end = sb.Length;
+        while (start < end && char.IsWhiteSpace(sb[start]))
+        {
+            start++;
+        }
+
+        while (end > start && char.IsWhiteSpace(sb[end - 1]))
+        {
+            end--;
+        }
+
+        return start == end ? string.Empty : sb.ToString(start, end - start);
     }
 
     private static bool IsBlank(StringBuilder sb)
@@ -1105,14 +1420,32 @@ internal static class MarkdownBlockParser
 
     // ---- inlines ----
 
-    public static List<MdInline> ParseInlines(string text)
+    public static IReadOnlyList<MdInline> ParseInlines(string text)
     {
-        var result = new List<MdInline>();
-        ParseInlineRange(text, 0, text.Length, result);
+        if (text.Length == 0)
+        {
+            return [];
+        }
+
+        var span = text.AsSpan();
+        var hasHttp = span.Contains("http", StringComparison.Ordinal);
+        var specials = hasHttp ? InlineSpecialWithUrl : InlineSpecialNoUrl;
+        if (span.IndexOfAny(specials) < 0)
+        {
+            return [new MdInline(MdInlineKind.Text, text)];
+        }
+
+        var list = RentInlineList(nesting);
+        ParseInlineRange(text, 0, text.Length, list);
+        var result = list.Count == 0 ? [] : list.ToArray();
+        list.Clear();
         return result;
     }
 
     private static bool IsAsciiPunct(char c) => c is >= '!' and <= '/' or >= ':' and <= '@' or >= '[' and <= '`' or >= '{' and <= '~';
+
+    private static readonly MdInline SoftBreakInline = new(MdInlineKind.SoftBreak);
+    private static readonly MdInline LineBreakInline = new(MdInlineKind.LineBreak);
 
     private static void Flush(StringBuilder sb, List<MdInline> o)
     {
@@ -1123,7 +1456,8 @@ internal static class MarkdownBlockParser
         }
     }
 
-    private static readonly SearchValues<char> InlineSpecialChars = SearchValues.Create("\\&`*_~!$[<\nh");
+    private static readonly SearchValues<char> InlineSpecialNoUrl = SearchValues.Create("\\&`*_~!$[<\n");
+    private static readonly SearchValues<char> InlineSpecialWithUrl = SearchValues.Create("\\&`*_~!$[<\nh");
 
     private static void ParseInlineRange(string s, int start, int end, List<MdInline> o)
     {
@@ -1132,14 +1466,25 @@ internal static class MarkdownBlockParser
             return;
         }
 
-        if (s.AsSpan(start, end - start).IndexOfAny(InlineSpecialChars) < 0)
+        var span = s.AsSpan(start, end - start);
+        var hasHttp = span.Contains("http", StringComparison.Ordinal);
+        var specials = hasHttp ? InlineSpecialWithUrl : InlineSpecialNoUrl;
+        var firstSpecial = span.IndexOfAny(specials);
+        if (firstSpecial < 0)
         {
             o.Add(new MdInline(MdInlineKind.Text, start == 0 && end == s.Length ? s : s.Substring(start, end - start)));
             return;
         }
 
-        var sb = new StringBuilder();
-        var i = start;
+        var sb = RentInlineBuilder(nesting);
+        try
+        {
+        if (firstSpecial > 0)
+        {
+            sb.Append(s, start, firstSpecial);
+        }
+
+        var i = start + firstSpecial;
         while (i < end)
         {
             var c = s[i];
@@ -1149,7 +1494,7 @@ internal static class MarkdownBlockParser
                     if (i + 1 < end && s[i + 1] == '\n')
                     {
                         Flush(sb, o);
-                        o.Add(new MdInline(MdInlineKind.LineBreak));
+                        o.Add(LineBreakInline);
                         i += 2;
                         while (i < end && s[i] == ' ')
                         {
@@ -1251,7 +1596,7 @@ internal static class MarkdownBlockParser
 
                     sb.Length -= trailing;
                     Flush(sb, o);
-                    o.Add(new MdInline(trailing >= 2 ? MdInlineKind.LineBreak : MdInlineKind.SoftBreak));
+                    o.Add(trailing >= 2 ? LineBreakInline : SoftBreakInline);
                     i++;
                     while (i < end && s[i] == ' ')
                     {
@@ -1262,7 +1607,7 @@ internal static class MarkdownBlockParser
                 }
 
                 case 'h':
-                    if ((i == start || !char.IsLetterOrDigit(s[i - 1])) && TryBareUrl(s, i, end, o, sb, out var urlEnd))
+                    if (hasHttp && (i == start || !char.IsLetterOrDigit(s[i - 1])) && TryBareUrl(s, i, end, o, sb, out var urlEnd))
                     {
                         i = urlEnd;
                     }
@@ -1274,13 +1619,35 @@ internal static class MarkdownBlockParser
 
                     break;
                 default:
-                    sb.Append(c);
-                    i++;
+                {
+                    var nextSpecial = s.AsSpan(i, end - i).IndexOfAny(specials);
+                    if (nextSpecial < 0)
+                    {
+                        sb.Append(s, i, end - i);
+                        i = end;
+                    }
+                    else if (nextSpecial == 0)
+                    {
+                        sb.Append(c);
+                        i++;
+                    }
+                    else
+                    {
+                        sb.Append(s, i, nextSpecial);
+                        i += nextSpecial;
+                    }
+
                     break;
+                }
             }
         }
 
         Flush(sb, o);
+        }
+        finally
+        {
+            ReleaseInlineBuilder(sb);
+        }
     }
 
     /// <summary>
@@ -1397,10 +1764,28 @@ internal static class MarkdownBlockParser
 
             if (r == n)
             {
-                var content = s.Substring(i + n, k - i - n).Replace('\n', ' ');
-                if (content.Length >= 2 && content[0] == ' ' && content[^1] == ' ' && content.AsSpan().Trim().Length > 0)
+                var contentStart = i + n;
+                var contentLen = k - contentStart;
+                var contentSpan = s.AsSpan(contentStart, contentLen);
+                string content;
+                if (!contentSpan.Contains('\n'))
                 {
-                    content = content[1..^1];
+                    if (contentSpan.Length >= 2 && contentSpan[0] == ' ' && contentSpan[^1] == ' ' && contentSpan.Trim().Length > 0)
+                    {
+                        content = s.Substring(contentStart + 1, contentLen - 2);
+                    }
+                    else
+                    {
+                        content = contentStart == 0 && contentLen == s.Length ? s : s.Substring(contentStart, contentLen);
+                    }
+                }
+                else
+                {
+                    content = s.Substring(contentStart, contentLen).Replace('\n', ' ');
+                    if (content.Length >= 2 && content[0] == ' ' && content[^1] == ' ' && content.AsSpan().Trim().Length > 0)
+                    {
+                        content = content[1..^1];
+                    }
                 }
 
                 Flush(sb, o);
@@ -1453,7 +1838,7 @@ internal static class MarkdownBlockParser
 
             sb.Append(c, run - n);
             Flush(sb, o);
-            List<MdInline> inner = ParseInner(s.Substring(afterRun, close - afterRun));
+            var inner = ParseInner(s, afterRun, close);
             MdInline node;
             if (c == '~')
             {
@@ -1564,6 +1949,7 @@ internal static class MarkdownBlockParser
         next = open;
         var depth = 0;
         var close = -1;
+        Span<char> tickBuf = stackalloc char[32];
         for (var j = open; j < end; j++)
         {
             var ch = s[j];
@@ -1579,8 +1965,10 @@ internal static class MarkdownBlockParser
                     r++;
                 }
 
-                var idx = s.IndexOf(new string('`', r), j + r, end - j - r, StringComparison.Ordinal);
-                j = idx >= 0 ? idx + r - 1 : j + r - 1;
+                var ticks = r <= tickBuf.Length ? tickBuf[..r] : new char[r];
+                ticks.Fill('`');
+                var rel = s.AsSpan(j + r, end - j - r).IndexOf(ticks);
+                j = rel >= 0 ? j + r + rel + r - 1 : j + r - 1;
             }
             else if (ch == '[')
             {
@@ -1676,7 +2064,7 @@ internal static class MarkdownBlockParser
         }
 
         Flush(sb, o);
-        var label = ParseInner(s.Substring(open + 1, close - open - 1));
+        var label = ParseInner(s, open + 1, close);
         o.Add(new MdInline(image ? MdInlineKind.Image : MdInlineKind.Link, url: Unescape(url), children: label));
         next = p + 1;
         return true;
@@ -1689,7 +2077,7 @@ internal static class MarkdownBlockParser
             return url;
         }
 
-        var sb = new StringBuilder(url.Length);
+        var sb = RentBuilder(url.Length);
         for (var i = 0; i < url.Length; i++)
         {
             if (url[i] == '\\' && i + 1 < url.Length && IsAsciiPunct(url[i + 1]))
@@ -1700,7 +2088,9 @@ internal static class MarkdownBlockParser
             sb.Append(url[i]);
         }
 
-        return sb.ToString();
+        var result = sb.ToString();
+        TrimBuilder(sb);
+        return result;
     }
 
     private static bool TryAutolink(string s, int open, int end, List<MdInline> o, StringBuilder sb, out int next)
@@ -1712,25 +2102,28 @@ internal static class MarkdownBlockParser
             return false;
         }
 
-        var body = s.Substring(open + 1, gt - open - 1);
-        if (body.Length == 0 || body.AsSpan().IndexOfAny(" \n<") >= 0)
+        var bodySpan = s.AsSpan(open + 1, gt - open - 1);
+        if (bodySpan.Length == 0 || bodySpan.IndexOfAny(" \n<") >= 0)
         {
             return false;
         }
 
+        var colon = bodySpan.IndexOf(':');
+        var at = bodySpan.IndexOf('@');
+        string? body = null;
         string? url = null;
-        var colon = body.IndexOf(':');
-        var at = body.IndexOf('@');
-        if (colon >= 2 && char.IsAsciiLetter(body[0]) && colon < body.Length - 1)
+        if (colon >= 2 && char.IsAsciiLetter(bodySpan[0]) && colon < bodySpan.Length - 1)
         {
+            body = bodySpan.ToString();
             url = body;
         }
-        else if (at > 0 && at < body.Length - 1)
+        else if (at > 0 && at < bodySpan.Length - 1)
         {
+            body = bodySpan.ToString();
             url = "mailto:" + body;
         }
 
-        if (url is null)
+        if (url is null || body is null)
         {
             return false;
         }

@@ -19,6 +19,26 @@ internal static class WorkspaceArtifacts
         && relative.Length > 0
         && repliesText.Contains(ContextKey(relative), StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Whether any reply in <paramref name="replies"/> points at <paramref name="relative"/>, without joining them into one string.</summary>
+    public static bool IsNamed(IReadOnlyList<string> replies, string relative)
+    {
+        if (replies.Count == 0 || relative.Length == 0)
+        {
+            return false;
+        }
+
+        var key = ContextKey(relative);
+        for (var i = 0; i < replies.Count; i++)
+        {
+            if (replies[i].Contains(key, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Every file under <paramref name="contextDirectory"/>, relative to it and '/'-separated, sorted ordinal.</summary>
     public static IReadOnlyList<string> Files(string contextDirectory)
     {

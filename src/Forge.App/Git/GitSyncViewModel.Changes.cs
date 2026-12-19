@@ -64,6 +64,8 @@ internal sealed partial class GitSyncViewModel
 
     public RelayCommand DiscardCommand { get; private set; } = null!;
 
+    private RelayCommand[] changeCommands = [];
+
     private void CreateChangeCommands()
     {
         BeginCommitCommand = new RelayCommand(() => Launch(BeginCommitAsync), () => CanOpenCommitForm());
@@ -74,19 +76,20 @@ internal sealed partial class GitSyncViewModel
         StashCommand = new RelayCommand(() => Launch(StashAsync), CanStash);
         BeginDiscardCommand = new RelayCommand(() => SetDock(DockMode.ConfirmingDiscard), CanDiscard);
         DiscardCommand = new RelayCommand(() => Launch(DiscardAsync), () => !busy && dockMode == DockMode.ConfirmingDiscard);
+        changeCommands =
+        [
+            BeginCommitCommand,
+            CancelDockCommand,
+            CommitCommand,
+            CommitAndPushCommand,
+            AmendCommand,
+            StashCommand,
+            BeginDiscardCommand,
+            DiscardCommand,
+        ];
     }
 
-    private IEnumerable<RelayCommand> ChangeCommands =>
-    [
-        BeginCommitCommand,
-        CancelDockCommand,
-        CommitCommand,
-        CommitAndPushCommand,
-        AmendCommand,
-        StashCommand,
-        BeginDiscardCommand,
-        DiscardCommand,
-    ];
+    private RelayCommand[] ChangeCommands => changeCommands;
 
     // ---------------------------------------------------------------- what the dock shows
 
@@ -113,8 +116,17 @@ internal sealed partial class GitSyncViewModel
             }
 
             // A pick with nothing dirty left in it is an empty scope, never "everything": the verbs go quiet.
-            var chosen = changes.Where(entry => picked.Contains(entry.Path)).ToList();
-            return chosen.Count == changes.Count ? changes : chosen;
+            List<GitStatusEntry>? chosen = null;
+            for (var i = 0; i < changes.Count; i++)
+            {
+                var entry = changes[i];
+                if (picked.Contains(entry.Path))
+                {
+                    (chosen ??= new List<GitStatusEntry>(changes.Count)).Add(entry);
+                }
+            }
+
+            return chosen is null ? [] : chosen.Count == changes.Count ? changes : chosen;
         }
     }
 
@@ -124,15 +136,39 @@ internal sealed partial class GitSyncViewModel
         get
         {
             var scope = Scope;
+            if (ReferenceEquals(scope, changes))
+            {
+                return false;
+            }
+
             if (scope.Count != changes.Count)
             {
                 return true;
             }
 
             // A frozen scope can be as large as the tree and still be other files.
-            var dirty = changes.Select(static entry => entry.Path).ToHashSet(StringComparer.Ordinal);
-            return scope.Any(entry => !dirty.Contains(entry.Path));
+            var dirty = DirtyPathSet();
+            for (var i = 0; i < scope.Count; i++)
+            {
+                if (!dirty.Contains(scope[i].Path))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
+    }
+
+    private HashSet<string> DirtyPathSet()
+    {
+        var dirty = new HashSet<string>(changes.Count, StringComparer.Ordinal);
+        for (var i = 0; i < changes.Count; i++)
+        {
+            dirty.Add(changes[i].Path);
+        }
+
+        return dirty;
     }
 
     /// <summary>The scope is empty: the picked files are no longer dirty.</summary>
@@ -165,8 +201,21 @@ internal sealed partial class GitSyncViewModel
             return null;
         }
 
-        var dirty = changes.Select(static entry => entry.Path).ToHashSet(StringComparer.Ordinal);
-        return ([.. Scope.Select(static entry => entry.Path)], [.. Scope.Select(entry => RenamedFrom(entry, dirty)).OfType<string>()]);
+        var dirty = DirtyPathSet();
+        var scope = Scope;
+        var paths = new List<string>(scope.Count);
+        var renamed = new List<string>();
+        for (var i = 0; i < scope.Count; i++)
+        {
+            var entry = scope[i];
+            paths.Add(entry.Path);
+            if (RenamedFrom(entry, dirty) is { } old)
+            {
+                renamed.Add(old);
+            }
+        }
+
+        return (paths, renamed);
     }
 
     /// <summary>
@@ -181,10 +230,48 @@ internal sealed partial class GitSyncViewModel
     /// A rename cannot be stashed on its own: git rejects the old path ("did not match") after it already started, and the
     /// new path alone would leave the other half behind. The whole tree can always be stashed.
     /// </summary>
-    private bool CanStash() => CanWriteChanges() && !(PathScoped && Scope.Any(static entry => entry.Kind == GitStatusKind.Renamed));
+    private bool CanStash()
+    {
+        if (!CanWriteChanges())
+        {
+            return false;
+        }
+
+        if (!PathScoped)
+        {
+            return true;
+        }
+
+        var scope = Scope;
+        for (var i = 0; i < scope.Count; i++)
+        {
+            if (scope[i].Kind == GitStatusKind.Renamed)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>Files a reset cannot bring back: untracked, staged as new, intent-to-add, or the target of a rename or copy.</summary>
-    private int NewFileCount => Scope.Count(IsNewFile);
+    private int NewFileCount
+    {
+        get
+        {
+            var scope = Scope;
+            var count = 0;
+            for (var i = 0; i < scope.Count; i++)
+            {
+                if (IsNewFile(scope[i]))
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+    }
 
     public bool IsIdle => dockMode == DockMode.Idle;
 
@@ -216,8 +303,24 @@ internal sealed partial class GitSyncViewModel
     {
         get
         {
-            var dirty = changes.Select(static entry => entry.Path).ToHashSet(StringComparer.Ordinal);
-            return Scope.Count(static entry => !IsNewFile(entry)) + Scope.Count(entry => RenamedFrom(entry, dirty) is not null);
+            var dirty = DirtyPathSet();
+            var scope = Scope;
+            var count = 0;
+            for (var i = 0; i < scope.Count; i++)
+            {
+                var entry = scope[i];
+                if (!IsNewFile(entry))
+                {
+                    count++;
+                }
+
+                if (RenamedFrom(entry, dirty) is not null)
+                {
+                    count++;
+                }
+            }
+
+            return count;
         }
     }
 

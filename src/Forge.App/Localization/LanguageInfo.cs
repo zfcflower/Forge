@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 
 namespace Forge.App.Localization;
 
@@ -15,6 +16,7 @@ namespace Forge.App.Localization;
 internal sealed class LanguageInfo
 {
     private readonly Func<string[]> loadTexts;
+    private CompositeFormat?[]? formats;
 
     private LanguageInfo(
         string tag,
@@ -62,6 +64,27 @@ internal sealed class LanguageInfo
 
     /// <summary>The texts by <c>LocTable.Keys</c> index, loaded and kept for the life of the process on first use.</summary>
     public string[] Texts => loadTexts();
+
+    /// <summary>The lazily parsed <see cref="CompositeFormat"/> for <paramref name="id"/>, cached per language.</summary>
+    internal CompositeFormat GetFormat(int id)
+    {
+        var table = Volatile.Read(ref formats);
+        if (table is null)
+        {
+            var created = new CompositeFormat?[Texts.Length];
+            table = Interlocked.CompareExchange(ref formats, created, null) ?? created;
+        }
+
+        var cached = Volatile.Read(ref table[id]);
+        if (cached is not null)
+        {
+            return cached;
+        }
+
+        var parsed = CompositeFormat.Parse(Texts[id]);
+        Volatile.Write(ref table[id], parsed);
+        return parsed;
+    }
 
     /// <summary>
     /// One shipped language. Called from the generated <c>LocTable.Languages</c> only: the separators come from the

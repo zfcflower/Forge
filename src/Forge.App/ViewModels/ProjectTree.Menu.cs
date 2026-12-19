@@ -27,7 +27,7 @@ internal sealed partial class TreeNodeViewModel
     /// The row as its menu sees it, built from the last plan and the in-memory flags of the moment; null for a row without
     /// a menu. Calling it never starts a git process or a database read (I3).
     /// </summary>
-    public Func<TreeRowState>? MenuState { get; set; }
+    public Func<TreeRowState?>? MenuState { get; set; }
 
     /// <summary>"Link an existing workspace…" on a repository project row (7.10).</summary>
     public ICommand? LinkWorkspaceCommand { get; private set; }
@@ -652,27 +652,27 @@ internal sealed partial class ProjectTreeViewModel
         switch (plan.Kind)
         {
             case TreeNodeKind.Project when IsRepository(plan.Project):
-                var project = plan.Project!;
-                link = new AsyncRelayCommand(
-                    ct => LinkWorkspace?.Invoke(project, ct) ?? Task.CompletedTask,
+                link = node.CachedLinkCommand ??= new AsyncRelayCommand(
+                    ct => node.CurrentPlan?.Project is { } p ? LinkWorkspace?.Invoke(p, ct) ?? Task.CompletedTask : Task.CompletedTask,
                     () => LinkWorkspace is not null,
                     OnFailed);
-                openInVsCode = OpenInVsCodeCommandFor(project.RootPath);
+                openInVsCode = OpenInVsCodeCommandFor(node, plan.Project!.RootPath);
                 break;
             case TreeNodeKind.Project:
-                openInVsCode = OpenInVsCodeCommandFor(plan.WorktreePath);
+                openInVsCode = OpenInVsCodeCommandFor(node, plan.WorktreePath);
                 break;
             case TreeNodeKind.Worktree when plan.RowMark is TreeRowMark.None or TreeRowMark.Unverified && plan.Project is { } owner:
-                var directory = plan.WorktreePath;
-                openInVsCode = OpenInVsCodeCommandFor(directory);
+                openInVsCode = OpenInVsCodeCommandFor(node, plan.WorktreePath);
                 if (IsLinkedWorkspace(plan, owner) && !string.IsNullOrEmpty(plan.Branch))
                 {
-                    var target = new WorkspaceTarget(owner, directory, plan.Branch, plan.ForkOfBranch);
-                    renameBranch = new AsyncRelayCommand(
-                        ct => RenameBranch?.Invoke(target, ct) ?? Task.CompletedTask,
-                        () => RenameBranch is not null
-                              && !Blocked(directory)
-                              && IsWorkspaceBusy?.Invoke(directory) != true,
+                    renameBranch = node.CachedRenameBranchCommand ??= new AsyncRelayCommand(
+                        ct => node.CurrentPlan is { Project: { } p } cp
+                            ? RenameBranch?.Invoke(new WorkspaceTarget(p, cp.WorktreePath, cp.Branch, cp.ForkOfBranch), ct) ?? Task.CompletedTask
+                            : Task.CompletedTask,
+                        () => node.CurrentPlan is { } cp
+                              && RenameBranch is not null
+                              && !Blocked(cp.WorktreePath)
+                              && IsWorkspaceBusy?.Invoke(cp.WorktreePath) != true,
                         OnFailed);
                 }
 
@@ -682,13 +682,25 @@ internal sealed partial class ProjectTreeViewModel
         node.SetMenuCommands(link, renameBranch, openInVsCode);
         node.IsPlainProject = plan.Kind == TreeNodeKind.Project && !IsRepository(plan.Project);
         node.IsSparse = plan.GitState?.IsSparse == true;
-        node.MenuState = MenuStateFactory(plan);
+        node.MenuState ??= () => node.CurrentPlan is { } current ? BuildMenuState(current) : null;
     }
 
     /// <summary>The row's "open in VS Code"; null when the shell resolved no executable, so the entry is never a dead one.</summary>
-    private ICommand? OpenInVsCodeCommandFor(string path) =>
-        HasVsCode && OpenInVsCode is { } open && !string.IsNullOrWhiteSpace(path)
-            ? new RelayCommand(() => open(path))
+    private ICommand? OpenInVsCodeCommandFor(TreeNodeViewModel node, string path) =>
+        HasVsCode && OpenInVsCode is not null && !string.IsNullOrWhiteSpace(path)
+            ? node.CachedVsCodeCommand ??= new RelayCommand(() =>
+            {
+                if (node.CurrentPlan is { } current && OpenInVsCode is { } open)
+                {
+                    var target = current.Kind == TreeNodeKind.Project && IsRepository(current.Project)
+                        ? current.Project!.RootPath
+                        : current.WorktreePath;
+                    if (!string.IsNullOrWhiteSpace(target))
+                    {
+                        open(target);
+                    }
+                }
+            })
             : null;
 
     /// <summary>A Forge workspace of a repository project other than its root checkout.</summary>
@@ -701,25 +713,23 @@ internal sealed partial class ProjectTreeViewModel
     /// The snapshot factory of a row's menu: the plan's facts are fixed here, the in-memory flags (busy, handing over,
     /// operation, conflict) are read when the menu opens. Never a git or database call (I3).
     /// </summary>
-    private Func<TreeRowState>? MenuStateFactory(TreeNodePlan plan)
+    private TreeRowState? BuildMenuState(TreeNodePlan plan)
     {
         switch (plan.Kind)
         {
             case TreeNodeKind.Project when plan.Project is { } project:
-                var projectRow = new TreeRowState(IsRepository(project) ? TreeRowKind.RepositoryProject : TreeRowKind.PlainProject)
+                return new TreeRowState(IsRepository(project) ? TreeRowKind.RepositoryProject : TreeRowKind.PlainProject)
                 {
                     CanOpenInVsCode = HasVsCode,
                 };
-                return () => projectRow;
             case TreeNodeKind.Worktree when plan.RowMark == TreeRowMark.Recycled:
-                var recycledDirectory = plan.WorktreePath;
-                return () => new TreeRowState(TreeRowKind.RecycledWorkspace) { Operating = Operating(recycledDirectory) };
+                return new TreeRowState(TreeRowKind.RecycledWorkspace) { Operating = Operating(plan.WorktreePath) };
             case TreeNodeKind.Worktree when plan.Project is { } project:
                 var directory = plan.WorktreePath;
                 var linked = IsLinkedWorkspace(plan, project);
                 var holder = plan.ActiveSession;
                 var head = linked ? plan.GitState?.Head : plan.HeadKind;
-                var facts = new TreeRowState(linked ? TreeRowKind.Workspace : TreeRowKind.RootCheckout)
+                return new TreeRowState(linked ? TreeRowKind.Workspace : TreeRowKind.RootCheckout)
                 {
                     InRepository = IsRepository(project),
                     ForkOfBranch = linked ? plan.ForkOfBranch : null,
@@ -731,9 +741,6 @@ internal sealed partial class ProjectTreeViewModel
                     StaleReason = StaleText(plan.RowMark, plan.PrunableReason),
                     MergeOrRebase = plan.GitState?.MergeOrRebase == true,
                     CanOpenInVsCode = HasVsCode,
-                };
-                return () => facts with
-                {
                     Busy = holder is null ? [] : BusyOf(holder.Id),
                     HandingOver = holder is not null && HandingOver(holder.Id),
                     Operating = Operating(directory),
@@ -753,16 +760,13 @@ internal sealed partial class ProjectTreeViewModel
                     return null;
                 }
 
-                var sessionFacts = new TreeRowState(kind)
+                var live = kind == TreeRowKind.ActiveSession;
+                return new TreeRowState(kind)
                 {
                     InRepository = IsRepository(plan.Project),
                     SessionTitle = session.Title,
                     DirectoryMissing = plan.DirectoryMissing,
                     StaleReason = StaleText(plan.WorkspaceMark, plan.PrunableReason),
-                };
-                var live = kind == TreeRowKind.ActiveSession;
-                return () => sessionFacts with
-                {
                     Busy = live ? BusyOf(session.Id) : [],
                     HandingOver = live && HandingOver(session.Id),
                     Operating = Operating(sessionDirectory),

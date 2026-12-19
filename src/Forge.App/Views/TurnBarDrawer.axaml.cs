@@ -92,6 +92,14 @@ public partial class TurnBarDrawer : UserControl
     /// <summary>The transcript list this drawer was opened in, or null in a host that has none.</summary>
     private Control? FindTranscript()
     {
+        for (Visual? current = this.GetVisualParent(); current is not null; current = current.GetVisualParent())
+        {
+            if (current is TranscriptListView or ListBox)
+            {
+                return (Control)current;
+            }
+        }
+
         for (var parent = Parent; parent is not null; parent = parent.Parent)
         {
             if (parent is TranscriptListView or ListBox)
@@ -100,9 +108,7 @@ public partial class TurnBarDrawer : UserControl
             }
         }
 
-        var top = TopLevel.GetTopLevel(this);
-        return (Control?)top?.GetVisualDescendants().OfType<TranscriptListView>().FirstOrDefault()
-               ?? top?.GetVisualDescendants().OfType<ListBox>().FirstOrDefault();
+        return null;
     }
 
     /// <summary>Follows the host list's height: a window resize moves the ceiling with it.</summary>

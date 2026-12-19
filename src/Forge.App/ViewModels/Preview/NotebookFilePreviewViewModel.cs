@@ -142,6 +142,11 @@ internal sealed class NotebookCellViewModel : ObservableObject
 
     internal static NotebookCellViewModel Create(int index, NotebookCellData data, Func<byte[], Bitmap?>? decoder)
     {
+        if (data.Outputs.Count == 0)
+        {
+            return new NotebookCellViewModel(index, data.Kind, data.Source, []);
+        }
+
         var outputs = new NotebookOutputViewModel[data.Outputs.Count];
         for (var i = 0; i < outputs.Length; i++)
         {

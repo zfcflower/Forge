@@ -29,7 +29,18 @@ internal sealed class HandoverGit(GitCli git) : IHandoverGit
         }
 
         var status = await git.GetStatusAsync(directory, includeUntracked: true, ct).ConfigureAwait(false);
-        return [.. status.Select(static entry => entry.Path)];
+        if (status.Count == 0)
+        {
+            return [];
+        }
+
+        var paths = new string[status.Count];
+        for (var i = 0; i < status.Count; i++)
+        {
+            paths[i] = status[i].Path;
+        }
+
+        return paths;
     }
 
     public Task<string?> HeadAsync(string directory, CancellationToken ct) => git.RevParseAsync(directory, "HEAD", ct);

@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
@@ -88,9 +90,10 @@ internal static class NotebookPreviewReader
         }
 
         var cells = new List<NotebookCellData>();
+        var scratch = new StringBuilder(256);
         foreach (var cellElement in cellsElement.EnumerateArray())
         {
-            if (cellElement.ValueKind is JsonValueKind.Object && ParseCell(cellElement, maxOutputChars) is { } cell)
+            if (cellElement.ValueKind is JsonValueKind.Object && ParseCell(cellElement, maxOutputChars, scratch) is { } cell)
             {
                 cells.Add(cell);
             }
@@ -99,84 +102,85 @@ internal static class NotebookPreviewReader
         return new NotebookParseResult(cells, null);
     }
 
-    private static NotebookCellData? ParseCell(JsonElement cell, int maxOutputChars)
+    private static NotebookCellData? ParseCell(JsonElement cell, int maxOutputChars, StringBuilder scratch)
     {
         if (!cell.TryGetProperty("cell_type", out var typeElement) || typeElement.ValueKind is not JsonValueKind.String)
         {
             return null;
         }
 
-        NotebookCellKind? kind = typeElement.GetString() switch
+        NotebookCellKind kind;
+        if (typeElement.ValueEquals("markdown"u8))
         {
-            "markdown" => NotebookCellKind.Markdown,
-            "code" => NotebookCellKind.Code,
-            "raw" => NotebookCellKind.Raw,
-            _ => null,
-        };
-        if (kind is null)
+            kind = NotebookCellKind.Markdown;
+        }
+        else if (typeElement.ValueEquals("code"u8))
+        {
+            kind = NotebookCellKind.Code;
+        }
+        else if (typeElement.ValueEquals("raw"u8))
+        {
+            kind = NotebookCellKind.Raw;
+        }
+        else
         {
             return null;
         }
 
         var source = cell.TryGetProperty("source", out var sourceElement)
-            ? ReadStringOrArray(sourceElement) ?? string.Empty
+            ? ReadStringOrArray(sourceElement, scratch, int.MaxValue) ?? string.Empty
             : string.Empty;
 
-        var outputs = new List<NotebookOutputData>();
+        List<NotebookOutputData>? outputs = null;
         if (cell.TryGetProperty("outputs", out var outputsElement) && outputsElement.ValueKind is JsonValueKind.Array)
         {
             foreach (var output in outputsElement.EnumerateArray())
             {
                 if (output.ValueKind is JsonValueKind.Object)
                 {
-                    ParseOutput(output, maxOutputChars, outputs);
+                    ParseOutput(output, maxOutputChars, ref outputs, scratch);
                 }
             }
         }
 
-        return new NotebookCellData(kind.Value, source, outputs);
+        return new NotebookCellData(kind, source, (IReadOnlyList<NotebookOutputData>?)outputs ?? []);
     }
 
-    private static void ParseOutput(JsonElement output, int maxOutputChars, List<NotebookOutputData> outputs)
+    private static void ParseOutput(JsonElement output, int maxOutputChars, ref List<NotebookOutputData>? outputs, StringBuilder scratch)
     {
         if (!output.TryGetProperty("output_type", out var typeElement) || typeElement.ValueKind is not JsonValueKind.String)
         {
             return;
         }
 
-        switch (typeElement.GetString())
+        if (typeElement.ValueEquals("stream"u8))
         {
-            case "stream":
-                if (output.TryGetProperty("text", out var textElement) &&
-                    ReadStringOrArray(textElement) is { Length: > 0 } text)
-                {
-                    outputs.Add(new NotebookTextOutputData(NotebookOutputKind.Stream, Truncate(text, maxOutputChars)));
-                }
-
-                break;
-
-            case "execute_result":
-            case "display_data":
-                ParseDataOutput(output, maxOutputChars, outputs);
-                break;
-
-            case "error":
+            if (output.TryGetProperty("text", out var textElement) &&
+                ReadStringOrArray(textElement, scratch, maxOutputChars + 2) is { Length: > 0 } text)
             {
-                var name = output.TryGetProperty("ename", out var nameElement) ? ReadStringOrArray(nameElement) ?? string.Empty : string.Empty;
-                var value = output.TryGetProperty("evalue", out var valueElement) ? ReadStringOrArray(valueElement) ?? string.Empty : string.Empty;
-                var traceback = output.TryGetProperty("traceback", out var tracebackElement)
-                    ? ReadStringOrArray(tracebackElement) ?? string.Empty
-                    : string.Empty;
-                outputs.Add(new NotebookErrorOutputData(
-                    Truncate(name, maxOutputChars),
-                    Truncate(value, maxOutputChars),
-                    Truncate(traceback, maxOutputChars)));
-                break;
+                (outputs ??= []).Add(new NotebookTextOutputData(NotebookOutputKind.Stream, Truncate(text, maxOutputChars)));
             }
+        }
+        else if (typeElement.ValueEquals("execute_result"u8) || typeElement.ValueEquals("display_data"u8))
+        {
+            ParseDataOutput(output, maxOutputChars, ref outputs, scratch);
+        }
+        else if (typeElement.ValueEquals("error"u8))
+        {
+            var limit = maxOutputChars + 2;
+            var name = output.TryGetProperty("ename", out var nameElement) ? ReadStringOrArray(nameElement, scratch, limit) ?? string.Empty : string.Empty;
+            var value = output.TryGetProperty("evalue", out var valueElement) ? ReadStringOrArray(valueElement, scratch, limit) ?? string.Empty : string.Empty;
+            var traceback = output.TryGetProperty("traceback", out var tracebackElement)
+                ? ReadStringOrArray(tracebackElement, scratch, limit) ?? string.Empty
+                : string.Empty;
+            (outputs ??= []).Add(new NotebookErrorOutputData(
+                Truncate(name, maxOutputChars),
+                Truncate(value, maxOutputChars),
+                Truncate(traceback, maxOutputChars)));
         }
     }
 
-    private static void ParseDataOutput(JsonElement output, int maxOutputChars, List<NotebookOutputData> outputs)
+    private static void ParseDataOutput(JsonElement output, int maxOutputChars, ref List<NotebookOutputData>? outputs, StringBuilder scratch)
     {
         if (!output.TryGetProperty("data", out var dataElement) || dataElement.ValueKind is not JsonValueKind.Object)
         {
@@ -184,31 +188,33 @@ internal static class NotebookPreviewReader
         }
 
         if (dataElement.TryGetProperty("text/plain", out var textElement) &&
-            ReadStringOrArray(textElement) is { Length: > 0 } text)
+            ReadStringOrArray(textElement, scratch, maxOutputChars + 2) is { Length: > 0 } text)
         {
-            outputs.Add(new NotebookTextOutputData(NotebookOutputKind.Text, Truncate(text, maxOutputChars)));
+            (outputs ??= []).Add(new NotebookTextOutputData(NotebookOutputKind.Text, Truncate(text, maxOutputChars)));
         }
 
         if (dataElement.TryGetProperty("image/png", out var pngElement) &&
-            pngElement.ValueKind is JsonValueKind.String &&
-            pngElement.GetString() is { Length: > 0 } base64 &&
-            ContentPlaceholders.DecodedLength(base64) <= MaxImageBytes)
+            pngElement.ValueKind is JsonValueKind.String)
         {
-            // A safety bound, not a quality one: an embedded screenshot can be arbitrarily large, so past the cap the cell
-            // simply shows no picture instead of materializing it.
-            try
+            var rawUtf8 = JsonMarshal.GetRawUtf8Value(pngElement);
+            // Strip surrounding JSON quotes before decoding directly from UTF-8 bytes.
+            if (rawUtf8.Length >= 2 && rawUtf8[0] == (byte)'"' && rawUtf8[^1] == (byte)'"')
             {
-                outputs.Add(new NotebookImageOutputData(Convert.FromBase64String(base64)));
+                rawUtf8 = rawUtf8[1..^1];
             }
-            catch (FormatException)
+
+            if (rawUtf8.Length > 0 && rawUtf8.Length <= MaxImageBytes * 4 / 3 + 4 && pngElement.TryGetBytesFromBase64(out var bytes))
             {
-                // A corrupted PNG payload is skipped; the rest of the notebook still renders.
+                if (bytes.Length <= MaxImageBytes)
+                {
+                    (outputs ??= []).Add(new NotebookImageOutputData(bytes));
+                }
             }
         }
     }
 
     /// <summary>A <c>source</c>/<c>text</c>/<c>traceback</c> value: a plain string, or an array of strings joined without separators.</summary>
-    private static string? ReadStringOrArray(JsonElement element)
+    private static string? ReadStringOrArray(JsonElement element, StringBuilder scratch, int maxChars)
     {
         switch (element.ValueKind)
         {
@@ -217,16 +223,24 @@ internal static class NotebookPreviewReader
 
             case JsonValueKind.Array:
             {
-                var builder = new StringBuilder();
+                scratch.Clear();
                 foreach (var item in element.EnumerateArray())
                 {
                     if (item.ValueKind is JsonValueKind.String)
                     {
-                        builder.Append(item.GetString());
+                        var part = item.GetString();
+                        if (part is not null)
+                        {
+                            scratch.Append(part);
+                            if (scratch.Length >= maxChars)
+                            {
+                                break;
+                            }
+                        }
                     }
                 }
 
-                return builder.ToString();
+                return scratch.ToString();
             }
 
             default:

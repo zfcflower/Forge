@@ -20,6 +20,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
     private readonly EditorDocument document;
     private InlayHintLineIndex index = InlayHintLineIndex.Empty;
     private LiveHint[] liveHints = [];
+    private int liveCount;
     private IBrush brush = Brushes.Gray;
     private ThemeVariant? brushVariant;
     // The line builder asks again at the same offset right after a zero-length element; returning the same offset twice would
@@ -54,6 +55,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
 
         index = next;
         liveHints = Flatten(next);
+        liveCount = liveHints.Length;
         constructedOffset = -1;
         constructedVisualLine = null;
         RefreshBrush();
@@ -96,7 +98,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
         var line = document.GetLineByOffset(Math.Min(startOffset, document.TextLength));
         var lineEnd = line.EndOffset;
         var pos = LowerBound(startOffset);
-        while (pos < liveHints.Length)
+        while (pos < liveCount)
         {
             var offset = liveHints[pos].Offset;
             if (offset > lineEnd)
@@ -124,7 +126,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
 
         RefreshBrush();
         var pos = LowerBound(offset);
-        if (pos < liveHints.Length && liveHints[pos].Offset == offset)
+        if (pos < liveCount && liveHints[pos].Offset == offset)
         {
             constructedOffset = offset;
             constructedVisualLine = CurrentContext?.VisualLine;
@@ -145,19 +147,26 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
         document.Changed -= OnDocumentChanged;
         index = InlayHintLineIndex.Empty;
         liveHints = [];
+        liveCount = 0;
     }
 
     private void OnDocumentChanged(object? sender, DocumentChangeEventArgs e)
     {
-        if (disposed || liveHints.Length == 0)
+        if (disposed || liveCount == 0)
+        {
+            return;
+        }
+
+        var start = LowerBound(e.Offset);
+        if (start == liveCount)
         {
             return;
         }
 
         var delta = e.InsertionLength - e.RemovalLength;
         var removedEnd = e.Offset + e.RemovalLength;
-        var kept = 0;
-        for (var i = 0; i < liveHints.Length; i++)
+        var kept = start;
+        for (var i = start; i < liveCount; i++)
         {
             var entry = liveHints[i];
             var offset = entry.Offset;
@@ -189,11 +198,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
             liveHints[kept++] = new LiveHint(offset, entry.DisplayText);
         }
 
-        if (kept != liveHints.Length)
-        {
-            Array.Resize(ref liveHints, kept);
-        }
-
+        liveCount = kept;
         constructedOffset = -1;
         constructedVisualLine = null;
     }
@@ -239,7 +244,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
     private int LowerBound(int target)
     {
         var lo = 0;
-        var hi = liveHints.Length;
+        var hi = liveCount;
         while (lo < hi)
         {
             var mid = lo + ((hi - lo) >> 1);
@@ -269,7 +274,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
     }
 
     private bool CanDraw(int offset) =>
-        !disposed && enabled && liveHints.Length > 0 && offset >= 0 && offset <= document.TextLength;
+        !disposed && enabled && liveCount > 0 && offset >= 0 && offset <= document.TextLength;
 
     private void Redraw()
     {
@@ -280,8 +285,13 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
     }
 
     /// <summary>The label with the padding the server asked for, as the text run that is drawn.</summary>
-    private static string Format(EditorInlayHint hint) =>
-        (hint.PaddingLeft ? " " : string.Empty) + hint.Label + (hint.PaddingRight ? " " : string.Empty);
+    private static string Format(EditorInlayHint hint) => (hint.PaddingLeft, hint.PaddingRight) switch
+    {
+        (false, false) => hint.Label,
+        (true, false) => " " + hint.Label,
+        (false, true) => hint.Label + " ",
+        (true, true) => string.Concat(" ", hint.Label, " "),
+    };
 
     private readonly record struct LiveHint(int Offset, string DisplayText);
 

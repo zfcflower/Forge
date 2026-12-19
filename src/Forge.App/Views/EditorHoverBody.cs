@@ -61,12 +61,26 @@ internal sealed class EditorHoverBody : Control
         ArgumentNullException.ThrowIfNull(editor);
         this.editor = editor;
         ClipToBounds = true;
-        editor.ActualThemeVariantChanged += (_, _) =>
-        {
-            ClearLayout();
-            InvalidateMeasure();
-            InvalidateVisual();
-        };
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        editor.ActualThemeVariantChanged += OnEditorThemeChanged;
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        editor.ActualThemeVariantChanged -= OnEditorThemeChanged;
+        ClearLayout();
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnEditorThemeChanged(object? sender, EventArgs e)
+    {
+        ClearLayout();
+        InvalidateMeasure();
+        InvalidateVisual();
     }
 
     /// <summary>Replaces the body's content and drops its cached layout.</summary>
@@ -678,7 +692,7 @@ internal sealed class EditorHoverBody : Control
             return y;
         }
 
-        builder.AddText(text, layout, x, y, runs.Links.Count > 0 ? runs.Links : null);
+        builder.AddText(text, layout, x, y, runs.Links is { Count: > 0 } links ? links : null);
         return y + layout.Height;
     }
 
@@ -714,7 +728,7 @@ internal sealed class EditorHoverBody : Control
                     CollectInlines(palette, runs, inline.Children ?? [], state with { Underline = true, Brush = palette.Link });
                     if (inline.Url is { Length: > 0 } url && runs.Text.Length > start)
                     {
-                        runs.Links.Add(new HoverLink(start, runs.Text.Length - start, url));
+                        runs.AddLink(new HoverLink(start, runs.Text.Length - start, url));
                     }
 
                     break;
@@ -723,7 +737,7 @@ internal sealed class EditorHoverBody : Control
                 case MdInlineKind.Image:
                 {
                     var start = runs.Text.Length;
-                    if (inline.Children is { Count: > 0 })
+                    if (inline.Children is { Length: > 0 })
                     {
                         CollectInlines(palette, runs, inline.Children, state with { Underline = true, Brush = palette.Link });
                     }
@@ -734,7 +748,7 @@ internal sealed class EditorHoverBody : Control
 
                     if (inline.Url is { Length: > 0 } src && runs.Text.Length > start)
                     {
-                        runs.Links.Add(new HoverLink(start, runs.Text.Length - start, src));
+                        runs.AddLink(new HoverLink(start, runs.Text.Length - start, src));
                     }
 
                     break;
@@ -831,7 +845,7 @@ internal sealed class EditorHoverBody : Control
 
     private double BuildTableRow(
         Builder builder,
-        IReadOnlyList<List<MdInline>> cells,
+        IReadOnlyList<IReadOnlyList<MdInline>> cells,
         MdAlign[] aligns,
         double x,
         double columnWidth,
@@ -1005,13 +1019,9 @@ internal sealed class EditorHoverBody : Control
                     var brush = token.Brush ?? palette.Primary;
                     if (!ReferenceEquals(brush, palette.Primary) || token.Style != FontStyle.Normal)
                     {
-                        var typeface = token.Style == FontStyle.Italic
-                            ? new Typeface(palette.MonoFont, FontStyle.Italic, FontWeight.Normal)
-                            : palette.MonoNormal;
-                        (overrides ??= []).Add(new ValueSpan<TextRunProperties>(
-                            offset,
-                            end - start,
-                            new GenericTextRunProperties(typeface, palette.FontCode, null, brush)));
+                        var typeface = token.Style == FontStyle.Italic ? palette.MonoItalic : palette.MonoNormal;
+                        var props = palette.PropertiesFor(new RunStyle(typeface, palette.FontCode, brush, null, BaselineAlignment.Baseline));
+                        (overrides ??= []).Add(new ValueSpan<TextRunProperties>(offset, end - start, props));
                     }
 
                     offset += end - start;
@@ -1103,6 +1113,7 @@ internal sealed class EditorHoverBody : Control
         };
         resolved.UiNormal = new Typeface(ui, FontStyle.Normal, FontWeight.Normal);
         resolved.MonoNormal = new Typeface(mono, FontStyle.Normal, FontWeight.Normal);
+        resolved.MonoItalic = new Typeface(mono, FontStyle.Italic, FontWeight.Normal);
         resolved.BorderPen = new Pen(border, 1);
         resolved.BrandPen = new Pen(brandAction, 1);
         return resolved;
@@ -1306,7 +1317,7 @@ internal sealed class EditorHoverBody : Control
 
     private readonly record struct RunStyle(Typeface Typeface, double Size, IBrush? Brush, TextDecorationCollection? Decorations, BaselineAlignment Baseline);
 
-    private sealed class RunSpan
+    private struct RunSpan
     {
         public required int Start { get; init; }
         public int Length { get; set; }
@@ -1317,6 +1328,8 @@ internal sealed class EditorHoverBody : Control
     {
         private readonly Palette palette;
         private readonly RunStyle defaultStyle;
+        private List<RunSpan>? spans;
+        private List<HoverLink>? links;
 
         public InlineBuilder(Palette palette, RunState defaultState)
         {
@@ -1326,9 +1339,9 @@ internal sealed class EditorHoverBody : Control
 
         public StringBuilder Text { get; } = new();
 
-        public List<RunSpan> Spans { get; } = [];
+        public List<HoverLink>? Links => links;
 
-        public List<HoverLink> Links { get; } = [];
+        public void AddLink(HoverLink link) => (links ??= []).Add(link);
 
         public void Append(string text, RunState state)
         {
@@ -1345,27 +1358,33 @@ internal sealed class EditorHoverBody : Control
                 return;
             }
 
-            if (Spans.Count > 0 && Spans[^1].Start + Spans[^1].Length == start && Spans[^1].Style.Equals(style))
+            spans ??= [];
+            if (spans.Count > 0)
             {
-                Spans[^1].Length += text.Length;
-                return;
+                var last = spans[^1];
+                if (last.Start + last.Length == start && last.Style.Equals(style))
+                {
+                    last.Length += text.Length;
+                    spans[^1] = last;
+                    return;
+                }
             }
 
-            Spans.Add(new RunSpan { Start = start, Length = text.Length, Style = style });
+            spans.Add(new RunSpan { Start = start, Length = text.Length, Style = style });
         }
 
         public List<ValueSpan<TextRunProperties>>? BuildOverrides()
         {
-            if (Spans.Count == 0)
+            if (spans is null || spans.Count == 0)
             {
                 return null;
             }
 
-            var overrides = new List<ValueSpan<TextRunProperties>>(Spans.Count);
-            foreach (var span in Spans)
+            var overrides = new List<ValueSpan<TextRunProperties>>(spans.Count);
+            for (var i = 0; i < spans.Count; i++)
             {
-                var properties = new GenericTextRunProperties(span.Style.Typeface, span.Style.Size, span.Style.Decorations, span.Style.Brush, null, span.Style.Baseline);
-                overrides.Add(new ValueSpan<TextRunProperties>(span.Start, span.Length, properties));
+                var span = spans[i];
+                overrides.Add(new ValueSpan<TextRunProperties>(span.Start, span.Length, palette.PropertiesFor(span.Style)));
             }
 
             return overrides;
@@ -1407,7 +1426,21 @@ internal sealed class EditorHoverBody : Control
         public required Geometry? CopyGlyph { get; init; }
         public Typeface UiNormal { get; set; }
         public Typeface MonoNormal { get; set; }
+        public Typeface MonoItalic { get; set; }
         public IPen BorderPen { get; set; } = null!;
         public IPen BrandPen { get; set; } = null!;
+        private Dictionary<RunStyle, GenericTextRunProperties>? runPropertiesCache;
+
+        public GenericTextRunProperties PropertiesFor(RunStyle style)
+        {
+            runPropertiesCache ??= [];
+            if (!runPropertiesCache.TryGetValue(style, out var properties))
+            {
+                properties = new GenericTextRunProperties(style.Typeface, style.Size, style.Decorations, style.Brush, null, style.Baseline);
+                runPropertiesCache[style] = properties;
+            }
+
+            return properties;
+        }
     }
 }

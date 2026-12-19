@@ -1,5 +1,6 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Forge.App.Localization;
 
@@ -7,6 +8,8 @@ namespace Forge.App.Changes;
 
 internal sealed partial class DiffFoldBar : UserControl
 {
+    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+
     public DiffFoldBar()
     {
         InitializeComponent();
@@ -30,7 +33,7 @@ internal sealed partial class DiffFoldBar : UserControl
         Label.Text = text;
         Chevron.IsVisible = row.Expandable;
         Bar.IsEnabled = row.Expandable;
-        Bar.Cursor = row.Expandable ? new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) : null;
+        Bar.Cursor = row.Expandable ? HandCursor : null;
         AutomationProperties.SetName(Bar, text);
         ToolTip.SetTip(Bar, row.Expandable ? DiffStrings.ChangesDiffUnmodifiedTip : null);
     }

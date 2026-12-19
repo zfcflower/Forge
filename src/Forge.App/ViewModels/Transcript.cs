@@ -457,12 +457,13 @@ internal sealed class TurnTextViewModel : TurnBlockViewModel
 
     private bool isIntermediate;
     private bool isExpanded;
+    private bool wasLong;
     private RelayCommand? toggleCommand;
 
     public bool IsFinal => !isIntermediate;
 
     /// <summary>A narration longer than this opens clamped with a "show all" toggle; a short one has nothing to clamp.</summary>
-    public bool IsLong => document.Source.Length > 240;
+    public bool IsLong => document.SourceLength > 240;
 
     /// <summary>Clamped and long enough to be clipped: the fade and the toggle hang off this one answer.</summary>
     public bool IsClamped => IsLong && !isExpanded;
@@ -515,8 +516,14 @@ internal sealed class TurnTextViewModel : TurnBlockViewModel
         }
 
         document.Append(chunk);
-        OnPropertyChanged(nameof(IsLong));
-        OnPropertyChanged(nameof(IsClamped));
+        var longNow = document.SourceLength > 240;
+        if (longNow != wasLong)
+        {
+            wasLong = longNow;
+            OnPropertyChanged(nameof(IsLong));
+            OnPropertyChanged(nameof(IsClamped));
+        }
+
         RaiseContentChanged();
     }
 
@@ -537,8 +544,14 @@ internal sealed class TurnTextViewModel : TurnBlockViewModel
             OnPropertyChanged(nameof(HasPlaceholder));
         }
 
-        OnPropertyChanged(nameof(IsLong));
-        OnPropertyChanged(nameof(IsClamped));
+        var longNow = document.SourceLength > 240;
+        if (longNow != wasLong)
+        {
+            wasLong = longNow;
+            OnPropertyChanged(nameof(IsLong));
+            OnPropertyChanged(nameof(IsClamped));
+        }
+
         RaiseContentChanged();
     }
 
@@ -626,13 +639,12 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
     /// </summary>
     internal static TurnThinkingViewModel FromStored(string storedText, TranscriptMessageSource messageSource, long seq, int blockIndex)
     {
-        var collapsed = Collapse(storedText);
         return new TurnThinkingViewModel
         {
             source = messageSource,
             sourceSeq = seq,
             sourceBlock = blockIndex,
-            gist = FirstLine(collapsed),
+            gist = FirstLine(storedText.AsSpan()),
         };
     }
 
@@ -790,25 +802,26 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
     {
         if (materialized is { } whole)
         {
-            return FirstLine(whole);
+            return FirstLine(whole.AsSpan());
         }
 
         var head = raw is { } value
             ? value.AsSpan(0, Math.Min(value.Length, GistScan))
-            : text is { } buffer ? buffer.ToString(0, Math.Min(buffer.Length, GistScan)) : string.Empty;
+            : text is { } buffer ? buffer.ToString(0, Math.Min(buffer.Length, GistScan)).AsSpan() : [];
 
         // A scan that ended mid-line cannot tell whether the line goes on: the cap is what marks it as cut.
         var cut = head.Length == GistScan && head.IndexOfAny('\r', '\n') < 0;
-        return FirstLine(head.ToString()) + (cut ? "…" : string.Empty);
+        var line = FirstLine(head);
+        return cut ? line + "…" : line;
     }
 
     /// <summary>How much of a reasoning stretch the one-line gist reads; a row shows ~120 characters at 11px in the drawer.</summary>
     private const int GistScan = 240;
 
     /// <summary>The first non-empty line of <paramref name="text"/>, trimmed and capped for a list row.</summary>
-    private static string FirstLine(string text)
+    private static string FirstLine(ReadOnlySpan<char> text)
     {
-        var remaining = text.AsSpan().TrimStart();
+        var remaining = text.TrimStart();
         while (!remaining.IsEmpty)
         {
             var end = remaining.IndexOfAny('\r', '\n');
@@ -816,7 +829,7 @@ internal sealed class TurnThinkingViewModel : TurnBlockViewModel
             if (!line.IsWhiteSpace())
             {
                 var trimmed = line.Trim();
-                return trimmed.Length <= GistLimit ? trimmed.ToString() : trimmed[..GistLimit].ToString() + "…";
+                return trimmed.Length <= GistLimit ? trimmed.ToString() : string.Concat(trimmed[..GistLimit], "…");
             }
 
             if (end < 0)
@@ -903,13 +916,13 @@ internal enum TurnEndStatus
 internal sealed class TurnCardViewModel : TranscriptItemViewModel
 {
     private readonly DateTimeOffset startedAt;
-    private readonly Dictionary<string, ToolRowViewModel> toolRows = new(StringComparer.Ordinal);
+    private Dictionary<string, ToolRowViewModel>? toolRows;
 
     /// <summary>
     /// The rows whose call has answered, by call id, so a result the harness amends finds its row - also after the card
     /// finished, because the amend rides the frame coalescer and can land behind the turn's end. The card holds these rows anyway.
     /// </summary>
-    private readonly Dictionary<string, ToolRowViewModel> finishedRows = new(StringComparer.Ordinal);
+    private Dictionary<string, ToolRowViewModel>? finishedRows;
     private readonly ObservableCollection<TurnBlockViewModel> blocks = [];
     private TurnTextViewModel? openText;
     private TurnThinkingViewModel? openThinking;
@@ -917,12 +930,12 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     private TurnBarViewModel? openBar;
     private readonly List<TurnBarViewModel> bars = [];
     private readonly List<TurnStepViewModel> steps = [];
-    private readonly Dictionary<string, TurnStepViewModel> toolSteps = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, TurnBarViewModel> callBars = new(StringComparer.Ordinal);
+    private Dictionary<string, TurnStepViewModel>? toolSteps;
+    private Dictionary<string, TurnBarViewModel>? callBars;
 
     /// <summary>Live reasoning stretches since the last stored assistant message: the card binds them to their stored positions
     /// when <c>AgentAssistantPersisted</c> reports the message's seq (see <see cref="AttachAssistantPersisted"/>).</summary>
-    private readonly List<TurnThinkingViewModel> unboundThinking = [];
+    private List<TurnThinkingViewModel>? unboundThinking;
 
     /// <summary>
     /// Whether this card is being built from stored messages: each bar then keeps the reasoning view its message produced and
@@ -1396,6 +1409,8 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
                 SeedBar(bar, group, views ?? bar.ReplayThinking ?? [], ref claimed);
                 claimed = 0;
             }
+
+            bar.ClearReplayThinking();
         }
 
         // The bars nothing landed in are what the replay cut and the live turn did not: CollapseReplayBars drops them, merges
@@ -1480,6 +1495,11 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     /// <summary>The bar a stored call was drawn in, when the page still carries a row for it.</summary>
     private TurnBarViewModel? BarOfKnownCall(IReadOnlyList<TurnStepRecord> group)
     {
+        if (callBars is null)
+        {
+            return null;
+        }
+
         foreach (var record in group)
         {
             if (record.Kind == TurnStepKind.Tool && callBars.TryGetValue(record.CallId, out var bar))
@@ -1511,7 +1531,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
 
             // A call whose row the replay never built (a dropped message) still holds its place: it joins the bar its own
             // start would have opened, and the reasoning before it must not be dropped with it.
-            var bar = callBars.TryGetValue(record.CallId, out var known) ? known : current ?? bars[0];
+            var bar = callBars is not null && callBars.TryGetValue(record.CallId, out var known) ? known : current ?? bars[0];
             if (bar is null)
             {
                 continue;
@@ -1560,7 +1580,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         {
             if (record.Kind == TurnStepKind.Tool)
             {
-                if (finishedRows.TryGetValue(record.CallId, out var row))
+                if (finishedRows is not null && finishedRows.TryGetValue(record.CallId, out var row))
                 {
                     bar.Add(ReplayStep(new TurnStepViewModel(0, row, startedAt), record));
                 }
@@ -1696,7 +1716,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
             openThinking = new TurnThinkingViewModel();
             if (Owner?.MessageSource is not null && !IsReplay)
             {
-                unboundThinking.Add(openThinking);
+                (unboundThinking ??= []).Add(openThinking);
             }
             var bar = OpenBar();
             if (IsReplay)
@@ -1761,11 +1781,11 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     {
         if (Owner?.MessageSource is not { } source)
         {
-            unboundThinking.Clear();
+            unboundThinking?.Clear();
             return;
         }
 
-        if (unboundThinking.Count == thinkingBlocks)
+        if (unboundThinking is not null && unboundThinking.Count == thinkingBlocks)
         {
             for (var index = 0; index < thinkingBlocks; index++)
             {
@@ -1773,7 +1793,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
             }
         }
 
-        unboundThinking.Clear();
+        unboundThinking?.Clear();
     }
 
     /// <summary>
@@ -1782,7 +1802,9 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     /// </summary>
     internal void AttachToolPersisted(string callId, long seq)
     {
-        if (finishedRows.TryGetValue(callId, out var row) || toolRows.TryGetValue(callId, out row))
+        ToolRowViewModel? row = null;
+        if ((finishedRows is not null && finishedRows.TryGetValue(callId, out row))
+            || (toolRows is not null && toolRows.TryGetValue(callId, out row)))
         {
             row.AttachResultSeq(seq);
         }
@@ -1811,7 +1833,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     {
         // A result can overtake the call's own start event: CompleteTool already showed that row, and adding a second one here
         // would show one call twice - the live card is where the user counts them, and the turn's tool count would say two.
-        if (finishedRows.TryGetValue(call.Id, out var settled))
+        if (finishedRows is not null && finishedRows.TryGetValue(call.Id, out var settled))
         {
             return settled;
         }
@@ -1819,16 +1841,20 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         SealText();
         SealThinking(at);
         var row = new ToolRowViewModel(call.Name, call.ArgumentsJson, call.Id, Owner?.MessageSource, messageSeq);
-        toolRows[call.Id] = row;
+        (toolRows ??= new Dictionary<string, ToolRowViewModel>(StringComparer.Ordinal))[call.Id] = row;
         toolCallsTotal++;
 
         // Consecutive calls share one bar until a reply or a note takes the line; a call that arrives after one starts a new bar.
         var bar = OpenBar();
-        callBars[call.Id] = bar;
+        if (IsReplay)
+        {
+            (callBars ??= new Dictionary<string, TurnBarViewModel>(StringComparer.Ordinal))[call.Id] = bar;
+        }
+
         var step = new TurnStepViewModel(steps.Count + 1, row, at ?? DateTimeOffset.Now);
         steps.Add(step);
         bar.Add(step);
-        toolSteps[call.Id] = step;
+        (toolSteps ??= new Dictionary<string, TurnStepViewModel>(StringComparer.Ordinal))[call.Id] = step;
         metaRow?.Refresh();
         if (!IsRunning)
         {
@@ -1846,7 +1872,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     /// <summary>Closes the step a call owns; the row's own outcome decides a finished call, an explicit one overrides it.</summary>
     private void CloseStep(string callId, TurnStepStatus? outcome = null, DateTimeOffset? at = null, TimeSpan? measured = null)
     {
-        if (!toolSteps.Remove(callId, out var step))
+        if (toolSteps is null || !toolSteps.Remove(callId, out var step))
         {
             return;
         }
@@ -1867,10 +1893,10 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
 
     public void CompleteTool(ToolCall call, ToolResult result, DateTimeOffset? at = null, long resultSeq = 0)
     {
-        if (toolRows.Remove(call.Id, out var row))
+        if (toolRows is not null && toolRows.Remove(call.Id, out var row))
         {
             row.Complete(result, resultSeq);
-            finishedRows[call.Id] = row;
+            (finishedRows ??= new Dictionary<string, ToolRowViewModel>(StringComparer.Ordinal))[call.Id] = row;
             CloseStep(call.Id, at: at, measured: result.RunElapsed);
             NotifyWorking();
             return;
@@ -1881,7 +1907,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         toolCallsTotal++;
         var late = new ToolRowViewModel(call.Name, call.ArgumentsJson, call.Id, Owner?.MessageSource);
         late.Complete(result, resultSeq);
-        finishedRows[call.Id] = late;
+        (finishedRows ??= new Dictionary<string, ToolRowViewModel>(StringComparer.Ordinal))[call.Id] = late;
         var lateBar = OpenBar();
         var lateStep = new TurnStepViewModel(steps.Count + 1, late, at ?? DateTimeOffset.Now);
         steps.Add(lateStep);
@@ -1907,7 +1933,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     /// </summary>
     public void AmendTool(ToolCall call, ToolResult result)
     {
-        if (finishedRows.TryGetValue(call.Id, out var row))
+        if (finishedRows is not null && finishedRows.TryGetValue(call.Id, out var row))
         {
             row.Complete(result);
         }
@@ -1915,7 +1941,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
 
     /// <summary>The row a call still owns on this card, or null: a call that was waiting on the user is handed the same row.</summary>
     internal ToolRowViewModel? RowOf(string callId) =>
-        toolRows.TryGetValue(callId, out var row) ? row : null;
+        toolRows is not null && toolRows.TryGetValue(callId, out var row) ? row : null;
 
     /// <summary>
     /// Closes a call the user refused on its own card: a replayed transcript shows the denial as that call's ✗ with the reason,
@@ -1924,7 +1950,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     /// </summary>
     public void DenyTool(ToolCall call, LocText reason, DateTimeOffset? at = null)
     {
-        if (toolRows.Remove(call.Id, out var row))
+        if (toolRows is not null && toolRows.Remove(call.Id, out var row))
         {
             row.Complete(reason, isError: true);
             CloseStep(call.Id, TurnStepStatus.Denied, at);
@@ -2054,19 +2080,27 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         RefreshRetry();
         Owner?.RoundHeaderChanged();
         NotifyWorking();
-        foreach (var (callId, row) in toolRows)
+        if (toolRows is not null)
         {
-            // A call still waiting for the user has no result either: the turn it belonged to is over, so it is closed with
-            // the same "no result" the running ones get rather than keeping a waiting mark on a finished turn. A replayed
-            // page that ended before the call's result is a different thing: the call is not known to have failed.
-            if (row.IsRunning || row.IsAwaitingApproval)
+            foreach (var (callId, row) in toolRows)
             {
-                row.Complete(SessionStrings.TurnNoToolResultText(), isError: !replayed);
-                CloseStep(callId, replayed ? TurnStepStatus.Ok : TurnStepStatus.Error, at);
+                // A call still waiting for the user has no result either: the turn it belonged to is over, so it is closed with
+                // the same "no result" the running ones get rather than keeping a waiting mark on a finished turn. A replayed
+                // page that ended before the call's result is a different thing: the call is not known to have failed.
+                if (row.IsRunning || row.IsAwaitingApproval)
+                {
+                    row.Complete(SessionStrings.TurnNoToolResultText(), isError: !replayed);
+                    CloseStep(callId, replayed ? TurnStepStatus.Ok : TurnStepStatus.Error, at);
+                }
             }
+
+            toolRows.Clear();
+            toolRows = null;
         }
 
-        toolRows.Clear();
+        toolSteps = null;
+        callBars = null;
+        unboundThinking = null;
         // A step still open at the end is closed on the caller's clock: a replay closes at its page's last message.
         foreach (var step in steps)
         {
@@ -2229,10 +2263,13 @@ internal sealed class TurnFootnoteViewModel(TurnCardViewModel card) : Transcript
 /// </summary>
 internal sealed class TurnDividerViewModel(TurnCardViewModel card) : TranscriptItemViewModel
 {
+    private string? cachedLine;
+    private RelayCommand? toggleCommand;
+
     public TurnCardViewModel Card { get; } = card;
 
-    /// <summary>The line in the middle of the rule, derived on every read so a language switch re-renders it.</summary>
-    public string Line => TurnDividerText.Line(
+    /// <summary>The line in the middle of the rule, derived on every refresh so a language switch re-renders it.</summary>
+    public string Line => cachedLine ??= TurnDividerText.Line(
         Card.EndStatus,
         Card.ReportedUsage?.InputTokens,
         Card.ReportedUsage?.OutputTokens,
@@ -2257,7 +2294,7 @@ internal sealed class TurnDividerViewModel(TurnCardViewModel card) : TranscriptI
     public string ToggleName => Card.IsExpanded ? SessionStrings.TurnCollapse : SessionStrings.TurnExpand;
 
     /// <summary>Folds or unfolds the turn this rule closes; its blocks come and go above it.</summary>
-    public RelayCommand ToggleCommand => new(() => Card.IsExpanded = !Card.IsExpanded);
+    public RelayCommand ToggleCommand => toggleCommand ??= new RelayCommand(() => Card.IsExpanded = !Card.IsExpanded);
 
     internal void RefreshExpanded()
     {
@@ -2267,6 +2304,7 @@ internal sealed class TurnDividerViewModel(TurnCardViewModel card) : TranscriptI
 
     public override void RefreshText()
     {
+        cachedLine = null;
         OnPropertyChanged(nameof(Line));
         OnPropertyChanged(nameof(HasFailed));
         OnPropertyChanged(nameof(Tooltip));

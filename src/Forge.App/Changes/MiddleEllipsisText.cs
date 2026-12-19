@@ -27,6 +27,9 @@ internal sealed partial class MiddleEllipsisText : Control
     private FormattedText? cached;
     private string? cachedFor;
     private double cachedWidth = -1;
+    private bool cachedTruncated;
+    private FontFamily? cachedFamily;
+    private Typeface cachedTypeface = Typeface.Default;
     private string shown = string.Empty;
 
     static MiddleEllipsisText()
@@ -84,7 +87,7 @@ internal sealed partial class MiddleEllipsisText : Control
 
     private void Fit(string text, double width)
     {
-        if (cached is not null && cachedFor == text && Math.Abs(cachedWidth - width) < 0.5)
+        if (cached is not null && cachedFor == text && (Math.Abs(cachedWidth - width) < 0.5 || (!cachedTruncated && cached.Width <= width)))
         {
             return;
         }
@@ -93,19 +96,48 @@ internal sealed partial class MiddleEllipsisText : Control
         if (full.Width <= width || text.Length <= 2)
         {
             cached = full;
+            cachedTruncated = false;
             shown = text;
         }
         else
         {
-            // Largest number of kept characters whose shortened form fits; a third more of the tail than the head, because the file
-            // name is what tells paths apart.
+            // Seed the binary search from the average character width to cut HarfBuzz shaping calls from ~8 to 1-2.
+            var estimate = full.Width > 0 ? Math.Clamp((int)(text.Length * (width / full.Width)), 0, text.Length - 1) : 0;
+            var bestKeep = 0;
+            var bestText = Shorten(text, 0);
+            var bestFormatted = Format(bestText);
             int lo = 0, hi = text.Length - 1;
+            if (estimate > 0)
+            {
+                var probeText = Shorten(text, estimate);
+                var probe = Format(probeText);
+                if (probe.Width <= width)
+                {
+                    bestKeep = estimate;
+                    bestText = probeText;
+                    bestFormatted = probe;
+                    lo = estimate;
+                }
+                else
+                {
+                    hi = estimate - 1;
+                }
+            }
+
             while (lo < hi)
             {
                 var mid = (lo + hi + 1) / 2;
-                if (Format(Shorten(text, mid)).Width <= width)
+                var candidate = Shorten(text, mid);
+                var formatted = Format(candidate);
+                if (formatted.Width <= width)
                 {
                     lo = mid;
+                    if (mid >= bestKeep)
+                    {
+                        bestKeep = mid;
+                        bestText = candidate;
+                        bestFormatted = formatted;
+                    }
                 }
                 else
                 {
@@ -113,8 +145,9 @@ internal sealed partial class MiddleEllipsisText : Control
                 }
             }
 
-            shown = Shorten(text, lo);
-            cached = Format(shown);
+            shown = bestText;
+            cached = bestFormatted;
+            cachedTruncated = true;
         }
 
         cachedFor = text;
@@ -135,6 +168,15 @@ internal sealed partial class MiddleEllipsisText : Control
         return string.Concat(text.AsSpan(0, head), Ellipsis, text.AsSpan(text.Length - tail));
     }
 
-    private FormattedText Format(string text) =>
-        new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface(FontFamily), FontSize, Foreground ?? Brushes.Black);
+    private FormattedText Format(string text)
+    {
+        var family = FontFamily;
+        if (!Equals(cachedFamily, family))
+        {
+            cachedFamily = family;
+            cachedTypeface = new Typeface(family);
+        }
+
+        return new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, cachedTypeface, FontSize, Foreground ?? Brushes.Black);
+    }
 }

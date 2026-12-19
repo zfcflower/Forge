@@ -584,13 +584,17 @@ internal sealed partial class DiffEditorView : UserControl
     /// </summary>
     private void RebuildFiles()
     {
-        var files = dirty.Order().ToArray();
-        dirty.Clear();
-        if (files.Length == 0 || embedHeights.Length != items.Count || diffs.Length != items.Count)
+        if (dirty.Count == 0 || embedHeights.Length != items.Count || diffs.Length != items.Count)
         {
+            dirty.Clear();
             Rebuild();
             return;
         }
+
+        var files = new int[dirty.Count];
+        dirty.CopyTo(files);
+        Array.Sort(files);
+        dirty.Clear();
 
         pendingAnchor ??= CaptureAnchor();
         RecycleFiles(files);
@@ -654,25 +658,23 @@ internal sealed partial class DiffEditorView : UserControl
 
     private void RecycleFiles(int[] files)
     {
-        List<(DiffRowKind, int, int)>? gone = null;
+        stale.Clear();
         foreach (var key in active.Keys)
         {
             if (Array.IndexOf(files, key.Item2) >= 0)
             {
-                (gone ??= []).Add(key);
+                stale.Add(key);
             }
         }
 
-        if (gone is null)
+        for (var i = 0; i < stale.Count; i++)
         {
-            return;
-        }
-
-        foreach (var key in gone)
-        {
+            var key = stale[i];
             Recycle(key.Item1, active[key]);
             active.Remove(key);
         }
+
+        stale.Clear();
     }
 
     private void Apply(Side side, DiffDocumentModel model, FileDiff[] diffs, DiffGutterSide gutter, bool dark)
@@ -1337,10 +1339,10 @@ internal sealed partial class DiffEditorView : UserControl
             return;
         }
 
-        var editor = split ? SecondaryEditor : PrimaryEditor;
-        var textView = editor.TextArea.TextView;
+        var targetSide = split ? secondary : primary;
+        var textView = targetSide.Editor.TextArea.TextView;
         var target = Math.Max(0, textView.ScrollOffset.Y - e.Delta.Y * textView.DefaultLineHeight * 3);
-        SetOffset(editor, target);
+        SetOffset(targetSide, target);
         e.Handled = true;
     }
 
